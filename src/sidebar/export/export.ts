@@ -52,7 +52,7 @@ import type { DiffRow } from "../../diff";
 import { putSubject } from "../../shell/sh-put";
 import { shownText } from "../../python/pkg-card";
 import { settingValueLines } from "../../setting-text";
-import { asMarkdown, codeSpan, fence, mdLine, plainLine, spansOf, withoutTags, type Markdown, type Text } from "./export-text";
+import { asMarkdown, codeSpan, fence, mdLine, plainLine, spansOf, spanStands, withoutTags, type Markdown, type Text } from "./export-text";
 
 type Sidecar = { name: string; bytes: Uint8Array };
 
@@ -106,7 +106,14 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
     // BLOCK citation (a table/image/code) so blocks stand alone while inline values flow in the sentence.
     let buf = "";
     const flush = () => { if (buf.trim()) d.prose(answerWords(buf)); buf = ""; };
-    for (const seg of splitAnswer(text, isAlias)) {
+    const segs = splitAnswer(text, isAlias);
+    /** A cited value in the sentence, or a block of its own where what the model wrote around it could take the span apart. */
+    const inSentence = (i: number, value: string, written: string): void => {
+        const next = segs[i + 1];
+        if (spanStands(buf, next?.kind === "prose" ? next.text : "", value, text)) buf += written;
+        else { flush(); d.code(value); }
+    };
+    for (const [i, seg] of segs.entries()) {
         if (seg.kind === "prose") { buf += seg.text; continue; }
         // A bare `@view:` embed exports as the output its record names, as a `| view:` embed does (a view is not drawn
         // here); an id no step of this run minted is said so. A name means the latest view so
@@ -130,14 +137,14 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
         // the HTML/PDF sink's KaTeX renders it (the `.md` sink keeps the `$…$` literal, which is what a coding
         // assistant wants). Mirrors the sidebar's autoLatex.
         const isLatex = raw && (seg.fmt === "latex" || (!seg.fmt && desc?.type === "python-out" && !!desc.latex));
-        if (isLatex) { buf += ` ${citedMath(raw)} `; continue; }
+        if (isLatex) { inSentence(i, raw, ` ${citedMath(raw)} `); continue; }
         if (desc && ["image", "look", "table", "code", "python-in", "python-out", "exec-out"].includes(desc.type)) {
             flush(); emitTokenBlock(step, seg.slot, d);
             if (seg.label && seg.label.trim()) d.note(seg.label.trim());   // the model's caption, like a figure caption
             continue;
         }
         if (raw && (raw.length > 80 || /\n/.test(raw))) { flush(); d.code(raw); continue; }   // long → its own block
-        buf += codeSpan(raw);   // short scalar → inline code, flows in the sentence
+        inSentence(i, raw, codeSpan(raw));   // short scalar → inline code, flows in the sentence
     }
     flush();
     d.details(`${rawLabel} · ${RAW_MODEL}`, () => d.code(text));

@@ -8,7 +8,7 @@ import { Marked } from "marked";
 import { sameNode } from "./same-node.mjs";
 import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before the import below
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
-const { withoutTags } = await import("../src/sidebar/export/export-text.ts");
+const { codeSpan, spanStands, withoutTags } = await import("../src/sidebar/export/export-text.ts");
 const ts = (await import("@ts-morph/common")).ts;
 import { readFileSync, readdirSync } from "node:fs";
 
@@ -156,17 +156,40 @@ test("an answer keeps its Markdown and its code, and its HTML tags are text; its
     assert.match(doc.body.textContent, /<!-- c -->/);
 });
 
-test("no arrangement of fences, code spans, lists, quotes and tables lets a tag of the model's words through", () => {
-    const PIECES = ["<b data-evil>", "`", "``", "```", "~~~", "\n", "\n\n", "\n   ", "\n    ", "\n- ", "\n> ", "\n# ", "|", "\n|---|---|\n", "\\", "x", "\r", "\n1. ",
-        "[a](", ")", " \"", "https://x.example/", "www.x.example/", "<https://a.example/", ">", "- ```", "1. ```js\n   ", "\n    ~~~\n    ", "[r]:", "][", "$", "\u00a0"];
-    const SEED = 7;   // the same arrangements every run; change it to try others
+/** A result that would be markup, and the citation that puts it in an answer. */
+const V = "**evil** <b data-evil>", CITED = "![](@tool:abc1234:out)";
+/** Pieces of Markdown that readers put together in different ways. */
+const PIECES = ["`", "``", "```", "~~~", "~~~~", "\n", "\n\n", "\n   ", "\n    ", "\n- ", "\n> ", "\n# ", "|", "\n|---|---|\n", "\n:-:\n", "\\", "x", " ", "\t", "\r", "\r\n", "\n1. ",
+    "[a](", ")", "](", " \"", "https://x.example/", "www.x.example/", "<https://a.example/", ">", "[a](https://x.example/b)", "\\[a](/b)", "- ```", "1. ```js\n   ", "\n    ~~~\n    ", "\n```\n", "\n  ```\n", "\n```js\n",
+    "|a|b|\n|---|---|\n|", "[r]:", "][", "$", "\u00a0"];
+const SEED = 7;   // the same arrangements every run; change it to try others
+/** Arrangements of the pieces: `make(least, most)` joins that many. */
+function arranger(pieces) {
     let seed = SEED;
     const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
-    const bad = [];
+    return { next, make: (least, most) => Array.from({ length: least + next(most - least + 1) }, () => pieces[next(pieces.length)]).join("") };
+}
+
+test("no arrangement of fences, code spans, links, addresses, lists, quotes and tables lets a tag of the model's words through, or a code block of theirs run on", () => {
+    const { make } = arranger([...PIECES, "<b data-evil>"]), bad = [];
     for (let i = 0; i < 20000 && bad.length < 5; i++) {
-        const said = Array.from({ length: 4 + next(12) }, () => PIECES[next(PIECES.length)]).join("") + "<b data-evil>";
-        if (/<b data-evil>/.test(new Marked().parse(withoutTags(said)))) bad.push(said);
+        const said = make(2, 13) + "<b data-evil>", html = new Marked().parse(`${withoutTags(said)}\n\nEND\n\n\`\`\`\n${V}\n\`\`\`\n`);
+        if (/<b data-evil>/.test(html) || !html.includes("<pre><code>**evil** &lt;b data-evil&gt;\n</code>")) bad.push(said);
     }
+    assert.deepEqual(bad, [], `seed ${SEED}`);
+});
+
+test("no arrangement around a cited value that stands in the sentence makes markup of the value", () => {
+    const { make, next } = arranger(PIECES), bad = [];
+    let stood = 0;
+    for (let i = 0; i < 40000 && bad.length < 5; i++) {
+        const before = make(1, 12), after = make(1, 8), value = ["**evil**", "**evil** | **evil**", "`**evil**", "\\ **evil**"][next(4)];
+        if (!spanStands(before, after, value, `${before}${CITED}${after}`)) continue;
+        stood++;
+        const words = before + codeSpan(value) + after;
+        for (const written of [words, withoutTags(words)]) if (/<strong>/.test(new Marked().parse(written))) bad.push([before, value, after]);
+    }
+    assert.ok(stood > 1000, `control: values stood in the sentence ${stood} times`);
     assert.deepEqual(bad, [], `seed ${SEED}`);
 });
 
@@ -189,6 +212,8 @@ const EDGES = (T) => ({
     "a backslash and a tag after a bare address": "https://x.example/\\" + T,
     "a fence line that is a reference's address": "[a]:\n```js\n" + T + "\n```",
     "a backtick in a reference's name": "[x][r`f] " + T + " `\n\n[r`f]: /u",
+    "a closing fence with a tab after it": "```js\n```\t\n" + T + "\n```",
+    "a closing fence with other fence characters after it": "~~~\n~~~``\n" + T + "\n~~~",
     "a line that only looks blank": "a ` b\n\u00a0\nx ` " + T + " `",
     "a line with a pipe before a table": "a | ` y\nx ` " + T + " `\n\n|---|",
 });
@@ -200,20 +225,23 @@ for (const [edge, said] of Object.entries(EDGES("<b data-evil>"))) test(`a tag o
 
 // --- a cited value in a sentence of the answer ---
 
-const V = "**evil** <b data-evil>", CITED = "![](@tool:abc1234:out)";
 const citing = (summary, result = V, renderOut) => run({ summary, steps: [{ step: 1, seq: 1, tool: "exec", token: "abc1234", arguments: {}, result, renderOut }] });
 const GLUED = {
     "after an unmatched backtick": `it\`s ${CITED}`,
     "after an unmatched backtick on the line before": `it\`s\nso ${CITED}`,
+    "at the start of a line, after an unmatched backtick on the one before": `it\`s\n${CITED}`,
     "after a backslash": `a \\${CITED} ok`,
     "after a backtick": `\`${CITED}`,
     "before a backtick": `${CITED}\` x`,
     "right after another value": `${CITED}${CITED}`,
     "in a link's address": `[a](${CITED})`,
     "right after a bare address": `https://x.example/${CITED}`,
+    "after an address behind an escaped bracket": `\\<https://a.example/>${CITED}`,
+    "after an address in what is no link": `a](https://a.example/)${CITED}`,
     "after an open fence": `\`\`\`\n${CITED}\n\`\`\`\n${CITED}`,
     "after typeset text holding a backtick": `$\`$ \` ${CITED}`,
     "in a table's cell": `| a | b |\n|---|---|\n| ${CITED} | c |`,
+    "in a table whose lines end with a carriage return": `| a | b |\r|---|---|\r| ${CITED} | c |`,
     "in a table's cell after an open code span": `| a | b |\n|---|---|\n| \`x | y\` ${CITED} |`,
 };
 for (const [where, said] of Object.entries(GLUED)) for (const [kind, value, out] of [["a value", V], ["a value with a pipe", `p | ${V} | q`], ["a formula", `x ${V}`, { type: "python-out", latex: true, value: `x ${V}` }]]) test(`a cited result is text: ${kind} ${where}`, () => {
@@ -227,6 +255,7 @@ test("a cited value stays in its sentence, and in its table's cell, where nothin
     const prose = (said, value = "42") => serializeSession(citing(said, value)).md;
     assert.ok(prose(`It is ${CITED}, as \`x\` said.`).includes("It is `42`, as `x` said."));
     assert.ok(prose(`See [d](https://a.example/b) and https://a.example/c : ${CITED}.`).includes(": `42`."));
+    assert.ok(prose(`From https://a.example/c\nit is ${CITED}.`).includes("\nit is `42`."));
     assert.ok(prose(`Costs $${CITED}.`).includes("Costs $`42`."));
     const table = prose(`| a | b |\n|---|---|\n| ${CITED} | \`c\` |\n| d | ${CITED} |`);
     assert.ok(table.includes("| `42` | `c` |\n| d | `42` |"), table);

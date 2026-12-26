@@ -61,62 +61,120 @@ export function fence(text: string, lang = ""): string {
     return `${f}${fenceLang(lang)}\n${text}\n${f}`;
 }
 
-/** What could open an HTML tag, comment or declaration. A `<` before anything else, and an address in angle brackets, stay. */
-const TAG = /<(?!(?:https?:|mailto:)[^\s<>]*>)(?=\/?[a-z][a-z0-9:-]*(?:[\s/>]|$)|[!?])/gi;
-const noTags = (s: string): string => s.replace(TAG, (_m, at: number) => (/(?:^|[^\\])(?:\\\\)*\\$/.test(s.slice(0, at)) ? "<" : "\\<"));
+/** What could open an HTML tag, comment or declaration, with a backslash before it or not. A `<` before anything else,
+ *  and an address in angle brackets, stay. */
+const TAG = /\\?<(?!(?:https?:|mailto:)[^\s<>`]*>)(?=\/?[a-z][a-z0-9:-]*(?:[\s/>]|$)|[!?])/gi;
+/** Text with no tag in it. As an entity, since a bare address right before a tag would take a backslash as its own. */
+const noTags = (s: string): string => s.replace(TAG, "&lt;");
 
-/** A line's tags escaped outside its code spans. `open`: a backtick run of an earlier line is still unmatched, so no span here is certain. */
-function lineTags(line: string, open: boolean): { text: string; open: boolean } {
-    const runs = [...line.matchAll(/`+/g)].map((m) => ({ at: m.index!, n: m[0].length }));
-    if (open) return { text: noTags(line), open };
-    let out = "", from = 0, i = 0, left = false;
-    while (i < runs.length) {
-        const a = runs[i];
-        // A backslash before a run makes its first backtick text; what is then a span is not certain.
-        if (/\\$/.test(line.slice(0, a.at))) { left = true; break; }
-        const j = runs.findIndex((r, k) => k > i && r.n === a.n);
-        if (j < 0) { left = true; i++; continue; }
+/** What ends by itself: a link whose address holds nothing odd, and an address with no backtick up to the next space. A
+ *  bracket that only looks like a link's, or is escaped, leaves the address in it bare, so such a link needs the space too. */
+const WHOLE = /\]\((?![^)]*(?:\/\/|www\.))[^\s()<>"'`\\]*\)|(?:\]\([^\s()<>"'`\\]*\)|https?:\/\/|www\.)[^\s<`]*(?=\s)|(?<!\\)<(?:https?:|mailto:)[^\s<>`]*>/gi;
+/** What could take a later backtick as its own: a link, an address, something in angle brackets. */
+const TAKES = /\]\(|\]\[|:\/\/|www\.|<[a-z/!?]/i;
+
+/** A piece of a line read for its code spans. */
+interface Read { text: string; open: boolean }
+
+/** A piece of a line, with its tags as text outside the spans that every reader takes as code. `open`: something in it, or
+ *  before it, may still take a later backtick, so no later span on it or on the paragraph's next lines is certain.
+ *  `after`: what follows the piece, a line's end where it has one. */
+function spansRead(piece: string, open: boolean, after = ""): Read {
+    const runs = [...piece.matchAll(/`+/g)].map((m) => ({ at: m.index!, n: m[0].length }));
+    let out = "", from = 0;
+    for (let i = 0; i < runs.length && !open; i++) {
+        const a = runs[i], before = piece.slice(from, a.at), j = runs.findIndex((r, k) => k > i && r.n === a.n);
+        // A backslash before a run makes its first backtick text.
+        if (j < 0 || before.endsWith("\\") || TAKES.test(before.replace(WHOLE, ""))) { open = true; break; }
         const end = runs[j].at + runs[j].n;
-        out += noTags(line.slice(from, a.at)) + line.slice(a.at, end);
-        from = end; i = j + 1;
+        out += noTags(before) + piece.slice(a.at, end);
+        from = end; i = j;
     }
-    return { text: out + noTags(line.slice(from)), open: left };
+    const rest = piece.slice(from);
+    return { text: out + noTags(rest), open: open || TAKES.test((rest + after).replace(WHOLE, "")) };
 }
 
+/** A line read for its code spans. In a table each cell is read alone and out of one the line is read whole, so a span is
+ *  certain only where both readings find it. */
+function lineRead(line: string, open: boolean, table: boolean): Read {
+    // Typeset text could hold a backtick, and a reader decides which dollar signs make some.
+    if (line.includes("$") && line.includes("`")) open = true;
+    if (!table || !line.includes("|")) return spansRead(line, open, "\n");
+    if (line.includes("\\\\|")) open = true;
+    const cells = line.split(/(?<!\\)\|/).map((c) => spansRead(c, open));
+    return cells.some((c) => c.open) ? { text: noTags(line), open: true } : { text: cells.map((c) => c.text).join("|"), open: false };
+}
+
+/** Words with each lone carriage return, which ends a line for a reader, as a line feed. */
+const feeds = (s: string): string => s.replace(/\r(?!\n)/g, "\n");
+const FENCE_RUN = /`{3}|~{3}/, BLANK = /^[ \t\r]*$/;
+/** The line under a table's head. */
+const hasTable = (md: string): boolean => md.split("\n").some((l) => /[|:]/.test(l) && /^[\s>]*\|?\s*:?-+:?\s*(?:\|[\s:|-]*)?$/.test(l));
+/** A reference's own line, `[name]: address`: an address or a name could take a fence or a backtick. */
+const DEFINES = /(?:^|\n)[ \t>*+\-\d.)]*\[(?:\\[\s\S]|[^[\]\\])*\]:/;
+
 /**
- * Markdown with no HTML of its own: each tag outside code gets a backslash, and code stays byte for byte. Where a reader
- * could disagree about what is code (a fence that ends with the list it is in, a table cell), the tag is escaped.
+ * Read words for what every Markdown reader takes as code.
+ * @param md the words, with no lone carriage return
+ * @param table whether they hold a table
+ * @returns the words with each tag outside such code as text; `sure`: each fence is one every reader finds, `fence`: the
+ *   closing line of one still open at the end, `open`: a backtick run after the words might not open a span
  */
-export function withoutTags(md: string): string {
+function read(md: string, table: boolean): { text: string; sure: boolean; fence: string; open: boolean } {
     const lines = md.split("\n"), out: string[] = [];
-    // A carriage return alone also ends a line, and these lines are split at line feeds only.
-    const plain = !/\r(?!\n)/.test(md);
-    let sure = plain, open = false;
+    let sure = !DEFINES.test(md), open = false;
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
-        const f = sure ? /^( *)(`{3,}|~{3,})([^\r]*)\r?$/.exec(line) : null;
+        const f = sure ? /^( {0,3})(`{3,}|~{3,})([^\r]*)\r?$/.exec(line) : null;
         if (f && !(f[2][0] === "`" && f[3].includes("`"))) {
-            const indent = f[1].length, close = new RegExp(`^ {0,${indent + 3}}${f[2][0]}{${f[2].length},}\\s*$`);
+            const indent = f[1].length, close = new RegExp(`^ {0,3}${f[2][0]}{${f[2].length},} *\\r?$`);
             let end = i + 1;
-            while (end < lines.length && !close.test(lines[end]) && (!indent || !lines[end].trim() || /^ */.exec(lines[end])![0].length >= indent)) end++;
-            // A line that only some readers close the fence at: what follows is not certain.
-            const mixed = lines.slice(i + 1, end).some((l) => /^ *(?:`{3}|~{3})[`~]*\s*$/.test(l) && l.includes(f[2]));
+            while (end < lines.length && !close.test(lines[end]) && (!indent || BLANK.test(lines[end]) || /^ */.exec(lines[end])![0].length >= indent)) end++;
             const closed = end < lines.length && close.test(lines[end]);
-            if (!mixed && (indent ? closed && /^ */.exec(lines[end])![0].length === indent : true)) {
+            // A line that only some readers close the fence at: with a tab after it, or other fence characters.
+            const mixed = lines.slice(i + 1, end).some((l) => /^ *(?:`{3}|~{3})[`~]*[ \t]*\r?$/.test(l) && l.includes(f[2]));
+            // An indented fence may be a list item's, and ends with the item: certain only when closed at its own indent.
+            if (!mixed && (!indent || (closed && /^ */.exec(lines[end])![0].length === indent))) {
                 out.push(...lines.slice(i, end + 1));
+                if (!closed) return { text: out.join("\n"), sure, fence: f[2], open: true };
                 i = end; open = false;
                 continue;
             }
-            sure = false;
         }
-        if (!line.trim()) open = false;
-        const cells = /\|/.test(line) && /`/.test(line) && lines.some((l) => /^[\s>]*\|?\s*:?-+:?\s*(\|[\s:|-]*)?$/.test(l) && l.includes("|"));
-        const r = lineTags(line, open || !sure || cells);
+        // Any other run that could be a fence: a list item's own line, a quote, a deep indent, the middle of a line.
+        if (FENCE_RUN.test(line)) sure = false;
+        if (BLANK.test(line)) open = false;
+        const r = lineRead(line, open || !sure, table);
         out.push(r.text);
-        if (!cells) open = r.open;
-        if (!line.trim()) open = false;
+        open = r.open;
     }
-    return out.join("\n");
+    return { text: out.join("\n"), sure, fence: "", open: open || !sure };
+}
+
+/**
+ * Markdown with no HTML of its own, ending what it opens: each tag outside code is text, code every reader takes as code
+ * stays byte for byte, and a fence still open at the end is closed. Where readers could part on a fence, the words stand in
+ * a quote, which ends for each of them.
+ */
+export function withoutTags(md: string): string {
+    const words = feeds(md), r = read(words, hasTable(words));
+    if (r.fence) return `${r.text}\n${r.fence}`;
+    return r.sure || !FENCE_RUN.test(words) ? r.text : r.text.split("\n").map((l) => `> ${l}`).join("\n");
+}
+
+/**
+ * Whether a value written as a code span can stand in the model's words and be one for every reader.
+ * @param before the words it would follow, since the last block
+ * @param after what would follow it
+ * @param value the value
+ * @param whole the whole answer, which says whether it holds a table
+ */
+export function spanStands(before: string, after: string, value: string, whole: string): boolean {
+    const words = feeds(before), table = hasTable(feeds(whole));
+    if (/[`\\]$/.test(words) || after.startsWith("`") || (table && value.includes("|"))) return false;
+    const last = words.slice(words.lastIndexOf("\n") + 1);
+    // The value's own line is not blank, whatever stands before it.
+    return !read(`${words}x`, table).open && !TAKES.test(last.replace(WHOLE, "")) && !(last.includes("$") && last.includes("`"));
 }
 
 /**

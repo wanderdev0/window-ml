@@ -51,14 +51,22 @@ from the sink's own verbs and from a value of type `Markdown` (`export-text.ts`)
 by one function in `export.ts` that calls `asMarkdown`: the model's answer, its thought, its reasoning, and the person's
 own words. Everything else is a `Text` line, a code span inside one, or a code block: a tool's name, an address, an
 error, a note, what a `look` was sent and answered. In the Markdown file a line's markup characters get a backslash, a
-line break shows as its code point, and an underscore inside a word stays, so `a_b_c.py` reads as it is. The model's and
-the person's Markdown keeps its headings, links and code; its HTML tags are written as text. "raw (as the model wrote
-it)" is a code block holding the answer byte for byte. Where the sink writes an answer's HTML tag as text, or adds a
-backslash inside code that readers could read differently, the raw block beside it holds the answer byte for byte. `tests/export-outside.test.mjs` has a row for each place.
+line break shows as its code point, and an underscore inside a word stays, so `a_b_c.py` reads as it is.
 
-Two limits. A heading in an answer is a heading of the file, so an answer can write `## Step 9`. The raw block
-stands beside an answer only when it has citations or the sink changed a byte of it. And a bare address, a `www.` address, an `@name` or a `#number` in a line
-of text is still made a link by a reader that links those, such as GitHub.
+The model's and the person's Markdown keeps its headings, links and code; its HTML tags are written as text, with `&lt;`
+for the bracket. Code stays byte for byte only where every Markdown reader takes it as code: a fence at the line's start,
+or one closed at its own indent, and a span nothing before it could take a backtick from (a link's address, a bare address,
+a table's cell). Elsewhere a tag inside code is written as text too. A fence the words leave open is closed at their end,
+and words whose fences readers could part on stand in a quote, which ends for each of them. "raw (as the model wrote it)"
+is a code block holding the words byte for byte; it stands beside an answer when the answer has citations or the Markdown
+file changed a byte of it.
+
+A cited value is text. A short one stands in the sentence as a code span where one surely opens there, and otherwise in a
+code block of its own (`spanStands`), in both exports. `tests/export-outside.test.mjs` has a row for each place and shape.
+
+Three limits. A heading in an answer is a heading of the file, so an answer can write `## Step 9`. A bare address, a
+`www.` address, an `@name` or a `#number` in a line of text is still made a link by a reader that links those, such as
+GitHub. And text between two dollar signs is typeset by a reader that typesets it.
 
 **Three surfaces, one exporter (2026-09-24).** The chat page and the phone app export the same sessions with the
 same code, so what used to be `chrome.*` inline in `export.ts` now goes through the services seam
