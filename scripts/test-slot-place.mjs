@@ -32,8 +32,8 @@ export const remaining = (estimate, elapsed) => Math.max(estimate - elapsed, OVE
 
 /**
  * How long a new job waits for one of `slots`: `running` holds what is left of each running job, `ahead` the estimates
- * of the jobs waiting before it, first in first out. It counts slots only; the laptop's memory budget is left out, so a
- * real wait can be longer.
+ * of the jobs waiting before it, first in first out. It counts slots only; a wait for the laptop's memory or workers is
+ * added by the caller (test-slot.mjs `placeWaiting`).
  */
 export function slotWait(slots, running = [], ahead = []) {
     const free = Array.from({ length: Math.max(1, slots) }, () => 0);

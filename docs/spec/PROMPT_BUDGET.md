@@ -56,6 +56,11 @@ worker built is sent a description of 2,206 characters, 2,057 before. Read from 
 (src/python/ml-points.ts), only in a result whose search for `ml.Point` and `ml.Box` stopped early; nothing is added to a
 call that has none. It ends with what to do: return the points in a smaller value. Not measured against a bench.
 
+**2026-12-26: exec's sentence on `state`, +29 characters a call.** It advertised `ml.state`, which an exec in the
+isolated world does not have and an unasked survey reads as `undefined`, and did not say that a page change empties
+`state`. The details paragraph is paid only when read. The sentence goes when JavaScript names last across cells
+([`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 9). Not measured against a bench.
+
 ## How the problems were found: the model panel
 
 `converse` (`.claude/skills/converse/SKILL.md`) runs a real model in the built extension and lets a session talk to it
