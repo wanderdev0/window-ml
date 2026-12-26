@@ -176,6 +176,22 @@ test("a whole write sends the basis only for an existing file, chunks the bytes,
     assert.deepEqual(f.sent[0].args.basis, basis);
 });
 
+test("every call that takes a basis sends the host's integers back digit for digit, past 2^53", async () => {
+    const text = '{"dev":"16777234","ino":"9007199254740993","size":1,"mtimeNs":"1798238739200389893"}';
+    const judged = judgeMount("read", facts({ basis: JSON.parse(text) })).basis;
+    const at = { session: "s", mount: "m1", path: "x" };
+    const f = autoPort((m) => ({ value: m.call === "fetch" ? { offset: 0, size: 1, eof: true, data: { $bytes: "YQ==" } } : { id: "s9" } }));
+    const c = new HostClient(f.port);
+    await fetchWhole(c, at, judged, 10);
+    await storeWhole(c, at, new Uint8Array(1), judged, 10);
+    await c.remove({ ...at, basis: judged });
+    await c.rename({ session: "s", mount: "m1", from: "x", to: "y", basis: judged });
+    const carried = f.sent.filter((m) => m.args.basis);
+    assert.deepEqual(carried.map((m) => m.call), ["fetch", "store", "remove", "rename"]);
+    for (const m of carried) assert.equal(JSON.stringify(m.args.basis), text, m.call);
+    assert.deepEqual(f.sent.find((m) => m.call === "commit").args, { id: "s9" }, "a commit names its store and carries no basis");
+});
+
 test("a whole write that fails between chunks discards its store", async () => {
     const f = autoPort((m) => (m.call === "write" ? { error: { code: "BadRequest", message: "no" } } : { value: { id: "s9" } }));
     await assert.rejects(storeWhole(new HostClient(f.port), { session: "s", mount: "m1", path: "x" }, new Uint8Array(4), null, 99), (e) => e.code === "BadRequest");

@@ -1792,6 +1792,13 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 /* A button that reads as a link inside a sentence (opening Settings from a note). */
 .chat-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .chat-link:hover { color: var(--fg); }
+/* The search page's "Try again": padding gives the target its height (24px and more, 44px for a finger) and the equal
+   margin gives it back, so the sentence keeps its line height. */
+.chat-search-unanswered p { overflow-wrap: anywhere; }
+.chat-search-retry { display: inline-block; white-space: nowrap; padding: 4px 6px; margin: -4px -6px; border-radius: 6px; }
+.chat-search-retry:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.chat-search-retry[aria-disabled="true"] { opacity: .5; cursor: default; }
+@media (pointer: coarse) { .chat-search-retry { padding: 12px 6px; margin: -12px -6px; } }
 /* The tasks page's one corner radius: its search, its buttons and a selected block. */
 .chat-tasks { --task-radius: 10px; }
 /* THE TASKS PAGE (`#/tasks`, task-list.tsx): the filters on a line of their own, then the search and Stop all, a header per session. */
@@ -1852,6 +1859,8 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 .chat-tasks-btn { position: relative; }
 .chat-tasks-n { margin-left: 3px; font-size: .8em; font-variant-numeric: tabular-nums; }
 .chat-search-empty { padding: 8px 12px; color: var(--fg-faint); }
+/* With no count between them, the sentence stands off from the note above it as the count does. */
+.chat-search-unanswered + .chat-search-empty { margin-top: 26px; }
 .chat-search-list { list-style: none; margin: 0; padding: 0; }
 .chat-search-row {
     display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 13px 12px; border: none; border-radius: 12px;

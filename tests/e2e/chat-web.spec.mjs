@@ -7691,3 +7691,298 @@ test("a detached task's ask that carries a site draws the excerpt with the call 
     expect(errors, "no page errors").toEqual([]);
     await page.close();
 });
+
+// --- the search page: a device that could not answer (#2829) ---
+
+const UNANSWERED = (name) => `${name} could not answer, so its older sessions are missing here. Try again`;
+/** The runtime's own words for the failure, which the page is not to show. */
+const RUNTIME_ERROR = "index-blew-up-7f3a";
+
+/** The search page over the demo world, without the runtimes in `without`, and with `sessions.list` and
+ *  `sessions.search` refused by every runtime named in `__down` (with `__laterOnly`, only past the first page). */
+async function openSearch({ down = [], without = [], viewport = DESKTOP, touch = false } = {}) {
+    const { page, errors } = await open(viewport, "", null, touch);
+    await page.evaluate(({ down, without, message }) => {
+        const fake = globalThis.__chatFake;
+        for (const id of without) fake.removeRuntime(id);
+        globalThis.__down = new Set(down);
+        const refuse = (c) => (globalThis.__down.has(c.runtime) && (!globalThis.__laterOnly || c.before != null) ? { ok: false, error: { code: "unavailable", message } } : undefined);
+        fake.handlers["sessions.list"] = refuse;
+        fake.handlers["sessions.search"] = refuse;
+    }, { down, without, message: RUNTIME_ERROR });
+    await page.evaluate(() => { location.hash = "#/search"; });
+    const search = page.locator(".chat-search");
+    await expect(search.locator("input")).toBeVisible();
+    return {
+        page, errors, search,
+        input: search.locator("input"),
+        notes: search.locator(".chat-search-unanswered p"),
+        retry: search.getByRole("button", { name: "Try again" }),
+        rows: search.locator(".chat-search-row"),
+        empty: search.locator(".chat-search-empty:not(.chat-wait)"),
+        label: search.locator(".chat-search-label"),
+    };
+}
+/** A session only `runtime`'s archive holds, so it is on the page only if that runtime answered. */
+const archived = (page, runtime, hash, title, lastTs = 1000) => page.evaluate(({ runtime, hash, title, lastTs }) => {
+    globalThis.__chatFake.archive.set(`${runtime}:${hash}`, { summary: { id: { runtime, hash }, kind: "chat", status: "done", createdTs: lastTs, lastTs, title, pendingApprovals: 0, saved: true }, events: [] });
+}, { runtime, hash, title, lastTs });
+/** Hold the answer to every list or search command matching `match` until `__release()`; `__answered` counts the rest. */
+const holdAnswers = (page, match) => page.evaluate((match) => {
+    const fake = globalThis.__chatFake, send = fake.send.bind(fake);
+    globalThis.__held = [];
+    globalThis.__answered = [];
+    globalThis.__release = () => { for (const go of globalThis.__held.splice(0)) go(); };
+    fake.send = async (c, o) => {
+        const r = await send(c, o);
+        if (!c.type.startsWith("sessions.")) return r;
+        if (Object.entries(match).every(([k, v]) => c[k] === v)) await new Promise((go) => globalThis.__held.push(go));
+        else globalThis.__answered.push(c.runtime);
+        return r;
+    };
+}, match);
+/** Two frames, for what an answer just delivered to be drawn: the absence asserted after it is then about that draw. */
+const drawn = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+/** Do `act` and say how many of the unanswered notes the FIRST redraw after it still holds. */
+const notesAtFirstRedraw = (page, act) => page.evaluate((act) => new Promise((resolve) => {
+    const root = document.querySelector(".chat-search");
+    new MutationObserver((_, o) => { o.disconnect(); resolve(root.querySelectorAll(".chat-search-unanswered p").length); }).observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
+    if (act.type !== undefined) {
+        const input = root.querySelector("input");
+        input.value = act.type;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+    } else [...root.querySelectorAll(".chat-search-devices button")].find((b) => b.textContent === act.chip).click();
+}), act);
+const searches = async (page) => (await commands(page)).filter((c) => c.type === "sessions.search" || c.type === "sessions.list");
+
+test("search: one device of two cannot answer, its name is shown and the other's results stay", async () => {
+    const { page, errors, search, input, notes, rows, label } = await openSearch({ down: ["lab-box"], without: ["desk-pc"] });
+    await input.fill("gluten");
+    await expect(notes).toHaveText([UNANSWERED("Lab box")]);
+    await expect(rows).toHaveCount(2);
+    await expect(label).toHaveText("2 matches");
+    await expect(search).not.toContainText(RUNTIME_ERROR);
+    await expect(page.locator(".chat")).not.toContainText(RUNTIME_ERROR);
+    // Above the results: the note's box ends before the first row's begins.
+    const [note, first] = [await notes.boundingBox(), await rows.first().boundingBox()];
+    expect(note.y + note.height).toBeLessThanOrEqual(first.y);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: the only device asked cannot answer, and neither \"Nothing matches\" nor \"0 matches\" is drawn", async () => {
+    const { page, errors, search, input, notes, empty, label } = await openSearch({ down: ["laptop"], without: ["lab-box", "desk-pc"] });
+    await input.fill("zzqq");
+    await expect(notes).toHaveText([UNANSWERED("Work laptop")]);
+    await expect(search.locator(".chat-wait")).toHaveCount(0);
+    await expect(empty).toHaveCount(0);
+    await expect(label).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: \"Nothing matches\" waits until every device asked has answered", async () => {
+    const { page, errors, input, empty } = await openSearch({ without: ["desk-pc"] });
+    await holdAnswers(page, { type: "sessions.search", runtime: "lab-box" });
+    await input.fill("zzqq");
+    await expect.poll(() => page.evaluate(() => globalThis.__held.length)).toBe(1);
+    await expect.poll(() => page.evaluate(() => globalThis.__answered.includes("laptop"))).toBe(true);
+    await drawn(page);
+    expect(await empty.count()).toBe(0);
+    await page.evaluate(() => globalThis.__release());
+    await expect(empty).toHaveText("Nothing matches “zzqq”.");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+for (const [after, first, down] of [["a query a device could not answer", "gluten", ["lab-box"]], ["a query with no matches", "zzqq", []]]) {
+    test(`search: after ${after}, no draw says anything of the next query before a device answers it`, async () => {
+        const { page, errors, input, notes, empty } = await openSearch({ down, without: ["desk-pc"] });
+        await input.fill(first);
+        await expect(down.length ? notes : empty).toHaveCount(1);
+        await holdAnswers(page, { type: "sessions.search" });
+        // Every draw is read, also one that the next draw replaces at once.
+        await page.evaluate(() => {
+            globalThis.__said = []; globalThis.__draws = 0;
+            const root = document.querySelector(".chat-search"), box = root.querySelector("input");
+            new MutationObserver(() => {
+                if (box.value !== "qqxx") return;
+                globalThis.__draws++;
+                for (const el of root.querySelectorAll(".chat-search-unanswered p, .chat-search-empty:not(.chat-wait)")) globalThis.__said.push(el.textContent);
+            }).observe(root, { childList: true, subtree: true, characterData: true });
+        });
+        await input.fill("qqxx");
+        await expect.poll(() => page.evaluate(() => globalThis.__held.length)).toBe(2);
+        await drawn(page);
+        expect(await page.evaluate(() => globalThis.__draws), "control: the draws were read").toBeGreaterThan(0);
+        expect(await page.evaluate(() => globalThis.__said)).toEqual([]);
+        await page.evaluate(() => globalThis.__release());
+        await expect(empty).toHaveText(down.length ? "No matches on the devices that answered." : "Nothing matches “qqxx”.");
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("search: trying again asks that device alone, and the note goes when it answers", async () => {
+    const { page, errors, input, notes, retry, rows } = await openSearch({ down: ["lab-box"], without: ["desk-pc"] });
+    await archived(page, "lab-box", "0abc0001", "Gluten on the lab box");
+    await input.fill("gluten");
+    await expect(notes).toHaveCount(1);
+    await expect(rows).toHaveCount(2);
+    const before = (await searches(page)).length;
+    await holdAnswers(page, { runtime: "lab-box" });
+    await page.evaluate(() => globalThis.__down.clear());
+    await retry.click();
+    // The note stays until the answer is in.
+    await expect(retry).toHaveAttribute("aria-disabled", "true");
+    await expect(notes).toHaveCount(1);
+    await page.evaluate(() => globalThis.__release());
+    await expect(notes).toHaveCount(0);
+    await expect(rows).toHaveCount(3);
+    expect((await searches(page)).slice(before)).toEqual([{ type: "sessions.search", runtime: "lab-box", query: "gluten", limit: 40 }]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: Try again pressed twice asks once", async () => {
+    const { page, errors, input, notes, retry } = await openSearch({ down: ["lab-box"], without: ["desk-pc"] });
+    await input.fill("gluten");
+    await expect(notes).toHaveCount(1);
+    const before = (await searches(page)).length;
+    await holdAnswers(page, { runtime: "lab-box" });
+    await page.evaluate(() => globalThis.__down.clear());
+    // Twice before the page can draw, then once more after it has.
+    await retry.evaluate((b) => { b.click(); b.click(); });
+    await expect(retry).toHaveAttribute("aria-disabled", "true");
+    await retry.click({ force: true });
+    await expect.poll(() => page.evaluate(() => globalThis.__held.length)).toBeGreaterThan(0);
+    await page.evaluate(() => globalThis.__release());
+    await expect(notes).toHaveCount(0);
+    expect((await searches(page)).length - before).toBe(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: a later page that fails keeps the results already shown, and trying again continues from there", async () => {
+    const { page, errors, search, input, notes, retry, rows } = await openSearch({ down: ["laptop"], without: ["lab-box", "desk-pc"] });
+    await page.evaluate(() => { globalThis.__laterOnly = true; });
+    for (let i = 0; i < 60; i++) await archived(page, "laptop", `0abc${1000 + i}`, `zzqq ${i}`, 1000 + i);
+    await input.fill("zzqq");
+    const toEnd = () => search.locator(".chat-sheet-scroll").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(async () => { await toEnd(); expect(await notes.count()).toBe(1); }).toPass();
+    await expect(rows).toHaveCount(40);
+    const failed = (await searches(page)).at(-1);
+    expect(failed.before).toBe(1020);
+    const before = (await searches(page)).length;
+    await page.evaluate(() => globalThis.__down.clear());
+    await retry.click();
+    await expect(notes).toHaveCount(0);
+    await expect(async () => { await toEnd(); expect(await rows.count()).toBe(60); }).toPass();
+    expect((await searches(page)).slice(before)).toEqual([failed]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: a new query or another device filter drops the note of the old one", async () => {
+    const { page, errors, input, notes, rows } = await openSearch({ down: ["lab-box"], without: ["desk-pc"] });
+    await input.fill("gluten");
+    await expect(notes).toHaveCount(1);
+    await page.evaluate(() => globalThis.__down.clear());
+    // Gone at the first redraw, before the typing has paused and anything is asked.
+    expect(await notesAtFirstRedraw(page, { type: "glute" })).toBe(0);
+    await expect.poll(async () => (await searches(page)).some((c) => c.query === "glute" && c.runtime === "lab-box")).toBe(true);
+    await expect(rows).toHaveCount(2);
+    await expect(notes).toHaveCount(0);
+    await page.evaluate(() => globalThis.__down.add("lab-box"));
+    await input.fill("sourdough");
+    await expect(notes).toHaveCount(1);
+    await page.evaluate(() => globalThis.__down.clear());
+    expect(await notesAtFirstRedraw(page, { chip: "Work laptop" })).toBe(0);
+    const before = (await searches(page)).length;
+    expect(await notesAtFirstRedraw(page, { chip: "All devices" })).toBe(0);
+    await expect.poll(async () => (await searches(page)).slice(before).some((c) => c.runtime === "lab-box")).toBe(true);
+    await drawn(page);
+    expect(await notes.count()).toBe(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: an answer that arrives after the query changed brings back no note and no results", async () => {
+    const { page, errors, input, notes, rows, empty } = await openSearch({ down: ["lab-box"], without: ["desk-pc"] });
+    await holdAnswers(page, { query: "gluten" });
+    await input.fill("gluten");
+    await expect.poll(() => page.evaluate(() => globalThis.__held.length)).toBe(2);
+    await page.evaluate(() => globalThis.__down.clear());
+    await input.fill("zzqq");
+    await expect(empty).toHaveText("Nothing matches “zzqq”.");
+    await page.evaluate(() => globalThis.__release());
+    await drawn(page);
+    expect(await notes.count()).toBe(0);
+    expect(await rows.count()).toBe(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: a device's name in the note is text, never markup", async () => {
+    const name = "<img src=x onerror=\"globalThis.__ran=1\"><b>Lab</b>";
+    const { page, errors, input, notes } = await openSearch({ down: ["lab-box"], without: ["desk-pc"] });
+    await page.evaluate((name) => globalThis.__chatFake.setRuntime("lab-box", { name }), name);
+    await input.fill("gluten");
+    await expect(notes).toHaveText([UNANSWERED(name)]);
+    await expect(notes.locator("img, b")).toHaveCount(0);
+    expect(await page.evaluate(() => globalThis.__ran)).toBeUndefined();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: nothing found and one device of two cannot answer says no matches on the devices that answered", async () => {
+    const { page, errors, input, notes, empty, label } = await openSearch({ down: ["lab-box"], without: ["desk-pc"] });
+    await input.fill("zzqq");
+    await expect(notes).toHaveText([UNANSWERED("Lab box")]);
+    await expect(empty).toHaveText("No matches on the devices that answered.");
+    await expect(label).toHaveCount(0);
+    // The sentence stands as far under the card as the count of matches would.
+    const card = await notes.last().boundingBox(), said = await empty.boundingBox();
+    expect(said.y - (card.y + card.height)).toBeGreaterThan(20);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("list: a device that cannot answer is named, and the sessions already held stay", async () => {
+    const { page, errors, search, notes, rows, label, empty } = await openSearch({ down: ["laptop"] });
+    const toEnd = () => search.locator(".chat-sheet-scroll").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(async () => { await toEnd(); expect(await notes.count()).toBe(1); }).toPass();
+    await expect(notes).toHaveText([UNANSWERED("Work laptop")]);
+    await expect(async () => { await toEnd(); expect(await rows.count()).toBe(56); }).toPass();
+    await expect(label).toHaveText("Recent");
+    await expect(empty).toHaveCount(0);
+    expect((await searches(page)).every((c) => c.type === "sessions.list")).toBe(true);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+for (const [kind, viewport, touch, min] of [["a mouse", DESKTOP, false, 24], ["touch", PHONE, true, 44]]) {
+    test(`search: Try again is reached by keyboard, shows its focus and is at least ${min}px for ${kind}${touch ? " @mobile" : ""}`, async () => {
+        const { page, errors, input, notes, retry } = await openSearch({ down: ["lab-box"], without: ["desk-pc"], viewport, touch });
+        await input.fill("gluten");
+        await expect(notes).toHaveCount(1);
+        const box = await retry.boundingBox();
+        expect(box.height).toBeGreaterThanOrEqual(min);
+        expect(box.width).toBeGreaterThanOrEqual(min);
+        // The whole of that box takes the press: nothing lies over its corners.
+        expect(await retry.evaluate((b) => {
+            const r = b.getBoundingClientRect();
+            return [[r.left + 6, r.top + 1], [r.right - 6, r.top + 1], [r.left + 6, r.bottom - 1], [r.right - 6, r.bottom - 1]].every(([x, y]) => b.contains(document.elementFromPoint(x, y)));
+        })).toBe(true);
+        await input.focus();
+        const focused = () => retry.evaluate((b) => document.activeElement === b);
+        for (let i = 0; i < 20 && !(await focused()); i++) await page.keyboard.press("Tab");
+        expect(await focused()).toBe(true);
+        expect(await retry.evaluate((b) => { const s = getComputedStyle(b); return `${s.outlineStyle} ${s.outlineWidth}`; })).toBe("solid 2px");
+        await page.evaluate(() => globalThis.__down.clear());
+        await page.keyboard.press("Enter");
+        await expect(notes).toHaveCount(0);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
