@@ -3,7 +3,7 @@
 // each carrier a cell parses to the mask of its parsed value, and a cell holding nothing registered keeps every byte.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tableFromArrays, tableToIPC, tableFromIPC, vectorFromArray, Utf8, LargeUtf8, Int64, Int32, Dictionary } from "apache-arrow";
+import { tableFromArrays, tableToIPC, tableFromIPC, vectorFromArray, Utf8, LargeUtf8, Int64, Int32, Dictionary, compressionRegistry, CompressionType, RecordBatchFileWriter } from "apache-arrow";
 import { parquetWriteBuffer } from "hyparquet-writer";
 
 const { deriveFakes, sessionFakeKey, namedForms, fakeServedText, fakeOverlap } = await import("../src/secret-fake.ts");
@@ -129,6 +129,29 @@ test("Arrow: a column the reader copied out of the table is refused in a sentenc
     });
 });
 
+test("Arrow: a value that contains U+0000 is not matched across two cells", async () => {
+    const cells = ["with", "nul-inside"], forms = await formsOf("with\u0000nul-inside");
+    const out = await fakeStoredTable("arrow-file", bufOf(tableToIPC(tableFromArrays({ text: vectorFromArray(cells, new Utf8()) }), "file")), forms);
+    assert.deepEqual([...tableFromIPC(new Uint8Array(out.buffer)).getChild("text")], cells);
+});
+
+test("Arrow: a column whose offsets alone are compressed is refused when a cell becomes shorter, and masked when none does", async (t) => {
+    // A codec that keeps what it was given and writes its number: the offsets get smaller, the text "does not" and stays as it is.
+    const kept = [], MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
+    const encode = (b) => b.includes(0x7b) ? new Uint8Array(b.length + 1) : Uint8Array.of(...MAGIC, kept.push(b.slice()) - 1, 0);
+    compressionRegistry.set(CompressionType.ZSTD, { encode, decode: (b) => kept[b[4]].slice() });
+    t.after(() => compressionRegistry.set(CompressionType.ZSTD, null));
+    const table = (cells) => bufOf(RecordBatchFileWriter.writeAll(tableFromArrays({ text: vectorFromArray(cells, new Utf8()) }), { compressionType: CompressionType.ZSTD }).toUint8Array(true));
+    const data = tableFromIPC(new Uint8Array(table(CELLS))).getChild("text").data[0];
+    assert.notEqual(data.valueOffsets.buffer, data.values.buffer, "control: the text lies in the table, its offsets do not");
+    await assert.rejects(fakeStoredTable("arrow-file", table(CELLS), FORMS), (e) => {
+        assert.equal(e.message, "column text is Utf8 stored compressed, which cannot be served with registered values replaced, so this table is not read.");
+        return e instanceof TableNotFaked;
+    });
+    const same = await fakeStoredTable("arrow-file", table(["filler", CELLS[7]]), FORMS);
+    assert.deepEqual([...tableFromIPC(new Uint8Array(same.buffer)).getChild("text")], ["filler", `{"k":"${FAKE}"}`]);
+});
+
 test("Arrow: a schema's metadata holding JSON text with the value refuses the read", async () => {
     const table = tableFromArrays({ text: vectorFromArray(["filler"], new Utf8()) });
     table.schema.metadata.set("pandas", CELLS[1]);
@@ -144,6 +167,13 @@ test("Parquet: a text column is masked cell by cell; a table holding nothing reg
     assert.equal(one.format, "arrow-stream", "one cell is enough");
     const clean = parquet(KEPT.map((i) => CELLS[i]));
     assert.equal((await fakeStoredTable("parquet", clean, FORMS)).buffer, clean);
+});
+
+test("Parquet: a column with no Arrow form that holds a value refuses the read, also when it is the only one that does", async () => {
+    const parquet = (k) => parquetWriteBuffer({ columnData: [{ name: "text", data: ["filler"], type: "STRING" }, { name: "odd", data: [{ k }], type: "JSON" }] });
+    await assert.rejects(fakeStoredTable("parquet", parquet(VALUE), FORMS), (e) => e instanceof TableNotFaked && /^column odd is JSON/.test(e.message) && !e.message.includes(VALUE));
+    const clean = parquet("filler");
+    assert.equal((await fakeStoredTable("parquet", clean, FORMS)).buffer, clean, "control: with no value in it the table is handed over");
 });
 
 test("delimited text: a quoted cell parses to the mask of its value, also when the value holds double quotes", async () => {

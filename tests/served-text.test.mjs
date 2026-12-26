@@ -274,6 +274,32 @@ test("many strings in one call read no more than one may past their own shares, 
     }
 });
 
+const TOKEN = `ghp_${"a1B2".repeat(9)}`;
+
+test("a GitHub token that is not registered is masked in a text with escapes: beside one, and spelled with them", async () => {
+    const forms = await formsOf(VALUE);
+    for (const text of [`{"a":"\\n${TOKEN}"}`, `{"a":"\\n${escaped(TOKEN)}"}`, `{"a":"\\n${TOKEN.slice(0, 20)}${escaped(TOKEN.slice(20))}"}`]) {
+        assert.deepEqual(JSON.parse(fakeServedText(text, forms)), { a: `\n${"*".repeat(TOKEN.length)}` }, text);
+    }
+});
+
+test("a text that starts with a byte order mark keeps it when something in it is masked", async () => {
+    const forms = await formsOf(VALUE);
+    assert.equal(fakeServedText(`\ufeff{"a":"${escaped(VALUE)}"}`, forms), `\ufeff{"a":"${forms[0].fake}"}`);
+});
+
+test("at the end of a cut text, the start of a GitHub token and of a form written in the other case are masked", async () => {
+    const URL = "http://box.example:3000/api", before = '{"a":"\\n';
+    const forms = await deriveFakes(key, namedForms([[{ slug: "window-ml-server", subs: [{ find: URL, put: "[server]", ci: true }] }]], []));
+    for (const [what, open] of Object.entries({
+        "a token's prefix": "ghp", "a token's body": TOKEN.slice(0, 20), "a token spelled with escapes": escaped(TOKEN.slice(0, 20)),
+        "the other case": "HTTP://Box.Example:30", "the other case, with escapes": escaped("HTTP://Box.Example:30"),
+    })) {
+        assert.match(fakeServedText(before + open, forms, true).slice(before.length), /^\*+$/, what);
+        assert.equal(fakeServedText(before + open, forms), before + open, `${what}: control, in a text that was not cut it stays`);
+    }
+});
+
 test("the fake written for an escaped value is the session's own: a write of it restores the value", async () => {
     const forms = await formsOf(VALUE);
     const written = fakeServedText(`{"a":"${escaped(VALUE)}"}`, forms);
