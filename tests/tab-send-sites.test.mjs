@@ -1,16 +1,24 @@
 // tab-send-sites.test.mjs — every send by tab id is listed with its kind: the sources are walked through the compiler and compared with a declared list, so a send that is not on it fails.
 //
 // The list is tests/fixtures/tab-send-sites.json, one row for each file, enclosing function and send: how many there are,
-// the kind, and `at` when a send written there narrows the tab (a frame, a document). What the finder counts is in
-// tab-send-finder.mjs. It reads what is written: it does not see a send made through a function received as a value
-// (a sender passed in as a parameter), a port that is not looked up in a map keyed by tab id, or a call of a function
-// that finds the tab itself (from a run's hash, say) rather than taking it as a parameter.
+// the kind (a list when it is more than one), and `at` when a send written there narrows the tab (a frame, a document).
+// Listed: every direct send, and each call of a wrapper whose caller gives what is sent, or that is named in the
+// finder's `ACTS`.
+//
+// What the finder does not see:
+// 1. a send made through a function received as a value (a sender passed in as a parameter);
+// 2. a port that is not looked up in a `Map<number, …Port…>` or a port-typed field, a reply on a port just connected included;
+// 3. a call of a function that finds the tab itself (from a run's hash, say) rather than taking it as a parameter;
+// 4. a wrapper whose tab parameter has a name outside the finder's `TAB_PARAM`;
+// 5. `tabs.update`, `tabs.reload`, `tabs.captureVisibleTab` and `debugger.detach`, which are not counted as sends;
+// 6. a send moved within one function: rows carry counts, not line numbers.
+// A function that sends something fixed is a wrapper only when `ACTS` names it: a call of another one is not listed.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { findSends, sourcesUnder, rows, KIND } from "./tab-send-finder.mjs";
+import { findSends, sourcesUnder, rows, KIND, ACTS } from "./tab-send-finder.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SOURCES = sourcesUnder(ROOT);
@@ -45,7 +53,11 @@ test("every use of the watched chrome members is one the finder follows", () => 
 });
 
 test("every kind listed is one of the finder's kinds, and every one of them is used", () => {
-    assert.deepEqual([...new Set(DECLARED.map((r) => r.kind))].sort(), Object.values(KIND).sort());
+    assert.deepEqual([...new Set(DECLARED.flatMap((r) => r.kind))].sort(), Object.values(KIND).sort());
+});
+
+test("each wrapper counted by name is still a function that takes a tab", () => {
+    assert.deepEqual(ACTS.filter((name) => !FOUND.wrappers.includes(name)), [], "a renamed or removed function is renamed or removed in ACTS");
 });
 
 test("a send added to a copy of a source is named as not listed", () => {
@@ -60,7 +72,7 @@ test("a send added to a copy of a source is named as not listed", () => {
 // --- the finder, on small sources ---
 
 /** What the finder says of one small source, or of several. */
-const of = (source) => findSends(typeof source === "string" ? { "src/a.ts": source } : source);
+const of = (source, acts) => findSends(typeof source === "string" ? { "src/a.ts": source } : source, acts);
 const sends = (source) => of(source).sites.map((s) => s.send);
 
 test("a source with no send has none", () => {
@@ -110,20 +122,29 @@ test("each way the finder cannot follow is reported", () => {
     for (const [name, source] of Object.entries(NOT_UNDERSTOOD)) assert.ok(of(source).unknown.length, name);
 });
 
-test("a call of a function that takes the tab is a send, across files and through an object", () => {
+test("a call of a function given the tab and what is sent is a send, across files and through an object", () => {
     const r = of({
         "src/a.ts": `export function tell(tabId: number, m: unknown) { return chrome.tabs.sendMessage(tabId, m); }
-            export function twice(tabId: number) { tell(tabId, 1); }`,
-        "src/b.ts": `import { tell as say, twice } from "./a";
-            interface Deps { mark(tab: number): void }
+            export function again(tabId: number, m: object) { tell(tabId, { m }); }
+            export function fixed(tabId: number, runId: string) { tell(tabId, { runId }); }`,
+        "src/b.ts": `import { tell as say, again, fixed } from "./a";
+            interface Deps { mark(tab: number, m: object): void }
             declare function use(d: Deps): void;
             declare const keep: (f: unknown) => void;
-            export function g() { say(1, 2); twice(3); keep(say); use({ mark: (tabId) => say(tabId, 0) }); }
-            export function h(d: Deps) { d.mark(4); }`,
+            export function g() { say(1, 2); again(3, {}); fixed(4, "r"); keep(say); use({ mark: (tabId, m) => say(tabId, m) }); }
+            export function h(d: Deps) { d.mark(4, {}); }`,
     });
-    assert.deepEqual(r.wrappers, ["src/a.ts tell", "src/a.ts twice", "src/b.ts mark"]);
+    assert.deepEqual(r.wrappers, ["src/a.ts again", "src/a.ts tell", "src/b.ts mark"]);
     assert.deepEqual(rows(r.sites).map((s) => `${s.in} ${s.send}${s.handed ? " handed" : ""} ×${s.count}`),
-        ["tell chrome.tabs.sendMessage ×1", "twice tell ×1", "g tell ×1", "g tell handed ×1", "g twice ×1", "g>mark tell ×1", "h mark ×1"]);
+        ["again tell ×1", "fixed tell ×1", "tell chrome.tabs.sendMessage ×1", "g again ×1", "g tell ×1", "g tell handed ×1", "g>mark tell ×1", "h mark ×1"]);
+});
+
+test("a function that sends something fixed is a wrapper only when it is named, and its kinds are a list", () => {
+    const source = `export function press(tabId: number) { chrome.tabs.sendMessage(tabId, { type: "A" }); chrome.debugger.attach({ tabId }, "1.3"); }
+        export function g() { press(1); }`;
+    assert.equal(of(source, []).sites.length, 2);
+    const call = of(source, ["src/a.ts press"]).sites.find((s) => s.in === "g");
+    assert.deepEqual(call.kind, [KIND.attach, KIND.message]);
 });
 
 test("a message posted to a port looked up by tab id is a send", () => {

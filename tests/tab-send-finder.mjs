@@ -21,7 +21,6 @@ export const KIND = {
     side: "to the side panel",
     devtools: "to the DevTools panel",
     port: "over a port kept for the tab",
-    several: "to more than one of these",
 };
 const API_KIND = {
     "tabs.sendMessage": "message", "tabs.sendRequest": "message", "tabs.connect": "connect",
@@ -31,6 +30,26 @@ const API_KIND = {
 };
 /** The port maps whose far end is known by name; another one's kind is `port`. */
 const PORT_KIND = { panelPorts: "side", devtoolsPorts: "devtools" };
+/** Wrappers counted by name: each acts in the page, and its caller does not hand it the message a send carries. */
+export const ACTS = [
+    "src/sw/card-focus-hold.ts holdCardFocus",
+    "src/sw/sw-cdp.ts cdpClick",
+    "src/sw/sw-cdp.ts cdpClickAimed",
+    "src/sw/sw-cdp.ts cdpEval",
+    "src/sw/sw-cdp.ts cdpKeyType",
+    "src/sw/sw-exec-task.ts armExecTask",
+    "src/sw/sw-exec-task.ts leaseExec",
+    "src/sw/sw-isolated-exec.ts runInCdpWorld",
+    "src/sw/sw-isolated-exec.ts runInUserScriptWorld",
+    "src/sw/sw-isolated-exec.ts runIsolatedExec",
+    "src/sw/sw-page-restore.ts restoreContentScripts",
+    "src/sw/sw-presence.ts injectForRun",
+    "src/sw/sw-presence.ts injectPageScripts",
+    "src/sw/sw-presence.ts injectRunTools",
+    "src/sw/trusted-click.ts clickOwnTarget",
+];
+/** Which argument of a send holds what is sent; `connect` and `attach` carry no message. */
+const PAYLOAD_ARG = { "tabs.sendMessage": 1, "tabs.sendRequest": 1, "tabs.executeScript": 1, "tabs.insertCSS": 1, "tabs.removeCSS": 1, "scripting.executeScript": 0, "scripting.insertCSS": 0, "scripting.removeCSS": 0, "userScripts.execute": 0, "debugger.sendCommand": 2 };
 /** The names a parameter that is a tab id, or holds one, goes by here. */
 const TAB_PARAM = /tabid|^tid$|^tab$|^t$|^o$|^to$|^from$|target|\bctx\b/i;
 const HOSTS = new Set(["globalThis", "self", "window"]);
@@ -134,11 +153,12 @@ function narrowing(api, call) {
 
 /**
  * Every send by tab id in `sources` (`{ file: text }`), as `{ file, in, send, kind, at?, handed? }`:
- * each call of a method of `SENDS`; each message posted to a port kept by tab id; each call of a WRAPPER, which is a
- * function with a parameter that names the tab of a send inside it (or of a wrapper called inside it); and each
- * wrapper handed on as a value. `unknown` lists the uses of the watched chrome namespaces that cannot be followed.
+ * each call of a method of `SENDS`; each message posted to a port kept by tab id; each call of a WRAPPER; and each
+ * wrapper handed on as a value. A wrapper is a function whose caller gives both the tab (a parameter) and what is sent
+ * to it (a parameter passed on as the message or as a value in it), or one of `acts`. `kind` is a list when a wrapper's
+ * sends are of more than one kind. `unknown` lists the uses of the watched chrome namespaces that cannot be followed.
  */
-export function findSends(sources) {
+export function findSends(sources, acts = ACTS) {
     const { checker, files } = programOf(sources);
     const rel = (node) => node.getSourceFile().fileName.slice("/x/".length);
     const unknown = [];
@@ -216,7 +236,7 @@ export function findSends(sources) {
         if (p.includes("[?]")) return say(node, "a chrome member named by a value");
         if (p.length >= 2 && ts.isCallExpression(parent) && parent.expression === top) {
             const api = `${p[0]}.${p[1]}`;
-            sends.push({ node: parent, send: `chrome.${api}`, kind: API_KIND[api], at: narrowing(api, parent), tab: parent.arguments[0] });
+            sends.push({ node: parent, send: `chrome.${api}`, kind: API_KIND[api], at: narrowing(api, parent), tab: parent.arguments[0], payload: parent.arguments[PAYLOAD_ARG[api]] });
             return;
         }
         if (onlyTested(top)) return;
@@ -260,7 +280,7 @@ export function findSends(sources) {
     for (const sf of files) walk(sf, (node) => {
         if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== "postMessage") return;
         const port = portOf(node.expression.expression);
-        if (port) sends.push({ node, send: `port of ${port.name}`, kind: PORT_KIND[port.name] ?? "port", tab: port.tab });
+        if (port) sends.push({ node, send: `port of ${port.name}`, kind: PORT_KIND[port.name] ?? "port", tab: port.tab, payload: node.arguments[0] });
     });
 
     // --- wrappers ---
@@ -336,6 +356,62 @@ export function findSends(sources) {
         });
     }
 
+    // --- the wrappers that count: the caller gives the tab and what is sent, or the function is listed ---
+    /** The parameter a value is, through constants and loops. */
+    function paramOf(expr, done = new Set()) {
+        const e = bare(expr);
+        if (!ts.isIdentifier(e)) return null;
+        let decl = symbolAt(e)?.valueDeclaration;
+        while (decl && ts.isBindingElement(decl)) decl = decl.parent.parent;
+        if (!decl || done.has(decl)) return null;
+        if (ts.isParameter(decl)) return decl;
+        done.add(decl);
+        if (!ts.isVariableDeclaration(decl)) return null;
+        const list = decl.parent.parent, from = ts.isForOfStatement(list) ? list.expression : constInit(decl);
+        return from ? paramOf(from, done) : null;
+    }
+    const isScalar = (type) => !!type && (ts.isUnionTypeNode(type) ? type.types.every(isScalar)
+        : [ts.SyntaxKind.StringKeyword, ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.BooleanKeyword, ts.SyntaxKind.UndefinedKeyword].includes(type.kind));
+    /** The parameters what is sent is made of: the value itself, or a value of the literal written there that is not an id or a flag by its type. */
+    function payloadParams(expr) {
+        if (!expr) return [];
+        const e = bare(expr);
+        if (!ts.isObjectLiteralExpression(e)) return [paramOf(e)].filter(Boolean);
+        return e.properties.flatMap((p) => {
+            const v = ts.isPropertyAssignment(p) ? p.initializer : ts.isShorthandPropertyAssignment(p) ? p.name : ts.isSpreadAssignment(p) ? p.expression : null;
+            const d = v && p.name?.getText() !== "target" && paramOf(v);
+            return d && !isScalar(d.type) ? [d] : [];
+        });
+    }
+    /** Whether `inner` is `fn`, or an unnamed function written in it (the one a factory returns). */
+    const ownParameter = (fn, inner) => inner === fn || (!nameOf(inner) && inside(inner, fn) && enclosing(inner).split(">").at(-1) === nameOf(fn));
+    const passes = new Map();   // function -> Set of the parameter indexes that are what it sends
+    /** Record the functions that name a send's tab by a parameter, when what is sent is a parameter too. */
+    function pass(tab, payloads) {
+        const tabs = paramsIn(tab).filter((p) => TAB_PARAM.test(p.name.getText()) && nameOf(p.parent));
+        // Both are the same function's: what a closure inside it is given is not given by its caller.
+        const sent = payloads.flatMap(payloadParams).filter((p) => tabs.some((t) => ownParameter(t.parent, p.parent)));
+        if (!tabs.length || !sent.length) return false;
+        let grew = false;
+        for (const p of tabs) if (!passes.has(p.parent)) { passes.set(p.parent, new Set()); grew = true; }
+        for (const p of [...tabs, ...sent]) {
+            const set = passes.get(p.parent), i = p.parent.parameters.indexOf(p);
+            if (set && sent.includes(p) && !set.has(i)) { set.add(i); grew = true; }
+        }
+        return grew;
+    }
+    for (let grew = true; grew;) {
+        grew = false;
+        for (const s of sends) if (pass(s.tab, [s.payload])) grew = true;
+        for (const [call, fn] of calls) {
+            if (!passes.has(fn)) continue;
+            const payloads = [...passes.get(fn)].map((i) => call.arguments[i]);
+            for (const i of tabParams.get(fn)) if (pass(call.arguments[i], payloads)) grew = true;
+        }
+    }
+    const nameAt = (fn) => `${rel(fn)} ${nameOf(fn)}`;
+    const counted = new Set([...wrappers].filter((fn) => passes.has(fn) || acts.includes(nameAt(fn))));
+
     // --- each wrapper's kind: what the sends and wrapper calls inside it reach ---
     const kinds = new Map([...wrappers].map((fn) => [fn, new Set(sends.filter((s) => inside(s.node, fn)).map((s) => s.kind))]));
     for (let grew = true; grew;) {
@@ -345,14 +421,14 @@ export function findSends(sources) {
             for (const k of kinds.get(callee)) if (!set.has(k)) { set.add(k); grew = true; }
         }
     }
-    const kindOf = (fn) => KIND[kinds.get(fn).size === 1 ? [...kinds.get(fn)][0] : "several"];
+    const kindOf = (fn) => { const all = [...kinds.get(fn)].map((k) => KIND[k]).sort(); return all.length === 1 ? all[0] : all; };
 
     const sites = [];
     const site = (node, send, kind, extra) => sites.push({ file: rel(node), in: enclosing(node), send, kind, ...extra });
     for (const s of sends) site(s.node, s.send, KIND[s.kind], s.at ? { at: s.at } : {});
-    for (const [call, fn] of calls) site(call, nameOf(fn), kindOf(fn));
-    for (const [node, fn] of handed) site(node, nameOf(fn), kindOf(fn), { handed: true });
-    return { sites, unknown, wrappers: [...wrappers].map((fn) => `${rel(fn)} ${nameOf(fn)}`).sort() };
+    for (const [call, fn] of calls) if (counted.has(fn)) site(call, nameOf(fn), kindOf(fn));
+    for (const [node, fn] of handed) if (counted.has(fn)) site(node, nameOf(fn), kindOf(fn), { handed: true });
+    return { sites, unknown, wrappers: [...counted].map(nameAt).sort() };
 }
 
 /** The sites as one row for each distinct one, with how many, in a fixed order: the form the declared list is written in. */
