@@ -281,7 +281,7 @@ test("runShape: --test-name-pattern beside files leaves the count at the file co
 
 test("runShape: a genre expands through the GENRES table, no argument is all of tests/, and a bare number or unknown name is unknown", () => {
     assert.deepEqual(runOf(testMjs("runner")), { files: 5, jobs: null });
-    assert.deepEqual(GENRES.runner.files, ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs", "live-rows.test.mjs"], "the runner genre holds the runner's five tests, not files another genre owns");
+    assert.deepEqual(GENRES.runner.files, ["live-rows.test.mjs", "test-cover.test.mjs", "test-index.test.mjs", "test-slot.test.mjs", "test-times.test.mjs"], "the runner genre holds the runner's five tests, not files another genre owns");
     assert.deepEqual(runOf(testMjs("live")), { files: 1, jobs: null });
     assert.deepEqual(runOf(testMjs("core", "live", "core")), { files: new Set([...GENRES.core.files, ...GENRES.live.files]).size, jobs: null }, "genres union their files; a repeated genre adds none");
     assert.deepEqual(runOf(testMjs()), { files: ALL.length, jobs: null });
