@@ -7792,6 +7792,9 @@ test("search: nothing found and one device of two cannot answer says no matches 
     await expect(notes).toHaveText([UNANSWERED("Lab box")]);
     await expect(empty).toHaveText("No matches on the devices that answered.");
     await expect(label).toHaveCount(0);
+    // The sentence stands as far under the card as the count of matches would.
+    const card = await notes.last().boundingBox(), said = await empty.boundingBox();
+    expect(said.y - (card.y + card.height)).toBeGreaterThan(20);
     expect(errors).toEqual([]);
     await page.close();
 });

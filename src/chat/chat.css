@@ -1859,6 +1859,8 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 .chat-tasks-btn { position: relative; }
 .chat-tasks-n { margin-left: 3px; font-size: .8em; font-variant-numeric: tabular-nums; }
 .chat-search-empty { padding: 8px 12px; color: var(--fg-faint); }
+/* With no count between them, the sentence stands off from the note above it as the count does. */
+.chat-search-unanswered + .chat-search-empty { margin-top: 26px; }
 .chat-search-list { list-style: none; margin: 0; padding: 0; }
 .chat-search-row {
     display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 13px 12px; border: none; border-radius: 12px;
