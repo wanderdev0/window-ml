@@ -120,6 +120,79 @@ test("a second press while the worker has not answered adds nothing more", T, as
     assert.equal(dialog(u) === null, true);
 });
 
+// --- an edit the worker refuses keeps its dialog ---
+
+const edits = (u) => u.ofType("POLICIES").filter((m) => m.payload.op === "edit");
+/** Settings → Permissions with the stored policy's edit dialog open and all of its changeable fields changed. */
+async function editing(answer) {
+    const u = await settings("Permissions", { answer: (m) => (m.type === "POLICIES" ? answer(m) : undefined) });
+    (await u.button("Edit", ".pol-row")).click();
+    await u.el(".chat-dialog");
+    const what = control(u, "What it does");
+    what.value = "deny";
+    fire(what, new u.win.Event("change", { bubbles: true }));
+    await u.type(control(u, "Label"), "typed label");
+    await u.type(control(u, "Rule"), "(c) => c.host ===");
+    return u;
+}
+const typed = (u) => ["What it does", "Applies to", "Label", "Rule"].map((label) => control(u, label).value);
+
+test("a refused Save keeps the dialog with what was typed and says why above its buttons, and not at the top of the section", T, async () => {
+    const u = await editing((m) => (m.payload.op === "edit" ? { error: "the rule does not parse" } : VIEW));
+    button(dialog(u), "Save").click();
+    await settled(u);
+    assert.equal(dialog(u) !== null, true, "the dialog stays open");
+    assert.deepEqual(typed(u), ["deny", "fetch", "typed label", "(c) => c.host ==="]);
+    const card = dialog(u).querySelector(".warn-card");
+    assert.equal(card?.querySelector(".warn-title").textContent, "Problem: this policy was not changed");
+    assert.match(card.textContent, /the rule does not parse/);
+    assert.equal(card.compareDocumentPosition(dialog(u).querySelector(".chat-dialog-actions")) & 4, 4, "the card stands above the buttons");
+    assert.equal(u.$$(".set-err").length, 0, "the section says it too");
+});
+
+test("Save after a refusal saves and closes the dialog, and a press while the worker has not answered saves nothing more", T, async () => {
+    const answers = [];
+    const u = await editing((m) => (m.payload.op === "edit" ? new Promise((r) => { answers.push(r); }) : VIEW));
+    button(dialog(u), "Save").click();
+    button(dialog(u), "Save").click();
+    await turns();
+    assert.equal(edits(u).length, 1);
+    answers[0]({ error: "not now" });
+    await settled(u);
+    button(dialog(u), "Save").click();
+    await turns();
+    assert.equal(edits(u).length, 2, "Save works again after a refusal");
+    answers[1](VIEW);
+    await settled(u);
+    assert.equal(dialog(u) === null, true, "a save the worker takes closes the dialog");
+});
+
+test("a press begun elsewhere and a held key do not press Save, and Cancel after a refusal discards", T, async () => {
+    const u = await editing((m) => (m.payload.op === "edit" ? { error: "no" } : VIEW));
+    const save = button(dialog(u), "Save");
+    mouse(u.win, save, "click", 1);
+    const held = new u.win.KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
+    fire(save, held);
+    await turns();
+    assert.equal(edits(u).length, 0);
+    assert.equal(held.defaultPrevented, true);
+    save.click();
+    await settled(u);
+    button(dialog(u), "Cancel").click();
+    await settled(u);
+    assert.equal(dialog(u) === null, true);
+    (await u.button("Edit", ".pol-row")).click();
+    await u.el(".chat-dialog");
+    assert.deepEqual(typed(u), ["allow", "fetch", "mine", "(c) => false"], "the next Edit starts from what is stored");
+    assert.equal(dialog(u).querySelector(".warn-card") === null, true, "with no old refusal");
+});
+
+test("a refused removal is still said at the top of the section", T, async () => {
+    const u = await settings("Permissions", { answer: (m) => (m.type !== "POLICIES" ? undefined : m.payload.op === "remove" ? { error: "it is in use" } : VIEW) });
+    (await u.el("button[aria-label='Remove policy mine']")).click();
+    assert.equal((await u.el(".set-err")).textContent, "it is in use");
+});
+
 // --- what it draws: the whole rule, and a page's strings as text ---
 
 test("the whole rule is in the Rule box, and an origin, tool name and hash in a refusal are text", T, async () => {

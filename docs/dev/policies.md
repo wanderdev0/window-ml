@@ -289,9 +289,9 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
   page tool card's "Make a policy from this" opens it filled, or plain where the literals make no source (`draftOf`). No
   message opens or refills it: the draft is a signal only that click sets (`fillPolicyDraft`). Focus starts on the card,
   and Add answers a pointer only when the press began on it, so a held key, a press begun before the dialog drew and a
-  double click's second press do nothing. A refused add stays in the dialog with what was typed; a refused edit or remove
-  is said at the top of the section. The dialog is drawn outside the settings body, so its fields are styled by
-  `.pol-field` (`sidebar.css`). Rows: `tests/settings-policy-dialog.test.mjs`, `tests/e2e/settings-forms.spec.mjs`.
+  double click's second press do nothing. A refused add or edit stays in its dialog with what was typed, and Save or Add
+  can be pressed again; a refused remove is said at the top of the section. The dialog is drawn outside the settings
+  body, so its fields are styled by `.pol-field` (`sidebar.css`). Rows: `tests/settings-policy-dialog.test.mjs`, `tests/e2e/settings-forms.spec.mjs`.
 - **The effective view** (`sessionPolicies(hash)`, `removeFromSession`; rows in `sw-policy-view.ts`, pure) answers `POLICIES`
   `{ op: "session", hash }` and `{ op: "removeChecked", hash, id, confirm? }`. A row's `wins`, `overrides` and `removal` are computed
   from strictness (the same order `judgeCall` applies), never from the layer; `tests/policy-effective-view.test.mjs` enumerates

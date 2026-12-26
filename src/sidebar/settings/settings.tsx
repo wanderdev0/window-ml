@@ -1201,23 +1201,34 @@ function usePolicies(): [PolicyView | null, (v: PolicyView) => void] {
  * @gallery person ask {"policy": {"id": "p5e6f7a", "scope": "global", "consumer": "sh", "effect": "ask", "source": "(c) => c.argv[0] === \"rm\"", "label": "ask before any rm", "origin": "person", "created": 1760000000000}}
  * @gallery person deny {"policy": {"id": "p4d5e6f", "scope": "global", "consumer": "fetch", "effect": "deny", "source": "(c) => c.kind === \"fetch\" && c.host === \"tracker.example\"", "label": "never reach tracker.example", "origin": "person", "created": 1760000000000}}
  */
-export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { policy: PolicyRecord; broken?: string; notDerived?: boolean; onEdit: (patch: PolicyPatch) => void; onRemove: () => void }) {
-    const [editing, setEditing] = useState(false);
+export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { policy: PolicyRecord; broken?: string; notDerived?: boolean; onEdit: (patch: PolicyPatch) => Promise<string | undefined> | void; onRemove: () => void }) {
+    // The open edit dialog and why its last Save was refused. `id` tells it from a dialog a late answer was for.
+    const [editing, setEditing] = useState<{ id: number; error?: string } | null>(null);
+    const opened = useRef(0);
+    const sending = useRef(false);
+    const open = (): void => setEditing({ id: ++opened.current });
     // A broken-policy card's "Edit policy" lands here with the dialog already open.
-    useEffect(() => { if (policyToEdit.value === policy.id) { policyToEdit.value = undefined; setEditing(true); } }, [policyToEdit.value, policy.id]);
+    useEffect(() => { if (policyToEdit.value === policy.id) { policyToEdit.value = undefined; open(); } }, [policyToEdit.value, policy.id]);
     // A `files` row is drawn by FilesRuleRow, so the effect here is always one of the three.
     const save = (v: PolicyValues): void => {
         const patch: PolicyPatch = {};
         if (v.effect !== policy.effect) patch.effect = v.effect;
         if (v.label !== policy.label) patch.label = v.label;
         if (v.source !== policy.source) patch.source = v.source;
-        setEditing(false);
-        if (Object.keys(patch).length) onEdit(patch);
+        if (!Object.keys(patch).length) { setEditing(null); return; }
+        // One save at a time: a second press while the worker has not answered sends nothing.
+        if (sending.current) return;
+        sending.current = true;
+        const id = editing!.id;
+        void Promise.resolve(onEdit(patch)).then((error) => {
+            sending.current = false;
+            setEditing((was) => (was?.id !== id ? was : typeof error === "string" ? { id, error } : null));
+        });
     };
     return (
         <div class="pol-row" data-policy-id={policy.id}>
             <RowHead name={<VisibleText text={policy.label} line />} actions={<>
-                <button class="test-btn" onClick={() => setEditing(true)}>Edit</button>
+                <button class="test-btn" onClick={open}>Edit</button>
                 <button class="perm-x" aria-label={visibleControlsLine(`Remove policy ${policy.label}`)} {...cursorTipPlain(visibleControlsLine(`Remove policy ${policy.label}`))} onClick={onRemove}>✕</button>
             </>} chips={[
                 <span class={`pol-effect pol-${policy.effect}`}>{policy.effect === "allow" ? "allows" : policy.effect === "ask" ? "asks" : "refuses"}</span>,
@@ -1231,9 +1242,9 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
             {broken ? <WarnCard tone="red" title="Problem: this policy is broken" class="pol-broken">Broken: <VisibleText text={broken} line />. It decides nothing until fixed.</WarnCard> : null}
             <Code text={policy.source} lang="javascript" visible="prose" noLinks />
             {editing
-                ? <PolicyDialog title="Edit policy" confirm="Save" errorTitle="" fixedConsumer
+                ? <PolicyDialog key={editing.id} title="Edit policy" confirm="Save" errorTitle="Problem: this policy was not changed" error={editing.error} fixedConsumer
                     initial={{ effect: policyEffectOf(policy.effect), consumer: policy.consumer, label: policy.label, source: policy.source }}
-                    onSubmit={save} onClose={() => setEditing(false)} />
+                    onSubmit={save} onClose={() => setEditing(null)} />
                 : null}
         </div>
     );
@@ -1317,7 +1328,10 @@ function Policies() {
             onRemove={(confirm) => removeFiles(p.id, confirm)} onCancel={() => setConfirming(null)} />
     ) : (
         <PolicyRow key={p.id} policy={p} broken={view.broken[p.id]} notDerived={view.notDerived?.includes(p.id)}
-            onEdit={(patch) => send({ op: "edit", id: p.id, ...patch })}
+            onEdit={(patch) => askPolicies({ op: "edit", id: p.id, ...patch }).then((r) => {
+                if (r?.view) { setView(r.view); setErr(""); return undefined; }
+                return r?.error ?? "The extension could not be reached.";
+            })}
             onRemove={() => send({ op: "remove", id: p.id })} />
     ));
     // One add at a time: a second press while the worker has not answered sends nothing.
