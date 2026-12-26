@@ -63,7 +63,6 @@ export const GONE_SENTENCE: Record<PreviewGone, string> = { gone: "This file is 
 /** Open the overlay for a file: replaces any file already open. @param name the file's name as the row shows it @param mount the folder on disk it is in, absent for the session's files @param from the control to focus on close; a step to another file keeps the one it was opened from */
 export function openFilePreview(key: SessionKey, path: string, name: string, mount?: string, from?: HTMLElement): void {
     if (from) returnTo = from;
-    else if (!filePreviewOpen.peek()) returnTo = null;
     const held = previewSteps.value;   // a list without this file is another folder's or session's
     if (held && (held.key !== key || held.mount !== mount || !held.items.some((s) => s.path === path))) previewSteps.value = null;
     filePreviewOpen.value = { key, path, name, ...(mount ? { mount } : {}) };
