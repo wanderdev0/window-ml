@@ -169,6 +169,25 @@ test("a write of the fake written for a value two levels down restores the file'
     assert.equal(new TextDecoder().decode(applySplice(written, file, parts)), new TextDecoder().decode(file));
 });
 
+test("a write of the fake to a file that holds the value only in an escaped spelling leaves the fake as written", async () => {
+    const forms = await formsOf(VALUE), enc = new TextEncoder(), dec = new TextDecoder();
+    const text = `{"a":"${escaped(VALUE)}"}`, written = enc.encode(fakeServedText(text, forms)), file = enc.encode(text);
+    const { parts, restored, literal: left } = resolveSlots(findSlots(written, forms), file, forms);
+    assert.deepEqual([parts, restored.size, left], [[], 0, 1]);
+    const landed = dec.decode(applySplice(written, file, parts));
+    assert.equal(landed, `{"a":"${forms[0].fake}"}`);
+    assert.ok(!landed.includes(VALUE) && !landed.includes(escaped(VALUE)));
+});
+
+test("a text past the budget does not parse: `json` is undefined and JSON.parse throws its ordinary error", async () => {
+    const run = "served-5", hex = VALUE.charCodeAt(0).toString(16).padStart(4, "0");
+    const out = `{"a":"\\u005c${"u005c".repeat(1e6)}u${hex}${VALUE.slice(1)}"}`;
+    const { value, meta } = await derefWhole(run, resolver({ id: "abc1234", tool: "fetch_url", kind: "json", out, t: 0, step: 1 }), "@tool:abc1234", []);
+    assert.ok(!value.includes(VALUE.slice(1)));
+    assert.equal(new DerefText(value, meta, async () => null).json, undefined);
+    assert.throws(() => JSON.parse(value), SyntaxError);
+});
+
 test("the work is bounded: 5 MB of backslashes keep every byte; where the budget ends before the escapes do, the rest of the text is masked, a value below that level with it", async () => {
     const forms = await formsOf(VALUE), slashes = "\\".repeat(5e6);
     assert.ok(fakeServedText(slashes, forms) === slashes);
