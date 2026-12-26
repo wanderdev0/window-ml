@@ -915,9 +915,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         workerVerify(runId, tabId, doc, req, verb, { ...await visionFacts(), hasTool: offered }, tabUrlNow, { stopped: turnStopped });
     /** Whether a script names `ml.dynamicTools` in a run that has it: one the worker built with the function surface on,
      *  while the setting is still on (docs/spec/FUNCTION_SURFACE.md, "The setting"). The one test behind the exec's
-     *  route, what its world binds and the read-only survey. A setting that cannot be read is off. */
+     *  route, what its world binds and the read-only survey. A setting that cannot be read counts as on here: the script
+     *  runs isolated, and each call reads the setting again. */
     const callsDynamicTools = async (js: unknown): Promise<boolean> => typeof js === "string" && namesDynamicTools(js) && p.builtBy === "worker" && p.functionSurface === true
-        && await getConfig().then((c) => c.functionSurface === true, () => false);
+        && await getConfig().then((c) => c.functionSurface === true, () => true);
     /** Where an approved exec of this run would go now (exec-routing.ts): the tab's site as the browser reports it, the
      *  isolation it offers, the call's `world`, and the default world (the stored setting, else the build's). */
     const execRoute = async (js: string, world: unknown): Promise<ExecRoute> => {

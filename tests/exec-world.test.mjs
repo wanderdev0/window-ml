@@ -217,9 +217,9 @@ const OLD_CONFIG = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-te
  * A worker-built run on SITE whose model sends each call in `calls` (`{ js, world? }`) to exec. `us`: user scripts
  * allowed (true) or not ("off"). `builtBy: "page"` starts the run the way a page does (START_RUN from the site, the
  * page's own exec tool), so its exec has no world but the page's. Returns every exec message the page was sent, what
- * the model read back, the routing records, and how many approvals were asked for.
+ * the model read back, the routing records, and how many approvals were asked for. `onCall(bg)` runs as each call is handed to the run.
  */
-async function worldRun(calls, { us = true, approved = true, config = {}, autoRO = false, builtBy = "worker" } = {}) {
+async function worldRun(calls, { us = true, approved = true, config = {}, autoRO = false, builtBy = "worker", onCall } = {}) {
     let n = 0, bg, approvals = 0;
     const cards = [];
     const ctx = vm.createContext({ console: { log() {}, info() {}, warn() {}, error() {}, debug() {} }, document: { title: "Site" } });
@@ -231,6 +231,7 @@ async function worldRun(calls, { us = true, approved = true, config = {}, autoRO
         onFetch: (call) => {
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             const c = calls[n++];
+            if (c !== undefined) onCall?.(bg);
             return c === undefined
                 ? jsonResponse({ choices: [{ message: { content: "done" } }] })
                 : jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: "exec", arguments: JSON.stringify(c) } }] } }] });
@@ -480,6 +481,15 @@ test("a survey that names ml.dynamicTools and needs the page before it reaches t
     assert.equal(on.approvals, 1);
     const off = await worldRun([{ js }], { autoRO: true, config: { functionSurface: false } });
     assert.deepEqual([off.execMsgs.filter((p) => p.readonlyTry).length, off.approvals], [1, 0]);
+});
+
+test("a survey that names ml.dynamicTools while the settings cannot be read has no page leg", T, async () => {
+    const unreadable = (bg) => { bg.context.chrome.storage.sync.get = () => Promise.reject(new Error("storage is gone")); };
+    const survey = (js) => worldRun([{ js }], { autoRO: true, config: { functionSurface: true }, onCall: unreadable });
+    const named = await survey("const t = document.title; return t // ml.dynamicTools");
+    assert.equal(named.execMsgs.length, 0, "nothing of it reaches the page");
+    const plain = await survey("return document.title");
+    assert.equal(plain.execMsgs.filter((p) => p.readonlyTry).length, 1, "control: a script that does not name it still has its page leg");
 });
 
 test("with the function surface off, a survey naming ml.dynamicTools keeps the page's leg and nobody is asked", T, async () => {
