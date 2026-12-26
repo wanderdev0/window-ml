@@ -1,0 +1,235 @@
+// send-stopped.test.mjs — a Stop pressed while a person's message is on its way to a run (docs/spec/MOVE_RUN.md, "A message on its way, and a move").
+//
+// Each row is a run in the real bundle, as in tests/send-during-move.test.mjs. A message is held on its way in the PDF
+// reader, before its turn starts, or while the page takes the run's tools back.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+    T, TEXT, PDF, STEP, ticks, until, held, hudOn, pageOn, sessionOf, world, settled, move, chatSend, hudSend, userCount, NOT_SENT, shownAs, judge,
+    holdModel, queuedUnderSend, queuedTab, reader, answered, exported, pageBuilt,
+} from "./send-during-move-world.mjs";
+
+const ALL = "Your message was not sent: you stopped all runs.";
+const ONE = "Your message was not sent: you stopped this session.";
+const stopAll = (w) => w.bg.send({ type: "CANCEL_ALL_RUNS" }, hudOn(7));
+const stopOne = (w, hash) => w.bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, hudOn(7));
+const stopChat = (w, hash) => w.command({ type: "session.cancel", session: sessionOf(hash) });
+const STOPS = [["Stop all", stopAll, ALL], ["a Stop on the session", stopOne, ONE]];
+const SENDERS = [["the chat page", chatSend], ["the in-page composer", hudSend]];
+/** What each surface answers a refused send: the chat page the whole sentence, the in-page composer the same. */
+const said = (answer) => ({ sent: answer.sent, said: answer.said });
+/** The not-sent lines in the run's step list. */
+const lines = (w, hash) => w.events(hash).filter((e) => e.event.kind === "agent-note" && NOT_SENT.test(e.event.text)).map((e) => e.event.text);
+
+/** A settled run with a message in the PDF reader. */
+async function onItsWay(send, over) {
+    const { w, hash } = await settled(over);
+    const r = reader(w);
+    const before = w.turns().length;
+    const sending = send(w, hash, TEXT, { files: [PDF] });
+    assert.ok(await until(() => r.asked() > 0), "the message is in the PDF reader");
+    return { w, hash, r, before, sending };
+}
+
+/** A second settled run, on tab 8. */
+async function secondRun(w) {
+    const at = w.turns().length;
+    const { hash } = await w.bg.context.__mlStartUserRunForTest(8, { task: "other", surface: "hud", maxSteps: 5 }, { keep: true });
+    assert.ok(await until(() => w.turns().length > at && w.idle(hash)() && w.row(hash)?.status === "done"), "the second run settles");
+    return hash;
+}
+
+// --- a message on its way when a Stop is pressed ---
+
+for (const [stop, press, sentence] of STOPS) for (const [who, send] of SENDERS) {
+    test(`${stop} takes back a message on its way from ${who}: no turn, the reason said, and the next message starts normally`, T, async () => {
+        const { w, hash, r, before, sending } = await onItsWay(send);
+        await press(w, hash);
+        r.answer();
+        const answer = await answered(w, hash, sending);
+        assert.deepEqual({ ...said(answer), hosted: w.turns().length - before, shown: shownAs(w, hash, TEXT).says.length }, { sent: false, said: sentence, hosted: 0, shown: 0 });
+        const { md, json } = await exported(w, hash);
+        assert.equal(md.includes(TEXT) || JSON.stringify(json.messages).includes(TEXT), false, "in neither export as sent");
+        assert.deepEqual(await judge(w, hash, { send: answer, before }), [], "the next message is delivered, and its history has no trace of the one taken back");
+        assert.ok(!JSON.stringify(w.turns().slice(before)).includes("you stopped"), "the sentence is for the person: no model request has it");
+    });
+
+    test(`${stop} while the page takes the run's tools back for ${who}'s message takes that message back`, T, async () => {
+        const { w, hash } = await settled();
+        const gate = held();
+        let adopting = false;
+        w.hooks.onAdopt = async () => { adopting = true; await gate.promise; };
+        const before = w.turns().length;
+        const sending = send(w, hash, TEXT);
+        assert.ok(await until(() => adopting), "the message waits on the page");
+        await press(w, hash);
+        gate.release();
+        assert.deepEqual({ ...said(await answered(w, hash, sending)), hosted: w.turns().length - before }, { sent: false, said: sentence, hosted: 0 });
+        assert.equal((await move(w, hash)).data, true, "and the run is not left starting");
+    });
+}
+
+test("the chat page's Stop takes back a message on its way to a settled session, and says it did", T, async () => {
+    const { w, hash, r, before, sending } = await onItsWay(chatSend);
+    assert.equal((await stopChat(w, hash)).ok, true);
+    r.answer();
+    assert.deepEqual({ ...said(await answered(w, hash, sending)), hosted: w.turns().length - before }, { sent: false, said: ONE, hosted: 0 });
+    assert.equal((await stopChat(w, hash)).ok, false, "control: with nothing on its way there is nothing to stop");
+});
+
+for (const [stop, press, sentence] of STOPS) {
+    test(`${stop} during a live turn takes back a message on its way to join it`, T, async () => {
+        const { w, hash } = await settled();
+        const model = holdModel(w);
+        assert.ok((await chatSend(w, hash, "go on")).sent);
+        assert.ok(await until(model.asked), "a turn is live");
+        const r = reader(w);
+        const before = w.turns().length;
+        const sending = chatSend(w, hash, TEXT, { files: [PDF] });
+        assert.ok(await until(() => r.asked() > 0));
+        await press(w, hash);
+        r.answer();
+        const answer = await sending;
+        model.release();
+        await until(w.idle(hash));
+        await ticks(200);
+        assert.deepEqual({ ...said(answer), carried: w.turns().slice(before).filter((b) => userCount(b, TEXT)).length }, { sent: false, said: sentence, carried: 0 });
+    });
+
+    test(`${stop} takes back a Continue on its way, which says it was the Continue`, T, async () => {
+        const w = world();
+        w.script.push(STEP);
+        const { hash } = await w.bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 1 }, { keep: true });
+        assert.ok(await until(() => w.idle(hash)() && w.row(hash)?.status === "capped"), "the run stops at its step limit");
+        const gate = held();
+        let adopting = false;
+        w.hooks.onAdopt = async () => { adopting = true; await gate.promise; };
+        const before = w.turns().length;
+        const going = w.command({ type: "session.continue", session: sessionOf(hash) });
+        assert.ok(await until(() => adopting));
+        await press(w, hash);
+        gate.release();
+        const answer = await going;
+        await ticks(150);
+        assert.deepEqual({ code: answer.error?.code, said: answer.error?.message, hosted: w.turns().length - before },
+            { code: "conflict", said: sentence.replace("Your message was not sent", "The run was not continued"), hosted: 0 });
+    });
+
+    test(`${stop} takes back both of two messages on their way to one session, each answered once`, T, async () => {
+        const { w, hash, r, before, sending } = await onItsWay(chatSend);
+        const second = hudSend(w, hash, "the second one", { files: [PDF] });
+        assert.ok(await until(() => r.asked() > 1));
+        await press(w, hash);
+        r.answer(); r.answer();
+        const answers = [said(await sending), said(await second)];
+        await until(w.idle(hash));
+        await ticks(200);
+        assert.deepEqual({ answers, hosted: w.turns().length - before, lines: lines(w, hash) }, { answers: [{ sent: false, said: sentence }, { sent: false, said: sentence }], hosted: 0, lines: [sentence] }, "the in-page one is also said in the step list, once");
+    });
+}
+
+test("Stop all takes back the messages on their way to every session", T, async () => {
+    const { w, hash, r, sending } = await onItsWay(chatSend);
+    const other = await secondRun(w);
+    const before = w.turns().length;
+    const second = chatSend(w, other, "to the other", { files: [PDF] });
+    assert.ok(await until(() => r.asked() > 1));
+    await stopAll(w);
+    r.answer(); r.answer();
+    assert.deepEqual([said(await answered(w, hash, sending)), said(await answered(w, other, second))], [{ sent: false, said: ALL }, { sent: false, said: ALL }]);
+    assert.equal(w.turns().length, before);
+});
+
+// --- what a Stop does not take back ---
+
+test("a Stop on one session leaves a message on its way to another alone", T, async () => {
+    const { w, hash, r, before, sending } = await onItsWay(chatSend);
+    const other = await secondRun(w);
+    await stopOne(w, other);
+    r.answer();
+    const answer = await answered(w, hash, sending);
+    assert.equal(answer.sent, true, answer.said);
+    assert.equal(w.turns().slice(before).filter((b) => userCount(b, TEXT)).length, 1);
+});
+
+for (const [stop, press] of STOPS) {
+    test(`a message sent after ${stop}, while the one it took back is still being read, is delivered`, T, async () => {
+        const { w, hash, r, before, sending } = await onItsWay(chatSend);
+        await press(w, hash);
+        const after = await chatSend(w, hash, "sent after the Stop");
+        assert.equal(after.sent, true, after.said);
+        r.answer();
+        assert.equal((await answered(w, hash, sending)).sent, false);
+        assert.deepEqual(w.turns().slice(before).map((b) => [userCount(b, "sent after the Stop"), userCount(b, TEXT)]), [[1, 0]]);
+    });
+
+    test(`a message ${stop} took back can be sent again as the same command, and starts one turn`, T, async () => {
+        const { w, hash } = await settled();
+        const r = reader(w);
+        const before = w.turns().length;
+        const command = { type: "session.send", session: sessionOf(hash), text: TEXT, files: [PDF], idempotencyKey: "same-key" };
+        const first = w.command(command);
+        assert.ok(await until(() => r.asked() > 0));
+        await press(w, hash);
+        r.answer();
+        const refused = await first;
+        assert.deepEqual({ ok: refused.ok, code: refused.error?.code }, { ok: false, code: "conflict" });
+        const again = w.command(command);
+        assert.ok(await until(() => r.asked() > 1), "it is not answered from the record of the first");
+        r.answer();
+        assert.equal((await answered(w, hash, again)).ok, true);
+        assert.deepEqual(w.turns().slice(before).map((b) => userCount(b, TEXT)), [1]);
+    });
+
+    test(`a move queued behind a message ${stop} takes back is still made`, T, async () => {
+        const { w, hash, r, sending } = await queuedUnderSend(chatSend);
+        await press(w, hash);
+        r.answer();
+        assert.equal((await answered(w, hash, sending)).sent, false);
+        assert.deepEqual({ tab: w.row(hash).page?.tabId, queued: await queuedTab(w, hash) }, { tab: 8, queued: undefined });
+    });
+}
+
+test("a move queued behind a message a Stop takes back meets its checks when it is made", T, async () => {
+    const { w, hash, r, sending } = await queuedUnderSend(chatSend);
+    const url = "https://elsewhere.example/";
+    w.tabs.find((t) => t.id === 8).url = url;
+    w.bg.commit(8, { documentId: "doc-8b", url });
+    await stopOne(w, hash);
+    r.answer();
+    await answered(w, hash, sending);
+    const dropped = (await w.bg.context.__mlRunLog.all()).filter((e) => e.run === hash && e.kind === "move-dropped").map((e) => e.reason);
+    assert.deepEqual({ tab: w.row(hash).page?.tabId, dropped }, { tab: 7, dropped: ["other-site"] });
+});
+
+// --- one answer a message ---
+
+for (const [what, presses, sentence] of [
+    ["a Stop pressed twice", [stopOne, stopOne], ONE], ["Stop all pressed twice", [stopAll, stopAll], ALL],
+    ["Stop all and then a Stop on the session", [stopAll, stopOne], ALL], ["a Stop on the session and then Stop all", [stopOne, stopAll], ONE],
+]) {
+    test(`${what} answers a message on its way once, for the first`, T, async () => {
+        const { w, hash, r, before, sending } = await onItsWay(hudSend);
+        for (const press of presses) await press(w, hash);
+        r.answer();
+        const answer = said(await answered(w, hash, sending));
+        assert.deepEqual({ answer, lines: lines(w, hash), hosted: w.turns().length - before }, { answer: { sent: false, said: sentence }, lines: [sentence], hosted: 0 });
+    });
+}
+
+// --- whose Stop it is ---
+
+test("a page's cancel of the run it built, and of a run it did not build, takes back no message on its way to the person's session", T, async () => {
+    const { w, hash } = await pageBuilt();
+    const own = await secondRun(w);
+    const r = reader(w);
+    const before = w.turns().length;
+    const sending = chatSend(w, own, TEXT, { files: [PDF] });
+    assert.ok(await until(() => r.asked() > 0));
+    for (const tab of [7, 8]) for (const runId of [hash, own]) await w.bg.send({ type: "PAGE_CANCEL_RUN", payload: { runId } }, pageOn(tab));
+    await ticks(50);
+    r.answer();
+    const answer = await answered(w, own, sending);
+    assert.equal(answer.sent, true, answer.said);
+    assert.equal(w.turns().slice(before).filter((b) => userCount(b, TEXT)).length, 1);
+});

@@ -191,7 +191,12 @@ and is never sent to a tab the run has left.
 - The send asks again where the run is before it starts and before it hosts (`stillHere`, `sw-run-start.ts`). A tab the
   browser replaced under a new id is followed; any other change refuses the message with its reason.
 - The hold and the queue are worker memory. The call that took the hold ends with the worker, so no run comes back held.
-- "Stop all" does not reach a message that is still on its way (#2852).
+- A Stop takes back the messages on their way. "Stop all" takes back every message whose turn has not started yet, and a
+  Stop on one session takes back that session's. Each is answered as a refused send: "Your message was not sent: you
+  stopped all runs." or "Your message was not sent: you stopped this session." The typed text stays in the composer, the
+  message is in no model request and no export as sent, and the run stays as the Stop left it. A message sent after the
+  Stop is delivered as usual. Continue counts as a message here: "The run was not continued: you stopped …". A move
+  queued behind such a message is still made.
 
 What the person reads, and when:
 

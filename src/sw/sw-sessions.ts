@@ -67,7 +67,7 @@ import { endTasks } from "./sw-tasks";
 import { recordHousekeeping, senderOrigin } from "./sw-housekeeping";
 import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
 import { afterTabEvents, pageHashFor, tabOriginOf } from "./page-session-map";
-import { MovedDuringSend, pageBuilder, RUN_CHANGED_TABS, RUN_CHANGED_TABS_CONTINUE, TurnNotHosted } from "./page-route";
+import { MovedDuringSend, pageBuilder, RUN_CHANGED_TABS, RUN_CHANGED_TABS_CONTINUE, SendStopped, TurnNotHosted } from "./page-route";
 import { TurnRefused } from "../session/turn-refused";
 import { archiveCall, lastFolderReport, onFolderChange, scheduleFolderSync, syncFolder } from "./sw-archive";
 import { archiveCompactionJob, archiveImageCompactor, compactionJob, compactionPaused, imageCompactor } from "./sw-image-compact";
@@ -457,7 +457,7 @@ export function configureSessionCommands(run: RunDeps): void {
                     // `RunMoved`'s sentence speaks of the tab it was typed on, and this message was typed on none.
                     .catch((e) => {
                         if (e instanceof MovedDuringSend) throw new TurnRefused(action === "send" ? RUN_CHANGED_TABS : RUN_CHANGED_TABS_CONTINUE);
-                        throw e instanceof TurnNotHosted ? new TurnRefused(e.message) : e;
+                        throw e instanceof TurnNotHosted || e instanceof SendStopped ? new TurnRefused(e.message) : e;
                     });
                 if (mine) return mine;
             }

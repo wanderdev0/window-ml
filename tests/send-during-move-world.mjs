@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { JSDOM } from "jsdom";
 import "./stub-css.mjs";
 
 const require = createRequire(import.meta.url);
@@ -271,4 +272,32 @@ export async function answered(w, hash, sending) {
     await until(w.idle(hash));
     await ticks(200);
     return answer;
+}
+
+let ui;   // the reducer and exporters, loaded once
+/** The sidebar's reducer and both exporters, over a DOM. */
+async function exporters() {
+    if (ui) return ui;
+    const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
+    const { window } = dom;
+    Object.assign(globalThis, { window, document: window.document, getComputedStyle: window.getComputedStyle, HTMLElement: window.HTMLElement, Node: window.Node, Event: window.Event });
+    const { onDebug } = await import("../src/sidebar/debug-reducer.ts");
+    const { sessionMap } = await import("../src/sidebar/store.ts");
+    const { serializeSession } = await import("../src/sidebar/export/export.ts");
+    const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
+    return (ui = { onDebug, sessionMap, serializeSession, sessionToJson });
+}
+
+/** What each export holds of a run, from the events the worker sent (a move's replay of them counted once). */
+export async function exported(w, hash) {
+    const { onDebug, sessionMap, serializeSession, sessionToJson } = await exporters();
+    sessionMap.clear();
+    const seen = new Set();
+    for (const { event } of w.events(hash)) {
+        const key = JSON.stringify(event);
+        if (!seen.has(key)) { seen.add(key); onDebug(structuredClone(event)); }
+    }
+    const s = sessionMap.get(hash);
+    assert.ok(s, "the reducer built the session");
+    return { md: serializeSession(s).md, json: sessionToJson(s).session };
 }

@@ -71,25 +71,48 @@ export function beginStart(runId: string, tabId: number): AbortController {
 /** How many sends and Continues are on their way to a run: from the message's arrival until it is delivered, refused or
  *  thrown. A move, a detach or a release that would take the run off its tab waits for it. A count rather than a start:
  *  a second message must not depend on whether the first is accepted. */
-const sendHolds = new Map<string, number>();   // state: plumbing: ends with the call that took it; a worker eviction ends both
+const sendHolds = new Map<string, Set<SendHold>>();   // state: plumbing: ends with the call that took it; a worker eviction ends both
 const holdEnded: Array<(runId: string) => void> = [];   // state: plumbing
+
+/** Which Stop took a message back: "Stop all", or a Stop on its one session. */
+export type StopReach = "all" | "session";
+
+/** One message on its way to a run. */
+export interface SendHold {
+    /** the Stop pressed while the message was on its way, when one was: its turn does not start */
+    stopped?: StopReach;
+    /** let go of the run; a second call does nothing */
+    release: () => void;
+}
 
 /**
  * Hold a run where it is while a message for it is on its way.
  * @param runId the run
- * @returns lets go of this hold; a second call does nothing
+ * @returns the hold, which a Stop marks ({@link stopSends})
  */
-export function holdForSend(runId: string): () => void {
-    sendHolds.set(runId, (sendHolds.get(runId) ?? 0) + 1);
-    let held = true;
-    return () => {
-        if (!held) return;
-        held = false;
-        const left = (sendHolds.get(runId) ?? 1) - 1;
-        if (left > 0) { sendHolds.set(runId, left); return; }
+export function holdForSend(runId: string): SendHold {
+    const holds = sendHolds.get(runId) ?? new Set<SendHold>();
+    sendHolds.set(runId, holds);
+    const hold: SendHold = { release: () => {
+        if (!holds.delete(hold) || holds.size) return;
         sendHolds.delete(runId);
         for (const f of holdEnded) f(runId);
-    };
+    } };
+    holds.add(hold);
+    return hold;
+}
+
+/**
+ * Take back the messages on their way: each one's send refuses it instead of starting its turn. A message sent later is
+ * not reached. A message two Stops reach is answered for the first.
+ * @param reach which Stop was pressed
+ * @param runId the one session a Stop was pressed on; every session when absent
+ * @returns how many were on their way
+ */
+export function stopSends(reach: StopReach, runId?: string): number {
+    const holds = runId === undefined ? [...sendHolds.values()].flatMap((s) => [...s]) : [...(sendHolds.get(runId) ?? [])];
+    for (const hold of holds) hold.stopped ??= reach;
+    return holds.length;
 }
 
 /** Whether a message is on its way to a run ({@link holdForSend}). */

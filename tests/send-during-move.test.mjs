@@ -8,14 +8,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { JSDOM } from "jsdom";
 import vm from "node:vm";
 import "./stub-css.mjs";
 import { RUN_DETACHED, RUN_MOVED } from "../src/sw/page-route.ts";
 import {
     T, STARTING, CHANGED_TABS, NOT_MOVED, TEXT, RESULT, PDF, PDF_DOC, UNREADABLE, PIXEL, ticks, micro, until, held, range, hudOn, pageOn, sessionOf,
     world, settled, move, chatSend, hudSend, userCount, NOT_SENT, shownAs, judge, pageBuilt, pageTurn, holdModel, queuedOnLiveTurn, queuedUnderSend,
-    queuedTab, notes, dropped, movedNotes, STEP, reader, holdMove, answered,
+    queuedTab, notes, dropped, movedNotes, STEP, reader, holdMove, answered, exported,
 } from "./send-during-move-world.mjs";
 
 const require = createRequire(import.meta.url);
@@ -358,34 +357,6 @@ test("of two sends in flight, the first refused for its file, the second is deli
 });
 
 // --- a message not sent, in the next turn and in the exports ---
-
-let ui;
-/** The sidebar's reducer and both exporters, over a DOM. */
-async function exporters() {
-    if (ui) return ui;
-    const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
-    const { window } = dom;
-    Object.assign(globalThis, { window, document: window.document, getComputedStyle: window.getComputedStyle, HTMLElement: window.HTMLElement, Node: window.Node, Event: window.Event });
-    const { onDebug } = await import("../src/sidebar/debug-reducer.ts");
-    const { sessionMap } = await import("../src/sidebar/store.ts");
-    const { serializeSession } = await import("../src/sidebar/export/export.ts");
-    const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
-    return (ui = { onDebug, sessionMap, serializeSession, sessionToJson });
-}
-
-/** What each export holds of a run, from the events the worker sent (a move's replay of them counted once). */
-async function exported(w, hash) {
-    const { onDebug, sessionMap, serializeSession, sessionToJson } = await exporters();
-    sessionMap.clear();
-    const seen = new Set();
-    for (const { event } of w.events(hash)) {
-        const key = JSON.stringify(event);
-        if (!seen.has(key)) { seen.add(key); onDebug(structuredClone(event)); }
-    }
-    const s = sessionMap.get(hash);
-    assert.ok(s, "the reducer built the session");
-    return { md: serializeSession(s).md, json: sessionToJson(s).session };
-}
 
 /** A message not sent: absent from the next turn's history; an export that shows its bubble shows the not-sent line too. */
 async function assertNotSent(w, hash, answer, text) {

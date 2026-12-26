@@ -595,6 +595,7 @@ const GENRES = {
         "send-during-move-gates.test.mjs",
         "send-during-move.test.mjs",
         "send-refused-composer.test.mjs",
+        "send-stopped.test.mjs",
     ] },
     nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: [
         "handover-offer.test.mjs",

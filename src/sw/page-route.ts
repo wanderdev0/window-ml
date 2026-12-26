@@ -13,6 +13,7 @@
 
 import { defineState } from "../state-registry";
 import { originOf } from "../site-access";
+import type { StopReach } from "./sw-runs";
 import { siteDecision } from "./sw-site-access";
 import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
 
@@ -52,6 +53,16 @@ export const RUN_CHANGED_TABS_CONTINUE = "This session changed tabs before it co
  *  says it on the tab it was typed on, and as {@link RUN_CHANGED_TABS} on the chat page. */
 export class MovedDuringSend extends RunMoved {
     constructor(detached: boolean) { super(detached ? RUN_DETACHED : RUN_MOVED); this.name = "MovedDuringSend"; }
+}
+
+/** A person's message, or their Continue, taken back by a Stop pressed while it was on its way: a {@link PageGone}, as
+ *  above. Its message is the whole sentence the person reads. */
+export class SendStopped extends PageGone {
+    constructor(reach: StopReach, action: "send" | "continue") {
+        super();
+        this.message = `${action === "send" ? "Your message was not sent" : "The run was not continued"}: you stopped ${reach === "all" ? "all runs" : "this session"}.`;
+        this.name = "SendStopped";
+    }
 }
 
 /** A person's message taken back because its turn was refused as it was hosted: a {@link PageGone}, so every refusal
