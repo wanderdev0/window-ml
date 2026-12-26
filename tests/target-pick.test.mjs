@@ -395,8 +395,9 @@ const NOTAB = runtime("local", { capabilities: { chat: true, agent: true, tabs: 
 const HALF = runtime("local", { capabilities: { chat: true, agent: true, tabs: true, detached: true } });
 const OLDER = runtime("local");
 
-/** The start page's form (`remember` and `noTab` both on) against `rt`, drawn and settled. */
-async function startForm(rt, { tabs = [tab(1, "one"), tab(2, "two")], store = fakeStore([{ ok: true, data: { tabs } }]), root = mount() } = {}) {
+/** The start page's form (`remember` and `noTab` both on) against `rt`, drawn and settled. Opening the picker asks for
+ *  the list again, so the store answers the same one each time. */
+async function startForm(rt, { tabs = [tab(1, "one"), tab(2, "two")], store = fakeStore(Array(4).fill({ ok: true, data: { tabs } })), root = mount() } = {}) {
     const pick = {};
     function P({ store, rt }) { const p = useTargetPick(store, rt, true, undefined, true, true); Object.assign(pick, p); return h("div", null, p.inline, p.urlField); }
     const redraw = async (next, s = store) => {
