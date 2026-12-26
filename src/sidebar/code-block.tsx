@@ -234,8 +234,6 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
     // noise. A mark or a note still numbers it, since those do name the line.
     const oneLine = !src.replace(/\n+$/, "").includes("\n");
     const plain = (!lineNumbers || oneLine) && markLine == null && !notes?.size && !pause.length && !slice;
-    if (plain && !tpls.length)
-        return <pre class="code" ref={preRef}><code class="hljs" {...on} dangerouslySetInnerHTML={{ __html: lk(html) }} /></pre>;
     // The preview is the block's sibling, so it is wherever the block is: a step's code, an approval card.
     const withPreview = (block: preact.JSX.Element) => !tpls.length ? block : <>
         {block}
@@ -243,7 +241,7 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
             render={(from) => <CodeBlock text={from} lang="jsx" links={links} visible={visible} />} />
     </>;
     const off = slice ? slice.first - 1 : 0;
-    let rows = htmlLines(html);
+    let rows = plain && !tpls.length ? [] : htmlLines(html);   // a plain block is drawn whole
     let rawLines = pause.length || tpls.length ? src.split("\n") : [];
     if (slice) {
         const all = src.split("\n");
@@ -264,7 +262,7 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
         return here.sort((a, b) => endCol(b) - endCol(a)).reduce((h, p) => boxLineHtml(h, n === p.line ? p.col : text.length - text.trimStart().length, endCol(p), n === p.line, n === p.endLine, p.who), ln);
     };
     // A block with no gutter keeps none for a template's sake.
-    if (plain) return withPreview(<pre class="code" ref={preRef}><code class="hljs" {...on} dangerouslySetInnerHTML={{ __html: rows.map(boxRow).filter((_, i) => drawn(i + 1 + off)).map(lk).join("\n") }} /></pre>);
+    if (plain) return withPreview(<pre class="code" ref={preRef}><code class="hljs" {...on} dangerouslySetInnerHTML={{ __html: tpls.length ? rows.map(boxRow).filter((_, i) => drawn(i + 1 + off)).map(lk).join("\n") : lk(html) }} /></pre>);
     return withPreview(
         <pre class="code numbered" ref={preRef}><code class="hljs" {...on}>
             {rows.map(boxRow).map(lk).map((ln, i) => !drawn(i + 1 + off) ? null : [
