@@ -714,7 +714,7 @@ merge-when-green's green check is unchanged.
 
 **The short jobs are folded where they share a runner's setup**, so a run submits fewer jobs against the account-wide
 cap of about 20 concurrent jobs (2026-12-23): `tools` also runs the component gallery's check and
-`tests/gallery.test.mjs` when the change can reach code (gated on `CODE`, replacing the `gallery` job); `hub-host`
+`tests/gallery.test.mjs` and `tests/clean-browser-orphans.test.mjs` when the change can reach code (gated on `CODE`, replacing the `gallery` job); `hub-host`
 runs the hub suite and the ml.sh host gate as two halves of one job, each gated on its own `changes` output; the
 isolated-bundle suites ride in unit shard 1. An ordinary code change submits 14 jobs instead of 16 (15 instead of 17
 when the hub or host filter matches; 16 instead of 18 on main). The required check names (`changes`,
