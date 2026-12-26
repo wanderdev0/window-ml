@@ -271,11 +271,7 @@ return 1`, { ns, inside: false });
 const A4_WANT_VALUE = [{ x: 1, y: 2 }, "{7}"];
 const A4_WANT_POINTS = { points: [[[0], [1, 2]]], total: 1, cut: false };
 const A4_CODE = "return [ml.Point(1, 2), {7}]";
-const A4_FAKE_DEFAULT = `seen = []
-def _ml_default(o):
-    seen.append(type(o).__name__)
-    return "HIJACKED"
-`;
+// A4a was dropped at #2904: the wrapper defines and reads no `_ml_default`; the epilogue's default is `_ml_pts.writable`, A4c's shadow of `_ml_pts`.
 const A4_FAKE_TYPES = `seen = []
 class FakeTypes:
     _fields = {object: ("a", "b")}
@@ -298,23 +294,6 @@ class FakePts:
         return True
 _ml_pts = FakePts()
 `;
-
-row("A4a: an approved cell binding _ml_default to a look-alike does not change what the epilogue serializes or lists", async () => {
-    const ctl = await ran(A4_CODE, { ns: namespace() });
-    assert.deepEqual(ctl.value, A4_WANT_VALUE, "control: a Point's dict beside a set through the default");
-    assert.deepEqual(ctl.points, A4_WANT_POINTS, "control points");
-    // The same approved cell binds the name, then the epilogue serializes its own result.
-    const same = await ran(`${A4_FAKE_DEFAULT}return [ml.Point(1, 2), {7}]`, { inside: false });
-    assert.deepEqual(same.value, A4_WANT_VALUE, "same cell: the epilogue's own default, not the cell's");
-    assert.deepEqual(same.points, A4_WANT_POINTS, "same cell: points listed as the control");
-    assert.equal((await ran("return len(seen)", { ns: same.ns, inside: false })).value, 0, "same cell: the look-alike never called");
-    // A following inside cell in the same namespace: the epilogue defines its own default again.
-    const ns = namespace();
-    await ran(`${A4_FAKE_DEFAULT}return 1`, { ns, inside: false });
-    const after = await ran("return [len(seen), ml.Point(1, 2), {7}]", { ns });
-    assert.deepEqual(after.value, [0, { x: 1, y: 2 }, "{7}"], "next inside cell: same serialization, look-alike not called");
-    assert.deepEqual(after.points, { points: [[[1], [1, 2]]], total: 1, cut: false }, "next inside cell: points listed");
-});
 
 row("A4b: an approved cell binding _ml_point_types to a look-alike does not change what the setup runs or lists", async () => {
     const ctl = await ran(A4_CODE, { ns: namespace() });
