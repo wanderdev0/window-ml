@@ -3,9 +3,9 @@
 /** The result text without the notes written to the model alone: why an exec ran in an isolated world and that its
  *  unquoted JSX template was read as a string (`sw-isolated-exec.ts`), how long `ml.sh` waited for the person
  *  (`sw-run-host.ts`) and which `ml.view.compile` calls failed unread (`unreadErrorsNote`, `sw-view-compile.ts`). An
- *  output embedded in an answer shows this; the step's own
- *  raw view keeps the full text, which is what the model saw. Each note is one parenthesised line at the start of its
- *  own line, matched by its opening words, so a result that merely mentions them mid-line is left alone. */
+ *  output embedded in an answer shows this; the step's own raw view keeps the full text, which is what the model saw.
+ *  Each note is one parenthesised line at the start of its own line, matched by its opening words, so a result that
+ *  merely mentions them mid-line is left alone. */
 export function withoutModelNotes(result: string): string {
     return result
         .replace(/\n*^\(Ran in an isolated world because[^\n]*\)[ \t]*$/gm, "")

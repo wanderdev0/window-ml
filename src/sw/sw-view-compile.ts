@@ -182,9 +182,9 @@ const UNREAD_ERRORS_CHARS = 600;
 /**
  * The line an exec's result ends with when a compile in it failed or was refused and the result does not say so: a
  * failed compile returns `{ errors }`, and a refused call that is not awaited rejects unseen, so either script reads as
- * one that made its view. A failure whose
- * first error the result already shows, as printed or inside a JSON string, is not repeated. One parenthesised line, so
- * `withoutModelNotes` takes it off again where a view reads the exec's result as JSON.
+ * one that made its view. A failure whose first error the result already shows, as printed or inside a JSON string, is
+ * not repeated. One parenthesised line, so `withoutModelNotes` takes it off again where a view reads the exec's result
+ * as JSON.
  * @param {(ViewCompileResult | { error: string })[]} answers What each compile of the exec answered, in order; `{ error }` for a refused call.
  * @param {string} result The exec's result, as the model gets it.
  * @returns {string} The note, or "" when every failure is in the result.
