@@ -831,7 +831,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // A minted reduction's pointer holds `text` alone, which is what a view compiled over it read: the embed draws
             // against that, not the result with its header.
             // A pointer that holds "" reads as the sentence, as the call it names did; a pipe that matched nothing does not.
-            const shown = text || (read("") === "" ? EMPTY_TEXT : "");
+            const shown = text || (v.tool !== DEREF_TOOL && read("") === "" ? EMPTY_TEXT : "");
             return { result: `${head}\n\n${shown}${derived}${soft}${pin}`, renderOut: derefRender(text), ...(derived ? { viewCopy: text } : {}), ...(took ? { scrubbed: took } : {}) };
         } catch (e) {
             // Any stage that fails throws with an actionable message — the pipe dialect's existing contract.
@@ -1483,7 +1483,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 // text can carry a heading or a note beside it, so there the cell's own value tells.
                 const empty = !!tr?.saidEmpty || (r?.type === "exec-out" && r.value === "" && !r.stdout && !r.error);
                 const fuller = fullerOutCopy(r);
-                const full = fuller && fuller.length > result.length ? fuller : undefined;
+                const full = fuller && fuller.length > (empty ? 0 : result.length) ? fuller : undefined;
                 if (full) heldChars = full.length;
                 // A stored whole (fetch_url past its preview, a cut `task tail`) is not in the render capture, so its own length is what the cut line names.
                 if (!tbl && value && value === tr?.textValue && typeof tr.textChars === "number" && tr.textChars > result.length) heldChars = Math.max(heldChars ?? 0, tr.textChars);
