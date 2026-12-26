@@ -576,7 +576,9 @@ and a 40 s suite took ten minutes. A rule each lane had to remember did not hold
 − 2): a queued run starts when free memory, less the 25% reserve and what the running runs planned and do not hold yet,
 leaves room for its minimum (2 workers for a unit run, 3 for a full suite, 1 for e2e) at the run's price, `base + slope × workers` fitted from
 past runs of the same command (else the kind's; rule of 2026-11-18, `priceFor`), and gets the workers that room buys.
-A price per worker (peak / workers) ratcheted, because a unit run's peak barely depends on its workers. One run at a time had twelve sessions' 6.5-minute suites queued behind
+A price per worker (peak / workers) ratcheted, because a unit run's peak barely depends on its workers; Python test files
+are the exception, each worker holds a Python of its own. A plain `node --test` ignored its grant until version 9 of the
+script, which starts it with `--test-concurrency=<workers granted>`. One run at a time had twelve sessions' 6.5-minute suites queued behind
 each other while the machine ran three workers. The queue is FIFO among the admissible (a small e2e probe passes a
 waiting suite only while the suite cannot start), and with nothing running the head always starts. Each footprint
 records how many runs shared the machine (`runs`), for a later tuning. Work that is not a test run but wants the memory
@@ -774,10 +776,11 @@ you are replacing.
 The incidents behind the rules above, one line each; the full story is in the section named.
 
 - **`core.hooksPath` does not clone, and its absence is silent.** (Builds, bundles and tests)
-- **Six absences are silent:** `node_modules`, `pyodide-wheels/` (`No module named 'numpy'` at run time),
+- **Seven absences are silent:** `node_modules`, `pyodide-wheels/` (`No module named 'numpy'` at run time),
   `pyodide-core/` (stock Pyodide; the fork's tests skip), `.env`
-  (`USE_ENV=1` dies on ENOENT), the `wmlhub` binary (thirty hub tests SKIP; `npm run fetch-hub`) and the
-  `wmlhost` binary (ml-sh-host.spec SKIPs; `npm run fetch-host`). (Builds,
+  (`USE_ENV=1` dies on ENOENT), the `wmlhub` binary (thirty hub tests SKIP; `npm run fetch-hub`), the
+  `wmlhost` binary (ml-sh-host.spec SKIPs; `npm run fetch-host`) and `gfm-reader/` (the export rows that read as
+  GitHub does skip; `npm run fetch-gfm-reader`). (Builds,
   bundles and tests)
 - **A FAILED build leaves `dist/` alone**, so a silenced failed build looks like a working one. (Builds, bundles and
   tests)

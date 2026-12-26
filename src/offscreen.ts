@@ -131,6 +131,7 @@ const filesList = filesListServer({
     open: () => filesReader.openChannel("files", { formsOnce: true }),
     attachedCount: async (session) => (await filesSource.attached(session)).length,
     agentCount: async (session) => (await agentFiles.stats(session)).files,
+    attachments: (session, detail) => filesReader.attachments(session, detail),
 });
 // files.thumbnail (files-thumb-serve.ts): one file a request, a fresh channel each time, the session the worker's word;
 // drawn in the image worker one at a time under a wall-clock cap (thumb-host.ts).
@@ -277,7 +278,7 @@ type WireStamp = { client: string; run: string | null; worker?: true };
 // service worker, its cap is the detached ceiling, its output is kept in `ring` for `task tail`, and a cancel reaches it
 // by that id. `stopOnStart` is a cancel that came before the cell started, done when it does. `cancel` answers that
 // cancel early when the run ended on its own before the kill: the run's own result is still on its way and is kept.
-const pending = new Map<number, { resolve: (r: PyResult) => void; timer: ReturnType<typeof setTimeout>; streamId?: string; armOnStart?: boolean; principal: string; wire?: WireStamp; spending?: boolean; bench?: boolean; started?: boolean; stopping?: boolean; stopWhy?: CellCancelWhy; cell?: string; detachedMaxMs?: number; ring?: KeptOutput; stopOnStart?: () => void; markSet?: boolean; cancel?: (a: CellCancelAnswer) => void; edits?: boolean; scope?: string }>();   // state: plumbing
+const pending = new Map<number, { resolve: (r: PyResult) => void; timer: ReturnType<typeof setTimeout>; streamId?: string; armOnStart?: boolean; principal: string; wire?: WireStamp; spending?: boolean; bench?: boolean; started?: boolean; stopping?: boolean; stopWhy?: CellCancelWhy; cell?: string; inside?: boolean; detachedMaxMs?: number; ring?: KeptOutput; stopOnStart?: () => void; markSet?: boolean; cancel?: (a: CellCancelAnswer) => void; edits?: boolean; scope?: string }>();   // state: plumbing
 /** One pending run, as `pending` holds it. */
 type PendingEntry = typeof pending extends Map<number, infer E> ? E : never;
 // THE `ml` WIRE (ML_WIRE.md): which worker a client handle's answers go back to. The handle is this
@@ -887,7 +888,7 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
         // START bound, and the worker's `started` (the user's cell is about to run) swaps in the script's cap.
         const timer = noTimeout || complete || bench?.reset ? (0 as unknown as ReturnType<typeof setTimeout>)
             : killAfter(id, PY_START_TIMEOUT_MS, `The Python sandbox did not start within ${PY_START_TIMEOUT_MS / 1000}s and was terminated.`, "start-timeout");
-        const entry: Parameters<typeof pending.set>[1] = { resolve, timer, streamId, ...(edits ? { edits: true } : {}), armOnStart: !(noTimeout || complete || bench?.reset), principal, wire, ...(bench?.persist && principal === "own" ? { bench: true } : {}),
+        const entry: Parameters<typeof pending.set>[1] = { resolve, timer, streamId, ...(edits ? { edits: true } : {}), ...(inside ? { inside: true } : {}), armOnStart: !(noTimeout || complete || bench?.reset), principal, wire, ...(bench?.persist && principal === "own" ? { bench: true } : {}),
             // The cap (the person's `detachedTaskMaxMin`, from the worker) is kept only for a leased cell: `cell` is the worker's alone.
             ...(cell !== undefined ? { cell, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}) } : {}) };   // streamId → the background can key live stdout chunks
         own = entry;
@@ -1213,7 +1214,9 @@ export function interruptCell(cell: string): Promise<CellCancelAnswer> {
         entry.cancel = done;
         entry.resolve = (r) => {
             was(r);
-            done(r.stopped === "restarted" ? { how: "killed", ...(entry.stopWhy ? { why: entry.stopWhy } : {}) } : { how: "interrupted" });
+            done(r.stopped === "restarted" ? { how: "killed", ...(entry.stopWhy ? { why: entry.stopWhy } : {}) }
+                // A cell inside the dialect hands its names over only when it finishes (python-dialect-run.ts).
+                : { how: "interrupted", kept: entry.inside && !r.ok ? "earlier" : "all" });
         };
         const go = () => {
             const flag = workers.get(entry.principal)?.flag;

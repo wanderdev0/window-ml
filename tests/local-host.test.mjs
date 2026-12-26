@@ -46,12 +46,12 @@ function portPair() {
 const RUNTIME = { id: "local", name: "This browser", kind: "browser", online: true, contractVersion: SESSION_CONTRACT_VERSION, capabilities: {}, grants: [{ scope: "view" }, { scope: "drive" }, { scope: "approve" }, { scope: "screen" }] };
 
 /** One background worker's life: its index and server, and optionally the sessions a previous one saved. */
-function worker(spawn, saved) {
+function worker(spawn, saved, answer) {
     const index = new SessionIndex({ runtime: "local", spawn });
     const commands = [];
     const server = new SessionServer(index, {
         runtime: () => RUNTIME,
-        command: async (c) => { commands.push(c); return { ok: false, error: { code: "unsupported", message: "not yet" } }; },
+        command: async (c) => { commands.push(c); return answer ? answer(c) : { ok: false, error: { code: "unsupported", message: "not yet" } }; },
         ...(saved ? { stored: async (hash) => saved.read(hash) } : {}),
     });
     if (saved) server.restored(index.restore(saved.rows()));
@@ -314,6 +314,30 @@ test("watch(): a sink hears every index change and every session's events with n
     assert.equal(streams.length, 2, "nothing after the stop");
 });
 
+// --- a worker restart: a session the new worker has not loaded yet is not a deleted one ---
+
+
+test("a worker restart whose store loads after the page reconnects says no kept session is gone", T, async () => {
+    const { world, timers, host } = setup();
+    world.current.server.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    const store = new ChatStore(host), gone = [];
+    store.onSessionGone((key) => gone.push(key));
+    store.start();
+    await flush();
+    const row = { summary: { ...store.index.value.get("local:aaaa0001"), saved: true }, count: 1 };
+
+    world.current = worker("w2");
+    world.ports.at(-1).kill();
+    timers.fire();
+    await flush();
+    world.current.server.restored(world.current.index.restore([row]));
+    await flush();
+    assert.ok(store.index.value.has("local:aaaa0001"), "listed again");
+    assert.deepEqual(gone, []);
+    store.dispose();
+    host.dispose();
+});
+
 // --- live streaming reaches a WATCHING page: the model's reply, and a tool's output as it works ---
 // A run streams two different things by two different routes, and both reach a page that is merely WATCHING only
 // through the index: the model's reply/thinking as `agent-stream`, and a tool's output as an `agent-step` delta
@@ -445,4 +469,114 @@ test("a files tree open across a worker restart lists again when the page resume
     off();
     store.dispose();
     host.dispose();
+});
+
+// --- a command given while the port is down and the reconnect only waits for its timer ---
+
+const TABS = { type: "tabs.list", runtime: "local" };
+const RAN = { ok: false, error: { code: "unsupported", message: "not yet" } };
+const RESTARTED = { ok: false, error: { code: "unavailable", message: "the extension's worker restarted" } };
+
+/** A host whose port just dropped, with a new worker behind the next connection and the 250 ms reconnect still waiting. */
+async function dropped(first) {
+    const s = setup(first);
+    await flush();
+    s.world.current = worker("w2");
+    s.world.ports[0].kill();
+    assert.equal(s.world.ports.length, 1, "nothing has reconnected yet");
+    return s;
+}
+
+test("a command given while the reconnect timer runs is sent once, on the new connection", T, async () => {
+    const { world, timers, host } = await dropped();
+    const answer = host.send(TABS);
+    assert.equal(world.ports.length, 2, "connected at once, no timer fired");
+    assert.deepEqual(await answer, RAN);
+    await flush();
+    assert.equal(timers.pending(), 0, "the waiting reconnect and the offline grace are both cancelled");
+    assert.equal(world.ports.length, 2);
+    assert.deepEqual(world.current.commands, [TABS]);
+    host.dispose();
+});
+
+test("a command sent before the connection dropped is refused as today and not sent again", T, async () => {
+    // The first worker never answers, so the command is received and still in flight when the port drops.
+    const first = worker("w1", undefined, () => new Promise(() => {}));
+    const { world, host } = setup(first);
+    await flush();
+    const inFlight = host.send({ type: "session.cancel", session: { runtime: "local", hash: "aaaa0001" } });
+    await flush();
+    assert.equal(first.commands.length, 1, "it reached the worker");
+    world.current = worker("w2");
+    world.ports[0].kill();
+    assert.deepEqual(await inFlight, RESTARTED);
+    // A later command opens the new connection; only that command goes over it.
+    assert.deepEqual(await host.send(TABS), RAN);
+    await flush();
+    assert.deepEqual(world.current.commands, [TABS]);
+    assert.equal(first.commands.length, 1);
+    host.dispose();
+});
+
+for (const [how, broken] of [
+    ["the new port disconnects", { server: { attach: (port) => queueMicrotask(() => port.disconnect()) } }],
+    ["connecting throws", { server: { attach: () => { throw new Error("Extension context invalidated."); } } }],
+]) {
+    test(`a command given while the reconnect itself fails (${how}) is refused, and the retry schedule goes on`, T, async () => {
+        const { world, timers, host } = await dropped();
+        const later = world.current;
+        world.current = broken;
+        const answer = await host.send(TABS);
+        assert.equal(world.ports.length, 2, "it tried at once");
+        assert.equal(answer.ok, false);
+        assert.equal(answer.error.code, "unavailable");
+        await flush();
+        world.current = later;
+        assert.equal(timers.fire().ms, 1000, "the next step of the backoff, and no 250 ms timer left beside it");
+        await flush();
+        assert.equal(world.ports.length, 3);
+        assert.equal(timers.pending(), 0);
+        assert.deepEqual(later.commands, [], "the refused command is not sent by the retry");
+        host.dispose();
+    });
+}
+
+test("a command given while the reconnect waits is posted after the re-subscriptions", T, async () => {
+    const { world, host } = setup();
+    host.sessions(() => {});
+    host.events({ runtime: "local", hash: "aaaa0001" }, () => {});
+    await flush();
+    world.current = worker("w2");
+    world.ports[0].kill();
+    const answer = host.send(TABS), posted = [];
+    world.ports[1].server.onMessage.addListener((m) => posted.push(m.type));   // a post arrives a microtask later
+    await answer;
+    assert.deepEqual(posted, ["sessions", "events", "cmd"]);
+    host.dispose();
+});
+
+test("two commands given while the reconnect waits go out in order, over one connection", T, async () => {
+    const { world, host } = await dropped();
+    const second = { type: "session.cancel", session: { runtime: "local", hash: "aaaa0001" } };
+    assert.deepEqual(await Promise.all([host.send(TABS), host.send(second)]), [RAN, RAN]);
+    assert.deepEqual(world.current.commands, [TABS, second]);
+    assert.equal(world.ports.length, 2);
+    host.dispose();
+});
+
+test("a command with an idempotency key, given while the reconnect waits, is sent once with the key it was given", T, async () => {
+    const { world, timers, host } = await dropped();
+    const command = { type: "session.send", session: { runtime: "local", hash: "aaaa0001" }, text: "and then?", idempotencyKey: "key-1" };
+    assert.deepEqual(await host.send(command), RAN);
+    await flush();
+    while (timers.fire()) await flush();
+    assert.deepEqual(world.current.commands, [command]);
+    host.dispose();
+});
+
+test("a disposed host opens no connection for a command, though a reconnect was waiting", T, async () => {
+    const { world, host } = await dropped();
+    host.dispose();
+    assert.equal((await host.send(TABS)).error.code, "unavailable");
+    assert.equal(world.ports.length, 1);
 });

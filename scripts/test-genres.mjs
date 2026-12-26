@@ -141,6 +141,8 @@ const GENRES = {
         about: "secrets: the registry, the scrub at each crossing, the length-preserving mask, and the secret input",
         files: [
             "code-reads-fakes.test.mjs",
+            "live-history-mask-run.test.mjs",
+            "live-history-mask.test.mjs",
             "registry-encryption.test.mjs",
             "registry-unreadable-run.test.mjs",
             "registry-unreadable.test.mjs",
@@ -166,11 +168,18 @@ const GENRES = {
             "cell-edits-run.test.mjs",
             "cell-edits-tool.test.mjs",
             "cell-edits.test.mjs",
+            "deleted-slot.test.mjs",
             "deref-file-names.test.mjs",
             "files-actions.test.mjs",
             "files-attached.test.mjs",
+            "files-attachments.test.mjs",
             "files-change-hint.test.mjs",
             "files-channel-fake.test.mjs",
+            "files-delete-attached.test.mjs",
+            "files-delete-journal.test.mjs",
+            "files-delete-store.test.mjs",
+            "files-deleted-path.test.mjs",
+            "files-deleted-slot-view.test.mjs",
             "files-dialogs.test.mjs",
             "files-host.test.mjs",
             "files-list-command.test.mjs",
@@ -277,6 +286,11 @@ const GENRES = {
             "task-waits.test.mjs",
         ],
     },
+    // The exports of a session (docs/dev/export.md): the Markdown and print documents, the JSON one with its schema.
+    export: {
+        about: "a session's exports: the Markdown file and the print document, what is text and what is Markdown in them, the JSON export and its schema",
+        files: ["export.test.mjs", "export-outside.test.mjs", "export-json.test.mjs", "export-schema.test.mjs", "export-volatile.test.mjs"],
+    },
     // Tables (docs/dev/wire-and-fetch.md, docs/plan/repl/ML_TABLE.md): the one table type and its parsers, a table's
     // summary, the `ml.table("…")` literals a cell names, and an `ml.table` answer made ready for the sandbox.
     table: {
@@ -319,6 +333,7 @@ const GENRES = {
     readonly: {
         about: "the read-only exec dialect (src/readonly-exec.ts) and the free members a survey calls",
         files: [
+            "current-page-run.test.mjs",
             "readonly-convert.test.mjs",
             "readonly-current.test.mjs",
             "readonly-dates.test.mjs",
@@ -588,6 +603,14 @@ const GENRES = {
         "crash-surface-panel.test.mjs",
         "crash-surfaces.test.mjs",
     ] },
+    send: { about: "a person's message on its way to a run: read by the model once or refused with a reason, around a move of the run, and the table that keeps one sent twice from arriving twice", files: [
+        "send-dedupe-sent.test.mjs",
+        "send-dedupe-worker.test.mjs",
+        "send-dedupe.test.mjs",
+        "send-during-move-gates.test.mjs",
+        "send-during-move.test.mjs",
+        "send-refused-composer.test.mjs",
+    ] },
     nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: [
         "handover-offer.test.mjs",
         "nav-arrival-host.test.mjs",
@@ -694,6 +717,7 @@ const GENRES = {
         "python-read-csv-nomount.test.mjs",
         "python-read-csv-worker.test.mjs",
         "python-run-namespace-py.test.mjs",
+        "python-sleep.test.mjs",
         "python-spend-queue.test.mjs",
         "python-table-charge.test.mjs",
         "python-worker-bridges.test.mjs",
@@ -705,6 +729,7 @@ const GENRES = {
         "redteam-ml-tasks-python.test.mjs",
         "redteam-page-tool-python.test.mjs",
         "redteam-python-callers.test.mjs",
+        "redteam-python-decimal.test.mjs",
         "redteam-python-dialect-buffer-args.test.mjs",
         "redteam-python-dialect-c-methods.test.mjs",
         "redteam-python-dialect-coverage.test.mjs",

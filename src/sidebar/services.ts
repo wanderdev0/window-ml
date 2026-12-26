@@ -12,7 +12,7 @@
 // sessions, `runtime:hash` in the chat page. An implementation that needs the bare hash takes it with `bareHash`.
 
 import type { SentFile } from "../contract/contract-run";
-import type { FileProgress } from "../session/session-host";
+import type { FileProgress, SessionAttachments } from "../session/session-host";
 import type { SendOutcome } from "./drafts";
 
 /** A small utility-model call the UI makes about a session: its title, a block summary, `explain` notes, an
@@ -40,6 +40,14 @@ export interface SidebarServices {
      *  session host asks the session's runtime (its `sideCalls` capability). Read during render, so an
      *  implementation over signals keeps the caller subscribed. */
     sideCalls(session: string): boolean;
+    /** The attached files a session holds and those deleted from it (`FilesListing.attachments`), for the places that show
+     *  a message's files and for the exports. Read during render, over a signal. Undefined means NOT KNOWN: a file is then
+     *  drawn as it was sent, never as deleted. */
+    sessionAttachments?(session: string): SessionAttachments | undefined;
+    /** Say that a view showing this session's files is mounted; returns what to call when it goes. Only a host that asks
+     *  for {@link SidebarServices.sessionAttachments} on demand has it (the panel, the overlay, the HUD card): the chat
+     *  page's store asks by itself. */
+    watchAttachments?(session: string): () => void;
     /** Is there a Python bench to open a script in? Only the extension frames have one today. */
     bench: boolean;
     /** answer an approval gate by the pending step's `seq`. `feedback` is a sentence that reaches the MODEL on a

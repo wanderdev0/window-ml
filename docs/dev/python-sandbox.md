@@ -300,7 +300,12 @@ worker drives with `autoApprovePython` on:
    and `list.sort` (`DIALECT_CALLERS`), the pandas methods that call an argument (`DIALECT_PANDAS_CALLERS`, classes
    included) and `os.walk`'s `onerror`. The fixed list is `DIALECT_CALLABLE_ARGS`,
    matched by identity, each entry with its reason; a function an approved cell wrote, a bound method and a partial are
-   not on it. Before the cell starts, `_ml_names` reads its compiled code and asks for a refused builtin it names (a name
+   not on it. **`decimal.Decimal` is accepted where the caller hands it exactly one argument** (`DIALECT_ONE_ARG_CLASSES`):
+   `map` with one iterable, `key=`, and `Series.map`, `Series.apply` and `DataFrame.map` with nothing else but `map`'s
+   `na_action=` (`DIALECT_ONE_VALUE_METHODS`). pandas 3.0.2 gives it one value per call: each element, or each category of
+   a categorical column, used or not; never the Series. A second argument would be a decimal context, so any other
+   argument asks, and so does every other caller (`filter`, `agg`, `groupby`, a list or a dict holding it). The class is
+   matched by identity with the one recorded at setup; a subclass and a class from a module loaded anew ask. Before the cell starts, `_ml_names` reads its compiled code and asks for a refused builtin it names (a name
    the cell certainly bound first is its own), for `.sort` read as a value or called with `*` or `**` (the bound method
    carries no check), and for a name an earlier cell left that holds a C method, an unadmitted builtin or an iterator that
    calls one, at any depth. A decimal context an earlier cell left asks when it is read. For what an
@@ -487,6 +492,24 @@ a Stop; before, it queued behind a runaway run on the worker's chain.
   `own` principal (`interruptBench`). No message can reach another namespace, a model's `python_exec` cell included.
   A model's cell is stopped by its own id (`PY_CANCEL`, `interruptCell`, docs/dev/async-calls.md "Mode 1 on
   `python_exec`"), over this same buffer.
+
+**A sleep is made of slices** (`SLEEP_INSTALL`, sleep.ts). An interrupt is seen between bytecodes, and one `time.sleep(30)`
+has none, so a Stop used to outlast the grace and cost the run its names. At boot, before the packages load, the worker
+replaces `time.sleep` with one that calls Pyodide's own for at most `SLEEP_SLICE_S` (50 ms) at a time against a monotonic
+deadline. `asyncio.sleep` is untouched: it yields already. In Chromium, a bench script's `time.sleep(12)` showed as stopped
+82 ms after the click (one sample on one machine, 2026-12-25).
+- **A Stop that arrives while a sleep hands its wait to the browser** ends the cell as a Stop. Pyodide raises it as a
+  `ConversionError`, mostly with no trace of the interrupt in its chain, so the wrapper turns every `ConversionError` of
+  Pyodide's own sleep into `KeyboardInterrupt`: that conversion failing for another reason would read as a Stop too (none
+  seen in 12,000 sleeps with no Stop). Only the sleep is covered: another wait that goes through Pyodide's `run_sync` is not.
+- **What ends a sleeping cell** is the cap that ends any cell, since a sleep costs no steps: `PY_TIMEOUT_MS` (15 s), or, for a
+  worker-hosted run's leased cell, the person's `detachedTaskMaxMin` (it detaches at its lease first). A cell run
+  unasked has no other bound on sleeping; today `import time` asks, so none sleeps.
+- **Arguments** give CPython's results, its errors included, but for one: infinity and a number past what C holds sleep until
+  the cap or a Stop, where CPython raises `OverflowError`.
+- **Which names are left** is said wherever a stop is reported (docs/spec/ASYNC_CALLS.md, ruling (b)). This build never
+  produces the sentence for a cell the sandbox says nothing of; it is the fallback.
+- **What still loses the names** is a C call that runs past the grace, and a cell that catches `KeyboardInterrupt` and goes on.
 
 **The bench editor's COMPLETION is Jedi, in the sandbox (`COMPLETE_HELPER`/`completeIn`, python-runtime.ts).**
 Static analysis of the script being typed — it is never RUN — so a sandbox that holds no state is no limit for

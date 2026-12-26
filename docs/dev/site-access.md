@@ -791,8 +791,8 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   `default`: never the script's, so the person's own run on an unapproved page keeps its survey); a new reason fails
   the classification row in `tests/exec-world.test.mjs` until it is placed. A page-built run
   refuses `"isolated"` in the worker's precheck, at the call, and on the page (`pageWorldRefusal`), and its survey is
-  not tried. `ml.current.env.exec` answers for an exec without `world` under the default; for a page-built run it uses
-  the page's world, so the page never learns the stored default.
+  not tried. `ml.current.env.exec` answers for an exec without `world` under the default. A run a page built has no
+  `ml.current`.
 - The approval card says the world when the call's `world` moves the exec away from where the default would run it
   (`worldCardNote`, the code block's note): "Runs in the page's own world, where the page's scripts can see and change
   it." or "Runs in an isolated world, hidden from the page's scripts." Under an isolated default, a page that steers the
@@ -1068,8 +1068,9 @@ a cancel or its tab closing. At worker start it clears every open tab, since an 
 The sites asking for access (PR 4) are drawn on the DEFAULT badge (no `tabId`), since they wait on no tab: a tab with
 start asks draws the sum of both, every other tab is reset to the default. A refused start (`notStarted`) is not counted.
 
-The popup's "This site" block offers the agent level's buttons (`AGENT_BUTTONS`, popup.ts), each a `SITE_ACCESS` edit
-`{ op: "agents", origin, level }`; none while the site approves its own actions, which is set in DevTools Settings only.
+The popup's "This site" card offers the agent level as a choice of off, ask and always (`AgentsLine`,
+`src/popup/site-card.tsx`), each a `SITE_ACCESS` edit `{ op: "agents", origin, level }`; a denied level offers Stop
+denying, and there is no choice while the site approves its own actions, which is set in DevTools Settings only.
 Its "Waiting for you" block lists this tab's start asks from `START_ASKS`, an extension-only message
 (`isExtensionSender`) that answers a tab's asks and, given `show`, sends `ML_SHOW_START_ASK` to that tab's top frame only
 when the ask is on that tab. The shell unfolds the run's card (`__mlShowRun`) without focusing it: a start card never
@@ -1103,11 +1104,12 @@ waits as a request to use window.ml. A page a running agent
 opened (Q17) is refused and recorded on the driving run (`recordNotStarted`), never shown as a request. Every change runs
 one at a time (`serially`), and a change to the lists from anywhere settles the requests it answers (`settleByLists`).
 
-The person answers in the popup's "Waiting for you" block (`requestRow`; self-approval only through the confirmation,
+The person answers in the popup's "Waiting for you" block (`src/popup/waiting.tsx`; self-approval only through the confirmation,
 whose Allow is disabled for a second) or in DevTools Settings, both through `ACCESS_REQUESTS`, an extension-only message
 that lists the waiting requests (each with `allowed`) or applies `{ origin, decision }` (checked by `isRequestDecision`) as the list edits
 `answerRequest` returns. An allowed site asking for agents is offered "Let it start agents" (the level becomes Ask each time) and Deny
 (agents Denied). Nothing opens a window or takes focus (rule 5).
+In the popup, a row or card that has just moved because a request was answered does not answer for a second.
 
 ## Traps
 

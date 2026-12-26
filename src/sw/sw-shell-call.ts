@@ -883,7 +883,8 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
     let req: { ref: string; path: string };
     try { req = parseShPut(args); } catch (e) { return failure(e); }
     // Another run's handle reads as one that does not exist: the refusal names nothing of that run's file.
-    const file = ctx.tokens.files.resolve(req.ref).file;
+    const found = ctx.tokens.files.resolve(req.ref), file = found.file;
+    if (found.deleted) return refuse("Refused", `ml.sh.put: ${found.error}`);
     if (!file) return refuse("Refused", `ml.sh.put: ValueMissing: ${req.ref} is not a file this run holds`);
     const origin = ctx.origin?.();
     if (!origin) return refuse("Refused", "ml.sh.put: where this run was started cannot be told, so the file is not written");

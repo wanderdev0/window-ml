@@ -23,6 +23,7 @@ import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibr
 import { lockdownReadonly } from "./lockdown";
 import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
 import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
+import { SLEEP_INSTALL } from "./sleep";
 import { makeRequester, type FilesShared } from "./files-wire";
 import { cellBoundary, cellDropped, onSpending } from "./cell-gate";
 import { cutText, shownText } from "./pkg-card";
@@ -157,6 +158,8 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
         // hook. Set before the lockdown, like every hook here.
         if (py._api) py._api.on_fatal = (e: unknown) => { fatalCause ??= String((e as Error)?.message ?? e); };
         if (interruptFlag) py.setInterruptBuffer(interruptFlag);
+        // A sleep a Stop can end, in a namespace of its own: before the packages, so a library that binds `sleep` gets this one.
+        { const own = py.globals.get("dict")(); try { py.runPython(SLEEP_INSTALL, { globals: own }); } finally { own.destroy(); } }
         // Every directory listing is charged to the cell running inside the dialect, before it lists (listing-charge.ts);
         // outside a run the fork's charge is nothing. Null on a core without the fork, which never runs a cell inside.
         const charge = restrictedCharge(py._module);
@@ -171,7 +174,7 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
             // A hidden file's refusal in the reader's words, not "Permission denied": the model acts on the text.
             py.runPython(FILES_OPEN_WORDS);
             const install = py.globals.get("_ml_files_install");
-            const sw = install((p: string | null | undefined) => mount.refusal(p ?? null));
+            const sw = install((p: string | null | undefined, missing?: boolean) => (missing ? mount.deletedSaid(p) : mount.refusal(p ?? null)));
             install.destroy?.();
             py.globals.delete("_ml_files_install");
             filesWords = (on: boolean) => { try { sw(on); } catch { /* the opens stay as they were */ } };

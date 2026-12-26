@@ -435,10 +435,11 @@ for (const name of READ_AFTER) {
         }
     });
 }
+// The task waits on an event nobody sets: a sleep's timer stays in the runtime after the cancel and holds the process.
 row("a task an approved cell left, which binds those names as it is cancelled, changes nothing of the points", async () => {
     const { ns, ...r } = await cell(`${LOOKALIKE}import asyncio
 async def late():
-    try: await asyncio.sleep(60)
+    try: await asyncio.Event().wait()
     finally:
         global ran
         ran = True

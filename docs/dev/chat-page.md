@@ -176,6 +176,12 @@ A feed outlives its subscription: reopening a session resumes from `position`, s
 The test for that counts what the host re-sent, because the reducer absorbs a repeated step by `seq` and the
 transcript alone cannot tell a resume from a full replay.
 
+**A command given while the port is down.** `LocalHost.send` does not wait out the backoff: when a reconnect only waits
+for its timer, it connects at once and posts the command once, after the re-subscriptions. A command already posted when
+the port dropped is answered `unavailable` and never posted again, since it may have run. When the attempt fails, the
+command is answered `unavailable` and the backoff goes on from its next step. `HubHost.send` has no such step: with no
+connection it answers `unavailable` while its retry timer runs. A subscription waits for the worker with no bound.
+
 **Paging back (`store.earlier`, `store.loadEarlier(key)`).** A `backfilled` with `from > 0` makes the session
 pageable: `earlier` holds `{ from, more, truncated, loading, error? }`, and `loadEarlier` asks
 `session.backfill { before: from }` quietly (a failure is kept on the state, drawn where the page would be). A page
@@ -593,7 +599,8 @@ from the event: the rows are held by the panel from dragstart, and the event mus
 Nothing is updated optimistically: `files-changed` re-lists.
 
 Download is about the file a row DRAWS (`drawnRow`): a handle folder holding one file is that file, though its key is the
-folder's. It saves through `services().saveFile`. The set of files being read is held outside the panel, so a panel that
+folder's. Delete on an attached file is about the drawn file too: the command takes `attached/<handle>/<name>`, and the row
+keeps the folder's key, so focus goes back to it. It saves through `services().saveFile`. The set of files being read is held outside the panel, so a panel that
 is closed and reopened still sends one read a file, and a failure is said only in the panel that asked.
 
 A save in which registered values were replaced (`masked` on the download) leaves a note in the panel of the

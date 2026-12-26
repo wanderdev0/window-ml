@@ -24,6 +24,8 @@ export interface DeleteRow {
     files?: number;
     /** how many hidden files removing this row removes, leaving out those that are selected rows (a hidden file's own row: 1) */
     hidden: number;
+    /** a file the person attached, which has a place in the conversation */
+    attached?: boolean;
 }
 
 /** Whether a key press belongs to an input method that is still composing (Enter picks a candidate, not the action). */
@@ -55,6 +57,13 @@ export const FILE_DIALOG_SAYS = {
         `This removes them and ${theFiles(files)} in the ${folders === 1 ? "folder" : "folders"}. It can't be undone.`,
     itIsHidden: "It is hidden from the model.",
     someHidden: (n: number): string => (n === 1 ? "1 of them is hidden from the model." : `${n} of them are hidden from the model.`),
+    /** an attached file's place in the conversation: the one row, every row, or `n` of several */
+    itsPlace: "Its place in the conversation will say it was deleted.",
+    theirPlaces: "Their places in the conversation will say they were deleted.",
+    somePlaces: (n: number): string => (n === 1
+        ? "1 of them has a place in the conversation, which will say it was deleted."
+        : `${n} of them have a place in the conversation, which will say they were deleted.`),
+    textStays: (n: number): string => `Text from ${n === 1 ? "it" : "them"} that is already in the conversation stays there.`,
     /** before the one row's name */
     moveOne: "Move ",
     moveMany: (n: number): string => `Move ${n} items`,
@@ -79,6 +88,14 @@ function hiddenLine(rows: readonly DeleteRow[]): string | null {
     return rows.length === 1 && rows[0]!.kind === "file" ? FILE_DIALOG_SAYS.itIsHidden : FILE_DIALOG_SAYS.someHidden(n);
 }
 
+/** What the dialog says about the attached files among the rows: their places in the conversation, and the text that stays. */
+function attachedLines(rows: readonly DeleteRow[]): string[] {
+    const n = rows.filter((r) => r.attached).length;
+    if (!n) return [];
+    const place = rows.length === 1 ? FILE_DIALOG_SAYS.itsPlace : n === rows.length ? FILE_DIALOG_SAYS.theirPlaces : FILE_DIALOG_SAYS.somePlaces(n);
+    return [place, FILE_DIALOG_SAYS.textStays(n)];
+}
+
 /**
  * The confirmation a delete of files or folders goes through, with the focus on Cancel.
  *
@@ -88,6 +105,9 @@ function hiddenLine(rows: readonly DeleteRow[]): string | null {
  * @gallery a folder {"inline": true, "rows": [{"name": "plots", "kind": "dir", "files": 40, "hidden": 0}], "busy": false, "refusals": []}
  * @gallery hidden files {"inline": true, "rows": [{"name": "scratch", "kind": "dir", "files": 12, "hidden": 3}], "busy": false, "refusals": []}
  * @gallery several rows {"inline": true, "rows": [{"name": "plots", "kind": "dir", "files": 4, "hidden": 1}, {"name": "out.json", "kind": "file", "hidden": 0}, {"name": "keys.env", "kind": "file", "hidden": 1}], "busy": false, "refusals": []}
+ * @gallery an attached file {"inline": true, "rows": [{"name": "report.pdf", "kind": "file", "hidden": 0, "attached": true}], "busy": false, "refusals": []}
+ * @gallery several attached files {"inline": true, "rows": [{"name": "report.pdf", "kind": "file", "hidden": 0, "attached": true}, {"name": "keys.env", "kind": "file", "hidden": 1, "attached": true}], "busy": false, "refusals": []}
+ * @gallery attached and agent files {"inline": true, "rows": [{"name": "report.pdf", "kind": "file", "hidden": 0, "attached": true}, {"name": "notes.txt", "kind": "file", "hidden": 0, "attached": true}, {"name": "out.json", "kind": "file", "hidden": 0}], "busy": false, "refusals": []}
  * @gallery hostile name {"inline": true, "rows": [{"name": "report\u202efdp.exe <img src=x> aVeryLongNameWithNoPlaceToBreakItAtAllaVeryLongNameWithNoPlaceToBreakItAtAll.txt", "kind": "file", "hidden": 0}], "busy": false, "refusals": ["The session's files could not be changed."]}
  */
 export function FilesDeleteDialog({ rows, busy, refusals, onConfirm, onClose, inline }: {
@@ -108,6 +128,7 @@ export function FilesDeleteDialog({ rows, busy, refusals, onConfirm, onClose, in
             <div id="fdlg-del-p">
                 <p class="fdlg-body">{deleteBody(rows)}</p>
                 {hidden ? <p class="fdlg-body">{hidden}</p> : null}
+                {attachedLines(rows).map((line) => <p key={line} class="fdlg-body">{line}</p>)}
             </div>
             {refusals.map((r, i) => <p key={i} class="chat-dialog-hint fdlg-wrap" role="alert"><VisibleText text={r} line /></p>)}
             <div class="chat-dialog-actions">

@@ -95,6 +95,7 @@ export const INVENTORY: readonly InventoryEntry[] = [
 
     // --- never: sessions and what a run leaves behind ---
     local("ml_session_", "chat", "a chat's resumable record, per chat: the session's archive row carries the same history (backup.md, \"Resuming a restored chat\")", "never", { prefix: true }),
+    local("ml_file_deletes", "run-state", "attached files whose delete is not finished here (FILE_MANAGE.md, \"The order of a delete\"): the backup reads each session with the delete already applied, and the stored bytes it names are this machine's", "never"),
     local("ml_bgrun_", "run-state", "a live run's resumable snapshot; a restored machine has no run to resume", "never", { prefix: true }),
     session("ml_answer:", "run-state", "a run's answer set, memory-lifetime", { prefix: true }),
     session("ml_session_folder:", "run-state", "an unsaved session's own folder under a workspace's window-ml-files/ (FILE_ATTACHMENTS.md, \"One folder per session\"), memory-lifetime: a saved session's is on its row", { prefix: true }),

@@ -46,6 +46,42 @@ own way. A third format = a third sink, not a third walker.
   hostile tool result or model reply can never inject markup. Disclosures are
   `<details open>`: a collapsed one prints as just its summary.
 
+**Text from outside.** A string handed to the export sink is text from outside and makes no markup; markup comes only
+from the sink's own verbs and from a value of type `Markdown` (`export-text.ts`). Four things are `Markdown`, each made
+by one function in `export.ts` that calls `asMarkdown`: the model's answer, its thought, its reasoning, and the person's
+own words. Everything else is a `Text` line, a code span inside one, or a code block: a tool's name, an address, an
+error, a note, what a `look` was sent and answered. In the Markdown file a line's markup characters get a backslash, a
+line break shows as its code point, and an underscore inside a word stays, so `a_b_c.py` reads as it is.
+
+The model's and the person's Markdown keeps its headings, links and code; its HTML tags are written as text, with `&lt;`
+for the bracket. Code stays byte for byte only where every Markdown reader takes it as code: a fence at the line's start,
+or one closed at its own indent, and a span nothing before it could take a backtick from (a link's address, a bare address,
+a table's cell). Elsewhere a tag inside code is written as text too. A fence the words leave open is closed at their end,
+and words whose fences readers could part on stand in a quote, which ends for each of them. "raw (as the model wrote it)"
+is a code block holding the words byte for byte; it stands beside an answer when the answer has citations or the Markdown
+file changed a byte of it.
+
+A cited value is text. It stands in the sentence, as a code span, only when it is plain (`standsInSentence`): at most 80
+characters on one line, made of letters, digits, single spaces and `. , : % + -`, with an underscore only between two
+ASCII letters or digits and a colon only after a word or inside a time. It ends in a letter, a digit or `%`, and is
+neither a numbered item's start nor a `www.` address. Such a value makes no markup even where the words around it take
+its span apart. Every other value gets a code block of its own, in both exports, so a value such as `a[0]` or `{"a":1}`
+leaves its sentence.
+
+A cited formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own. It is typeset only
+when every character is printable ASCII, so `x − y` with a typographic minus is shown as code. And one that Markdown
+could read as something else is a code block too (`citedMath`): it holds a character Markdown acts on, an address, a
+link's shape, a space at either end, or two underscores that stand as emphasis would, as in `\hat{x}_{1} + \hat{y}_{2}`.
+
+`tests/export-outside.test.mjs` has a row for each place and shape.
+The rows read the Markdown file with `marked` and with GitHub's own reader, cmark-gfm (`npm run fetch-gfm-reader`; the rows
+skip without it, and CI has it), and the print document with the reader that draws it.
+
+Three limits. A heading in an answer is a heading of the file, so an answer can write `## Step 9`. A bare address, a
+`www.` address, an `@name` or a `#number` in a line of text is still made a link by a reader that links those, such as
+GitHub. And text between two dollar signs is typeset by a reader that typesets it, as the print document does with the
+model's own words, and with those between `\(` and `\)` or `\[` and `\]`; a value cited there is part of the formula.
+
 **Three surfaces, one exporter (2026-09-24).** The chat page and the phone app export the same sessions with the
 same code, so what used to be `chrome.*` inline in `export.ts` now goes through the services seam
 (`sidebar/services.ts`): `saveFile` (a download in a browser, the share sheet on a phone), `printDoc`, `appVersion`
@@ -129,6 +165,11 @@ it must report its own measured eval time, or the span is the tool plus the netw
 absent and `fromUrl` still says where it was. Both exports write it as "resumed with no tab". It only accepts more, so
 `x-schemaVersion` stays 1; a consumer that generated models from the old file should regenerate, since the field becomes
 optional. `tests/export-json.test.mjs` and `tests/export-schema.test.mjs`, the UPGRADE and no-tab rows.
+
+**Schema widening, 2026-12-25 (no version bump).** `session.deletedFiles` is new and optional: the attached files the person
+deleted. The export writes a record only when every field of `ExportDeletedFile` is there with a value it can have (`turn` a
+whole number from 1, `size` a whole number from 0, `at` a time a date can hold, `by` "person"); any other is left out whole,
+never repaired, and with none left the key is absent.
 
 **Schema widening, 2026-12-05 (no version bump).** `ExportStep.resumeResult` (`true`) and `ExportStep.neverStarted` (tool names) are new and optional, and both are written only when present. `resumeResult`: the step's `result` is the line the RESUME gave the model in the tool's place, because the run was stopped (a worker eviction, a restart) while the call ran; the call may or may not have taken effect. `neverStarted`: calls of the same model reply that never started and were left out of what the model was sent after the resume, on the `resumeResult` step or on a step of its own (no tool; its `seq` is then the step number). The names come from the model, so every surface draws them as text. The sidebar and the HUD trace draw "No result: the run stopped while this call ran, and the resume told the model so. It may or may not have taken effect." under the Out and "Never started: <names> — not sent to the model after the resume." as a line (a step of its own renders just that line); the Markdown/PDF export writes the same sentence as a note and the names as a block labelled "Never started — not sent to the model after the resume". The result text stays shown as the model saw it. It only accepts more, so `x-schemaVersion` stays 1. `tests/sidebar-session.test.js` (section "a call the run was stopped on"), `tests/export.test.mjs`, `tests/export-json.test.mjs` and `tests/export-schema.test.mjs`, same section name.
 

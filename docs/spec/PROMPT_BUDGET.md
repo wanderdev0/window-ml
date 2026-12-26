@@ -959,3 +959,16 @@ only by a call that returns it. Characters, and tokens at four characters each.
 Nothing is added to a request. Once per cell whose stop ended the sandbox, the line about a person's Stop or a site's lost
 agent level is 28 or 27 characters longer, counted from the strings (about 7 tokens). Before, the model learned of the loss
 only from its next cell. The texts are in docs/spec/ASYNC_CALLS.md, ruling (b).
+
+## 2026-12-25: which names a stopped cell left (`keptNamesText`, `src/python/py-lease.ts`)
+
+Nothing is added to a request. Once per stopped cell, where "its names are kept." (19 characters) stood or nothing did, the
+model reads one clause of 59 to 66 characters (about 16 tokens). The old words were wrong for a cell run unasked, whose own
+names are not kept. The table of clauses and sites is in docs/spec/ASYNC_CALLS.md, ruling (b).
+
+## 2026-12-26: a navigate from no tab meets the person's move (`src/sw/no-tab-nav.ts`, TABLESS_RUN.md, part 3)
+
+Nothing is added to a request. Two answers to a `navigate` of a run with no tab, each paid once by the call that gets it:
+
+- No tab opened, since the person's move waits: 149 characters.
+- The tab opened while the person asked: 201 characters and the URL, where the usual answer is 103 and the URL.

@@ -10,7 +10,9 @@ import { thumbnailSessionFile } from "./sw-files-thumb";
 import { hintMountsTouched, panelMounts } from "./sw-files-mounts";
 import { setOnCallEnd } from "./sw-shell-call";
 import { previewSessionFile } from "./sw-files-preview";
-import { deleteSessionFile, renameSessionFile } from "./sw-files-manage";
+import { deleteSessionFile, renameSessionFile, setFileDeleteStore } from "./sw-files-manage";
+import { fileDeletesReady, forgetFileDeletes, withDeletes } from "./sw-file-deletes";
+import { isAttachedFilePath } from "../session/files-manage";
 import { readSessionFile } from "./sw-files-read";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
@@ -20,7 +22,7 @@ import { type MlDebugEvent } from "../contract/contract-debug";
 import { createReadback, STILL_STARTING, WAITS_FOR_READBACK } from "../session/readback";
 import { createCommandHandler, THIS_BROWSER, type CommandDeps, type PageOutcome } from "../session/session-commands";
 import { cancelBackgroundChat, configureBackgroundChats, forgetBackgroundChat, isBackgroundChat, releaseEvictedChatFiles, sendBackgroundChat, setBackgroundChatModel, startBackgroundChat } from "./sw-chat";
-import { readStoredText, releaseSessionValues, storeHeld } from "./sw-values";
+import { readStoredText, releaseFileKeys, releaseSessionValues, storeHeld } from "./sw-values";
 import { type StoredSession } from "../contract/contract-messages";
 import { SESSION_CONTRACT_VERSION, type Command, type CommandFrom, type CommandResult, type CommandType, type ArchiveCapability, type BlankStartCapability, type RuntimeInfo, type SessionSummary, type TabGroupInfo, type TabInfo } from "../session/session-host";
 import { FaviconCache, stripOrder } from "./tab-favicons";
@@ -37,9 +39,9 @@ import { cleanTitle, titleMessages } from "../session/session-title";
 import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
 import { bindCrashRows } from "./sw-crash-rows";
 import { bindTaskFeed } from "./sw-task-feed";
-import { bindRunRows } from "./run-covered";
+import { bindRunRows, runCovered } from "./run-covered";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
-import { endWithheld, beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
+import { putBackRun, endWithheld, beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, letGo, MOVE_OTHER_SITE, moveRun, noteOtherSite, setOnDetached, setOnPlaced } from "./move-run";
 import { onAskedSite, placedDocument } from "./adopt-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
@@ -47,7 +49,7 @@ import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
 import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
-import { forModel, forModelMessages, forTurn, redactedNote, forRow, forRowText, forStored } from "./sw-scrub";
+import { forModel, forModelMessages, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, turnHeld } from "./sw-scrub";
 import { workerMl } from "./worker-ml";
 import { createSendDedupe, type DedupeTable } from "../session/send-dedupe";
 import { defineState } from "../state-registry";
@@ -67,7 +69,8 @@ import { endTasks } from "./sw-tasks";
 import { recordHousekeeping, senderOrigin } from "./sw-housekeeping";
 import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
 import { afterTabEvents, pageHashFor, tabOriginOf } from "./page-session-map";
-import { pageBuilder } from "./page-route";
+import { MovedDuringSend, pageBuilder, RUN_CHANGED_TABS, RUN_CHANGED_TABS_CONTINUE, TurnNotHosted } from "./page-route";
+import { TurnRefused } from "../session/turn-refused";
 import { archiveCall, lastFolderReport, onFolderChange, scheduleFolderSync, syncFolder } from "./sw-archive";
 import { archiveCompactionJob, archiveImageCompactor, compactionJob, compactionPaused, imageCompactor } from "./sw-image-compact";
 import { defineJob } from "../job-registry";
@@ -77,7 +80,7 @@ import { captureOwnTab, NOT_SHOWING } from "./sw-capture";
 import { shellCapabilities, refreshShell, onShellStatus, hostMissing, hostIsOutdated, hostRecordNotKept, SHELL_KEYS } from "./sw-shell";
 import { folderRecordFits, type SessionFolder } from "../archive/folder-record";
 import { keptEvent } from "./sw-asks";
-import { onRegistryChanged } from "./sw-secret-registry";
+import { onRegistryChanged, registryStateNow } from "./sw-secret-registry";
 import { coveredBy, onPrivacyChange, placementRefusal, privacyState, tabCovered, urlCovered, type PrivacyState } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
 import { type WorkerClaim, eventSession, pageMayWrite } from "../event-admission";
@@ -362,9 +365,9 @@ export function configureSessionCommands(run: RunDeps): void {
     // says why that is not the double-feed AGENTS.md warns about).
     configureBackgroundChats({
         emit: (event) => ingestSessionEvent(event, { trusted: true }),
-        call: async (req, signal) => await fetchLLM(req, signal) as import("../contract").LlmResult,
+        call: async (req, signal, check) => await fetchLLM(req, signal, check) as import("../contract").LlmResult,
         // Streamed, so a chat started from the chat page shows its answer as it is written, as an agent run does.
-        stream: async (req, onDelta, signal) => await streamLLM(req, (content) => onDelta({ content }), signal, (reasoning) => onDelta({ reasoning })),
+        stream: async (req, onDelta, signal, check) => await streamLLM(req, (content) => onDelta({ content }), signal, (reasoning) => onDelta({ reasoning }), check),
         load: async (hash) => {
             const key = `ml_session_${hash}`;
             try { return ((await chrome.storage.local.get(key)) as Record<string, never>)[key] ?? null; } catch { return null; }
@@ -407,9 +410,10 @@ export function configureSessionCommands(run: RunDeps): void {
             const caps = target ? await modelCapabilities(config, target) : null;
             return Array.isArray(caps) && caps.includes("tools");
         },
-        callTools: async (req, onLive, signal) => await streamAgentTurn(
+        callTools: async (req, onLive, signal, check) => await streamAgentTurn(
             { messages: req.messages, ...(req.tools ? { tools: req.tools } : {}), model: req.model, think: req.think, hint: req.hint },
-            (acc) => onLive({ content: acc.content, reasoning: acc.reasoning }), signal),
+            (acc) => onLive({ content: acc.content, reasoning: acc.reasoning }), signal, check),
+        masking: { now: registryStateNow, since: (under) => historyCheck(under, { held: turnHeld }) },
         readHeld: (key, session) => readStoredText(key, session),
         scrubResult: async (text) => { const r = await forModel(text); return r.text + redactedNote(r.counts); },
     });
@@ -452,7 +456,12 @@ export function configureSessionCommands(run: RunDeps): void {
         toPage: async (tabId, action, body, origin) => {
             // A run the worker built is driven from the worker: the page never carries the person's message.
             if (action === "send" || action === "continue") {
-                const mine = await run.userRunAction(String((body as { hash?: unknown }).hash ?? ""), action, body as Record<string, unknown>, tabId, origin);
+                const mine = await run.userRunAction(String((body as { hash?: unknown }).hash ?? ""), action, body as Record<string, unknown>, tabId, origin)
+                    // `RunMoved`'s sentence speaks of the tab it was typed on, and this message was typed on none.
+                    .catch((e) => {
+                        if (e instanceof MovedDuringSend) throw new TurnRefused(action === "send" ? RUN_CHANGED_TABS : RUN_CHANGED_TABS_CONTINUE);
+                        throw e instanceof TurnNotHosted ? new TurnRefused(e.message) : e;
+                    });
                 if (mine) return mine;
             }
             // Privacy mode (gate 9): a page-hosted loop on a covered tab is not handed a message, from any surface (the
@@ -487,6 +496,7 @@ export function configureSessionCommands(run: RunDeps): void {
             run.forgetRun(hash);
             forgetBackgroundChat(hash);
             await sessionStore?.forget([hash]);
+            await forgetFileDeletes(hash).then((keys) => releaseFileKeys(hash, keys)).catch(() => { /* an entry that stays is finished at the next worker start */ });
             await forgetAgentFiles(hash);   // the files its runs wrote (sw-agent-files.ts)
             await forgetFilesLost(hash);   // and the line its discarded writes were parked for (sw-files-lost.ts)
             // A session is in the live store OR the archive; deleting it means from both. Only when the archive is on:
@@ -502,10 +512,16 @@ export function configureSessionCommands(run: RunDeps): void {
         addFilesRule,
         removeFilesRule,
         listFiles: listSessionFiles,
+        sessionCovered: (hash) => runCovered(hash, sessionServer.index.get(hash)?.page?.tabId),
         thumbnailFile: thumbnailSessionFile,
         panelMounts,
         previewFile: (hash, path, max, sheet) => previewSessionFile(hash, path, max, undefined, sheet),
-        deleteFile: (hash, path) => deleteSessionFile(hash, path),
+        deleteFile: async (hash, path) => {
+            const r = await deleteSessionFile(hash, path);
+            // Under `agent/` the offscreen document's commit says so (`filesCommitted`); an attachment's delete is the worker's own.
+            if ("ok" in r && isAttachedFilePath(path)) sessionServer.filesChanged(hash);
+            return r;
+        },
         renameFile: (hash, from, to) => renameSessionFile(hash, from, to),
         readFile: (hash, path, offset, length, version) => readSessionFile(hash, path, offset, length, version),
         renameSession,
@@ -591,7 +607,7 @@ export function configureSessionCommands(run: RunDeps): void {
             // keeps its own copy. Hydrating here means the resume path itself needs no second source.
             // From here on the WORKER drives it: its next turn is started from here, never by the page it sits on.
             // On a tab now: a later resume with no tab tells the model again (`offNoTab`).
-            const filed = { p: offNoTab(history.payload), tabId, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) };
+            const filed = { p: withDeletes(hash, offNoTab(history.payload)), tabId, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) };
             bgRuns.set(hash, filed);
             makeWorkerRun(hash);
             const rebuild = filed.p.rebuild;
@@ -608,7 +624,7 @@ export function configureSessionCommands(run: RunDeps): void {
             // placement is being made that waits: the last one to end does it (`beginPlacement`).
             const unfile = (before?: typeof held): void => {
                 if (placing.others()) { placing.unheld(filed, before); return; }
-                if (before) bgRuns.set(hash, before); else bgRuns.delete(hash);
+                if (before) putBackRun(hash, before); else bgRuns.delete(hash);
                 untrackRun(tabId, hash);
             };
             try {
@@ -655,7 +671,7 @@ export function configureSessionCommands(run: RunDeps): void {
             const restart = held?.restarted && isNoTab(held.tabId) && !runControllers.has(hash) && !runInboxes.has(hash) ? held : undefined;
             // A run this worker still holds: with no tab it is already where this would put it; on a tab it stays there.
             if (!restart && (held || runControllers.has(hash) || runInboxes.has(hash))) return held && !isNoTab(held.tabId) ? "on-tab" : "held";
-            const p = restart ? restart.p : history.payload;
+            const p = restart ? restart.p : withDeletes(hash, history.payload);   // a delete since the history was read is on it
             if (restart) {
                 restart.restarted = false;
                 if (!restart.messages.length) restart.messages = [{ role: "user", content: p.task }];
@@ -841,6 +857,11 @@ export const sessionStore = (() => {
                 },
             },
             retainMs: () => Math.max(0, retentionDays) * DAY_MS,
+            // Refused while the open deletes are not known: a payload handed on without them would list a deleted file.
+            payloadRead: async (hash, p) => {
+                if (!(await fileDeletesReady())) throw new Error("the unfinished file deletes could not be read");
+                return withDeletes(hash, p);
+            },
             limits: storeLimits,
             // Screenshots are written as PNG and shrunk once the writes stop (sw-image-compact.ts).
             onWrite: () => imageCompaction?.kick(),
@@ -871,6 +892,7 @@ defineState({
     read: ({ runId }) => (runId ? sessionStore?.historyForm(runId) : undefined),
 });
 
+setFileDeleteStore(sessionStore);   // a deleted attached file leaves the saved payload too (sw-files-manage.ts)
 // The attached files of a chat that settled before this worker started are named by its saved session alone.
 setSavedPayloadSource(async (runId) => sessionStore?.payload(runId));
 

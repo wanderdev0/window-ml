@@ -11,6 +11,7 @@
 // what the host already decided to run.  (exec's read-only fast-path is deliberately NOT here — exec is
 // page-context, so a forged "it's read-only" gains nothing the page couldn't already do; it stays a
 // page-side concern of the delegated exec path. See principle-adding-a-privileged-tool.)
+import type { AuthoredMessage } from "./message-author";
 import type { InFlightCall } from "./cut-call";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
 import type { AgentResult, ApprovalDecision } from "../contract/contract-agent";
@@ -222,7 +223,8 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
             role: "user",
             content: shotTurnMessage(images.map(p => p.label).join(", "), images.length),
             images: images.map(p => p.image),
-        });
+            by: "worker",
+        } satisfies AuthoredMessage as NeutralMessage);
     };
 
     const loopDeps: AgentLoopDeps = {
@@ -329,7 +331,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         pushToolImages: pushToolImages as AgentLoopDeps["pushToolImages"],
         // Mid-run steering: drain the SW-side inbox (a.say() → INJECT_MESSAGE) and inject as user turns.
         drainInbox: deps.drainInbox,
-        pushUser: (messages, text, images) => (messages as NeutralMessage[]).push({ role: "user", content: text, ...(images?.length ? { images } : {}) }),
+        pushUser: (messages, text, images, by) => (messages as NeutralMessage[]).push({ role: "user", content: text, ...(images?.length ? { images } : {}), ...(by ? { by } : {}) } satisfies AuthoredMessage as NeutralMessage),
         // Wrap emit to checkpoint the live history at the step's thought (an emit with no seq: the reply is not pushed yet).
         // The call in flight is named by `runTool`, once the call runs; a result's checkpoint is `pushToolResult`'s. The
         // START, the DONE and a stream delta (all carry a seq) write nothing.

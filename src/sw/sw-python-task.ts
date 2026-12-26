@@ -19,7 +19,7 @@ import { PERSON_TAIL_CHARS, type KeptRead } from "./task-person-read";
 import { cutSnapshot, forModel } from "./sw-scrub";
 import { shiftCuts, type RedactionCut } from "../secret-registry";
 import { storeText } from "./sw-values";
-import { clampDetachedMs, PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_LEASE_MAX_MS, PY_LEASE_MS, type CellCancel, type CellCancelAnswer } from "../python/py-lease";
+import { clampDetachedMs, PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_LEASE_MAX_MS, PY_LEASE_MS, keptNamesText, type CellCancel, type CellCancelAnswer } from "../python/py-lease";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
 import { tailLines } from "../agent/output-clip";
 import type { RawCut } from "../dom/dom";
@@ -75,8 +75,9 @@ const NAMES_LOST = "this run's names are lost.";
  * @param a the sandbox's answer
  */
 export function pyCancelText(a: CellCancel | CellCancelAnswer): string {
-    const how = typeof a === "string" ? a : a.how, why = typeof a === "string" ? undefined : a.why;
-    if (how === "interrupted") return "interrupted (KeyboardInterrupt); its names are kept.";
+    const answer = typeof a === "string" ? { how: a } : a, { how, why } = answer;
+    const kept = keptNamesText(answer);
+    if (kept) return `interrupted (KeyboardInterrupt); ${kept}`;
     if (how !== "killed") return "it had already ended.";
     if (why === "unread") return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt (the interpreter never reached it: a C call held the thread), so the sandbox was terminated; ${NAMES_LOST}`;
     if (why === "kept-running") return `it took the interrupt and kept running (the cell caught KeyboardInterrupt, or handles SIGINT itself), so the sandbox was terminated; ${NAMES_LOST}`;
@@ -84,9 +85,22 @@ export function pyCancelText(a: CellCancel | CellCancelAnswer): string {
     return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt, so the sandbox was terminated; ${NAMES_LOST}`;
 }
 
-/** A cell's cancel as its task's executor answers it: what it did, and that the run's names are lost when it ended the sandbox. */
+/** A cell's cancel as its task's executor answers it: what it did, and what it left of the run's names unless the cell had already ended. */
 function cancelDone(answer: CellCancelAnswer): { confirmed: true; text: string; names?: string } {
-    return { confirmed: true, text: pyCancelText(answer), ...(answer.how === "killed" ? { names: NAMES_LOST } : {}) };
+    const names = answer.how === "killed" ? NAMES_LOST : keptNamesText(answer);
+    return { confirmed: true, text: pyCancelText(answer), ...(names ? { names } : {}) };
+}
+
+/**
+ * An attached cell's result after a Stop interrupted it: its `KeyboardInterrupt` line says which names are left. Any
+ * other result (the cell caught it and ended its own way, the sandbox was killed) is unchanged.
+ * @param r the cell's result
+ * @param answer what the cancel did
+ */
+export function withKeptNames<R>(r: R, answer: CellCancelAnswer): R {
+    const names = keptNamesText(answer), error = (r as { error?: unknown } | null | undefined)?.error;
+    if (!names || typeof error !== "string" || !/(^|\n)KeyboardInterrupt\s*$/.test(error)) return r;
+    return { ...r, error: `${error.trimEnd()}; ${names}` };
 }
 
 /**
@@ -266,7 +280,8 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
         const signal = turnSignal(o.runId, o.seq);
         // A Stop while the cell is attached: its interrupt (the tool call then answers with the KeyboardInterrupt). The
         // listener is removed when it detaches: a detached cell is the turn end's to cancel.
-        const onAbort = () => { void cancelPyCell(o.cell); };
+        let stopped: Promise<CellCancelAnswer> | undefined;
+        const onAbort = () => { stopped = cancelPyCell(o.cell); };
         // Its turn is already stopped: the send refuses the cell (`PythonCaller.stopped`).
         if (signal?.aborted) onAbort(); else signal?.addEventListener("abort", onAbort, { once: true });
         const forget = onPyCellStarted(o.cell, () => {
@@ -307,7 +322,9 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
             forget();
             signal?.removeEventListener("abort", onAbort);
             if (settleTask) { settleTask(x as { ok: R } | { err: unknown }); return; }
-            if ("ok" in x) resolve(x.ok as R); else reject(x.err);
+            if (!("ok" in x)) reject(x.err);
+            else if (stopped) void stopped.then((answer) => resolve(withKeptNames(x.ok as R, answer)));
+            else resolve(x.ok as R);
         });
     });
 }

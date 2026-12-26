@@ -491,7 +491,7 @@ The userscript is the page's caller, so this works only on a site you have allow
 | `injected.js` | Runs in the page's main world; defines `window.ml`. Serializes `<img>`/blob/http images to data URLs. |
 | `content.js` | Dumb relay: `window.postMessage` ⇄ `chrome.runtime.sendMessage`. |
 | `background.js` | Service worker. Owns config, builds per-format request bodies, extracts replies, talks to OpenWebUI/Ollama (CORS-free). |
-| `popup.html/js` | Settings UI (`chrome.storage.sync`), model picker, Save & Test, VRAM usage readout, Free VRAM. |
+| `popup.html/js` | Settings UI (`chrome.storage.sync`), model picker, Save & Test, VRAM usage readout, Free all and per-model Unload. |
 
 ### Security & trust model
 

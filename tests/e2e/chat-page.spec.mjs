@@ -954,7 +954,9 @@ test("a watch shared from the Run state panel reaches the model: its survey of m
         const site1 = await ext.context.newPage();
         await site1.goto(site.url + "/");
         await waitForMl(site1);
-        void site1.evaluate(() => window.ml.agent("what am I watching?", { env: false, approvalRouting: "both" })).catch(() => {});
+        // Started as the person's run: a run a page built has no `ml.current`.
+        const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(u))?.id, site.url);
+        await ext.sw.evaluate((id) => globalThis.__mlStartUserRunForTest(id, { task: "what am I watching?", hud: "quiet", surface: "overlay" }, { approvalRouting: "both" }), tabId);
         // Answered without a gate (a read-only survey of the run's own context, in the worker), so the second call comes.
         await expect.poll(() => fake.calls().length, { timeout: 15000 }).toBe(2);
         const sent = fake.calls()[1].messages.find((m) => m.role === "tool").content;
@@ -1331,6 +1333,56 @@ test("a message that is the first thing a new worker is sent starts the run's ne
         await expect(chat.locator(".chat-transcript")).toContainText("the second answer", { timeout: 30_000 });
         expect(fake.calls().length).toBe(2);
         expect(JSON.stringify(fake.calls()[1].messages)).toContain("and now the gadgets");
+        expect(errors).toEqual([]);
+    } finally { await ext.context.close(); await fake.stop(); }
+});
+
+test("Enter pressed the moment the worker is stopped: the message arrives once, and no refusal is shown", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off" });
+        fake.setScript([{ content: "the first answer" }, { content: "the second answer" }]);
+        const chat = await ext.context.newPage();
+        const errors = [];
+        chat.on("pageerror", (e) => errors.push(e.message));
+        // Runs `onDrop` once, when the page hears its port drop: the reconnect is then waiting out its 250 ms.
+        await chat.addInitScript(() => {
+            const connect = chrome.runtime.connect.bind(chrome.runtime);
+            chrome.runtime.connect = (...args) => {
+                const port = connect(...args);
+                port.onDisconnect.addListener(() => { const run = globalThis.onDrop; globalThis.onDrop = null; run?.(); });
+                return port;
+            };
+        });
+        await chat.goto(`chrome-extension://${ext.extensionId}/chat.html`);
+        await chat.getByRole("button", { name: /^Kind:/ }).click();
+        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.locator(".chat-start-box textarea").fill("first question");
+        await chat.locator(".chat-start-box textarea").press("Enter");
+        await expect(chat.locator(".chat-transcript")).toContainText("the first answer", { timeout: 30_000 });
+        const box = chat.locator(".composer .cinput");
+        await box.fill("sent as the worker stops");
+        await box.evaluate((el) => {
+            // A task of its own, so the page's own disconnect listener has run and nothing later than that has.
+            globalThis.onDrop = () => setTimeout(() => {
+                el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+                globalThis.pressed = true;
+            }, 0);
+            // Every notice ever drawn, so one that came and went is still seen.
+            globalThis.noticed = [];
+            new MutationObserver(() => { for (const n of document.querySelectorAll(".chat-notice")) globalThis.noticed.push(n.textContent); })
+                .observe(document.body, { subtree: true, childList: true });
+        });
+        const cdp = await ext.context.newCDPSession(chat);
+        await cdp.send("ServiceWorker.enable");
+        await cdp.send("ServiceWorker.stopAllWorkers");
+        await expect.poll(() => chat.evaluate(() => globalThis.pressed === true), { timeout: 15_000 }).toBe(true);
+        await expect(chat.locator(".chat-transcript")).toContainText("the second answer", { timeout: 30_000 });
+        await expect(box).toHaveValue("");
+        expect(await chat.evaluate(() => globalThis.noticed)).toEqual([]);
+        expect(fake.calls().length).toBe(2);
+        expect(JSON.stringify(fake.calls()[1].messages).split("sent as the worker stops").length - 1).toBe(1);
         expect(errors).toEqual([]);
     } finally { await ext.context.close(); await fake.stop(); }
 });

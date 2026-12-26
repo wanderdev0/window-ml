@@ -30,7 +30,8 @@ import { type LlmResult, type NeutralMessage, type TokenUsage, type ToolCall } f
 import { type ChatHeldFile, type StoredSession } from "../contract/contract-messages";
 import { type MlDebugEvent } from "../contract/contract-debug";
 import { defineState } from "../state-registry";
-import { cutSnapshot, withAsIs, type TurnScrub } from "./sw-scrub";
+import { cutSnapshot, withAsIs, type SendCheck, type TurnScrub } from "./sw-scrub";
+import type { RegistryState } from "./sw-secret-registry";
 import { READ_PAGES, READ_PAGES_MAX_CALLS, READ_PAGES_RECOVERY, READ_PAGES_TOOL, offersReadPages, readPages, type ReadableFile } from "../tools/read-pages-tool";
 
 /** Live background chats. Small on purpose: each holds a whole history, and the worker's memory is shared with
@@ -82,10 +83,10 @@ export interface ChatDeps {
     /** the session index (and nothing else: see the file's header) */
     emit(event: MlDebugEvent): void;
     /** one model call, aborted through its signal; `fetchLLM` in the worker */
-    call(req: ChatRequest, signal: AbortSignal): Promise<LlmResult>;
+    call(req: ChatRequest, signal: AbortSignal, check?: SendCheck): Promise<LlmResult>;
     /** the same call STREAMED: `onDelta` gets each new piece of the reply or of its thinking as it arrives; `streamLLM`
      *  in the worker. Absent, a turn falls back to `call` and its answer lands whole. */
-    stream?(req: ChatRequest, onDelta: (delta: { content?: string; reasoning?: string }) => void, signal: AbortSignal): Promise<LlmResult>;
+    stream?(req: ChatRequest, onDelta: (delta: { content?: string; reasoning?: string }) => void, signal: AbortSignal, check?: SendCheck): Promise<LlmResult>;
     load(hash: string): Promise<StoredSession | null>;
     save(hash: string, session: StoredSession): Promise<void>;
     now(): number;
@@ -108,12 +109,15 @@ export interface ChatDeps {
     /** the scrub for what the person sends (`forTurn`, ruling 39), read once a message; throws `TurnUnreadable` when the
      *  registered secrets cannot be read, and the message is then not sent (ruling 44) */
     scrub(asIs?: string[]): Promise<TurnScrub>;
+    /** the check that masks a turn's messages when the registry changed (`historyCheck`): `now` is the registry, and `since`
+     *  the check for a history written under one (null: not known). Every model call takes it. The worker always gives it; absent, nothing is checked. */
+    masking?: { now(): RegistryState; since(under: RegistryState | null): SendCheck };
     /** whether `model` (null: the default) says it takes tools (`MODEL_CAPS`'s `tools`); false when it does not say.
      *  Absent, like the three below: `read_pages` is never offered. */
     takesTools?(model: string | null): Promise<boolean>;
     /** one model call offered `tools` (null: none, the turn's last call past the bound), streamed: `onLive` gets the
      *  reply and its thinking SO FAR; `streamAgentTurn` in the worker */
-    callTools?(req: ChatRequest & { tools: unknown[] | null }, onLive: (live: { content: string; reasoning: string }) => void, signal: AbortSignal): Promise<ToolTurn>;
+    callTools?(req: ChatRequest & { tools: unknown[] | null }, onLive: (live: { content: string; reasoning: string }) => void, signal: AbortSignal, check?: SendCheck): Promise<ToolTurn>;
     /** the text of one value-store row the chat's session holds (`readStoredText`, sw-values.ts): the ONE place a chat
      *  reads a held row back, to be pointed at the session store's ranged reader (rulings 22/23) */
     readHeld?(key: string, session: string): Promise<string>;
@@ -148,6 +152,10 @@ interface BgChat {
     scrubbedFrom: number;
     /** tool calls made so far, which a tool call's `step` and `seq` count on from (`StoredSession.toolSeq`) */
     toolSeq: number;
+    /** the registry when this chat began in this worker, null for one read back from storage and for one with a system
+     *  text, which is masked like the rest of the history: the stored messages are never rewritten, so every turn after a
+     *  change masks its copies, and this does not move */
+    registryAtStart: RegistryState | null;
 }
 
 let deps: ChatDeps | null = null;
@@ -237,6 +245,7 @@ export async function startBackgroundChat(opts: {
         files: [],
         scrubbedFrom: 0,
         toolSeq: 0,
+        registryAtStart: opts.system ? null : d.masking?.now() ?? null,
     };
     chats.set(hash, chat);
     void turn(chat, opts.text, opts.images, prep, scrub);
@@ -413,6 +422,11 @@ async function turn(chat: BgChat, text: string, images: string[] | undefined, pr
     // and left as stored. A turn from `scrubbedFrom` on is as the model read it, a value sent as is included, and is sent so.
     const messages = [...chat.messages.map((m, i) => (i < chat.scrubbedFrom && m.role === "user" && typeof m.content === "string" && m.content ? { ...m, content: scrub.prior(m.content) } : m)), user];
 
+    // Masked here, before the event, so the transcript's request is what is sent; each send below checks again, on an array
+    // of its own.
+    const check = d.masking?.since(chat.registryAtStart);
+    try { check?.(messages); } catch { /* held: the send below is too, and the turn ends saying so */ }
+
     const streaming = !!d.stream;
     d.emit({
         kind: "chat", id, ts: d.now(), save: chat.save, session, streaming, ...(display ? { display } : {}),
@@ -425,7 +439,7 @@ async function turn(chat: BgChat, text: string, images: string[] | undefined, pr
 
     try {
         const req: ChatRequest = {
-            messages,
+            messages: [...messages],
             model: chat.model,
             think: chat.think,
             // "interactive": a person is waiting for this answer, which is what the hint means (contract.ts
@@ -433,8 +447,8 @@ async function turn(chat: BgChat, text: string, images: string[] | undefined, pr
             hint: { use: "interactive", session: hintSession(chat.hash) },
         };
         const result = offered
-            ? await toolLoop(chat, { id, session, req, readable, signal: controller.signal })
-            : d.stream ? await d.stream(req, preview(chat, id, session, controller.signal), controller.signal) : await d.call(req, controller.signal);
+            ? await toolLoop(chat, { id, session, req, readable, signal: controller.signal, check })
+            : d.stream ? await d.stream(req, preview(chat, id, session, controller.signal), controller.signal, check) : await d.call(req, controller.signal, check);
         // A cancel that landed while the fetch was resolving: the turn is over either way, and reporting a result
         // the person cancelled would put an answer in a transcript they stopped.
         if (controller.signal.aborted) throw new Error("cancelled");
@@ -536,7 +550,7 @@ function callArgs(raw: ToolCall["arguments"]): Record<string, unknown> {
  * and the next model call offers no tools, so the turn ends in an answer. Only the question and the answer stay in the
  * chat's history: a later turn that needs a page reads it again.
  */
-async function toolLoop(chat: BgChat, t: { id: string; session: { hash: string; turn: number }; req: ChatRequest; readable: readonly ReadableFile[]; signal: AbortSignal }): Promise<LlmResult> {
+async function toolLoop(chat: BgChat, t: { id: string; session: { hash: string; turn: number }; req: ChatRequest; readable: readonly ReadableFile[]; signal: AbortSignal; check?: SendCheck }): Promise<LlmResult> {
     const d = need();
     const budget = pdfTextBudget(d.contextTokens ? await d.contextTokens(chat.model).catch(() => null) : null);
     const tools = [{ type: "function", function: READ_PAGES_TOOL }];
@@ -544,7 +558,7 @@ async function toolLoop(chat: BgChat, t: { id: string; session: { hash: string; 
     let messages = t.req.messages, calls = 0;
     for (;;) {
         const offer = calls < READ_PAGES_MAX_CALLS;
-        const r = await d.callTools!({ ...t.req, messages, tools: offer ? tools : null }, live, t.signal);
+        const r = await d.callTools!({ ...t.req, messages, tools: offer ? tools : null }, live, t.signal, t.check);
         if (t.signal.aborted) throw new Error("cancelled");
         if (!offer || !r.tool_calls?.length) return { content: r.content ?? "", reasoning: r.reasoning, usage: r.usage, model: chat.model };
         messages = [...messages, { role: "assistant", content: r.content ?? "", tool_calls: r.tool_calls, ...(r.reasoning ? { reasoning: r.reasoning } : {}) }];
@@ -632,6 +646,7 @@ async function rehydrate(hash: string): Promise<BgChat | null> {
         scrubbedFrom: Number.isInteger(stored.scrubbedFrom) && stored.scrubbedFrom! >= 0 ? Math.min(stored.scrubbedFrom!, stored.messages.length) : stored.messages.length,
         // A tool call's `seq` must not repeat one the clients already hold: the count goes on from the record's.
         toolSeq: Number.isInteger(stored.toolSeq) && stored.toolSeq! > 0 ? stored.toolSeq! : 0,
+        registryAtStart: null,
     };
     chats.set(hash, chat);
     return chat;
