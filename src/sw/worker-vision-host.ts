@@ -145,7 +145,7 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
     const shoot = async (): Promise<Required<Shot>> => {
         if (refused) throw new Error(refused);
         let shot: Required<Shot>;
-        try { shot = await workerShot(tabId, { documentId, ...(stopped ? { stopped } : {}), ...(opts.rectsMs !== undefined ? { rectsMs: opts.rectsMs } : {}), ...(opts.cdpTimeoutMs !== undefined ? { cdpTimeoutMs: opts.cdpTimeoutMs } : {}) }); }
+        try { shot = await workerShot(tabId, { runId, documentId, ...(stopped ? { stopped } : {}), ...(opts.rectsMs !== undefined ? { rectsMs: opts.rectsMs } : {}), ...(opts.cdpTimeoutMs !== undefined ? { cdpTimeoutMs: opts.cdpTimeoutMs } : {}) }); }
         catch (e) { if (!(await sameDocument())) fail(GEOMETRY_MOVED); throw e; }
         dims = { w: shot.w, h: shot.h };
         return shot;
