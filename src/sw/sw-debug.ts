@@ -2,6 +2,8 @@
 // fanned out to every panel connected to it. The in-page overlay is mounted the whole time and needs none of
 // this; a panel opened mid-run does, which is what the buffer is for.
 
+import { eventSession } from "../event-admission";
+import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
 import { activeRuns, tabHasBgRun } from "./sw-runs";
 import { isNoTab } from "./no-tab";
 import { forEventEgress } from "./sw-scrub";
@@ -22,8 +24,9 @@ export const BY_WORKER: DebugWriter = Object.freeze({ worker: true as const });
 /** The stamp of a page message whose sender had no usable origin (absent, or opaque "null"): no reader's origin equals it. */
 export const UNMATCHED_ORIGIN = "";
 
-/** One ring entry: the event as buffered, and who wrote it. A reader unwraps it; the stamp leaves the worker for no one. */
-export interface DebugEntry { event: unknown; by: DebugWriter }
+/** One ring entry: the event as buffered, and who wrote it. A reader unwraps it; the stamp leaves the worker for no one.
+ *  `deleted` on a page's own entry whose session the person deleted: only that page's dump still reads it. */
+export interface DebugEntry { event: unknown; by: DebugWriter; deleted?: true }
 
 /** Each inspected tab's replay ring: the debug events a DevTools panel would have missed by opening mid-run, each with
  *  who wrote it. In worker memory only. */
@@ -82,7 +85,26 @@ export function pageMayRead(entry: unknown, reader: PageReader, worker: (event: 
  * @returns the buffered events, oldest first
  */
 export function ringEvents(tabId: number): unknown[] {
-    return (debugBuffer.get(tabId) || []).map((e) => forEventEgress(e.event));
+    return (debugBuffer.get(tabId) || []).filter((e) => !e.deleted).map((e) => forEventEgress(e.event));
+}
+
+/**
+ * Take a session the person deleted out of every tab's ring, so a panel opened later is not replayed it. What the worker
+ * wrote is dropped; what a page wrote is only marked, since the page's own dump (`ml.__events()`) keeps its own events.
+ * @param key the session's id as the index holds it: a run's hash, or a page's own session under its origin's key
+ */
+export async function forgetInRings(key: string): Promise<void> {
+    for (const [tabId, ring] of debugBuffer) {
+        for (const e of ring) {
+            if (!("page" in e.by)) continue;
+            const hash = eventSession(e.event);
+            if (hash === undefined) continue;
+            if (hash === key || (key.startsWith(PAGE_KEY_PREFIX) && await pageSessionKeyCached(e.by.page, hash) === key)) e.deleted = true;
+        }
+        // Read again: an event may have come in, or the ring been dropped, while a key was computed.
+        const now = debugBuffer.get(tabId);
+        if (now) debugBuffer.set(tabId, now.filter((e) => "page" in e.by || eventSession(e.event) !== key));
+    }
 }
 
 const DEBUG_BUFFER_CAP = 500;   // drop-oldest ring; screenshots are big, so keep it modest

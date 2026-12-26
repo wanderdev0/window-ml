@@ -283,3 +283,58 @@ test("after the person deletes a session the worker built, none of its events ar
     assert.deepEqual(kindsOf(d, hash), [], "nor after it is deleted");
     assert.ok(has(d, "PAGE OWN KEPT"), "the page's own event remains");
 });
+
+// --- a deleted session is replayed to no surface of the extension ---
+
+/** What a DevTools panel opened now on tab 7 is replayed. */
+async function lateReplay(bg) {
+    const late = bg.connect("ml-devtools");
+    late.send({ type: "ml-devtools-init", tabId: 7 });
+    await flush(5);
+    return JSON.parse(JSON.stringify(late.messages.find((m) => Array.isArray(m.replay)).replay));
+}
+
+test("a DevTools panel opened after the person deletes a run is replayed none of it, and still every other run on the tab", T, async () => {
+    const { bg } = world();
+    const { hash: kept } = await bg.context.__mlStartUserRunForTest(7, { task: "the kept one", surface: "hud" });
+    await flush(40);
+    const { hash: gone } = await bg.context.__mlStartUserRunForTest(7, { task: "the deleted one", surface: "hud" });
+    await flush(40);
+    const before = await lateReplay(bg);
+    assert.ok(kindsOf(before, gone).includes("agent-result"), "positive control: the run is replayed before the delete");
+    await deleteSession(bg, gone);
+    const after = await lateReplay(bg);
+    assert.deepEqual(kindsOf(after, gone), [], "nothing of the deleted run");
+    assert.deepEqual(kindsOf(after, kept), kindsOf(before, kept), "the other run is replayed as before");
+});
+
+test("a DevTools panel opened after the person deletes a page's own session is replayed none of it; the same hash written by another origin stays", T, async () => {
+    const { bg } = world();
+    const start = (task) => ev("agent", "ovl00005", { task, model: "m", maxSteps: 5, config: null });
+    await pageWrites(bg, start("ONE ORIGIN"));
+    await pageWrites(bg, start("OTHER ORIGIN"), sender(7, B));
+    await pageWrites(bg, ev("agent-result", "ovl00005", { summary: "done", steps: 1, hitCap: false }));
+    assert.ok(has(await lateReplay(bg), "ONE ORIGIN"), "positive control");
+    await deleteSession(bg, (await import("./helpers.js")).pageKey(OA, "ovl00005"));
+    const after = await lateReplay(bg);
+    assert.ok(!has(after, "ONE ORIGIN"), "the deleted session is not replayed");
+    assert.ok(has(after, "OTHER ORIGIN"), "another origin's session of the same hash is");
+    assert.ok(has(await dumpOf(bg), "ONE ORIGIN"), "and the page still reads what it wrote");
+});
+
+test("a page loading after the person deletes the tab's last run is replayed none of it, though an earlier run is still held there", T, async () => {
+    const replayed = async (del) => {
+        const { bg } = world();
+        await bg.context.__mlStartUserRunForTest(7, { task: "the earlier one", surface: "hud" });
+        await flush(40);
+        const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "the last one", surface: "hud" });
+        await flush(40);
+        if (del) await deleteSession(bg, hash);
+        const since = bg.tabMessages.length;
+        void bg.send({ type: "SHELL_LISTENING" }, { ...SA, documentId: "doc-new" });
+        await flush(20);
+        return kindsOf(bg.tabMessages.slice(since).filter(([t, m]) => t === 7 && m?.type === "ML_DEBUG_TO_PAGE").map(([, m]) => m.event), hash);
+    };
+    assert.ok((await replayed(false)).includes("agent-result"), "positive control: a finished run is replayed to the page that loads next");
+    assert.deepEqual(await replayed(true), []);
+});
