@@ -262,7 +262,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 9;
+export const SCRIPT_VERSION = 10;
 /** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
  *  while one queued before it keeps the cap it was queued under. */
 export const BATCH_CAP_VERSION = 3;
@@ -1277,7 +1277,8 @@ export function startNext(state, dir, deps = {}) {
     const queued = state.jobs.filter((j) => j.state === "queued");
     state.waiting = null;
     // A pass may end before it judges a job: what an earlier pass said of it is no longer known to hold.
-    for (const j of queued) delete j.why;
+    // `fits` is what the pass says of a full suite's room here; one it never reaches does not start either (placeWaiting).
+    for (const j of queued) { delete j.why; if (j.full) j.fits = false; }
     if (!queued.length) return [];
     const running = state.jobs.filter((j) => j.state === "running");
     const m = (deps.memory ?? readMemory)();
@@ -1297,11 +1298,12 @@ export function startNext(state, dir, deps = {}) {
         // A run killed by a signal is not room: one run at a time until the wave has passed, so a wave of kills cannot
         // become a wave of starts (on 2026-11-28 a pkill killed four runs and the queue started four in nine seconds).
         if (cooled && running.length) { state.waiting ??= { ticket: job.ticket, why: `a run ended by a signal ${age(cooled.endedAt)} ago; one run at a time until it settles` }; break; }
-        if (job.full && isHeld(job, now)) { job.why = "held for the box, where it should finish first"; state.waiting ??= { ticket: job.ticket, why: job.why }; continue; }
         const k = sizingFor(job, m, dir, deps);
         const room = above - promised;
         const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap, job.full);
         const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches, shorts, full: !!job.full });
+        if (job.full) job.fits = a.jobs > 0;
+        if (job.full && isHeld(job, now)) { job.why = "held for the box, where it should finish first"; state.waiting ??= { ticket: job.ticket, why: job.why }; continue; }
         // An aged batch that does not fit is passed over too, not a barrier: later jobs are still judged and it stays
         // queued for the next pass.
         if (!a.jobs) {
@@ -1739,6 +1741,8 @@ const USUAL_MS = { unit: 180_000, e2e: 120_000, batch: 120_000, short: 5_000 };
  * Where a waiting full suite should run by the estimates of test-slot-place.mjs: `{ chosen, est }`, with `est` the
  * finish per handler in ms from now. `box` is readBoxQueue's last answer (null: silent or switched off, so only the
  * laptop is offered). A box run counts its whole usual duration, because the box does not say when it started.
+ * A run the last pass found no room for (`fits`) while a slot is free waits for memory or workers, which no slot count
+ * shows: until the first running job ends at the least, and as long again as it has waited already.
  */
 export function placeWaiting({ job, state, box, dir = slotDir(), now = Date.now(), maxRuns = MAX_RUNS }) {
     const footprints = readFootprints(dir);
@@ -1747,7 +1751,9 @@ export function placeWaiting({ job, state, box, dir = slotDir(), now = Date.now(
     const running = state.jobs.filter((j) => j.state === "running").map((j) => remaining(usual(j), now - Date.parse(j.grantedAt)));
     const queued = state.jobs.filter((j) => j.state === "queued");
     const ahead = queued.slice(0, Math.max(0, queued.findIndex((j) => j.ticket === job.ticket))).filter((j) => !(j.full && isHeld(j, now))).map(usual);
-    const est = { laptop: finishOn("laptop", { wait: slotWait(maxRuns, running, ahead), durations: took(job) }) };
+    const noRoom = job.fits === false && running.length < maxRuns;
+    const wait = Math.max(slotWait(maxRuns, running, ahead), ...(noRoom ? [running.length ? Math.min(...running) : 0, now - Date.parse(job.submittedAt)] : []));
+    const est = { laptop: finishOn("laptop", { wait, durations: took(job) }) };
     if (box) {
         const durations = boxDurations(dir), one = durationOn("box", durations);
         est.box = finishOn("box", { wait: box.free ? 0 : slotWait(box.slots, Array(box.running).fill(one), Array(box.queued).fill(one)), durations });
