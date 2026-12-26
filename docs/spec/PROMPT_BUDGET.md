@@ -959,3 +959,18 @@ only by a call that returns it. Characters, and tokens at four characters each.
 Nothing is added to a request. Once per cell whose stop ended the sandbox, the line about a person's Stop or a site's lost
 agent level is 28 or 27 characters longer, counted from the strings (about 7 tokens). Before, the model learned of the loss
 only from its next cell. The texts are in docs/spec/ASYNC_CALLS.md, ruling (b).
+
+## 2026-12-26: what `propose_policy` says about how long a rule lasts (`src/tools/propose-policy-tool.ts`)
+
+Nothing is added to a request: the tool's description and parameters do not change. The texts below are paid once, by the
+call they answer. Characters, counted from the strings.
+
+| Text | Change |
+| --- | --- |
+| An added rule: "Added for this session: …" | +4 |
+| A repeated rule: "this session already held the rule …" | +5 per repeated rule |
+| A rule that does not lift: "an index other than argv[n] with n a whole number written in the code" | +11 |
+
+- "Session" is the word `propose_files_rule` and the cards use for the same lifetime.
+- The tool's `summary` changes too (8 characters shorter). It is the step's tooltip and a line of the export's tool list,
+  and no request carries it.
