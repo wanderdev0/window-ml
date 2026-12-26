@@ -5,7 +5,7 @@
 // small click-to-copy chips (Hash / CopyBtn / Stamp / TagBadge / SheetChip / …).
 import { useGoneOnScrollOrBlur, underPointer } from "./pointer-gone";
 import type { ComponentChildren } from "preact";
-import { useState, useEffect, useRef } from "preact/hooks";
+import { useState, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { AnswerMedia, PkgRow } from "../contract/contract-render";
 import type { Status, AgentStep } from "./store";
@@ -190,7 +190,8 @@ export const openCtxMenu = (e: MouseEvent, items: CtxItem[], opts?: { mark?: Ele
  */
 export function ContextMenu() {
     const m = ctxMenu.value;
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!m) return;
         const close = () => (ctxMenu.value = null);
         const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
