@@ -53,6 +53,7 @@ Good for:
   ANSWERED in the worker (`readonly-worker` / `no-page-reads`, no approval of the script, each call still judged); one that reaches past the
   dialect BEFORE any call goes to the approval gate and then runs isolated (`script-isolated`), never to the page's world; one that does
   so AFTER a call has started is stopped with a final result and not run again ("ml.sh in the worker's survey", below). Tests: `tests/readonly-sh.test.mjs`, `tests/ml-sh-survey.test.mjs`.
+- Reading a detached task's output so far: `ml.tasks.tail(id, { lines? })`, in the WORKER's survey only ("ml.tasks.tail in a survey", below).
 - Walking a nested structure recursively, to a bounded depth.
 
 Not for, and falls back to approval: anything with an effect (a click, typing, a fetch of a new URL, changing the
@@ -531,7 +532,7 @@ writes it, nothing reads it back, and a test runs the same script with and witho
   cell's own count. A host call's row is charged from its preflight to its result's copy; a callback it runs switches
   back to the cell's own count for as long as the callback runs, so `map` is charged the same whatever its callback
   does. So `own` plus every row's `charged` is the step meter's count, and `cell-facts.test.mjs` asserts it.
-- **`ml` members are counted on the wire too** (`ml.sh` members as `sh.<name>`), the same names the Python wire counts.
+- **`ml` members are counted on the wire too** (`ml.sh` members as `sh.<name>`, `ml.tasks.tail` as `tasks.tail`), the same names the Python wire counts.
 - **The step meter at the end** (`steps: { used, budget }`) is written in `evalReadonly`'s `finally`, so a refused or
   thrown survey has it too.
 - **A refusal says what it refused as fields, never as text**: `NotInDialect` and `Denied` take `{ name, budget }`
@@ -670,7 +671,7 @@ Tests: the `stored table` block in `tests/readonly-exec.test.mjs`.
   a survey needing both the page and the run's pointers goes to the approval gate. Each decision is an execution-log
   record, subsystem `routing`: `readonly-worker` (`no-page-reads`, `out-of-dialect`, `world-isolated` for a
   survey whose exec would run isolated, by its `world` or the default world, or `script-isolated` for one whose
-  SCRIPT names `ml.current` or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
+  SCRIPT names `ml.current`, `ml.tasks` or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
   neither ever goes to the page's leg) or
   `readonly-page` (`reads-page` or `refused-in-page`). The step's In is drawn in the worker too (`execIn`), so a survey the
   worker answers never sends its script to the page.
@@ -819,6 +820,25 @@ harmless, `npm test` or `git commit` is not). So:
 
 Tests: `tests/sw-survey-sh.test.mjs` (every exit, a denied call then a page read, counted before the answer, Stop mid-call, the
 before-any-call order), `tests/ml-sh-survey.test.mjs` (the rule end to end through the real run path), `tests/readonly-sh.test.mjs` and `tests/redteam-readonly-sh.test.mjs` (the facade and the evaluator rule).
+
+### ml.tasks.tail in a survey
+
+`tail` reads what a task of this run has printed, and nothing else: it claims no result, marks nothing read and ends nothing
+(`tailTask`, `sw-tasks.ts`), so a script that falls out of the dialect after one can be run again from the top, unlike one that called `ml.sh`.
+
+- **`wait` and `cancel` ask.** A `wait` claims a result, so a script that ran twice would find it taken; a `cancel` ends a task. The
+  facade (`mlFacade`) carries both as names that refuse, so taking one off it first (`const { wait } = ml.tasks`) is put to the person like
+  a direct call, and never reads as a member that does not exist. The gate is by identity (`onTasks`, `TASKS_READONLY_METHODS`).
+- **The number of reads is bounded.** Each may ask the process host, whose time no step counts, so one costs `TASK_TAIL_STEPS` before it is made:
+  `STEP_BUDGET / TASK_TAIL_STEPS` of them spend the whole budget, and the script stops there with the budget's error. In a read-only Python cell the wire charges the same
+  (`tasksMember`, `sw-ml-wire.ts`), with `OverBudget`. An approved cell or exec does not pay it.
+- **What crosses** is a plain copy of the arguments in, and a scrubbed, faked answer out (`surveyTail`, `fakedMember`), scoped to the run by the
+  worker. The answer is not the script's own, so a write to it asks.
+- **Python** admits `tail` alone on the facade's class (`_ml_table_inside`, `python-runtime.ts`). It runs lifted, so it takes a `str` and an `int` by
+  exact type before anything else, and no method of an object the cell made is run there.
+
+Tests: `tests/ml-tasks-readonly.test.mjs`, `tests/ml-tasks-readonly-python.test.mjs`, and the read-only rows of `tests/ml-tasks-wire.test.mjs` and
+`tests/ml-tasks-isolated.test.mjs`.
 
 ## The policy realm
 

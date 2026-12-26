@@ -16,7 +16,7 @@
 import { createContext } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { AgentStep } from "../store";
-import { rev, revealSeq } from "../store";
+import { rev, revealSeq, sessionMap } from "../store";
 import type { AgentTurnGroup } from "../debug-reducer";
 import { stepNeedsPerson } from "../step-needs-person";
 import { fmtDur } from "../timestamps";
@@ -27,7 +27,8 @@ import { useCloseAnimation } from "../use-close";
 import { justArrived } from "./just-arrived";
 import { noteFold } from "./live-hold";
 import { useHistoryPaint } from "./history-paint";
-import { Ticking, cursorTipOn, cursorTipPlain } from "../ui-kit";
+import { Dot, Ticking, cursorTipOn, cursorTipPlain } from "../ui-kit";
+import { useGroupTasks } from "../step-tasks";
 
 /** A member drawn inside a streak, where the GROUP owns the motion: a step that also slid itself in would fight
  *  the collapse that is describing the same event. Only the members the group was opened with (`groupOwns`): a call
@@ -324,14 +325,14 @@ function foldHalves(groups: AgentTurnGroup[], { live = false, all = false, break
 
 /** How many of a streak's calls came back an error, and how long they took in total — the two things the rows
  *  themselves could not say. `ms` is null when no call reported a time, so nothing is claimed. */
-export function streakFacts(s: ToolStreak): { failed: number; ms: number | null; calls: number; pending: boolean } {
+export function streakFacts(s: ToolStreak, taskFailed?: ReadonlySet<number>): { failed: number; ms: number | null; calls: number; pending: boolean } {
     let failed = 0, ms = 0, timed = 0, calls = 0, pending = false;
     for (const t of s.turns) {
         // Every call, not `tools[0]`: the "group all" rule sweeps up a turn whose one model call decided on
         // SEVERAL tools, and counting those as one would under-report the thing the row exists to report.
         for (const st of t.tools) {
             calls++;
-            if (toolFailed(st.result)) failed++;
+            if (toolFailed(st.result) || (st.seq != null && taskFailed?.has(st.seq))) failed++;
             if (st.pending) pending = true;
             if (typeof st.toolMs === "number") { ms += st.toolMs; timed++; }
         }
@@ -351,7 +352,7 @@ export const holdsSeq = (s: ToolStreak, seq: number | null | undefined): boolean
  *  @gallery mixed tools, one failed {"s": {"kind": "streak", "tool": "fetch_url", "tools": ["fetch_url", "agent_api_docs", "exec"], "turns": [{"step": 1, "localStep": 1, "tools": [{"step": 1, "tool": "fetch_url", "result": "ok", "toolMs": 120}]}, {"step": 2, "localStep": 2, "tools": [{"step": 2, "tool": "agent_api_docs", "result": "ok", "toolMs": 86}]}, {"step": 3, "localStep": 3, "tools": [{"step": 3, "tool": "exec", "result": "Error: boom", "toolMs": 40}]}, {"step": 4, "localStep": 4, "tools": [{"step": 4, "tool": "exec", "result": "ok", "toolMs": 140}]}], "step": 1}}
  *  @gallery-flow summary slides away tests/gallery-flows/StepStreak.mjs {"s": {"kind": "streak", "tool": "fetch_url", "tools": ["fetch_url", "agent_api_docs", "exec"], "turns": [{"step": 1, "localStep": 1, "tools": [{"step": 1, "tool": "fetch_url", "result": "ok", "toolMs": 120}]}, {"step": 2, "localStep": 2, "tools": [{"step": 2, "tool": "agent_api_docs", "result": "ok", "toolMs": 86}]}, {"step": 3, "localStep": 3, "tools": [{"step": 3, "tool": "exec", "result": "Error: boom", "toolMs": 40}]}, {"step": 4, "localStep": 4, "tools": [{"step": 4, "tool": "exec", "result": "ok", "toolMs": 140}]}], "step": 1}}
  */
-export function StepStreak({ s, render }: { s: ToolStreak; render: (t: AgentTurnGroup) => preact.JSX.Element }) {
+export function StepStreak({ s, hash, render }: { s: ToolStreak; hash?: string; render: (t: AgentTurnGroup) => preact.JSX.Element }) {
     // FOLDING IN FRONT OF A READER, as a collapse rather than a cut. Captured ONCE, on mount: it is a fact about
     // how this streak came to exist, and re-reading the clock on later renders would make it decay mid-animation.
     const history = useHistoryPaint();
@@ -368,7 +369,9 @@ export function StepStreak({ s, render }: { s: ToolStreak; render: (t: AgentTurn
     // A group forming in view is a collapse: what the model says next waits for it (live-hold.tsx).
     useState(() => { if (grouped) noteFold(500); });
     const [open, setOpen] = useState(refolding);
-    const { failed, ms, calls, pending } = streakFacts(s);
+    // A folded call that moved to the background may still run (step-tasks.ts): the row says so for the calls it hides.
+    const tasks = useGroupTasks(hash ? sessionMap.get(hash) : undefined, s.turns.flatMap((t) => t.tools));
+    const { failed, ms, calls, pending } = streakFacts(s, tasks.failed);
     // A CALL JOINING A LIVING GROUP is the one moment the fold's own motion cannot speak: the row is already
     // closed and nothing moves except a number. That number gets a pop — and only then. The counter is seeded
     // with the count it already shows, so a streak drawn into a transcript (or one that formed a moment ago and
@@ -428,11 +431,16 @@ export function StepStreak({ s, render }: { s: ToolStreak; render: (t: AgentTurn
     // `expanded` is the reader's INTENT, like the chevron's turn below: it goes on at the click and comes off at the
     // click that folds, while `open` lingers until the body has finished leaving. The summary slides away and back
     // on that flag (chat.css), so it moves with the click and not after the rows.
+    // Only while shut: an open group's steps each draw their own.
+    const running = shown ? null : tasks.running;
+    const label = one ? `${calls} ${s.tool} calls` : `${calls} tool calls: ${s.tools.join(", ")}`;
     return (
         <div ref={rootRef} class={`astreak${shown ? " open" : ""}${shown && !closing ? " expanded" : ""}${closing ? " closing" : ""}${refolding ? " refolding" : ""}${grouped ? " grouped" : ""}${forming ? " forming" : ""}${pending ? " running" : ""}`} data-rev={r}>
             <button class="astreak-head" onClick={toggle}
                 aria-expanded={shown && !closing}
-                aria-label={one ? `${calls} ${s.tool} calls` : `${calls} tool calls: ${s.tools.join(", ")}`}>
+                aria-label={running ? `${label}. ${running}` : label}>
+                {/* Out of the row's flow (sidebar.css), so the row keeps its shape when the dot comes and goes. */}
+                {running ? <span class="astreak-run"><Dot status="pending" tip={running} /></span> : null}
                 {/* The chevron turns back on the CLICK, not when the body has finished leaving: it is the control's
                     acknowledgement, and the body collapsing behind it is the result. */}
                 <span class={`tri${shown && !closing ? " open" : ""}`} aria-hidden="true"><IconChevron /></span>

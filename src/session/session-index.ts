@@ -165,6 +165,10 @@ export class SessionIndex {
     private cursor = 0;
     private totalBytes = 0;
 
+    /** Could the saved rows not be read when the worker started? The index then holds only what it has seen since, and a
+     *  session it does not hold may still be saved. */
+    savedUnread = false;   // state: plumbing — this worker's start, once
+
     constructor(opts: SessionIndexOptions) {
         this.runtime = opts.runtime;
         this.spawn = opts.spawn;
@@ -593,7 +597,7 @@ export class SessionIndex {
                 owner: undefined, hostedBy: "background", hasStart: true,
                 // The seal's stamp is the summary's lastTs (the index's clock when it last took an event of this session, at
                 // or after the result), so a restored session re-opens by the live rule (run-seal.ts): only on a step stamped later.
-                ended: true, endedStep: -1, ...(Number.isFinite(restored.lastTs) ? { endedTs: restored.lastTs } : {}), endStatus: status === "interrupted" ? "error" : "done",
+                ended: true, endedStep: -1, ...(Number.isFinite(restored.lastTs) ? { endedTs: restored.lastTs } : {}), endStatus: status === "interrupted" ? "error" : status,
                 gates: new Set(), openTurns: new Set(), lastResultKey: null, seenSays: new Set(), seenResumes: new Set(),
                 interrupted: status === "interrupted",
                 summary: restored, summaryJson: "", reportedTs: restored.lastTs,

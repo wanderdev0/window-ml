@@ -256,3 +256,12 @@ test("MlPublicConfig's Pick names exactly the stored keys publicConfig() returns
     assert.deepEqual(returned.filter((k) => !picked.includes(k)), [], "a key publicConfig() returns that MlPublicConfig does not name");
     assert.deepEqual(picked.filter((k) => !returned.includes(k)), [], "a key MlPublicConfig names that publicConfig() does not return");
 });
+
+// --- ml.tasks: what the model reads of it ---
+
+test("the ml.tasks text has no run of two spaces, once a comment line's own margin is off", () => {
+    const line = docs.slice(0, docs.indexOf("readonly tasks?: MlTasks;")).split("/**").at(-1), at = docs.indexOf("### MlTasks");
+    assert.ok(line.includes("ml.tasks.wait(e.task)") && at > 0, "the member and its page are in the doc");
+    const page = docs.slice(at, docs.indexOf("\n### ", at + 1));
+    for (const l of (line + "\n" + page).split("\n")) assert.doesNotMatch(l.replace(/^\s*\*?\s*/, ""), / {2}/, l);
+});
