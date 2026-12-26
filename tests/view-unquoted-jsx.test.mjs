@@ -41,6 +41,18 @@ test("a script that parses is never touched, whatever its strings hold", () => {
     }
 });
 
+// Each script also holds a plain call, so the syntax tree is what refuses the other one.
+const LEFT_ALONE = {
+    "an optional member on ml": 'ml.view.compile("x", t); ml?.view.compile(() => <Text>a</Text>, t)',
+    "an optional member on view": 'ml.view.compile("x", t); ml.view?.compile(() => <Text>a</Text>, t)',
+    "a member named by a variable": 'ml.view.compile("x", t); ml[view].compile(() => <Text>a</Text>, t)',
+    "two template keys, the arrow first": "ml.view.compile({ template: () => <Text>a</Text>, template: b }, t)",
+};
+
+for (const [name, js] of Object.entries(LEFT_ALONE)) test(`left as written: ${name}`, () => {
+    assert.deepEqual(execSource(js, true), { code: js, expansions: [], templates: [] });
+});
+
 test("a run a page built gets no rewrite: it has no ml.view", () => {
     const js = `return ml.view.compile(${TPL}, t)`;
     assert.deepEqual(execSource(js, false), { code: js, expansions: [], templates: [] });
