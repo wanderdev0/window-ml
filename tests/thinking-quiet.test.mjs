@@ -24,6 +24,7 @@ const { installServices } = await import("../src/sidebar/services.ts");
 const { hostServices } = await import("../src/chat/host-services.ts");
 const { webPlatform } = await import("../src/chat/platform.ts");
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
+const { serializeSessionJson } = await import("../src/sidebar/export/export-json.ts");
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const ticks = async () => { for (let i = 0; i < 12; i++) await tick(); };
@@ -237,12 +238,12 @@ test("the exports say the same with the thinking left out as with it drawn", asy
     try {
         const s = [...sessionMap.values()][0];
         assert.equal(thinkingQuiet(), true);
-        const quiet = { md: serializeSession(s).md, html: sessionToHtml(s, "t") };
+        const quiet = { md: serializeSession(s).md, html: sessionToHtml(s, "t"), json: serializeSessionJson(s) };
         showThinking.value = true;
-        const full = { md: serializeSession(s).md, html: sessionToHtml(s, "t") };
+        const full = { md: serializeSession(s).md, html: sessionToHtml(s, "t"), json: serializeSessionJson(s) };
         const stamped = (x) => x.replace(/Exported[^\n<]*/g, "");
         assert.equal(stamped(quiet.md), stamped(full.md));
         assert.equal(stamped(quiet.html), stamped(full.html));
-        for (const words of ["Survey the page first.", "Enough to answer"]) assert.ok(quiet.md.includes(words), words);
+        for (const words of ["Survey the page first.", "Enough to answer"]) for (const [kind, text] of Object.entries(quiet)) assert.ok(text.includes(words), `${kind}: ${words}`);
     } finally { p.cleanup(); }
 });

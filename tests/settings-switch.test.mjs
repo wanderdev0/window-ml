@@ -280,7 +280,7 @@ test("Show thinking in finished replies is a switch that flips its setting, with
     viewMode.calm.value = false;
     await tick();
     assert.equal(sw.disabled, true);
-    assert.equal(hint(), "Only in Calm view: the detailed view always shows it.");
+    assert.equal(hint(), "Only in Calm view. With Calm view off, thinking always shows.");
     sw.click(); await tick();
     assert.equal(store.showThinking.value, false, "a disabled switch changes nothing");
     viewMode.calm.value = true;

@@ -98,7 +98,7 @@ export function SettingsPage({ browser, housekeeping, pairing, store }: { browse
                             <label class="chat-set-row">
                                 <div class="chat-set-label">
                                     <span>Group all tool calls</span>
-                                    <span class="chat-set-hint">{calm.value ? "One row per run of work, whatever the tools. What the model said stays visible." : "Only in Calm view: the detailed view shows every call."}</span>
+                                    <span class="chat-set-hint">{calm.value ? "One row per run of work, whatever the tools. What the model said stays visible." : "Only in Calm view. With Calm view off, every call shows."}</span>
                                 </div>
                                 <Switch aria-label="Group all tool calls" checked={groupAllTools.value} disabled={!calm.value}
                                     onChange={(e: any) => setGroupAll(e.currentTarget.checked)} />
@@ -106,7 +106,7 @@ export function SettingsPage({ browser, housekeeping, pairing, store }: { browse
                             <label class="chat-set-row">
                                 <div class="chat-set-label">
                                     <span>Show thinking in finished replies</span>
-                                    <span class="chat-set-hint">{calm.value ? "While a reply is being written, its thinking always shows." : "Only in Calm view: the detailed view always shows it."}</span>
+                                    <span class="chat-set-hint">{calm.value ? "While a reply is being written, its thinking always shows." : "Only in Calm view. With Calm view off, thinking always shows."}</span>
                                 </div>
                                 <Switch aria-label="Show thinking in finished replies" checked={showThinking.value} disabled={!calm.value}
                                     onChange={(e: any) => setShowThinking(e.currentTarget.checked)} />
