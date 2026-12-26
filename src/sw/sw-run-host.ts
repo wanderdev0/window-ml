@@ -138,6 +138,7 @@ import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstall
 import { coveredNow, PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
 import { runCovered } from "./run-covered";
 import { changeJsNames, jsNameCopies, jsNames } from "./sw-js-names";
+import { touchJsNames, usingJsNames } from "./sw-js-idle";
 import { scriptNames, type ScriptNames } from "./js-names";
 import { NAMES_MAX, afterExec, afterPageExec, afterSurvey, emptyRecord, keptNameIn, namesRefusal, noTabNamesRefusal, notKeptLine, pageNameHint, placeOf, settle as settleNames, surveyReach, tellLost, usedNames, type NamesRecord } from "./js-names-plan";
 import type { Copies } from "./js-names-copies";
@@ -979,6 +980,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             room = notKeptLine(done.full, done.large);
             return done.record;
         });
+        void touchJsNames(runId);
         return [...lost, room].filter(Boolean);
     };
     // The envelopes the worker made itself, by running the tool here (runLocalTool). Only these may name a stored text
@@ -1116,11 +1118,12 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     let unhostAsks: (() => void) | undefined;   // set once the run's steps may raise nested asks (sw-asks.ts)
     let unwatchArrivals: (() => void) | undefined;   // set once the run judges its tab's arrivals (nav-arrival.ts)
     let rewatchArrivals: (() => void) | undefined;   // the same judge, moved to the turn's tab now
-    const settle = (): void => { endJs(); turnTabCells.delete(runId); unhostAsks?.(); unwatchArrivals?.(); if (unwatchArrivals) watchBetweenTurns(tabId, runId); cancelReasons.delete(runId); noteRunEnd(runId); const crashTab = crashedThisTurn(runId); endTurn(runId); if (crashTab !== undefined) markCrashed(runId, crashTab); dropActs(runId); runControllers.delete(runId); runInboxes.delete(runId); closeTurnTasks(runId); void rearmAfterTurn(runId); untrackRun(tabId, runId); deleteRun(runId); endPythonTurn(runId); endTurnTasksThenRelease(runId, tabId); moveAfterTurn(runId); };   // detach the run's CDP debugger (attached once, reused across execs/clicks); the turn's end: the run's Python namespace stays, the shared full worker's dict goes
+    const settle = (): void => { endJs(); turnTabCells.delete(runId); unhostAsks?.(); unwatchArrivals?.(); if (unwatchArrivals) watchBetweenTurns(tabId, runId); cancelReasons.delete(runId); noteRunEnd(runId); const crashTab = crashedThisTurn(runId); endTurn(runId); if (crashTab !== undefined) markCrashed(runId, crashTab); dropActs(runId); runControllers.delete(runId); runInboxes.delete(runId); closeTurnTasks(runId); void rearmAfterTurn(runId); untrackRun(tabId, runId); deleteRun(runId); endPythonTurn(runId); void touchJsNames(runId); endTurnTasksThenRelease(runId, tabId); moveAfterTurn(runId); };   // detach the run's CDP debugger (attached once, reused across execs/clicks); the turn's end: the run's Python namespace stays, the shared full worker's dict goes
     /** Ends the run's session on every surface when the setup throws after its start event went out; set once the fan exists. */
     let endSession: ((error: string) => void) | undefined;
     try {
         runControllers.set(runId, abortCtl);
+        void touchJsNames(runId);
         // A crash ends the turn it happened in (crash-latch.ts): this turn starts with none and records one only until its
         // settle, and a tab still crashed is met again by its first page call.
         beginTurn(runId);
@@ -2152,7 +2155,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             // its own detach, and settled below when it ends attached (its task's end settles it otherwise).
                             let isoCell: CodeCell | undefined;
                             const taskNow = (): { task?: { id: string; arrivedAt: number } } => isoTask !== undefined ? { task: { id: isoTask, arrivedAt: Date.now() } } : {};
-                            const leased = await leaseExec<Awaited<ReturnType<typeof runIsolatedExec>>>({ runId, tabId, code: js, ...(call ? { seq: seqBase + call.seq } : {}), expectMs, onAsk: (args as { on_ask?: unknown }).on_ask, how: route.how, canDebug, onStream, onDetach: (task) => { isoTask = task; if (isoCell) cellDetached(isoCell, task); },
+                            const leased = await usingJsNames(runId, () => leaseExec<Awaited<ReturnType<typeof runIsolatedExec>>>({ runId, tabId, code: js, ...(call ? { seq: seqBase + call.seq } : {}), expectMs, onAsk: (args as { on_ask?: unknown }).on_ask, how: route.how, canDebug, onStream, onDetach: (task) => { isoTask = task; if (isoCell) cellDetached(isoCell, task); },
                                 late: (r) => ({ status: r.result.startsWith("Error:") ? "failed" : "done", text: r.result, result: null }),
                                 run: async (ctl) => {
                             let shWaited = 0;
@@ -2228,7 +2231,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 onNames: async (end) => {
                                     left = end;
                                     const copies = await checkedCopies(end.copies ?? []);
-                                    return changeJsNames(runId, (r, shelf) => afterExec(r, script!, { ...end, copies }, { world: { documentId: docNow, how: route.how }, step: call ? seqBase + call.seq : null, given }, shelf));
+                                    return changeJsNames(runId, (r, shelf) => afterExec(r, script!, { ...end, copies }, { world: { documentId: docNow, how: route.how, tabId }, step: call ? seqBase + call.seq : null, given }, shelf));
                                 },
                                 maxChars: (args as { maxChars?: unknown }).maxChars,
                                 ...(cut ? { cut } : {}), ...(cuts ? { cuts } : {}),
@@ -2251,7 +2254,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             const spaced = { ...out, result: withDeletedSaid(withNoSpace(out.result, fsCall?.noSpace()), fsCall?.deletedSaid() ?? []) + (unread ? `\n${unread}` : ""), ...(views.length ? { views } : {}) };
                             return shWaited >= 1000 ? { ...spaced, result: `${spaced.result}\n(ml.sh waited ${Math.round(shWaited / 1000)} s for the person to approve.)` } : spaced;
                                 },
-                            }).catch((e) => { if (isoCell) cellEnded(isoCell, false); throw e; });
+                            })).catch((e) => { if (isoCell) cellEnded(isoCell, false); throw e; });
                             if ("detached" in leased) return { result: leased.detached.text, renderIn: execIn(js, byWorker()), ...(leased.detached.redactions ? { redactions: leased.detached.redactions } : {}) };
                             // What it read is not delivered again when it ended well; a failed or stopped one hands it back.
                             const collected = isoCell ? cellEnded(isoCell, !leased.result.startsWith("Error:") && !abortCtl.signal.aborted) : "";

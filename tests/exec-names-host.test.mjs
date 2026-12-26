@@ -3,6 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import { JSDOM } from "jsdom";
 import { runOn, SITE_URL } from "./isolated-harness.mjs";
 import { evalReadonly } from "../src/readonly-exec.ts";
@@ -243,4 +244,55 @@ test("a cancelled script that goes on and ends later changes the names it left a
     const { results } = await cancelled("userScripts", "let n = 1; await new Promise((r) => { globalThis.go = r; }); n = 2; const late = 3; n", ["globalThis.go(); await null; await null; n", "n", "typeof late"]);
     assert.equal(value(results[3]), "2", results.join("\n---\n"));
     assert.equal(value(results[4]), "undefined");
+});
+
+// --- names dropped after the idle time ---
+
+/** Two turns of a run with alarms: `during` runs once the first turn's scripts are done, before the next turn or script. */
+const idle = (path, first, then, opts = {}) => runOn(path, [...first, { end: true }, ...then], { ...NONE, alarms: true, ...opts });
+const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0)); };
+const minutesLeft = (bg, hash) => { const a = bg.alarms.set.get(`js-names-idle:${hash}`); return a && Math.round((a.when - Date.now()) / 60_000); };
+
+for (const path of ["userScripts", "cdp"]) {
+    test(`names go after the idle time between turns, and the next script is told with the reason (${path})`, T, async () => {
+        let left, worldsSeen;
+        const { results } = await idle(path, [iso("const rows = [1]; let n = 2; 1")], [iso("typeof rows"), iso("n"), iso("const n = 5; n"), iso("n")], {
+            onExecute: (_bg, _inj, worlds) => { worldsSeen = worlds; },
+            onEnd: async (bg, hash) => {
+                await settle(); left = minutesLeft(bg, hash); bg.alarms.fire(`js-names-idle:${hash}`); await settle();
+                if (path === "userScripts") assert.deepEqual([...worldsSeen.values()].map((w) => vm.runInContext("Object.keys(__mlNames.scope).length", w)), [0], "the world's scope was emptied");
+            },
+        });
+        assert.equal(left, 10);
+        assert.equal(value(results[1]), "undefined");
+        assert.match(results[1], /\n\nIdle for 10 min: names from earlier execs are gone \(`rows`, `n`\)\./);
+        assert.equal(results[2], "Error: `n` from an earlier exec is gone: idle for 10 min. Nothing ran. Declare it again.");
+        assert.deepEqual([value(results[3]), value(results[4])], ["5", "5"]);
+    });
+}
+
+test("a turn that runs waits 30 minutes, and a script that is running keeps its run's names past the alarm", T, async () => {
+    let left;
+    const { results } = await runOn("userScripts", [iso("const a = 1; 1"), iso("const b = 2; a + b"), iso("a")], {
+        ...NONE, alarms: true, ticks: 8000,
+        onExecute: async (bg, inj) => { if (/const b = 2/.test(inj.js[0].code)) { const [name, a] = [...bg.alarms.set].find(([k]) => k.startsWith("js-names-idle:")); left = Math.round((a.when - Date.now()) / 60_000); bg.alarms.fire(name); await settle(); } },
+    });
+    assert.equal(left, 30);
+    assert.deepEqual([value(results[1]), value(results[2])], ["3", "1"]);
+});
+
+test("with pythonIdleMinutes 0 names between turns have no alarm, and one already set drops nothing", T, async () => {
+    let left;
+    const { results } = await idle("userScripts", [iso("const a = 1; 1")], [iso("a")], { configExtra: { pythonIdleMinutes: 0 }, onEnd: async (bg, hash) => { await settle(); left = minutesLeft(bg, hash); bg.alarms.fire(`js-names-idle:${hash}`); await settle(); } });
+    assert.equal(left, undefined);
+    assert.equal(value(results[1]), "1");
+});
+
+test("a read-only exec's names go after the idle time too, and an alarm of a released run does nothing", T, async () => {
+    const { results, bg, hash } = await mixed("userScripts", [plain("const a = 1; a"), { end: true }, plain("a")], { alarms: true, onEnd: async (b, h) => { await settle(); b.alarms.fire(`js-names-idle:${h}`); await settle(); } });
+    assert.match(results[1], /^Error: `a` from an earlier exec is gone: idle for 10 min\./);
+    const before = JSON.stringify(await bg.context.chrome.storage.session.get(null));
+    bg.alarms.fire("js-names-idle:nobody"); await settle();
+    assert.equal(JSON.stringify(await bg.context.chrome.storage.session.get(null)), before);
+    assert.ok(hash);
 });

@@ -14,7 +14,7 @@ export const NAMES_MAX = 256;
 const LISTED = 8;
 
 /** The isolated world a run's live names are in: gone when either changes. */
-export interface HomeWorld { documentId: string; how: "userScripts" | "cdp" }
+export interface HomeWorld { documentId: string; how: "userScripts" | "cdp"; /** Its tab, for the idle release only. */ tabId?: number }
 
 /** Why a run's names went: the page, the mechanism behind the world, or the idle time (its minutes). */
 export type LossReason = "page" | "world" | { idleMin: number };
@@ -76,6 +76,17 @@ export function lose(r: NamesRecord, reason: LossReason): NamesRecord {
     out.untold = [...new Set([...out.untold, ...gone])];
     out.stale = [];
     delete out.world;
+    return out;
+}
+
+/** The record after a run's names waited their idle time out: all of them, a read-only exec's too. Their world is still
+ *  there, so the next home exec drops them in it first, if the release could not. */
+export function loseIdle(r: NamesRecord, idleMin: number): NamesRecord {
+    const out = copyOf(r), gone = Object.keys(r.names);
+    for (const n of gone) out.lost[n] = { idleMin };
+    out.untold = [...new Set([...out.untold, ...gone])];
+    out.stale = [...new Set([...out.stale, ...homeOf(r)])];
+    out.names = Object.create(null);
     return out;
 }
 

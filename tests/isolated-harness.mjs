@@ -123,10 +123,11 @@ export function returnedValue(result) {
  * - `onRender(payload)`: what the page answers a `renderOnly` send with (a `{ renderIn }` envelope), where the card's
  *   In preview comes from. Absent, the page draws nothing (`{}`), as a page with no descriptor for the call does.
  * - `onSurvey(payload, bg)`: the envelope the page answers a read-only try with. Absent, it refuses every one (`{}`).
+ * - `alarms`: the worker has `chrome.alarms` (`bg.alarms`).
  * - `onPyRun(msg)`, `pyInside(msg)`: the offscreen sandbox's answer to a PY_RUN, and to one inside the dialect (tests/helpers.js).
  * @returns the exec results the model read, the run's routing records, its hash, the worker, and the fetches' ids
  */
-export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onRender, onSurvey, onNative, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000 } = {}) {
+export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onRender, onSurvey, onNative, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000, alarms } = {}) {
     const idb = new IDBFactory();
     let n = 0, bg, id, hash;
     const worlds = new Map();
@@ -145,7 +146,7 @@ export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: D
     };
     const steps = [...fetches.map((f) => ({ name: "fetch_url", args: f })), ...scripts.map((s) => (typeof s === "function" ? { name: "exec", script: s } : s))];
     bg = loadBackground({
-        siteGate: true, indexedDB: idb, userScripts,
+        siteGate: true, indexedDB: idb, userScripts, ...(alarms ? { alarms } : {}),
         config: { ...config, autoApproveReadonly: path === "readonly", cdp: path === "cdp", ...configExtra },
         ...(onNative ? { onNative } : {}),
         ...(onPyRun ? { onPyRun } : {}),
