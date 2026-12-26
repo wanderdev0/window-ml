@@ -463,12 +463,12 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
             let value: unknown; try { value = JSON.parse(jsonResult); } catch { value = jsonResult; }
             return timed({ ok: true, value, stdout, ...over, ...(table ? { table } : {}), ...(ipc ? { ipc } : {}), ...(render ? { render } : {}), ...(points ? { points } : {}), ...keptResult });
         }
-        // Fallback for a non-JSON-serializable return (rare — models return images via
-        // to_base64): convert via toJs, then destroy the proxy so it can't leak.
+        // Fallback for a return json cannot write (a cycle, say): convert via toJs, then destroy the proxy so it can't
+        // leak. The table goes with it, as above: a stored whole whose table is left out has no pointer to read it.
         const r = ns.get("result");
         const value = r && r.toJs ? r.toJs({ dict_converter: Object.fromEntries }) : r;
         if (r && r.destroy) r.destroy();
-        return timed({ ok: true, value: sanitize(value), stdout, ...over, ...(ipc ? { ipc } : {}), ...(points ? { points } : {}), ...keptResult });
+        return timed({ ok: true, value: sanitize(value), stdout, ...over, ...(table ? { table } : {}), ...(ipc ? { ipc } : {}), ...(points ? { points } : {}), ...keptResult });
     } catch (e: any) {
         // The wrapper itself failed (a user syntax error is caught INSIDE it, as `_err`). A kept namespace still exists,
         // and may hold the names earlier cells defined, so the scope manifest rides this result too.

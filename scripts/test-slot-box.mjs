@@ -45,9 +45,16 @@ export const autoRouteConfigDir = () => path.join(os.homedir(), ".config", "test
 /** The one switch that turns automatic box routing on: a file in the fixed config folder set by a person. */
 export const AUTO_ROUTE_SWITCH = "auto_route";
 
+/** The second switch, beside the first: with both set, a waiting run of named test files or genres may go too. */
+export const AUTO_PARTS_SWITCH = "auto_route_parts";
+
 /** True only when the fixed config folder holds the switch file; disabled by default. */
 export function autoRouteEnabled(dir = autoRouteConfigDir()) {
     try { return fs.statSync(path.join(dir, AUTO_ROUTE_SWITCH)).isFile(); } catch { return false; }
+}
+/** True only when both switches are set. */
+export function autoPartsEnabled(dir = autoRouteConfigDir()) {
+    try { return autoRouteEnabled(dir) && fs.statSync(path.join(dir, AUTO_PARTS_SWITCH)).isFile(); } catch { return false; }
 }
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -262,8 +269,8 @@ export function defaultIsAncestor(cwd, sha, headSha) {
  * Why an explicit box request is refused locally, or `{ ok: true, sha }`: the job is named, `e2e` and no other job
  * names a shard, the sha is full, the tree
  * is clean, the checkout's HEAD is that commit, the origin is window-ml's GitHub remote and the commit is reachable
- * from one of that remote's pushed branch heads. With `change` (a part and its uncommitted change) the tree may be dirty
- * and the commit may be an ancestor of HEAD, since everything after it goes as the diff (`unpushed` marks a refusal for that last reason). Every dependency is injectable so tests never touch the network or
+ * from one of that remote's pushed branch heads (`unpushed` marks a refusal for that last reason). With `change` (a part and its uncommitted change) the tree may be dirty
+ * and the commit may be an ancestor of HEAD, since everything after it goes as the diff. Every dependency is injectable so tests never touch the network or
  * the user's config.
  */
 export function boxRefusal({
@@ -458,6 +465,17 @@ export function parseUnitCounts(logText) {
         if (m) counts[m[1]] = Number(m[2]);
     }
     return counts;
+}
+
+/** The titles of the failed tests in a node:test log, for the person who waits: at most 20, each cut to 200 characters,
+ *  with nothing a terminal would act on. */
+export function failedTitles(logText) {
+    const titles = [];
+    for (const line of String(logText ?? "").split(/\r?\n/)) {
+        const m = /^\s*✖ (.+?)(?: \([\d.]+ms\))?\s*$/.exec(line);
+        if (m && m[1] !== "failing tests:") titles.push(m[1].replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 200));
+    }
+    return [...new Set(titles)].slice(0, 20);
 }
 
 /** The four node:test summary counts when the log has them all, else null. Readable counts mean the test run
@@ -662,7 +680,7 @@ export async function runBoxJob({
  * (the caller's abort signal fired while a run was known and was stopped, or before one existed), or `{ ok: false,
  * fallback: true, reason }` (the box could not deliver a result; the caller runs the laptop queue exactly as today).
  * `e2e` also takes a `shard` and sends it beside the commit; `part` takes `only`, checked names from {@link partOnly}, and
- * is sent only when its queue has a free slot, with the uncommitted `change` of box-patch.mjs when one is given. `shardRoom` ({@link browserShardFits}) is asked before a shard is sent. Neither is routed automatically, and a `reason` of theirs is no result.
+ * is sent only when its queue has a free slot, with the uncommitted `change` of box-patch.mjs when one is given. `shardRoom` ({@link browserShardFits}) is asked before a shard is sent, and no shard is routed automatically. For both, a `reason` is no result.
  * With `requireFreeSlot` (automatic routing), it first reads the box `tests` queue and returns `{ ok: false, fallback: false, busy: true }`
  * without enqueueing when no slot is free; that check and every failure keep the existing fallback rules. The raw log
  * is written only to `logDir`; only the safe summary line is returned. Waits are counted polls, not a wall-clock
@@ -771,5 +789,5 @@ export async function attemptBoxJob({
         if (!c || !c.passed || c.failed || c["did not run"]) return { ok: false, fallback: true, reason: "bad reply" };
     }
     const summary = change ? formatBoxSummary({ job, sha: full, state, logText }).replace(boxLabel(job, full), boxLabel(name, full)) : formatBoxSummary({ job, shard, sha: full, state, logText: logText });
-    return { ok: true, state, exit: state === "succeeded" ? 0 : 1, summary, rawLogPath, label: boxLabel(name, full) };
+    return { ok: true, state, exit: state === "succeeded" ? 0 : 1, summary, rawLogPath, label: boxLabel(name, full), ...(job === "part" && state === "failed" ? { failing: failedTitles(logText) } : {}) };
 }

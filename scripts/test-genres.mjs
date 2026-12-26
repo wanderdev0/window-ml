@@ -725,6 +725,7 @@ const GENRES = {
         "python-read-csv-inside.test.mjs",
         "python-read-csv-nomount.test.mjs",
         "python-read-csv-worker.test.mjs",
+        "python-returned-table.test.mjs",
         "python-run-namespace-py.test.mjs",
         "python-sleep.test.mjs",
         "python-spend-queue.test.mjs",
@@ -772,6 +773,7 @@ const GENRES = {
     ] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: [
         "page-tool-cut-line.test.mjs",
+        "page-tool-equal-routes.test.mjs",
         "page-tool-help-label.test.mjs",
         "page-tool-prompt.test.mjs",
         "page-tool-route.test.mjs",
@@ -788,6 +790,16 @@ const GENRES = {
             "test-index.test.mjs",
             "test-slot.test.mjs",
             "test-times.test.mjs",
+        ],
+    },
+    // The queue's other half: what of it may run on the test box instead of here.
+    "test-box": {
+        about: "sending a test run to the test box: the client, what of a change may go, and which waiting run goes by itself",
+        files: [
+            "box-patch.test.mjs",
+            "test-slot-box.test.mjs",
+            "test-slot-part.test.mjs",
+            "test-slot-place.test.mjs",
         ],
     },
     // What a page may do through window.ml, as the worker decides it: the answer caps, the gate on a page-started message,
