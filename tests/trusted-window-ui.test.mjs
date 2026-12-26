@@ -15,7 +15,7 @@ import { SH_FACTS, T, REFUSED, fire, mouse, keydown, press, otherInput, assertMa
 
 const require = createRequire(import.meta.url);
 const { closeSidebarWorlds, loadSidebarWorld, FakeMessageChannel, FakeMessageEvent } = require("./helpers");
-const { agentStart, agentStep, agentResult, openSettings } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, openSettings, untilUnheld } = require("./sidebar-helpers");
 const { JSDOM } = require("jsdom");
 
 after(closeSidebarWorlds);
@@ -777,7 +777,7 @@ writeRow("Always allow a program (the list write)", async () => {
     return {
         u, writes: () => got,
         // Each press answers its ask, so the next one is a new step's.
-        again: async () => { n++; if (n > 1) { await u.w.dispatch(agentStep("n1", n, { seq: n, tool: "exec", arguments: { js: "x" }, pending: true, asks: [shAsk({ ...REVEALS, id: `a${String(n).repeat(24)}` })] })); await u.w.flush(); } },
+        again: async () => { n++; if (n > 1) { await u.w.dispatch(agentStep("n1", n, { seq: n, tool: "exec", arguments: { js: "x" }, pending: true, asks: [shAsk({ ...REVEALS, id: `a${String(n).repeat(24)}` })] })); await u.w.flush(); await untilUnheld(u.doc); } },
         act: clicking(u, () => u.button("Always allow", ".ask")),
     };
 });
@@ -1065,6 +1065,7 @@ test("a refused nested ask leaves the step's own given answer in place", T, asyn
     await until(() => approval(u), "the step's answer");
     await u.w.dispatch(agentStep("g1", 1, { ...STEP, awaitingApproval: false, asks: [shAsk()] }));
     await u.w.flush();
+    await untilUnheld(u.doc);
     press(u.win, await u.el(ask), "pointer");
     const m = await until(() => u.toHost("approval")[1], "the ask's answer");
     await until(() => !u.$(ask), "the ask's controls to leave");
@@ -1101,6 +1102,7 @@ for (const [name, world, gone] of [
         await until(() => !u.$(gone), "the answered controls to leave");
         await notTaken(u, { hash: m.hash, seq: m.seq });
         await u.el(gone);
+        await untilUnheld(u.doc);
         assert.ok(u.doc.body.textContent.includes(REFUSED));
         if (name === "the task ask deck") await unheld(u);
         press(u.win, u.$(gone), "pointer");

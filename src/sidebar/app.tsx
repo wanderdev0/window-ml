@@ -5,6 +5,7 @@
 // render a list ⇄ detail UI. Bundled (Preact + signals) into dist/sidebar.js only
 // — the core primitive stays dependency-free.
 import "./input-mark";   // first: a frame that is never hosted answers the worker's mark too
+import { answerWaits } from "./transcript/answer-hold";
 import { render } from "preact";
 import { useState, useEffect, useRef } from "preact/hooks";
 import type { ElementContext } from "../contract/contract-run";
@@ -301,7 +302,8 @@ function App() {
     const pinBottom = (smooth: boolean) => {
         const el = viewRef.current;
         if (!el) return;
-        if (smooth && el.scrollTo) { pinning.current = true; atBottom.v = true; el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); }
+        // While an approval card waits the follow lands in this same frame, so the card keeps its place.
+        if (smooth && el.scrollTo && !answerWaits(el)) { pinning.current = true; atBottom.v = true; el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); }
         else { pinning.current = false; el.scrollTop = el.scrollHeight; }   // instant (open jump / jsdom)
     };
     const detailKey = v.name === "detail" ? v.hash : "";

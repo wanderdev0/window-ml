@@ -139,7 +139,7 @@ export interface CurrentFocus { where: "chat-this-session" | "chat-other" | "oth
 /** What the HOST knows and the loop does not, given with each request for a snapshot. */
 export interface CurrentExtra {
     model?: string | null;
-    log?: readonly RunLogEvent[];
+    log?: ModelRunLog;
     /** The label of `run.backend` (chat-meta.ts `backendLabel`). */
     backend?: string | null;
     /** The fixed part of each request, estimated (chat-meta.ts `overheadTokens`). */
@@ -299,10 +299,15 @@ export function logText(records: readonly CurrentLogRecord[]): string {
  *  (docs/spec/ASYNC_CALLS.md, "The contract"). */
 const MODEL_WITHHELD: ReadonlyMap<string, readonly string[]> = new Map([["consent/task-ask", ["end", "ask"]]]);   // state: fixed
 
+declare const forModelRead: unique symbol;
+/** A run's records with their text masked for the model: only the worker's `runLogForModel` (sw-run-log.ts) makes one, so
+ *  a caller that hands the raw log to a model-facing view does not compile. */
+export type ModelRunLog = readonly RunLogEvent[] & { readonly [forModelRead]: true };
+
 /** Execution-log records as the model reads them in `ml.current.log`, oldest first: never `key`, `tab` or `origin`, nor a
  *  detail key {@link MODEL_WITHHELD} names. Also what the state inspector shows for `run.log`, so the panel draws the
  *  model's view, not a fuller one. */
-export function currentLogRecords(log: readonly RunLogEvent[]): CurrentLogRecord[] {
+export function currentLogRecords(log: ModelRunLog): CurrentLogRecord[] {
     // NEVER MODEL-FACING (docs/spec/CELL_FACTS.md, rule 1): a cell's recorded facts are for the person and the export.
     // The one place every model-facing view of the log passes (`ml.current.log`, its `.text`, the state inspector).
     return log.filter((e) => !isCellFactsRecord(e)).map((e): CurrentLogRecord => {
@@ -318,7 +323,7 @@ export function snapshotCurrent(src: {
     run: Omit<CurrentRun, "backend"> & { backend?: string | null };
     messages: readonly NeutralMessage[];
     recorded: readonly (RecordedMeta | undefined)[];
-    log?: readonly RunLogEvent[];
+    log?: ModelRunLog;
     usage: CurrentUsage;
     now: number;
 }): CurrentSnapshot {
@@ -343,7 +348,7 @@ export function snapshotCurrent(src: {
             truncated: r.truncated,
         };
     });
-    const records = currentLogRecords(src.log ?? []);
+    const records = src.log ? currentLogRecords(src.log) : [];
     const log = Object.assign(records, { text: logText(records) });
     let lastUser: MessageMeta | undefined;
     // A task's result is no one's message: the latest SENDER is whoever wrote the last one someone did.

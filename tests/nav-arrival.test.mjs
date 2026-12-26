@@ -10,6 +10,8 @@ import { JSDOM } from "jsdom";
 
 const A = await import("../src/sw/nav-arrival.ts");
 const { clickHref } = await import("../src/tools/builtin-tools.ts");
+// A label is held back until the registered secrets are read; here they are read, and there are none.
+(await import("../src/sw/sw-secret-registry.ts"))._setRegistryForTest([]);
 
 const policy = (effect, label = "No admin pages") => ({ id: "p1", scope: "global", consumer: "fetch", effect, source: "(c) => true", label, origin: "person", created: 0 });
 const judged = (decision, by) => ({ decision, ...(by !== undefined ? { by } : {}), broken: [] });
