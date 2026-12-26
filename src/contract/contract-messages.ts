@@ -112,7 +112,9 @@ export type MlWireErrorCode = "Absent" | "Refused" | "SecretHandle" | "Denied" |
     | "Asks"
     /** `ml.tasks`: the run holds no task of that id; the wait ran out while the task (`error.task`) runs on; the code's own
      *  end came during its wait (docs/spec/ASYNC_CALLS.md "(b)"). */
-    | "UnknownTask" | "StillRunning" | "Aborted";
+    | "UnknownTask" | "StillRunning" | "Aborted"
+    /** `ml.vars`: the run has no such name; the name was set and its value was evicted since (docs/spec/ONE_EXECUTOR.md). */
+    | "NotFound" | "Evicted";
 
 /** A value too big to cross: it stays in the run's store under `token`, and a narrower read (a pipe) fetches part of it. */
 export interface MlWirePointer { token: string; label: string; size: number }
