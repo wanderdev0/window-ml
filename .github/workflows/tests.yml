@@ -363,6 +363,12 @@ jobs:
           key: pyodide-wheels-${{ hashFiles('package-lock.json', 'src/python/python-env.ts', 'tools/pyodide-dist.json') }}
       - if: steps.pyocache.outputs.cache-hit != 'true'
         run: npm run fetch-pyodide
+      # GitHub's Markdown reader, for the rows that read an export as GitHub does (tests/gfm-reader.mjs): about 1 MB,
+      # versions and checksums in tools/gfm-reader/requirements.txt. In all three shards, as the split moves files.
+      - name: Install the GitHub Markdown reader
+        uses: ./.github/actions/retry-install
+        with:
+          run: npm run fetch-gfm-reader
       # `--shard=k/3` is this shard's slice of the whole suite. `--times-out` writes the shard's timing file: one
       # JSON line per test, `{file, name, ms}` with the file repo-relative, nothing else (no environment, header or
       # machine name).

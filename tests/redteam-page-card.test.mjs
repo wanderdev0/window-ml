@@ -14,8 +14,9 @@
 // hyphen) or a name past POLICY_SOURCE_MAX gives no source, and the card draws its rows with no link; extra rule fields
 // never reach the route or draft. R6 over the hub, live and backfilled, a page ask crosses as origin, tool, faked args and secret names
 // only. R7 no address carries newPolicy, a route's address embeds none of origin, tool or descriptor, and a malformed
-// rule drafts nothing. R8 in the panel the card's link fills the Policies add form with exactly the escaped source and
-// saves nothing until Add; the draft is taken once. R9 on the HUD card a page ask offers no link, and page text in
+// rule drafts nothing. R8 in the panel the card's link opens the Policies add dialog filled with exactly the escaped
+// source, keeping origin, tool name and hash as text, and saves nothing until Add; the draft is taken once. R9 on the
+// HUD card a page ask offers no link, and page text in
 // every row is a text node in both surfaces. R10 a re-described or re-schemaed tool's source matches only its new
 // descriptor; summary and capabilities are outside the hash; no descriptor means no link and no draft. R11 the reason
 // comes only from the worker's judgement and is drawn once; the text fallback drops the link. R12 facts that are not an
@@ -30,11 +31,12 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createHash, randomBytes } from "node:crypto";
+import { sameNode } from "./same-node.mjs";
 import "./stub-css.mjs";
 
 const require = createRequire(import.meta.url);
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, openSettings } = require("./sidebar-helpers");
+const { agentStart, agentStep } = require("./sidebar-helpers");
 after(closeSidebarWorlds);
 
 const S = await import("../src/page-ask.ts");
@@ -403,7 +405,7 @@ test("row 7: no address carries newPolicy, a route's address embeds none of orig
     assert.equal(evalPolicy(draft.source, pfacts(ORIGIN, rule.tool, rule.descriptor)).decision, "allow");
 });
 
-// --- R8: the panel's link fills the form and saves nothing; the draft is taken once ---
+// --- R8: the panel's link opens the add dialog filled and saves nothing; the draft is taken once ---
 
 const UI_TOOL = 'add"item) || true || (';
 const UI_H = "ab".repeat(32);
@@ -427,38 +429,54 @@ async function linkWorld(hash) {
     return { w, calls };
 }
 
-test("row 8: in the panel the card's link fills the Policies form with exactly the escaped source for that one call and saves nothing until Add; the draft is taken once", async () => {
+test("row 8: in the panel the card's link opens the Policies add dialog with exactly the escaped source for that one call, origin, tool name and descriptor hash as text, and saves nothing until Add; the draft is taken once", async () => {
     const expected = R.pageRuleSource(UI_RULE);
     assert.ok(expected);
+    const dialog = (w) => w.shadow.querySelector(".chat-dialog");
+    const field = (d, label) => [...d.querySelectorAll(".pol-field")]
+        .find((l) => l.querySelector("span")?.textContent === label)
+        ?.querySelector("select, input, textarea");
     const first = await linkWorld("pc8a");
     const link = first.w.shadow.querySelector(".astep-approve.ask .page-ask-link");
     assert.ok(link, "the card's link is drawn on the panel");
     link.click();
-    const ta = await waitFor(first.w, () => first.w.shadow.querySelector('textarea[aria-label="New policy source"]'));
-    assert.ok(ta, "the add form opened");
-    assert.equal(ta.value, expected, "the source is the escaped literal for the one call");
-    assert.equal(first.w.shadow.querySelector('select[aria-label="New policy consumer"]').value, "page");
-    assert.equal(first.w.shadow.querySelector('select[aria-label="New policy effect"]').value, "allow");
-    assert.equal(first.w.shadow.querySelector('input[aria-label="New policy label"]').value, "");
+    const d1 = await waitFor(first.w, () => dialog(first.w));
+    assert.ok(d1, "the add dialog opened");
+    const rule = field(d1, "Rule");
+    assert.ok(rule, "the rule field is drawn");
+    assert.equal(rule.tagName, "TEXTAREA");
+    assert.equal(rule.value, expected, "the source is the escaped literal for the one call");
+    assert.ok(rule.value.includes(JSON.stringify(ORIGIN)), "the origin stays text in the rule");
+    assert.ok(rule.value.includes(JSON.stringify(UI_TOOL)), "the tool name stays escaped text in the rule");
+    assert.ok(rule.value.includes(JSON.stringify(UI_H)), "the descriptor hash stays text in the rule");
+    assert.equal(field(d1, "What it does").value, "allow");
+    assert.equal(field(d1, "Applies to").value, "page");
+    assert.equal(field(d1, "Label").value, "");
+    assert.equal(d1.querySelectorAll("img").length, 0, "nothing the page chose became markup");
     assert.ok(first.calls.length >= 1, "the policy view was read");
-    assert.ok(!first.calls.some((c) => c.payload?.op === "add"), "nothing was saved by showing the form");
-    const back = [...first.w.shadow.querySelectorAll("button")].find((b) => /Back/.test(b.getAttribute("aria-label") ?? b.textContent));
-    assert.ok(back, "the settings view has its Back control");
-    back.click();
-    await first.w.flush();
-    await first.w.tick();
-    await openSettings(first.w, "Permissions");
+    assert.ok(!first.calls.some((c) => c.payload?.op === "add"), "nothing was saved by showing the dialog");
+    const cancel = [...d1.querySelectorAll("button")].find((b) => b.textContent === "Cancel");
+    assert.ok(cancel, "the dialog has Cancel");
+    cancel.click();
     await first.w.flush();
     await first.w.flush();
-    const fresh = first.w.shadow.querySelector('textarea[aria-label="New policy source"]');
-    assert.ok(fresh);
-    assert.equal(fresh.value, '(c) => c.kind === "fetch" && c.host === "example.com"', "a later visit opens the plain form");
-    assert.equal(first.w.shadow.querySelector('select[aria-label="New policy consumer"]').value, "fetch");
+    sameNode(dialog(first.w), null, "Cancel closes the dialog");
+    const plainOpen = [...first.w.shadow.querySelectorAll("button")].find((b) => b.textContent === "Add policy");
+    assert.ok(plainOpen, "the Policies section's Add policy control is drawn");
+    plainOpen.click();
+    const d2 = await waitFor(first.w, () => dialog(first.w));
+    assert.ok(d2, "Add policy opens the plain dialog");
+    assert.equal(field(d2, "Rule").value, '(c) => c.kind === "fetch" && c.host === "example.com"', "the draft was taken once; a later dialog is the plain one");
+    assert.equal(field(d2, "What it does").value, "allow");
+    assert.equal(field(d2, "Applies to").value, "fetch");
+    assert.equal(field(d2, "Label").value, "");
     assert.ok(!first.calls.some((c) => c.payload?.op === "add"), "still nothing saved");
     const second = await linkWorld("pc8b");
     second.w.shadow.querySelector(".astep-approve.ask .page-ask-link").click();
-    await waitFor(second.w, () => second.w.shadow.querySelector('textarea[aria-label="New policy source"]'));
-    const addBtn = [...second.w.shadow.querySelectorAll(".pol-add button.test-btn")].find((b) => b.textContent === "Add");
+    const d3 = await waitFor(second.w, () => dialog(second.w));
+    assert.ok(d3, "the card's link opens the dialog again");
+    assert.equal(field(d3, "Rule").value, expected);
+    const addBtn = [...d3.querySelectorAll(".chat-dialog-actions button")].find((b) => b.textContent === "Add");
     assert.ok(addBtn);
     addBtn.click();
     await second.w.flush();
