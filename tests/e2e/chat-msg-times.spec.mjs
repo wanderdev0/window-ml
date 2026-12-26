@@ -191,7 +191,7 @@ test("pictures of a long conversation", async () => {
     await d.page.locator(".msg.asst").nth(1).locator(".md p").first().hover();
     await themes(d.page, `long-${tag}-1100-on-reply`);
     await d.close();
-    const p = await openLong({ viewport: PHONE, touch: true });
+    const p = await openLong({ viewport: { width: PHONE.width, height: 1040 }, touch: true });   // tall enough for chips, a reply and its row
     await scrollToSecond(p.page, 70);
     await themes(p.page, `long-${tag}-390-touch`);
     await p.close();
