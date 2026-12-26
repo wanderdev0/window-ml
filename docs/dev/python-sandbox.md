@@ -72,8 +72,11 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
   pointer then has the whole `shape` and claims the value, and a later cell's `ml.table("@tool:…")` reads it.
 
 **An index that holds data is kept as columns** before the others, a column per level, in the preview and the stored whole
-alike (`table_frame`, `py-result.ts`). The default 0, 1, 2, … holds none and is left out. A column is named by its level,
-else `index`, or `level_0`, `level_1` for several, and renamed `index`, `index_1` when it would repeat a name.
+alike (`table_frame`, `py-result.ts`). Only the default index is left out, and its TYPE decides that: an unnamed
+`RangeIndex` from 0 by 1. The same numbers held as a plain integer index are kept. A column has its level's name; an
+unnamed index is `index`, and unnamed levels are `level_0`, `level_1`. When the name is already a column's, the unnamed
+form is used instead (a level `k` beside a column `k` becomes `index`), and when that is taken too it gets a number (an
+unnamed index beside a column `index` becomes `index_1`).
 
 **A returned Series is a table too.** The model reads its printed text, as for a frame. Its table is one column of values
 (named by the Series, else `value`), after its index. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result

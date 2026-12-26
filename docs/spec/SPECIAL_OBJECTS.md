@@ -134,7 +134,7 @@ restarts. All of this is by reading, not run.
 
 | The cell returns | What is kept |
 | --- | --- |
-| Python: a DataFrame of more than 200 rows | whole, as an Arrow file in the value store; and a 200-row preview with `rowCount` in the pointer's row. If Arrow cannot hold it or the budget refuses it, the preview only (`src/python/python-runtime.ts`, `storeReturnedTable` in `src/offscreen.ts`). An index that holds data (anything but the default 0, 1, 2, …) is kept as columns before the frame's own, in both (`table_frame` in `src/python/py-result.ts`) |
+| Python: a DataFrame of more than 200 rows | whole, as an Arrow file in the value store; and a 200-row preview with `rowCount` in the pointer's row. If Arrow cannot hold it or the budget refuses it, the preview only (`src/python/python-runtime.ts`, `storeReturnedTable` in `src/offscreen.ts`). An index that holds data (anything but the default, an unnamed `RangeIndex` from 0 by 1) is kept as columns before the frame's own, in both (`table_frame` in `src/python/py-result.ts`) |
 | Python: a DataFrame of 200 rows or fewer | every row, as `{ columns, rows }` in the pointer's row, the index as above |
 | Python: a Series | as a DataFrame of one column, under and over 200 rows alike, the index as above |
 | Python: a list, dict, string or numpy array | cut text only: the first 2,000 characters by default, up to 20,000 with `maxChars` (`OUTPUT_CAP`, `src/contract/contract-pointers.ts`). A read by pointer gets nothing past the cut |
