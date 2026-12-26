@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
 import { evalReadonly, NotInDialect, Denied, ResourceStop } from "../src/readonly-exec.ts";
-import { METHODS_BY_KIND, SAFE_CONSTRUCTORS, CALLABLE_ROOTS, ANSWER_METHODS, SH_READONLY_METHODS, mlFacade } from "../src/readonly-exec/policy.ts";
+import { METHODS_BY_KIND, SAFE_CONSTRUCTORS, CALLABLE_ROOTS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, mlFacade } from "../src/readonly-exec/policy.ts";
 import { AnswerSet, makeAnswerFacade } from "../src/pointers/answer-set.ts";
 import { BUILDS, KEEPS_MARK, buildsResult } from "../src/readonly-exec/result-marks.ts";
 
@@ -26,7 +26,7 @@ function mlMembers() {
 
 /** Every callable the dialect admits, by the row it is decided under. */
 const ADMITTED = {
-    ...METHODS_BY_KIND, ml: mlMembers(), answer: [...ANSWER_METHODS], sh: [...SH_READONLY_METHODS], effects: ["has", "uses"],
+    ...METHODS_BY_KIND, ml: mlMembers(), answer: [...ANSWER_METHODS], sh: [...SH_READONLY_METHODS], tasks: [...TASKS_READONLY_METHODS], effects: ["has", "uses"],
     new: Object.keys(SAFE_CONSTRUCTORS), call: [...CALLABLE_ROOTS],
 };
 
