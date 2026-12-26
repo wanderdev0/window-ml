@@ -1008,7 +1008,7 @@ function CutOutput({ parts }: { parts: MarkPart[] }) {
  *  An http(s) address in the output is a link (see {@link LinkedLine}).
  *  @gallery links in output {"text":"fetched https://example.com/docs/api?page=2 (200)\nsee [https://en.wikipedia.org/wiki/Foo_(bar)].\nlook-alike https://good.com@evil.com/ stays text\nnot a link: javascript:alert(1)","marks":[[0,1700000000000],[60,1700000001000]]}
  *  @gallery links, no gutter {"text":"docs at https://example.com/a and https://example.org/b, thanks\ndone"} */
-export function TimedOutput({ text, marks, groups, groupKeys, headWidth, visible }: { text: string; marks?: [number, number][]; groups?: readonly string[]; groupKeys?: readonly string[]; headWidth?: number; /** see {@link LinkedLine}; only the block with no gutter takes it */ visible?: MarkForm }) {
+export function TimedOutput({ text, marks, groups, groupKeys, headWidth, visible }: { text: string; marks?: [number, number][]; groups?: readonly string[]; groupKeys?: readonly string[]; headWidth?: number; /** see {@link LinkedLine} */ visible?: MarkForm }) {
     if (!showOutTimes.value || !marks || !marks.length) return <PlainOutput text={text} visible={visible} />;
     const lines = text.split("\n");
     // `hourNow` is a SIGNAL, not Date.now(): a single timer bumps it at each hour boundary, so every gutter on
@@ -1053,8 +1053,8 @@ export function TimedOutput({ text, marks, groups, groupKeys, headWidth, visible
             <div class="r-ts-row" key={i}>
                 <span class={`r-ts${tip ? " hoverable" : ""}`} {...(tip ? cursorTipPlain(tip) : {})}>{repeat ? "" : label}</span>
                 {head == null
-                    ? <span class="r-ts-line"><LinkedLine line={line} /></span>
-                    : <span class="r-ts-line"><span class="r-ts-g" style={{ "--g": colorOf.get(g!) }}>{head}</span><LinkedLine line={line.slice(headWidth)} /></span>}
+                    ? <span class="r-ts-line"><LinkedLine line={line} visible={visible} /></span>
+                    : <span class="r-ts-line"><span class="r-ts-g" style={{ "--g": colorOf.get(g!) }}>{head}</span><LinkedLine line={line.slice(headWidth)} visible={visible} /></span>}
             </div>,
         );
     });

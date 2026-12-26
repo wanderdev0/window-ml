@@ -92,14 +92,14 @@ export const OUTPUT_WORDS = { queued: "Nothing of it has run yet.", loading: "Re
 export const EARLIER_WORDS = "Earlier output is not shown.";
 
 /**
- * A task's output as typed, in a box that follows its newest line while the task runs unless the person scrolled up in it.
+ * A task's output as typed (an http(s) address a link, a control, direction or invisible character its marker), in a box that follows its newest line while the task runs unless the person scrolled up in it.
  * A redraw keeps the reader's place (keep-place.ts). With usable line times it has the toggle for them, the same setting as
  * Settings → Appearance; it has a find over the output, by its button or Ctrl/Cmd+F.
  * @group chat
  * @gallery none needs a tasks surface around it; `TaskRowView`'s detail variants draw it
  */
 export function OutputText({ text, marks, earlier = false, follow }: { text: string; marks?: TimeMark[] | null; earlier?: boolean; follow: boolean }) {
-    const box = useRef<HTMLElement>(null);
+    const box = useRef<HTMLDivElement>(null);
     const pinned = useRef(true);   // state: plumbing — whether the box was at its end before the text last changed
     // A task that ends while it is read keeps following for its last answer; one opened ended opens at its top.
     const ran = useRef(false);   // state: plumbing — whether this box has drawn a running task
@@ -139,8 +139,6 @@ export function OutputText({ text, marks, earlier = false, follow }: { text: str
         e.stopPropagation();
         if (!e.defaultPrevented) { e.preventDefault(); closeFind(); }
     };
-    const timed = !!marks && times;
-    const Box = timed ? "div" : "pre";
     return (
         <div class="task-outwrap" onKeyDown={onKeyDown}>
             <div class="task-out-head">
@@ -160,9 +158,9 @@ export function OutputText({ text, marks, earlier = false, follow }: { text: str
             {find.bar}
             <div class="task-outbox">
                 {earlier ? <p class="task-out-earlier">{EARLIER_WORDS}</p> : null}
-                <Box class="task-out" ref={box as { current: HTMLDivElement & HTMLPreElement | null }} tabIndex={0} aria-label="Task output" role="region" onScroll={onScroll}>
-                    {timed ? <TimedOutput text={text} marks={marks} /> : text}
-                </Box>
+                <div class="task-out" ref={box} tabIndex={0} aria-label="Task output" role="region" onScroll={onScroll}>
+                    {text ? <TimedOutput text={text} marks={marks ?? undefined} visible="prose" /> : null}
+                </div>
             </div>
         </div>
     );

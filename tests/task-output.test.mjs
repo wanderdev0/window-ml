@@ -180,6 +180,36 @@ test("task dot: a running task says it runs in the background; a queued one keep
     assert.equal(root().querySelector(".dot-tip-line").textContent, "Queued behind t0: nothing of it has run.");
 });
 
+// --- addresses and marked characters ---
+
+test("output links: http(s) only, opened by the surface; printed markup and javascript: stay text", async () => {
+    const opened = [];
+    SV.installServices({ ...base, openLink: (u) => opened.push(u) });
+    try {
+        await draw({ kind: "text", text: 'see https://example.com/a?b=1 then javascript:alert(1) <a href="https://evil.example">x</a> <img src=x onerror=alert(1)> data:text/html,hi' });
+        const links = [...box().querySelectorAll("a")];
+        assert.deepEqual(links.map((a) => a.getAttribute("href")), ["https://example.com/a?b=1", "https://evil.example/"]);
+        assert.equal(links[1].textContent, "https://evil.example", "the printed tag is text; only the address in it is a link");
+        sameNode(box().querySelector("img"), null);
+        assert.ok(box().textContent.includes('<a href="') && box().textContent.includes("javascript:alert(1)"));
+        await act(async () => { links[0].click(); });
+        assert.deepEqual(opened, ["https://example.com/a?b=1"]);
+    } finally { render(null, root()); SV.installServices(base); }
+});
+
+test("output marks: a control, direction or invisible character shows as its marker, inside an address too, with and without times", async () => {
+    for (const marks of [null, [[0, NOW]]]) {
+        await draw({ kind: "text", text: "go https://example.com/a\u202egpj.exe now\u200b", marks });
+        assert.equal(box().querySelectorAll(".r-ts").length, marks ? 1 : 0);
+        const marked = [...box().querySelectorAll(".ctl-mark")].map((e) => e.textContent);
+        assert.deepEqual(marked, ["\u27e8U+202E\u27e9", "\u27e8U+200B\u27e9"]);
+        assert.ok(!box().textContent.includes("\u202e") && !box().textContent.includes("\u200b"));
+        sameNode(box().querySelector("a"), null, "an address holding such a character is no link (output-links.ts)");
+        assert.ok(box().textContent.includes("https://example.com/a\u27e8U+202E\u27e9gpj.exe"));
+        render(null, root());
+    }
+});
+
 // --- the find over the output ---
 
 const key = (el, k, over = {}) => act(async () => { el.dispatchEvent(new window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...over })); });
