@@ -126,6 +126,7 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
     let psHeld = null;
     // The same for /api/info: a capacity reading asked for before the stream went live and answered after it.
     let infoDelayMs = 0;
+    let infoPolls = 0;   // /api/info requests, see `infoPolls()`
     /** @type {any} */
     let boxInfo = null;
     /** What `/api/show` reports as the model's `capabilities` (ollama's list); null: no route, as before. */
@@ -266,6 +267,7 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
         if (req.method === "GET" && (path === "/api/info" || path === "/ollama/api/info")) {
             // A server without the patch answers this route with the SPA's HTML, not a 404 — reproduce THAT,
             // since "unknown capacity" arriving as unparseable HTML is the case worth exercising.
+            infoPolls++;
             if (!boxInfo) { res.writeHead(200, { "content-type": "text/html" }); return res.end("<!doctype html><html><body>app</body></html>"); }
             if (infoDelayMs) { const body = boxInfo; setTimeout(() => json(res, 200, body), infoDelayMs); return; }
             return json(res, 200, boxInfo);
@@ -437,6 +439,8 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
                 psPolls: () => psPolls,
                 /** Delay every /api/info reply by `ms` (0 = immediate). */
                 setInfoDelay: (/** @type {number} */ ms) => { infoDelayMs = ms; },
+                /** How many times /api/info has been asked. */
+                infoPolls: () => infoPolls,
                 /** What /api/info reports as capacity; null = a server that doesn't serve the route at all. */
                 setCapacity: (/** @type {any} */ info) => { boxInfo = info; },
                 /** What `/api/show` reports as every model's capabilities (`["completion", "tools"]`); null removes the route. */
