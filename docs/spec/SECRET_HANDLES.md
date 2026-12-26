@@ -1076,7 +1076,8 @@ does; Shane's line that a default-held value must never reach the model without 
   the option is shape-only, so a page-started call is rejected until the store can be read. A remote host (the web
   build, the phone) gets the same rejection from the runtime and shows it with a retry. In the first build a remote
   person has no per-value override; the only override is the runtime's `scrubPersonInput` setting, changed on the
-  computer.
+  computer. When it is the extension's SETTINGS that cannot be read, nothing can be sent as it is either, so the person's
+  error says that and names no option; a page reads the same text for both.
 - **Shared with the host's `looks_secret`, or separate?** Recommended: separate. `looks_secret`
   (`src/facts.rs` in window-ml-host) classifies a PATH by its components (`.env`, `id_*`, `*.pem`, `.ssh/`); the
   shape list classifies TEXT. One list would hold two kinds of rule. The shape list is shared within the extension
