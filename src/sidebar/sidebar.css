@@ -1690,6 +1690,8 @@ html[data-calm] .appr-note svg { color: inherit; }
 .astep-ask-done .ask-facts { font-size: 1em; margin: 2px 0 0 12px; }
 .astep-ask-done code { font-family: var(--mono); color: var(--fg); }
 .astep-ask-done.no { color: var(--err); }
+/* Ask lines in a step's opened body start at the In and Out boxes' left edge (`.io-body`'s padding), not the body's. */
+.astep-body > .astep-ask-done, .astep-body > .task-ask-lines { margin-left: 10px; }
 .appr-btn { font-size: 0.82em; font-weight: 700; padding: 3px 12px; border-radius: 6px; border: 1px solid; cursor: pointer; background: none; }
 .appr-btn.yes { color: var(--accent-fg); background: var(--ok); border-color: var(--ok); }
 .appr-btn.no, .appr-btn.task-ask-rest { color: var(--err); border-color: var(--err); }
