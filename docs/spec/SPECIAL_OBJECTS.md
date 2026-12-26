@@ -120,7 +120,6 @@ The precedent for the rule is already in the code: `python_exec` creates a `@pt`
 | 11 | Mints inside a script do not check the `toolTokens` setting (by reading, not run), and each takes one of the 200 entries of the run's store, an empty stream's included | | gone with rows 1 to 4 |
 | 12 | `@tool:ml.sh`, the tool-name form for row 1's ids, does not parse in an answer: a tool name there has no dot | | gone with row 1 |
 | 13 | `@pt` and `@box` ids are random, with no check character, and the page's own registry of them has no cap (`src/util.ts`) | | keep the forms; add the check character and a cap; low priority |
-| 14 | Small drifts: 4- and 6-digit ids in doc examples (a real id has 7); a comment that promises a fallback for an unquoted label, which the code does not have (`src/pointers/token-pipe.ts`); `ml.sh` arguments refuse four reference prefixes but not `@view:` (`src/shell/sh-call.ts`) | | one docs change and one small code change |
 | 15 | A returned list, dict, string or array (Python), or array, object or table (`exec`), is kept as cut text only | not counted | the frame stores the whole returned value in the value store for every type, by the DataFrame's rule |
 | 16 | What the pointer keeps past the model's copy depends on the tool and on printing. The fuller copy uses the returned value only for `exec` (`fullerOutCopy`, `src/contract/contract-render.ts`), so Python's is smaller. Once a cell of either tool printed anything, the value's longer copy is not used, so a read can return the print WITHOUT the value | not counted | as row 15 |
 | 17 | The `dereference` TOOL does not read a stored table whole (`derefLocally`, `src/agent/agent-loop.ts`). Unpiped it gives the text the pointer holds; piped it works on JSON of the preview rows. Only `ml.table("@tool:…")` and column reads in JavaScript reach every row | not counted | as row 15, and a read reaches the whole value |
@@ -164,7 +163,7 @@ restarts. All of this is by reading, not run.
 - Rows 1 to 4, 7, 11 and 12 need kept names in JavaScript first (ONE_EXECUTOR.md, section 9). Scripts that call `ml.sh`
   already run in the isolated world, so these rows can follow the names directly and need not wait for the default world
   to change.
-- Rows 5, 8, 9, 10 and 14 need nothing first.
+- Rows 5, 8, 9 and 10 need nothing first.
 - Rows 6, 13 and 15 to 17 are not placed yet.
 - Most rows change text the model reads (the contract JSDoc of `ml.sh`, the prompt's TOOL OUTPUT TOKENS paragraph, the
   description of `dereference`). Each of those is agreed as text before any code, and the rows about ids minted in a

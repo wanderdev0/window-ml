@@ -33,10 +33,11 @@ function twoSheets() {
  * registered and ml.sh on. `files` are written into the workspace first. Page errors fail the row.
  * @param {Record<string, string | Uint8Array>} files name to content
  * @param {(chat: import("@playwright/test").Page) => Promise<void>} body
+ * @param {string} [root] a folder that exists already, opened in place of a fresh workspace and left where it is
  */
-async function onWorkspace(files, body) {
+async function onWorkspace(files, body, root) {
     const fake = await startFakeLlm({ model: "fake-model" });
-    const profile = tempProfile(), ws = tempWorkspace();
+    const profile = tempProfile(), ws = root ?? tempWorkspace();
     for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(ws, name), content);
     const ext = await launchExtension({ userDataDir: profile });
     try {
@@ -48,8 +49,7 @@ async function onWorkspace(files, body) {
         const errors = [];
         chat.on("pageerror", (e) => errors.push(e.message));
         await chat.goto(`chrome-extension://${ext.extensionId}/chat.html`);
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         await chat.locator(".chat-start-box textarea").fill("hi");
         await chat.locator(".chat-start-box textarea").press("Enter");
         await expect(chat.locator(".chat-main .msg.asst:not(.streaming)")).toContainText("hello");
@@ -63,7 +63,7 @@ async function onWorkspace(files, body) {
         await ext.close();
         await fake.stop?.();
         fs.rmSync(profile, { recursive: true, force: true });
-        fs.rmSync(ws, { recursive: true, force: true });
+        if (!root) fs.rmSync(ws, { recursive: true, force: true });
     }
 }
 
@@ -109,5 +109,19 @@ test.describe("a workbook in a folder on disk", () => {
             await expect(dialog.locator(".chat-preview-note")).toHaveText("Not a text file, 8 B");
             await expect(dialog.locator(".chat-sheet-table")).toHaveCount(0);
         });
+    });
+
+    test("a folder the host reserves is refused, and the panel says it could not be read", async () => {
+        // `/tmp` and `/dev` are both on the host's reserved list; macOS resolves its `/tmp` to a path that is not.
+        const made = process.platform === "linux" ? fs.mkdtempSync(path.join("/tmp", "wml-reserved-")) : undefined;
+        if (made) fs.writeFileSync(path.join(made, "notes.txt"), "plain words\n");
+        try {
+            await onWorkspace({}, async (chat) => {
+                await expect(chat.locator(".fp-body .fp-error")).toHaveText("the folder could not be read");
+                await expect(chat.locator(".fp-body [data-sel]")).toHaveCount(0);
+            }, made ?? "/dev");
+        } finally {
+            if (made) fs.rmSync(made, { recursive: true, force: true });
+        }
     });
 });

@@ -533,16 +533,16 @@ fails there.
 ## Sign-in prompts
 Some programs print a link and a code and wait for the person to approve (gh auth login, huggingface-cli login).
 1. Give the call a time limit long enough to approve in, e.g. ml.sh.run(["gh","auth","login","--web"], {timeoutMs: 900000}). It detaches.
-2. task({op: "tail", id: "t1a2b3c"}). The answer names a pointer to that output, e.g. @tool:a1b2.
-3. Optional: dereference({token: "@tool:a1b2", pipe: "grep -i -E 'https|code'"}) for only those lines; it names a new pointer.
+2. task({op: "tail", id: "t1a2b3c"}). The answer names a pointer to that output, e.g. @tool:a1b2c3f.
+3. Optional: dereference({token: "@tool:a1b2c3f", pipe: "grep -i -E 'https|code'"}) for only those lines; it names a new pointer.
 4. Answer the person with the pointer, never the link or code retyped, e.g.:
 To sign in, open this link and enter the code:
-![sign-in prompt](@tool:a1b2:out)
+![sign-in prompt](@tool:a1b2c3f:out)
 Tell me when you have approved it.
 5. Do not open the link yourself, and do not await the task before answering: the person cannot see your answer until you finish. Its result arrives as a [task <id> …] message.
 ```
 
-Measured: 864 characters, about 216 tokens at four characters a token, paid only when the model reads that section.
+Measured: 873 characters, about 218 tokens at four characters a token, paid only when the model reads that section.
 Two fixes from the proposed text, both caught by running it: step 1 named `ml.sh(...)`, which is not callable (every
 call is `ml.sh.run(`, and `timeoutMs` is a run option, `RUN_OPTIONS` in `sh-call.ts`); step 3's pipe was
 `grep -A1 -i 'https\|code'`, and the dialect is JavaScript's regex, where `\|` is a literal bar, so it returned nothing.
@@ -1955,10 +1955,22 @@ A run's waiting task asks are ONE container at the bottom of the run, not a list
   3. only when the shown card leaves (answered, settled by the worker, its task ended) does the least `expiresAt` pick
      the next shown card; ties go by raise order (`raisedAt`, then id).
   A reloaded panel has no shown card and starts from rule 3. The deck keeps no state the worker's events cannot rebuild.
-- The hold: when the shown card changes by anything but the person's own move, its answers ignore input for
-  DECK_INPUT_HOLD_MS (400 ms) and look it (`aria-disabled`). A press answers only the card it began on (the ask id at
-  pointerdown); a keyboard press is on the card it belongs to. The person's own move (previous, next, the arrow keys, a
-  swipe) starts no hold.
+- The hold: an approval card's answers ignore input for DECK_INPUT_HOLD_MS (400 ms) after the card appears or is moved by
+  anything but the person's own move, and look it (`aria-disabled`, dimmed). A press answers only the card it began on.
+  - It holds for the deck's cards, its first one included, a step's own approval card and an ask inside a running step:
+    every button of the shared answer row (`ApprovalRow`). The submit of the "Deny, and say why" dialog is outside it: it
+    only denies, and the dialog opens from a held button.
+  - A move is any of the card's buttons standing more than HOLD_TOLERANCE_PX (1 px) from where it stood when the hold last
+    started or, once that hold is over, from where it stood at its end, however slowly it got there. The hold then starts
+    again. A pointer press is also refused when its button no
+    longer stands where the hold last found it. The person's own scroll (a wheel, a finger and the momentum it leaves, a
+    scroll key) is no move, unless the content changed height in the DECK_INPUT_HOLD_MS before it: that scroll may be the
+    view following.
+  - A pointer press must begin and end on the same button, both while the answers are open. A keyboard press is on the
+    button it belongs to and waits for the same hold.
+  - The person's own move (previous, next, the arrow keys, a swipe) starts no hold.
+  - While a card waits and the view follows its bottom, the follow lands in the frame that grew instead of gliding, so the
+    card keeps its place and its answers stay open while an answer streams.
 - Each card shows its time left from its own `expiresAt`, with one timer per deck; never negative, never "0 s left"
   while its answers are live. Past `expiresAt` the answers and the time left go and the expiry line ("If no one
   answers by {HH:MM}, this call does not run.", with the date when the day differs) stays until the worker's event
