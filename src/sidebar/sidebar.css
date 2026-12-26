@@ -2965,6 +2965,15 @@ html[data-surface="card"] ::-webkit-scrollbar-thumb:hover { background: var(--pa
 /* the APPROVAL footer stacks (an optional grant note above the button row); the composer footer stays a row. */
 .card-foot-appr { flex-direction: column; }
 .card-foot-row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+/* The key that brings the person to the card, at the row's other end; and the same said to a screen reader. */
+/* The same line under a nested ask, whose answers are in the card's body. */
+.card-ask-keys { display: flex; padding: 0 16px 10px; }
+/* The line on a waiting approval card naming the shortcut that brings the keyboard to it. */
+.appr-keys { margin-right: auto; align-self: center; color: var(--fg-dim); font-size: .84em; white-space: nowrap; }
+/* Kept in its place while it says nothing, so that the answers beside it do not move. */
+.appr-keys.off, .appr-btn .kb.off { visibility: hidden; }
+/* What a screen reader is told when an approval card appears: read, never seen. */
+.appr-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .card-foot .appr-btn { padding: 6px 18px; font-size: 1em; }
 /* 3-button approval footer (Deny · Approve · Keep): tighten padding so all three — WITH their kbd hints —
    fit ONE line in the card. */
@@ -3902,6 +3911,10 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 .appr-btn.held { opacity: 0.45; cursor: default; }
 /* Held for a moment (answer-hold.ts): lighter than an answer that waits for something, and the dimming's own start. */
 .appr-btn.held.hold { opacity: 0.6; }
+/* A split Deny is dimmed as one control, by its wrapper, so the outline and the divider dim with the words. */
+.appr-deny-wrap:has(> .held) { opacity: 0.45; }
+.appr-deny-wrap:has(> .hold) { opacity: 0.6; }
+.appr-deny-wrap > .appr-btn.held { opacity: 1; }
 /* The deck's foot: one line per card that left without an answer, so its count never changes unexplained. */
 .task-ask-deck-foot { color: var(--fg-dim); font-size: 0.84em; }
 /* The deck's screen-reader announcement of an arrival: read, never seen. */

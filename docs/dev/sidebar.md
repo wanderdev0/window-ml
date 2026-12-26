@@ -250,8 +250,18 @@ Whose key it is, is decided by what has the focus on the card (`card/card-keys.t
 - A text box keeps Enter and Space as typing.
 - A button, a link or another control is pressed by the browser, and the card adds nothing. A held Enter presses it once.
 - With neither focused, a scrolling region included, Enter accepts and Space does nothing.
+- A card that takes the focus answers a key only after the person has acted in it (`card/card-acted.ts`): a pointer pressed
+  in the card, Tab pressed in it, or the command shortcut. No other key counts. It is forgotten when the card loses the
+  focus and at each new approval. This holds for Enter, for ⌘/Ctrl+K and for a key on a focused answer button.
+- A card does not take the focus from a field the person is typing in (`person-field.ts`, asked by the shell). A field is
+  theirs once a key, a press or typed text of theirs came while it had the focus; a frame, and anything that cannot be told
+  from a field, counts as one. What the worker types or clicks counts neither there nor as acting in the card.
+- The command shortcut (Alt+Space unless rebound) goes to an approval that waits on the card, answers nothing, and opens
+  the command bar only when pressed again or when none waits. The card names the shortcut and says it to a screen reader.
+- The shared hold (`transcript/answer-hold.ts`) covers the card's buttons and every key here, Escape included.
+- A key's hint is drawn on its button only while the key works.
 - Accepting and keeping each take a new press: a key held down from one card does not answer the next.
-- Escape denies and ⌘/Ctrl+K keeps, wherever the focus is. While the note field is open none of these apply.
+- Escape denies and ⌘/Ctrl+K keeps, wherever in the card the focus is. While the note field is open none of these apply.
 
 ## Mermaid diagrams in model text
 

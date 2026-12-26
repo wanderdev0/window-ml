@@ -5,7 +5,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, openSettings, sidebarCss, untilUnheld } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, openSettings, sidebarCss, untilUnheld, actInCard, fire } = require("./sidebar-helpers");
 
 // Close every jsdom window after the file — the VRAM panel's setInterval keeps a
 // window's timers alive, which would otherwise hang the runner after all pass.
@@ -91,6 +91,8 @@ test("button #3 (HUD card): 'Approve + remember' renders in the card foot and po
     assert.ok(remember, "the 'Approve + remember' button rendered in the card footer");
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await actInCard(w.window);
+    await w.flush();
     remember.click();
     const msg = posted.find(m => m.__mlSidebarApp === "approval");
     assert.ok(msg && msg.decision === true && msg.persist === true, "card posts approval with persist:true");
@@ -108,7 +110,8 @@ test("button #3 (HUD card): ⌘K/Ctrl+K is a deliberate Approve+Keep combo; plai
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
     // The two-key combo (Ctrl/⌘ + K) approves AND remembers.
-    w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+    await actInCard(w.window);
+    fire(w.window.document.body, new w.window.KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
     const keep = posted.find(m => m.__mlSidebarApp === "approval");
     assert.ok(keep, "⌘/Ctrl+K resolves the gate");
     assert.equal(keep.decision, true);
@@ -123,7 +126,8 @@ test("button #3 (HUD card): plain Enter approves WITHOUT persisting (Keep is onl
     await w.flush();
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
-    w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await actInCard(w.window);
+    fire(w.window.document.body, new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     const msg = posted.find(m => m.__mlSidebarApp === "approval");
     assert.ok(msg && msg.decision === true, "Enter approves");
     assert.equal(msg.persist, false, "…but does NOT persist — Keep requires the deliberate combo");
@@ -142,14 +146,16 @@ test("HUD card: the template's box opens the model's source, and Enter or Escape
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
     const approvals = () => posted.filter((m) => m.__mlSidebarApp === "approval");
-    const key = (el, k) => el.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, composed: true }));
+    const key = (el, k) => fire(el, new w.window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, composed: true }));
 
     const box = w.shadow.querySelector('.action-codeblk .tpl-box[role="button"]');
     assert.ok(box, "the card's code has the box");
+    await actInCard(w.window);
     key(box, "Enter");
     await w.tick();
     const body = w.shadow.querySelector(".tpl-pop .tpl-pop-body");
     assert.equal(body.querySelector("pre code").textContent, from);
+    await actInCard(w.window, body);
     key(body, "Enter");
     key(body, "Escape");
     await w.tick();
@@ -191,6 +197,7 @@ async function hudGate(hash) {
     await w.flush();
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await actInCard(w.window);
     return { w, posted, approvals: () => posted.filter(m => m.__mlSidebarApp === "approval") };
 }
 
@@ -218,14 +225,15 @@ test("HUD card: with the note field open, Enter in it approves nothing and Esc g
     await w.flush();
     const field = w.shadow.querySelector(".card-deny-note textarea");
     field.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    fire(w.window.document.body, new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     assert.equal(approvals().length, 0, "the window's Enter-approves stands down while a note is being written");
     field.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await w.flush();
     assert.equal(approvals().length, 0, "Esc in the field closes it; it is not the card's Esc-denies");
     sameNodeLoose(w.shadow.querySelector(".card-deny-note"), null, "the field is gone");
     assert.ok(w.shadow.querySelector(".card-foot .appr-deny-more"), "the buttons are back");
-    w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await actInCard(w.window);
+    fire(w.window.document.body, new w.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     const [msg] = approvals();
     assert.ok(msg && msg.decision === false && msg.feedback === undefined, "with the field closed, Esc is a plain deny again");
 });
@@ -265,7 +273,8 @@ test("HUD card: a note left open on a gate answered elsewhere does not mute the 
     await w.dispatch(agentStep("dn5", 1, { seq: 1, pending: true, awaitingApproval: false, approval: "user", tool: "click", arguments: { selector: "#go" }, asks: [ask] }));
     await w.flush();
     assert.ok(w.shadow.querySelector(".card-body .astep-approve.ask"), "the ask has the card");
-    w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await actInCard(w.window);
+    fire(w.window.document.body, new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     const msg = approvals().find((m) => m.ask === ask.id);
     assert.ok(msg && msg.decision === true, "Enter answers the ask: the stale note field did not keep the keys off");
 });
@@ -1200,10 +1209,11 @@ test("python_install (HUD card): Enter on a refused card approves nothing, and E
     await w.flush();
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
-    w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await actInCard(w.window);
+    fire(w.window.document.body, new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await w.flush();
     assert.deepEqual(posted.filter((m) => m.__mlSidebarApp === "approval"), [], "Enter posts no decision on a refusal");
-    w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    fire(w.window.document.body, new w.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     const msgs = posted.filter((m) => m.__mlSidebarApp === "approval");
     assert.equal(msgs.length, 1);
     assert.equal(msgs[0].decision, false, "Esc dismisses");
@@ -1217,7 +1227,8 @@ test("python_install (HUD card): Enter on an approvable card approves with the d
     await w.flush();
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
-    w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await actInCard(w.window);
+    fire(w.window.document.body, new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     const [msg] = posted.filter((m) => m.__mlSidebarApp === "approval");
     assert.ok(msg && msg.decision === true);
     assert.deepEqual(msg.files, PKG_ROWS);

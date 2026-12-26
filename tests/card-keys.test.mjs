@@ -11,7 +11,9 @@ import { createRequire } from "node:module";
 import { T, until, STEP, GRANTS, gated, nested, approval } from "./trusted-window-ui-harness.mjs";
 import { sameNode } from "./same-node.mjs";
 
-const { closeSidebarWorlds } = createRequire(import.meta.url)("./helpers");
+const require = createRequire(import.meta.url);
+const { closeSidebarWorlds } = require("./helpers");
+const { actInCard, fire } = require("./sidebar-helpers");
 after(closeSidebarWorlds);
 
 const RULE = { effect: "allow", title: "Run matching ml.sh calls without asking", under: [], rows: [{ label: "Program", value: "git", code: true }],
@@ -32,11 +34,11 @@ const KINDS = {
     "a nested ask": () => nested({ card: true }),
 };
 
-/** Press a key at an element (or at the page with nothing focused) and say whether the card took it. */
+/** Press a key at an element (or at the page with nothing focused), after the person has acted in the card, and say whether the card took it. */
 async function pressAt(u, el, key, init = {}) {
     if (el !== u.doc.body) { el.focus(); sameNode(el.getRootNode().activeElement, el, "the control has the focus"); }
-    const ev = new u.win.KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true, ...init });
-    el.dispatchEvent(ev);
+    await actInCard(u.win);
+    const ev = fire(el, new u.win.KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true, ...init }));
     await u.w.flush();
     return ev.defaultPrevented;
 }

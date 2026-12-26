@@ -36,6 +36,8 @@ import { ModelStatusDot } from "./resource/model-status";
 import { fetchModels, pollPs, connectResourceStream, pollBackendHealth, BACKEND_HEALTH_MS } from "./resource/resource-feed";
 import { PythonBench, BenchDrawer, BenchVer } from "./vram-bench";
 import { CardApp, endActiveCardDrag } from "./card/hud-card";
+import { cardInputHeld, forgetActed } from "./card/card-acted";
+import { cardKeyTaken } from "./card/card-answers";
 import { releaseAxisHold, panelStorage } from "./resource/chart-interaction";
 import {
     composerOpen, composerElement, composerTarget, selectedRun, cardSteerHash, cardFocusFree, setCardCollapsed,
@@ -509,7 +511,8 @@ function onMessage(d: any): void {
         sidebarOpen.value = d.__mlSidebarOpen;
         if (d.__mlSidebarOpen && !wasOpen) titleTried.clear();   // fresh open → backfill missing titles
     }
-    else if (typeof d.__mlSidebarComposer === "string") { composerOpen.value = d.__mlSidebarComposer === "open"; if (d.__mlSidebarComposer !== "open") composerElement.value = null; }   // Spotlight bar
+    else if (d.__mlSidebarComposer === "key" && cardKeyTaken()) { /* the command shortcut brought the person to a waiting approval */ }
+    else if (typeof d.__mlSidebarComposer === "string") { const open = d.__mlSidebarComposer === "open" || d.__mlSidebarComposer === "key"; composerOpen.value = open; if (!open) composerElement.value = null; }   // Spotlight bar
     else if (d.__mlComposerElement) composerElement.value = d.__mlComposerElement as ElementContext;   // right-click "ask about this" → element pill
     else if (d.__mlAddToCurrentRun) {
         // Right-click "Add to current run": open the composer targeting the OPEN run (append) instead of a
@@ -520,6 +523,7 @@ function onMessage(d: any): void {
         composerTarget.value = cur ? { mode: "append", hash: cur.hash } : { mode: "new" };
         composerOpen.value = true;
     }
+    else if (typeof d.__mlCardInputHeld === "boolean") { cardInputHeld.value = d.__mlCardInputHeld; if (d.__mlCardInputHeld) forgetActed(); }
     else if (d.__mlCardFocusFree) cardFocusFree.value++;   // the agent's typing is over: a waiting approval may ask for the focus
     else if (d.__mlSidebarCardEndDrag) endActiveCardDrag?.();   // shell's safety net force-ended a stuck drag → clean up our listeners
     else if (d.__mlShowRun && typeof d.__mlShowRun.hash === "string") {
