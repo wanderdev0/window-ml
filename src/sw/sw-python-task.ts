@@ -15,7 +15,7 @@ import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, keptPyCell
 import { plainPyOutcome } from "./sw-python-late";
 import { recordRunLog } from "./sw-run-log";
 import { TURN_STOPPED, turnSignal, type StopCheck } from "./sw-call-dispatch";
-import { PERSON_TAIL_CHARS } from "./task-person-read";
+import { PERSON_TAIL_CHARS, type KeptRead } from "./task-person-read";
 import { cutSnapshot, forModel } from "./sw-scrub";
 import { shiftCuts, type RedactionCut } from "../secret-registry";
 import { storeText } from "./sw-values";
@@ -177,14 +177,20 @@ function pyTail(cell: string): TaskExecutor["tail"] {
     };
 }
 
+/** A sentence in place of a cell's output, for the person's detail. */
+const keptNotice = (notice: string): KeptRead => ({ rev: notice, parts: [{ notice }] });
+
 /**
- * A cell's output for the person's detail: all the offscreen document keeps of it, with its line times.
+ * A cell's output for the person's detail: all the offscreen document keeps of it, with its line times, or a sentence
+ * when it does not have the cell.
  * @param cell the cell's id
+ * @param started whether the cell has started, for one that was sent and may not have; absent: it has
  */
-function pyKept(cell: string): TaskExecutor["kept"] {
+function pyKept(cell: string, started: () => boolean = () => true): () => Promise<KeptRead> {
     return async () => {
         const k = await keptPyCell(cell);
-        return k && { rev: String(k.total), parts: [{ ...k, label: "stdout", cap: PERSON_TAIL_CHARS }] };
+        if (!k) return keptNotice(started() ? "It has just ended; its result arrives on its own." : "It has not started yet.");
+        return { rev: String(k.total), parts: [{ ...k, label: "stdout", cap: PERSON_TAIL_CHARS }] };
     };
 }
 
@@ -280,7 +286,7 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
             const task = detachTask(o.runId, { tool: "python_exec", startedMs, leaseMs, expectMs: o.expectMs, onAsk: onAskOf(o.onAsk), ...(o.code !== undefined ? { what: firstLine(o.code) } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), ...(o.code !== undefined ? { cell: o.code } : {}), ref: { kind: "py", cell: o.cell, capMs: clampDetachedMs(capMs) }, exec: {
                 pageBound: false,   // runs in the offscreen document
                 cancel: async () => { const answer = await cancelPyCell(o.cell); if (answer.how !== "ended") cancelled = answer; return cancelDone(answer); },
-                tail: pyTail(o.cell),
+                tail: pyTail(o.cell), kept: pyKept(o.cell),
                 tailAbsent: "", settled,
             } });
             // What the cell is waiting on the person for goes on waiting as the task's, before the step's DONE.
@@ -404,6 +410,7 @@ function waitAsTask<R>(o: QueuedCell<R>, me: WaitingCell, lostAt: number | undef
                 return cancelDone(answer);
             },
             tail: async (n, asked) => (sent ? pyTail(o.cell)(n, asked) : `It has not started: it is queued behind task ${me.holder}.`),
+            kept: () => (sent ? pyKept(o.cell, () => started)() : keptNotice(`It has not started: it is queued behind task ${me.holder}.`)),
             tailAbsent: "", settled,
         } });
     // Cancelled as it was made (its site lost the agent level meanwhile): it is out of the queue already.

@@ -144,6 +144,16 @@ test("a value across the read's own cut shows no part, at every position, and th
     }
 });
 
+test("our cut inside an emoji with no line start near it does not begin the shown text with half of one, and the marks still fit", async () => {
+    const emoji = "\u{1F600}".repeat(200);
+    const a = await ask({ text: `${emoji}\nlast\n`, marks: [[0, 1], [emoji.length + 1, 2]] }, { cap: 307 });
+    const shown = a.text.slice(a.text.indexOf("\n") + 1);
+    assert.equal(shown, `${"\u{1F600}".repeat(150)}\nlast`, "no lone half at the front");
+    assert.ok(readMarks(a.marks, a.text), "the page's reader accepts them");
+    assert.deepEqual(timesOf(a).last, 2);
+    assert.equal(a.marks[0][0], a.text.indexOf("\n") + 1, "the first mark is on the first shown character");
+});
+
 // --- the line times of an answer ---
 
 test("each line has its own time after our cut, the line start it moved to and the heading; an answer whose text was masked anywhere carries no times", async () => {
@@ -248,14 +258,18 @@ const coverTabs = (tabs) => {
     for (const l of localListeners) l({ privacyMode: { newValue } }, "local");
 };
 /** A running task of run `hash` on tab 7, whose kept output is `out` and whose model tail is `small`. */
-function feedTask(hash, out, small = "console (1 line so far):\nsmall", during = () => {}) {
+function feedTask(hash, out, small = "console (1 line so far):\nsmall", during = () => {}, { keeps = true } = {}) {
     bindTaskFeed({ index: { list: () => [{ id: { runtime: "laptop", hash }, title: "t", page: { tabId: 7, url: "https://a.example/" } }], recordedUrls: () => [] } }, () => "laptop", (id) => id === "laptop");
     const asks = { kept: 0, tail: [] };
+    let settle;
+    const settled = new Promise((done) => { settle = done; });
     const id = detachTask(hash, { tool: "exec", startedMs: Date.now(), leaseMs: 1000, expectMs: null, exec: {
-        cancel: async () => ({ confirmed: true, text: "cancelled" }), tail: (...a) => { asks.tail.push(a); return small; }, tailAbsent: "no tail", settled: new Promise(() => {}),
-        kept: async () => { asks.kept++; const k = out.read(); await during(); return { rev: String(k.total), parts: [{ ...k, label: "console", cap: PERSON_TAIL_CHARS }] }; },
+        cancel: async () => ({ confirmed: true, text: "cancelled" }), tail: keeps ? (...a) => { asks.tail.push(a); return small; } : async (...a) => { asks.tail.push(a); await during(); return small; }, tailAbsent: "no tail", settled,
+        ...(keeps ? { kept: async () => { asks.kept++; const k = out.read(); await during(); return { rev: String(k.total), parts: [{ ...k, label: "console", cap: PERSON_TAIL_CHARS }] }; } } : {}),
     } });
-    return { id, asks, read: (rev) => personTail({ session: `laptop:${hash}`, run: hash, id, ...(rev === undefined ? {} : { rev }) }) };
+    /** End the task with this result, and wait until the table has it. */
+    const end = async (text) => { settle({ status: "done", text, result: null }); await taskAction(hash, { op: "await", id }); };
+    return { id, asks, end, read: (rev) => personTail({ session: `laptop:${hash}`, run: hash, id, ...(rev === undefined ? {} : { rev }) }) };
 }
 
 test("TASK_TAIL sends a running task's lines, times and revision; the same revision back is answered with the status and `same` alone, and new output in full", async () => {
@@ -305,6 +319,22 @@ test("a run covered while its output is being read is answered as a covered one,
         assert.deepEqual(await t.read(), { status: "running", text: null });
         assert.equal(t.asks.kept, 2, "control: the output had been read before the switch covered the run");
     } finally { coverTabs([]); _setRegistryForTest([{ name: "SEC", value: VALUE }, { name: "SEC_NL", value: VALUE_NL }]); await endTasks("feed-during"); }
+});
+
+test("a task that ends while its output is being read is answered its result and the ended status, with no revision, times or `same`", async () => {
+    const out = new ExecTail(1000);
+    out.push("old output\n", 5);
+    const result = { status: "done", text: "the stored result" };
+    for (const [hash, sendsRev, keeps] of [["feed-ends-rev", true, true], ["feed-ends-norev", false, true], ["feed-ends-tail", false, false]]) {
+        let during = () => {};
+        const t = feedTask(hash, out, undefined, () => during(), { keeps });
+        const open = await t.read();
+        assert.equal(open.status, "running");
+        assert.equal(!!open.rev, keeps, "control: only a kept output has a revision");
+        during = () => t.end(result.text);
+        assert.deepEqual(await t.read(sendsRev ? open.rev : undefined), result, hash);
+        await endTasks(hash);
+    }
 });
 
 test("`task tail` and `ml.current.tasks` are made from the executor's `tail` alone, word for word, and never from what the person is shown", async () => {

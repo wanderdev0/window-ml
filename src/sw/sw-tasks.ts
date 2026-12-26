@@ -1286,15 +1286,17 @@ export async function taskOutputOf(runId: string, id: string, rev?: unknown): Pr
     const t = tasks.get(runId)?.get(id);
     if (!t) return null;
     const none = (): { status: TaskStatus; text: null; absent?: string } => ({ status: t.status, text: null, ...(t.exec.tailAbsent ? { absent: t.exec.tailAbsent } : {}) });
-    if (t.status !== "running") return t.text ? { status: t.status, text: (await forModel(t.text)).text } : none();
-    if (t.exec.kept) {
-        const r = await personRead((hidden) => t.exec.kept!(hidden), `${runId}:${id}`, rev);
-        return r ? { status: t.status, ...r } : none();
-    }
-    const x = await Promise.resolve().then(() => t.exec.tail(20, false));
-    const text = typeof x === "string" ? x : x?.text ?? null;
-    if (text === null) return none();
-    return { status: t.status, text: (await forModel(text)).text };
+    /** The answer while it runs. */
+    const live = async (): Promise<PersonRead | { text: string } | null> => {
+        if (t.exec.kept) return personRead((hidden) => t.exec.kept!(hidden), `${runId}:${id}`, rev);
+        const x = await Promise.resolve().then(() => t.exec.tail(20, false));
+        const text = typeof x === "string" ? x : x?.text ?? null;
+        return text === null ? null : { text: (await forModel(text)).text };
+    };
+    const r = t.status === "running" ? await live() : null;
+    // Asked after the read: a task that ended during it is answered its result, never its new status with old output.
+    if (t.status === "running") return r ? { status: t.status, ...r } : none();
+    return t.text ? { status: t.status, text: (await forModel(t.text)).text } : none();
 }
 
 /**

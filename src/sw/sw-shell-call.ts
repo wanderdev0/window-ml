@@ -362,7 +362,9 @@ async function peekFailed(e: unknown): Promise<string> {
 async function peekKept(h: ShellHost, id: string, hidden: number): Promise<KeptRead> {
     try {
         const p = await h.client.peek(id, Math.min(PEEK_MAX_BYTES, (PERSON_STREAM_CHARS + hidden) * 4));
-        return { rev: `${p.stdout?.size ?? "-"},${p.stderr.size}`, parts: peekParts(p, PERSON_STREAM_CHARS) };
+        // `size` stops at the host's output cap, where only `truncated` still changes.
+        const at = (s: { size: number; truncated: boolean } | null) => (s ? `${s.size}${s.truncated ? "+" : ""}` : "-");
+        return { rev: `${at(p.stdout)},${at(p.stderr)}`, parts: peekParts(p, PERSON_STREAM_CHARS) };
     } catch (e) { const notice = await peekFailed(e); return { rev: notice, parts: [{ notice }] }; }
 }
 

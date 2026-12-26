@@ -404,6 +404,31 @@ test("the person's task output (taskOutputOf) reads a running call with its own 
     } finally { delete globalThis.indexedDB; }
 });
 
+test("the person's revision of a running call changes with stderr's size and with either stream passing the host's cap, and with nothing else", T, async () => {
+    const base = peekOf("out\n", "err\n");
+    let now = base;
+    const { host, task } = await detachedPeeking("run-peek-rev", () => now);
+    const read = (rev) => taskOutputOf("run-peek-rev", task, rev);
+    try {
+        const changes = {
+            "stderr's size": { ...base, stderr: { ...base.stderr, size: base.stderr.size + 1 } },
+            "stdout truncated": { ...base, stdout: { ...base.stdout, truncated: true } },
+            "stderr truncated": { ...base, stderr: { ...base.stderr, truncated: true } },
+        };
+        for (const [what, changed] of Object.entries(changes)) {
+            now = base;
+            const held = await read();
+            assert.deepEqual(await read(held.rev), { status: "running", same: true }, what);
+            now = changed;
+            const next = await read(held.rev);
+            assert.ok(!next.same, `${what}: answered same`);
+            assert.notEqual(next.rev, held.rev, what);
+            if (what.endsWith("truncated")) assert.match(next.text, /passed the host's output cap/, what);
+            assert.deepEqual(await read(next.rev), { status: "running", same: true }, what);
+        }
+    } finally { host.finish(); await endTasks("run-peek-rev"); }
+});
+
 test("task tail on a host without hello.peek says SH_TAIL_ABSENT and never calls peek", T, async () => {
     const host = slowHost({ peekAnswer: () => peekOf("leak\n") });
     liveRun("run-nopeek");
