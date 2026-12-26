@@ -2465,6 +2465,8 @@ test("a part is a result only when its counts fit its state; a stop is named; ev
     const line = (rest) => `box part ${SHA}: failed; ${rest}`;
     for (const [state, log, reply, want] of [
         ["failed", RED_PART_LOG, stepExit(1), line("tests 3, pass 2, fail 1, skipped 0")],
+        ["failed", PART_LOG.replace("pass 3", "pass 2").replace("skipped 0", "cancelled 1\nℹ skipped 0"), stepExit(1), line("tests 3, pass 2, fail 0, cancelled 1, skipped 0")],
+        ["succeeded", PART_LOG.replace("skipped 0", "cancelled 1\nℹ skipped 0"), {}, "no test counts"],
         ["failed", "", stepExit(80), line("stopped: out of memory on the box, not a test result")],
         ["failed", "", stepExit(124), line("stopped: out of time on the box, not a test result")],
         ["failed", "no such file\n", stepExit(1), "no test counts"],
@@ -2566,6 +2568,33 @@ test("the CLI lists the files of a change before it sends it, and refuses the fl
         assert.equal(r.code, 4, "this box never says it applied the change");
         const sent = JSON.parse(JSON.parse(box.requests.find((x) => x.method === "POST").body).params);
         assert.match(Buffer.from(sent.patch, "base64").toString(), /\+two[^]*\+new/);
+    } finally { await box.close(); g.cleanup(); }
+});
+
+test("the CLI checks a part's names against the table of the checkout it runs in", async () => {
+    const g = makeGitRepo(), box = await partBox("succeeded");
+    try {
+        fs.mkdirSync(path.join(g.repo, "scripts"));
+        fs.writeFileSync(path.join(g.repo, "scripts", "test-genres.mjs"), 'export const ALL = ["only-there.test.mjs"];\nexport const GENRES = { core: { files: ALL } };\n');
+        gitIn(g.repo, ["add", "scripts/test-genres.mjs"]);
+        gitIn(g.repo, ["commit", "-q", "-m", "a table"]);
+        gitIn(g.repo, ["push", "-q", "origin", "main"]);
+        const run = (name) => runCli(["run", "--box", "part", "--commit", gitIn(g.repo, ["rev-parse", "HEAD"]), "--", name], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: TMP() }, g.repo);
+        const r = await run("only-there.test.mjs");
+        assert.equal(r.code, 0, r.stderr);
+        assert.match(JSON.stringify(box.requests.find((q) => q.path.endsWith("/enqueue")).body), /tests\/only-there\.test\.mjs/);
+        assert.equal((await run("relay.test.js")).code, 2, "a file only this repository has");
+    } finally { await box.close(); g.cleanup(); }
+});
+
+test("the CLI sends no second browser shard while three whole suites run", async () => {
+    const g = makeGitRepo(), box = await fakeBox((r, res) => queueReply(res, { runningCount: r.path.includes("tests") ? 3 : 1, maxConcurrency: 3 }));
+    try {
+        const slot = TMP(), r = await runCli(["run", "--box", "e2e", "--shard", "1", "--commit", g.head], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
+        assert.equal(r.code, 4, r.stderr);
+        assert.match(r.stderr, /\(busy\); no result/);
+        assert.deepEqual(box.requests.filter((q) => q.path.endsWith("/enqueue")), []);
+        assert.deepEqual(new Set(box.requests.map((q) => q.path)).size, 2, "both queues were read");
     } finally { await box.close(); g.cleanup(); }
 });
 

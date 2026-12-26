@@ -308,7 +308,7 @@ test("against the real reference: `current` and `state` expand as members, and a
     assert.match(cur, /### CurrentSnapshot/);
     assert.match(queryApiDocs(parts, { members: ["state"] }), /readonly state:/);
     const deref = queryApiDocs(parts, { members: ["dereference"] });
-    assert.doesNotMatch(deref, /YOUR OWN RUN|persistent JS scratchpad/, "dereference no longer carries state's or current's doc");
+    assert.doesNotMatch(deref, /YOUR OWN RUN|The page's JS scratchpad/, "dereference no longer carries state's or current's doc");
 });
 
 // --- what the model panel found wrong in the reference (2026-10-09), each against the real parts ---

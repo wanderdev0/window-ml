@@ -454,7 +454,7 @@ export function writeRawLog(dir, job, sha, text) {
 export function parseUnitCounts(logText) {
     const counts = {};
     for (const line of String(logText ?? "").split(/\r?\n/)) {
-        const m = /^\s*(?:ℹ|#)\s*(tests|pass|fail|skipped)\s+(\d+)\s*$/.exec(line);
+        const m = /^\s*(?:ℹ|#)\s*(tests|pass|fail|cancelled|skipped)\s+(\d+)\s*$/.exec(line);
         if (m) counts[m[1]] = Number(m[2]);
     }
     return counts;
@@ -540,7 +540,7 @@ export function formatBoxSummary({ job, sha, state, logText = null, shard = null
     if (job === "unit" || job === "part") {
         const c = parseUnitCounts(logText);
         if (["tests", "pass", "fail", "skipped"].every((k) => Number.isInteger(c[k]))) {
-            return `${label}: ${state}; tests ${c.tests}, pass ${c.pass}, fail ${c.fail}, skipped ${c.skipped}`;
+            return `${label}: ${state}; tests ${c.tests}, pass ${c.pass}, fail ${c.fail},${c.cancelled ? ` cancelled ${c.cancelled},` : ""} skipped ${c.skipped}`;
         }
         return `${label}: ${state}; test counts not found in log`;
     }
@@ -758,7 +758,8 @@ export async function attemptBoxJob({
         if (state === "failed" && !c && [2, 77].includes(code)) return none("refused by the box");
         if (state === "failed" && !c && code === 81) return none("the change was refused by the box");
         if (change && !logText.split(/\r?\n/).includes(`PATCH ${change.sha256} applied`)) return none("the box did not say it applied the change");
-        if (!c || !c.tests || (state === "succeeded") !== (c.fail === 0)) return none("no test counts");
+        // Node counts a test over its own time limit as cancelled, not failed.
+        if (!c || !c.tests || (state === "succeeded") !== (c.fail + (c.cancelled ?? 0) === 0)) return none("no test counts");
     }
     if (job === "e2e" && state === "succeeded") {
         // A shard that ran and passed says so itself; the job's own state is not enough for exit 0.
