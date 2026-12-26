@@ -7578,7 +7578,11 @@ for (const mode of ["tree", "list", "grid"]) {
         await expect(marked).toHaveCount(1);
         const plain = async (why) => {
             await page.mouse.move(0, 0);
-            await expect.poll(async () => JSON.stringify(await rowLook(page, "report.csv")), why).toBe(JSON.stringify(await rowLook(page, "other.csv")));
+            // Both rows are read on every try: the other row's `⋮` may still be fading out when the pointer leaves it.
+            await expect.poll(async () => {
+                const [cleared, other] = [await rowLook(page, "report.csv"), await rowLook(page, "other.csv")];
+                return JSON.stringify(cleared) === JSON.stringify(other) ? "same" : JSON.stringify({ cleared, other });
+            }, why).toBe("same");
         };
         expect(await rowLook(page, "report.csv"), "positive control: the mark is drawn").not.toEqual(await rowLook(page, "other.csv"));
 
