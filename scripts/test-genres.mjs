@@ -588,6 +588,14 @@ const GENRES = {
         "crash-surface-panel.test.mjs",
         "crash-surfaces.test.mjs",
     ] },
+    send: { about: "a person's message on its way to a run: read by the model once or refused with a reason, around a move of the run, and the table that keeps one sent twice from arriving twice", files: [
+        "send-dedupe-sent.test.mjs",
+        "send-dedupe-worker.test.mjs",
+        "send-dedupe.test.mjs",
+        "send-during-move-gates.test.mjs",
+        "send-during-move.test.mjs",
+        "send-refused-composer.test.mjs",
+    ] },
     nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: [
         "handover-offer.test.mjs",
         "nav-arrival-host.test.mjs",
