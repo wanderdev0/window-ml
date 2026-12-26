@@ -24,6 +24,22 @@ export function withNoSpace(result: string, hint: string | undefined): string {
     return `${result}\n${hint}`;
 }
 
+/** The id of the attached file a deleted file's sentence names (file-pointer.ts `deletedSaid`). */
+const deletedIdOf = (said: string): string | undefined => /^(?:'\/files\/attached\/|@file:)([0-9a-f]+)/.exec(said)?.[1];
+
+/**
+ * An exec's result with the sentence for a file the person deleted appended, once: `ml.fs` says only Node's ENOENT. Only
+ * when the exec failed on an ENOENT whose path holds that file's id; a script that caught it gets its result as it is.
+ * @param result the exec's result text
+ * @param said the sentences this exec's reads were answered with
+ */
+export function withDeletedSaid(result: string, said: readonly string[]): string {
+    const threw = /^The exec threw: [^\n]*\bENOENT\b[^\n]*/.exec(result)?.[0];
+    if (!threw) return result;
+    const hit = said.find((x) => { const id = deletedIdOf(x); return !!id && threw.includes(`attached/${id}`); });
+    return !hit || result.includes(hit) ? result : `${result}\n${hit}`;
+}
+
 /** How the worker reaches the offscreen document; replaced in tests. */
 export interface FsCallDeps { send: (msg: unknown) => Promise<unknown> }
 
@@ -35,13 +51,16 @@ const defaultDeps: FsCallDeps = { send: async (msg) => { await ensureOffscreen()
  * @param deps how to reach the offscreen document
  * @returns `fs`, the iso server's dependency, and `end`, which closes the exec's channel (call it when the exec ends)
  */
-export function fsCallFor(runId: string, deps: FsCallDeps = defaultDeps): { fs: (op: IsoFsOp, args: unknown[]) => Promise<IsoAnswer>; end: () => void; noSpace: () => string | undefined } {
+export function fsCallFor(runId: string, deps: FsCallDeps = defaultDeps): { fs: (op: IsoFsOp, args: unknown[]) => Promise<IsoAnswer>; end: () => void; noSpace: () => string | undefined; deletedSaid: () => readonly string[] } {
     const key = crypto.randomUUID();
     let used = false;
     // The reader's ENOSPC line, kept here for the exec's result (`withNoSpace`), never given to the world.
     let hint: string | undefined;   // state: plumbing — one exec's, gone with it
+    // The sentences for deleted files this exec asked for, kept the same way (`withDeletedSaid`), one a file.
+    const gone = new Set<string>();   // state: plumbing — one exec's, gone with it
     return {
         noSpace: () => hint,
+        deletedSaid: () => [...gone],
         async fs(op, args) {
             used = true;
             let r: unknown;
@@ -50,6 +69,7 @@ export function fsCallFor(runId: string, deps: FsCallDeps = defaultDeps): { fs: 
             const code = (r as { code?: unknown } | null)?.code;
             const h = (r as { hint?: unknown } | null)?.hint;
             if (code === "ENOSPC" && typeof h === "string" && h.startsWith("ENOSPC: ") && h.length <= FS_HINT_MAX) hint = h;
+            if (code === "ENOENT" && typeof h === "string" && h.length <= FS_HINT_MAX && deletedIdOf(h)) gone.add(h);
             return { error: FS_CALL_FAILED, code: typeof code === "string" && /^E[A-Z]+$/.test(code) ? code : "EIO" };
         },
         end() {

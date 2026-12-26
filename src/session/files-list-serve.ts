@@ -7,6 +7,7 @@
 import { DIR_PAGE_MAX } from "./ranged-reader";
 import type { DirPage, FilesChannel } from "../python/files-reader";
 import { inMount } from "./mount-path";
+import type { SessionAttachments } from "./session-host";
 
 /** The most bytes of JSON one page's entries may take: what fits a sealed hub message with room for the envelope. */
 export const FILES_LIST_PAGE_BYTES = 256 * 1024;
@@ -35,6 +36,8 @@ export interface FilesListPage {
     /** set when the page was listed with `detail`: its entries carry the stored names and the deciding rules */
     detail?: true;
     count?: { attached: number; agent?: number };
+    /** the root only: the held and the deleted attachments, once one was deleted */
+    attachments?: SessionAttachments;
 }
 
 /** An answer: the page, or the command's own failure kind with the sentence a person reads. */
@@ -47,6 +50,8 @@ export interface FilesListDeps {
     attachedCount: (session: string) => Promise<number>;
     /** How many files the session's runs made (AgentFiles.stats); a rejection leaves `agent` out of the count. */
     agentCount?: (session: string) => Promise<number>;
+    /** The held and the deleted attachments (RangedReader.attachments); a rejection leaves them out of the page. */
+    attachments?: (session: string, detail: boolean) => Promise<SessionAttachments | undefined>;
 }
 
 /** The reader's refusal as the command's: the codes `opendir` can answer, each to a sentence. */
@@ -121,6 +126,8 @@ export function filesListServer(deps: FilesListDeps) {
                     let agent: number | undefined;
                     try { agent = deps.agentCount ? await deps.agentCount(session) : undefined; } catch { agent = undefined; }
                     out.count = { attached, ...(agent !== undefined ? { agent } : {}) };
+                    const both = await deps.attachments?.(session, detail).catch(() => undefined);
+                    if (both) out.attachments = both;
                 }
                 return { ok: out };
             } finally {
