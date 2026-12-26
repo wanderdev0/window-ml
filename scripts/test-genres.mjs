@@ -683,6 +683,7 @@ const GENRES = {
         "python-lease.test.mjs",
         "python-ns-dropped.test.mjs",
         "python-outside-mark.test.mjs",
+        "python-stored-key.test.mjs",
         "python-reap.test.mjs",
         "python-run-namespace.test.mjs",
         "python-start-packages.test.mjs",
