@@ -7,6 +7,7 @@ import { sameNode } from "./same-node.mjs";
 import { keydown } from "./trusted-window-ui-harness.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 const require_ = createRequire(import.meta.url);
 
 let h, render, M, doc, asked;
@@ -586,7 +587,7 @@ test("Enter in either field adds; a scripted or held Enter does not", async (t) 
     assert.equal(ops().length, 2);
 });
 
-test("an add refused after the dialog closed is told on the page, with the name and no value", async (t) => {
+test("an add refused after the dialog closed is told on the page, with a title and the sentence", async (t) => {
     const { host, held } = await showHolding(t);
     await fillDialog(host);
     await click(dlg(), "Add");
@@ -595,7 +596,7 @@ test("an add refused after the dialog closed is told on the page, with the name 
     sameNode(dlg(), null);
     const card = host.querySelector(".secrets-err");
     assert.equal(card.querySelector(".warn-title").textContent, "Problem: this secret was not added");
-    assert.equal(card.querySelector(".warn-body").textContent, "NEW_KEY: no room");
+    assert.equal(card.querySelector(".warn-body").textContent, "no room");
     assert.ok(!doc.documentElement.outerHTML.includes(VALUE));
 });
 
@@ -614,6 +615,44 @@ test("a name refused for being a secret's value, once the dialog is closed, is t
     assert.ok(!doc.documentElement.outerHTML.includes("STORED_VALUE_1"), "no text, tip or label holds it");
     assert.deepEqual([...doc.querySelectorAll("input, textarea")].filter((i) => i.value.includes("STORED_VALUE_1")).length, 0);
     assert.ok(!logged.join("\n").includes("STORED_VALUE_1"));
+});
+
+/** Every sentence an add sent from the page can be refused with, from the code that raises it: `entryRefusal`, `changeRegistry`
+ *  (src/sw/registry-store.ts), `registryFailure`, and null where the worker gave no answer. */
+async function lateReasons() {
+    const { entryRefusal, REGISTRY_MAX_ENTRIES } = await import("../src/secret-registry.ts");
+    const { registryFailure } = await import("../src/sw/sw-secret-registry.ts");
+    const full = Array.from({ length: REGISTRY_MAX_ENTRIES }, (_, i) => ({ name: `K_${i}`, value: "" }));
+    const pairs = [[[], "", VALUE], [[], "SAME_TEXT_1", "SAME_TEXT_1"], [[{ name: "OTHER_KEY", value: "" }], "LATE_KEY", "OTHER_KEY"],
+        [[], "LATE_KEY", "short"], [[], "LATE_KEY", `${VALUE}\ud83d`], [full, "LATE_KEY", VALUE]].map(([stored, name, value]) => entryRefusal(stored, { name, value }));
+    assert.equal(new Set(pairs).size, 6, "one sentence for each check of entryRefusal");
+    const source = readFileSync(new URL("../src/sw/registry-store.ts", import.meta.url), "utf8");
+    const add = source.slice(source.indexOf("export async function changeRegistry"));
+    const constants = ["KEY_NOT_GIVEN", "REMOVE_FIRST", "NOT_CHECKED"].map((k) => {
+        assert.ok(add.includes(k), `changeRegistry still answers ${k}`);
+        return source.match(new RegExp(`const ${k} = "([^"]+)"`))[1];
+    });
+    const written = [...add.matchAll(/error: "([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(written.length >= 5, "changeRegistry's own sentences were found");
+    return [...pairs, ...constants, ...written, registryFailure("add"),
+        "The value was not saved. First enter again or remove each secret that cannot be read: OTHER_KEY.",
+        "The value was not saved. First enter again or remove OTHER_KEY, and remove each entry that has no name.", null];
+}
+
+test("a late refusal is drawn as its title and sentence, without the name, for every reason an add can be refused", async (t) => {
+    for (const why of await lateReasons()) {
+        const { host, held } = await showHolding(t);
+        await fillDialog(host, "LATE_KEY");
+        await click(dlg(), "Add");
+        await click(dlg(), "Cancel");
+        await held[0](why === null ? undefined : { error: why });
+        const card = host.querySelector(".secrets-err");
+        assert.equal(card.querySelector(".warn-title").textContent, "Problem: this secret was not added", why);
+        assert.equal(card.querySelector(".warn-body").textContent, why ?? "The extension could not be reached.");
+        // The text, and every attribute a name could be read from (aria-label, title, data-*).
+        assert.ok(!card.outerHTML.includes("LATE_KEY"), `${why}: the card holds the name`);
+        assert.ok(!doc.documentElement.outerHTML.includes("LATE_KEY"), `${why}: the page holds the name`);
+    }
 });
 
 test("the page itself refuses a name typed as the value too, and a value that is a listed name, sending nothing", async (t) => {

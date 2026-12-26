@@ -5,7 +5,7 @@
 // this page holds no value: the add dialog (add-secret-dialog.tsx) holds the one being entered while it is open.
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { secretAsked } from "./secret-asked";
-import { entryRefusal, NAME_IS_VALUE, REGISTRY_MAX_ENTRIES, type UnreadableRegistry, type UnreadableWhy } from "../../secret-registry";
+import { entryRefusal, REGISTRY_MAX_ENTRIES, type UnreadableRegistry, type UnreadableWhy } from "../../secret-registry";
 import { cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
@@ -58,9 +58,9 @@ function askSecrets(payload: Record<string, unknown>): Promise<{ view?: SecretsV
  */
 export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
     const [view, setView] = useState<SecretsView | null>(initial ?? null);
-    // A refused change to show on the page: what the worker said, and the name when it was an add whose dialog had closed
-    // ("" where the refusal is about the name itself, which is then not kept).
-    const [err, setErr] = useState<{ text: string; added?: string } | null>(null);
+    // A refused change to show on the page: what the worker said, and whether it was an add whose dialog had closed. A late
+    // refusal is drawn as its title and sentence, without the name.
+    const [err, setErr] = useState<{ text: string; add?: boolean } | null>(null);
     // The open add dialog and the name it starts with; `id` makes each opening a new one.
     const [adding, setAdding] = useState<{ name: string; id: number } | null>(null);
     const openings = useRef(0);   // state: ui — how many times the dialog was opened
@@ -145,8 +145,8 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
         </>}>Remove for good? {bad?.unnamed === 1 && !bad.whole ? "It" : "They"} cannot be brought back.</WarnCard>
     ) : null;
     const refusal = err ? (
-        <WarnCard tone="red" title={err.added !== undefined ? "Problem: this secret was not added" : "Problem: removing failed"} class="secrets-err" role="alert">
-            {err.added ? <><code><VisibleText text={err.added} line /></code>: </> : null}<VisibleText text={err.text} />
+        <WarnCard tone="red" title={err.add ? "Problem: this secret was not added" : "Problem: removing failed"} class="secrets-err" role="alert">
+            <VisibleText text={err.text} />
         </WarnCard>
     ) : null;
     return (
@@ -201,7 +201,7 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
                 </>
             )}
             {adding && !bad?.whole ? <AddSecretDialog key={adding.id} startName={adding.name} refusal={refusalOf} add={add}
-                onLateRefusal={(name, why) => setErr({ text: why, added: why === NAME_IS_VALUE ? "" : name })} onClose={() => setAdding(null)} /> : null}
+                onLateRefusal={(why) => setErr({ text: why, add: true })} onClose={() => setAdding(null)} /> : null}
         </>
     );
 }

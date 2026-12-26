@@ -494,7 +494,7 @@ on real captured output in its PR.
   is held by the open dialog only and leaves it once, in the `add` message. It stays in the field, hidden, while the add
   runs and after a refusal; the field's text can be shown again only by the person's own press of the eye. Closing the
   dialog in any way empties it, and a success closes it. Closing does not cancel an add that is running; if that add is
-  refused, the page says so with the secret's name and the same fixed sentence.
+  refused, the page says so with a title and the same fixed sentence, without the name.
 - **A name is never a secret's value.** Names are shown, so an `add` is refused when its name equals its own value or the
   value of a stored entry, and when its value equals a stored entry's name. The comparison is equality only. The page
   holds no stored value, so it checks the typed pair and the stored names, and the worker checks all of it. The refusal
