@@ -680,7 +680,7 @@ export async function runBoxJob({
  * (the caller's abort signal fired while a run was known and was stopped, or before one existed), or `{ ok: false,
  * fallback: true, reason }` (the box could not deliver a result; the caller runs the laptop queue exactly as today).
  * `e2e` also takes a `shard` and sends it beside the commit; `part` takes `only`, checked names from {@link partOnly}, and
- * is sent only when its queue has a free slot, with the uncommitted `change` of box-patch.mjs when one is given. `shardRoom` ({@link browserShardFits}) is asked before a shard is sent. Neither is routed automatically, and a `reason` of theirs is no result.
+ * is sent only when its queue has a free slot, with the uncommitted `change` of box-patch.mjs when one is given. `shardRoom` ({@link browserShardFits}) is asked before a shard is sent, and no shard is routed automatically. For both, a `reason` is no result.
  * With `requireFreeSlot` (automatic routing), it first reads the box `tests` queue and returns `{ ok: false, fallback: false, busy: true }`
  * without enqueueing when no slot is free; that check and every failure keep the existing fallback rules. The raw log
  * is written only to `logDir`; only the safe summary line is returned. Waits are counted polls, not a wall-clock
