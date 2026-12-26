@@ -319,7 +319,8 @@ jobs:
           specs="$(node scripts/host-specs.mjs list)"
           echo "$specs"
           xvfb-run -a npm run test:e2e -- $specs --reporter=list,json
-      # A skip here is a test this job has everything for: the shards skip it, so it would run nowhere.
+      # A skip here is a test this job has everything for: the shards skip it, so it would run nowhere. A test the source
+      # parks with `test.fixme` is only named.
       - name: No host spec skipped a test
         if: env.HOST == 'true'
         run: node scripts/host-specs.mjs check host-specs.json

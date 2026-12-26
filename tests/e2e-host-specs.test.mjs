@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { HOST_MARKER, hostSpecs, reportProblem } from "../scripts/host-specs.mjs";
+import { HOST_MARKER, hostSpecs, reportProblem, skippedTests } from "../scripts/host-specs.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, ".."), E2E = path.join(ROOT, "tests", "e2e"), SCRIPT = path.join(ROOT, "scripts", "host-specs.mjs");
 const read = (f) => fs.readFileSync(path.join(E2E, f), "utf8");
@@ -41,6 +41,13 @@ test("a report with a skipped test is a failure that names it, and so is one whe
     assert.equal(reportProblem(report({ expected: 0, flaky: 1, skipped: 0 }, "flaky")), null);
     assert.equal(reportProblem(report({ expected: 4, skipped: 1 }, "skipped")), "1 test(s) skipped, and this job has everything they need:\n  x.spec.mjs: needs a host");
     for (const empty of [report({ expected: 0, skipped: 0 }, "expected"), {}, null]) assert.equal(reportProblem(empty), "no test ran");
+});
+
+test("a test parked with test.fixme is named and does not fail the run, unless something else skipped it too", () => {
+    const report = (...types) => ({ stats: { expected: 1, skipped: 1 }, suites: [{ file: "x.spec.mjs", specs: [{ title: "parked", tests: [{ status: "skipped", annotations: types.map((type) => ({ type })) }] }] }] });
+    assert.deepEqual(skippedTests(report("fixme")), { parked: ["x.spec.mjs: parked"], missing: [] });
+    assert.equal(reportProblem(report("fixme")), null);
+    for (const types of [["skip"], ["fixme", "skip"], []]) assert.match(reportProblem(report(...types)), /^1 test\(s\) skipped[^]*x\.spec\.mjs: parked$/);
 });
 
 test("the command line: the list, a good and a bad report, no report, and a wrong call", (t) => {
