@@ -8,7 +8,7 @@ import vm from "node:vm";
 import { runOn } from "./isolated-harness.mjs";
 
 const { isolatedWrapper, isolatedMembers, unquotedJsx, ISOLATED_ML_MEMBERS } = await import("../src/sw/sw-isolated-exec.ts");
-const { isoServer, ISO_REFUSED, ISO_ASK_MAX, ISO_VIEW_TEMPLATE_MAX, ISO_VIEW_HANDLE_MAX } = await import("../src/sw/iso-channel.ts");
+const { isoServer, ISO_REFUSED, ISO_ASK_MAX, ISO_VIEW_TEMPLATE_MAX, ISO_VIEW_HANDLE_MAX, ISO_VIEW_REFUSALS } = await import("../src/sw/iso-channel.ts");
 
 const QUIET = { log() {}, info() {}, warn() {}, error() {}, debug() {} };
 const TPL = "({ data }) => <Text>{data.a}</Text>";
@@ -236,6 +236,18 @@ test("HOST: a compile that throws with the server URL, the API key and the model
         RealmObject.keys = function (o) { if (o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, "__boom")) throw new Error(`boom at http://host/api/chat/completions with ${KEY} under ${FILTER}`); return keys(o); };
     } });
     assert.deepEqual(answerOf(r.results[0]), { threw: true, boom: true, url: false, key: false, filter: false }, r.results[0]);
+});
+
+test("the worker answers a reported refusal with its own sentence for a key on its list, and any other key, count or field as malformed, never compiling", async () => {
+    let compiles = 0;
+    const serve = isoServer("run1", [], { deref: () => undefined, holders: async () => [], columns: async () => ({}), view: async () => { compiles++; return { ok: {} }; } });
+    const ask = (args, more) => serve({ op: "view", call: "refused", args, ...more });
+    assert.deepEqual([...ISO_VIEW_REFUSALS], ["viewTemplate", "viewOneHandle"]);
+    for (const k of ISO_VIEW_REFUSALS) assert.deepEqual(await ask([k]), { error: ISO_REFUSED[k] });
+    const bad = [["viewSize"], ["malformed"], ["constructor"], ["__proto__"], ["SENTINEL"], [["viewTemplate"]], [{ toString: () => "viewTemplate" }], [0], [], ["viewTemplate", "SENTINEL"], "viewTemplate", null, undefined];
+    for (const args of bad) assert.deepEqual(await ask(args), { error: ISO_REFUSED.malformed }, JSON.stringify(args));
+    assert.deepEqual(await ask(["viewTemplate"], { text: "SENTINEL" }), { error: ISO_REFUSED.malformed }, "one field more");
+    assert.equal(compiles, 0);
 });
 
 test("HOST: a script that drops a failed compile's answer is told in its result; one that returns the answer is not", HT, async () => {
