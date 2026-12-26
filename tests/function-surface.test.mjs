@@ -29,10 +29,10 @@ function realTools() {
 }
 
 /** A run assembled the way the worker assembles one, over the given facts. */
-async function assemble({ functionSurface, autoRO, toolTokens = true, unattended = false, answer = false, shell = false, selfIntrospection = true, tools }) {
+async function assemble({ functionSurface, autoRO, toolTokens = true, unattended = false, answer = false, shell = false, selfIntrospection = true, current = true, tools }) {
     const { ml, tools: all } = realTools();
     const m = { ...ml, config: async () => ({ autoApproveReadonly: autoRO, selfIntrospection }), _modelVision: async () => null, _resolveVisionModel: async () => null };
-    return assembleRun(m, "t", { tools: tools ? all.filter((t) => tools.includes(t.name)) : all, toolTokens, unattended, answer, shell, functionSurface, navigate: true });
+    return assembleRun(m, "t", { tools: tools ? all.filter((t) => tools.includes(t.name)) : all, toolTokens, unattended, answer, shell, current, functionSurface, navigate: true });
 }
 
 // --- the switch: default, place, upgrade ---
@@ -107,6 +107,7 @@ test("chat_metadata stays offered when any one of its conditions is off, and lea
     assert.equal((await has({ functionSurface: false }))[0], true, "the switch off");
     assert.equal((await has({ autoRO: false }))[0], true, "read-only exec asks");
     assert.deepEqual(await has({ selfIntrospection: false }), [true, false], "the run has no ml.current, and the prompt names none");
+    assert.deepEqual(await has({ current: false }), [true, false], "the run was not given ml.current, and the prompt names none");
     assert.equal((await has({ tools: ["python_exec", META] }))[0], true, "no exec: Python has no ml.current");
 });
 
@@ -202,6 +203,7 @@ const LITERALS = [
     ["src/sidebar/settings/settings.tsx", "s tab, <code>chat_metadata</code> tells it so", "a setting's note, read by the person, not the model"],
     ["src/sidebar/settings/settings.tsx", "Where you are (chat_metadata)", "a settings section's title, read by the person, not the model"],
     ["src/ml/ml-tool-factories.ts", "(chat_metadata is answered by the agent loop)", "the tool's own stub, which never runs"],
+    ["src/ml/ml-member-tools.ts", "ml.current is not available in this run.", "names the tool only when the run offers it (noCurrentText's hasTool)"],
     ["src/tools/builtin-tools.ts", "say so if it's illegible, and use sampleText/findByText", "look's prompt to the vision model, not the driver"],
     ["src/tools/builtin-tools.ts", "badges, prices, delivery text) I could search for with findByText", "look's prompt to the vision model, not the driver"],
     ["src/tools/builtin-tools.ts", "pass it VERBATIM to click that coordinate. Orient with scroll/look/findByText", "click's description; reworded with the switch on (CODE_SURVEY_REWORDS)"],
