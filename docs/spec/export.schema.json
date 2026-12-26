@@ -1346,6 +1346,13 @@
           "description": "Why the call asked when a policy that used to allow it was gone; `detail` is the sentence the model read.",
           "$ref": "#/$defs/AskWhy"
         },
+        "usesNames": {
+          "description": "The names earlier `exec` calls left that this script used or deleted, as its approval card listed them, each with the step that last wrote it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UsedName"
+          }
+        },
         "reused": {
           "type": "array",
           "items": {
@@ -3241,6 +3248,27 @@
         "line",
         "detail",
         "cause"
+      ],
+      "additionalProperties": true
+    },
+    "UsedName": {
+      "type": "object",
+      "description": "One name an earlier `exec` of the run left that a script uses.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "step": {
+          "description": "The session-wide number of the step that last wrote it (`AgentStep.seq`); null when it is not known.",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "step"
       ],
       "additionalProperties": true
     },

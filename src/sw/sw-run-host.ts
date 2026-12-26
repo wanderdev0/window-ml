@@ -140,7 +140,7 @@ import { runCovered } from "./run-covered";
 import { changeJsNames, jsNameCopies, jsNamesKey, jsNames } from "./sw-js-names";
 import { touchJsNames, usingJsNames } from "./sw-js-idle";
 import { scriptNames, type ScriptNames } from "./js-names";
-import { NAMES_MAX, afterExec, afterPageExec, afterSurvey, emptyRecord, keptNameIn, namesRefusal, noTabNamesRefusal, notKeptLine, pageNameHint, placeOf, settle as settleNames, surveyReach, tellLost, usedNames, type NamesRecord } from "./js-names-plan";
+import { NAMES_MAX, afterExec, afterPageExec, afterSurvey, cardNames, emptyRecord, keptNameIn, namesRefusal, noTabNamesRefusal, notKeptLine, pageNameHint, placeOf, settle as settleNames, surveyReach, tellLost, usedNames, type NamesRecord } from "./js-names-plan";
 import type { Copies } from "./js-names-copies";
 import type { SurveyLeft, SurveyNames } from "../readonly-exec";
 import { checkCopy, type NameCopy } from "../readonly-exec/name-copy";
@@ -2902,6 +2902,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // A worker tool's approval is granted to the run's state in this worker (worker-tools.ts), rebuilt here
                     // if an eviction took it, so the decision below has somewhere to put it.
                     if (byWorker() && runsInWorker(p, tool)) await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia).catch(() => { /* nothing granted: fails closed */ });
+                    // The names of earlier execs the script uses, and which step wrote each: their values are not in its text.
+                    const uses = await (async () => { if (tool !== "exec" || typeof args.js !== "string") return []; const n = await namesFor(args.js); return cardNames(n.script, n.record); })().catch(() => []);
                     // A setting's card closes when the setting changes anywhere else first: the answer would be to a change
                     // the card no longer shows.
                     let stopWatch: (() => void) | undefined;
@@ -3022,7 +3024,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         // approvalRouting "external" SUPPRESSES the UI buttons (the gate still blocks — only the
                         // __mlApprovals channel resolves it); "ui"/"both" show them as before.
                         if (setting) { const k = setting.key; stopWatch = watchSetting(k, () => { resolveApproval(key, { approved: false, source: "worker", feedback: settingChangedElsewhere(k) }); }); }
-                        emitStep({ step, seq, pending: true, awaitingApproval: p.approvalRouting !== "external", approvalExternal: p.approvalRouting === "external" || undefined, tool, arguments: args, renderIn, grants: grants.length ? grants : undefined, askWhy });
+                        emitStep({ step, seq, pending: true, awaitingApproval: p.approvalRouting !== "external", approvalExternal: p.approvalRouting === "external" || undefined, tool, arguments: args, renderIn, grants: grants.length ? grants : undefined, askWhy, usesNames: uses.length ? uses : undefined });
                     });
                 },
                 isSheetApproved: (id) => approvedSheets.has(id),

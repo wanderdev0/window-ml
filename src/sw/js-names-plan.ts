@@ -7,6 +7,7 @@ import { mayKeep, type NameKind, type ScriptNames } from "./js-names";
 import type { NamesReport } from "./js-scope";
 import type { CopyShelf } from "./js-names-copies";
 import type { SurveyLeft } from "../readonly-exec";
+import type { UsedName } from "../contract";
 
 /** The most names a run holds (provisional). */
 export const NAMES_MAX = 256;
@@ -112,6 +113,14 @@ export function keptNameIn(s: ScriptNames | null, r: NamesRecord): string | unde
 
 /** Every kept name a script uses. */
 export const usedNames = (s: ScriptNames | null, r: NamesRecord): string[] => s ? s.uses.filter((n) => n in r.names) : [];
+
+/** The kept names an approval card lists for a script, each with the step that last wrote it: those it uses or deletes, and
+ *  every one when it uses one and mentions `eval` or `Function`, through which it could read any. */
+export function cardNames(s: ScriptNames | null, r: NamesRecord): UsedName[] {
+    if (!s) return [];
+    const seen = [...new Set([...s.uses, ...s.deletes])].filter((n) => n in r.names);
+    return (seen.length && s.dynamic ? Object.keys(r.names) : seen).map((name) => ({ name, step: r.names[name].step }));
+}
 
 /** Where a survey may run and what it leaves may go, by the names it uses. */
 export interface SurveyReach {

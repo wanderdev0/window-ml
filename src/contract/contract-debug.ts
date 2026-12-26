@@ -227,6 +227,13 @@ export interface DebugAgentStart extends DebugBase { kind: "agent"; /** what the
  *  Adding to it is NOT a breaking export change. */
 export type AskState = "pending" | "allowed" | "denied" | "cancelled" | "timeout" | "unattended" | "ended" | "limit" | "moved";
 
+/** One name an earlier `exec` of the run left that a script uses. */
+export interface UsedName {
+    name: string;
+    /** The session-wide number of the step that last wrote it (`AgentStep.seq`); null when it is not known. */
+    step: number | null;
+}
+
 /** Why a call asks: a policy that used to cover it is gone, or a Python cell is outside the read-only dialect. `line` for
  *  the approval card, `detail` the sentence the model read in the tool result (so the tooltip and the export show what
  *  the model saw). */
@@ -442,6 +449,9 @@ export interface DebugAgentStep extends DebugBase {
     /** On a pending approval step: why this call asks when a policy that used to allow it is gone (archived, removed,
      *  edited). Text for the card; it never changed the decision. */
     askWhy?: AskWhy;
+    /** On a pending `exec` approval: the names earlier execs left that the script uses or deletes, each with the step that last
+     *  wrote it. The worker's own word, for the card. */
+    usesNames?: UsedName[];
     /** NESTED ASKS: calls made from inside this step while it ran that needed the person (an `ml.sh` from an approved
      *  exec), each answered like a gate under `${runId}:${seq}#${id}` (src/sw/sw-asks.ts). Every event of the step
      *  from the first ask on carries the whole list, its history included, so the DONE keeps what was asked. */

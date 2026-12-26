@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
 import { runOn, SITE_URL } from "./isolated-harness.mjs";
+import { withoutPageWhy } from "../src/event-admission.ts";
 import { endNamesCode } from "../src/sw/js-scope.ts";
 import { evalReadonly } from "../src/readonly-exec.ts";
 import { leftFromPage, namesInPage } from "../src/readonly-exec/names-wire.ts";
@@ -252,6 +253,21 @@ test("Approve + remember on a script that uses a kept name keeps no word for its
     assert.deepEqual(cards.filter((c) => c.grants?.length), [], "no card offers anything to remember");
     const stored = JSON.stringify(await bg.context.chrome.storage.session.get(null)) + JSON.stringify(await bg.context.chrome.storage.local.get(null));
     assert.ok(hash && !/allow[^}]*other\.example/.test(stored));
+});
+
+test("the card lists each kept name a script uses or deletes with the step that last wrote it, a read-only one included", T, async () => {
+    const cards = [], ran = [];
+    const last = "globalThis.z = 1; const f = () => ({ rows }); delete tmp; 'free is in a string'; f().rows.length";
+    await runOn("userScripts", [
+        iso("globalThis.y = 1; const rows = [1], tmp = 2, free = 3, other = 4; 1"),
+        plain("const rows = [7]; rows[0]"),
+        iso(last), iso("globalThis.x = 1; eval('other') + rows.length"), iso("globalThis.w = eval('1')"),
+    ], { ...NONE, configExtra: { autoApproveReadonly: true }, onApproval: (e) => { cards.push(e.usesNames && Object.fromEntries(e.usesNames.map((u) => [u.name, u.step]))); return true; }, onStep: (_bg, e) => { if (e.result !== undefined) ran.push(e.seq); } });
+    const [first, second] = [...new Set(ran)];
+    assert.deepEqual(JSON.parse(JSON.stringify(cards.slice(0, 2))), [null, { rows: second, tmp: first }]);
+    assert.deepEqual(Object.keys(cards[2]).sort(), ["f", "free", "other", "rows"], "with eval, every kept name");
+    assert.equal(cards[3], undefined, "eval alone reads none, and lists none");
+    assert.equal("usesNames" in withoutPageWhy({ kind: "agent-step", id: "a", usesNames: [{ name: "rows", step: 1 }] }), false, "a page cannot write the list onto a step");
 });
 
 test("a step's result stays as it was when a later script changes the name it came from", T, async () => {
