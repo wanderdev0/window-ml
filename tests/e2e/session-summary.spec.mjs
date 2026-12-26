@@ -5,6 +5,7 @@
 // services().connectSessions from the sidebar frame, an index row for the run the view shows, and the chat page's
 // SessionActions drawn in a frame that loads only sidebar.css.
 import { test, expect } from "./fake-log-fixture.mjs";
+import { createServer } from "node:http";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar, inShell } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 
@@ -67,4 +68,46 @@ test("the sidebar's detail header offers the session's actions, and Summary open
         await frame.locator("body").press("Escape");
         await expect(dialog).toHaveCount(0);
     } finally { await ext.context.close(); await fake.stop(); }
+});
+
+// --- the ⋮ menu's rows that reach outside the panel: the page's picture and the clipboard ---
+
+test("the sidebar's ⋮: Look at the page shows a picture, and Copy session id copies the whole hash", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    // The clipboard is read from a page of ANOTHER origin, so no permission grant touches the page under test.
+    const other = createServer((_req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<!doctype html><title>reader</title>"); });
+    await new Promise((r) => other.listen(0, "127.0.0.1", () => r(null)));
+    const readerOrigin = `http://127.0.0.1:${/** @type {any} */ (other.address()).port}`;
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "overlay" });
+        fake.setScript([{ content: "done" }]);
+        const reader = await ext.context.newPage();
+        await reader.goto(readerOrigin);
+        await ext.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: readerOrigin });
+        await reader.evaluate(() => navigator.clipboard.writeText("not yet copied"));
+        const page = await ext.context.newPage();
+        await page.goto(`${fake.url}/api/version`);
+        await waitForMl(page);
+        await page.evaluate(() => { window.ml.agent("say hello"); });
+        const frame = await openRunInSidebar(page, { task: "say hello" });
+        for (let i = 0; i < 100 && fake.calls().length < 1; i++) await sleep(100);
+        // The tooltip of the header's short hash carries the whole one.
+        const tip = await frame.locator(".head .hash + .tt-pop").textContent();
+        const full = String(tip).replace("click to copy ", "");
+        expect(full).toMatch(/^[0-9a-f]{32}$/);
+
+        const row = async (name) => {
+            await frame.getByRole("button", { name: "Session options" }).click();
+            await frame.getByRole("menu", { name: "Session options" }).getByRole("menuitem", { name }).click();
+        };
+        await row("Look at the page");
+        const pictureWidth = () => inShell(page, (roots) => roots.sidebar.querySelector('[id*="lightbox"] img')?.naturalWidth ?? 0);
+        await expect.poll(pictureWidth, "the capture is shown full size").toBeGreaterThan(0);
+        await inShell(page, (roots) => roots.sidebar.querySelector('[id*="lightbox"]').click());
+
+        await row("Copy session id");
+        await reader.bringToFront();
+        await expect.poll(() => reader.evaluate(() => navigator.clipboard.readText()), "the whole hash, not the shown eight").toBe(full);
+    } finally { await ext.context.close(); await fake.stop(); other.closeAllConnections(); other.close(); }
 });
