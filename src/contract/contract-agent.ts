@@ -296,6 +296,21 @@ export interface ShCallSpan {
     unasked?: ShUnasked;
 }
 
+/** One `ml.sh` call of a step that a policy refused, so it never ran: drawn as a denied line under the step in the
+ *  sidebar and both exports. Kept beside the step's {@link ShCallSpan}s and never among them, since every reader takes a
+ *  span for a call that ran. Never sent to the model. */
+export interface ShPolicyRefusal {
+    call: "ml.sh" | "ml.sh.put";
+    /** What was judged: the argv as the host resolved it, or for a put `ml.sh.put`, the file's reference and the path. */
+    argv: string[];
+    /** The policy's label. */
+    policy: string;
+    /** When it was refused, in epoch milliseconds (the worker's clock). */
+    at: number;
+    /** The ask (`StepAsk.id`) that had allowed the call before the policy refused it. Absent when no one was asked. */
+    ask?: string;
+}
+
 /** What let an `ml.sh` call run without asking, and what it reported: drawn as a line under the step in the sidebar and
  *  both exports, in the words the ask card uses (docs/spec/SHELL.md, "Approval"). */
 export interface ShUnasked {

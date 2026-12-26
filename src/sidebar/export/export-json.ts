@@ -112,6 +112,8 @@ function stepToJson(st: AgentStep): ExportStep {
         neverStarted: st.neverStarted?.length ? st.neverStarted : undefined,
         asks: st.asks?.length ? exportedAsks(st.asks) : undefined,
         shCalls: st.shCalls?.length ? st.shCalls : undefined,
+        shRefused: st.shRefused?.length ? st.shRefused : undefined,
+        shRefusedMore: st.shRefusedMore || undefined,
         cell: st.cell,
 
         elements: st.elements,

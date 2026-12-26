@@ -31,7 +31,7 @@ import rmdir from "./manifests/rmdir.json";
 import tail from "./manifests/tail.json";
 import unlink from "./manifests/unlink.json";
 import wc from "./manifests/wc.json";
-import type { ShCallSpan, ShUnasked, StepAsk } from "../contract";
+import type { ShCallSpan, ShPolicyRefusal, ShUnasked, StepAsk } from "../contract";
 
 /** The manifests shipped with the extension, by program name. A program not here is unannotated: its effects are
  *  `unknown`, the host resolves none of its arguments as paths, and every call to it asks. */
@@ -1066,6 +1066,20 @@ export function unaskedLines(u: ShUnasked): ShCardLine[] {
     try { lines.push(...shOutcomeLines(u.outcome as unknown as ShOutcome)); } catch { /* an outcome of another shape: the line says who allowed it */ }
     return lines;
 }
+
+/** The calls of a step a policy refused with no one asked, in order; an entry of another shape is left out. */
+export const refusedOutright = (refused: readonly ShPolicyRefusal[] | undefined): ShPolicyRefusal[] =>
+    (Array.isArray(refused) ? refused : []).filter((r) => !!r && Array.isArray(r.argv) && r.ask === undefined);
+
+/**
+ * How a call a policy refused reads, on every surface that draws it.
+ * @param r the refusal
+ */
+export const refusedSaid = (r: Pick<ShPolicyRefusal, "policy" | "ask">): string => `${r.ask !== undefined ? "allowed, then " : ""}refused by the policy "${r.policy}"`;
+
+/** The refusal of a call an ask had allowed: that ask's call never ran. */
+export const refusalOfAsk = (refused: readonly ShPolicyRefusal[] | undefined, askId: string): ShPolicyRefusal | undefined =>
+    (Array.isArray(refused) ? refused : []).find((r) => !!r && r.ask === askId);
 
 /** The `ml.sh` calls of a step that ran without asking, in the order they finished. */
 export const unaskedCalls = (shCalls: readonly ShCallSpan[] | undefined): ShUnasked[] =>
