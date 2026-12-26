@@ -11,7 +11,6 @@ import { DiffLines } from "../code-diff";
 import { languageOrText } from "../format";
 import { useRawView } from "../raw-view";
 import { CardDeck, cursorTipPlain } from "../ui-kit";
-import { WarnCard } from "../settings/settings-row";
 import { extOf, renderFile } from "./file-renderers";
 import { services } from "../services";
 import { RawToggle } from "./user-text";
@@ -48,12 +47,9 @@ function EditFile({ f, hash }: { f: StepEdits["files"][number]; hash?: string })
     const here = fileGoToHere.value, away = here ? null : services().openChatAtFile;
     const goto = !!hash && (here || !!away);
     useEffect(() => { if (goto) watchModifier(); }, [goto]);
-    // Kept with its path: cards mode reuses this component from file to file.
-    const [notOpened, setNotOpened] = useState<{ path: string; why: string } | null>(null);   // state: ui — why the last open of a file did not happen, until the click is tried again
     const go = (e: Event) => {
         e.preventDefault(); e.stopPropagation();
-        setNotOpened(null);
-        askFileOpen(away ?? requestFileGoTo, hash!, f.path, (why) => setNotOpened({ path: f.path, why }));
+        askFileOpen(away ?? requestFileGoTo, hash!, f.path);
     };
     const key = isMacPlatform() ? "\u2318-click" : "Ctrl-click";
     const tip = <>/files/{f.path}<span class="tt-note">{goto ? `${key} or Enter: open in the ${here ? "" : "chat page's "}files panel` : "Open this session in the chat page to see the file in its files panel."}</span></>;
@@ -64,9 +60,7 @@ function EditFile({ f, hash }: { f: StepEdits["files"][number]; hash?: string })
                 onClick={goto ? (e) => { if (hasGoToModifier(e)) go(e); } : undefined}
                 onKeyDown={goto ? (e) => { if (e.key === "Enter") go(e); } : undefined}>{f.path}</span>
                 <span class="stedits-note">{stepEditNote(f)}</span>
-                {view ? <RawToggle raw={raw} onRaw={setRaw} tips={EDIT_RAW_TIPS} /> : null}
-                {/* Always mounted: a live region that appears already filled may not be read out. */}
-                <div class="stedits-refused" role="status">{notOpened?.path === f.path ? <WarnCard tone="amber" title="Warning">{notOpened.why}</WarnCard> : null}</div></div>
+                {view ? <RawToggle raw={raw} onRaw={setRaw} tips={EDIT_RAW_TIPS} /> : null}</div>
             {view ? (raw ? lines : <div class="stedits-view">{view}</div>) : lines}
         </div>
     );

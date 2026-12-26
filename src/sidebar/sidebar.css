@@ -1612,10 +1612,6 @@ html[data-calm] .appr-note svg { color: inherit; }
 .stedits-path { font-family: var(--mono); overflow-wrap: anywhere; }
 .stedits-link { text-decoration: underline; cursor: pointer; color: var(--accent); }
 .stedits-note { color: var(--fg-faint); }
-/* The live region of why this file did not open: its warning card on a line of its own under the name. Empty, it takes no room and stays in the page. */
-.stedits-refused { flex-basis: 100%; order: 1; }
-.stedits-refused .warn-card { margin: 0 0 6px; font-size: 1em; }
-.stedits-refused:empty { position: absolute; }
 .stedits-diff { margin: 4px 0 0; max-height: 24em; overflow: auto; }
 /* A file whose type draws a view (csv-renderer.tsx): the grid of removed, added and replaced records, inside the table
    view's own `.r-df-scroll > .r-df-table` markup; the row's sign and the cells that differ in a replaced pair. */
@@ -3564,6 +3560,17 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* A second, quieter block of a warning card. */
 .warn-note { color: var(--fg-dim); }
 .warn-card .pol-actions { margin-top: 6px; }
+/* The toast's slot (toast.tsx): a row of no height above a view's composer, which the warning card stands on. */
+.toast-slot { position: relative; flex: 0 0 0; height: 0; z-index: 2147481000; }
+/* The toast's clipping box, whose height is animated as it opens and collapses. In a slot it grows up from the row. */
+.toast-box { overflow: hidden; pointer-events: none; }
+.toast-slot > .toast-box { position: absolute; left: 0; right: 0; bottom: 0; }
+/* The floating warning note itself: its margin is inside the box and holds the shadow. Opaque, being over the page. */
+.toast { position: relative; max-width: 34em; margin: 8px auto; padding: 0 8px; pointer-events: auto; }
+.toast .warn-card { margin: 0; padding: 8px 34px 8px 11px; font-size: .92em; background: color-mix(in srgb, var(--tone) 10%, var(--bg)); box-shadow: 0 4px 14px rgb(0 0 0 / .18); }
+/* The toast's own small dismiss x, in the card's corner. */
+.toast-x { position: absolute; top: 5px; right: 13px; }
+.toast-x svg { width: 14px; height: 14px; }
 /* The chips of a stored entry's row, one shape: what it does (`.pol-effect`, in its tone) and facts about it (`.pol-tag`). */
 .pol-effect, .pol-tag { font-size: 0.8em; line-height: 1.5; padding: 0 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg-dim) 40%, transparent); }
 /* The chip saying whether a policy allows or refuses ("allows" / "asks" / "refuses"). */

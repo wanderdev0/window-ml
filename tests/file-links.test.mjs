@@ -163,40 +163,54 @@ test("prose beside a run's steps opens its settings link on a click and on the k
     } finally { installServices(before); render(null, root); root.remove(); }
 });
 
-// --- an open that did not happen is said at the link that was clicked ---
+// --- an open that did not happen is said in the toast ---
 
-/** Draw a reply where a click on a file link goes to a service answering `answer`, click it, and give the cursor tip after. */
-async function tipAfterClick(answer, then) {
-    const { cursorTip } = await import("../src/sidebar/ui-kit.tsx");
-    const before = services(), root = document.createElement("div");
-    document.body.appendChild(root);
+const { ToastSlot, hideToast } = await import("../src/sidebar/toast.tsx");
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const settle = async () => { await tick(); await tick(); await tick(); };
+
+/** Draw a reply where a click on a file link goes to a service answering `answer`, with the view's toast slot beside it. */
+async function withReply(answer, run) {
+    const before = services(), root = document.createElement("div"), slot = document.createElement("div"), asked = [];
+    document.body.append(root, slot);
     fileGoToHere.value = false;
-    cursorTip.value = null;
-    installServices({ ...before, openChatAtFile: () => answer });
+    installServices({ ...before, openChatAtFile: (...a) => { asked.push(a); return answer; } });
     try {
+        render(h(ToastSlot, {}), slot);
         render(h(ReplyBubble, { content: `See ${LINK}.`, status: "ok", model: "m", profile: null, ts: 1, msg: MSG }), root);
-        await new Promise((r) => setTimeout(r, 0));
-        const link = root.querySelector("span.md-file"), drawn = root.querySelector(".md-link").parentElement.innerHTML;
-        link.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, clientX: 10, clientY: 20 }));
-        await new Promise((r) => setTimeout(r, 0));
-        then({ link, tip: () => cursorTip.value, drawn, now: () => root.querySelector(".md-link").parentElement.innerHTML });
-    } finally { installServices(before); render(null, root); root.remove(); cursorTip.value = null; }
+        await settle();
+        const said = () => [...slot.querySelectorAll(".warn-card-amber .warn-body")].map((n) => n.textContent);
+        await run({ link: root.querySelector("span.md-file"), asked, said, drawn: () => root.querySelector(".md-link").parentElement.innerHTML });
+    } finally { hideToast(); installServices(before); render(null, root); render(null, slot); root.remove(); slot.remove(); }
 }
+const mouse = (type, more = {}) => new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, ...more });
 
 for (const [what, answer, sentence] of [
-    ["a refused open", { ok: false, refused: true }, /its session was not saved, or it was deleted/],
-    ["an open that failed any other way", { ok: false, refused: false }, /right now\. Try again/],
-]) test(`${what} says so in the cursor tip, leaves the drawn reply alone, and the tip goes at the next press`, async () => {
-    await tipAfterClick(Promise.resolve(answer), ({ tip, drawn, now }) => {
-        assert.match(tip()?.text ?? "", sentence);
-        assert.equal(tip().plain, true);
-        assert.equal(now(), drawn);
-        dom.window.dispatchEvent(new dom.window.Event("pointerdown"));
-        assert.equal(tip(), null);
+    ["a refused open", { ok: false, refused: true }, "This file can't be opened: its session was not saved, or it was deleted."],
+    ["an open that failed any other way", { ok: false, refused: false }, "This file can't be opened right now. Try again."],
+]) test(`${what} of a reply's link says so in the toast, by every way of clicking that tries, and leaves the drawn reply alone`, async () => {
+    await withReply(Promise.resolve(answer), async ({ link, asked, said, drawn }) => {
+        const before = drawn();
+        link.dispatchEvent(mouse("auxclick", { button: 1 }));
+        await settle();
+        assert.equal(asked.length, 0, "a middle click opens nothing");
+        assert.deepEqual(said(), []);
+        const ways = [["plain", mouse("click")], ["shift", mouse("click", { shiftKey: true })], ["ctrl", mouse("click", { ctrlKey: true })],
+            ["meta", mouse("click", { metaKey: true })], ["Enter", new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })]];
+        for (const [way, event] of ways) {
+            hideToast(); await settle();
+            link.dispatchEvent(event); await settle();
+            assert.deepEqual(said(), [sentence], way);
+        }
+        assert.equal(asked.length, ways.length);
+        assert.equal(drawn(), before);
     });
 });
 
-test("an accepted open, and an opener that answers nothing, show no tip", async () => {
+test("an accepted open, and an opener that answers nothing, show no toast", async () => {
     for (const answer of [Promise.resolve({ ok: true }), undefined])
-        await tipAfterClick(answer, ({ tip }) => assert.equal(tip(), null));
+        await withReply(answer, async ({ link, said }) => {
+            link.dispatchEvent(mouse("click")); await settle();
+            assert.deepEqual(said(), []);
+        });
 });

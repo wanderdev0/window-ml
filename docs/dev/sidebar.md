@@ -383,6 +383,13 @@ only after that; the worker refuses a widening removal without it. Nothing in th
   while `atBottom`, and holds still while a pointer is down in it, pinning again once the click has been dispatched: a
   line arriving between press and release moved what was pressed, and the click went to nothing. The chat page's own
   follow (`pin-glide.ts`) has no such hold.
+- **The toast** (`toast.tsx`, `leaving-note.ts`): `showToast(text)` puts the amber `WarnCard` at the foot of the view,
+  for a click that did not happen (today: a file that cannot be opened, `askFileOpen`, from an edits row and from a
+  reply's link alike). `ToastSlot` is a row of NO HEIGHT just above each surface's composer (`app.tsx`,
+  `chat-app.tsx`'s session pane) and the card stands on it, so nothing moves and the composer is never under it; while
+  an approval's buttons would be under it, it is raised above them. One at a time. It leaves after `TOAST_MS` through
+  `useLeavingNote`, the same clock and collapse as the files panel's saved note. On the chat page its own files panel
+  answers these clicks, so nothing refuses there today.
 - **The prompt pin** (`prompt-pin.tsx`, the panel and the overlay only; `app.tsx` mounts it first in `.view`): the
   message the transcript is answering, as a zero-height sticky row once it has scrolled out. It names the message ABOVE
   where you read, not the newest, and that message may be held back by the window, so the ORDER comes from the

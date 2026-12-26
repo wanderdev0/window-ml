@@ -1,6 +1,7 @@
 // file-goto.ts — the one-shot "go to" signal: a step's edits row asks the chat page's files panel to open at a file.
 
 import { signal } from "@preact/signals";
+import { hideToast, showToast } from "../toast";
 
 /** One request to open the files panel at a file: the session's hash (the part of a session key after its last `:`), the
  *  entry path as the edits row shows it (session-relative, under /files/), and a counter so asking for the same file twice is two requests. */
@@ -43,15 +44,15 @@ export const FILE_OPEN_REFUSED = "This file can't be opened: its session was not
 export const FILE_OPEN_FAILED = "This file can't be opened right now. Try again.";
 
 /**
- * Ask for a file to be opened, and when it was not, hand `say` the sentence for why. An opener that answers nothing
- * (the chat page's own panel) says nothing.
+ * Ask for a file to be opened, and when it was not, say why in the view's toast. A new ask takes the last one's note
+ * away. An opener that answers nothing (the chat page's own panel) says nothing.
  * @param open what opens it
- * @param say called once, with {@link FILE_OPEN_REFUSED} or {@link FILE_OPEN_FAILED}
  */
-export function askFileOpen(open: (hash: string, path: string) => Promise<FileOpenResult> | void, hash: string, path: string, say: (sentence: string) => void): void {
+export function askFileOpen(open: (hash: string, path: string) => Promise<FileOpenResult> | void, hash: string, path: string): void {
+    hideToast();
     void Promise.resolve(open(hash, path)).then(
-        (r) => { if (r?.ok === false) say(r.refused ? FILE_OPEN_REFUSED : FILE_OPEN_FAILED); },
-        () => say(FILE_OPEN_FAILED));
+        (r) => { if (r?.ok === false) showToast(r.refused ? FILE_OPEN_REFUSED : FILE_OPEN_FAILED); },
+        () => showToast(FILE_OPEN_FAILED));
 }
 
 /** Whether this is macOS, where the gesture's modifier is Cmd; elsewhere it is Ctrl. */

@@ -285,75 +285,80 @@ test("with no chat page mounted, the service gets the hash and path; the chat pa
     } finally { installServices(before); reset(); }
 });
 
-// --- a refused open says so beside the name that was clicked ---
+// --- a refused open says so in the toast, and nothing in the row changes ---
 
-/** Open the row over a service that gives `answer`, click agent/a.py, and give the file's row once the answer is in. */
-const clickedWithAnswer = async (answer) => {
-    reset();
-    const before = services(), asked = [];
-    installServices({ ...before, openChatAtFile: (hash, path) => { asked.push([hash, path]); return Promise.resolve(answer); } });
-    const root = await openedWith({ hash: "local:aaaa0001" });
-    modClick(nameOf(root, "agent/a.py"));
-    await flush(); await flush();
-    assert.equal(asked.length, 1, "the service was asked once");
-    const file = nameOf(root, "agent/a.py").closest(".stedits-file");
-    return { file, root, done: () => { render(null, root); installServices(before); reset(); } };
-};
-const statusText = (el) => [...el.querySelectorAll('[role="status"]')].map((n) => n.textContent.trim()).join("");
-
+const { ToastSlot, hideToast } = await import("../src/sidebar/toast.tsx");
 const REFUSED = { ok: false, refused: true }, FAILED = { ok: false, refused: false };
+const REFUSED_SAYS = "This file can't be opened: its session was not saved, or it was deleted.";
+const FAILED_SAYS = "This file can't be opened right now. Try again.";
+/** What the toast says, read from the body of each card the slot holds. */
+const said = (slot) => [...slot.querySelectorAll('.toast-slot[role="status"] .warn-card-amber .warn-body')].map((n) => n.textContent);
+
+/** The opened row over a service that gives each of `answers` in turn, with the view's toast slot beside it. */
+async function withAnswers(answers, run, props = { hash: "local:aaaa0001" }) {
+    reset();
+    const before = services(), asked = [], slot = mount();
+    installServices({ ...before, openChatAtFile: (hash, path) => { asked.push([hash, path]); const a = answers.length > 1 ? answers.shift() : answers[0]; return a === undefined ? undefined : Promise.resolve(a); } });
+    render(h(ToastSlot, {}), slot);
+    const root = await openedWith(props);
+    const name = () => nameOf(root, "agent/a.py");
+    const settle = async () => { await flush(); await flush(); await flush(); };
+    try { await run({ root, slot, asked, name, settle }); }
+    finally { hideToast(); render(null, root); render(null, slot); slot.remove(); installServices(before); reset(); }
+}
+const clickOn = (el, more = {}) => el.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, ...more }));
+
 for (const [what, answer, sentence] of [
-    ["a refused open says the session was not saved or was deleted, in that file's row", REFUSED, "This file can't be opened: its session was not saved, or it was deleted."],
-    ["an open that failed any other way says to try again, in that file's row", FAILED, "This file can't be opened right now. Try again."],
-]) test(what, async () => {
-    const { file, done } = await clickedWithAnswer(answer);
-    try { assert.equal(file.querySelector('[role="status"] .warn-card .warn-body')?.textContent, sentence, "the warning card beside the clicked name"); }
-    finally { done(); }
-});
+    ["a refused open says the session was not saved or was deleted, in the toast", REFUSED, REFUSED_SAYS],
+    ["an open that failed any other way says to try again, in the toast", FAILED, FAILED_SAYS],
+]) test(what, () => withAnswers([answer], async ({ root, slot, asked, name, settle }) => {
+    const before = root.innerHTML;
+    modClick(name()); await settle();
+    assert.equal(asked.length, 1, "the service was asked once");
+    assert.deepEqual(said(slot), [sentence]);
+    assert.equal(root.innerHTML, before, "nothing in the row changed");
+    sameNode(root.querySelector(".warn-card"), null, "no card in the row");
+}));
 
-test("an accepted open shows no message", async () => {
-    const { root, done } = await clickedWithAnswer({ ok: true });
-    try { assert.equal(statusText(root), ""); }
-    finally { done(); }
-});
+test("Cmd or Ctrl, with or without shift, and Enter each say it; a plain, shift or middle click opens nothing and says nothing", () =>
+    withAnswers([REFUSED], async ({ slot, asked, name, settle }) => {
+        clickOn(name()); clickOn(name(), { shiftKey: true });
+        name().dispatchEvent(new dom.window.MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+        await settle();
+        assert.equal(asked.length, 0);
+        assert.deepEqual(said(slot), []);
+        for (const [what, go] of [["modifier click", () => modClick(name())],
+            ["modifier and shift", () => clickOn(name(), { ctrlKey: true, metaKey: true, shiftKey: true })],
+            ["Enter", () => name().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))]]) {
+            hideToast(); await settle();
+            go(); await settle();
+            assert.deepEqual(said(slot), [REFUSED_SAYS], what);
+        }
+        assert.equal(asked.length, 3);
+    }));
 
-test("the message goes when the click is tried again", async () => {
-    reset();
-    const before = services(), answers = [REFUSED, { ok: true }];
-    installServices({ ...before, openChatAtFile: () => Promise.resolve(answers.shift()) });
-    const root = await openedWith({ hash: "aaaa0001" });
-    try {
-        const file = () => nameOf(root, "agent/a.py").closest(".stedits-file");
-        modClick(nameOf(root, "agent/a.py")); await flush(); await flush();
-        assert.notEqual(statusText(file()), "");
-        modClick(nameOf(root, "agent/a.py")); await flush(); await flush();
-        assert.equal(statusText(file()), "");
-    } finally { render(null, root); installServices(before); reset(); }
-});
+test("a second refused click replaces the toast, and a click that opens takes it away", () =>
+    withAnswers([REFUSED, FAILED, { ok: true }], async ({ slot, name, settle }) => {
+        modClick(name()); await settle();
+        modClick(name()); await settle();
+        assert.deepEqual(said(slot), [FAILED_SAYS], "one card, the latest");
+        modClick(name()); await settle();
+        assert.deepEqual(said(slot), []);
+    }));
 
-test("in cards mode a refusal stays with its own file, not the card shown in its place", async () => {
-    const { root, done } = await clickedWithAnswer(REFUSED);
-    try {
-        seg(root, "Cards").click(); await flush();
-        modClick(nameOf(root, "agent/a.py")); await flush(); await flush();
-        assert.notEqual(statusText(root), "", "the card clicked says so");
-        root.querySelector('button[aria-label="Next file"]').click(); await flush();
-        assert.ok(nameOf(root, "agent/b.bin"));
-        assert.equal(statusText(root), "");
-    } finally { done(); }
-});
+test("in cards mode a refused click says it in the toast", () =>
+    withAnswers([REFUSED], async ({ root, slot, name, settle }) => {
+        seg(root, "Cards").click(); await settle();
+        modClick(name()); await settle();
+        assert.deepEqual(said(slot), [REFUSED_SAYS]);
+    }));
 
-test("an opener that answers nothing shows no message, and every file row holds its live region before any click", async () => {
-    reset();
-    const before = services();
-    installServices({ ...before, openChatAtFile: () => {} });
-    const root = await openedWith({ hash: "aaaa0001" });
-    try {
-        assert.equal(root.querySelectorAll('.stedits-file [role="status"]').length, EDITS.files.length);
-        modClick(nameOf(root, "agent/a.py")); await flush(); await flush();
-        assert.equal(statusText(root), "");
-    } finally { render(null, root); installServices(before); reset(); }
-});
+test("an opener that answers nothing says nothing, and the slot's live region is there before any click", () =>
+    withAnswers([undefined], async ({ slot, name, settle }) => {
+        assert.equal(slot.querySelectorAll('.toast-slot[role="status"]').length, 1);
+        modClick(name()); await settle();
+        assert.deepEqual(said(slot), []);
+    }));
 
 test("the extension's opener answers ok for the worker's data: true, refused for its refusal, and failed for anything else", async () => {
     const { extensionServices } = await import("../src/sidebar/services-ext.ts");

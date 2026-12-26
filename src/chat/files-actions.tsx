@@ -15,6 +15,7 @@ import { READ_SENTENCE } from "../session/files-read";
 import type { FileListEntry, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
 import { IconClose } from "../sidebar/icons";
+import { useLeavingNote } from "../sidebar/leaving-note";
 import { services } from "../sidebar/services";
 import { cursorTipOn } from "../sidebar/ui-kit";
 import { VisibleText } from "../sidebar/visible-text";
@@ -248,9 +249,6 @@ export const SAVED_NOTE_COLLAPSE_MS = 240;
 /** How long after the panel mounts its empty live region gets the notes already there: a region that arrives with its
  *  text is often not announced. */
 export const LIVE_REGION_DELAY_MS = 100;
-/** Removal waits this much past the collapse, which starts a frame after the timer; a collapsed note has no height. */
-const COLLAPSE_SLACK_MS = 60;
-
 /**
  * The panel's card about a finished save: it can be closed, and leaves by itself after `SAVED_NOTE_MS` of being drawn in a
  * visible document, not counting while its panel is behind another tab, the pointer is over it or the focus is in it. It collapses, then calls `onDismiss`.
@@ -260,91 +258,20 @@ const COLLAPSE_SLACK_MS = 60;
  */
 export function SavedNote({ name, sentence, onDismiss, expires = true }: { name: string; sentence: string; onDismiss?: () => void; expires?: boolean }) {
     const card = useRef<HTMLDivElement>(null);
-    const [leaving, setLeaving] = useState(false);   // state: ui (the card is collapsing)
-    const dismiss = useRef(onDismiss);   // state: plumbing (the latest callback, for timers set at mount)
-    dismiss.current = onDismiss;
-    const close = useRef(() => {});   // state: plumbing (the x's way into the mount effect below)
-
-    useLayoutEffect(() => {
-        const el = card.current!, box = el.parentElement!;
-        const reduced = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
-        // The box's height is animated, the card's margin inside it: the list below follows it frame by frame. Not a
-        // `grid-template-rows: 1fr → 0fr` transition, under which this auto-height box and its row shrink at different rates.
-        const slide = (opening: boolean) => {
-            const shut = { height: "0px", opacity: 0 }, full = { height: `${box.getBoundingClientRect().height}px`, opacity: 1 };
-            box.animate?.(opening ? [shut, full] : [full, shut], { duration: SAVED_NOTE_COLLAPSE_MS, easing: "cubic-bezier(.4, 0, .2, 1)", fill: opening ? "none" : "forwards" });
-        };
-        if (!reduced()) slide(true);
-        let left = SAVED_NOTE_MS, since: number | null = null, timer: ReturnType<typeof setTimeout> | undefined;
-        let over = false, focused = false, going = false, gone = false;
-        // Whether any of the card is drawn: a panel behind another tab of the dock stays mounted, `hidden`.
-        let drawn = typeof IntersectionObserver === "undefined";
-        const remove = () => { if (!gone) { gone = true; dismiss.current?.(); } };
-        const stop = () => {
-            if (since === null) return;
-            clearTimeout(timer);
-            left = Math.max(0, left - (Date.now() - since));
-            since = null;
-        };
-        const leave = () => {
-            if (going) return;
-            stop();
-            going = true;
-            // No animation or transition event is waited for: none comes in a hidden tab or with motion reduced.
-            if (reduced()) { remove(); return; }
-            setLeaving(true);
-            slide(false);
-            timer = setTimeout(remove, SAVED_NOTE_COLLAPSE_MS + COLLAPSE_SLACK_MS);
-        };
-        const tick = () => {
-            if (going) return;
-            if (!expires || !drawn || over || focused || document.visibilityState === "hidden") stop();
-            else if (since === null) { since = Date.now(); timer = setTimeout(leave, left); }
-        };
-        const hold = (pointer: boolean, focus: boolean) => {
-            const was = over || focused;
-            over = pointer; focused = focus;
-            if (was && !over && !focused) left = Math.max(left, SAVED_NOTE_AFTER_HOLD_MS);
-            tick();
-        };
-        const enter = () => hold(true, focused);
-        const out = () => hold(false, focused);
-        const focusIn = () => hold(over, true);
-        const focusOut = (e: FocusEvent) => { if (!el.contains(e.relatedTarget as Node | null)) hold(over, false); };
-        el.addEventListener("pointerenter", enter);
-        el.addEventListener("pointerleave", out);
-        el.addEventListener("focusin", focusIn);
-        el.addEventListener("focusout", focusOut);
-        document.addEventListener("visibilitychange", tick);
-        const watch = drawn ? null : new IntersectionObserver((seen) => { drawn = seen[seen.length - 1].isIntersecting; tick(); });
-        watch?.observe(el);
-        close.current = () => {
-            // Focus leaving with the card goes to a row, as after the selection bar's clear button.
-            if (el.contains(document.activeElement)) {
-                const panel = el.closest(".fp");
-                const row = panel?.querySelector<HTMLElement>('.fp-body [aria-selected="true"] [data-sel], .fp-body [data-sel][aria-selected="true"]') ?? panel?.querySelector<HTMLElement>(".fp-body [data-sel]");
-                row?.focus({ preventScroll: true });
-            }
-            leave();
-        };
-        tick();
-        return () => {
-            document.removeEventListener("visibilitychange", tick);
-            watch?.disconnect();
-            el.removeEventListener("pointerenter", enter);
-            el.removeEventListener("pointerleave", out);
-            el.removeEventListener("focusin", focusIn);
-            el.removeEventListener("focusout", focusOut);
-            clearTimeout(timer);
-            // Unmounted while collapsing: it was on its way out, so it does not come back.
-            if (going) remove();
-        };
-    }, []);
+    const { leaving, close } = useLeavingNote(card, {
+        ms: SAVED_NOTE_MS, afterHoldMs: SAVED_NOTE_AFTER_HOLD_MS, collapseMs: SAVED_NOTE_COLLAPSE_MS, expires, onGone: onDismiss,
+        // Focus leaving with the card goes to a row, as after the selection bar's clear button.
+        refocus: (el) => {
+            const panel = el.closest(".fp");
+            const row = panel?.querySelector<HTMLElement>('.fp-body [aria-selected="true"] [data-sel], .fp-body [data-sel][aria-selected="true"]') ?? panel?.querySelector<HTMLElement>(".fp-body [data-sel]");
+            row?.focus({ preventScroll: true });
+        },
+    });
 
     return <div class={`fp-card-slot${leaving ? " leaving" : ""}`}>
         <div ref={card} class="fp-path-err fp-act-note fp-act-info">
             <span class="fp-act-text">{noteText(name, sentence)}</span>
-            <button class="hbtn fp-selbtn fp-note-x" aria-label="Dismiss" {...cursorTipOn("Dismiss")} onClick={() => close.current()}><IconClose /></button>
+            <button class="hbtn fp-selbtn fp-note-x" aria-label="Dismiss" {...cursorTipOn("Dismiss")} onClick={close}><IconClose /></button>
         </div>
     </div>;
 }

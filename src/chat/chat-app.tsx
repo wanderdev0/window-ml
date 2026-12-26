@@ -17,6 +17,7 @@ import { RUN_LOG_ABOUT } from "../log/run-log";
 import { useDismissAt } from "../sidebar/use-dismiss";
 import { IconBack, IconBench, IconBrain, IconCopy, IconCamera, IconClose, IconExport, IconFile, IconLog, IconMore, IconRows, IconSave, IconVram } from "../sidebar/icons";
 import { ContextMenu, CursorTipLayer, cursorTipOn } from "../sidebar/ui-kit";
+import { ToastSlot } from "../sidebar/toast";
 import { SessionsDrawer } from "./sessions-drawer";
 import { Hash } from "../sidebar/copy-hash";
 import { benchOpen, openBench, rev, sessionMap, view } from "../sidebar/store";
@@ -564,6 +565,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                             : <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />}
                 </div>
             </div>
+            <ToastSlot />
             {/* A run whose page is gone cannot be sent to, so the composer is replaced by the one thing that WOULD
                 work: picking it up somewhere else. `canResume` is false while its tab is still open, so the two
                 never both offer to continue the same run. */}
