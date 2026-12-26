@@ -947,7 +947,7 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
             catch (e) { return e instanceof HostError ? refuse(e.code === "TooLarge" ? "TooLarge" : "Refused", putRefusalText(e.code, e.message, req.path)) : failure(e); }
             const discard = () => h.client.discard(facts.id).catch(() => { /* expired or gone */ });
             const f = putFacts(facts, { name: file.name, type: file.type, bytes: bytes.length, sha256: file.sha256 });
-            const v = await decidePut(ctx, f, req.ref);
+            const v = await decidePut(ctx, f, `@file:${file.id}`);
             if ("refused" in v) { await discard(); return refuse("Denied", v.refused); }
             const startedMs = Date.now();
             try {
@@ -985,7 +985,7 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
  * default over {@link putFacts}' effects); an EXISTING file always asks the person, and no policy's allow answers it.
  * @param ctx the step
  * @param f the put's facts
- * @param ref the file's reference as the script gave it, for the line a refusal leaves
+ * @param ref the file's reference by the id the run's shelf holds it under, for the line a refusal leaves
  */
 export async function decidePut(ctx: ShCallContext, f: PutFacts, ref: string): Promise<{ by: string; policy?: string; askId?: string } | { refused: string }> {
     const c = f as unknown as Record<string, unknown> & { effects: EffectsData };
