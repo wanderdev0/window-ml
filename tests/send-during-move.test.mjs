@@ -231,6 +231,7 @@ test("a Continue refused because the run left its tab answers conflict with its 
     await ticks(150);
     const seen = { ok: answer.ok, code: answer.error?.code, said: answer.error?.message, requests: w.turns().length - before };
     assert.deepEqual(seen, { ok: false, code: "conflict", said: "This session changed tabs before it could go on. Press Continue again.", requests: 0 });
+    assert.equal((await move(w, hash)).data, true, "and the run is not left starting: it can be brought to a tab");
 });
 
 test("upgrade: a send an older version answered as not reachable is still answered from its record, and a new send is delivered", T, async () => {
@@ -245,6 +246,73 @@ test("upgrade: a send an older version answered as not reachable is still answer
     assert.deepEqual({ answer: JSON.stringify(repeat), requests: w.turns().length - before }, { answer: JSON.stringify(old), requests: 0 }, "the old record cannot say whether it arrived, so it is not run again");
     const fresh = await answered(w, hash, send("new-send"));
     assert.deepEqual({ ok: fresh.ok, requests: w.turns().slice(before).filter((b) => userCount(b, TEXT)).length }, { ok: true, requests: 1 });
+});
+
+// --- the rest of what the run is while a message is on its way ---
+
+const bringable = async (w) => Array.from((await w.bg.send({ type: "LIST_BRINGABLE" }, hudOn(8))).data, (s) => s.hash);
+
+test("the HUD's list leaves out a settled run while a message is on its way to it, and offers it again after", T, async () => {
+    const { w, hash } = await settled();
+    const r = reader(w);
+    const before = await bringable(w);
+    const sending = chatSend(w, hash, TEXT, { files: [PDF] });
+    assert.ok(await until(() => r.asked() > 0));
+    const during = await bringable(w);
+    r.answer(UNREADABLE);
+    await answered(w, hash, sending);
+    assert.deepEqual({ before, during, after: await bringable(w) }, { before: [hash], during: [], after: [hash] });
+});
+
+test("the HUD's list still offers a run whose turn is running while another message is on its way to it", T, async () => {
+    const { w, hash } = await settled();
+    const model = holdModel(w);
+    assert.ok((await chatSend(w, hash, "go on")).sent);
+    assert.ok(await until(model.asked));
+    const r = reader(w);
+    const sending = chatSend(w, hash, TEXT, { files: [PDF] });
+    assert.ok(await until(() => r.asked() > 0));
+    assert.deepEqual(await bringable(w), [hash]);
+    r.answer();
+    model.release();
+    assert.ok((await answered(w, hash, sending)).sent);
+});
+
+test("a session deleted while a message is on its way to it hosts no turn for that message", T, async () => {
+    const { w, hash } = await settled();
+    const r = reader(w);
+    const before = w.turns().length;
+    const sending = chatSend(w, hash, TEXT, { files: [PDF] });
+    assert.ok(await until(() => r.asked() > 0));
+    const gone = await w.command({ type: "session.delete", session: sessionOf(hash) });
+    assert.ok(gone.ok, JSON.stringify(gone));
+    r.answer();
+    const answer = await answered(w, hash, sending);
+    assert.deepEqual({ sent: answer.sent, requests: w.turns().length - before, held: w.state().bgRuns.includes(hash) }, { sent: false, requests: 0, held: false });
+});
+
+test("a run with no tab that a second message's turn takes onto a tab while a first is on its way refuses the first", T, async () => {
+    const { w, hash } = await settled();
+    w.tabs.splice(w.tabs.findIndex((t) => t.id === 7), 1);
+    w.bg.closeTab(7);
+    assert.ok(await until(() => w.row(hash)?.page?.tabId == null), "held with no tab");
+    const model = holdModel(w);
+    assert.ok((await chatSend(w, hash, "go on")).sent);
+    assert.ok(await until(model.asked));
+    const queued = await move(w, hash);
+    assert.ok(queued.data?.queued, `queued: ${JSON.stringify(queued)}`);
+    const r = reader(w);
+    const sending = chatSend(w, hash, TEXT, { files: [PDF] });
+    assert.ok(await until(() => r.asked() > 0));
+    model.release();
+    assert.ok(await until(() => w.idle(hash)()));
+    await ticks(100);
+    const before = w.turns().length;
+    assert.ok((await chatSend(w, hash, "the second")).sent);
+    assert.ok(await until(() => w.turns().length > before && w.idle(hash)() && w.row(hash)?.page?.tabId === 8), "the second message's turn made the move and ended");
+    r.answer();
+    const answer = await answered(w, hash, sending);
+    assert.deepEqual({ sent: answer.sent, said: answer.said, requests: w.turns().filter((b) => userCount(b, TEXT)).length }, { sent: false, said: CHANGED_TABS, requests: 0 });
 });
 
 // --- a send that fails leaves the run movable ---
