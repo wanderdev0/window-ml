@@ -2,8 +2,11 @@
 
 // docs/spec/ONE_EXECUTOR.md section 9, "How". The model's source is never rewritten: a table of accessors to its own
 // top-level names stands before it, and `with (scope)` around it only when it uses or deletes a kept name. A kept name is
-// therefore the script's own variable, shared by an earlier function and a later script. The scope lives on the isolated
-// world's global, which is one per run (`wml-<runId>`) and out of the page's reach. Pure: strings in, strings out.
+// therefore the script's own variable, shared by an earlier function and a later script. The scope lives in the isolated
+// world, which is one per run (`wml-<runId>`) and out of the page's reach, behind a key the worker holds: a script reads a
+// kept name by its name, where the parse sees it and the card lists it, not by looking through `globalThis`. That holds
+// for a script as people write one; code made to defeat it (one that replaces the world's built-ins) is approved code.
+// Pure: strings in, strings out.
 
 import type { ScriptNames } from "./js-names";
 import { COPY_ALL_MAX, COPY_MAX, COPY_RUN_MAX, type NameCopy } from "../readonly-exec/name-copy";
@@ -14,6 +17,8 @@ export interface NamesCall {
     names: ScriptNames;
     /** Whether it runs inside the run's scope: it uses or deletes a kept name. */
     scoped: boolean;
+    /** The run's key to its scope (`NamesRecord.key`). */
+    key: string;
     /** How many names the scope may hold after it. */
     max: number;
     /** Names read-only execs left that it uses: each becomes a variable of the scope before it runs. */
@@ -36,7 +41,13 @@ export interface NamesReport {
 
 /** The identifiers of ours in reach of the model's source, made unguessable by the call's nonce so that no name of the
  *  script's can stand in front of them. */
-const ids = (n: string) => ({ scope: `__mlScope_${n}`, keep: `__mlKeep_${n}`, value: `__mlValue_${n}` });
+const ids = (n: string) => ({ names: `__mlNames_${n}`, scope: `__mlScope_${n}`, keep: `__mlKeep_${n}`, value: `__mlValue_${n}` });
+
+/** A key's two halves: the name of the world's property, which a script can list, and the word that opens it, which it cannot. */
+const halves = (key: string) => ({ prop: JSON.stringify(`__mlNames_${key.slice(0, key.length >> 1)}`), word: JSON.stringify(key.slice(key.length >> 1)) });
+
+/** The expression for what the world holds of the run's names; undefined in a world that holds none. */
+const opened = (key: string): string => { const { prop, word } = halves(key); return `globalThis[${prop}]?.(${word})`; };
 
 /** Whether an exec needs any of this: one that declares nothing to keep and uses no kept name runs as it always has. */
 export const takesPart = (c: NamesCall | undefined): c is NamesCall => !!c && (c.scoped || c.names.declared.length > 0);
@@ -47,10 +58,10 @@ export const takesPart = (c: NamesCall | undefined): c is NamesCall => !!c && (c
  * @param n the call's nonce
  * @param c the call
  */
-export function namesPrelude(n: string, c: Pick<NamesCall, "max" | "give" | "drop">): string {
+export function namesPrelude(n: string, c: Pick<NamesCall, "key" | "max" | "give" | "drop">): string {
     const { max, give = [], drop = [] } = c;
-    const id = ids(n), key = JSON.stringify(n);
-    return `const __names = (globalThis.__mlNames ??= (() => {
+    const id = ids(n), key = JSON.stringify(n), { prop, word } = halves(c.key);
+    return `if (!Object.hasOwn(globalThis, ${prop})) Object.defineProperty(globalThis, ${prop}, { value: ((word, names) => (w) => (w === word ? names : undefined))(${word}, (() => {
         const scope = Object.create(null), open = new Map();
         // A name the script never reached is still in its dead zone: reading it throws, and it is dropped.
         const reached = (get) => { try { get(); return true; } catch { return false; } };
@@ -78,23 +89,27 @@ export function namesPrelude(n: string, c: Pick<NamesCall, "max" | "give" | "dro
             return { kept, full, held, copies };
         };
         return { scope, open, end };
-    })());
-    for (const name of ${JSON.stringify(drop)}) delete __names.scope[name];
+    })()) });
+    const ${id.names} = ${opened(c.key)};
+    for (const name of ${JSON.stringify(drop)}) delete ${id.names}.scope[name];
     for (const [name, copy, fixed] of ${JSON.stringify(give.map((g) => [g.name, g.copy, g.isConst]))}) {
-        if (name in __names.scope) continue;   // a script still running was given it: one variable, shared
+        if (name in ${id.names}.scope) continue;   // a script still running was given it: one variable, shared
         let v = __mlIsoKit.buildCopy(copy);
-        Object.defineProperty(__names.scope, name, { configurable: true, enumerable: true, get: () => v, set: (x) => { if (fixed) throw new TypeError("Assignment to constant variable."); v = x; } });
+        Object.defineProperty(${id.names}.scope, name, { configurable: true, enumerable: true, get: () => v, set: (x) => { if (fixed) throw new TypeError("Assignment to constant variable."); v = x; } });
     }
-    __names.open.set(${key}, { table: [], max: ${max}, take: __mlIsoKit.takeCopy });
-    const ${id.scope} = __names.scope, ${id.keep} = (table) => { const c = __names.open.get(${key}); if (c) c.table = table; };`;
+    ${id.names}.open.set(${key}, { table: [], max: ${max}, take: __mlIsoKit.takeCopy });
+    const ${id.scope} = ${id.names}.scope, ${id.keep} = (table) => { const c = ${id.names}.open.get(${key}); if (c) c.table = table; };`;
 }
 
 /** The expression that ends a call's names from outside: what a terminated script had set is kept, and reported.
  *  Undefined when the script ended them itself, or the world is new. */
-export const endNamesCode = (n: string): string => `globalThis.__mlNames?.end(${JSON.stringify(n)})`;
+export const endNamesCode = (n: string, key: string): string => `${opened(key)}?.end(${JSON.stringify(n)})`;
+
+/** The expression in the wrapper that ends its own call's names. */
+export const endOwnNames = (n: string): string => `${ids(n).names}.end(${JSON.stringify(n)})`;
 
 /** The expression that empties a run's scope (the idle release). A script still open keeps its own names until it ends. */
-export const clearNamesCode = `(() => { const s = globalThis.__mlNames?.scope; if (s) for (const k of Object.keys(s)) delete s[k]; })()`;
+export const clearNamesCode = (key: string): string => `(() => { const s = ${opened(key)}?.scope; if (s) for (const k of Object.keys(s)) delete s[k]; })()`;
 
 /**
  * The body of the wrapper's function for a script that takes part.

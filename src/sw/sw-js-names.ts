@@ -50,6 +50,12 @@ const held = async (runId: string): Promise<Held> => {
 /** The run's record: memory, else the stored one, else a record of nothing. */
 export const jsNames = async (runId: string): Promise<NamesRecord> => (await held(runId)).record;
 
+/** The run's key to its names in the isolated world, made at the first call. */
+export async function jsNamesKey(runId: string): Promise<string> {
+    const r = await changeJsNames(runId, (now) => (now.key ? now : { ...now, key: Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("") }));
+    return r.key!;
+}
+
 /** The copies of the run's names, of the same moment as the record read beside it. */
 export const jsNameCopies = async (runId: string): Promise<Copies> => (await held(runId)).copies;
 

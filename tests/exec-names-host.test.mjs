@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
 import { runOn, SITE_URL } from "./isolated-harness.mjs";
+import { endNamesCode } from "../src/sw/js-scope.ts";
 import { evalReadonly } from "../src/readonly-exec.ts";
 import { leftFromPage, namesInPage } from "../src/readonly-exec/names-wire.ts";
 
@@ -217,6 +218,52 @@ test("a read-only script that uses a lost name is refused, and is not surveyed b
     assert.deepEqual([asked, pageSurveys], [1, 0]);
 });
 
+// --- permission, and other ways to a name ---
+
+for (const path of ["userScripts", "cdp"]) {
+    test(`${path}: a script that names no kept name finds none through eval, Function, globalThis or the wrapper's own words`, T, async () => {
+        const { results } = await runOn(path, [
+            iso("const rows = ['kept-row-1']; function save() { return 'kept-fn' }"),
+            iso("eval('typeof rows')"),
+            iso("new Function('return typeof rows')()"),
+            iso(`const seen = new Set(), found = [];
+                const look = (v, at) => {
+                    if (v === null || (typeof v !== "object" && typeof v !== "function") || seen.has(v) || at.length > 6) return;
+                    seen.add(v);
+                    if (Array.isArray(v) && v[0] === "kept-" + "row-1") found.push(at.join("."));
+                    for (const k of Reflect.ownKeys(v)) { let x; try { x = v[k]; } catch { continue; } look(x, [...at, String(k)]); }
+                };
+                look(globalThis, []); found.length + " of " + (seen.size > 50)`),
+            iso(`Object.getOwnPropertyNames(globalThis).filter((k) => k.startsWith("__mlNames")).map((k) => [typeof globalThis[k], typeof globalThis[k](), globalThis[k].toString().includes("kept")].join()).join(";")`),
+            iso("typeof __names"),
+            plain("rows[0] + save()"),
+        ], NONE);
+        assert.deepEqual(results.map(value).slice(1), ["undefined", "undefined", "0 of true", "function,undefined,false", "undefined", "kept-row-1kept-fn"], results.join("\n---\n"));
+    });
+}
+
+test("Approve + remember on a script that uses a kept name keeps no word for its text, nor for an address in a name", T, async () => {
+    const cards = [], js = "const got = await ml.fetch(url); rows.length";
+    const { results, hash, bg } = await runOn("userScripts", [
+        iso("const rows = [1]; const url = 'https://other.example/a'"), plain("rows.push(2); rows.length"), plain("rows.push(2); rows.length"), plain(js),
+    ], { ...NONE, onApproval: (e) => { cards.push({ js: e.arguments?.js, grants: e.grants }); return "remember"; } });
+    assert.deepEqual(results.slice(1, 3).map(value), ["2", "3"]);
+    assert.deepEqual(cards.map((c) => c.js).slice(1), ["rows.push(2); rows.length", "rows.push(2); rows.length", js], "the same text asks each time");
+    assert.deepEqual(cards.filter((c) => c.grants?.length), [], "no card offers anything to remember");
+    const stored = JSON.stringify(await bg.context.chrome.storage.session.get(null)) + JSON.stringify(await bg.context.chrome.storage.local.get(null));
+    assert.ok(hash && !/allow[^}]*other\.example/.test(stored));
+});
+
+test("a step's result stays as it was when a later script changes the name it came from", T, async () => {
+    const tokens = [];
+    const { results } = await runOn("userScripts", [
+        plain("const a = { n: [1] }; a"), plain("a.n.push(2); a"), { name: "exec", script: () => `JSON.stringify(ml.dereference("@tool:${tokens[0]}"))` },
+    ], { ...NONE, configExtra: { autoApproveReadonly: true }, onStep: (_bg, e) => { if (e.token && !tokens.includes(e.token)) tokens.push(e.token); } });
+    assert.match(results[1], /\[1,2\]/);
+    assert.match(results[2], /\[1\]/, results.join("\n---\n"));
+    assert.doesNotMatch(results[2], /1,2/);
+});
+
 // --- a script stopped partway ---
 
 /** An exec that waits for good after its first names, detached and then cancelled; the scripts after it. */
@@ -260,7 +307,8 @@ for (const path of ["userScripts", "cdp"]) {
             onExecute: (_bg, _inj, worlds) => { worldsSeen = worlds; },
             onEnd: async (bg, hash) => {
                 await settle(); left = minutesLeft(bg, hash); bg.alarms.fire(`js-names-idle:${hash}`); await settle();
-                if (path === "userScripts") assert.deepEqual([...worldsSeen.values()].map((w) => vm.runInContext("Object.keys(__mlNames.scope).length", w)), [0], "the world's scope was emptied");
+                const { key } = (await bg.context.chrome.storage.session.get(`ml_js_names:${hash}`))[`ml_js_names:${hash}`];
+                if (path === "userScripts") assert.deepEqual([...worldsSeen.values()].map((w) => vm.runInContext(`Object.keys(${endNamesCode("x", key).replace(/\?\.end.*/, ".scope")}).length`, w)), [0], "the world's scope was emptied");
             },
         });
         assert.equal(left, 10);

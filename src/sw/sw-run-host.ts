@@ -137,7 +137,7 @@ import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
 import { coveredNow, PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
 import { runCovered } from "./run-covered";
-import { changeJsNames, jsNameCopies, jsNames } from "./sw-js-names";
+import { changeJsNames, jsNameCopies, jsNamesKey, jsNames } from "./sw-js-names";
 import { touchJsNames, usingJsNames } from "./sw-js-idle";
 import { scriptNames, type ScriptNames } from "./js-names";
 import { NAMES_MAX, afterExec, afterPageExec, afterSurvey, emptyRecord, keptNameIn, namesRefusal, noTabNamesRefusal, notKeptLine, pageNameHint, placeOf, settle as settleNames, surveyReach, tellLost, usedNames, type NamesRecord } from "./js-names-plan";
@@ -2227,7 +2227,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 .map((name) => ({ name, copy: named.copies[name].copy, isConst: named.record.names[name].kind === "const" }));
                             const given = new Map(give.map((g) => [g.name, named.record.names[g.name].step]));
                             const out = await runIsolatedExec({
-                                ...(script ? { names: { names: script, scoped: named.keptName !== undefined, max: NAMES_MAX - Object.values(named.record.names).filter((n) => n.data).length + give.length, give, drop: named.record.stale } } : {}),
+                                ...(script ? { names: { names: script, key: await jsNamesKey(runId), scoped: named.keptName !== undefined, max: NAMES_MAX - Object.values(named.record.names).filter((n) => n.data).length + give.length, give, drop: named.record.stale } } : {}),
                                 onNames: async (end) => {
                                     left = end;
                                     const copies = await checkedCopies(end.copies ?? []);

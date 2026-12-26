@@ -41,6 +41,8 @@ export function placeOf(url: string, documentId: string | undefined): string {
 export interface NamesRecord {
     v: 1;
     names: Record<string, KeptName>;
+    /** The key to them in the isolated world (js-scope.ts), made with the run's first isolated exec. */
+    key?: string;
     /** Where they live. Absent while there is none. */
     world?: HomeWorld;
     /** Names that went and were not declared again, each with why. */

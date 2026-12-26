@@ -9,6 +9,8 @@ import { namesBody, endNamesCode, clearNamesCode } from "../src/sw/js-scope.ts";
 import { buildCopy, checkCopy, takeCopy } from "../src/readonly-exec/name-copy.ts";
 import { isolatedWrapper, returnLastExpression } from "../src/sw/sw-isolated-exec.ts";
 
+const KEY = "0123456789abcdef".repeat(4);
+
 /** A world of one run: each `run` is one exec in it, scoped when it uses or deletes a name an earlier one left. */
 function world() {
     const ctx = vm.createContext({ setTimeout, console: { log() {}, info() {}, warn() {}, error() {}, debug() {} } });
@@ -16,7 +18,7 @@ function world() {
     let k = 0, held = [];
     const start = (js, { max = 256, give = [], drop = [] } = {}) => {
         const names = scriptNames(js), n = `n${++k}`;
-        const call = { names, max, give, drop, scoped: [...names.uses, ...names.deletes].some((x) => held.includes(x) || give.some((g) => g.name === x)) };
+        const call = { names, key: KEY, max, give, drop, scoped: [...names.uses, ...names.deletes].some((x) => held.includes(x) || give.some((g) => g.name === x)) };
         const source = names.form === "expression" ? js.trim().replace(/;\s*$/, "") : returnLastExpression(js);
         return { n, out: vm.runInContext(isolatedWrapper(namesBody(source, call, n), { reads: [], names: call }, n, ""), ctx) };
     };
@@ -26,7 +28,9 @@ function world() {
         return out;
     };
     const page = (code) => vm.runInContext(code, ctx);
-    return { run, start, page, value: async (js) => { const o = await run(js); assert.equal(o.threw, undefined, js); return o.v; } };
+    // The scope itself, as the worker's own code opens it.
+    const scope = () => page(endNamesCode("x", KEY).replace(/\?\.end.*/, "?.scope"));
+    return { run, start, page, scope, value: async (js) => { const o = await run(js); assert.equal(o.threw, undefined, js); return o.v; } };
 }
 
 // --- a name is one variable, shared by every script that has it ---
@@ -74,8 +78,8 @@ test("a terminated script's names are taken from outside, once", async () => {
     const w = world();
     const { n } = w.start("const a = 1; await new Promise(() => {}); const b = 2");
     await null;
-    assert.deepEqual(JSON.parse(JSON.stringify(w.page(endNamesCode(n)))), { kept: ["a"], full: [], held: ["a"], copies: [["a", takeCopy(1, 99).copy]] });
-    assert.equal(w.page(endNamesCode(n)), undefined);
+    assert.deepEqual(JSON.parse(JSON.stringify(w.page(endNamesCode(n, KEY)))), { kept: ["a"], full: [], held: ["a"], copies: [["a", takeCopy(1, 99).copy]] });
+    assert.equal(w.page(endNamesCode(n, KEY)), undefined);
 });
 
 test("of two scripts that leave one name, the one that ends later holds it", async () => {
@@ -111,13 +115,13 @@ test("a name spelled like a setter's parameter, a prototype or a wrapper word is
 test("the scope has no names of its own: toString and hasOwnProperty are not found in it", async () => {
     const w = world();
     await w.run("const a = 1");
-    assert.equal(w.page("'toString' in globalThis.__mlNames.scope"), false);
+    assert.equal("toString" in w.scope(), false);
 });
 
 test("a script with no part in the names gets the wrapper it always had", () => {
     const names = scriptNames("document.title");
     const plain = isolatedWrapper("(document.title)", { reads: [] }, "n1", "");
-    assert.equal(isolatedWrapper("(document.title)", { reads: [], names: { names, scoped: false, max: 256 } }, "n1", ""), plain);
+    assert.equal(isolatedWrapper("(document.title)", { reads: [], names: { names, key: KEY, scoped: false, max: 256 } }, "n1", ""), plain);
     assert.doesNotMatch(plain, /__mlNames/);
 });
 
@@ -134,8 +138,8 @@ test("a name past the bound is not kept and is reported; one held already is rep
 test("emptying the scope drops every name", async () => {
     const w = world();
     await w.run("const a = 1; function f() {}");
-    w.page(clearNamesCode);
-    assert.equal(w.page("Object.keys(globalThis.__mlNames.scope).length"), 0);
+    w.page(clearNamesCode(KEY));
+    assert.equal(Object.keys(w.scope()).length, 0);
 });
 
 // --- read-only execs' names, and the copies they read ---

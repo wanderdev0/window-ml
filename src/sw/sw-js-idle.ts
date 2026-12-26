@@ -56,10 +56,10 @@ const inUse = (runId: string): boolean => attached.has(runId) || turnTasksRunnin
 
 /** Empty the scope in the run's world, so its values can be collected. In a user-script world only: a debugger's is
  *  emptied by the next exec, since attaching for this would show the person the debugging bar. */
-function emptyWorld(runId: string, world: NamesRecord["world"]): void {
-    if (world?.how !== "userScripts" || world.tabId === undefined) return;
+function emptyWorld(runId: string, { world, key }: NamesRecord): void {
+    if (!key || world?.how !== "userScripts" || world.tabId === undefined) return;
     try {
-        void chrome.userScripts.execute({ target: { tabId: world.tabId, documentIds: [world.documentId] }, worldId: `wml-${runId}`, injectImmediately: true, js: [{ code: clearNamesCode }] }).catch(() => {});
+        void chrome.userScripts.execute({ target: { tabId: world.tabId, documentIds: [world.documentId] }, worldId: `wml-${runId}`, injectImmediately: true, js: [{ code: clearNamesCode(key) }] }).catch(() => {});
     } catch { /* user scripts were turned off: the world cannot be reached, nor its names used */ }
 }
 
@@ -73,7 +73,7 @@ async function idleOver(runId: string): Promise<void> {
     await changeJsNames(runId, (r) => {
         if (inUse(runId) || !Object.keys(r.names).length) return r;
         // Sent as the record changes: an exec that starts after reads the new record, so its own names come after this.
-        if (!covered) emptyWorld(runId, r.world);
+        if (!covered) emptyWorld(runId, r);
         return loseIdle(r, ms / 60_000);
     });
 }

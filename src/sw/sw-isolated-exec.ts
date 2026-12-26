@@ -12,7 +12,7 @@
 // source); what it needs from the worker mid-script (a re-pipe, a stored table's columns) is asked over a channel only
 // that world holds, answered for that call alone (iso-channel.ts).
 
-import { endNamesCode, namesBody, namesPrelude, takesPart, type NamesCall, type NamesReport } from "./js-scope";
+import { endNamesCode, endOwnNames, namesBody, namesPrelude, takesPart, type NamesCall, type NamesReport } from "./js-scope";
 import type { AnswerCuts } from "./page-tool-text";
 import { parse } from "acorn";
 import type { PreRead } from "../pointers/named-reads";
@@ -273,12 +273,12 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
     try {
         const __v = await (async (ml, state, console) => ${inner})(ml, state, __C);
         const __vs = __v === undefined ? "(undefined)" : (typeof __v === "string" || __v instanceof String) ? String(__v) : (typeof Element !== "undefined" && __v instanceof Element) ? __v.outerHTML.slice(0, 2000) : (() => { try { return JSON.stringify(__v); } catch { return String(__v); } })();
-        return { __mlWrapped: true, v: __vs, logs: __logs, dropped: __d${takesPart(b.names) ? `, names: __names.end(${JSON.stringify(n)})` : ""} };
+        return { __mlWrapped: true, v: __vs, logs: __logs, dropped: __d${takesPart(b.names) ? `, names: ${endOwnNames(n)}` : ""} };
     } catch (e) {
         // The error's own text, never \`e.stack\`: its frames are the extension's file paths, which the model pays for and
         // cannot act on.
         let __e; try { __e = String(e); } catch { __e = "a value that cannot be printed"; }
-        return { __mlWrapped: true, threw: __e, logs: __logs, dropped: __d${takesPart(b.names) ? `, names: __names.end(${JSON.stringify(n)})` : ""} };
+        return { __mlWrapped: true, threw: __e, logs: __logs, dropped: __d${takesPart(b.names) ? `, names: ${endOwnNames(n)}` : ""} };
     } finally { __on = false; }
 })()`;
 }
@@ -371,8 +371,9 @@ export async function runInUserScriptWorld(tabId: number, documentId: string, ru
         await us.configureWorld({ worldId, messaging: !!onStream || !!serve });
         const [expr, body] = forms(code, b.names, n);
         // In this document only: a world on a later one never had this call.
-        if (takesPart(b.names)) hooks.onNamesEnd?.(async () => {
-            const [res] = await us.execute({ target: { tabId, documentIds: [documentId] }, worldId, injectImmediately: true, js: [{ code: endNamesCode(n) }] });
+        const key = b.names?.key;
+        if (key && takesPart(b.names)) hooks.onNamesEnd?.(async () => {
+            const [res] = await us.execute({ target: { tabId, documentIds: [documentId] }, worldId, injectImmediately: true, js: [{ code: endNamesCode(n, key) }] });
             return ((res as { result?: unknown } | undefined)?.result ?? undefined) as NamesReport | undefined;
         });
         let out: unknown;
@@ -470,8 +471,9 @@ export async function runInCdpWorld(tabId: number, documentId: string, runId: st
         const [expr, body] = forms(code, b.names, n);
         if (hooks.stopped?.()) return { error: TURN_STOPPED };
         const inWorld = contextId;
-        if (takesPart(b.names)) hooks.onNamesEnd?.(async () => {
-            const r = await chrome.debugger.sendCommand(target, "Runtime.evaluate", { expression: endNamesCode(n), contextId: inWorld, returnByValue: true }) as EvalResult;
+        const key = b.names?.key;
+        if (key && takesPart(b.names)) hooks.onNamesEnd?.(async () => {
+            const r = await chrome.debugger.sendCommand(target, "Runtime.evaluate", { expression: endNamesCode(n, key), contextId: inWorld, returnByValue: true }) as EvalResult;
             return (r?.result?.value ?? undefined) as NamesReport | undefined;
         });
         let r = await evaluate(expr);

@@ -119,7 +119,7 @@ export function returnedValue(result) {
  * - `onStep(bg, event)`: a step event reached the run's tab (a nested ask arrives this way).
  * - `onNative`, `configExtra`, `localExtra`: a fake process host (tests/fake-native-host.mjs), the settings that turn
  *   ml.sh on, and saved local storage (policies).
- * - `onApproval(event)`: a step's own card; its answer (default true) is the person's.
+ * - `onApproval(event)`: a step's own card; its answer (default true) is the person's, and "remember" is Approve + remember.
  * - `onRender(payload)`: what the page answers a `renderOnly` send with (a `{ renderIn }` envelope), where the card's
  *   In preview comes from. Absent, the page draws nothing (`{}`), as a page with no descriptor for the call does.
  * - `onSurvey(payload, bg)`: the envelope the page answers a read-only try with. Absent, it refuses every one (`{}`).
@@ -169,7 +169,7 @@ export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: D
         },
         onTabMessage: async (_t, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
-            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: !!(await onApproval(msg.event)) } });
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) { const said = await onApproval(msg.event); void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: !!said, ...(said === "remember" ? { persist: true } : {}) } }); }
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-step" && msg.event.tool && msg.event.result !== undefined) finished.set(msg.event.seq, msg.event);
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-step") await onStep?.(bg, msg.event);
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
