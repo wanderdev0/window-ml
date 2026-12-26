@@ -1907,6 +1907,11 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 .chat-search-date { flex: 0 0 auto; color: var(--fg-faint); font-size: .92em; font-variant-numeric: tabular-nums; }
 .chat-search-more { height: 1px; }
 
+/* This page's scrollers keep the scrollbar's room on BOTH sides, so what is centred in one stays centred whether or not
+   it scrolls. Where a scrollbar takes no room (an overlay bar, the native app) neither side gets any. The DevTools panel
+   keeps one side (sidebar.css `.view`). */
+.chat .view:not(.view-bench) { scrollbar-gutter: stable both-edges; }
+
 /* Settings as a sheet: this page's display settings, then the extension's own settings view, in the search page's
    column. A setting is a row: what it is and what it touches on the left, the choice on the right. */
 .chat-settings-body { padding: 0 12px; }
