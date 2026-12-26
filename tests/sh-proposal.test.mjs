@@ -1563,6 +1563,17 @@ test("a script that tries a refused call in a loop lists the first 50 and counts
     assert.equal((await wkDenied(w)).length, 54);
 });
 
+test("a call allowed and then refused is listed past the bound of 50, and is not counted among the ones left out", WK_T, async () => {
+    const { id: _i, scope: _s, origin: _o, createdAt: _c, ...rule } = WK_DENY;
+    // The first rule leaves one call to the person; the second lands one step after their answer.
+    const w = wkWorker({ local: { ml_policies_global: [{ ...WK_DENY, source: '(c) => c.argv?.[0] === "mytool" && c.argv[1] !== "last"' }] },
+        ask: () => { void (async () => { await null; await w.bg.send({ type: "POLICIES", payload: { op: "add", ...rule } }, WK_EXT); })(); return true; } });
+    const r = await w.run([{ name: "exec", args: { js: `(async () => { for (const a of [...Array(50).keys(), "last"]) { try { await ml.sh.run(["mytool", String(a)]); } catch (e) {} } return "fine"; })()` } }]);
+    const st = wkLast(r);
+    assert.deepEqual(st.asks.map((a) => a.state), ["allowed"], "control: one call was asked about, and allowed");
+    assert.deepEqual([st.shRefused.length, st.shRefused.at(-1).argv[1], st.shRefused.at(-1).ask, st.shRefusedMore], [51, "last", st.asks[0].id, undefined]);
+});
+
 test("a policy's label is recorded masked: a registered value in it is in neither the stored record, the step's line nor ml.current.log", WK_T, async () => {
     // The second value holds a quote, which the label's one-line form rewrites: it is masked before that.
     for (const value of ["hunter2-correct-horse", 'hunter2"correct"horse']) {

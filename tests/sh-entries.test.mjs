@@ -142,6 +142,11 @@ test("a call allowed and then refused by a policy is that ask's one entry, denie
     }
 });
 
+test("a call allowed and then refused stands where it was refused, after a call that ended between the answer and the refusal", () => {
+    const out = shEntries({ asks: [ask("a", "allowed", { answeredAt: 2000 })], shCalls: [free(["ls"], { endedAt: 2200 })], shRefused: [refusal({ at: 2500, ask: "a" })] });
+    assert.deepEqual(out.map((e) => [e.key, e.verdict]), [["free0", "ran"], ["a", "denied"]]);
+});
+
 test("a step stored before refusals were kept reads as it did, and a refusal of another shape breaks nothing", () => {
     const old = { asks: [ask("a", "allowed", { answeredAt: 2000 })], shCalls: [{ program: "git", durationMs: 7, endedAt: 3000 }] };
     const was = [["a", "ran", "allowed after 1 s", 7]];
