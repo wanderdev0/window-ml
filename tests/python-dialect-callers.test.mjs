@@ -107,8 +107,11 @@ test("a name the cell gave its own value is its own", { timeout: 60000 }, async 
 test("a name bound only on some paths, or deleted, still asks", { timeout: 60000 }, async (t) => {
     await asks(t, "for open in []:\n    pass\nx = open", /the name open/);
     await asks(t, "open = 3\ndel open\nx = open", /the name open/);
-    if (skip) return;
-    for (const [code, full] of [["del open\nx = open", "open = 3"], ["if L[0] == 2:\n    open = 3\nx = open"]]) for (const r of await inside(code, full)) assert.match(r.error, /UnboundLocalError/, "a cell's own local, never the builtin");
+    // Each reads the builtin itself after approval: the name is the run's, not a local of the cell.
+    await asks(t, "del open\nx = open", /the name open/, "open = 3");
+    await asks(t, "if L[0] == 2:\n    open = 3\nx = open", /the name open/);
+    await asks(t, "for i in [1]:\n    del open\nx = open", /the name open/, "open = 3");
+    await asks(t, "for open in []:\n    pass\nelse:\n    x = open", /the name open/);
 });
 
 // --- a caller takes the cell's own functions and the fixed list ---

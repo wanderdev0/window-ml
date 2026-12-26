@@ -1,6 +1,7 @@
 // python-dialect-callers.ts — which callables a cell inside the Python dialect may hand to something that calls them, and the names that ask when it reads them.
 
 import { ML_POINT_TYPES } from "./ml-points";
+import { DIALECT_BOUND } from "./python-dialect-bound";
 
 /** Builtins that call an argument, as [name, positional index of the callable or null, keyword or null]. Each is
  *  registered with a check: the callable is None, the cell's own function, in `DIALECT_CALLABLE_ARGS`, or a class in
@@ -45,9 +46,10 @@ export const DIALECT_PANDAS_CALLERS = ["agg", "aggregate", "apply", "applymap", 
 /**
  * The Python `dialectSetup` runs around `load_manifests`. `_ml_callers_before` makes the fork's `entry_check` (the check
  * of every listed pandas method) also judge callable arguments; `_ml_callers_after` registers the builtins that call an
- * argument and `list.sort`, and leaves `restricted._ml_names`, which `_ml_inside_run` asks before a cell starts.
+ * argument and `list.sort`, leaves `restricted._ml_names`, which `_ml_inside_run` asks before a cell starts, and puts the
+ * names a statement binds at any depth (python-dialect-bound.ts) in the place of the fork's list.
  */
-export const CALLERS_SETUP = /* python */ `
+export const CALLERS_SETUP = /* python */ `${DIALECT_BOUND}
 # A CHECK RUNS NOTHING OF WHAT IT CHECKS. A class an approved cell wrote can answer isinstance (its __class__), a class
 # attribute (its metaclass), a truth test, a comparison, a hash or str() with code of its own, and a check runs outside
 # the gate. So a value is asked for type(x) only, a class is found by id() among those loaded before any cell ran
@@ -351,6 +353,7 @@ def _ml_callers_after(_restricted, restricted, _admitted, _refused):
     _ml_lib["points"] = {id(_c): tuple(_ml_fact(_c, "__dict__")[_f] for _f in (*_fs, "_image")) for _c, _fs in _points.items()}
     restricted._ml_lib, restricted._ml_std = _ml_lib, _ml_std
     restricted._ml_names = _ml_names_check(restricted, frozenset(_refused))
+    restricted._top_targets = _ml_bound_names(restricted.ast)
     return ""
 
 def _ml_names_check(restricted, _refused):

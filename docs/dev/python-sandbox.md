@@ -372,6 +372,11 @@ worker drives with `autoApprovePython` on:
    words: the open wrappers are off for an inside cell. The environment a fresh interpreter starts with is exactly
    `PYTHON_ENV` (`pinEnvironment`, right after the load: Emscripten adds `_` and Pyodide `PYTHONINSPECT`).
 3. `wrapUserScript(…, inside)` runs the cell through `run_cell` (`INSIDE_CELL`, `python-dialect-run.ts`) in a COPY of the namespace that holds no `_` name.
+   The core runs the cell as a function body and declares `global` the names each statement binds, so they land in that
+   copy. Its own list reads only the statement itself; `_ml_bound_names` (`python-dialect-bound.ts`) replaces it at
+   setup and reads every depth, so a name bound inside a `for` or an `if`, or deleted, is kept, updated or removed as
+   after approval (`tests/python-dialect-bound.test.mjs` checks every statement kind against the compiled module).
+   An annotated name is still left to the core's rule.
    A bare trailing expression gets `return ` spliced in at its own column, so the value matches the full path. Decimal
    arithmetic sets the thread context's sticky flags from C, which no ownership check sees, so the context's flags and
    traps are put back after the run, refused or not, and a later cell never reads what an inside cell computed. The
