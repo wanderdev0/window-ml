@@ -129,6 +129,17 @@ test("control, no tab: a fetch_url of a site the run never saw asks, and denied,
 });
 
 
+test("a host the person listed (a host grant) is no consent: a fetch_url of it still draws the card", T, async () => {
+    const r = await run();
+    const origins = ["https://news.example/*"];
+    await r.bg.context.chrome.permissions.request({ origins });
+    assert.equal(await r.bg.context.chrome.permissions.contains({ origins }), true, "premise: the browser holds the grant");
+    r.script.push(fetchUrl("https://news.example/today"));
+    await turn(r);
+    assert.equal(r.cards("fetch_url").length, 1, "it asks");
+    assert.ok(!r.bg.calls.some((c) => c.url.startsWith("https://news.example/")), "denied, nothing was fetched");
+});
+
 test("no tab: a fetch_url of the page the run was on asks, as any site does, and nothing is fetched unasked", T, async () => {
     const r = await run();
     await detach(r);
