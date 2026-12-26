@@ -47,7 +47,7 @@ async function openChat(route = "") {
     return { page, errors };
 }
 
-/** The chat page taken to a session's address once its session list has arrived (see the `test.fail` row for a cold load). */
+/** The chat page taken to a session's address once its session list has arrived. */
 async function openAt(key, route) {
     const chat = await openChat();
     await chat.page.locator(`.chat-row[data-session="${key}"]`).waitFor();
@@ -100,17 +100,27 @@ test.afterAll(async () => {
     await site?.stop();
 });
 
-// KNOWN FAILURE, older than the tab: `SessionSummaryDialog` closes the page when its session is not in the list, and on a
-// cold load the list has not arrived yet, so an address opened in a new tab (or reloaded) lands on the session alone. It
-// is a race the list wins now and then, so several loads are tried. `test.fail` turns this red the day it is fixed: drop
-// the mark then, and `openAt`'s wait with it.
-test.fail("an address opened cold, in a new tab, opens the summary page on Access", async () => {
+// An address opened in a new tab names its session before the session list has come. Which comes first is a race, so several
+// loads are tried.
+test("an address opened cold, in a new tab, opens the summary page on Access", async () => {
     for (let i = 0; i < 6; i++) {
         const { page } = await openChat(access(own));
         await page.locator(`.chat-row[data-session="${own}"]`).waitFor({ state: "attached" });
         await expect(page.getByRole("dialog"), `load ${i + 1}`).toHaveCount(1, { timeout: 2000 });
         await page.close();
     }
+});
+
+test("on a phone the open tab's name is clear of the strip's fade", async () => {
+    const { page } = await openAt(own, access(own));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("tab", { name: "Summary" }).click();
+    await page.getByRole("tab", { name: "Access" }).click();
+    await expect.poll(() => page.evaluate(() => {
+        const strip = document.querySelector(".sum-tabs").getBoundingClientRect(), tab = document.querySelector("#sum-tab-access").getBoundingClientRect();
+        return Math.round(strip.right - tab.right);
+    })).toBeGreaterThanOrEqual(39);
+    await page.close();
 });
 
 test("the address lists the session's own policy and the global ones, with the built-in ones folded away", async () => {

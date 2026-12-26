@@ -232,8 +232,9 @@ policy, with its confirm.
 - **What is listed.** Every policy in effect for the session: its own first, then those for all sessions, then the built-in
   ones under one closed fold with their count. A session with none of its own says so and still lists the others.
 - **What a row shows.** The policy's name; what it does (allows, asks, refuses, hides, shows); what it is about; "This session"
-  or "All sessions"; "overridden" where another policy decides a call both match; why it is broken, if it is; and its code or
-  path behind a fold. A built-in policy never says "overridden": any stored one that matches beats it by design.
+  or "All sessions"; why it is broken, if it is; and its code or path behind a fold. It does not draw `wins`: that says what
+  decides a call two policies BOTH match, and whether they ever do is not known, so an "overridden" on every allow beside
+  any refusal would read as a policy that does nothing.
 - **One policy.** `openSessionPolicy(key, id)` opens the tab on one policy, drawn alone with its code open and "Show all
   policies" above it. The id is a filter over this session's rows and nothing else. One that is not among them (deleted
   since, or another session's) shows "This policy no longer exists." with the same button. Another tab or closing the page clears it.

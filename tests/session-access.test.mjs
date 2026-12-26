@@ -54,13 +54,13 @@ test("this session's rules come first, then those of all sessions, then the buil
     assert.deepEqual(said(), []);
 });
 
-test("a row says what it does, what it is about and where it applies, and which one another rule beats", () => {
+test("a row says what it does, what it is about and where it applies; it claims nothing of which policy would win", () => {
     draw({ rows: ROWS });
     assert.deepEqual(chips("s1"), ["allows", "web requests", "This session"]);
     assert.deepEqual(chips("s2"), ["asks", "commands", "This session"]);
     assert.deepEqual(chips("g1"), ["refuses", "web requests", "All sessions"]);
-    assert.deepEqual(chips("g2"), ["allows", "commands", "All sessions", "overridden"]);
-    assert.deepEqual(chips("builtin"), ["asks", "web requests", "Built-in"], "the built-in rule is beaten by design and does not say so");
+    assert.deepEqual(chips("g2"), ["allows", "commands", "All sessions"]);
+    assert.deepEqual(chips("builtin"), ["asks", "web requests", "Built-in"]);
 });
 
 test("a hiding rule says hides, and its source is a path", () => {

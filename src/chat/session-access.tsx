@@ -7,7 +7,7 @@
 import type { PolicyRow } from "../sw/sw-policy-view";
 import { Disclosure } from "../sidebar/disclosure";
 import { EffectChip, RowHead, WarnCard } from "../sidebar/settings/settings-row";
-import { Code, cursorTipOn } from "../sidebar/ui-kit";
+import { Code } from "../sidebar/ui-kit";
 import { VisibleText } from "../sidebar/visible-text";
 
 /** What a rule is about, in the person's words. A kind not listed here is shown by its own name. */
@@ -26,8 +26,6 @@ function AccessRow({ row, open }: { row: PolicyRow; open?: boolean }) {
                 <EffectChip effect={entry.effect} />,
                 <span class="pol-tag">{ABOUT[consumer] ?? consumer}</span>,
                 <span class="pol-tag">{WHERE[layer]}</span>,
-                // The built-in rule is beaten by any stored one by design, so it never says so.
-                !row.wins && layer !== "default" ? <span class="pol-tag" {...cursorTipOn("Where another policy also matches, that one decides.")}>overridden</span> : null,
             ]} />
             {entry.broken ? <WarnCard tone="red" title="Problem: this policy is broken">It may not be applied: <VisibleText text={entry.broken} line /></WarnCard> : null}
             <Disclosure label={files ? "Path" : "Code"} defaultOpen={open}>

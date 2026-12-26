@@ -173,6 +173,9 @@ export function SessionHoverCard({ s, rt, title, now = Date.now(), runtimes = 1 
     return <HoverCard card={card}>{truncate(title, 90)}</HoverCard>;
 }
 
+/** Px of the tab strip's edge its fade covers (`--fade-r`, sidebar.css): the open tab is kept clear of it. */
+const STRIP_FADE = 40;
+
 const TAB_NAME: Record<SummaryTab, string> = { summary: "Summary", usage: "Usage", resources: "Resources", files: "Files", access: "Access", tasks: "Tasks" };
 
 /** What a tab with nothing drawn yet says, in one line: what it would hold, and why it is empty. */
@@ -231,8 +234,9 @@ export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sid
         const el = strip.current, on = el?.querySelector<HTMLElement>('[aria-selected="true"]');
         if (!el || !on) return;
         const a = el.getBoundingClientRect(), b = on.getBoundingClientRect();
-        if (b.right > a.right) el.scrollLeft += b.right - a.right;
-        else if (b.left < a.left) el.scrollLeft -= a.left - b.left;
+        // Clear of the edge's fade, not only of the edge: the browser stops at the strip's own ends.
+        if (b.right > a.right - STRIP_FADE) el.scrollLeft += b.right - a.right + STRIP_FADE;
+        else if (b.left < a.left + STRIP_FADE) el.scrollLeft -= a.left - b.left + STRIP_FADE;
     }, [tab]);
     return (
         <div class="sum-page">
@@ -291,8 +295,13 @@ export function SessionSummaryDialog({ store, extras, sidebar }: { store: ChatSt
     const key = summaryFor.value;
     const s = key ? store.index.value.get(key) : undefined;
     const rt = s ? store.runtimes.value.find((r) => r.id === s.id.runtime) : undefined;
-    const gone = !!key && (!s || !rt);
-    useEffect(() => { if (gone) { summaryFor.value = null; summaryPolicy.value = null; } }, [gone]);
+    // GONE is a session that was here and left. One that has not arrived is not gone: an address opened in a new tab names
+    // its session before the list has come, and the page opens when it does.
+    const here = !!s && !!rt;
+    const drawn = useRef<SessionKey | null>(null);
+    useEffect(() => { if (here) drawn.current = key; }, [here, key]);
+    const gone = !!key && !here && drawn.current === key;
+    useEffect(() => { if (gone) { drawn.current = null; summaryFor.value = null; summaryPolicy.value = null; } }, [gone]);
     if (!s || !rt) return null;
     const close = () => { summaryFor.value = null; summaryTab.value = "summary"; summaryPolicy.value = null; };
     return (
