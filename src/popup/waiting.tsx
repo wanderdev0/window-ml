@@ -47,16 +47,29 @@ export async function loadWaiting(): Promise<void> {
     asks.value = a.asks; requests.value = r; panels.value = p.data?.tabs ?? [];
 }
 
+/** A request's row in the list: one site asking for one thing. */
+const keyOf = (r: WaitingRequest): string => `${r.kind}:${r.origin}`;
+
+/** Whether two rows are the same site asking for the same thing. */
+const sameRequest = (a: WaitingRequest, b: WaitingRequest): boolean => a.origin === b.origin && a.kind === b.kind;
+
+/** `now` with `r` in it, before the first request that came after it in `before`. */
+function putBack(now: WaitingRequest[], r: WaitingRequest, before: WaitingRequest[]): WaitingRequest[] {
+    if (now.some((x) => sameRequest(x, r))) return now;
+    const later = before.slice(before.findIndex((x) => sameRequest(x, r)) + 1);
+    const at = now.findIndex((x) => later.some((y) => sameRequest(x, y)));
+    return at < 0 ? [...now, r] : [...now.slice(0, at), r, ...now.slice(at)];
+}
+
 /** Answer a request: it leaves the list at once, then the list and the site are read again (an answer may change the
- *  site's levels). An answer that failed is read back from the worker, and if that fails too the request is put back. */
+ *  site's levels). An answer that failed is read back from the worker, and if that fails too the request is put back into the list as
+ *  it stands by then, which another answer may have changed. */
 async function decide(r: WaitingRequest, decision: RequestDecision): Promise<void> {
     const before = requests.value;
-    const same = (x: WaitingRequest): boolean => x.origin === r.origin && x.kind === r.kind;
-    requests.value = before.filter((x) => !same(x));
+    requests.value = before.filter((x) => !sameRequest(x, r));
     const answered = await send<{ requests?: WaitingRequest[] }>("ACCESS_REQUESTS", { origin: r.origin, decision });
     const after = answered.data?.requests ?? (await send<{ requests?: WaitingRequest[] }>("ACCESS_REQUESTS", {})).data?.requests;
-    const now = requests.value;
-    requests.value = after ?? before.filter((x) => same(x) || now.includes(x));
+    requests.value = after ?? putBack(requests.value, r, before);
     await reloadSite();
 }
 
@@ -65,28 +78,54 @@ const DENY_TIP = "Refuse it, and stop it asking. Undo in DevTools Settings → P
 /** A site's words as a quote: only ever text, each hidden character of them a marker of its own. */
 const Says = ({ reason }: { reason: string }) => <>The site says: “<VisibleText text={reason} />”</>;
 
-/** One site asking: the origin as the browser reported it, never a title the page set; its reason only as a quote. */
-function RequestItem({ r }: { r: WaitingRequest }) {
+/** How long an answer is held: after the confirmation opens (1.6), and after a request's row has moved. */
+const ALLOW_HOLD_MS = 1000;
+
+/**
+ * Counts, for each request, the times its row moved or took another row's place, so that it does not answer for a second.
+ * @param keys the rows' keys, top to bottom
+ * @returns the count of one row
+ */
+function useMoves(keys: string[]): (key: string) => number {
+    const seen = useRef({ at: [] as string[], place: new Map<string, number>(), moves: new Map<string, number>() }).current;
+    keys.forEach((key, i) => {
+        const was = seen.place.get(key), there = seen.at[i];
+        if ((was !== undefined && was !== i) || (there !== undefined && there !== key)) seen.moves.set(key, (seen.moves.get(key) ?? 0) + 1);
+    });
+    keys.forEach((key, i) => { seen.place.set(key, i); seen.at[i] = key; });
+    return (key) => seen.moves.get(key) ?? 0;
+}
+
+/** One site asking: the origin as the browser reported it, never a title the page set; its reason only as a quote. Its
+ *  controls are off for a second after each of its `moves`. */
+function RequestItem({ r, moves }: { r: WaitingRequest; moves: number }) {
+    const [settled, setSettled] = useState(0);
+    const held = moves > settled;
+    useEffect(() => {
+        if (!held) return;
+        const t = setTimeout(() => setSettled(moves), ALLOW_HOLD_MS);
+        return () => clearTimeout(t);
+    }, [moves, held]);
     const [agents, setAgents] = useState(false);   // unticked (Q12): the most a site can ask for is never one click away
     const allowed = r.kind === "access" && r.allowed === true;
     const line = r.kind === "selfApprove" ? " asks to approve its own actions." : allowed ? " asks to start agents." : r.agents ? " asks to use window.ml and to start agents." : " asks to use window.ml.";
-    const deny = <button type="button" class="pm-btn" {...cursorTipOn(DENY_TIP)} onClick={() => void decide(r, { kind: r.kind as "access", answer: "deny" })}>Deny</button>;
+    const deny = <button type="button" class="pm-btn" disabled={held} {...cursorTipOn(DENY_TIP)} onClick={() => void decide(r, { kind: r.kind as "access", answer: "deny" })}>Deny</button>;
     const allow = (answer: "session" | "always") => () => void decide(r, { kind: "access", answer, agents });
     return (
         <div class="req-row">
             <div class="hint wt-line"><code class="pm-k">{r.origin}</code>{line}</div>
             {r.reason ? <div class="site-says"><Says reason={r.reason} /></div> : null}
             {r.kind === "access" && r.agents && !allowed
-                ? <label class="req-check"><input type="checkbox" checked={agents} onChange={(e) => setAgents(e.currentTarget.checked)} /><span> Let it start agents too. Each start asks you.</span></label>
+                ? <label class="req-check"><input type="checkbox" disabled={held} checked={agents} onChange={(e) => setAgents(e.currentTarget.checked)} /><span> Let it start agents too. Each start asks you.</span></label>
                 : null}
             <div class="req-buttons wt-actions">
                 {r.kind === "selfApprove"
-                    ? <button type="button" class="pm-btn" data-review={r.origin} onClick={(e) => { opener = e.currentTarget; reviewing.value = r; }}>Review…</button>
+                    ? <button type="button" class="pm-btn" disabled={held} data-review={r.origin} onClick={(e) => { opener = e.currentTarget; reviewing.value = r; }}>Review…</button>
                     : allowed
-                        ? <><button type="button" class="pm-btn" onClick={() => void decide(r, { kind: "access", answer: "agents" })}>Let it start agents</button>{deny}</>
+                        ? <><button type="button" class="pm-btn" disabled={held} onClick={() => void decide(r, { kind: "access", answer: "agents" })}>Let it start agents</button>{deny}</>
                         : <>
-                            <button type="button" class="pm-btn" {...cursorTipOn("Allowed until the browser restarts")} onClick={allow("session")}>Allow this session</button>
-                            <button type="button" class="pm-btn" onClick={allow("always")}>Always allow</button>
+                            <button type="button" class="pm-btn" disabled={held} {...cursorTipOn("Allowed until the browser restarts")} onClick={allow("session")}>Allow this session</button>
+                            <button type="button" class="pm-btn" disabled={held} onClick={allow("always")}>Always allow</button>
                             {deny}
                         </>}
             </div>
@@ -138,20 +177,18 @@ function openPanel(w: PanelWait): void {
  */
 export function WaitingCard() {
     const n = requests.value.length + panels.value.length + asks.value.length;
+    const moves = useMoves(requests.value.map(keyOf));
     return (
         <div id="waiting" class="pm-card" hidden={n === 0}>
             <div class="pm-card-h">Waiting for you</div>
             <div id="waitingList">
-                {requests.value.map((r) => <RequestItem key={`${r.kind}:${r.origin}`} r={r} />)}
+                {requests.value.map((r) => <RequestItem key={keyOf(r)} r={r} moves={moves(keyOf(r))} />)}
                 {panels.value.map((w) => <WaitRow key={`panel:${w.tabId}`} origin={w.origin} before="window.ml is waiting for you in the side panel of " after="." button="Open panel" tip="Open window.ml's side panel on that tab" onClick={() => openPanel(w)} />)}
                 {asks.value.map((a) => <WaitRow key={`ask:${a.requestId}`} origin={a.origin} before="An agent start from " after=" is waiting on this tab." button="Show" tip="Open the card: on the page, or in the side panel on a site that can't use window.ml" onClick={() => void show(a)} />)}
             </div>
         </div>
     );
 }
-
-/** How long the confirmation holds its Allow after it opens (1.6). */
-const ALLOW_HOLD_MS = 1000;
 
 /** Close the confirmation, deciding nothing, and give focus back to what opened it. */
 function closeReview(): void {

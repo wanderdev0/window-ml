@@ -315,6 +315,72 @@ test("popup: an answer that fails, with the list unreadable after it, puts the l
     }
 });
 
+test("popup: two answers on their way, one failing with its re-read and one accepted: only the failed one is put back, in its place, and the rest stay", async () => {
+    const ask = (name) => ({ origin: `https://${name}.example`, domain: `${name}.example`, kind: "access", agents: false, at: Date.now(), state: "pending", asks: 1, allowed: false });
+    const names = ["a", "b", "c", "d"];
+    let broken = false;
+    const p = await loadPopup({ answers: { ACCESS_REQUESTS: (pl) => {
+        // The first site's answer fails late, and so does the read after it; the last one's is accepted at once, with a list of new objects.
+        if (pl.decision && pl.origin === "https://a.example") { broken = true; return { error: "nope", delay: 60 }; }
+        if (pl.decision) return { data: { requests: ["b", "c"].map(ask) } };
+        return broken ? { error: "nope" } : { data: { requests: names.map(ask) } };
+    } } });
+    const listed = () => [...p.doc.querySelectorAll(".req-row code")].map((c) => c.textContent[8]).join("");
+    const rowOf = (name) => [...p.doc.querySelectorAll(".req-row")].find((x) => x.querySelector("code").textContent.includes(`//${name}.`));
+    // Answered from the bottom row up, so neither of the two pressed has just moved.
+    rowOf("d").querySelector(".req-buttons button").click();
+    rowOf("a").querySelector(".req-buttons button").click();
+    await p.flush(2);
+    assert.equal(listed(), "bc", "both answered ones are gone while the first one's answer is on its way");
+    await p.flush(10);
+    assert.equal(listed(), "abc");
+});
+
+// --- waiting: a row that has just moved does not answer for a second ---
+
+/** Sites a and b asking, and what the worker was told of each. */
+async function twoAsking() {
+    const ask = (name) => ({ origin: `https://${name}.example`, domain: `${name}.example`, kind: "access", agents: true, at: Date.now(), state: "pending", asks: 1, allowed: false });
+    let list = ["a", "b"].map(ask);
+    const told = [];
+    const p = await loadPopup({ fastTimers: true, answers: { ACCESS_REQUESTS: (pl) => {
+        if (pl.decision) { told.push([pl.origin, pl.decision.answer]); list = list.filter((x) => x.origin !== pl.origin); }
+        return { data: { requests: list } };
+    } } });
+    /** The button of that name in the row at the top of the list: the same point each time. */
+    const top = (words) => [...p.doc.querySelector(".req-row").querySelectorAll("button")].find((b) => b.textContent === words);
+    const drawn = async () => { for (let i = 0; i < 20; i++) await null; };
+    return { p, told, top, drawn, listed: () => [...p.doc.querySelectorAll(".req-row code")].map((c) => c.textContent) };
+}
+
+test("popup: a request's row that took an answered one's place does not answer for a second", async () => {
+    // guards: src/popup/waiting.tsx, RequestItem's `held`
+    for (const second of ["Always allow", "Allow this session", "Deny"]) {
+        const { p, told, top, drawn, listed } = await twoAsking();
+        top("Always allow").click();
+        await drawn();
+        assert.deepEqual(listed(), ["https://b.example"], "the next row is at the top now");
+        top(second).click();
+        p.doc.querySelector(".req-check input").click();
+        await drawn();
+        assert.deepEqual({ told, listed: listed(), agents: p.doc.querySelector(".req-check input").checked }, { told: [["https://a.example", "always"]], listed: ["https://b.example"], agents: false }, second);
+    }
+});
+
+test("popup: after that second the row answers its own press", async () => {
+    // guards: src/popup/waiting.tsx, RequestItem's timer
+    const { p, told, top, listed } = await twoAsking();
+    assert.equal(top("Always allow").disabled, false, "a row that has not moved answers at once");
+    top("Always allow").click();
+    await p.flush(8);
+    assert.ok(p.timers.includes(1000), "held for one second");
+    top("Deny").click();
+    await p.flush(5);
+    assert.deepEqual({ told, listed: listed() }, { told: [["https://a.example", "always"], ["https://b.example", "deny"]], listed: [] });
+});
+
+// --- waiting: the list after a site edit ---
+
 test("popup: a list that cannot be read after a site edit keeps the last one", async () => {
     const ask = { origin: "https://a.example", domain: "a.example", kind: "access", agents: false, at: Date.now(), state: "pending", asks: 1, allowed: false };
     for (const failure of [{ error: "nope" }, { lastError: "the worker went away" }]) {
@@ -360,6 +426,16 @@ test("popup: a model partly in system RAM says how much of it, and its Unload un
 });
 
 // --- the model field and the tooltips ---
+
+test("popup: the model picker offers the server's models and a typed one, and no row that names none", async () => {
+    const p = await loadPopup({ preset: presets.connected() });
+    p.doc.querySelector("#model .tp-pill").click();
+    await p.flush(3);
+    const rows = [...p.doc.querySelectorAll('.tp-pop [role="option"] .tp-title')].map((x) => x.textContent);
+    assert.ok(rows.length > 0 && rows.every((x) => !/default/i.test(x)), rows.join(", "));
+    const none = await loadPopup({ sync: { chatUrl: "http://host/api/chat/completions" }, answers: { LIST_MODELS: () => ({ data: [] }) } });
+    assert.equal(none.doc.querySelector("#model .tp-pill-text").textContent, "Choose a model");
+});
 
 test("popup: a model the server does not list is taken as typed", async () => {
     const p = await loadPopup({ preset: presets.connected() });

@@ -221,7 +221,7 @@ function Connection() {
             <div class="pm-hint">{SETTING_TEXT.apiFormat!.tip}</div>
             <label>{SETTING_TEXT.model!.name}</label>
             <div id="model" class="sv-model" data-value={f.model}>
-                <ModelPicker models={models.value.map((id) => ({ id }))} value={f.model} onChange={(id) => edit({ model: id.trim() })} custom defaultLabel="The server's default" />
+                <ModelPicker models={models.value.map((id) => ({ id }))} value={f.model} onChange={(id) => edit({ model: id.trim() })} custom noDefault />
             </div>
             <label>{SETTING_TEXT.defaultModelVision!.name}</label>
             <Seg name="vision" label={SETTING_TEXT.defaultModelVision!.name} options={[{ value: "", label: "Auto-detect" }, { value: "yes", label: "Yes" }, { value: "no", label: "No" }]} value={f.defaultModelVision} onChange={(v) => edit({ defaultModelVision: v })} />
