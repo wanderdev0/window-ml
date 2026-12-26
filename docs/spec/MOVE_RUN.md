@@ -291,6 +291,11 @@ loop the page hosts ends with its page, and is unchanged.
   tab is on another origin when it is made, or once its page has taken the run's tools, writes nothing of the run: no grant, no stored
   page, no tab. It is logged (`move-dropped`, reason `other-site`), a page that took the tools is told to let them go,
   and the person is told. One compare (`onAskedSite`, `adopt-run.ts`) serves a settled run, a queued move and a saved session.
+- **Three moves the person may make.** Onto a tab the browser discarded: the worker rebuilds the tab, and the session is
+  placed only if it then shows the site the person asked for. A session the person started, onto a site they denied: a
+  denial says what that site's page may do, and a run the person starts works on any page. A session a page built, moved by
+  the person onto a site they denied: the denial stands, and that site's page can still start nothing and use nothing of
+  `window.ml`.
 - **A session's tools go to one document.** A move or a resume reads the tab's document and its site together, as the
   tab is picked (a move queued behind a running step, as it is made), and every message and script of the placement, the
   card's replay included, names that document (`adoptOnTab`, `placedDocument`). A document that was not the one read gets
