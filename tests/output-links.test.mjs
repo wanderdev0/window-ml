@@ -125,3 +125,78 @@ test("the tip names the host first and cuts the address", () => {
     assert.ok(tip.endsWith("…") && tip.length < 130);
     assert.equal(outputLinkTip(outputLinks("https://example.com/a")[0]), "Opens example.com in a new tab · https://example.com/a");
 });
+
+// --- the Markdown that closes an address in raw text ---
+
+test("a Markdown link target ends at the ) that closes it, whatever Markdown follows", () => {
+    for (const after of ["**", "_", "__", "*", "~~", "**.", "|", "#top", ""]) {
+        const line = `[a](https://x.example/b)${after}`;
+        assert.deepEqual(texts(line), ["https://x.example/b"], JSON.stringify(after));
+        assert.equal(outputLinks(line).at(-1), after ? `)${after}` : ")");
+    }
+    const sentence = "The **[Guest Pass Terms](https://www.example.com/legal/guest-pass-terms)** apply.";
+    assert.deepEqual(urls(sentence), ["https://www.example.com/legal/guest-pass-terms"]);
+    assert.equal(outputLinks(sentence).at(-1), ")** apply.");
+});
+
+test("two link targets with nothing but punctuation between them are two links", () => {
+    const line = "[a](https://x.example/1),[b](https://y.example/2)";
+    assert.deepEqual(texts(line), ["https://x.example/1", "https://y.example/2"]);
+    assert.deepEqual(outputLinks(line).map((s) => typeof s === "string" ? s : s.text),
+        ["[a](", "https://x.example/1", "),[b](", "https://y.example/2", ")"]);
+    assert.deepEqual(texts("[![i](https://x.example/i.png)](https://y.example/)"), ["https://x.example/i.png", "https://y.example/"]);
+});
+
+test("an address used as a link's own label ends where the label closes", () => {
+    for (const u of ["https://x.example/a", "https://x.example"]) {
+        const line = `see [${u}](${u})**`;
+        assert.deepEqual(texts(line), [u, u], u);
+        assert.deepEqual(outputLinks(line).filter((s) => typeof s === "string"), ["see [", "](", ")**"]);
+    }
+    assert.deepEqual(texts("[**https://x.example/a**](https://y.example/b)"), ["https://x.example/a", "https://y.example/b"]);
+    assert.deepEqual(texts("https://x.example/a[1]"), ["https://x.example/a[1]"], "a bracket alone ends nothing");
+    assert.deepEqual(texts("[https://x.example/a](https://good.com@evil.com/)"), ["https://x.example/a"], "each address is judged on its own");
+});
+
+test("a link target keeps the parentheses it opened", () => {
+    assert.deepEqual(texts("[w](https://en.example.org/wiki/A_(b))"), ["https://en.example.org/wiki/A_(b)"]);
+    assert.deepEqual(texts("[w](https://en.example.org/wiki/A_(b)_(c))**"), ["https://en.example.org/wiki/A_(b)_(c)"]);
+    assert.deepEqual(texts("[w](https://en.example.org/wiki/A_(b)"), ["https://en.example.org/wiki/A_(b)"]);
+});
+
+test("the cut is made only in a link target: a ) elsewhere in an address stays", () => {
+    assert.deepEqual(texts("https://x.example/b)c"), ["https://x.example/b)c"]);
+    assert.deepEqual(texts("(https://x.example/b)c"), ["https://x.example/b)c"]);
+});
+
+test("the cut address is the one judged: a refused target stays text", () => {
+    for (const bad of ["[a](https://good.com@evil.com/)**", "[a](https://exämple.com/)**", "[a](https://evil.com\\@good.com/)"])
+        assert.deepEqual(outputLinks(bad), [bad], bad);
+    assert.deepEqual(texts("[a](https://x.example/)@evil.example"), ["https://x.example/"]);
+});
+
+test("a line of many link targets with no whitespace is every one of them", () => {
+    const n = 5000;
+    assert.equal(texts("[a](https://x.example/1),".repeat(n)).length, n);
+});
+
+test("emphasis wrapped round a bare address is not part of it", () => {
+    for (const run of ["**", "*", "__", "_", "~~", "***"]) {
+        const line = `${run}https://x.example/a${run}`;
+        assert.deepEqual(texts(line), ["https://x.example/a"], run);
+        assert.deepEqual(outputLinks(line).filter((s) => typeof s === "string"), [run, run]);
+        for (const after of [`${run}.`, `.${run}`, `${run})`])
+            assert.deepEqual(texts(`${run}https://x.example/a${after}`), ["https://x.example/a"], run + after);
+    }
+    assert.deepEqual(texts("**_https://x.example/a_**"), ["https://x.example/a"]);
+    assert.deepEqual(texts("see **https://x.example/a**, then"), ["https://x.example/a"]);
+});
+
+test("a * or _ the same run did not open stays in the address", () => {
+    for (const u of ["https://x.example/*", "https://x.example/a_", "https://x.example/a**"])
+        assert.deepEqual(texts(u), [u], u);
+    assert.deepEqual(texts("*https://x.example/a**"), ["https://x.example/a**"]);
+    assert.deepEqual(texts("**https://x.example/a*"), ["https://x.example/a*"]);
+    assert.deepEqual(texts("_https://x.example/a*"), ["https://x.example/a*"]);
+    assert.deepEqual(texts("** https://x.example/a**"), ["https://x.example/a**"]);
+});
