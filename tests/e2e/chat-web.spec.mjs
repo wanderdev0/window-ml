@@ -8445,6 +8445,7 @@ test("a runtime restart that keeps history leaves the open step, the scroll posi
             seen.fewest = Math.min(seen.fewest, el.querySelectorAll(".astep.tool").length);
             if (el.scrollTop !== at) seen.moved.push(el.scrollTop);
         };
+        look();   // the count to keep: the whole rebuild may be drawn between two frames
         new MutationObserver(look).observe(el, { childList: true, subtree: true });
         const frame = () => { look(); if (!globalThis.__seenDone) requestAnimationFrame(frame); };
         requestAnimationFrame(frame);
