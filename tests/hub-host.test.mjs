@@ -247,6 +247,10 @@ const RT = "ab".repeat(32);
 const LAPTOP = { id: RT, name: "Work laptop", online: true, lastSeen: 0, role: Role.ROLE_RUNTIME };
 /** Let every promise already settled run its followers; `setImmediate` is never mocked here. */
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+/** `poll` for a test whose `setTimeout` is mocked, where poll's own sleep would never end. */
+const comes = async (what, fn) => {
+    for (const until = Date.now() + 5000; !fn(); await flush()) if (Date.now() > until) assert.fail(`waiting for ${what}: it never happened`);
+};
 
 /** A hub connection made of plain objects: `name(peer)` is presence, `end()` the socket going away, `sent` what went out. */
 function fakeConn(label, log) {
@@ -326,7 +330,7 @@ test("a command given while the hub is away is sent after the re-subscriptions",
     second.name({ ...LAPTOP });
     const s = await dropped(t, () => Promise.resolve(second));
     s.host.events({ runtime: RT, hash: "aaaa0001" }, () => {});
-    await poll("the stream", () => flush().then(() => s.log.includes("first subscribe")));
+    await comes("the stream", () => s.log.includes("first subscribe"));
     s.drop();
     assert.equal((await s.host.send(TABS)).ok, true);
     assert.equal(log.at(-1), "second tabs.list");
