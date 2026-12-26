@@ -35,8 +35,13 @@ function world({ onModel, onAdopt, ...more } = {}) {
     });
     const port = bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
     port.send({ type: "sessions" });
-    const panel = bg.connect("ml-devtools");
-    panel.send({ type: "ml-devtools-init", tabId: 7 });
+    /** Open a DevTools panel of tab 7: what it was sent, the replay of what came before it included. */
+    const openPanel = () => {
+        const panel = bg.connect("ml-devtools");
+        panel.send({ type: "ml-devtools-init", tabId: 7 });
+        return () => panel.messages.flatMap((m) => ("__mlDebug" in m ? [m.__mlDebug] : (m.replay ?? [])));
+    };
+    const inPanel = openPanel();
     /** Every row that was sent, oldest first. */
     const sent = () => port.messages.filter((m) => m.type === "index").flatMap(({ update: u }) => (u.type === "snapshot" ? u.sessions : u.type === "upsert" ? [u.session] : []));
     const has = (hash) => sent().some((s) => s.id.hash === hash);
@@ -46,8 +51,8 @@ function world({ onModel, onAdopt, ...more } = {}) {
         await until(async () => /not approved/.test(String((await bg.send({ type: "GET_CONFIG", payload: {} }, page))?.error)), "the cover");
     };
     /** Give whatever is still on its way time to arrive, then read what a client and the panel were sent since `from`. */
-    const after = async (from = 0) => { for (let i = 0; i < 30; i++) await turn(); return { rows: sent().slice(from), panel: panel.messages.filter((m) => "__mlDebug" in m) }; };
-    return { bg, port, digests, sent, has, cover, after };
+    const after = async (from = 0) => { for (let i = 0; i < 30; i++) await turn(); return { rows: sent().slice(from), panel: inPanel() }; };
+    return { bg, port, digests, sent, has, cover, after, inPanel, openPanel };
 }
 /** The page's own START_RUN, offering one page tool. */
 const startRun = () => ({ type: "START_RUN", payload: { runId: OWN, task: "t", systemPrompt: "S", tools: [{ name: "pageInfo", description: "read", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] }], model: "m", think: null, maxSteps: 3, surface: "off", autoApprovePython: false, autoApproveReadonly: false } });
@@ -95,22 +100,70 @@ for (const type of ["ML_DEBUG_EVENT", "ML_SESSION_EVENT"]) {
     });
 }
 
-test("a page's start, filed under its run after the tab was covered, names no page", T, async () => {
-    // guards: src/sw/sw-sessions.ts refilePageStart, ingestSessionEvent
-    const { bg, digests, sent, has, cover, after } = world();
-    void bg.send({ type: "ML_SESSION_EVENT", event: start(OWN) }, page);
-    await until(() => has(KEY), "the page's row");
-    digests.next((text) => text === `${ORIGIN}\n${PARENT}`);
-    void bg.send({ type: "ML_SESSION_EVENT", event: start(PARENT) }, page);
-    await until(digests.held, "the next event being on its way");
-    void bg.send(startRun(), page);
+/** A run its page starts, its tab covered while the start waits; settled. */
+async function coveredOnTheWay({ live = false } = {}) {
+    let answer;
+    const first = new Promise((r) => { answer = r; });
+    const w = world({ onModel: async (call) => { if (live && call.url.includes("/chat/completions")) await first; return jsonResponse({ choices: [{ message: { content: "ok" } }] }); } });
+    void w.bg.send({ type: "ML_SESSION_EVENT", event: start(OWN) }, page);
+    await until(() => w.has(KEY), "the page's row");
+    w.digests.next((text) => text === `${ORIGIN}\n${PARENT}`);
+    void w.bg.send({ type: "ML_SESSION_EVENT", event: start(PARENT) }, page);
+    await until(w.digests.held, "the next event being on its way");
+    void w.bg.send(startRun(), page);
     for (let i = 0; i < 20; i++) await turn();
-    await cover();
-    const from = sent().length;
-    digests.release();
-    const { rows } = await after(from);
+    await w.cover();
+    const from = w.sent().length, messages = w.bg.tabMessages.length;
+    w.digests.release();
+    await until(() => w.inPanel().some((e) => e.kind === (live ? "agent" : "agent-result")), live ? "the run's start" : "the run's end");
+    return { ...w, answer, rows: (await w.after(from)).rows, toPage: () => w.bg.tabMessages.slice(messages).filter(([, m]) => m.type === "ML_DEBUG_TO_PAGE").map(([, m]) => m.event) };
+}
+/** The run's own start among `events`, which must be there once and hold no address or title anywhere. */
+function startNamesNoPage(events) {
+    const own = events.filter((e) => e.kind === "agent" && e.id === OWN && e.config);
+    assert.equal(own.length, 1, "the run's start is there");
+    assert.doesNotMatch(JSON.stringify(events.filter((e) => e.config || e.kind !== "agent")), /site\.example\/page|Site title/);
+}
+
+test("a page's start, filed under its run after the tab was covered, names no page", T, async () => {
+    // guards: src/sw/sw-sessions.ts refilePageStart; src/sw/sw-run-host.ts startEvent
+    const { rows, has } = await coveredOnTheWay();
+    assert.ok(rows.some((r) => r.id.hash === OWN), "the run has a row");
     assert.deepEqual(namesPage(rows), []);
     assert.ok(!has(pageKey(ORIGIN, PARENT)), "the other event was dropped");
+});
+
+test("the start of a run on a tab covered on the way names no page in the tab's open panel", T, async () => {
+    // guards: src/sw/sw-run-host.ts startEvent
+    startNamesNoPage((await coveredOnTheWay()).inPanel());
+});
+
+test("the start of a run on a tab covered on the way names no page in a panel opened later", T, async () => {
+    // guards: src/sw/sw-run-host.ts startEvent
+    startNamesNoPage((await coveredOnTheWay()).openPanel()());
+});
+
+test("the start of a run on a tab covered on the way names no page in the history a new document's card is sent", T, async () => {
+    // guards: src/sw/sw-run-host.ts startEvent
+    const { bg, toPage, answer } = await coveredOnTheWay({ live: true });
+    const before = toPage().length;
+    void bg.send({ type: "SHELL_LISTENING" }, { ...page, documentId: "doc-new" });
+    await until(() => toPage().length > before, "the history");
+    startNamesNoPage(toPage().slice(before));
+    answer();
+});
+
+test("the start of a run taken up again by a new worker on a covered tab names no page on any surface", T, async () => {
+    // guards: src/sw/sw-run-host.ts startEvent
+    const payload = { ...startRun().payload, surface: "devtools", crossPage: true, rebuild: { tools: ["pageInfo"] }, pageUrl: SITE, pageTitle: "Site title" };
+    const local = { privacyMode: coverOf(7), [`ml_bgrun_${OWN}`]: { version: "9.9.9", ts: Date.now(), tabId: 7, messages: [{ role: "user", content: "t" }], p: payload } };
+    const { bg, sent, inPanel, openPanel } = world({ local, manifestVersion: "9.9.9" });
+    await bg.send({ type: "CONTENT_READY", payload: {} }, page);
+    void bg.send({ type: "RUN_READOPTED", payload: { runId: OWN } }, page);
+    await until(() => inPanel().some((e) => e.kind === "agent-result"), "the run's end");
+    startNamesNoPage(inPanel());
+    startNamesNoPage(openPanel()());
+    assert.deepEqual(namesPage(sent()), []);
 });
 
 test("a page tool of a run its page started, called after the tab was covered, answers the refusal and never reaches the page", T, async () => {
@@ -137,9 +190,20 @@ test("a page tool of a run its page started, called after the tab was covered, a
     assert.ok(!bg.tabMessages.some(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && !m.payload.finish), "the tool reached the page");
 });
 
+/** A saved session's record, as the browser's own store holds it. */
+const storedRow = (idb, hash) => new Promise((resolve, reject) => {
+    const open = idb.open("ml-saved-sessions");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+        const req = open.result.transaction("sessions", "readonly").objectStore("sessions").get(hash);
+        req.onsuccess = () => { open.result.close(); resolve(req.result); };
+        req.onerror = () => { open.result.close(); reject(req.error); };
+    };
+});
+
 for (const held of [true, false]) test(`a run ${held ? "this worker holds, " : ""}resumed onto a tab covered on the way names no page`, T, async () => {
-    // guards: src/sw/sw-sessions.ts noteResumed (a saved run no worker holds)
-    // pin: a run this worker holds is on the tab before the note, so the switch's own pass hides its row
+    // guards: src/sw/sw-sessions.ts noteResumed (a saved run no worker holds): the rows sent, the recorded note, the saved row
+    // pin: the rows sent of a run this worker holds; it is on the tab before the note, so the switch's own pass hides them
     const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
     const indexedDB = new IDBFactory();
     let adopted = false, from = null, w;
@@ -170,4 +234,11 @@ for (const held of [true, false]) test(`a run ${held ? "this worker holds, " : "
     assert.ok(from != null, "precondition: the tab was covered on the way");
     assert.deepEqual(namesPage(rows), []);
     assert.equal(row().page.tabId, 8);
+    w.port.send({ type: "events", sub: 1, hash });
+    const notes = () => w.port.messages.filter((m) => m.type === "stream" && m.message.type === "event" && m.message.event.kind === "session-resumed").map((m) => m.message.event);
+    await until(() => notes().length, "the recorded note");
+    assert.ok(!JSON.stringify(notes()).includes(OTHER), "the recorded event holds the address");
+    const stored = async () => (await storedRow(indexedDB, hash))?.summary?.page;
+    await until(async () => (await stored())?.tabId === 8, "the saved row's tab");
+    assert.equal((await stored()).url, "", "the saved row holds the address");
 });

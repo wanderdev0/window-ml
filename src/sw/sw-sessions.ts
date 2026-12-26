@@ -1587,13 +1587,6 @@ export function ingestSessionEvent(event: unknown, source: IngestSource): string
     // A run with no tab is filed under the sentinel (no-tab.ts), which is no tab of the browser's: the index is told none,
     // so no row ever names it as the session's tab.
     if (isNoTab(source.tabId)) source = { ...source, tabId: undefined };
-    // A covered tab is indexed as no page (PRIVACY_MODE.md, "Session rows"), whoever wrote the event: a run's own start says
-    // where it started too.
-    else if (source.tabId != null && coveredNow(source.tabId)) {
-        source = { ...source, page: undefined };
-        const ev = event as { kind?: unknown } | null;
-        if (ev?.kind === "agent") event = { ...ev, pageUrl: undefined, pageTitle: undefined };
-    }
     try {
         const out = sessionServer.ingest(event as MlDebugEvent, source);
         if (!out.accepted) return undefined;
