@@ -16,8 +16,9 @@ export interface OutputLink {
 
 // Where a candidate starts. It must not start inside a word, so `xhttps://` is not one.
 const START = /(?<![A-Za-z0-9])https?:\/\/(?=[^\s"'`<>])/gi;
-// What ends a candidate (whitespace, a quote, a backtick, an angle bracket), and the parentheses a link target counts.
-const STOP = /[\s"'`<>()]/g;
+// What ends a candidate (whitespace, a quote, a backtick, an angle bracket), a link's label closing on its target,
+// and the parentheses a link target counts.
+const STOP = /[\s"'`<>()]|\]\(/g;
 // The characters Markdown wraps emphasis and strikethrough in, and the most of them looked back over.
 const EMPHASIS = new Set(["*", "_", "~"]);
 const MAX_EMPHASIS = 8;
@@ -45,9 +46,10 @@ function trimTrailing(s: string): string {
     return s.slice(0, end);
 }
 
-/** Where the candidate starting at `at` ends: the next whitespace, quote, backtick or angle bracket, and in a Markdown
- *  link target (`](` directly before it) also the first `)` that no `(` inside the address opened. Reads no further
- *  than what it returns, so a line of many targets with no whitespace is scanned once. */
+/** Where the candidate starting at `at` ends: the next whitespace, quote, backtick or angle bracket, a `](` (the
+ *  address is a Markdown link's own label), and in a Markdown link target (`](` directly before it) also the first
+ *  `)` that no `(` inside the address opened. Reads no further than what it returns, so a line of many targets with
+ *  no whitespace is scanned once. */
 function candidateEnd(line: string, at: number): number {
     const target = line.startsWith("](", at - 2);
     let depth = 0;

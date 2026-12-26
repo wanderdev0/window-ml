@@ -147,6 +147,17 @@ test("two link targets with nothing but punctuation between them are two links",
     assert.deepEqual(texts("[![i](https://x.example/i.png)](https://y.example/)"), ["https://x.example/i.png", "https://y.example/"]);
 });
 
+test("an address used as a link's own label ends where the label closes", () => {
+    for (const u of ["https://x.example/a", "https://x.example"]) {
+        const line = `see [${u}](${u})**`;
+        assert.deepEqual(texts(line), [u, u], u);
+        assert.deepEqual(outputLinks(line).filter((s) => typeof s === "string"), ["see [", "](", ")**"]);
+    }
+    assert.deepEqual(texts("[**https://x.example/a**](https://y.example/b)"), ["https://x.example/a", "https://y.example/b"]);
+    assert.deepEqual(texts("https://x.example/a[1]"), ["https://x.example/a[1]"], "a bracket alone ends nothing");
+    assert.deepEqual(texts("[https://x.example/a](https://good.com@evil.com/)"), ["https://x.example/a"], "each address is judged on its own");
+});
+
 test("a link target keeps the parentheses it opened", () => {
     assert.deepEqual(texts("[w](https://en.example.org/wiki/A_(b))"), ["https://en.example.org/wiki/A_(b)"]);
     assert.deepEqual(texts("[w](https://en.example.org/wiki/A_(b)_(c))**"), ["https://en.example.org/wiki/A_(b)_(c)"]);
