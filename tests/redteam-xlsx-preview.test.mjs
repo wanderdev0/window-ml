@@ -149,7 +149,7 @@ test("RED TEAM (xlsx X2): a registered all-digit value stored in a numeric cell 
 
 // --- X3: the worker is sent no registered value, no path and no session ---
 
-test("RED TEAM (xlsx X3): the parse is sent only bytes, sheet, over and the time left; the worker message adds only its id and transfers the bytes; the relay sends the exact request with the sheet", T, async () => {
+test("RED TEAM (xlsx X3): the parse is sent only bytes, sheet, over and the time left; the worker message adds only its id and transfers the bytes; the relay sends the exact request with the sheet", T, async (t) => {
     const file = xlsx(`<row r="1">${c("A1", 1)}</row>`);
     const seen = [];
     const s = serve({ "a.xlsx": file }, {
@@ -185,6 +185,8 @@ test("RED TEAM (xlsx X3): the parse is sent only bytes, sheet, over and the time
         made.push(w);
         return w;
     };
+    // The slot keeps an idle worker 30 s and has no stop from outside; on a mocked clock that timer holds nothing.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const host = createXlsxHost(start), bytes = new ArrayBuffer(3), p = host.parse({ bytes, sheet: 2, over: 7 }, 5000);
     await settle();
     const msg = made[0].got[0];
