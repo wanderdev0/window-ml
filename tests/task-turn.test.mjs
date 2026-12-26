@@ -30,7 +30,7 @@ globalThis.chrome = {
         onChanged: { addListener() {} },
     },
 };
-const { detachTask, endTasks, setTaskTurnHost, resetTaskChain, chainMax, dropAllTaskMemory, hydrateTasks, openTasks } = await import("../src/sw/sw-tasks.ts");
+const { awaitTask, cancelPageTasks, cellEnded, endTurnTasks, detachTask, endTasks, setTaskTurnHost, resetTaskChain, chainMax, dropAllTaskMemory, hydrateTasks, openTasks } = await import("../src/sw/sw-tasks.ts");
 const { bgRuns, runInboxes, startingControllers, beginStart, endStart, runControllers, releaseSessionTokens } = await import("../src/sw/sw-runs.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
 const { DEFAULT_CONFIG } = await import("../src/contract/contract-config.ts");
@@ -205,6 +205,33 @@ test("a run archived or released first: its late result is dropped with a run-lo
     b.end();
     await until(async () => (await v.log()).some((e) => e.kind === "dropped"));
     assert.equal(v.starts.length, 0);
+});
+
+test("a task ended by its page's change or its turn's end starts no turn, also when a cell read the end and then failed", T, async () => {
+    const ends = { nothing: null, page: [{ pageBound: true }, cancelPageTasks], turn: [{ turnBound: true }, endTurnTasks] };
+    for (const [how, e] of Object.entries(ends)) {
+        reset();
+        const w = world();
+        let end;
+        const settled = new Promise((r) => { end = r; });
+        const id = detachTask(w.runId, { tool: "exec", startedMs: Date.now(), leaseMs: 1000, expectMs: null, exec: { cancel: async () => ({ confirmed: true, text: "x" }), tail: () => null, tailAbsent: "", settled, ...(e?.[0] ?? {}) } });
+        const cell = { runId: w.runId, key: `cell-${how}`, signal: new AbortController().signal };
+        const read = awaitTask(cell, id);
+        await settle();
+        if (e) await e[1](w.runId); else end({ status: "done", text: "built", result: null });
+        assert.equal((await read).status, e ? "cancelled" : "done", how);
+        assert.equal(w.starts.length, 0, `${how}: the cell holds the result`);
+        cellEnded(cell, false);
+        await settle();
+        assert.equal(w.starts.length, e ? 0 : 1, `${how}: only a task that ended by itself starts a turn`);
+        if (e) {
+            runInboxes.set(w.runId, { tabId: 7, queue: [] });
+            openTasks(w.runId, () => {});
+            assert.deepEqual(runInboxes.get(w.runId).queue.map((x) => x.task), [id], `${how}: the next turn reads it`);
+            runInboxes.delete(w.runId);
+        }
+        await endTasks(w.runId);
+    }
 });
 
 // --- the chain cap ---

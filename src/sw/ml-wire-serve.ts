@@ -9,6 +9,7 @@ import type { AskSite, MlWireAnswer, MlWireErrorCode, MlWirePointer, MlWireReque
 import { askSiteOf } from "../ask-site";
 import { STEP_BUDGET } from "../readonly-exec/limits";
 import { bytesToB64 } from "../contract/bytes-b64";
+import type { CodeCell } from "./task-waits";
 
 /** The largest value a call answers in full, as JSON characters; past it, a pointer read answers its pointer instead.
  *  One megabyte: chrome serialises each message as JSON, and a cell awaiting more than this wants a pipe, not the bytes. */
@@ -365,6 +366,12 @@ export interface WireClient {
      *  message: a nested ask from a marked client is that task's ask (sw-asks.ts `AskRequest.task`), not its step's. The
      *  client is one cell's and closes when the cell returns, so the mark ends with it. */
     task?: string;
+    /** Its code as a waiter on the run's tasks (`ml.tasks`, sw-ml-tasks.ts), for code whose opener settles what it read
+     *  when it ends ({@link wireCell}). Absent: the client has no `ml.tasks`. Its signal aborts when the client closes, when
+     *  its turn is stopped while it is attached, and when the task it became is ended ({@link endWireTask}). */
+    cell?: CodeCell;
+    /** What aborts {@link cell}'s signal. */
+    ended?: AbortController;
     /** The opener's record of page tool answers cut before the code received them: written by the call, read by the opener
      *  once the cell has ended. Never read by a decision. */
     cuts?: import("./page-tool-text").AnswerCuts;
@@ -389,15 +396,20 @@ export const wireClient = (handle: string): WireClient | undefined => clients.ge
 /**
  * Open a client for code the worker is about to start, and get the handle its calls must carry.
  * @param c where its calls will come from, the run it is for (null: none), its realm, its tab's URL now, the running
- *   step that started it (kept only with a run), and a page-started cell's hoisted tables (kept only without one). It
- *   starts with a whole {@link STEP_BUDGET}.
+ *   step that started it (kept only with a run), and a page-started cell's hoisted tables (kept only without one).
+ *   `waits`: the opener settles the task results its code read once it ends (`cellEnded`), so a run's code has `ml.tasks`.
+ *   It starts with a whole {@link STEP_BUDGET}.
  * @returns the handle, and `close` to call when the code has finished: later calls on the handle are refused
  */
-export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; lang?: "js"; step?: WireClient["step"]; turn?: AbortSignal; grant?: WireClient["grant"]; tables?: WireClient["tables"]; deadline?: WireClient["deadline"]; cuts?: WireClient["cuts"] }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
+export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; lang?: "js"; step?: WireClient["step"]; turn?: AbortSignal; grant?: WireClient["grant"]; tables?: WireClient["tables"]; deadline?: WireClient["deadline"]; cuts?: WireClient["cuts"]; waits?: boolean }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
     const handle = `mlw-${crypto.randomUUID()}`;
     const calls = new Map<string, number>();
-    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.lang ? { lang: c.lang } : {}), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), ...(c.run && c.turn ? { turn: c.turn } : {}), ...(c.run && c.grant ? { grant: c.grant } : {}), budget: { left: STEP_BUDGET }, calls, ...(c.cuts ? { cuts: c.cuts } : {}), ...(!c.run && c.tables ? { tables: c.tables } : {}), ...(c.deadline ? { deadline: { ...c.deadline } } : {}) });
-    return { handle, close: () => { clients.delete(handle); }, calls: () => [...calls].map(([member, n]) => ({ member, calls: n })) };
+    const ended = c.run && c.waits ? new AbortController() : undefined;
+    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.lang ? { lang: c.lang } : {}), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), ...(c.run && c.turn ? { turn: c.turn } : {}), ...(c.run && c.grant ? { grant: c.grant } : {}), budget: { left: STEP_BUDGET }, calls, ...(c.cuts ? { cuts: c.cuts } : {}), ...(!c.run && c.tables ? { tables: c.tables } : {}), ...(c.deadline ? { deadline: { ...c.deadline } } : {}), ...(ended ? { ended, cell: { runId: c.run!, key: handle, signal: ended.signal } } : {}) });
+    // A Stop ends the waits of a cell still attached; one that detached is its task's to end, as its other calls are.
+    const onStop = () => { if (clients.get(handle)?.task === undefined) ended?.abort(); };
+    if (ended) { if (c.turn?.aborted) onStop(); else c.turn?.addEventListener("abort", onStop, { once: true }); }
+    return { handle, close: () => { clients.delete(handle); c.turn?.removeEventListener("abort", onStop); ended?.abort(); }, calls: () => [...calls].map(([member, n]) => ({ member, calls: n })) };
 }
 
 /**
@@ -412,6 +424,19 @@ export function markWireTask(handle: string, task: string): boolean {
     if (!c || c.task !== undefined) return false;
     c.task = task;
     return true;
+}
+
+/** An open client's code as a waiter on its run's tasks, which its opener keeps past the close to settle what it read
+ *  (sw-tasks.ts `cellDetached`, `cellEnded`); undefined for a client opened without `waits`. */
+export const wireCell = (handle: string): CodeCell | undefined => clients.get(handle)?.cell;
+
+/**
+ * A task's end was decided: end the waits of the code that runs as it, before its executor's cancel is awaited.
+ * @param run the task's run
+ * @param task the task
+ */
+export function endWireTask(run: string, task: string): void {
+    for (const c of clients.values()) if (c.run === run && c.task === task) c.ended?.abort();
 }
 
 /**

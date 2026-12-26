@@ -241,7 +241,8 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
     const committedDocs = new Map();   // tabId → the main-frame documentId last committed, for webNavigation.getFrame
     /** The tab's top-frame document now: the last committed, else an open tab's first (`doc-<tabId>`). */
     let topFrame = "F-top";   // the frame id the last Page.getFrameTree reported (a debugger fake below)
-    const docOf = (tabId) => committedDocs.get(tabId) ?? (openTabs.some((t) => t.id === tabId && !t.noDocument) ? `doc-${tabId}` : undefined);   // `noDocument`: getFrame names none
+    const closedTabs = new Set();   // tabs bg.closeTab closed: like the browser, getFrame names no document for one
+    const docOf = (tabId) => { if (closedTabs.has(tabId)) return undefined; const t = openTabs.find((o) => o.id === tabId && !o.noDocument); return committedDocs.get(tabId) ?? (t ? t.documentId ?? `doc-${tabId}` : undefined); };   // `noDocument`: getFrame names none; `documentId`: the first document's id, with no commit fired
     const committedUrls = new Map();   // tabId → the main-frame URL last committed (or activated), for webNavigation.getFrame
     /** The tab's top-frame URL now, as getFrame reports it: the last committed, else the open tab's. */
     const urlOf = (tabId) => committedUrls.get(tabId) ?? openTabs.find((t) => t.id === tabId)?.url;
@@ -736,14 +737,14 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
         },
         /** Commit a main-frame document on a tab, the way the browser reports a navigation (webNavigation.onCommitted). */
         commit: (tabId, { documentId, url = "https://page.test/", frameId = 0, ...extra }) => {
-            if (frameId === 0) { committedDocs.set(tabId, documentId); committedUrls.set(tabId, url); }
+            if (frameId === 0) { closedTabs.delete(tabId); committedDocs.set(tabId, documentId); committedUrls.set(tabId, url); }
             for (const fn of [...committedListeners]) fn({ tabId, frameId, documentId, url, ...extra });
         },
         /** A tab opened FROM another tab's page (a link into a new tab, `window.open`): webNavigation.onCreatedNavigationTarget. */
         openedFrom: (sourceTabId, tabId, url = "https://page.test/") => { for (const fn of [...targetListeners]) fn({ sourceTabId, sourceFrameId: 0, tabId, url }); },
         /** A prerendered document becoming the tab's top frame (activation): the browser fires no main-frame commit
          *  for it (its commit was reported earlier, with the prerender's own non-zero frameId); getFrame names it. */
-        activate: (tabId, { documentId, url }) => { committedDocs.set(tabId, documentId); committedUrls.set(tabId, url); },
+        activate: (tabId, { documentId, url }) => { closedTabs.delete(tabId); committedDocs.set(tabId, documentId); committedUrls.set(tabId, url); },
         /** A same-document navigation of the tab's top frame, as the browser reports one: `kind` "history" (pushState) or
          *  "fragment" (a hash change). The document, and its id, stay. */
         sameDocumentNav: (tabId, { kind = "history", url = "https://page.test/" } = {}) => {
@@ -779,7 +780,7 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
             return { kept, answered };
         },
         /** Simulates the user closing a tab (chrome.tabs.onRemoved). */
-        closeTab: (tabId) => { badges.delete(tabId); for (const fn of tabRemovedListeners) fn(tabId, {}); },   // a tab's badge goes with it
+        closeTab: (tabId) => { closedTabs.add(tabId); badges.delete(tabId); for (const fn of tabRemovedListeners) fn(tabId, {}); },   // a tab's badge goes with it
         /** Simulates the user switching to a tab: it becomes its window's `active` one in `openTabs`, and
          *  chrome.tabs.onActivated fires. */
         activateTab: (tabId) => {

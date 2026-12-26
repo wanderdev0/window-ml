@@ -217,6 +217,20 @@ test("ml.fetch where the sandbox cannot wait in place is an Absent MlError, and 
 
 // --- ml.dynamicTools: the dotted form made here, one wire call with the bundle and function as data (docs/spec/FUNCTION_SURFACE.md) ---
 
+test("ml.tasks sends wait, cancel and tail by their dotted names with keywords as one options object, each answered in place", { skip }, async () => {
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": {"id": req["args"][0], "status": "done", "text": "hi"}}`,
+        `out["text"] = ml.tasks.wait("t1")["text"]\nml.tasks.wait("t1", timeoutMs=5000)\nml.tasks.cancel("t1")\nml.tasks.tail("t1")\nml.tasks.tail("t1", lines=50)\nout["names"] = [n for n in dir(ml.tasks) if not n.startswith("_")]\nout["name"] = ml.tasks.wait.__name__`, { sync: true });
+    assert.deepEqual(out, { text: "hi", names: ["cancel", "tail", "wait"], name: "wait" });
+    assert.deepEqual(sent.map((r) => [r.call, r.args]), [["tasks.wait", ["t1"]], ["tasks.wait", ["t1", { timeoutMs: 5000 }]], ["tasks.cancel", ["t1"]], ["tasks.tail", ["t1"]], ["tasks.tail", ["t1", { lines: 50 }]]]);
+});
+
+test("ml.tasks raises the wire's code with the task on it, refuses an unknown keyword before anything crosses, and is read-only", { skip }, async () => {
+    const { out, sent } = await facadeRun(`def answer(req): return {"error": {"code": "StillRunning", "message": "m", "task": "t1"}}`,
+        `try:\n    ml.tasks.wait("t1", timeoutMs=1)\nexcept MlError as e:\n    out["e"] = [e.code, e.task]\ntry:\n    ml.tasks.wait("t1", timeout=1)\nexcept TypeError as e:\n    out["kw"] = True\ntry:\n    ml.tasks.wait = 1\nexcept AttributeError:\n    out["ro"] = True`, { sync: true });
+    assert.deepEqual(out, { e: ["StillRunning", "t1"], kw: true, ro: true });
+    assert.equal(sent.length, 1);
+});
+
 test("ml.dynamicTools.<bundle>.<fn>(args) is ONE call of `dynamicTools` with the bundle, the function and the args as data; keywords and an id that is not a Python name too", { skip }, async () => {
     const { out, sent } = await facadeRun(`def answer(req): return {"value": "R"}`,
         `out["a"] = await ml.dynamicTools.srv1.search({"q": "x", "n": 2})\nawait ml.dynamicTools.srv1.search(q="y")\nawait ml.dynamicTools["web.tools"]["get-page"](url="https://a.example/")\nawait ml.dynamicTools.srv1.lookup()`);

@@ -12,6 +12,7 @@ import { googleSheetCsvUrl, nonEmptyTables, clipOut, clipValue } from "../dom/do
 import { tableLiterals, staleTableArgs } from "./table-literals";
 import type { Box } from "../dom/locate";
 import { pyValueParts } from "./py-render";
+import { POINTS_CUT, POINTS_DESCRIPTION, POINTS_NOT_JSON, POINTS_WITH_IMAGE, mintPoints, pointsLost, readPoints } from "./ml-points";
 import { PY_PACKAGE_LABELS } from "./python-env";
 import { PY_LEASE_MAX_MS } from "./py-lease";
 import { outputCapParams, retryParams } from "../tools/tool-params";
@@ -111,7 +112,7 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
         description: "Run SANDBOXED Python (numpy/Pillow/pandas, WASM) for array/pixel/spatial/table work better " +
             "done in Python than JS — pixel-mask & centroid a target, count regions, BFS a maze, or SUM/AVG/GROUP a " +
             "table. `image` is ALREADY loaded as `img`/`img_np` (PIL + H×W×3 uint8). " + tableClause +
-            "`return` a value → comes back as TEXT (or set `cast` to mint a clickable @pt/@box). RETURN TYPE " +
+            "`return` a value → comes back as TEXT (or set `cast` to mint a clickable @pt/@box). " + POINTS_DESCRIPTION + " RETURN TYPE " +
             "auto-renders: a sympy expression → typeset LaTeX, a PIL Image (or to_base64()) or a matplotlib figure " +
             "(returned, or just left open) → an image, a DataFrame " +
             "→ a table — so just `return sympy.diff(...)` / `return img` and cite `![…](@tool:…:out)` (no cast; add " +
@@ -232,6 +233,12 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     const seen = await verifyPyImage(ml, ctx, parts.image);
                     return { ...base, ...seen, content: base.content + (seen.content ?? "") };
                 }
+                const hadImage = typeof image === "string" && image.trim().length > 0;
+                // The cell's own `ml.Point`/`ml.Box` values (ml-points.ts). With an `image` its numbers are the image's
+                // pixels, so none is minted and the model is told how. Before `cast`, which would read a type that means viewport
+                // pixels as the image's and mint a token in the wrong place.
+                const listed = (r as { points?: unknown }).points, found = readPoints(listed, v), lost = pointsLost(listed, found);
+                if ((found?.points.length || lost) && hadImage) return done(`${pre}${stringify(v)}\n\n${POINTS_WITH_IMAGE}`, valueOut(v));
                 // Coordinates are opt-in via `cast` (auto-detecting [x,y] would mangle a general
                 // script that returns two numbers). A mismatch is an honest error, not a guess.
                 // A cast over an image projects through the rect that was cropped; with none, nothing is minted (checked once
@@ -272,6 +279,12 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     const proj = r.imageBox ? ` (You passed an image and cast to @box, so your IMAGE-pixel coordinates were AUTOMATICALLY projected to VIEWPORT space — this region is already in on-screen coordinates; don't re-adjust for scale/offset.)` : "";
                     return done(`${pre}→ ${t} (a ${Math.round(bx.right - bx.left)}×${Math.round(bx.bottom - bx.top)}px region).${proj} Scope into it: locate({ selector: "${t}", description: "…" }).`, { token: t });
                 }
+                if (lost) return done([`${pre}${stringify(v)}`, POINTS_NOT_JSON, ...(found?.cut ? [POINTS_CUT] : [])].join("\n\n"), valueOut(v));
+                if (found && !hadImage) {
+                    const m = await mintPoints(found, v, (p) => mintVia ? mintVia(p.pt ? { pt: p.pt } : { box: p.box! }, null) : p.pt ? mintPoint(p.pt.x, p.pt.y) : mintBox(p.box!));
+                    if (m.whole) return done(`${pre}${m.whole.text}`, m.whole.token ? { token: m.whole.token } : valueOut(v));
+                    return done([`${pre}${stringify(m.value)}`, ...m.notes].join("\n\n"), valueOut(m.value));
+                }
                 const text = stringify(v);
                 // The return LOOKS like a coordinate but no `cast` was set, so it came back as dead TEXT the
                 // model can't click. Nudge it to re-run with the matching cast → a clickable @pt/@box. Covers a
@@ -279,7 +292,6 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 // GATED on an image being passed: a coordinate is only a meaningful click target when it was
                 // derived from a screenshot the tool loaded (cast then projects image-px → viewport). Without an
                 // image the two numbers are almost certainly just data, and nudging to cast would be wrong.
-                const hadImage = typeof image === "string" && image.trim().length > 0;
                 const castHint = !hadImage ? ""
                     : asPoint(v)
                         ? ` — this looks like a POINT but you didn't set \`cast\`, so it's just text you can't click. Re-run this exact script with cast:"pt" to mint a clickable coordinate (returns @pt:… → look()/click() it).`
@@ -309,8 +321,9 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
             const format = async (r: PyExecResult, verify: boolean): Promise<string | ToolResult> => {
                 const out = await formatBody(r, verify);
                 // The worker's own lines about the cell, after every cut of the result: page tool answers it cut, then file edits.
-                const { cutsLine, filesLine } = r as { cutsLine?: unknown; filesLine?: unknown };
-                const line = [cutsLine, filesLine].filter((l) => typeof l === "string" && l).join("\n\n");
+                // The tasks whose results the cell read come last (task-waits.ts `collectedLines`): nothing it printed follows them.
+                const { cutsLine, filesLine, collectedLine } = r as { cutsLine?: unknown; filesLine?: unknown; collectedLine?: unknown };
+                const line = [cutsLine, filesLine, collectedLine].filter((l) => typeof l === "string" && l).join("\n\n");
                 if (!line) return out;
                 return typeof out === "string" ? `${out}\n\n${line}` : { ...out, content: `${out.content}\n\n${line}` };
             };

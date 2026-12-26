@@ -1,7 +1,7 @@
 // task-tool.ts — the `task` tool: await, cancel or tail one of this run's detached calls (docs/spec/ASYNC_CALLS.md, mode 1).
 
-// The actions on a task are effects on the handle, so they are a tool and never methods on `ml.current.tasks`, which is
-// read-only. Only the worker runs it: the run it acts for is the loop's, never anything in the arguments (sw-tasks.ts).
+// The actions on a task are effects on the handle, so they are this tool and `ml.tasks` in code (sw-ml-tasks.ts), never
+// methods on `ml.current.tasks`, which is read-only. Only the worker runs it: the run it acts for is the loop's, never anything in the arguments (sw-tasks.ts).
 
 import type { MlTool } from "../contract/contract-agent";
 import type { defineTool } from "../ml/ml-tool-factories";
