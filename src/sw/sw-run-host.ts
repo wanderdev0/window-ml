@@ -9,7 +9,7 @@ import { notePageBuilt } from "./page-route";
 import { runBackgroundAgent, resumableHistory, turnUserMessage, type TurnFailure } from "../agent/agent-host";
 import { backendLabel, overheadTokens, resolveChatMeta, residentFromPs } from "../agent/chat-meta";
 import { carriedUsages, type UsageSample } from "../agent/current-usage";
-import { pythonCellInDialect, pythonOutsideWhy } from "../agent/python-dialect";
+import { mayBeBridged, pythonAutoOffWhy, pythonCellInDialect, pythonOutsideWhy } from "../agent/python-dialect";
 import { namesJsBridge } from "../python/bridge-names";
 import { evalReadonlyInWorker } from "./sw-readonly";
 import { surveySh, guardSurvey } from "./sw-survey-sh";
@@ -1641,7 +1641,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const full = pyQueueFull(runId);
             if (full) return { result: `Error: ${full}` };
             const declined = (why: string, note?: CellNote): null => { pyOutside.set(code, why); noteCell(seq, note); return null; };
-            if (!p.autoApprovePython) return declined("auto-approval of Python is off");
+            if (!p.autoApprovePython) return null;   // every cell asks, and `askWhy` says so
             if (!byWorker() || !runsInWorker(p, "python_exec")) return declined("this run's Python runs on the page, where nothing is tried inside the dialect", { why: { kind: "routing" } });
             if (!autoApprovePython(args, { autoApprovePython: true }, (id) => approvedSheets.has(id), () => true)) return declined("it asks for something the dialect does not decide (an unapproved sheet, a raised output cap, or hidden characters)", { why: { kind: "argument" } });
             await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia);
@@ -2763,9 +2763,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     const offered = byAsk ? { grants: [] } : withoutAsked(runId, extractGrants(tool, args, byWorker()), fetchJudgedAs);
                     const grants = offered.grants;
                     let askWhy = gateWhy ?? offered.why;
-                    // A cell outside the dialect in a run whose earlier cell ran with the bridges lifted: its card says what that
+                    // A cell not run inside the dialect, in a run whose earlier cell ran with the bridges lifted: its card says what that
                     // cell may have kept. Read here, where a wait is allowed: the mark outlives an evicted worker (sw-python.ts).
-                    if (tool === "python_exec" && askWhy?.cause === "outside-dialect" && await pythonRunBridged(runId)) askWhy = { ...askWhy, bridged: true };
+                    if (tool === "python_exec" && askWhy && mayBeBridged(askWhy) && await pythonRunBridged(runId)) askWhy = { ...askWhy, bridged: true };
                     if (askWhy?.cause === BROKEN_POLICY_CAUSE) recordRunLog(runId, { subsystem: "policy", kind: BROKEN_POLICY_CAUSE, reason: askWhy.cause, detail: { tool, policy: askWhy.policy ?? "", id: askWhy.policyId ?? "" } });
                     else if (askWhy?.policy !== undefined && !askedByPolicy(askWhy)) recordRunLog(runId, { subsystem: "policy", kind: "lapsed", reason: maskedReason(askWhy.cause), detail: { tool, policy: askWhy.policy, ...(tool === "fetch_url" ? { url: String((args as { url?: unknown }).url ?? "") } : {}) } });
                     // A worker tool's approval is granted to the run's state in this worker (worker-tools.ts), rebuilt here
@@ -2931,8 +2931,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 // the fetch's own choke point (worker-tools.ts `consented`) consult the same policies.
                 // Why a fetch_url that asks is asking: a policy that would have allowed it is gone. Text only (judgeCall's `lapsed`).
                 askWhy: (name, a) => {
-                    // A Python cell asks because it is outside the dialect: where the inside try left it, keyed by its source.
-                    if (name === "python_exec") return pythonOutsideWhy(pyOutside.get(String(a.code ?? "")));
+                    // With auto-approval off every Python cell asks, and the try may never have been offered. With it on, a cell asks
+                    // because it is outside the dialect: where the inside try left it, keyed by its source.
+                    if (name === "python_exec") return !p.autoApprovePython ? pythonAutoOffWhy() : pythonOutsideWhy(pyOutside.get(String(a.code ?? "")));
                     if (name === "navigate") {
                         const dest = navDest(String(a.url ?? ""));
                         const j = dest ? judgeCall(runId, "fetch", navigateFacts(dest.href)) : undefined;

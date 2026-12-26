@@ -258,6 +258,7 @@ const GENRES = {
             "task-ask-card-lines.test.mjs",
             "task-ask-card.test.js",
             "task-ask-code-cut.test.mjs",
+            "answer-hold.test.mjs",
             "task-ask-deck-rules.test.mjs",
             "task-ask-deck.test.js",
             "task-ask-detached-exec.test.mjs",
