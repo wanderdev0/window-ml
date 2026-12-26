@@ -378,8 +378,7 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
         if (workerHeld()) { await refund?.(); answer({ error: WORKER_RUN_REFUSED }); return; }
         if (running()) { await refund?.(); answer({ error: RUNNING }); return; }
         endStarting();
-        // The tab may have been covered during the waits since the page's context was written: read again here, with no wait
-        // left before the turn is built (gate 6).
+        // A covered tab reads as no page in the turn's context (gate 6). This must stay after the last wait before the turn is built.
         const given = s.message.payload;
         const message = site && given?.pageContext && coveredNow(tabId) ? { ...s.message, payload: { ...given, pageContext: workerPageContext("", undefined) } } : s.message;
         hostRun(message, tabId, sendResponse, undefined, s.site, undefined, s.note);
