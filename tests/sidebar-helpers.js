@@ -102,4 +102,11 @@ function cssRule(selector) {
     return css.slice(at, css.indexOf("}", at));
 }
 
-module.exports = { chatStart, chatResult, agentStart, agentStep, agentResult, openSettings, hoverTip, agentSay, agentSaySeen, streamConfig, locateRender, openRun, STACKED_LAYOUT, INFO_2CARD, sidebarCss, cssRule };
+/** Wait until the answers of the cards under `root` are open. */
+const untilUnheld = async (root, what = "the card's answers") => {
+    const held = () => !!root.querySelector(".appr-row .appr-btn.no.held");
+    for (let i = 0; i < 400 && held(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(!held(), `${what} never opened`);
+};
+
+module.exports = { chatStart, chatResult, agentStart, agentStep, agentResult, openSettings, hoverTip, agentSay, agentSaySeen, streamConfig, locateRender, openRun, STACKED_LAYOUT, INFO_2CARD, sidebarCss, cssRule, untilUnheld };

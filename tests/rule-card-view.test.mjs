@@ -8,7 +8,7 @@ import helpers from "./helpers.js";
 import sidebar from "./sidebar-helpers.js";
 
 const { closeSidebarWorlds, loadSidebarWorld } = helpers;
-const { agentStart, agentStep } = sidebar;
+const { agentStart, agentStep, untilUnheld } = sidebar;
 after(closeSidebarWorlds);
 
 const MARKUP = "<img src=x onerror=alert(1)> [a](javascript:alert(1)) **b**";
@@ -32,6 +32,7 @@ async function shown(hash, st) {
     await w.dispatch(st);
     w.shadow.querySelector(".row").click();
     await w.flush();
+    await untilUnheld(w.shadow);
     return w;
 }
 const EVERY = ["Run matching ml.sh calls", "does not describe still asks", "Program", "git", "also secret files", "This also allows", "Runs a program", "--ext-diff", "--textconv", "Writes a file", "--output", "frob", "no manifest describes this program", "a secret file", "Matches 1 of", "The model calls this rule"];

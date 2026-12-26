@@ -56,7 +56,8 @@ export function capPageTable<T extends { columns?: unknown; rows?: unknown; rowC
     if (Array.isArray(columns)) {
         const fixed = columns.slice(0, maxColumns).map((c) => (typeof c === "string" && c.length > C.cell ? c.slice(0, C.cell) : c));
         if (columns.length > maxColumns) { note("columns", "columns", columns.length, maxColumns); changed = true; }
-        if (fixed.some((c, i) => c !== (columns as unknown[])[i])) changed = true;
+        const longNames = fixed.filter((c, i) => c !== (columns as unknown[])[i]).length;
+        if (longNames) { note("columns", "cell", longNames, C.cell); changed = true; }
         if (changed) columns = fixed;
     }
     const src = t.rows as unknown[];
@@ -116,8 +117,10 @@ export type PythonTableCut = Omit<PageAnswerCut, "slot">;
 export function pythonTable(got: unknown, note: (cut: PythonTableCut) => void = () => {}): PythonTable | undefined {
     if (!got || typeof got !== "object") return undefined;
     const { columns, rows, rowCount } = got as { columns?: unknown; rows?: unknown; rowCount?: unknown };
-    if (!Array.isArray(columns) || !columns.every((c) => typeof c === "string") || !Array.isArray(rows)) return undefined;
-    if (!rows.every((r) => Array.isArray(r) && r.length === columns.length)) return undefined;
+    if (!Array.isArray(columns) || !Array.isArray(rows)) return undefined;
+    // `for…of` and not `every`, which skips a hole.
+    for (const c of columns) if (typeof c !== "string") return undefined;
+    for (const r of rows) if (!Array.isArray(r) || r.length !== columns.length) return undefined;
     if (rowCount !== undefined && !(Number.isSafeInteger(rowCount) && (rowCount as number) >= rows.length)) return undefined;
     const count = (rowCount ?? (rows.length > PY_TABLE_ROWS ? rows.length : undefined)) as number | undefined;
     const fit = capPageTable({ columns, rows: rows.slice(0, PY_TABLE_ROWS), ...(count !== undefined ? { rowCount: count } : {}) }, (field, what, from, to) => note({ field, what, from, to }), PAGE_TABLE_CAPS.cells);
