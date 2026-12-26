@@ -561,7 +561,7 @@ for (const [what, outcome, stopped] of [["holds the run", "cancelled", true], ["
         assert.ok(await until(() => handed.length === 1), "the page has the message and has not answered");
         const cancel = await stopChat(w, hash);
         answer.release();
-        assert.deepEqual({ stopped: cancel.ok, sent: (await sending).data, handed }, { stopped, sent: { mode: "steer" }, handed: ["send", "cancel"] });
+        assert.deepEqual({ stopped: cancel.ok, sent: { ...(await sending).data }, handed }, { stopped, sent: { mode: "steer" }, handed: ["send", "cancel"] });
     });
 }
 
