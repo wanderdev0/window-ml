@@ -713,6 +713,7 @@ const GENRES = {
         "redteam-ml-tasks-python.test.mjs",
         "redteam-page-tool-python.test.mjs",
         "redteam-python-callers.test.mjs",
+        "redteam-python-decimal.test.mjs",
         "redteam-python-dialect-buffer-args.test.mjs",
         "redteam-python-dialect-c-methods.test.mjs",
         "redteam-python-dialect-coverage.test.mjs",
