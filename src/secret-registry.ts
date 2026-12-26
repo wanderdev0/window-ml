@@ -119,8 +119,16 @@ export function markerCut(text: string, n: number): number {
     return m && open + m[0].length > n ? open : n;
 }
 
+/** The refusal of a name that is a secret's value. Whoever draws it leaves the name out. */
+export const NAME_IS_VALUE = "The name is the same as a secret's value. Choose a different name.";
+
+/** The refusal of a value that is a stored entry's name. */
+export const VALUE_IS_NAME = "The value is the same as a saved secret's name. Remove that secret first, then add it under a different name.";
+
 /**
- * Why an entry may not be added, or null when it may. An entry with the SAME NAME replaces the old one, so it is never
+ * Why an entry may not be added, or null when it may. A name is shown, so it is never the entry's own value nor one in
+ * `existing`, and a value is never a stored name. An `existing` value the caller does not hold (the page's, an entry
+ * that cannot be read) is "" and is not compared. An entry with the SAME NAME replaces the old one, so it is never
  * refused for its name and does not count against the cap.
  * @param existing the entries already registered
  * @param e the entry to add
@@ -128,6 +136,9 @@ export function markerCut(text: string, n: number): number {
  */
 export function entryRefusal(existing: readonly RegistryEntry[], e: RegistryEntry): string | null {
     if (!REGISTRY_NAME.test(e.name)) return "The name must be 1 to 40 characters of A-Z, 0-9 and _.";
+    // Before the length: that refusal may be drawn with the name.
+    if (e.name === e.value || existing.some((x) => x.value === e.name)) return NAME_IS_VALUE;
+    if (existing.some((x) => x.name === e.value && x.name !== "")) return VALUE_IS_NAME;
     const n = [...e.value].length;
     if (n < REGISTRY_MIN_VALUE || n > REGISTRY_MAX_VALUE) return `The value must be ${REGISTRY_MIN_VALUE} to ${REGISTRY_MAX_VALUE} characters.`;
     if (HALF_CHARACTER.test(e.value)) return "The value holds half of a character (part of a cut emoji, for example), so it was not saved. Paste the whole value again.";
