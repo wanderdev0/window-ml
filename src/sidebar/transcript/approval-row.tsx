@@ -112,7 +112,7 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
     const held = heldBy || hold.held;
     // An answer button's gate, for EVERY answer of the row: held, or refused by the hold or the guard, a press does nothing.
     const gated = (extra: string, tip: string | undefined, act: () => void, off = held) => ({
-        class: `appr-btn ${extra}${off ? " held" : ""}`,
+        class: `appr-btn ${extra}${off ? " held" : ""}${held ? " hold" : ""}`,
         ...(off ? { "aria-disabled": "true" as const } : {}),
         ...(tip ? cursorTipOn(tip) : {}),
         onPointerDown: (e: PointerEvent) => { hold.down(e); guard?.down(e); },

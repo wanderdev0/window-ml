@@ -118,11 +118,11 @@ function placeOf(row: HTMLElement): AnswerPlace {
 /** The keys that scroll a view. */
 const SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "]);
 
-/** The answers dim when a hold starts and come back over its length; with reduced motion they stay dim, then stand normal. */
+/** The answers dim when a hold starts and come back over its length. With reduced motion nothing is animated: `.appr-btn.hold` stays dim, then stands normal. */
 function dim(row: HTMLElement): Animation[] {
-    const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return [];
     return [...row.querySelectorAll<HTMLElement>(".appr-btn")].flatMap((b) => typeof b.animate === "function"
-        ? [b.animate([{ opacity: 0.6 }, { opacity: still ? 0.6 : 1 }], { duration: DECK_INPUT_HOLD_MS, fill: "forwards" })] : []);
+        ? [b.animate([{ opacity: 0.6 }, { opacity: 1 }], { duration: DECK_INPUT_HOLD_MS, fill: "forwards" })] : []);
 }
 
 /**

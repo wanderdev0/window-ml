@@ -8,6 +8,7 @@ import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";
+import { pressOpen } from "./open-answer.mjs";
 import { pointerOnlyInfo, newPointerOnly } from "./touch-probe.mjs";
 
 const ROOT = path.resolve(process.env.E2E_DIST_WEB || "dist-web");
@@ -121,7 +122,7 @@ test("phone: the list first, a session on its own, approve through the runtime, 
     const box = await approve.boundingBox();
     expect(box.height).toBeGreaterThanOrEqual(40);
 
-    await approve.click();
+    await pressOpen(approve);
     await expect.poll(() => commands(page)).toContainEqual({ type: "approval.answer", session: { runtime: "laptop", hash: "3f9a0c21" }, seq: 2, decision: "approve" });
     // The gate closes because the runtime sent the resolved step, not because the button assumed it would.
     await expect(page.locator(".astep-approve")).toHaveCount(0);
