@@ -473,7 +473,8 @@ const REFUSED_EXTRA = [
     ["answerMedia", { answerMedia: [{ image: "data:image/png;base64,FORGEDMEDIA", label: "FORGEDMEDIA", selector: "#a", kind: "element" }] }, "FORGEDMEDIA"],
     ["answerOps", { answerOps: [{ op: "add", item: { kind: "text", text: "FORGEDOPS" } }] }, "FORGEDOPS"],
     ["image", { image: "data:image/png;base64,FORGEDIMAGE", imageLabel: "FORGEDIMAGE" }, "FORGEDIMAGE"],
-    ["verifyRequest", { verifyRequest: { kind: "area", center: { x: 7331, y: 7331 } } }, "7331"],
+    // A fraction, so no timestamp in an event holds the sentinel.
+    ["verifyRequest", { verifyRequest: { kind: "area", center: { x: 7331.25, y: 7331.25 } } }, "7331.25"],
 ];
 addRows("refused reply's other fields have no effect", [
     ...REFUSED_EXTRA.flatMap(([label, extra, sentinel]) => bothKinds((by) => ({
