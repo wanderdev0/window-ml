@@ -123,7 +123,7 @@ export function addressWrite(hash: string, seen: string, want: Route): AddressWr
 }
 
 /** The page's tabs, in the spec's order. The summary is home. */
-export const SUMMARY_TABS = ["summary", "resources", "files", "access", "tasks"] as const;
+export const SUMMARY_TABS = ["summary", "usage", "resources", "files", "access", "tasks"] as const;
 
 /** One of the summary page's tabs, by name. */
 export type SummaryTab = typeof SUMMARY_TABS[number];

@@ -27,6 +27,7 @@ file` finds the path:
 | `python/`, `resource/`, `session/`, `log/` | the Pyodide sandbox; the box's memory and events; the session store; run and housekeeping logs |
 | `hub/` (+ `hub/runtime/`), `pairing/`, `archive/`, `chat/`, `native/`, `proto/` | as named; `hub/runtime/` is this browser AS a runtime |
 | `sidebar/` (+ `resource/`, `transcript/`, `card/`, `code/`, `export/`, `settings/`) | the panel, by view |
+| `popup/` | the toolbar popup's views (`popup.ts` is its entry) |
 | `gallery/` | the component gallery's page (`gallery.mjs`, the `gallery` skill) |
 | `shell/` | what describes a call to `ml.sh`: program manifests (`manifests/<program>.json`) and `describeCall`; the process host itself is [window-ml-host](https://github.com/wanderdev0/window-ml-host) |
 | `pdf/` | reading a PDF page by page with pdf.js: the measurements, the classifier, the reader, the worker the offscreen document starts (`pdf-*`) |
@@ -260,8 +261,9 @@ code-review its diff in full: the PR's reviewer gives it its one full review.
 - **RULE — a clone or worktree you CREATED for a topic, you REMOVE once its PR has merged**, after checking it holds
   nothing unpushed. One you did not create is never removed without asking; `~/git/window-ml` and
   `~/git/window-ml-hub` never.
-- **Six absences are silent:** `node_modules`, `pyodide-wheels/`, `pyodide-core/` (stock Pyodide; ~320 real-CPython
-  tests skip), `.env`, the `wmlhub` binary (`npm run fetch-hub`) and the `wmlhost` binary (`npm run fetch-host`).
+- **Seven absences are silent:** `node_modules`, `pyodide-wheels/`, `pyodide-core/` (stock Pyodide; ~320 real-CPython
+  tests skip), `.env`, the `wmlhub` binary (`npm run fetch-hub`), the `wmlhost` binary (`npm run fetch-host`) and
+  `gfm-reader/` (`npm run fetch-gfm-reader`).
 - **Coverage: `npm run coverage`** (the `coverage` skill). **End-to-end** only for what jsdom/`node:vm` cannot
   represent; factor pure logic out into a fast `*.test.mjs` instead.
 

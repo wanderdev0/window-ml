@@ -1,4 +1,4 @@
-// fade-edges.ts — which of a scroller's two edge fades are drawn, told from where it is scrolled.
+// fade-edges.ts — which of a scroller's edge fades are drawn, told from where it is scrolled (up, down, left, right).
 
 import { useLayoutEffect } from "preact/hooks";
 
@@ -17,6 +17,8 @@ const EDGE_SLOP = 2;
  * first painted frame of every session showed a fade the next frame took away, and you watched it go. For the same
  * reason the first measurement is a LAYOUT effect: it lands before the browser paints, not after.
  *
+ * A scroller that goes SIDEWAYS is marked `more-left` / `more-right` the same way (the summary page's tab strip).
+ *
  * Recomputed on scroll, on the scroller resizing, on its CONTENT resizing, and on the content CHANGING: a
  * transcript that grows a turn at the bottom stops being at its end without anyone scrolling, and neither
  * observer alone sees every way that happens (a ResizeObserver never fires for a node appended to a scroller
@@ -30,6 +32,8 @@ export function useFadeEdges(ref: { current: HTMLElement | null }) {
             const max = el.scrollHeight - el.clientHeight;
             el.classList.toggle("more-up", el.scrollTop > EDGE_SLOP);
             el.classList.toggle("more-down", el.scrollTop < max - EDGE_SLOP);
+            el.classList.toggle("more-left", el.scrollLeft > EDGE_SLOP);
+            el.classList.toggle("more-right", el.scrollLeft < el.scrollWidth - el.clientWidth - EDGE_SLOP);
         };
         mark();
         el.addEventListener("scroll", mark, { passive: true });

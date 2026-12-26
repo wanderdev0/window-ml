@@ -160,7 +160,8 @@ export interface AgentLoopDeps {
     // messages queued since the last step, injected via pushUser so the model sees them on its next turn.
     // Omit → no steering. The queue lives in the caller's world (page handle / SW inbox).
     drainInbox?(): (string | { text: string; origin?: PromptOrigin; images?: string[]; task?: string; value?: string; chars?: number; kind?: "json"; notice?: "files" })[];
-    pushUser?(messages: unknown[], text: string, images?: string[]): void;
+    // `by` is given for a line no person or page sent (a task's result, a notice).
+    pushUser?(messages: unknown[], text: string, images?: string[], by?: "worker"): void;
     // Self-introspection (ml.chatMetaTool): resolve the run's model facts for the metadata summary.
     // World-specific (page: ml.capabilities/ml.ps/config; background: the SW's caches). The token/message
     // counts come from the loop itself (accurate on BOTH paths), so only the MODEL facts need a dep.
@@ -1099,12 +1100,12 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // A cut one carries its stored whole, which gets the pointer the call's own step would have minted, named on it.
             // A line the worker says (a write that was discarded unsaved) is no one's typing either: no surface, no client.
             if (typeof queued !== "string" && queued.notice) {
-                pushed(() => deps.pushUser?.(messages, text), { surface: null, client: null });
+                pushed(() => deps.pushUser?.(messages, text, undefined, "worker"), { surface: null, client: null });
                 continue;
             }
             if (typeof queued !== "string" && queued.task) {
                 const said = queued.value ? `${text}${taskPointer(queued.task, queued.value, queued.chars ?? 0, text, step, queued.kind)}` : text;
-                pushed(() => deps.pushUser?.(messages, said, queued.images), { surface: null, client: null, task: queued.task });
+                pushed(() => deps.pushUser?.(messages, said, queued.images, "worker"), { surface: null, client: null, task: queued.task });
                 continue;
             }
             if (typeof queued !== "string" && queued.origin) lastOrigin = queued.origin;
