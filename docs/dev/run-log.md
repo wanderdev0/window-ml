@@ -213,6 +213,12 @@ own run's records, with no approval of their own. What holds the two hazards thi
 2. **Acting on transient infrastructure noise.** It is PULL-only: the model reads it by writing `ml.current.log` in
    a survey, it is never injected into the context, and the worker filters it to this run.
 
+A run-log record's text (`reason`, and every string in `detail`) is masked when it is recorded (`recordRunLog`), and again
+when a run reads its log (`runLogForModel`, which every model-facing view is built from; the compiler refuses the raw log
+there). An emitter that quotes, rewrites or cuts a text of its own masks it first; the one length cut is the record's, 200
+characters. A string at the cap may lose an ending when it is read. A policy's label goes through `saidLabel`
+(sw-policies.ts).
+
 The state inspector shows `run.log` as the model reads it (`ml.current.log`); the Execution log panel is the person's
 full view, `key` included. `DUMP_RUN_LOG` stays extension pages only: the ring holds every run's records.
 

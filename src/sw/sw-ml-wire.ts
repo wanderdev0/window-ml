@@ -21,7 +21,7 @@ import type { PipeLimits } from "../pointers/text-pipe";
 import { MAX_STRING, PIPE_CHARS_PER_STEP, STEP_BUDGET, TASK_TAIL_STEPS } from "../readonly-exec/limits";
 import { derefByRun, isWorkerRun, runBuiltWithFunctionSurface, runControllers, sessionTokens, turnByRun } from "./sw-runs";
 import { shPut, shRead, shRun, type ShAnswer, type ShCallContext } from "./sw-shell-call";
-import { forPage } from "./sw-scrub";
+import { forCodeError } from "./sw-scrub";
 import { tableMemberFor } from "./sw-ml-table";
 import { fetchMemberFor } from "./sw-ml-fetch";
 import { dynamicMemberFor, DYNAMIC_MEMBER } from "./sw-ml-dynamic";
@@ -213,8 +213,8 @@ function dereferenceOverWire(deref: RunDeref, run: string, limits: PipeLimits, f
     };
 }
 
-/** Scrub an error's text: every client's output reaches a page or the model (sw-scrub.ts). */
-const scrub = async (text: string): Promise<string> => (await forPage({ error: text })).error;
+/** Scrub an error's text: every client is a cell of the run, whose output reaches the model (sw-scrub.ts). */
+const scrub = async (text: string, code?: string): Promise<string> => (await forCodeError({ error: text }, code)).error;
 
 /**
  * Deliver the final answer to a call that answered `ask` first, if its client is still open.

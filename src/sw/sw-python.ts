@@ -9,7 +9,7 @@ import { isExtensionSender } from "./sw-site-access";
 import { recordHousekeeping, sessionArea } from "./sw-housekeeping";
 import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscreen";
 import { TURN_STOPPED } from "./sw-call-dispatch";
-import { cutSnapshot, secretFormsNow } from "./sw-scrub";
+import { cutSnapshot, forPerson, secretFormsNow } from "./sw-scrub";
 import { maskName } from "../secret-mask";
 import { fakeValue, type FakedForm } from "../secret-fake";
 import { sessionFakeForms } from "./sw-fake-key";
@@ -613,8 +613,8 @@ export async function filesSpliced(message: any, sender: chrome.runtime.MessageS
     const restored: Record<string, number> = {};
     for (const [k, v] of Object.entries(message.restored ?? {})) if (Number.isSafeInteger(v) && (v as number) > 0) restored[String(k).slice(0, 128)] = v as number;
     const literal = Number.isSafeInteger(message.literal) ? message.literal as number : 0;
-    if (message.refused === "changed") recordRunLog(message.session, { subsystem: "secret", kind: "write-refused", level: "warn", reason: "changed", detail: { path: path.slice(0, 512) } });
-    else recordRunLog(message.session, { subsystem: "secret", kind: "write-restored", level: "info", detail: { path: path.slice(0, 512), restored: Object.values(restored).reduce((a, b) => a + b, 0), names: Object.entries(restored).map(([k, v]) => `${k}:${v}`).join(",").slice(0, 512), literal } });
+    if (message.refused === "changed") recordRunLog(message.session, { subsystem: "secret", kind: "write-refused", level: "warn", reason: "changed", detail: { path } });
+    else recordRunLog(message.session, { subsystem: "secret", kind: "write-restored", level: "info", detail: { path, restored: Object.values(restored).reduce((a, b) => a + b, 0), names: Object.entries(restored).map(([k, v]) => `${forPerson(k)}:${v}`).join(","), literal } });
 }
 
 /**
@@ -644,7 +644,7 @@ export async function filesLost(message: any, sender: chrome.runtime.MessageSend
     // (FILE_ATTACHMENTS.md, "Names under `/files`"); with no forms to show it by, only `agent/…` is recorded.
     let path: string;
     try { path = maskName(message.path, await secretFormsNow()); } catch { path = "agent/…"; }
-    recordRunLog(message.session, { subsystem: "files", kind: "discarded", level: "error", reason: "channel-ended", detail: { path: path.slice(0, 512) } });
+    recordRunLog(message.session, { subsystem: "files", kind: "discarded", level: "error", reason: "channel-ended", detail: { path } });
     await parkFilesLost(message.session, lostEntry(path, Number.isFinite(message.at) ? message.at : Date.now()));
 }
 

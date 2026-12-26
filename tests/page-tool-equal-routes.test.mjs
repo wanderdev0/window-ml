@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isoWorld, execIso, answerOf, probeScript, offerInPage, ptCalls, toolMessages, runToEnd, T } from "./redteam-page-tool-harness.mjs";
+import { isoWorld, execIso, answerOf, policyRec, probeScript, offerInPage, ptCalls, toolMessages, runToEnd, T } from "./redteam-page-tool-harness.mjs";
 import { gen, plain, until, flush, SITE_ORIGIN } from "./offer-tools-harness.mjs";
 import { wireCall } from "./ml-wire-harness.mjs";
 import { pagePromptLine, pageToolLabel } from "../src/sw/page-tool-text.ts";
@@ -147,6 +147,20 @@ test("declining that ask runs no handler", T, async () => {
     assert.deepEqual(ptCalls(r.page), []);
     assert.equal(r.got.call.err, true, JSON.stringify(r.got));
     assert.match(r.got.call.message, /was declined$/);
+});
+
+test("a policy's label in a page tool's refusal reaches an exec with a bare marker for a registered value", T, async () => {
+    const name = `fares_${gen(6)}`, value = "hunter2-correct-horse";
+    const w = isoWorld({
+        script: [callFromCode(name, {}), null], decide: () => true,
+        local: { ml_secret_registry: [{ name: "DB_PASS", value }], ml_policies_global: [policyRec({ effect: "deny", source: "(c) => true", label: `no ${value} here` })] },
+    });
+    const page = w.join(7);
+    await offerInPage(page, [{ name, description: "d", body: "return 1;" }]);
+    await runToEnd(w);
+    const told = JSON.stringify(answerOf(toolMessages(w).at(-1)));
+    assert.equal(ptCalls(page).length, 0, "control: the policy refused it");
+    assert.ok(told.includes("no [REDACTED] here"), told);
 });
 
 // --- one answer, the same text on every route ---
