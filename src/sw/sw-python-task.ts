@@ -174,13 +174,14 @@ export function blocksNext(task: string, status: TaskOutcome["status"], cancelle
 
 /**
  * A cell's `tail`, for its task: the offscreen document's kept output, cut like the cell's own and, when asked for and
- * cut, the whole of it stored for a pointer.
+ * cut, the whole of it stored for a pointer; a sentence when the document does not have the cell.
  * @param cell the cell's id
+ * @param started whether the cell has started, for one that was sent and may not have; absent: it has
  */
-function pyTail(cell: string): TaskExecutor["tail"] {
+function pyTail(cell: string, started: () => boolean = () => true): TaskExecutor["tail"] {
     return async (n, asked): Promise<string | TailAnswer | null> => {
         const ring = await tailPyCell(cell);
-        if (ring === null) return "It has just ended; its result arrives on its own.";
+        if (ring === null) return started() ? "It has just ended; its result arrives on its own." : "It has not started yet.";
         // Cut where it splits no secret (`cutSnapshot`; none read, at the cap): the caller masks `text`, and `whole` below.
         const d = pyTailText(ring, n, asked ? ASKED_TAIL_CHARS : OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined);
         if (!asked || !ring) return d.text;
@@ -426,7 +427,7 @@ function waitAsTask<R>(o: QueuedCell<R>, me: WaitingCell, lostAt: number | undef
                 if (answer.how !== "ended") cancelled = answer;
                 return cancelDone(answer);
             },
-            tail: async (n, asked) => (sent ? pyTail(o.cell)(n, asked) : `It has not started: it is queued behind task ${me.holder}.`),
+            tail: async (n, asked) => (sent ? pyTail(o.cell, () => started)(n, asked) : `It has not started: it is queued behind task ${me.holder}.`),
             kept: () => (sent ? pyKept(o.cell, () => started)() : keptNotice(`It has not started: it is queued behind task ${me.holder}.`)),
             tailAbsent: "", settled,
         } });

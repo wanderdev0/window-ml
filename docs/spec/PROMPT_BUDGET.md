@@ -861,7 +861,7 @@ zero characters, the same bytes. Measured with the origin `https://shop.example.
 
 | Text | Who pays | Characters | Tokens (÷4) |
 | --- | --- | ---: | ---: |
-| The prompt line, one tool named `add_to_basket` | every call of such a run | 287 | ~72 |
+| The prompt line, one tool named `add_to_basket` | every call of such a run | 286 | ~72 |
 | The prompt line, five tools | the same | 333 | ~83 |
 | The prompt line at its bound (32 names of 64 characters, 256 tools), without the origin | the same | 2,376 | ~594 |
 | The first line of the listing, and of one tool's help | one listing call | 151 | ~38 |
@@ -937,6 +937,21 @@ run that has `python_exec` and was offered `ml.sh`. Every other run's prompt is 
   `tests/agent-start.test.mjs` is 600.
 - It names no GPU: nothing tells the model whether the machine has one or the sandbox lets a program use it.
 
+## 2026-12-24: `chat_metadata` as fields on `ml.current` (FUNCTION_SURFACE.md)
+
+Measured on the first request of a worker-built run (the worker's real tools, tool tokens on, no vision model).
+
+| Part | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| `currentClause`, with `agent_api_docs` | 334 | 396 | +62 |
+| `currentClause`, without it (it carries the generated signature) | 1,594 | 1,831 | +237 |
+| `chat_metadata`'s definition: "or that it is not known" | 660 | 685 | +25 |
+| Per request, `functionSurface` off | 35,888 | 35,975 | +87, ~+22 tok |
+| Per request, `functionSurface` on: the tool is not offered | 30,753 | 30,154 | −599, ~−150 tok |
+
+The old sentence, "no such line means they are on it", was not true with `agentSeesFocus` off, on a covered tab, or when
+the browser did not answer.
+
 ## 2026-12-24: the cell queue (docs/spec/ASYNC_CALLS.md, "The cell queue")
 
 Nothing is added to a request: no tool, parameter or description changes, except the `status` values of `ml.current.tasks`
@@ -992,3 +1007,9 @@ call they answer. Characters, counted from the strings.
 - "Session" is the word `propose_files_rule` and the cards use for the same lifetime.
 - The tool's `summary` changes too (8 characters shorter). It is the step's tooltip and a line of the export's tool list,
   and no request carries it.
+
+## 2026-12-26: a tail of a queued cell that was sent and has not started (`pyTail`, `src/sw/sw-python-task.ts`)
+
+Nothing is added to a request. A `task` tail or `ml.tasks.tail` of a queued `python_exec` cell that was sent to the sandbox
+and has not started there says "It has not started yet." (23 characters), paid only by the call it answers. Nothing
+standing. Not measured against a bench.

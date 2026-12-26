@@ -105,7 +105,7 @@ test("a `search` or `pointer` build names the section by its gloss in the defaul
 // --- the `system` and `atmark` arms (the secrets-exposure sweep) ---
 
 const GOLDEN_PROMPTS = [
-    "1307f958a11bc90a747480825441ec65a205d63455d75c2ea7810e4926a3d0be", "ec65c76cb22d9572e337b469ed55bfe17ab986fd544a9d31f0dc409036876cc3",
+    "1307f958a11bc90a747480825441ec65a205d63455d75c2ea7810e4926a3d0be", "794e15526236b8bf951b249f80d99ee348d67051584742a17df637df2131a4b8",
     "be2f726bbffcc2bef82cad9237dfad9c469b891947876e9e783910f52825c891", "17b5a5eed8b66d9de9d291cf37a260c8cae717dab42e8338da361e28c6f0c9bf",
 ];
 const NAMES = ["exec", "python_exec", "agent_api_docs", "findByText", "fetch_url"];
@@ -114,6 +114,11 @@ const FACTS = [
     { names: ["exec"], unattended: true, navigate: false }, { names: NAMES, system: "custom system" },
 ];
 const sha = (t) => createHash("sha256").update(t).digest("hex");
+/** The `ml.current` clause as it read before it named the tokens used and `focus` (2026-12-24). */
+const CURRENT_CLAUSE_WAS = "\n\n`ml.current`, in a read-only `exec`, is your own run as data (messages and their cost, the step, the " +
+    "execution log, your environment, what the user shared); `agent_api_docs` documents it. A shared watch " +
+    "(`ml.current.debug.userWatches`) is re-evaluated on every read, so its value is now; its `note` is the user's " +
+    "question to answer.";
 
 test("shipped build, define off: the system prompt is byte for byte what origin/main (100cd44f) composed, in four compositions", async () => {
     // The hashes were computed on a checkout of main before the arms existed (the same facts, the same function).
@@ -123,12 +128,16 @@ test("shipped build, define off: the system prompt is byte for byte what origin/
     // fourth is unchanged, since a site's own prompt gets none of our clauses. The first two recomputed 2026-12-23 when
     // FILE_LINKS_CLAUSE joined them (LINKS.md, "Slice 4a"); taken out, each still gives the hash it had before. The second
     // alone recomputed 2026-12-24 for HEAVY_COMPUTE_CLAUSE, which needs both the shell and python_exec; taken out, likewise.
+    // The second alone recomputed again 2026-12-24 when the `ml.current` clause named the tokens used and `focus`; with
+    // the clause put back as it read, it gives the hash it had, and the rows below it are unchanged.
     const { composeSystemPrompt } = await import("../src/agent/run-assembly.ts");
     assert.equal(arm.SECRETS_DOCS_ARM, "none");
     assert.equal(arm.secretsSystemSection(), "");
     assert.deepEqual(FACTS.map((f) => sha(composeSystemPrompt(f))), GOLDEN_PROMPTS);
-    const { FILE_LINKS_CLAUSE, HEAVY_COMPUTE_CLAUSE } = await import("../src/agent/prompts.ts");
-    const withoutHeavy = FACTS.slice(0, 2).map((f) => composeSystemPrompt(f).replace(HEAVY_COMPUTE_CLAUSE, ""));
+    const { FILE_LINKS_CLAUSE, HEAVY_COMPUTE_CLAUSE, currentClause } = await import("../src/agent/prompts.ts");
+    const before = FACTS.slice(0, 2).map((f) => composeSystemPrompt(f).replace(currentClause(true), CURRENT_CLAUSE_WAS));
+    assert.deepEqual(before.map(sha), [GOLDEN_PROMPTS[0], "ec65c76cb22d9572e337b469ed55bfe17ab986fd544a9d31f0dc409036876cc3"]);
+    const withoutHeavy = before.map((p) => p.replace(HEAVY_COMPUTE_CLAUSE, ""));
     assert.deepEqual(withoutHeavy.map(sha), [GOLDEN_PROMPTS[0], "471848e56164111e3bbad18f58064032bd4d4b239b65fb5459fd06e1caf8278d"]);
     assert.deepEqual(withoutHeavy.map((p) => sha(p.replace(FILE_LINKS_CLAUSE, ""))),
         ["192481ff0bbbd9becbcd882e6a89f21aed4f9854d43c442cd3f17c7495bfc38f", "897e718c5ae4c7d2d8146d475fab01f26b13df1a7b39e27cfc51ab58ccaa79dc"]);

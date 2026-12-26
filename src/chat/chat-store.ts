@@ -631,11 +631,14 @@ export class ChatStore {
         // place every sender passes through, so no view has to remember it.
         if (this.ui && (command.type === "session.send" || command.type === "agent.start") && !("ui" in command)) command = { ...command, ui: [...this.ui] };
         const r = await this.host.send(command, opts);
-        if (!r.ok && !opts?.quiet && r.error.code !== "aborted") {
-            this.notify(`${FAILURE[r.error.code] ?? "Failed"}${r.error.message ? `: ${r.error.message}` : ""}`, "error");
-        }
+        if (!r.ok && !opts?.quiet) this.notifyFailure(r.error);
         if (r.ok && r.note) this.notify(r.note);
         return r;
+    }
+
+    /** The page's notice for a failed command, for a caller that sent it quietly; a command abandoned says nothing. */
+    notifyFailure(error: { code: string; message?: string }): void {
+        if (error.code !== "aborted") this.notify(`${FAILURE[error.code as keyof typeof FAILURE] ?? "Failed"}${error.message ? `: ${error.message}` : ""}`, "error");
     }
 
     /** Show a notice. */
