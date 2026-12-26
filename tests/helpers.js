@@ -78,6 +78,52 @@ function loadDotEnv() {
     }
 }
 
+const hostCrypto = require("node:crypto").webcrypto, hostDigest = hostCrypto.subtle.digest;
+/**
+ * WebCrypto for a worker realm, with SHA digests computed on this thread. The real `digest` runs in the thread pool, so
+ * a test that waits a number of timer turns for work behind one (a page's event is keyed by a digest) passes or fails
+ * by the machine's load. What WebCrypto refuses goes to WebCrypto, and so does every call once a test replaced the
+ * host's `digest`; a test that put its own `crypto` on the global gets that one, unchanged.
+ * @param hold a {@link digestHold}: the digests it matches answer only when the test lets them
+ */
+function workerCrypto(hold) {
+    if (globalThis.crypto !== hostCrypto) return globalThis.crypto;
+    const digest = async (alg, data) => {
+        const name = /^sha-(1|256|384|512)$/i.exec(String(alg?.name ?? alg))?.[1];
+        const buffer = ArrayBuffer.isView(data) ? data.buffer : data;
+        if (!name || !require("node:util").types.isArrayBuffer(buffer) || hostCrypto.subtle.digest !== hostDigest) return hostCrypto.subtle.digest(alg, data);
+        const bytes = ArrayBuffer.isView(data) ? new Uint8Array(buffer, data.byteOffset, data.byteLength) : new Uint8Array(buffer);
+        const out = new Uint8Array(require("node:crypto").createHash(`sha${name}`).update(bytes).digest()).buffer;
+        await hold?.wait(Buffer.from(bytes).toString());
+        return out;
+    };
+    const over = (real, own) => new Proxy(real, {
+        get: (t, k) => own[k] ?? (typeof t[k] === "function" ? t[k].bind(t) : t[k]),
+        set: (_t, k, v) => { own[k] = v; return true; },   // a test's replacement stays in this worker
+    });
+    return over(hostCrypto, { subtle: over(hostCrypto.subtle, { digest }) });
+}
+
+/**
+ * Hold a worker's digest until the test releases it, for a row about what may overtake one: in a browser a digest takes
+ * a while, and what the page sends next does not wait for it. Pass it as `loadBackground({ digests })`.
+ * `next(match)` holds the next digest whose input text `match` accepts, and that one only; `held()` says one is
+ * waiting; `release()` lets it answer.
+ */
+function digestHold() {
+    let match = null, go = null;
+    return {
+        next(m) { match = m; },
+        held: () => go !== null,
+        release() { const g = go; go = null; g(); },
+        wait(text) {
+            if (!match?.(text)) return undefined;
+            match = null;
+            return new Promise((r) => { go = r; });
+        },
+    };
+}
+
 function jsonResponse(obj, status = 200) {
     return {
         ok: status >= 200 && status < 300,
@@ -180,7 +226,7 @@ function aimAnswer(method, params, canvas) {
     return undefined;
 }
 
-function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, localFails, sessionFails = {}, onGetFrame, onPyTail }) {
+function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, localFails, sessionFails = {}, onGetFrame, onPyTail, digests }) {
     // chrome.storage.session as the worker finds it. A test that seeds a run's snapshot and no session plays an EVICTION, as
     // such rows always have: the mark that this browser session has run a worker is there, and its token, which every
     // snapshot this browser session wrote is stamped with (browser-session.ts): every seeded snapshot is given it, one copied
@@ -308,7 +354,7 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
         TextEncoder,
         structuredClone,   // every service worker has it; a fetch cache keeps a frozen copy made with it
         // WebCrypto, which every MV3 service worker has: the worker mints each request's id (`hint.request`) with it.
-        crypto: globalThis.crypto,
+        crypto: workerCrypto(digests),
         // As every worker has it. Without it `ml.current` (snapshotCurrent copies the context) threw in this realm
         // only, so no test here had read a run's own context through the worker.
         structuredClone,
@@ -1295,4 +1341,4 @@ function pageKey(origin, hash) {
     return "pg_" + require("node:crypto").createHash("sha256").update(`${origin}\n${hash}`).digest("base64url");
 }
 
-module.exports = { aimAnswer, EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };
+module.exports = { workerCrypto, digestHold, aimAnswer, EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };
