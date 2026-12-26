@@ -68,6 +68,36 @@ export function beginStart(runId: string, tabId: number): AbortController {
     return ctl;
 }
 
+/** How many sends and Continues are on their way to a run: from the message's arrival until it is delivered, refused or
+ *  thrown. A move, a detach or a release that would take the run off its tab waits for it. A count rather than a start:
+ *  a second message must not depend on whether the first is accepted. */
+const sendHolds = new Map<string, number>();   // state: plumbing: ends with the call that took it; a worker eviction ends both
+const holdEnded: Array<(runId: string) => void> = [];   // state: plumbing
+
+/**
+ * Hold a run where it is while a message for it is on its way.
+ * @param runId the run
+ * @returns lets go of this hold; a second call does nothing
+ */
+export function holdForSend(runId: string): () => void {
+    sendHolds.set(runId, (sendHolds.get(runId) ?? 0) + 1);
+    let held = true;
+    return () => {
+        if (!held) return;
+        held = false;
+        const left = (sendHolds.get(runId) ?? 1) - 1;
+        if (left > 0) { sendHolds.set(runId, left); return; }
+        sendHolds.delete(runId);
+        for (const f of holdEnded) f(runId);
+    };
+}
+
+/** Whether a message is on its way to a run ({@link holdForSend}). */
+export const heldForSend = (runId: string): boolean => sendHolds.has(runId);
+
+/** Add what runs when the last hold on a run ends ({@link holdForSend}). */
+export function onHoldEnded(f: (runId: string) => void): void { holdEnded.push(f); }
+
 /**
  * Drop a start's registration once it has been refused, or once `hostRun` has the real controller.
  * @param runId the run
@@ -199,6 +229,17 @@ defineState({
     describe: "Whether the function-surface setting was on when the worker assembled the run: ml.dynamicTools exists for it only while this holds and the setting is still on. Kept on the run's snapshot and the saved session's payload.",
     read: ({ runId }) => (runId ? runBuiltWithFunctionSurface(runId) || undefined : undefined),
 });
+
+/**
+ * Whether a run has `ml.current` (docs/spec/CURRENT_CONTEXT.md, "A run a page built has no `ml.current`"): one the worker started for the
+ * person. A run a page built has none, and a hand-over to the worker does not give it one, since `startedBy` is never
+ * written there. The prompt, `agent_api_docs`, a survey and an isolated exec all go by this.
+ * @param p the run's payload as the worker holds it (a page's START_RUN has `startedBy` stripped)
+ */
+export const readsCurrent = (p: Pick<StartRunPayload, "startedBy"> | undefined): boolean => p?.startedBy === "person";
+
+/** {@link readsCurrent} of a run by its id: its running turn's payload, or the settled run's. */
+export const runReadsCurrent = (runId: string): boolean => readsCurrent(turnByRun.get(runId)?.().payload ?? bgRuns.get(runId)?.p);
 
 /** Every payload held for a run now: the settled run's, and the one its running turn was hosted with (each later snapshot is written from that one). */
 const heldPayloads = (runId: string): StartRunPayload[] => [...new Set([bgRuns.get(runId)?.p, turnByRun.get(runId)?.().payload])].filter((q) => q !== undefined);

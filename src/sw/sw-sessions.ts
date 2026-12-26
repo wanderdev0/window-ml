@@ -67,7 +67,8 @@ import { endTasks } from "./sw-tasks";
 import { recordHousekeeping, senderOrigin } from "./sw-housekeeping";
 import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
 import { afterTabEvents, pageHashFor, tabOriginOf } from "./page-session-map";
-import { pageBuilder } from "./page-route";
+import { MovedDuringSend, pageBuilder, RUN_CHANGED_TABS, RUN_CHANGED_TABS_CONTINUE, TurnNotHosted } from "./page-route";
+import { TurnRefused } from "../session/turn-refused";
 import { archiveCall, lastFolderReport, onFolderChange, scheduleFolderSync, syncFolder } from "./sw-archive";
 import { archiveCompactionJob, archiveImageCompactor, compactionJob, compactionPaused, imageCompactor } from "./sw-image-compact";
 import { defineJob } from "../job-registry";
@@ -452,7 +453,12 @@ export function configureSessionCommands(run: RunDeps): void {
         toPage: async (tabId, action, body, origin) => {
             // A run the worker built is driven from the worker: the page never carries the person's message.
             if (action === "send" || action === "continue") {
-                const mine = await run.userRunAction(String((body as { hash?: unknown }).hash ?? ""), action, body as Record<string, unknown>, tabId, origin);
+                const mine = await run.userRunAction(String((body as { hash?: unknown }).hash ?? ""), action, body as Record<string, unknown>, tabId, origin)
+                    // `RunMoved`'s sentence speaks of the tab it was typed on, and this message was typed on none.
+                    .catch((e) => {
+                        if (e instanceof MovedDuringSend) throw new TurnRefused(action === "send" ? RUN_CHANGED_TABS : RUN_CHANGED_TABS_CONTINUE);
+                        throw e instanceof TurnNotHosted ? new TurnRefused(e.message) : e;
+                    });
                 if (mine) return mine;
             }
             // Privacy mode (gate 9): a page-hosted loop on a covered tab is not handed a message, from any surface (the
