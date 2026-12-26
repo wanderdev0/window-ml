@@ -1005,3 +1005,9 @@ pays for them only when it asks for the details; a run without it has them in ev
 Two texts change that are paid only by the result they are in: `POINTS_NOT_JSON` (src/python/ml-points.ts) no longer names
 a numpy array, which is a list now, 17 characters less; the error of an `ml.table` call on a pointer that is no table
 (src/agent/agent-loop.ts) names a Series beside the DataFrame, 10 more.
+
+## 2026-12-26: a tail of a queued cell that was sent and has not started (`pyTail`, `src/sw/sw-python-task.ts`)
+
+Nothing is added to a request. A `task` tail or `ml.tasks.tail` of a queued `python_exec` cell that was sent to the sandbox
+and has not started there says "It has not started yet." (23 characters), paid only by the call it answers. Nothing
+standing. Not measured against a bench.
