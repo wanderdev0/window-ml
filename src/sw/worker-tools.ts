@@ -38,7 +38,7 @@ import { FILE_PREFIX } from "../pointers/token-prefixes";
 import { googleSheetCsvUrl, googleSheetId, isCurrentPage, typeFromExtension } from "../dom/dom";
 import { pythonTable } from "../table/table-fit";
 import { cellEditsLine } from "./sw-cell-edits-line";
-import { runPython } from "./sw-python";
+import { type BridgeMark, runPython } from "./sw-python";
 import type { CellEdits } from "../session/cell-edits";
 import { stepEdits } from "../session/step-edits";
 import { leaseCell, pyQueueFull, takeKernel, type PyDetached } from "./sw-python-task";
@@ -135,6 +135,8 @@ export interface PyGrant {
     inside?: boolean;
     refused?: string;
     bridges?: boolean;
+    /** The call's hold on the run's bridge mark: kept once the cell is sent, taken back when it never is. */
+    mark?: BridgeMark;
     facts?: PyCellFacts;
     /** The tables the cell read with `ml.table`, in order, for the run's log (`inputTables`). */
     read?: { src: string; answer: TableAnswer }[];
@@ -202,12 +204,13 @@ const newRunCtx = (runId: string, tabId: number, tabUrl: () => string, python: b
  * @param data the fetch's result, completed in place
  * @param key the absolute URL it was judged as
  * @param mode the mode it was fetched in
+ * @param stopped whether the call was stopped: it then leaves nothing in the cache
  * @returns `data`
  */
-async function settleFetch(ctx: RunCtx, data: FetchResult, key: string, mode: { credentials: boolean; rendered: boolean; format: "html" | "markdown" }): Promise<FetchResult> {
+async function settleFetch(ctx: RunCtx, data: FetchResult, key: string, mode: { credentials: boolean; rendered: boolean; format: "html" | "markdown" }, stopped: StopCheck): Promise<FetchResult> {
     const md = data.type === "html" && typeof data.text === "string" && data.markdown === undefined ? await htmlToMarkdownOffscreen(data.text) : undefined;
     derivedFetchFields(data, { markdown: () => md, python: ctx.python });
-    if (fetchIsCacheable(data, mode)) ctx.cache.set(key, cacheCopy(data));
+    if (!stopped() && fetchIsCacheable(data, mode)) ctx.cache.set(key, cacheCopy(data));
     return data;
 }
 
@@ -233,11 +236,12 @@ export function cellFetchCovered(runId: string, url: string, spelled?: string): 
  * @param data the result
  * @param key the absolute URL it was judged as
  * @param format the format it was fetched in
+ * @param stopped whether the cell's call was stopped
  * @returns the result, or undefined when the run has no worker tools here
  */
-export async function settleCellFetch(runId: string, data: FetchResult, key: string, format: "html" | "markdown"): Promise<FetchResult | undefined> {
+export async function settleCellFetch(runId: string, data: FetchResult, key: string, format: "html" | "markdown", stopped: StopCheck): Promise<FetchResult | undefined> {
     const ctx = runs.get(runId);
-    return ctx ? settleFetch(ctx, data, key, { credentials: false, rendered: false, format }) : undefined;
+    return ctx ? settleFetch(ctx, data, key, { credentials: false, rendered: false, format }, stopped) : undefined;
 }
 
 /** A successful default-mode fetch this run already made, for a read-only survey's `ml.fetch` (never egresses). */
@@ -305,10 +309,10 @@ export function noteRunFetchSeq(runId: string, seq: number | undefined, held?: n
 /** Grant the python_exec call about to run in the worker what its approval covers, and the step it runs in (its `ml`
  *  calls' asks are shown there); `null` ends the call's grant, asked only while {@link pyGrantHeld}. `bridges`: a person approved the cell with the
  *  card's JavaScript-bridge line showing (bridge-names.ts), so it runs with that refusal lifted. Returns the grant written. */
-export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; trySeq?: number; turn?: AbortSignal; approved?: boolean; inside?: boolean; bridges?: boolean; approveSheet?: (id: string) => void } | null): PyGrant | undefined {
+export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; trySeq?: number; turn?: AbortSignal; approved?: boolean; inside?: boolean; bridges?: boolean; mark?: BridgeMark; approveSheet?: (id: string) => void } | null): PyGrant | undefined {
     const ctx = runs.get(runId);
     if (!ctx) return undefined;
-    return ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.trySeq !== undefined ? { trySeq: grant.trySeq } : {}), ...(grant.turn ? { turn: grant.turn } : {}), ...(grant.approved ? { approved: true as const } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}) } : undefined;
+    return ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.trySeq !== undefined ? { trySeq: grant.trySeq } : {}), ...(grant.turn ? { turn: grant.turn } : {}), ...(grant.approved ? { approved: true as const } : {}), ...(grant.mark ? { mark: grant.mark } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}) } : undefined;
 }
 
 /** Whether the run's Python grant is still `grant`, the one this call was given. A stopped turn's call ends whenever its
@@ -474,7 +478,7 @@ function runMl(ctx: RunCtx, signal?: AbortSignal): MlApi {
                 ...(signal ? { signal } : {}),
             });
             if (r.error || !r.data) throw new Error(r.error || `the fetch of "${url}" returned nothing`);
-            return settleFetch(ctx, r.data, "url" in target ? target.url : String(url), { credentials, rendered, format });
+            return settleFetch(ctx, r.data, "url" in target ? target.url : String(url), { credentials, rendered, format }, () => turn?.aborted === true);
         },
         // No page here: python_exec's selector warning finds nothing (a send naming a selector goes to the page).
         _queryAll: () => [],
@@ -707,6 +711,9 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const onStdout = opts.onStdout && ((chunk: string, ts?: number) => { if (attached) opts.onStdout!(chunk, ts); });
     const cuts = answerCuts();
     const untrusted = async () => isNoTab(ctx.tabId) || (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted";
+    // The cell's own hold on the bridge mark: queued as a task, it outlives the call's.
+    const mark = pyCall?.mark?.hold();
+    const ended = (): void => { void mark?.release(); };
     // Send the cell: as its call's, or, `queued`, as the task it became while it waited for the kernel. A task's cell is
     // its own from the start: no turn's Stop reaches its calls, its asks are the task's, and an approval no one gave (a
     // setting's, a policy's) does not count again.
@@ -723,6 +730,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         ...(pyCall?.inside ? { inside: true } : {}),
         ...(pyCall?.bridges ? { bridges: true } : {}),
         stopped: queued ? queued.stopped : stopped,
+        ...(mark ? { onSend: mark.sent } : {}),
         ...(leased ? { cell: requestId, detachedMaxMs, onWire: (h: string) => { wireHandle = h; waiter = wireCell(h); if (queued) isTask(queued.task); } } : {}),
         ...(pyCall ? { onCellFacts: (f: { wire: { member: string; calls: number }[]; markSet: boolean }) => { pyCall.facts = { ...pyCall.facts, wire: f.wire, ...(f.markSet ? { markSet: true } : {}) }; } } : {}),
     });
@@ -758,9 +766,11 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
             // Outside the dialect: its try is discarded whole. No card is raised with no turn to show it in.
             return pyCall?.inside && pyCall.refused !== undefined ? { status: "failed", text: notRunText(`it is outside the read-only dialect (${pyCall.refused}), so it needs the person's approval`), result: null } : out;
         },
-    });
+        ended,
+    }).catch((e) => { ended(); throw e; });
     if (waited) return waited;
     const call = send();
+    void call.then(ended, ended);
     if (!leased) return attachedEnd(call);
     const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(seq !== undefined ? { seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; isTask(task); }, late })
         .catch((e) => attachedEnd(Promise.reject(e)));

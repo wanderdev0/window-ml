@@ -48,8 +48,10 @@ async function atItsMark(beside) {
         if (!beside) { goMark(); await sleep(150); }
         second = true;
         await goOn(bg, hash);
+        // The marks are stored in order, so the next cell gets to its grant once the stopped one's is.
+        if (beside) { await sleep(150); assert.equal(heldNext, false, "control: the next cell waits for its own mark to be stored"); goMark(); }
         await until(() => heldNext, "the next call is held after its grant");
-        if (beside) { goMark(); await sleep(150); }
+        if (beside) await sleep(150);
         goNext();
         await until(() => toolResults.length >= 2, "the model read the next result");
         await sleep(100);

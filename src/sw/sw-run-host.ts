@@ -13,7 +13,7 @@ import { mayBeBridged, pythonAutoOffWhy, pythonCellInDialect, pythonOutsideWhy }
 import { namesJsBridge } from "../python/bridge-names";
 import { evalReadonlyInWorker } from "./sw-readonly";
 import { surveySh, guardSurvey } from "./sw-survey-sh";
-import { endPythonTurn, markPythonBridged, pythonNamespace, pythonRunBridged } from "./sw-python";
+import { type BridgeMark, endPythonTurn, markPythonBridged, pythonNamespace, pythonRunBridged } from "./sw-python";
 import { pyKernelBusy, pyQueueFull } from "./sw-python-task";
 import { MARKED_AGAIN } from "../python/py-mark";
 import { workerReadonlyMl, derefWhole, fakedMember, fakeToken, FORMS_UNREADABLE } from "./worker-readonly-ml";
@@ -45,7 +45,7 @@ import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run
 import { externalSheetIds, clipOut, clipValue, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
 import { sealedRefused } from "../tools/builtin-tools";
-import { misplacedAsk, misplacedRefusal } from "./reply-asks";
+import { misplacedAsk, misplacedRefusal, REPLY_ASKS } from "./reply-asks";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
 import { holdCardFocus } from "./card-focus-hold";   // our card leaves the keyboard alone while a trusted click or type is sent
@@ -2182,14 +2182,15 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // A fetch_url the worker runs is leased (sw-fetch-task.ts): its task and run-log records name this step.
                     const fetchInWorker = name === "fetch_url" && byWorker() && runsInWorker(p, name);
                     let pyCall: Parameters<typeof grantRunPython>[1] = null;
+                    let bridgeMark: BridgeMark | undefined;
                     if (pyInWorker) {
                         await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia).catch(() => { /* nothing granted: fails closed */ });
                         const pyCode = String((args as { code?: unknown }).code ?? "");
                         const outsideCode = pythonCellInDialect(pyCode) ? null : pyCode;
                         // The JavaScript bridges only for a cell a PERSON approved with the card's line showing (bridge-names.ts).
                         const bridges = outsideCode !== null && call?.person === true && namesJsBridge(outsideCode);
-                        if (bridges && !turnStopped()) await markPythonBridged(runId);
-                        pyCall = { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => { if (!turnStopped()) approvedSheets.add(id); }, code: outsideCode, turn: abortCtl.signal, ...(call?.person || call?.external ? { approved: true } : {}), ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}) };
+                        if (bridges && !turnStopped()) bridgeMark = await markPythonBridged(runId);
+                        pyCall = { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => { if (!turnStopped()) approvedSheets.add(id); }, code: outsideCode, turn: abortCtl.signal, ...(call?.person || call?.external ? { approved: true } : {}), ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}), ...(bridgeMark ? { mark: bridgeMark } : {}) };
                     }
                     // What this call puts on the TAB for its own sub-ops (tabGrantsForCall, grant-extract.ts): an exec's literal
                     // fetch URLs, a server tool's exact call, and a page-built run's python_exec's outside-the-dialect code and sheets.
@@ -2198,7 +2199,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         ...(remote ? { remoteKey: serverToolKey(remote.toolId, remote.fn, args as Record<string, unknown>) } : {}) });
                     // Every wait is above. The stop is read once more here, and all the call's state is written in this same
                     // synchronous step: a call that was stopped writes nothing after its stop.
-                    if (turnStopped()) return { result: `Error: ${TURN_STOPPED}.` };
+                    if (turnStopped()) { const notRun = { result: `Error: ${TURN_STOPPED}.` }; return bridgeMark ? bridgeMark.release().then(() => notRun) : notRun; }
                     // Live output: register this call's stream sink under the runId so a PAGE_TOOL_STREAM chunk
                     // the page posts mid-run reaches the loop's throttled fan. Cleared in the finally below.
                     if (onStream) delegateStreams.set(runId, onStream);
@@ -2280,8 +2281,11 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             }
                         }
                         addSub(env?.subUsage);   // this tool's own delegated vision sub-call spend (look/locate)
-                        // The answer of a call stopped while it was out is not used: past its spend, nothing below is done for it.
-                        if (turnStopped()) return { result: `Error: ${TURN_STOPPED}.` };
+                        const answered = (): ToolRunResult => ({ result: (typeof env?.result === "string" ? env.result || (execNote ? EMPTY_TEXT : "") : `Error: the page returned nothing for tool "${name}".`) + (execNote ? `\n\n${execNote}` : ""), renderIn: env?.renderIn, renderOut: env?.renderOut, feedback: env?.feedback, image: env?.image, imageLabel: env?.imageLabel, images: env?.images, remoteMs: env?.remoteMs, ...(env && workerEnvelopes.has(env) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env) && env.edits ? { edits: env.edits } : {}) });
+                        // Past its spend, nothing below is done for a call stopped while it was out. One that answered in the same turn as
+                        // the Stop did finish, and its answer is its step's (agent-loop.ts `orStopped`, which drops a later one); a reply
+                        // that asks for a debugger action has not acted yet, and now does not.
+                        if (turnStopped()) return REPLY_ASKS.some((field) => env?.[field] !== undefined) ? { result: `Error: ${TURN_STOPPED}.` } : answered();
                         // The document a verify of this call is pinned to: the one the call was sent to, else (a navigation was in
                         // flight) the tab's top document once the answer is in. A navigation the action itself caused lands the
                         // verify on a document it does not describe, which the vision host refuses (worker-verify.ts).
@@ -2537,7 +2541,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         // The page already computed the rendered In/Out slots (descriptorFor) — forward them so
                         // the sidebar shows the rich view. `image` rides along for INLINE VISION (native look):
                         // the loop injects it into the model's next turn (pushToolImages).
-                        return { result: (typeof env?.result === "string" ? env.result || (execNote ? EMPTY_TEXT : "") : `Error: the page returned nothing for tool "${name}".`) + (execNote ? `\n\n${execNote}` : ""), renderIn: env?.renderIn, renderOut: env?.renderOut, feedback: env?.feedback, image: env?.image, imageLabel: env?.imageLabel, images: env?.images, remoteMs: env?.remoteMs, ...(env && workerEnvelopes.has(env) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env) && env.edits ? { edits: env.edits } : {}) };
+                        return answered();
                     } finally {
                         abortCtl.signal.removeEventListener("abort", dropGiven);
                         dropGiven();   // grants were for THIS approved call's sub-ops only; another run's call on the tab keeps its own
@@ -2547,6 +2551,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         if (pyGrantHeld(runId, pyGrant)) grantRunPython(runId, null);
                         if (fetchInWorker && call) noteRunFetchSeq(runId, undefined, seqBase + call.seq);
                         if (onStream && delegateStreams.get(runId) === onStream) delegateStreams.delete(runId);   // the call is done — stop routing live chunks to it
+                        await bridgeMark?.release();   // its cell was never sent: the mark it set goes
                     }
                 }))),
                 // Pre-run In render for a PENDING step (streaming runs): ask the page to compute the tool's
