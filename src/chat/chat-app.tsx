@@ -807,6 +807,11 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
     const settingsRt = store.runtimes.value.find((r) => r.capabilities.localSettings && extras?.settings?.(r.id) != null);
     const main = mainView.value;
     useEffect(() => { if (key) store.open(key); else store.close(); }, [key]);
+    // An address's summary page waits for its session only while that session is the open view.
+    useEffect(() => {
+        const k = summaryFor.value, v = view.value;
+        if (k && !(v.name === "detail" && v.hash === k) && !store.index.value.has(k)) { summaryFor.value = null; summaryTab.value = "summary"; summaryPolicy.value = null; }
+    }, [key]);
     useEffect(() => { if (key) { setStarting(null); mainView.value = null; } }, [key]);   // opening a session puts the form and the search page away
     // The compose button opens the start page: it closes whatever is open, because the start page IS the empty page.
     // A COMPACT window's session list is a drawer over the open session, closed whatever `listOpen` says, and never written to it:

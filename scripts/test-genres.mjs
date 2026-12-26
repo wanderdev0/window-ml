@@ -458,6 +458,7 @@ const GENRES = {
     chat: {
         about: "the chat page (src/chat/): store, hosts, view prefs, and the web bundle's no-chrome check",
         files: [
+            "access-late-session.test.mjs",
             "access-tab-read.test.mjs",
             "chat-core.test.mjs",
             "chat-layout.test.mjs",
