@@ -31,6 +31,12 @@ test("a member call sends its dotted name and its arguments, and the value comes
     assert.equal(r.broken, false);
 });
 
+test("an answer of 8 MiB, the most ml.vars keeps under a name, arrives whole", async () => {
+    const t = transport(value("x".repeat(8 * 1024 * 1024 - 2)));
+    const r = await runCell(mod, `return (await ml.vars.get("rows")).length`, { ml: t.ml });
+    assert.equal(r.value, 8 * 1024 * 1024 - 2, r.message);
+});
+
 test("an error answer is a thrown MlError with its code: caught by the script, or ending the cell with its words", async () => {
     const t = transport((req) => ({ seq: req.seq, error: { code: "Denied", message: "no" } }));
     const caught = await runCell(mod, "try { await ml.sh.run('rm') } catch (e) { return [e instanceof MlError, e.code, e.message] }", { ml: t.ml });
