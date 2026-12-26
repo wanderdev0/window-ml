@@ -193,6 +193,8 @@ installServices(hostServices(store, extensionPlatform, {
     tasks: { runtime: THIS_BROWSER_RUNTIME, list: listTasks, cancel: cancelTask, tail: taskTail },
     // The crash line's Reload: only this browser's worker holds the tab, and it serves the chat page as its tab's top document (sw-crash-reload.ts).
     crashReload: { here: (runtime) => localRuntimes.has(runtime), send: askReloadCrashed },
+    // A running cell's limit is never past half of this setting (step-limit.ts).
+    detachCapMin: () => config.value.detachedTaskMaxMin,
     findSetting: (query) => { searchSettings(query); settingsTab.value = "extension"; mainView.value = "settings"; },
     // A `window-ml:` link sets this page's hash in place (chat-open-address.ts).
     openAddress: (route) => openChatAddress(route),

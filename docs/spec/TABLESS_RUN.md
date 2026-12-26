@@ -293,7 +293,10 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
 - **The as-you grant is for the page the person approved, only**: the card's approval grants the origin it named
   (`grantRunOrigin`), as a tab run's approved navigate does. The move grants nothing, so a landed origin that differs
   gets no as-you grant; an `allow` row covering it consents it for navigation only (`navOnlyOrigins`), and an approved
-  arrival card grants it as the person, as on a tab run.
+  arrival card grants it as the person, as on a tab run. A page whose arrival is held is stored as the run's page with no
+  origin (`pageOrigin`), so a later turn holds that origin only if the person approved it. A page no policy covers is
+  the run's page like any other, and a later turn may navigate back to it
+  without a card.
 - **Only an absolute http(s) URL** (`noTabNavTarget`: a spelled `http://` or `https://`, then `new URL`): a relative,
   scheme-relative, `https:host` or `https:\\host` spelling and every other scheme are refused by the loop's
   `unrunnable`, before any card, and open nothing.
@@ -340,7 +343,8 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
   Row: `tests/no-tab-run.test.mjs`, "a run resumed with no tab and evicted before its next message is not held".
   With a result of a detached call waiting, the new worker's row keeps `background.noTab` (the run has no open tab, and the
   count puts the mark back), so a client sends with no resume first. `session.send` then does the resume's hold itself from
-  the stored history, with its divider, and takes the message. A run with no tab whose last page privacy mode covers is
+  the stored history, with its divider, and takes the message; `session.continue` does the same, on a run that stopped at
+  its step limit or failed. A run with no tab whose last page privacy mode covers is
   sent to the same way before and after an eviction, the note names no page, and its navigate from no tab stays refused
   ([`PRIVACY_MODE.md`](PRIVACY_MODE.md)); a run on a covered tab is refused (RULED 2026-12-25).
   Rows: `tests/no-tab-send.test.mjs`, for the covered page "a run with no tab whose last page privacy mode covers takes a

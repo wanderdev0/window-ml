@@ -39,6 +39,8 @@ import type { PdfDoc } from "../pdf/pdf-read";
 import { CITABLE_TOOLS } from "../tools/tool-params";
 import { WORKER_BUILTINS } from "../tools/tool-registry";
 import { tableLiterals } from "../python/table-literals";
+import { readRecords } from "../table/records-table";
+import { withoutModelNotes } from "../sidebar/transcript/model-notes";
 import { shownCounts, type RedactionCut } from "../secret-registry";
 import { CRASH_SUMMARY } from "./crash-summary";
 
@@ -943,6 +945,16 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
         for (const ref of refs) {
             const { value: v } = tokenStore.resolveRef(ref, opts.labelMatch);
             if (!v) { resolved[ref] = { error: memoryFault(ref, tokenStore.nearest(ref), step) }; continue; }
+            // A whole JSON value is read as records; one that was cut does not parse and is refused below.
+            if (!v.table && v.kind === "json" && !v.value) {
+                let json: unknown;
+                try { json = JSON.parse(withoutModelNotes(v.full ?? v.out)); } catch { /* not whole */ }
+                if (json !== undefined) {
+                    try { resolved[ref] = { ...readRecords(json, `ml.table(${JSON.stringify(ref)})`, null), pointer: `@tool:${v.id}${v.label ? ` (${JSON.stringify(v.label)})` : ""}` }; }
+                    catch (e) { resolved[ref] = { error: (e as Error).message }; }
+                    continue;
+                }
+            }
             if (!v.table) { resolved[ref] = { error: `@tool:${v.id} is ${describeToken(v)}, not a table, so ml.table cannot read it as a DataFrame. Pass a pointer to a table (a fetch_url of a CSV/TSV/Parquet/Arrow file, a python_exec that returned a DataFrame), a URL fetch_url read, or a CSS selector.` }; continue; }
             // `value` names the WHOLE table in the value store when `table` is its preview: the read takes that instead.
             // Both hosts qualify: the worker gates the read itself, on the run it hosts or on the tab it gave the key to.
