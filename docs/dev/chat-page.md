@@ -179,8 +179,8 @@ transcript alone cannot tell a resume from a full replay.
 **A command given while the port is down.** `LocalHost.send` does not wait out the backoff: when a reconnect only waits
 for its timer, it connects at once and posts the command once, after the re-subscriptions. A command already posted when
 the port dropped is answered `unavailable` and never posted again, since it may have run. When the attempt fails, the
-command is answered `unavailable` and the backoff goes on from its next step. `HubHost.send` has no such step: with no
-connection it answers `unavailable` while its retry timer runs. A subscription waits for the worker with no bound.
+command is answered `unavailable` and the backoff goes on from its next step. `HubHost.send` does the same, and waits,
+because its connection opens asynchronously (docs/dev/hub-client.md). A subscription waits for the worker with no bound.
 
 **Paging back (`store.earlier`, `store.loadEarlier(key)`).** A `backfilled` with `from > 0` makes the session
 pageable: `earlier` holds `{ from, more, truncated, loading, error? }`, and `loadEarlier` asks
@@ -1078,7 +1078,10 @@ store, and only `installViewPrefs` turns it off; the panel's focus button sets `
   the line was and closes on `--calm-flow-ms` (`.thought-leaving`, chat.css), so the reply under it slides up instead of
   jumping. Under reduced motion it is gone at once. Only within `THOUGHT_HANDOFF_MS` of the line leaving the screen: a
   transcript opened later has nothing to see out.
-- **The phone app is always calm and has no switch for this yet**, so it gets the default.
+- **The phone app is always calm and has its own switch** (the app's Settings → Replies, `mobile/src/show-thinking.ts`;
+  off when absent). The WebView keeps nothing, so the app stores it (AsyncStorage `wml-show-thinking`, not `view.thinking`)
+  and sends it on the theme message (`BridgeTheme.showThinking`), where the page reads anything but `true` as off. An
+  open chat redraws at once.
 
 ### Grouping a run's tool calls
 
@@ -1256,6 +1259,12 @@ A detached task's ask deck (`task-ask-deck.tsx`, `CardDeck` in `ui-kit.tsx`) mov
 - **In.** The first card opens from nothing (`chat-ask-in`: height, margin and padding from 0, fading), so what is under it settles over the beat. The second ask's count and arrows (`DeckHead`, drawn INSIDE each card at two or more) fade in over the card's corner; they are out of flow, so the card neither moves nor restarts.
 - **A card replacing a card** (answered, or moved to with the arrows) is drawn as a STACK. The new card is in place from the first frame, with no animation (`.swap` only switches the entry one off), so its Approve button never moves. The outgoing card stays on as ONE overlay (`.task-ask-ghost`): `DeckView` copies the old card's DOM before the redraw replaces it (no id, no `data-ask-id`, `inert`, `aria-hidden`, laid over the old place), and it slides out sideways over 200 ms, opaque (the card's own `--panel`, with a ring and a soft shadow) until 60% of the way and fading only after (`task-ask-out`, to the left for an answer or `›`, to the right for `‹`: `task-ask-out-back`). It is taken away when its own animation ends (`afterOwnAnimations`, no timer); a newer swap removes it and starts its own, so ghosts never stack. The count is part of each card, so the copy carries the count it showed ("1 of 3") and slides away with it while the incoming card shows its own; nothing floats above the deck (a counter drawn once by the deck, over the corner, had the outgoing title butting against it). The deck clips while the overlay is there, and a POINTER press on the incoming card's buttons is refused for the overlay's life (the copy is inert and catches no click, so after a move, which has no hold, the press would approve a card not yet seen; a keyboard press is accepted), and its height eases from the old card's to the new one's on a Web Animation with the overlay's duration and easing, so two cards of different height do not make a jump. Reduced motion makes no overlay, and a deck that starts to leave drops it. Fading the new card in from 30% (the first version) still read as a pop; opening it from nothing, as a first card does, collapsed the deck for a frame and clamped the scroller.
 - **Out.** When the last card goes the deck is drawn once more from its last frame (`DeckFrame`, kept in a ref), with `leaving` on the same DOM node (no remount, so no card replays its entry), and folds away on `chat-ask-leave`; its buttons keep their place unseen and it is `inert`. It stays mounted until its own animations end (`afterOwnAnimations`, which also lets go of one that stalls or of a hidden document), so a missed end leaves no ghost. A new ask during the exit draws a normal deck at once. The exit is the calm view's only: elsewhere the deck leaves in the frame the last card does.
+- **The hold.** While an approval card waits, the transcript's follow jumps instead of gliding (`still` of `pinGlide`; the
+  sidebar's `pinBottom` does the same), because a glide moves the card out of its place and back on every streamed line,
+  and each move holds its answers again (`answer-hold.ts`; ASYNC_CALLS.md, "The hold"). The place is read after each frame
+  is drawn, since a frame callback runs before the follow, and the hold starts again once a button is off its place in two
+  frames running. A drift that spans the end of a hold can go 2 px in all before the next one starts, since the place is
+  taken again there. The dimming is one animation of the hold's own length.
 - **A foot line** (a card that stopped waiting without an answer here) opens the way a card does.
 - **Reduced motion** draws none of it; the exit then ends in the frame after the last card goes, the one unavoidable jump.
 

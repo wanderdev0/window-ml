@@ -3903,6 +3903,8 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 .task-ask-step-link { color: inherit; text-decoration: underline dotted; }
 /* An answer the deck holds for a moment after its card changed by itself: it looks unavailable, as it is. */
 .appr-btn.held { opacity: 0.45; cursor: default; }
+/* Held for a moment (answer-hold.ts): lighter than an answer that waits for something, and the dimming's own start. */
+.appr-btn.held.hold { opacity: 0.6; }
 /* The deck's foot: one line per card that left without an answer, so its count never changes unexplained. */
 .task-ask-deck-foot { color: var(--fg-dim); font-size: 0.84em; }
 /* The deck's screen-reader announcement of an arrival: read, never seen. */
