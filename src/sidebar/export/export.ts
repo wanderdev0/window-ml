@@ -444,6 +444,8 @@ function writeAgent(s: Session, d: Sink): void {
             ts: r.ts,
             resume: r,
         })),
+        // The worker's own lines about the session, after the step that had happened when each was said, as the panel draws them.
+        ...(s.notes || []).map((n) => ({ pos: n.atStep, ts: n.ts, workerNote: n.text })),
     ].sort((a, b) => (a.pos - b.pos)
         // At the SAME step (a turn that ran no tool steps keeps the prior step count), TIME is authoritative —
         // ordering answer-before-say by fiat mis-sorted a chat-style reply whose say arrived before it. Fall
@@ -473,6 +475,7 @@ function writeAgent(s: Session, d: Sink): void {
             d.details("raw (as the model got it)", () => d.code(x.say || ""));
             return;
         }
+        if ("workerNote" in x) { d.note(x.workerNote); return; }
         // A resume names what it LOST as well as where it went: the divider is a seam a reader will stop at, and
         // "earlier references no longer hold" is the whole reason it is drawn. A static export cannot hover, so
         // what the panel puts in a tooltip is written out here.
@@ -754,6 +757,9 @@ function writeChat(s: Session, d: Sink): void {
     d.meta(meta);
     d.head("Options");
     d.code(annotatedConfig(s.config), "javascript");
+    // The worker's own lines about the session, each after the turns that had begun when it was said.
+    const workerNotes = (begun: number) => { for (const n of s.notes || []) if (Math.min(n.atTurn ?? Infinity, s.turns.length) === begun) d.note(n.text); };
+    workerNotes(0);
     s.turns.forEach((t, i) => {
         d.head(`Turn ${i + 1} · ${fullStamp(t.ts)}`);
         if (!t.display) d.speech("User", null, personWords(t.user || ""), false, RAW_TYPED);
@@ -778,6 +784,7 @@ function writeChat(s: Session, d: Sink): void {
         if (t.status === "err") d.inline("Error", t.error || "(unknown)");
         else d.speech("Assistant", t.model || resolveModel(t.reqModel, t.extend), answerWords(t.assistant || "(no reply)"), !t.assistant, `Answer · ${RAW_MODEL}`);
         if (t.sources && t.sources.length) d.block(`Sources (${t.sources.length})`, pretty(t.sources), "json");
+        workerNotes(i + 1);
     });
 }
 

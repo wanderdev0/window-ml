@@ -91,7 +91,7 @@ import { FilesRefused, cleanFiles, isPdfFile, pdfToPageRun, textFiles } from "./
 import { adoptOnTab } from "./sw/adopt-run";
 import { pageRebuild } from "./agent/run-assembly";
 import { runControlPayloadError } from "./sw/run-payload-check";
-import { asIsTokens, forBackendFromPage, forPage, forTurn, scanTurn, withAsIs } from "./sw/sw-scrub";   // error text bound for a page, without the config's secrets; a page's model request, without a registered secret
+import { asIsTokens, forBackendFromPage, forEventEgress, forPage, forTurn, scanTurn, withAsIs } from "./sw/sw-scrub";   // error text bound for a page, without the config's secrets; a page's model request, without a registered secret
 import { TurnUnreadable } from "./secret-registry";
 import { registryFailure, secretRegistryOp } from "./sw/sw-secret-registry";
 import { addFilesRule, filesHideList, removeFilesRule, signalFilesHideChanges } from "./sw/sw-files-hide";
@@ -822,7 +822,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const history = runReplayBuffer.get(tabId) || [];
             if (doc !== undefined) replayedTo.set(tabId, doc);   // once per document: a page can ask again at will
             if (!history.length) return;
-            for (const event of history) toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event }, { frameId: 0 });
+            for (const event of history) toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event: forEventEgress(event) }, { frameId: 0 });
             // A COMPLETED-only replay (no live run) has served its purpose: drop the buffer so a later reload doesn't
             // re-show a finished card. A live run keeps its buffer for the next nav.
             if (!hasActive) runReplayBuffer.delete(tabId);
