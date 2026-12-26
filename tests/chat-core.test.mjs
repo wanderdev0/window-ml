@@ -10,10 +10,10 @@ import { FakeHost } from "../src/chat/fake-host.ts";
 import { hostServices } from "../src/chat/host-services.ts";
 import { holds, mayCommand } from "../src/chat/grants.ts";
 import { resumableHere, resumesOnSend } from "../src/chat/grants.js";
-import { KEYS_KEY, KEYS_SENDS, KEYS_SENDS_ALONE, TARGET_KEY, keyUse, knowsKeys, lastTargets, noteKeyUse, rememberTarget, flushReadMarks, CALM_KEY, GROUP_ALL_KEY, LIST_KEY, PINNED_KEY, PINNED_MODELS_KEY, READ_KEY, calm, dropPin, installViewPrefs, listOpen, markRead, orderPins, pinned, pinnedModels, readState, setCalm, setGroupAll, setListOpen, togglePin, togglePinnedModel } from "../src/chat/view-mode.tsx";
+import { KEYS_KEY, KEYS_SENDS, KEYS_SENDS_ALONE, TARGET_KEY, keyUse, knowsKeys, lastTargets, noteKeyUse, rememberTarget, flushReadMarks, CALM_KEY, GROUP_ALL_KEY, SHOW_THINKING_KEY, LIST_KEY, PINNED_KEY, PINNED_MODELS_KEY, READ_KEY, calm, dropPin, installViewPrefs, listOpen, markRead, orderPins, pinned, pinnedModels, readState, setCalm, setGroupAll, setListOpen, setShowThinking, togglePin, togglePinnedModel } from "../src/chat/view-mode.tsx";
 import { READ_MARKS_MAX, UNTIL_READ, endingSeen, hasBaseline, isUnread, throttledWriter, markSeen, readMarksFrom, readStateFrom } from "../src/chat/read-marks.ts";
 import { pinnedInOrder } from "../src/chat/pin-order.js";
-import { groupAllTools, sessionMap, view } from "../src/sidebar/store.ts";
+import { groupAllTools, sessionMap, showThinking, view } from "../src/sidebar/store.ts";
 import { SESSION_CONTRACT_VERSION } from "../src/session/session-host.ts";
 
 const flush = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -762,6 +762,24 @@ const fakePrefs = (seed = {}) => {
     const m = new Map(Object.entries(seed));
     return { get: (k) => m.get(k), set: (k, v) => m.set(k, v), all: m };
 };
+
+test("view prefs: thinking in finished replies is OFF for a device with preferences from before the setting, and a yes is kept", () => {
+    // THE UPGRADE: what an older build stored says nothing about thinking, and that reads as the default.
+    const old = fakePrefs({ [CALM_KEY]: true, [LIST_KEY]: false, [GROUP_ALL_KEY]: false });
+    showThinking.value = true;
+    installViewPrefs(old);
+    assert.equal(showThinking.value, false);
+    assert.equal(old.all.has(SHOW_THINKING_KEY), false, "reading it writes nothing");
+
+    setShowThinking(true);
+    assert.equal(old.all.get(SHOW_THINKING_KEY), true);
+    installViewPrefs(old);
+    assert.equal(showThinking.value, true, "kept across a reload");
+
+    installViewPrefs(fakePrefs({ [SHOW_THINKING_KEY]: "yes" }));
+    assert.equal(showThinking.value, false, "a value of another shape is no answer");
+    showThinking.value = true;
+});
 
 test("view prefs: group-all is ON unless this device turned it off, and it writes back", () => {
     // On is the default because calm view's claim is that you read the conversation and reach for the machinery,

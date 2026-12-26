@@ -971,7 +971,8 @@ test("the two answers to an approval are both legible, measured rather than eyeb
 // it measured. What is asserted is the MECHANISM — the node carried `closing` before it was removed — not a
 // duration, which would be a flake on a loaded machine.
 test("what eases open eases shut: a think block, and the gate you just answered", async () => {
-    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`, ORDINARY_FOLD);
+    // A finished run's think blocks are drawn in the reading view only where the device asked for them.
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`, { ...ORDINARY_FOLD, "view.thinking": true });
     await page.addInitScript(() => {
         globalThis.__closed = [];
         new MutationObserver((rs) => {
@@ -1274,8 +1275,8 @@ test("desktop: the copy button on your own prompt stays lit while you reach for 
     const copy = acts.locator('button[aria-label="Copy this message"]');
     await expect(acts).toHaveCSS("opacity", "0");
     await msg.hover();
-    // Over the bubble they show at the row's resting brightness; the row itself under the pointer lights them fully.
-    await expect(acts).toHaveCSS("opacity", "0.75");
+    // Over the bubble they show in full, as the time beside them does.
+    await expect(acts).toHaveCSS("opacity", "1");
     // Now leave the message for the buttons, which is where it broke.
     await copy.hover();
     await expect(acts).toHaveCSS("opacity", "1");
