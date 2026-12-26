@@ -1532,7 +1532,7 @@ test("a deny on ml.sh.run or ml.sh.put leaves one log record and one line under 
         assert.deepEqual(log.map((e) => e.detail), [{ policy: "d1", label: "No mytool", scope: "global", tool }], `${at}: the record names the policy and nothing the call held`);
         const st = wkLast(r);
         assert.equal(st.shCalls, undefined, `${at}: it is not among the calls that ran`);
-        assert.deepEqual(st.shRefused.map(({ at: t, ...x }) => [typeof t, x]), [["number", { call: tool, argv, policy: "No mytool" }]], at);
+        assert.deepEqual(st.shRefused.map(({ at: t, ...x }) => [typeof t, x]), [["number", { call: tool, argv, policy: "No mytool", id: "d1", scope: "global" }]], at);
         assert.deepEqual(wkEntries(st).map((e) => [e.verdict, e.said]), [["denied", 'refused by the policy "No mytool"']], at);
     }
 });
@@ -1548,7 +1548,8 @@ test("a deny that lands after the person allowed the call and before it starts l
         assert.deepEqual(st.asks.map((a) => [a.state, a.answeredBy, a.by]), [["allowed", undefined, undefined]], `${at}: control: the person's answer stood`);
         assert.ok(!w.host.calls.some((c) => c.call === "start" || c.call === "commit"), `${at}: control: nothing ran`);
         assert.deepEqual((await wkDenied(w)).map((e) => [e.detail.label, e.detail.tool]), [["No mytool", tool]], at);
-        assert.deepEqual(st.shRefused.map((x) => [x.call, x.ask]), [[tool, st.asks[0].id]], at);
+        assert.deepEqual(st.shRefused.map((x) => [x.call, x.ask, x.scope]), [[tool, st.asks[0].id, "global"]], at);
+        assert.equal(st.shRefused[0].id, (await wkDenied(w))[0].detail.policy, `${at}: the id is the policy's own`);
         assert.deepEqual(wkEntries(st).map((e) => [e.verdict, e.said]), [["denied", 'allowed, then refused by the policy "No mytool"']], at);
     }
 });

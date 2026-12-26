@@ -182,7 +182,7 @@ test("a call a policy refused is a denied row under the step: the policy's label
     const label = 'No <b class="evil">rm</b> **ever**';
     await w.dispatch(agentStep("refu1", 1, { seq: 1, approval: "user", tool: "exec", arguments: { js: SCRIPT }, result: "0",
         asks: [{ id: "a1", kind: "sh", state: "allowed", raisedAt: 0, answeredAt: 2000, facts: { argv: ["git", "push"] } }],
-        shRefused: [{ call: "ml.sh", argv: ["rm", "-rf", "build"], policy: label, at: 1000 }, { call: "ml.sh", argv: ["git", "push"], policy: "No pushes", at: 2001, ask: "a1" }], shRefusedMore: 12 }));
+        shRefused: [{ call: "ml.sh", argv: ["rm", "-rf", "build"], policy: label, id: "p1", scope: "global", at: 1000 }, { call: "ml.sh", argv: ["git", "push"], policy: "No pushes", at: 2001, ask: "a1" }], shRefusedMore: 12 }));
     await open(w);
     await openStep(w);
     const rows = [...w.shadow.querySelectorAll(".shc-entry")];
@@ -191,6 +191,8 @@ test("a call a policy refused is a denied row under the step: the policy's label
     assert.equal(w.shadow.querySelectorAll(".evil").length, 0, "the label makes no markup");
     assert.match(rows[1].querySelector(".shc-row").textContent, /git.*allowed, then refused by the policy "No pushes"/);
     for (const r of rows) assert.ok(r.querySelector(".shc-row").classList.contains("denied"));
+    // The second was stored without the policy's id: its name reads the same, as text.
+    assert.equal(rows[1].querySelector(".shc-said").children.length, 0);
     for (const r of rows) assert.equal(r.querySelector(".shc-row .tt-pop").textContent, "Refused by a policy: the call never ran. In the script, ml.sh.run threw Denied.");
     assert.match(w.shadow.querySelector(".shcalls").textContent, /14 calls.*14 denied/);
     assert.match(w.shadow.querySelector(".shcalls").textContent, /and 12 more refused by a policy/);

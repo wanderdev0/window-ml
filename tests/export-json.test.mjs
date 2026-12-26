@@ -424,7 +424,7 @@ test("a step's ml.sh span exports the held files it carries, verbatim", () => {
 // --- a step's ml.sh calls: the ones that ran, and the ones a policy refused ---
 
 test("the calls a policy refused are in the JSON as recorded, and a step without them has no such key", () => {
-    const shRefused = [{ call: "ml.sh", argv: ["rm", "-rf", "build"], policy: "Never delete", at: 5 }];
+    const shRefused = [{ call: "ml.sh", argv: ["rm", "-rf", "build"], policy: "Never delete", id: "p1", scope: "run", at: 5 }, { call: "ml.sh", argv: ["ls"], policy: "Kept before the id was", at: 6 }];
     const step = { step: 1, seq: 1, ts: 1, tool: "exec", arguments: { js: "x" }, result: "0" };
     const of = (st) => sessionToJson({ hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t", steps: [st], answers: [] }).session.steps[0];
     const out = of({ ...step, shRefused, shRefusedMore: 3 });

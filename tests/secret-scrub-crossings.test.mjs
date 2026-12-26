@@ -1062,7 +1062,7 @@ test("UPGRADE: a step stored before this keeps its In as stored, in both exports
 // --- the files the sandbox held unreadable: their names are strings of the answer like any other ---
 
 test("a call a policy refused is scrubbed in the step's record, its argv and the policy's label, and never reaches the model from there", T, async () => {
-    const shRefused = [{ call: "ml.sh", argv: ["curl", `--token=${VALUE}`], policy: `No ${VALUE}`, at: 1 }];
+    const shRefused = [{ call: "ml.sh", argv: ["curl", `--token=${VALUE}`], policy: `No ${VALUE}`, id: `p-${VALUE}`, scope: "global", at: 1 }];
     const loop = async (stored) => {
         let turn = 0;
         const emits = [], sent = [];
