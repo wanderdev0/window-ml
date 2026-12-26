@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { userFocusLine } from "../src/sw/user-focus.ts";
+import { formatRoute } from "../src/chat/route.ts";
 
 const CHAT = "chrome-extension://abc/chat.html";
 const at = new Date(2026, 8, 19, 11, 52, 3).getTime();
@@ -23,9 +24,9 @@ test("another tab: site and title only at full detail (a run no page reads), nev
 });
 
 test("the chat page is named, and whether it shows this run", () => {
-    assert.equal(userFocusLine(tab({ url: `${CHAT}#s=local%3A5e6f7a80`, title: "window.ml sessions" }), ctx()),
+    assert.equal(userFocusLine(tab({ url: CHAT + formatRoute({ session: "local:5e6f7a80" }), title: "window.ml sessions" }), ctx()),
         "user focus: the chat page, reading this conversation (as of 11:52:03)");
-    assert.equal(userFocusLine(tab({ url: `${CHAT}#s=local%3Adeadbeef` }), ctx()),
+    assert.equal(userFocusLine(tab({ url: CHAT + formatRoute({ session: "local:deadbeef" }) }), ctx()),
         "user focus: the chat page, not on this conversation (as of 11:52:03)");
     assert.equal(userFocusLine(tab({ url: CHAT }), ctx({ detail: "coarse" })),
         "user focus: the chat page, not on this conversation (as of 11:52:03)", "said to a page-started run too: it names no site");
