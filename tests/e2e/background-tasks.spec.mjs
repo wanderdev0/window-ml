@@ -9,7 +9,7 @@ import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { registerNativeHost, tempProfile, tempWorkspace } from "./native-host.mjs";
-import { HAS_PYODIDE, NO_PYODIDE, WMLHOST, NO_WMLHOST, alive, chatPage, expectNothingRunning, sent, tabRun, taskId, taskRows, toolText } from "./background-helpers.mjs";
+import { HAS_PYODIDE, NO_PYODIDE, WMLHOST, NO_WMLHOST, chatPage, expectNothingRunning, markedJob, sent, tabRun, taskId, taskRows, toolText } from "./background-helpers.mjs";
 
 // --- a long cell in a run with no tab, started on the chat page ---
 
@@ -223,18 +223,17 @@ test("a detached ml.sh command: the model tails a line of it and cancels it, and
     test.skip(!WMLHOST, NO_WMLHOST);
     test.setTimeout(120_000);
     const profile = tempProfile(), ws = tempWorkspace();
-    // It writes its own pid, then prints for two minutes: long past the row, so only the cancel can end it.
-    fs.writeFileSync(path.join(ws, "job.sh"), 'echo $$ > pid.txt\ni=0\nwhile [ $i -lt 600 ]; do i=$((i+1)); echo "line $i"; sleep 0.2; done\n');
-    const js = 'try { await ml.sh.run(["bash", "job.sh"], { expectMs: 300 }); return "ENDED"; } catch (e) { return e.code + " " + e.message; }';
+    // It prints for two minutes: long past the row, so only the cancel can end it.
+    const job = markedJob(ws);
+    const js = `try { await ml.sh.run(${JSON.stringify(job.argv)}, { expectMs: 300 }); return "ENDED"; } catch (e) { return e.code + " " + e.message; }`;
     /** Read when the model is about to cancel, so "gone" is not a process that had never run. */
-    let pid = 0, aliveBeforeCancel = false;
+    let runningBeforeCancel = false;
     let id = "";
     const run = await tabRun([
         { tool: "exec", args: { js } },
         (body) => { id = taskId(body) ?? ""; return { tool: "task", args: { op: "tail", id, lines: 5 } }; },
         () => {
-            pid = Number(fs.readFileSync(path.join(ws, "pid.txt"), "utf8"));
-            aliveBeforeCancel = alive(pid);
+            runningBeforeCancel = job.running();
             return { tool: "task", args: { op: "cancel", id } };
         },
         { content: "Cancelled it." },
@@ -252,17 +251,17 @@ test("a detached ml.sh command: the model tails a line of it and cancels it, and
         expect(last(1), "the call detached").toContain("Detached");
         expect(id, "the detached answer named its task").toMatch(/^t/);
         expect(last(2), "the tail gave the model a printed line").toMatch(/line \d+/);
-        expect(aliveBeforeCancel, `control: process ${pid} was running before the cancel`).toBe(true);
+        expect(runningBeforeCancel, "control: the command was running before the cancel").toBe(true);
         expect(last(3), "the cancel's answer").toContain("cancelled");
-        await expect.poll(() => alive(pid), { timeout: 20_000, message: `process ${pid} is gone from the operating system` }).toBe(false);
+        await expect.poll(() => job.processes(), { timeout: 20_000, message: "no process of the command is left on the operating system" }).toEqual([]);
         await expect(tasksPage.locator(`.task-row[data-task="${id}"]`), "the task reads as cancelled").toHaveClass(/st-cancelled/);
         await run.turnOver();
         await expectNothingRunning(tasksPage);
         expect(errors).toEqual([]);
     } finally {
         await run.end();
-        // Left running only when the row failed: the pid is the one this test's own script wrote.
-        if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+        // Something is left to kill only when the row failed.
+        job.kill();
         fs.rmSync(profile, { recursive: true, force: true });
         fs.rmSync(ws, { recursive: true, force: true });
     }

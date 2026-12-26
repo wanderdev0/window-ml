@@ -100,6 +100,17 @@ const MIN_B64 = 8;
 /** An existing marker, which is never matched again. */
 const MARKER = /\[REDACTED:[A-Z0-9_]{1,40}\]/y;
 
+/** A marker with a name, whole or cut short: what a page is shown bare. */
+const NAMED_MARKER = /\[REDACTED:[A-Z0-9_]{0,40}\]?/g;
+
+/**
+ * A text with every marker's name taken out, whichever mask wrote it: `[REDACTED:<NAME>]`, or one a cut left short, reads
+ * `[REDACTED]`.
+ * @param text the masked text
+ * @returns the text with bare markers
+ */
+export const bareMarkers = (text: string): string => text.replace(NAMED_MARKER, "[REDACTED]");
+
 /** The marker's opening, for the byte scan. */
 const MARKER_OPEN = "[REDACTED:";
 

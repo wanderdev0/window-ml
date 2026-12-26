@@ -28,6 +28,28 @@ export function setPythonDialectForTest(fn: ((code: string) => boolean) | null):
     membership = fn ?? (() => false);
 }
 
+/** `AskWhy.cause` of a cell that asks only because auto-approval of Python is off. */
+const AUTO_APPROVAL_OFF_CAUSE = "auto-approval-off";
+
+/**
+ * Why a python_exec cell asks in a run with `autoApprovePython` off, for the approval card and the model: every cell
+ * asks there and none is tried inside the dialect, so nothing is said about the dialect.
+ * @returns the why-asks line and the sentence the model reads with the result
+ */
+export function pythonAutoOffWhy(): import("../contract").AskWhy {
+    return {
+        line: "Auto-approval of Python is off",
+        detail: "This cell asked because auto-approval of Python is off: every cell asks.",
+        cause: AUTO_APPROVAL_OFF_CAUSE,
+    };
+}
+
+/**
+ * Whether a card's reason leaves room for the note about an earlier cell's JavaScript bridges (`AskWhy.bridged`): the
+ * cell is outside the dialect, or was not tried because auto-approval is off.
+ */
+export const mayBeBridged = (why: import("../contract").AskWhy | undefined): boolean => why?.cause === "outside-dialect" || why?.cause === AUTO_APPROVAL_OFF_CAUSE;
+
 /**
  * Why a python_exec cell asks, for the approval card and the model: where the inside try left the dialect (the fork's
  * refusal, naming the module, call, attribute or node, and the line when it knows it), or why it was not tried. A
