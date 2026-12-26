@@ -26,6 +26,7 @@ import {
     stillRunning, STOP_COST_WORDS, stopAllLabel, stopAllPlan, stopAllReport, stopAllWords, stopWords, taskChips, taskDot, taskElapsedMs, taskHeadings,
     selectHint, taskKindWord, taskLine, taskOwnerText, taskToolName, tasksPillWords, toggleChip, waitingFor, type StopAllPlan,
     type TaskFilterName, type TaskStatusName,
+    rowKey,
 } from "./task-rows";
 import { type TaskFeed, type TaskRow, type TaskTailAnswer, TaskTailText } from "../contract/contract-debug";
 
@@ -182,8 +183,6 @@ function useStop(refresh: () => void): { stop: (r: TaskRow) => void; unconfirmed
     };
     return { stop, unconfirmed };
 }
-
-const rowKey = (r: Pick<TaskRow, "owner" | "id">) => `${r.owner.session}\n${r.owner.run}\n${r.id}`;
 
 /**
  * One background task as a row: what it runs, then one quiet line with its kind and where it stands, then Stop while it

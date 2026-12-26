@@ -394,3 +394,6 @@ export function tasksPillWords(b: Pick<NonNullable<SessionSummary["background"]>
 
 /** The line the page draws when another runtime's sessions report background work. */
 export const OTHER_RUNTIMES = "Tasks on other runtimes are not listed here.";
+
+/** A task's key in a list: its session, run and id. */
+export const rowKey = (r: Pick<TaskRow, "owner" | "id">) => `${r.owner.session}\n${r.owner.run}\n${r.id}`;
