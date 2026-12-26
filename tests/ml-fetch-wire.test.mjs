@@ -434,13 +434,13 @@ test("an error naming the server URL or the API key reaches code scrubbed: a ref
 test("a policy's label in a fetch refusal shows a registered value as a bare marker, with neither the value nor its name", async () => {
     const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
     const r = run(), url = "https://data.example/bare", value = "hunter2-correct-horse";
-    const deny = P.addGlobalPolicy({ consumer: "fetch", effect: "deny", source: `(c) => c.url === ${JSON.stringify(url)}`, label: `no ${value} here` });
+    const deny = P.addGlobalPolicy({ consumer: "fetch", effect: "deny", source: `(c) => c.url === ${JSON.stringify(url)}`, label: `say "no" to ${value}` });
     const own = openWireClient({ from: { kind: "offscreen" }, run: r.runId, realm: "full", step: { seq: SEQ, local: { step: 1, seq: SEQ } } });
     _setRegistryForTest([{ name: "DB_PASS", value }]);
     try {
         const a = await new Promise((res) => onMlCall({ type: "ML_CALL", client: own.handle, run: r.runId, seq: 1, call: "fetch", args: [url] }, { id: "test", url: "chrome-extension://test/offscreen.html" }, res));
         assert.equal(a.error?.code, "Denied", JSON.stringify(a));
-        assert.match(a.error.message, /is refused by a policy \(no \[REDACTED\] here\)$/);
+        assert.equal(a.error.message, `ml.fetch(${JSON.stringify(url)}) is refused by a policy (say 'no' to [REDACTED])`);
     } finally { _setRegistryForTest([]); own.close(); P.removePolicy(deny.id); r.close(); }
 });
 
