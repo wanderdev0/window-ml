@@ -171,6 +171,8 @@ test("acting in the card moves none of its buttons, so no new hold starts", asyn
     const at = () => p.card().evaluate(() => [...document.querySelectorAll(".card-foot .appr-btn")].map((b) => { const r = b.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }));
     const before = await at();
     expect(before).toHaveLength(3);
+    await expect(p.card().locator(".card-foot .appr-keys")).toBeVisible();
+    expect(before[2][1], "Approve stands beside Deny, with the shortcut's line in the same row").toBeLessThan(before[0][1] + before[0][3]);
     await actOn(p);
     await expect(p.card().locator(`${YES} .kb`)).toBeVisible();
     expect(await at()).toEqual(before);
