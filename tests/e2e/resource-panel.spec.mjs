@@ -5202,9 +5202,9 @@ async function cutAtEachWidth(chat, dialog, root) {
     return found;
 }
 
-for (const [figures, held, cardBytes, model] of [
-    ["short", 18 * GiB, IDLE + GiB, "gemma4:31b"],
-    ["long", 188 * GiB, 192 * GiB, "hf.co/unsloth/Qwen3-235B-A22B-Thinking-2507-GGUF:UD-Q4_K_XL"],
+for (const [figures, held, shown, cardBytes, model] of [
+    ["short", 18 * GiB, "18.00 GiB", IDLE + GiB, "gemma4:31b"],
+    ["long", 188 * GiB, "188.0 GiB", 192 * GiB, "hf.co/unsloth/Qwen3-235B-A22B-Thinking-2507-GGUF:UD-Q4_K_XL"],
 ]) {
     const fill = async (fake) => {
         const capacity = box(cardBytes - held, IDLE);
@@ -5219,7 +5219,7 @@ for (const [figures, held, cardBytes, model] of [
         try {
             await fill(fake);
             const { chat, dialog } = await openSessionResources(fake, ext);
-            await expect(dialog.locator(".vram-total")).toContainText(`${(held / GiB).toFixed(2)} GiB`, { timeout: 25000 });
+            await expect(dialog.locator(".vram-total")).toContainText(shown, { timeout: 25000 });
             expect(await cutAtEachWidth(chat, dialog, ".vram-head")).toEqual({});
             // A larger text size moves the width the header runs out at.
             await chat.addStyleTag({ content: ".chat-dialog .vram { font-size: 18px !important; }" });
