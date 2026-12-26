@@ -2238,6 +2238,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                     only = named.only;
                     if (withUntracked && !withChanges) { console.error("test-slot.mjs: refused: --with-untracked goes with --with-changes"); process.exit(2); }
                     if (withChanges) {
+                        if (boxMark(process.cwd()) === "never") { console.error("test-slot.mjs: refused: testslot.box is never in this worktree; an uncommitted change does not leave it"); process.exit(2); }
                         change = /^[0-9a-f]{40}$/.test(commitArg) ? uncommittedChange({ cwd: process.cwd(), commit: commitArg, withUntracked }) : { refused: "commit must be a full 40-character sha" };
                         if (change.refused) { console.error(`test-slot.mjs: refused: ${change.refused}`); process.exit(2); }
                         console.error(`test-slot: sending the change of ${change.files.length} file(s), ${change.patch.length} bytes; nothing private may be in it:\n${change.files.map((f) => `  ${f}`).join("\n")}`);

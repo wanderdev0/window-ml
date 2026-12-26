@@ -2607,6 +2607,28 @@ test("the CLI lists the files of a change before it sends it, and refuses the fl
     } finally { await box.close(); g.cleanup(); }
 });
 
+test("the CLI refuses --with-changes where testslot.box is never, before it reads the change, and nothing is asked of the box", async () => {
+    // guards: scripts/test-slot.mjs --with-changes (boxMark)
+    const g = makeGitRepo(), box = await partBox("succeeded"), slot = TMP();
+    const part = (...flags) => runCli(["run", "--box", "part", "--commit", g.head, "--with-changes", ...flags, "--", "core"], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
+    try {
+        fs.writeFileSync(path.join(g.repo, "file.txt"), "two\n");
+        fs.writeFileSync(path.join(g.repo, "held.txt"), "new\n");
+        for (const value of ["never", "nevr"]) {
+            gitIn(g.repo, ["config", "testslot.box", value]);
+            for (const flags of [[], ["--with-untracked"]]) {
+                const r = await part(...flags);
+                assert.equal(r.code, 2, r.stderr);
+                assert.match(r.stderr, /refused: testslot\.box is never in this worktree; an uncommitted change does not leave it/);
+                assert.doesNotMatch(r.stderr, /file\.txt|held\.txt/, "no file is named");
+            }
+        }
+        assert.equal(box.requests.length, 0);
+        gitIn(g.repo, ["config", "--unset-all", "testslot.box"]);
+        assert.match((await part("--with-untracked")).stderr, /sending the change of 2 file\(s\)/, "the same tree without the mark");
+    } finally { await box.close(); g.cleanup(); }
+});
+
 test("the CLI checks a part's names against the table of the checkout it runs in", async () => {
     const g = makeGitRepo(), box = await partBox("succeeded");
     try {
