@@ -7,6 +7,7 @@
 // sweep runs when the worker starts and on an alarm, because nothing else is awake to run it.
 
 import { ValueStore, ValueTooLarge, ValueMissing, type ValueFormat, type ValueRow } from "../pointers/value-store";
+import { VarsStore } from "../pointers/vars-store";
 import type { StoredReadPlan } from "../table/table-plan";
 import { cachedStoredColumns } from "../table/table-decode-cache";
 import { fakeValue, type FakedForm } from "../secret-fake";
@@ -51,6 +52,13 @@ function values(): ValueStore | null {
         onEvict: (e) => recordHousekeeping({ subsystem: "value-store", kind: "evict", reason: e.reason, key: e.key, bytes: e.shared ? 0 : e.bytes, ...(e.source || e.shared ? { detail: { ...(e.source ? { source: e.source } : {}), ...(e.shared ? { shared: true } : {}) } } : {}) }),
     });
     return store;
+}
+
+let names: VarsStore | null = null;
+/** The names of `ml.vars` over the worker's store, or null where there is no IndexedDB. */
+export function varsStore(): VarsStore | null {
+    const s = values();
+    return s ? names ??= new VarsStore(s) : null;
 }
 
 /**

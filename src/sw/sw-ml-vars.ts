@@ -8,11 +8,12 @@
 // code passed into a {@link VarValue}, since each door carries values its own way.
 
 import { INVISIBLE } from "../agent/security";
+import { b64ToBytes } from "../contract/bytes-b64";
 import { mlPipe, type PipeLimits } from "../pointers/text-pipe";
 import { ValueMissing, type Tombstone } from "../pointers/value-store";
 import { VARS_NAMES, VARS_RUN_BYTES, VarsFull, type VarKind, type VarName, type VarOp, type VarsStore } from "../pointers/vars-store";
 import { FakedKeysClash, fakeServedText, fakeValue, type FakedForm } from "../secret-fake";
-import { WIRE_VALUE_CAP, WireError } from "./ml-wire-serve";
+import { WIRE_VALUE_CAP, WireError, fromWire } from "./ml-wire-serve";
 import { FORMS_UNREADABLE } from "./worker-readonly-ml";
 
 /** The most bytes one JSON value may be, as UTF-8 JSON. */
@@ -28,6 +29,35 @@ const LISTED_NAMES = 20;
 
 /** A value as a door decoded it. `text` is JSON; a `table` is a row the offscreen document stored, under its own key. */
 export type VarValue = { kind: "json"; text: string } | { kind: "bytes"; bytes: Uint8Array } | { kind: "table"; key: string; bytes: number };
+
+/** The members, as a door names them after `vars.`. */
+export const VARS_CALLS = ["get", "set", "keys", "delete"] as const;
+
+/** Whether wire-form `v` holds a bytes tag. The object directly inside a wrap is data; what it holds is not exempt. */
+function hasBytes(v: unknown): boolean {
+    if (!v || typeof v !== "object") return false;
+    if (Array.isArray(v)) return v.some(hasBytes);
+    const o = v as Record<string, unknown>, keys = Object.keys(o);
+    if (keys.length === 1 && keys[0] === "$bytes") return true;
+    if (keys.length === 1 && keys[0] === "$" && o.$ && typeof o.$ === "object" && !Array.isArray(o.$)) return Object.values(o.$).some(hasBytes);
+    return Object.values(o).some(hasBytes);
+}
+
+/**
+ * Decode the value of a `set` that crossed the wire: a `$bytes` tag is bytes, anything else JSON.
+ * @param v the argument in WIRE form (`WireMember.wireArgs`), a copy, so a finite tree of plain data
+ * @throws WireError when it has bytes inside another value, or a tag that is not base64
+ */
+export function varValueOf(v: unknown): VarValue {
+    const b64 = v && typeof v === "object" && Object.keys(v).length === 1 ? (v as { $bytes?: unknown }).$bytes : undefined;
+    if (typeof b64 === "string") {
+        const bytes = b64ToBytes(b64);
+        if (!bytes) throw new WireError("BadRequest", "ml.vars.set: the bytes are not valid base64. Nothing was set.");
+        return { kind: "bytes", bytes };
+    }
+    if (hasBytes(v)) throw new WireError("BadRequest", "ml.vars.set: a value cannot have bytes inside it. Set the bytes under a name of their own. Nothing was set.");
+    return { kind: "json", text: JSON.stringify(fromWire(v)) };
+}
 
 /** One change that waits: a set with its bytes (a table's are stored already), or a delete. */
 type Waiting = { op: "delete" } | { op: "set"; kind: VarKind; bytes: number; blob?: Blob; key?: string };

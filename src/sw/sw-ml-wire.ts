@@ -31,6 +31,8 @@ import { WIRE_VALUE_CAP, serveWireCall, wirePointer, WireError, wireClient, deli
 import { onTaskEnd, taskCallEnded, taskEndedRefusal } from "./sw-tasks";
 import { TASKS_CALLS, tasksCall, type TasksCall } from "./sw-ml-tasks";
 import { TaskCallError } from "./task-waits";
+import { VARS_CALLS, varValueOf, varsDelete, varsGet, varsKeys, varsSet, type VarsCall } from "./sw-ml-vars";
+import { varsStore } from "./sw-values";
 import { clientTurnStopped } from "./sw-call-dispatch";
 
 export { WIRE_VALUE_CAP };
@@ -81,6 +83,8 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null, func
     if (dynamic) out[DYNAMIC_MEMBER] = dynamic;
     // ml.tasks: a run the worker built, for code whose opener settles what it read (`WireClient.cell`).
     for (const name of client.cell && client.step && isWorkerRun(client.cell.runId) ? TASKS_CALLS : []) out[`tasks.${name}`] = { run: (...a: unknown[]) => tasksMember(client, name, a) };
+    const vars = varsCallOf(client, forms);
+    if (vars) for (const name of VARS_CALLS) out[`vars.${name}`] = varsMember(vars, name);
     const sh = shContextFor(client, task);
     if (sh) {
         out["sh.run"] = { run: (...a: unknown[]) => shMember(shRun, sh, a), at: (site, ...a) => shMember(shRun, { ...sh, site: { ...site, call: "ml.sh.run" } }, a) };
@@ -88,6 +92,35 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null, func
         out["sh.put"] = { run: (...a: unknown[]) => shMember(shPut, sh, a), at: (site, ...a) => shMember(shPut, { ...sh, site: { ...site, call: "ml.sh.put" } }, a) };
     }
     return out;
+}
+
+/**
+ * What an `ml.vars` call from this client acts on, or undefined when it has none: a run the worker built, and, for
+ * read-only code, an opener that settles its buffer. The run is the handle's.
+ * @param client the client
+ * @param forms the forms with its fakes, read for this call
+ */
+function varsCallOf(client: WireClient, forms: readonly FakedForm[] | null): VarsCall | undefined {
+    if (!client.run || !isWorkerRun(client.run) || (client.realm !== "full" && !client.vars)) return undefined;
+    const store = varsStore();
+    return store ? { store, run: client.run, forms, lang: client.lang ?? "py", limits: meterOf(client), ...(client.realm !== "full" ? { buffer: client.vars } : {}) } : undefined;
+}
+
+/**
+ * One `ml.vars` call as a wire member (docs/spec/ONE_EXECUTOR.md, section 4).
+ * @param c what it acts on
+ * @param name which one
+ */
+function varsMember(c: VarsCall, name: typeof VARS_CALLS[number]): WireMember {
+    switch (name) {
+        case "get": return { run: (n: unknown, opts?: unknown) => varsGet(c, n, opts && typeof opts === "object" ? (opts as { pipe?: string | string[] | null }).pipe : null) };
+        case "keys": return { run: () => varsKeys(c) };
+        case "delete": return { run: (n: unknown) => varsDelete(c, n) };
+        case "set": return { wireArgs: true, run: (...a: unknown[]) => {
+            if (a.length < 2) throw new WireError("BadRequest", "ml.vars.set takes a name and a value. Nothing was set.");
+            return varsSet(c, a[0], varValueOf(a[1]));
+        } };
+    }
 }
 
 /** Why read-only code may not make the call: the cell goes to the person whole. `tail` only reads. */
