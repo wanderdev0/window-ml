@@ -206,31 +206,85 @@ browser closes or the worker's owner goes. A cell is the wrong place for work me
 
 Open: archiving a session, a host restart, how much output is kept, whether it counts toward the 32 processes.
 
-### 9. Proposed: JS names that last across cells, as Python's do
+### 9. JavaScript names that last across cells
 
-Today a worker-hosted run's Python cells share one namespace; a JS script's `const`, `let` and functions are gone
-when it ends, and only what it put on `state` stays. Three ways to close that, not exclusive:
+A cell's top-level names stay for the run's later cells, as a Python cell's do, with no syntax to learn. `delete rows` drops one, as `del rows` does.
 
-| | How | Keeps | Loses a name when |
+**What is kept.** Every `const`, `let`, `var`, function and class declared at the top level of a script, and a `var` inside a top-level block. A `const` or `let` inside a block is the block's own, as the language says, and is the way to hold something without keeping it. Declaring a kept name again is allowed and replaces it. `x = 5` with no declaration is not a kept name.
+Never kept, local to the cell instead: the names the wrapper binds (`ml`, `state`, `console`), the page's roots (`window`, `document`, `globalThis`, `self`, `location`, `navigator`) and the language's built-ins (`Object`, `Array`, `Promise`, …), so that no earlier script decides what a later one means by them.
+
+**Where names live.** In the home context (section 2), one scope per run. Two runs in a tab never see each other's.
+
+| Where a script runs | Its own names | A name from elsewhere |
+| --- | --- | --- |
+| Home world | live: values, functions, DOM nodes | a read-only script's: data, by copy |
+| Read-only interpreter | data, by copy | a home name: data, by copy; a function, a node, a promise, a class instance or an accessor is out of reach and the script asks |
+| The page's world | none | none |
+| QuickJS (a run with no tab) | none | none (N3) |
+
+A DOM node a read-only script finds is not kept in this version: its interpreter runs in the page's heap, and the node would be found there again. It is once such scripts run in the home world (stage 5's plan).
+
+**Which scripts run in the home world today** (`src/sw/exec-routing.ts`): on a page not approved for `window.ml`, all; on an approved page, those that name `ml.current`, `ml.settings`, `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view` or a pointer, those called with `world: "isolated"`, and all when the default world is set to isolated. This section adds: those that use or delete a kept name. Every other approved script on an approved page runs in the page's world and keeps none of its names. Stage 5 ends that.
+
+A script that uses a kept name and passes `world: "page"` is refused before it runs. So is one where no isolated world is available. The cost: a script moved to the home world for a kept name no longer sees the page's own JavaScript globals. A ReferenceError there carries a hint that says so.
+
+**How.** The model's source runs word for word, so the card and the raw view show what runs. Our wrapper adds a table of accessors to the script's own top-level names, found by parsing it. Only a script that uses or deletes a kept name runs inside `with (scope)`; `scope` has no prototype. An earlier function and a later script therefore share one variable. When the script ends, a name it never reached is dropped. Names appear to other scripts when their script ends; of two that end with the same name, the later one holds it. A script that throws, or is stopped, keeps what it had set. A detached one keeps its names when it ends.
+
+**The record.** The worker holds, per run: the name, its kind, the step that last wrote it, the document and the mechanism (user scripts or debugger) of the world it lives in, whether its data came from the page, and a size where one is known exactly. The record holds no value. Beside it are the copies read-only scripts read. Both are in session storage, declared with `defineState`, and outlive the worker.
+
+**The copies.**
+- A home script's copies are made while its own result is taken, never later by a read-only script. They are built from own data properties of plain objects and arrays, and from typed arrays, Map, Set and Date. No getter is called.
+- They pass the scrub a result passes. A registered secret is already faked to code.
+- A read-only script cannot change a home name's data in place: that asks. It may declare the name again.
+- A copy made in the page's heap is page data, untrusted like text read from the DOM.
+- **A home name never enters the page's world**, a copy included. The interpreter runs in the page's heap when a script needs the page, so a read-only script that uses a home name and needs the page asks instead. So does one that uses a name computed from a home name.
+- A run whose tab is covered by privacy mode: the record and the copies are read only through `runCovered` (`src/sw/run-covered.ts`), which judges the tab and the run's recorded pages and fails closed (`PRIVACY_MODE.md`).
+- Bounds, provisional: 256 names a run; 256 KiB a copy, 1 MiB a run, 4 MiB in all. Past a size bound a home name stays live and has no copy. A read-only script's name over the bound is not kept, and its result says so. Past 256 names a new one is not kept, and the result says so.
+
+**A name carries no permission.** `ml.fetch(url)` with a kept `url` is judged when it is called and is never remembered as a literal. A script that uses a kept name is never remembered by its text, and an allow saved earlier for the same text does not cover it: the name's value can change while the text stays. A saved rule by tool or site applies as before. The approval card names each kept name a script uses and the step that last wrote it, a read-only step included.
+
+**Results do not alias.** What a script returns is copied into its step when it ends, and that copy (`@tool:`) never changes. The name stays live and may be edited later.
+
+**Losing names.** Live names go when the page navigates or reloads, the tab is discarded, the run moves to another tab, or the mechanism behind the home world changes. A route change inside a page is no loss, nor is an eviction of the worker or a detach of the debugger. In this version the copies of lost names go too, so one rule covers all home names; a read-only script's names, which live only in the record, stay. The first script after a loss is told, by name. A script that USES a lost name is refused before it runs, because an element's id is a global: with `sales` lost and `<table id="sales">` present, the script would read the table and no error would show. `typeof sales` alone is not refused. Declaring the name again clears it.
+
+**Idle release.** All of a run's JavaScript names are dropped after the idle times Python's namespace uses (`src/python/py-reap.ts`): 30 minutes without an exec while a turn runs, and `pythonIdleMinutes` (10 by default, 0 never) between turns. A running or detached exec of the run is not idle. The worker sets an alarm, and at its end empties the scope in the world and the record. The next script is told with the reason. Memory an old timer or listener still refers to stays until the page goes.
+
+Everything goes when the run is released or deleted, or the browser closes.
+
+**`delete`.** `delete name` works on a kept name, in the home world and in the read-only dialect (a dialect extension). A name that is not kept is refused before the script runs; plain JavaScript would answer `false` and do nothing. A name the same script declares is refused too: the language cannot delete it. In a strict script it is a SyntaxError, as anywhere.
+
+**A run from an older build** has no record: nothing is refused or reported, and an old name reads the engine's own ReferenceError. There is no setting.
+
+#### Parity with Python
+
+"Built" is about Python on main today.
+
+| Question | Python | Built | JavaScript, this version |
 | --- | --- | --- | --- |
-| A | The read-only interpreter keeps its environment per run. It is our own evaluator, so this is a map we hold. | every top-level name of a survey | the worker is evicted (about 30 s idle), unless the value can be copied to the store |
-| B | An approved script's top-level declarations are rewritten onto a per-run scope object before it runs (what a browser console and the Node REPL do). | live objects, functions, DOM nodes | the page navigates or reloads; in QuickJS, when the runtime is reaped |
-| C | At a cell's end, each top-level name whose value can be copied is saved to the store, and restored at the next cell's start. | data: JSON, bytes, tables | the store's quota evicts it; a function, a DOM node or a promise is not saved |
+| What names does the run hold? | name and type, read after every cell; shown to nobody but the counters | yes | name, kind and last writer, after every script; the card uses it |
+| How big is one name? | not measured | no | exact or absent: bytes of a buffer or typed array, characters of a string, rows and columns of our table. Anything else has no size; an object's heap size cannot be read from a script |
+| What counts against a limit? | 256 MiB that ONE cell inside the dialect adds; the sandbox's heap, about 4 GiB, for all | yes | the 256 names and the copies' stored bytes. Live values: nothing of ours, only the browser's limit for the tab |
+| What happens there? | the cell leaves the dialect or gets `MemoryError`; if the sandbox dies, all names are lost and the result says so | yes | a copy is not made, or the name is not kept and the result says so; if the tab crashes, all home names are lost and the next script is told |
+| A limit on kept names by size | "Not done" (python-sandbox.md) | no | none |
+| Freeing one name | `del name` | yes | `delete name` |
+| When is the memory returned? | for reuse inside the sandbox; to the machine only when the sandbox ends | yes | when the engine collects it and nothing else refers to it, an earlier function included |
+| Freeing by idleness | after 30 min in a turn, 10 min between turns (the setting); the whole sandbox | yes | the same times, the same setting; the run's names |
+| Is the model told what it still holds? | no | no | no |
+| Is it told what it lost? | the time and the reason | yes | the reason and up to 8 names |
+| Is a returned value a separate copy? | yes, by serialising; no test pins it | yes | yes, with a row |
+| A run with no tab | the same namespace | yes | read-only scripts' data only; QuickJS (N3) will report and enforce its own total, 256 MiB today for one script |
 
-Python has the same split underneath: its namespace is live objects in one kernel and is lost when the kernel
-resets. The difference is that the kernel is long-lived and the page is not.
+Sizes for every name, a limit on what is kept and text telling the model what it holds are ONE later plan for both languages (`MEMORY_LIMITS.md` and its JavaScript half).
 
-The proposal is C on top of A and B. A name is live while its context lives, and its data comes back from the
-store after that; a name that could not be saved is reported BY NAME at the next cell's start ("`rows` was kept;
-`el` and `fn` were not: the page reloaded"), so the model never reads a stale or silently undefined variable. The
-store is then the one mechanism under both languages, and `ml.vars` is the explicit form of what top-level names do
-implicitly. The two have different jobs ([`SPECIAL_OBJECTS.md`](SPECIAL_OBJECTS.md), section 6): names keep a value for
-later cells, `ml.vars` crosses between the two executors.
+#### The end state, and the steps to it
 
-Costs to settle in the plan, before any code: B changes what runs (a source rewrite of approved code: the card must
-show the form that RUNS); a redeclared `const` must not throw across cells; the read-only dialect gains assignment
-to kept names (a dialect extension, adversarial rows); a page-world script's names are the page's to tamper with,
-so B applies to the home context only; the size of what is saved per cell counts against the quota.
+Live names in the home world; data through `ml.vars`; page code only through `ml.page`, with copied arguments and results; `state` removed together with the page's world as the default. Until that flip `state` keeps working and no model-read text advertises it.
+
+- **N1**: the above. Needs neither `ml.vars` nor `ml.page`.
+- **N2**: a script's data names are entries of the `ml.vars` store (section 4), so they survive a reload and Python reads them. If stage 2 is not built by then, N2 builds that one store. An `ml.sh.session()` object, a live name until then, is carried as `{ cwd, env, check }`, marked by our code and never by the value.
+- **N3**: QuickJS, by copy, on N2.
+
+N2 and N3 wait on a sweep after N1.
 
 ## What does not change
 
@@ -250,7 +304,7 @@ so B applies to the home context only; the size of what is saved per cell counts
    the measurement below.
 6. The same `ml` members in Python as in JS, member by member, each by its own plan (Shane: "all the ml. thing
    should just be in python"). `ML_WIRE.md` holds the table of which exist.
-7. Section 9, after 2, if its plan settles the costs.
+7. Section 9: N1 now, ahead of 2 to 5; N2 after 2; N3 after N2.
 
 ## What must be measured before stage 5
 
@@ -267,5 +321,4 @@ sweep kept as a notebook.
   read, or something stricter or looser.
 - The sweep on real sites for stage 5: Shane's to schedule.
 - Section 8's list: archiving a session, a host restart, kept output, the process count.
-- Section 9's costs.
 - Names `ml.vars` and `ml.page` are the working names; a rename is free until stage 4.
