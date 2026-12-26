@@ -397,3 +397,16 @@ test("a person's move put back in the queue is still for the site they asked for
     assert.ok((await answered(w, hash, sending)).sent);
     assert.deepEqual({ tab: w.row(hash).page?.tabId, dropped: (await log(w, hash)).filter(([k]) => k === "move-dropped") }, { tab: 7, dropped: [["move-dropped", "other-site", 8]] });
 });
+
+test("a newer move that takes a waiting one's place is still for the site the person asked for", T, async () => {
+    const { w, hash, r, sending } = await queuedUnderSend(chatSend);
+    assert.ok((await move(w, hash, 10)).data?.queued);
+    assert.equal(await queuedTab(w, hash), 10, "it waits in the older one's place");
+    const url = "https://elsewhere.example/";
+    w.tabs.find((t) => t.id === 10).url = url;
+    w.bg.commit(10, { documentId: "doc-10b", url });
+    r.answer(UNREADABLE);
+    await answered(w, hash, sending);
+    await ticks(300);
+    assert.deepEqual({ tab: w.row(hash).page?.tabId, dropped: (await log(w, hash)).filter(([k]) => k === "move-dropped") }, { tab: 7, dropped: [["move-dropped", "other-site", 10]] });
+});
