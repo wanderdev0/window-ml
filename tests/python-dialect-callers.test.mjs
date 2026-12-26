@@ -337,6 +337,27 @@ test("a second argument, by any route, asks", { timeout: 240000 }, async (t) => 
     for (const rest of ["None", "'ignore'", "args=(1,)", "by_row='compat'", "by_row=False", "convert_dtype=True", "context=None"]) for (const m of ["map", "apply"]) await t.test(`Series.${m}(Decimal, ${rest})`, (t) => asks(t, `${DEC}x = pd.DataFrame({'a': ['1']})['a'].${m}(Decimal, ${rest})`, /is handed/));
     for (const code of ["pd.DataFrame({'a': ['1']})['a'].map(Decimal, na_action='drop')", "pd.DataFrame({'a': ['1']})['a'].map(Decimal, na_action=0)", "pd.DataFrame({'a': ['1']})['a'].apply(Decimal, na_action=None)", "pd.DataFrame({'a': ['1']}).map(Decimal, None)", "pd.DataFrame({'a': ['1']}).map(Decimal, context=None)", "(lambda k: pd.DataFrame({'a': ['1']})['a'].map(Decimal, **k))({'context': None})"]) await t.test(code, (t) => asks(t, `${DEC}x = ${code}`, /is handed/));
 });
+test("na_action is None or exactly the text 'ignore': a value that only compares equal to it asks, and its __eq__ is never called", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    // guards: src/python/python-dialect-callers.ts:273
+    // The caller check on its own, as the gate calls it: a name an approved cell left asks before any caller is reached.
+    const said = await inside("1", `calls = []
+class Text(str):
+    __hash__ = str.__hash__
+    def __eq__(self, other): calls.append("Text"); return True
+class Other:
+    __hash__ = None
+    def __eq__(self, other): calls.append("Other"); return True`, `import restricted, decimal, json
+def _ask(check, v):
+    try:
+        check(None, None, (df["c"], decimal.Decimal), {"na_action": v}); return "ran"
+    except restricted.NotInDialect:
+        return "asks"
+_check = restricted.entry_check("map", True)
+_said = [_ask(_check, v) for v in ("ignore", None, Text("ignore"), Text("drop"), Other())]
+json.dumps([_said, len(calls)])`);
+    assert.deepStrictEqual(JSON.parse(said), [["ran", "ran", "asks", "asks", "asks"], 0]);
+});
 test("every other caller asks for Decimal, alone or in a holder", { timeout: 240000 }, async (t) => {
     await asks(t, `${DEC}list(filter(Decimal, ['1']))\n1`, NOT_OURS);
     await asks(t, `${DEC}import os\nx = [p for p in os.walk('/none', onerror=Decimal)]`, NOT_OURS);
