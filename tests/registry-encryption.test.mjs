@@ -363,7 +363,7 @@ test("an entry that cannot be read has its name compared, and no value", async (
     assert.ok((await op("add", "UNREAD_KEY", "abcdefgh")).data, "entered again");
 });
 
-test("upgrade: a stored pair whose name is its value loads, is scrubbed, is encrypted with the rest and can be removed", async () => {
+test("upgrade: a stored pair whose name is its value loads, is scrubbed, is encrypted with the rest and can be removed, and then its name takes a new value", async () => {
     const PAIR = { name: "SAME_TEXT_1", value: "SAME_TEXT_1" };
     await start([PAIR, B]);
     assert.equal(await crossed(PAIR, B), marks(PAIR, B));
@@ -371,8 +371,10 @@ test("upgrade: a stored pair whose name is its value loads, is scrubbed, is encr
     assert.ok(!text().includes(B.value), "control: stored encrypted");
     await start();
     assert.equal(await crossed(PAIR, B), marks(PAIR, B));
+    assert.deepEqual(await op("add", PAIR.name, "abcdefgh"), NAME_IS_A_VALUE, "not replaced in place");
     assert.deepEqual((await op("remove", PAIR.name)).data.names, [B.name]);
     assert.equal(await crossed(B), marks(B));
+    assert.deepEqual((await op("add", PAIR.name, "abcdefgh")).data.names, [B.name, PAIR.name], "its name is free once it is gone");
 });
 
 // --- what cannot be read, and why ---
