@@ -18,7 +18,7 @@ const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister, fmtBytes, processTable } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_AGE_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, memoryCapFor, memoryCapOf, memoryCeiling, memorySampleMs, samplePeak, footprintReaderExpected, MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM, MEMORY_CEILING_MAX, MEMORY_CEILING_FRACTION, MEMORY_SAMPLE_FAR_MS, MEMORY_SAMPLE_NEAR_MS, MEMORY_GROWTH_NEAR, trackTree, treeLive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine, SHORT_MEMORY_BYTES, SHORT_CAP_MS, SHORT_COMMANDS, shortCommandFor, capStopReason } = await import(SLOT);
+const { filesIn, jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_AGE_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, memoryCapFor, memoryCapOf, memoryCeiling, memorySampleMs, samplePeak, footprintReaderExpected, MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM, MEMORY_CEILING_MAX, MEMORY_CEILING_FRACTION, MEMORY_SAMPLE_FAR_MS, MEMORY_SAMPLE_NEAR_MS, MEMORY_GROWTH_NEAR, trackTree, treeLive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine, SHORT_MEMORY_BYTES, SHORT_CAP_MS, SHORT_COMMANDS, shortCommandFor, capStopReason } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -172,6 +172,12 @@ test("classOf: the runner is a suite (by genre), named test files are files, any
         ["node scripts/test.mjs --jobs 4", "suite"],
         ["node scripts/test.mjs --jobs 4 core", "suite:core"],
         ["npm test", "suite"],
+        ["npm test -- --jobs 4", "suite"],
+        ["npm test -- core", "suite:core"],
+        ["npm run test -- core", "suite:core"],
+        ["npm test -- --files tests/a.test.mjs", "files"],
+        ["node scripts/test.mjs --files tests/a.test.mjs", "files"],
+        ["node scripts/test.mjs --jobs 2 --files a.test.mjs b.test.mjs", "files"],
         ["npm run test:core", "suite:core"],
         ["npm run test:python", "suite:python"],
         ["node --import tsx --test tests/test-slot.test.mjs", "files"],
@@ -189,6 +195,52 @@ test("classOf: the runner is a suite (by genre), named test files are files, any
     ];
     for (const [shape, want] of table) assert.equal(classOf(shape), want, String(shape));
     assert.equal(classOf(shapeOf([process.execPath, "/w/clone/scripts/test.mjs", "core"], "/w/clone")), "suite:core", "from a real command in any clone");
+});
+
+test("priceFor: a run of named files is priced by the runs that name about as many, and not by the suites", () => {
+    // guards: scripts/test-slot.mjs priceFor, classOfFootprint
+    const names = (n, x = "f") => Array.from({ length: n }, (_, i) => `tests/${x}${i}.test.mjs`).join(" ");
+    const suites = Array.from({ length: 40 }, () => fp("unit", 5, 8 * GB, "node scripts/test.mjs"));
+    // As a copy before this rule recorded them: a suite named after the first file.
+    const old = (n, peak) => Array.from({ length: 8 }, (_, i) => { const shape = `node scripts/test.mjs --files ${names(n, `o${i}x`)}`; return { ...fp("unit", 1, peak, shape), class: `suite:tests/o${i}x0.test.mjs` }; });
+    const history = [...old(1, 1 * GB), ...old(3, 2 * GB), ...old(6, 3 * GB), ...old(9, 6 * GB), ...suites];
+    const total = (n, cmd = "node --import tsx --test") => { const p = priceFor(history, { kind: "unit", shape: `${cmd} ${names(n, "new")}` }); return [p.from, (p.base + p.slope) / GB]; };
+    for (const [n, gb] of [[1, 1], [2, 2], [3, 2], [4, 3], [6, 3], [7, 6], [30, 6]]) for (const cmd of ["node --import tsx --test", "node scripts/test.mjs --files", "npm test -- --files"]) {
+        const [from, price] = total(n, cmd);
+        assert.equal(from, "files", `${cmd} ${n}`);
+        assert.ok(Math.abs(price - gb) < 0.01, `${cmd} with ${n} file(s): ${price} GB`);
+    }
+    const few = priceFor([...history.slice(1)], { kind: "unit", shape: `node --test ${names(1, "new")}` });
+    assert.equal(few.from, "class", "seven runs alike are not enough: every run of named files counts");
+    const cut = priceFor(history, { kind: "unit", shape: "node --import …+8 #01760807", cls: "files", files: 1 });
+    assert.ok(Math.abs(cut.base + cut.slope - GB) < 0.01 * GB, "the number the job recorded wins over a shape that lost its names");
+    assert.equal(priceFor(history, { kind: "unit", shape: "node scripts/test.mjs" }).base > 5 * GB, true, "a whole suite keeps its price");
+});
+
+test("a footprint records how many files its run named, and the next run whose shape lost them is priced by that number", () => {
+    // guards: scripts/test-slot.mjs readKind (job.files), the footprint line's files
+    const dir = tmpDir(), deps = laptop(20 * GB, { cap: 1 }), tree = { clone: "/work/clone-a", head: "h", dirty: null };
+    const cmd = (i, n) => ["node", "--import", `./${"long/".repeat(60)}${i}.mjs`, "--test", ...Array.from({ length: n }, (_, k) => `tests/r${i}x${k}.test.mjs`)];
+    let i = 0;
+    const run = (n, peak) => { const t = submit({ cmd: cmd(i++, n), mode: "attached", dir, deps, tree }).ticket; edit(dir, t, (j) => { j.grantedAt = new Date(Date.now() - 60_000).toISOString(); }); finish(t, 0, { dir, deps, peak }); };
+    for (let k = 0; k < 8; k++) { run(1, GB); run(9, 6 * GB); }
+    const lines = fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.deepEqual(lines.map((l) => l.files), Array.from({ length: 8 }, () => [1, 9]).flat());
+    assert.deepEqual([...new Set(lines.map((l) => filesIn(l.shape)))], [null], "the shapes alone do not tell");
+    const real = { memory: deps.memory, maxRuns: 3, resident: () => 0, startTime: deps.startTime };
+    const sizing = (n) => { const t = submit({ cmd: cmd(i++, n), mode: "attached", dir, deps: real, tree }).ticket, { sizing: s } = look(t, { dir, deps: real }).job; cancel(t, { dir, deps: real }); return s; };
+    for (const [n, gb] of [[1, 1], [9, 6]]) { const s = sizing(n); assert.equal(s.from, "files"); assert.ok(Math.abs(s.base + s.slope - gb * GB) < 0.01 * GB, `${n} file(s): ${(s.base + s.slope) / GB} GB`); }
+});
+
+test("a run recorded as a whole suite by `npm test -- core` counts for that genre, and a sample by file count keeps the fixed slope", () => {
+    const asSuite = Array.from({ length: 3 }, () => ({ ...fp("unit", 2, 2 * GB, "npm test -- core"), class: "suite" }));
+    assert.deepEqual([priceFor(asSuite, { kind: "unit", shape: "node scripts/test.mjs core" })].map((p) => [p.from, p.measured]), [["class", 3]]);
+    const steep = Array.from({ length: 8 }, (_, i) => fp("unit", 1 + (i % 4), (1 + (i % 4)) * GB, `node --test tests/s${i}.test.mjs`));
+    assert.deepEqual([priceFor(steep, { kind: "unit", shape: "node --test tests/new.test.mjs" })].map((p) => [p.from, p.slope]), [["files", SLOPE_DEFAULT]]);
+});
+
+test("filesIn counts the files a shape names, with those a long shape dropped", () => {
+    for (const [shape, n] of [["node --test tests/a.test.mjs", 1], ["node --test tests/a.test.mjs tests/b.test.js tests/a.test.mjs", 2], ["node --test tests/a.test.mjs …+4 #0123abcd", 5], ["node scripts/test.mjs", null], [null, null]]) assert.equal(filesIn(shape), n, String(shape));
 });
 
 test("priceFor: a run naming test files gets the defaults, not the kind's suite-heavy history, until files-class history exists", () => {

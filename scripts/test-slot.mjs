@@ -435,16 +435,28 @@ export function shapeOf(cmd, clone, max = SHAPE_MAX) {
     return `${kept.join(" ")} …+${dropped.length} #${createHash("sha256").update(dropped.join(" ")).digest("hex").slice(0, 8)}`;
 }
 
-/** The class of a command shape: `suite` or `suite:<genre>` for the runner (`scripts/test.mjs [genre]`, `npm test`, `npm run test:<genre>`),
- *  `files` when it runs named test files (`--test` and `tests/…` paths), else null. Commands of a class cost alike though no two are the same shape. */
+/** The class of a command shape: `suite` or `suite:<genre>` for the runner (`scripts/test.mjs [genre]`, `npm test [-- genre]`, `npm run test:<genre>`),
+ *  `files` when it runs named test files (the runner's `--files`, or `--test` and `tests/…` paths), else null. Commands of a class cost alike though no two are the same shape. */
 export function classOf(shape) {
     if (!shape) return null;
     const t = String(shape).split(/\s+/), at = t.findIndex((a) => /(^|\/)scripts\/test\.mjs$/.test(a));
-    if (at >= 0) { const rest = t.slice(at + 1), g = rest.find((a, i) => !a.startsWith("-") && !/^--jobs$/.test(rest[i - 1] ?? "") && !/^\d+$/.test(a)); return g ? `suite:${g}` : "suite"; }
-    if (t[0] === "npm" && t[1] === "test") return "suite";
+    const npm = t[0] === "npm" && (t[1] === "test" ? 2 : t[1] === "run" && t[2] === "test" ? 3 : 0);
+    if (at >= 0 || npm) { const rest = t.slice(at >= 0 ? at + 1 : npm); if (rest.includes("--files")) return "files"; const g = rest.find((a, i) => !a.startsWith("-") && !/^--jobs$/.test(rest[i - 1] ?? "") && !/^\d+$/.test(a)); return g ? `suite:${g}` : "suite"; }
     if (t[0] === "npm" && t[1] === "run" && /^test:./.test(t[2] ?? "")) return `suite:${t[2].slice(5)}`;
     return t.includes("--test") && /(^|\s)"?tests\/[^"]*?\.(test|spec)\.[mc]?[jt]sx?(?=["\s]|$)/.test(String(shape)) ? "files" : null;
 }
+
+/** The class of a footprint line. A copy from before runs were priced by file count recorded a run of the runner's `--files` as a suite named after its first file, and every
+ *  `npm test -- …` as the whole suite: those are read from their shape again. */
+const classOfFootprint = (f) => (f.class == null || (/^suite/.test(f.class) && /\s--files(\s|$)|^npm (run )?test --\s/.test(f.shape ?? "")) ? classOf(f.shape) : f.class);
+
+/** How many test files a shape names, those a long shape dropped (`…+<n>`) included, or null when it names none. */
+export function filesIn(shape) {
+    const named = new Set(String(shape ?? "").match(/[\w./-]+\.test\.[cm]?[jt]s\b/g) ?? []).size;
+    return named ? named + Number(/…\+(\d+) #/.exec(shape)?.[1] ?? 0) : null;
+}
+/** Runs of named files that cost alike, by how many they name: 1, 2 to 3, 4 to 6, or more. */
+const filesBucket = (n) => (n == null ? null : n <= 1 ? 1 : n <= 3 ? 3 : n <= 6 ? 6 : Infinity);
 
 /** This repo's test runner and the test-file argument shapes a unit job may name. A file is an allowlist of
  *  characters, so a glob or extglob (`@(a|b).test.mjs`) is refused and the shape falls back to unknown. */
@@ -598,7 +610,8 @@ function fitSlope(points) {
 /**
  * The price of a run of `kind` and `shape` from the footprint lines `footprints` (every kind, oldest first):
  * `{ base, slope, measured, from }`. The sample is the shape's last FOOTPRINTS_USED footprints when there are at least
- * SHAPE_MIN (`from: "shape"`), else those of the same CLASS (`classOf`: `suite:core`, `suite`, `files`) when there are at least
+ * SHAPE_MIN (`from: "shape"`), else, for a run that names test files, those of the runs that name about as many
+ * ({@link filesBucket}) when there are at least SLOPE_MIN_POINTS (`"files"`, always with SLOPE_DEFAULT), else those of the same CLASS (`classOf`: `suite:core`, `suite`, `files`) when there are at least
  * SHAPE_MIN (`"class"`), else, for a run that names test files, the defaults (the kind's history is dominated by suites), else the
  * kind's last FOOTPRINTS_USED (`"kind"`; a footprint from before shapes counts only
  * here), else the defaults (`"default"`); a batch kind with none of its own takes the unit sample, `measured: 0`. The
@@ -610,7 +623,7 @@ function fitSlope(points) {
  * PYTHON_CLASS is priced by the worker, with no base: PYTHON_FIRST_PRICE until SLOPE_MIN_POINTS runs of the class, unit
  * or batch, were recorded from LIMIT_VERSION on (`"first"`), then the p90 of their peak per worker (`"class"`).
  */
-export function priceFor(footprints, { kind, shape = null, cls: given } = {}) {
+export function priceFor(footprints, { kind, shape = null, cls: given, files = null } = {}) {
     const usable = (f) => f && Number.isFinite(f.peakRss) && f.peakRss > 0 && Number.isFinite(f.jobs) && f.jobs > 0;
     const of = (k, keep = () => true) => footprints.filter((f) => f?.kind === k && usable(f) && keep(f)).slice(-FOOTPRINTS_USED);
     // The class read from the whole command at submit, when known: a long shape may have lost the paths classOf reads.
@@ -622,19 +635,22 @@ export function priceFor(footprints, { kind, shape = null, cls: given } = {}) {
     }
     let sample = [], from = "default";
     const mine = shape ? of(kind, (f) => f.shape === shape) : [];
-    const sameClass = cls ? of(kind, (f) => (f.class ?? classOf(f.shape)) === cls) : [];
+    const sameClass = cls ? of(kind, (f) => classOfFootprint(f) === cls) : [];
+    const bucket = cls === "files" ? filesBucket(files ?? filesIn(shape)) : null;
+    const alike = bucket == null ? [] : of(kind, (f) => classOfFootprint(f) === cls && filesBucket(f.files ?? filesIn(f.shape)) === bucket);
     if (mine.length >= SHAPE_MIN) { sample = mine; from = "shape"; }
+    else if (alike.length >= SLOPE_MIN_POINTS) { sample = alike; from = "files"; }
     else if (sameClass.length >= SHAPE_MIN) { sample = sameClass; from = "class"; }
     else if (cls === "files") from = "default";
     else if (of(kind).length) { sample = of(kind); from = "kind"; }
     else if (kind === "batch") return { ...priceFor(footprints, { kind: "unit" }), measured: 0 };
     if (!sample.length) return { base: BASE_DEFAULT, slope: SLOPE_DEFAULT, measured: 0, from };
-    const fitted = fitSlope(sample), slope = fitted == null ? SLOPE_DEFAULT : Math.min(SLOPE_MAX, Math.max(SLOPE_MIN, fitted));
+    const fitted = from === "files" ? null : fitSlope(sample), slope = fitted == null ? SLOPE_DEFAULT : Math.min(SLOPE_MAX, Math.max(SLOPE_MIN, fitted));
     return { base: p90(sample.map((f) => Math.max(0, f.peakRss - slope * f.jobs))), slope, measured: sample.length, from };
 }
 
 /** The price of a run of a kind and shape from this queue's footprints file (see `priceFor`). */
-export const priceIn = (kind, shape, dir = slotDir(), cls = undefined) => priceFor(readFootprints(dir), { kind, shape, cls });
+export const priceIn = (kind, shape, dir = slotDir(), cls = undefined, files = null) => priceFor(readFootprints(dir), { kind, shape, cls, files });
 
 /** Every parsable line of the footprints file, oldest first. */
 function readFootprints(dir) {
@@ -688,7 +704,7 @@ const isHeld = (job, now) => job.hold != null && Date.parse(job.hold.until) > no
 /** A unit price is floored so its one-worker booking is never below what a node:test tree measures (`UNIT_ONE_WORKER_MIN`); base carries whatever the slope leaves. */
 const floorUnit = (price) => ({ ...price, base: Math.max(price.base, Math.max(0, UNIT_ONE_WORKER_MIN - price.slope)) });
 /** A job's price (`{ base, slope, measured, from }`) and worker cap, measured from the footprints. */
-const readKind = (job, m, dir) => { const p = priceIn(job.kind, job.shape, dir, job.class); return { ...(job.kind === "unit" ? floorUnit(p) : p), cap: capFor(job.kind, m.cores ?? os.cpus().length) }; };
+const readKind = (job, m, dir) => { const p = priceIn(job.kind, job.shape, dir, job.class, job.files); return { ...(job.kind === "unit" ? floorUnit(p) : p), cap: capFor(job.kind, m.cores ?? os.cpus().length) }; };
 /** A test's injected figure as a price: `price`, or `perWorker` (a base of 0 and that a worker). */
 const injected = (k) => ({ ...(k.price ?? { base: 0, slope: k.perWorker }), cap: k.cap });
 /** A job's price and cap under a reading: injected by `deps.kind` or the reading itself in tests, else measured; the
@@ -1464,7 +1480,7 @@ export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, 
         try { fs.appendFileSync(path.join(dir, "short-runs.jsonl"), `${JSON.stringify({ at: rec.endedAt, ticket: rec.ticket, waitMs: Date.parse(rec.grantedAt) - Date.parse(rec.submittedAt), durationMs: rec.durationMs, state: rec.state, exit: rec.exit, ...(rec.capMs ? { capMs: rec.capMs } : {}), ...(rec.shape ? { shape: rec.shape } : {}) })}\n`); } catch { /* unlogged */ }
     }
     if (!overCap && rec?.kind !== "short" && rec?.state === "done" && rec.exit != null && rec.peakRss && rec.durationMs >= MEASURE_MIN_MS && rec.jobs) {
-        try { fs.appendFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: rec.endedAt, kind: rec.kind, jobs: rec.jobs, peakRss: rec.peakRss, ...(rec.peakAtMs != null ? { peakAtMs: rec.peakAtMs } : {}), perWorker: Math.round(rec.peakRss / rec.jobs), ...(rec.shape ? { shape: rec.shape } : {}), ...((rec.class ?? classOf(rec.shape)) ? { class: rec.class ?? classOf(rec.shape) } : {}), sv: SCRIPT_VERSION, runs: rec.peakRuns ?? 1, durationMs: rec.durationMs, exit: rec.exit, ...(rec.kind === "batch" && rec.durationMs > BATCH_OVERRUN_MS ? { overran: true } : {}), ticket })}\n`); } catch { /* unmeasured */ }
+        try { fs.appendFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: rec.endedAt, kind: rec.kind, jobs: rec.jobs, peakRss: rec.peakRss, ...(rec.peakAtMs != null ? { peakAtMs: rec.peakAtMs } : {}), perWorker: Math.round(rec.peakRss / rec.jobs), ...(rec.shape ? { shape: rec.shape } : {}), ...((rec.class ?? classOf(rec.shape)) ? { class: rec.class ?? classOf(rec.shape) } : {}), ...(rec.files != null ? { files: rec.files } : {}), sv: SCRIPT_VERSION, runs: rec.peakRuns ?? 1, durationMs: rec.durationMs, exit: rec.exit, ...(rec.kind === "batch" && rec.durationMs > BATCH_OVERRUN_MS ? { overran: true } : {}), ticket })}\n`); } catch { /* unmeasured */ }
     }
     return rec;
 }
