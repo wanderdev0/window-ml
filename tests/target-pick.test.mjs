@@ -348,6 +348,7 @@ test("the picker's No tab note carries the runtime's release figure", async () =
         await act(async () => { await store.settled(); });
         await act(async () => { root.querySelector("button.tp-pill").click(); });
         await act(async () => { [...root.querySelectorAll('[role="option"]')].find((o) => o.textContent.startsWith("No tab")).click(); });
+        assert.equal(pick.noTabInfo, null, "the words for an info button are for a start, not for a detach");
         return root.querySelector('[data-field="no-tab"]')?.textContent;
     };
     assert.equal(await noteFor({ releaseGraceMin: 10 }), noTabTipDetach(10));
