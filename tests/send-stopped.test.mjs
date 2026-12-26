@@ -750,3 +750,11 @@ test("a Stop on a session whose page was handed a message on the second try, and
     answer.release();
     assert.deepEqual({ stopped, sent: (await sending).ok }, { stopped: NOTHING, sent: true });
 });
+
+test("a Stop on a session that takes a message back while the page's content scripts are put back says it stopped something", T, async () => {
+    const { w, hash } = await pageBuilt();
+    let stopped;
+    pageNotListening(w, { putBack: async () => { stopped = await stopChat(w, hash); } });
+    const answer = await w.command(sendCommand(hash));
+    assert.deepEqual({ stopped: stopped?.ok, ...code(answer) }, { stopped: true, code: "conflict", said: ONE });
+});
