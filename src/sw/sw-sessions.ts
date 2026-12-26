@@ -81,7 +81,7 @@ import { shellCapabilities, refreshShell, onShellStatus, hostMissing, hostIsOutd
 import { folderRecordFits, type SessionFolder } from "../archive/folder-record";
 import { keptEvent } from "./sw-asks";
 import { onRegistryChanged, registryStateNow } from "./sw-secret-registry";
-import { coveredBy, onPrivacyChange, placementRefusal, privacyState, tabCovered, urlCovered, type PrivacyState } from "./sw-privacy";
+import { coveredBy, coveredNow, onPrivacyChange, placementRefusal, privacyState, tabCovered, urlCovered, type PrivacyState } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
 import { type WorkerClaim, eventSession, pageMayWrite } from "../event-admission";
 import { approvalFor } from "./sw-start-approval";
@@ -723,10 +723,13 @@ export function configureSessionCommands(run: RunDeps): void {
         runPolicyLabels: (hash) => runPolicies(hash).map((p) => p.label),
         archivedPolicyLoss,
         noteResumed: (hash, tabId, note) => {
+            // On a covered tab the row takes the tab and no address, as a move onto one does (`placeOnTab`).
+            const covered = tabId != null && coveredNow(tabId);
             ingestSessionEvent(
-                { kind: "session-resumed", ts: Date.now(), save: false, session: { hash, turn: 0 }, ...note },
+                { kind: "session-resumed", ts: Date.now(), save: false, session: { hash, turn: 0 }, ...note, ...(covered ? { url: undefined } : {}) },
                 { tabId, trusted: true },
             );
+            if (covered) { const row = sessionServer.onTab(hash, tabId, {}); if (row?.saved) sessionStore?.putSummary(row); }
         },
         openTab: async (url) => {
             // Privacy mode, "all tabs" (gate 7): no run opens a tab, a resume's included.
@@ -1669,6 +1672,7 @@ export async function refilePageStart(origin: string, runId: string, tabId: numb
     if (!HASH_RE.test(runId) || runId.startsWith(PAGE_KEY_PREFIX)) return;
     const key = await pageSessionKeyCached(origin, runId);
     const row = sessionServer.index.get(key);
+    if (coveredNow(tabId)) return;   // the row stays where it is, with no page shown
     if (!row || row.origin !== origin || row.saved) return;
     const held = sessionServer.index.heldEvents(key)?.events ?? [];
     sessionServer.remove(row.id);
