@@ -821,13 +821,15 @@ draws COMPUTED ([Python results as a view's data](#python-results-as-a-views-dat
 ### The shape of the function (PROPOSED)
 
 ```js
-const r = await ml.view.compile(template, [handle], { name });   // name optional
+const r = await ml.view.compile(template, handle, { name });            // name optional; [handle] is accepted too
+const r = await ml.view.compile({ template, tokens: [handle], name });  // the same call, with the tool's arguments
 // compiled:     { view: "@view:<id>", handle: "@tool:<id>", name?: "<name>", requires: "<shape>", draws: "<outline>" }
 // not compiled: { errors: [{ line, col, text }], more: 0 }
 ```
 
 - `template` is the TSX text or a `/files` path to it ([Scopes](#scopes-where-a-template-lives)); `handle` is a token
-  string or an `ml.*` result object (above). One handle in slice 1, as for the tool.
+  string, a list of exactly one, or an `ml.*` result object (above). One handle in slice 1, as for the tool: an empty
+  list, or one of several strings, is refused with a sentence that says so (`ISO_REFUSED.viewOneHandle`).
 - The result keeps the [two levels](#two-levels) and carries the same facts as the tool's answer, as fields. No value
   of the output is in it.
 - Applying from code: the embed string `![caption](@tool:<id> | view:<view-id>)`, added to the answer set with
@@ -876,9 +878,15 @@ Built in slice 1's PR 4 (`exec-routing.ts`, `sw-isolated-exec.ts`, `iso-channel.
   none, and the isolated world binds it only when it was read off the script.
 - The world sends the template and one handle string over the exec's channel (op `view`, on the pointer reads'
   budget): a string as written, or a result object's own `token` DATA field, read once by its descriptor so a getter
-  never runs. Anything else crosses as nothing, and the call is refused: "ml.view.compile takes a handle: an
-  @tool:<id> string, or a result object with a token field." A plain value binds from the embed's PR on (the red-team
+  never runs. Anything else crosses as nothing, and the call is refused with a sentence
+  that asks for a handle and says how to get one (`ISO_REFUSED.viewHandle`). A plain value binds from the embed's PR on (the red-team
   row "A plain value where a handle is expected"). The channel refuses a template past 64 KiB unparsed.
+- The call also takes one object with the tool's own arguments, `{ template, tokens, name }`, where `token` or `data`
+  may name the handle; each is read off its own data field. The first of `tokens`, `token`, `data` that is present names the
+  handle, and no other field is read; a getter on any field is not called. It is the same request, so it binds nothing the positional form does not.
+- Three mistakes several models made get their own sentence, in the world, before anything is asked: a template that
+  is not a string (`ISO_REFUSED.viewTemplate`), JSX outside quotes in a form that is not read as a string ("A template
+  written as JSX", above), which is a syntax error (`VIEW_JSX_HINT`, beside the engine's own), and a call nobody awaited, which prints `ISO_REFUSED.viewAwait` in place of `{}`.
 - The worker resolves the handle by exact id only (`heldValues`): `TokenStore.get` also resolves a tool alias and a
   label, and a handle never does. A label or alias gets the shape sentence, the same bytes whether or not the run holds
   it; a token-shaped id the run does not hold gets `unknown handle <h>`.

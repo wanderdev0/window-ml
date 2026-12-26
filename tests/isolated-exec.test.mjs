@@ -514,6 +514,22 @@ test("an exec naming ml.view asks the person, runs isolated, and compiles in the
     assert.match(results[0], /Ran in an isolated world because it compiles views through ml\.view/);
 });
 
+test("a view's template written as bare JSX in a form that is not read as a string fails with the engine's error and the sentence saying the template is a string", T, async () => {
+    const { VIEW_JSX_HINT } = await import("../src/sw/sw-isolated-exec.ts");
+    const { results } = await isoRun([`return await ml.view.compile(({ data }) => { return <Text>{data.a}</Text>; }, "@tool:a1b2c3d")`], { us: true, auto: true });
+    assert.match(results[0], /^Error: .*Unexpected token '<'/, results[0]);
+    assert.ok(results[0].includes(`\n${VIEW_JSX_HINT}\n`), results[0]);
+});
+
+test("a script whose bare template was read as a string, and which then throws a syntax error of its own, is not told to quote the template", T, async () => {
+    const { VIEW_JSX_HINT } = await import("../src/sw/sw-isolated-exec.ts");
+    const { TEMPLATE_AS_STRING_NOTE } = await import("../src/sw/exec-source.ts");
+    const { results } = await isoRun([`await ml.view.compile(({ data }) => <Text>{data.a}</Text>, "@tool:a1b2c3d"); return JSON.parse("<");`], { us: true, auto: true });
+    assert.match(results[0], /^Error: .*SyntaxError: Unexpected token '<'/, results[0]);
+    assert.ok(!results[0].includes(VIEW_JSX_HINT), results[0]);
+    assert.ok(results[0].includes(TEMPLATE_AS_STRING_NOTE), results[0]);
+});
+
 test("with no isolated world, an exec naming ml.view is refused and nothing runs, in no world", T, async () => {
     const { results, log, injected, toPage } = await isoRun([`return await ml.view.compile("x", "@tool:a1b2c3d")`], { us: "off" });
     assert.equal(injected.length, 0);
