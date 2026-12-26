@@ -8151,6 +8151,70 @@ test("the start page's box is drawn over the tray tucked under it, and the tray 
     await page.close();
 });
 
+test("the start page stands below the top, its switch centred over the box, the tray narrower than it and the foot keeping its height", async () => {
+    const { page, errors } = await open(DESKTOP);
+    await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Model:/ })).toBeVisible();
+    const m = await page.evaluate(() => {
+        const r = (s) => document.querySelector(s).getBoundingClientRect();
+        const start = r(".chat-start-page"), kind = r(".chat-start-kind"), box = r(".chat-start-box"), tray = r(".chat-start-tray");
+        return { above: kind.top - start.top, offCentre: Math.abs((kind.left + kind.right) / 2 - (box.left + box.right) / 2), ofBox: kind.width / box.width,
+            inLeft: tray.left - box.left, inRight: box.right - tray.right, foot: r(".chat-start-foot").height };
+    });
+    expect(m.above, "room above the switch").toBeGreaterThan(100);
+    expect(m.offCentre).toBeLessThanOrEqual(1);
+    // Centred by being its own width there, not by being stretched across the column.
+    expect(m.ofBox, "the switch's width as a share of the box's").toBeLessThan(0.5);
+    expect(m.inLeft).toBeGreaterThanOrEqual(8);
+    expect(m.inRight).toBeGreaterThanOrEqual(8);
+    expect(m.foot).toBeGreaterThanOrEqual(32);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the start page at 390px with long names: attach and send stay round, and the tray's pickers stay inside it @mobile", async () => {
+    const { page, errors } = await open(PHONE, "", null, true);
+    await page.evaluate(() => {
+        const f = globalThis.__chatFake;
+        f.tabs[0].title = "Quarterly invoice reconciliation dashboard - Acme Finance Portal";
+        f.models[0].id = "qwen3.8-flash-next-extra-long-name-with-a-longer-tail-still:vision";
+        f.setRuntime("laptop", { name: "The very long named workstation in the back office" });
+    });
+    await page.locator(".chat-start").first().tap();
+    await expect(page.getByRole("button", { name: /^Where it runs/ })).toContainText("Quarterly");
+    await expect(page.getByRole("button", { name: /^Model:/ })).toBeVisible();
+    const m = await page.evaluate(() => {
+        const r = (e) => e.getBoundingClientRect(), tray = r(document.querySelector(".chat-start-tray"));
+        return { squash: [".chat-start-attach", ".chat-start-send"].map((s) => { const b = r(document.querySelector(s)); return b.height - b.width; }),
+            past: [...document.querySelectorAll(".chat-start-tray .tp-pill")].map((e) => r(e).right - tray.right) };
+    });
+    for (const d of m.squash) expect(Math.abs(d), "a round button's height less its width").toBeLessThanOrEqual(1);
+    expect(m.past.length).toBe(2);
+    for (const d of m.past) expect(d, "a picker past the tray's right edge").toBeLessThanOrEqual(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a new tab's URL box takes its whole line in the tray, and a permission notice beside it does not squeeze it", async () => {
+    const { page, errors } = await open(DESKTOP);
+    await beforeDetachedResume(page);
+    await page.getByRole("button", { name: /^Where it runs/ }).click();
+    await page.getByRole("listbox", { name: "Where it runs" }).getByRole("option", { name: "New tab" }).click();
+    const url = page.locator(".chat-start-tray .chat-pick-url");
+    await expect(url).toBeVisible();
+    const share = () => url.evaluate((e) => e.getBoundingClientRect().width / e.parentElement.getBoundingClientRect().width);
+    expect(await share(), "the URL box's share of its line").toBeGreaterThan(0.9);
+    await page.setViewportSize(PHONE);
+    await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", {
+        capabilities: { chat: true, agent: true, tabs: true, blankStart: { url: "https://pages.example/start.html", granted: false, browser: "Brave", extensionId: "zz9" } },
+    }));
+    await page.locator(".chat-start").first().click();
+    await expect(page.getByRole("button", { name: /New tab needs permission/ })).toBeVisible();
+    expect(await url.evaluate((e) => e.getBoundingClientRect().width), "beside the notice").toBeGreaterThanOrEqual(180);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("the start page's tray cuts a long page name only when its row is full", async () => {
     const { page, errors } = await open({ width: 1100, height: 800 });
     const title = "Quarterly invoice reconciliation dashboard - Acme Finance";
