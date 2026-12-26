@@ -7,7 +7,7 @@
 // Faking inside the cell's interpreter is not an option: an approved cell runs any Python and could replace the masker
 // first. Each decoder is imported when a table is read, so the offscreen bundle loads neither until then.
 
-import { fakeSecretBytes, fakeServedBytes, fakeServedText, fakeStrings, type FakedForm } from "../secret-fake";
+import { fakeSecretBytes, fakeServedBytes, fakeServedText, fakeStrings, servedPool, type FakedForm, type ServedPool } from "../secret-fake";
 
 /** A table that holds a registered value in a place a fake cannot be put: the column, and why. */
 export class TableNotFaked extends Error {
@@ -44,8 +44,9 @@ const ARROW = {
  * @param forms the session's forms with their fakes
  * @param text whether the values are text
  * @param fixed what refuses the read when a value becomes shorter and the offsets cannot be changed; absent, they can
+ * @param pool what the table's texts share (`fakeServedText`)
  */
-export function fakeSpans(values: Uint8Array, offsets: { [i: number]: number | bigint }, from: number, to: number, forms: readonly FakedForm[], text: boolean, fixed?: () => Error): void {
+export function fakeSpans(values: Uint8Array, offsets: { [i: number]: number | bigint }, from: number, to: number, forms: readonly FakedForm[], text: boolean, fixed?: () => Error, pool = servedPool()): void {
     const at = (i: number) => Number(offsets[i]);
     if (to <= from) return;
     if (!text) {
@@ -53,9 +54,9 @@ export function fakeSpans(values: Uint8Array, offsets: { [i: number]: number | b
         return;
     }
     const base = at(from), end = at(to), count = to - from;
-    const parts = servedParts(values, at, from, to, forms) ?? Array.from({ length: count }, (_, k) => {
+    const parts = servedParts(values, at, from, to, forms, pool) ?? Array.from({ length: count }, (_, k) => {
         const value = values.subarray(at(from + k), at(from + k + 1));
-        return fakeServedBytes(value, forms) ?? value;
+        return fakeServedBytes(value, forms, { pool }) ?? value;
     });
     if (!parts.length) return;
     const moves = parts.some((p, k) => p.length !== at(from + k + 1) - at(from + k));
@@ -72,14 +73,14 @@ export function fakeSpans(values: Uint8Array, offsets: { [i: number]: number | b
 
 /** The values of a text column masked in one call: each value's masked bytes, none when no value changed, or null when
  *  the values must be masked one by one, as a form or a value holds the NUL they are joined by. */
-function servedParts(values: Uint8Array, at: (i: number) => number, from: number, to: number, forms: readonly FakedForm[]): Uint8Array[] | null {
+function servedParts(values: Uint8Array, at: (i: number) => number, from: number, to: number, forms: readonly FakedForm[], pool: ServedPool): Uint8Array[] | null {
     if (forms.some((f) => f.find.includes("\u0000"))) return null;
     const count = to - from, joined = new Uint8Array(at(to) - at(from) + count - 1);
     for (let i = from, w = 0; i < to; i++) {
         joined.set(values.subarray(at(i), at(i + 1)), w);
         w += at(i + 1) - at(i) + 1;
     }
-    const masked = fakeServedBytes(joined, forms);
+    const masked = fakeServedBytes(joined, forms, { pool });
     if (!masked) return [];
     const parts: Uint8Array[] = [];
     for (let start = 0; start <= masked.length;) {
@@ -91,11 +92,11 @@ function servedParts(values: Uint8Array, at: (i: number) => number, from: number
 }
 
 /** Texts masked as served text, in one call. */
-const servedStrings = (strings: readonly string[], forms: readonly FakedForm[]): string[] => fakeStrings(strings, forms, fakeServedText);
+const servedStrings = (strings: readonly string[], forms: readonly FakedForm[], pool: ServedPool): string[] => fakeStrings(strings, forms, fakeServedText, pool);
 
 /** Whether masking changes any of `strings`. */
-const anyFaked = (strings: readonly string[], forms: readonly FakedForm[]): boolean => {
-    const out = servedStrings(strings, forms);
+const anyFaked = (strings: readonly string[], forms: readonly FakedForm[], pool: ServedPool): boolean => {
+    const out = servedStrings(strings, forms, pool);
     return out.some((s, i) => s !== strings[i]);
 };
 
@@ -119,11 +120,11 @@ interface ArrowField { name: string; metadata?: Map<string, string>; type: { chi
  * @param forms the session's forms with their fakes
  * @throws {TableNotFaked} naming the first such name, or saying the metadata holds one
  */
-function refuseHeldNames(names: readonly string[], metadata: readonly string[], forms: readonly FakedForm[]): void {
-    const faked = servedStrings(names, forms);
+function refuseHeldNames(names: readonly string[], metadata: readonly string[], forms: readonly FakedForm[], pool: ServedPool): void {
+    const faked = servedStrings(names, forms, pool);
     const named = names.findIndex((n, i) => faked[i] !== n);
     if (named >= 0) throw new TableNotFaked(JSON.stringify(faked[named]), "named with a registered value");
-    if (anyFaked(metadata, forms)) throw new TableNotFaked("metadata", "a schema's or a field's metadata holding a registered value");
+    if (anyFaked(metadata, forms, pool)) throw new TableNotFaked("metadata", "a schema's or a field's metadata holding a registered value");
 }
 
 /**
@@ -143,7 +144,8 @@ export async function fakeArrow(buffer: ArrayBuffer, forms: readonly FakedForm[]
     const walk = (fields: readonly ArrowField[]) => { for (const f of fields) { names.push(f.name); meta(f.metadata); if (f.type.children) walk(f.type.children); } };
     meta(table.schema.metadata);
     walk(table.schema.fields as unknown as ArrowField[]);
-    refuseHeldNames(names, metadata, forms);
+    const pool = servedPool();
+    refuseHeldNames(names, metadata, forms, pool);
     const seen = new Set<unknown>();
     const visit = (d: ArrowData, column: string): void => {
         if (seen.has(d)) return;
@@ -158,10 +160,10 @@ export async function fakeArrow(buffer: ArrayBuffer, forms: readonly FakedForm[]
             const offsets = id === 15 ? Float64Array.from({ length: d.offset + d.length + 1 }, (_, i) => i * width) : d.valueOffsets;
             // Offsets the reader copied out of the table (their buffer alone was compressed) cannot be moved in it.
             const copied = offsets && id !== 15 && offsets.buffer !== buffer ? compressed : undefined;
-            if (offsets) fakeSpans(d.values, offsets as { [i: number]: number | bigint }, d.offset, d.offset + d.length, forms, ARROW.text.has(id), copied);
+            if (offsets) fakeSpans(d.values, offsets as { [i: number]: number | bigint }, d.offset, d.offset + d.length, forms, ARROW.text.has(id), copied, pool);
         } else if (ARROW.views.has(id)) {
             const got = [...makeVector(d as never)].map((v) => v == null ? "" : typeof v === "string" ? v : new TextDecoder().decode(v as Uint8Array));
-            if (anyFaked(got, forms)) throw new TableNotFaked(column, String(d.type));
+            if (anyFaked(got, forms, pool)) throw new TableNotFaked(column, String(d.type));
         } else if (!ARROW.containers.has(id) && !ARROW.unsearched.has(id)) {
             throw new TableNotFaked(column, `${d.type}, a type this read does not search`);
         }
@@ -220,7 +222,8 @@ export async function fakeParquet(buffer: ArrayBuffer, forms: readonly FakedForm
     const everyName: string[] = [];
     const walk = (n: typeof tree) => { for (const c of n.children) { everyName.push(c.element.name); walk(c); } };
     walk(tree);
-    refuseHeldNames(everyName, (meta.key_value_metadata ?? []).flatMap((kv) => [kv.key, kv.value ?? ""]), forms);
+    const pool = servedPool();
+    refuseHeldNames(everyName, (meta.key_value_metadata ?? []).flatMap((kv) => [kv.key, kv.value ?? ""]), forms, pool);
     const texty = columns.filter((c) => c.kind === "utf8" || c.kind === "binary" || c.kind === null);
     if (!texty.length) return { format: "parquet", buffer };
     const read = async (cols: string[]) => (await parquetReadObjects({ file: buffer, columns: cols, utf8: false })) as Record<string, unknown>[];
@@ -228,24 +231,24 @@ export async function fakeParquet(buffer: ArrayBuffer, forms: readonly FakedForm
     const rows = await read(texty.map((c) => c.name));
     const holds = (c: ParquetColumn): boolean => {
         const cells = rows.map((r) => r[c.name]);
-        if (c.kind === "utf8") return anyFaked(cells.map((v) => typeof v === "string" ? v : ""), forms);
+        if (c.kind === "utf8") return anyFaked(cells.map((v) => typeof v === "string" ? v : ""), forms, pool);
         if (c.kind === "binary") return cells.some((v) => v instanceof Uint8Array && fakeSecretBytes(v.slice(), forms) > 0);
         // A column with no Arrow form here, read as text: a value in it refuses the read below.
         const text = JSON.stringify(cells, (_k, v) => typeof v === "bigint" ? String(v) : v instanceof Uint8Array ? new TextDecoder().decode(v) : v);
-        return fakeServedText(text, forms) !== text;
+        return fakeServedText(text, forms, false, pool) !== text;
     };
     if (!texty.some(holds)) return { format: "parquet", buffer };
     const odd = columns.find((c) => c.kind === null) as (ParquetColumn & { kind: null }) | undefined;
     if (odd) throw new TableNotFaked(odd.name, odd.what);
     const all = await read(names);
-    return { format: "arrow-stream", buffer: await arrowStreamOf(columns as (ParquetColumn & { kind: string })[], all, forms) };
+    return { format: "arrow-stream", buffer: await arrowStreamOf(columns as (ParquetColumn & { kind: string })[], all, forms, pool) };
 }
 
 /**
  * Decoded Parquet rows as an Arrow IPC stream, with every string faked: each column's `Data` made from typed arrays
  * (`makeData`), never through a builder.
  */
-async function arrowStreamOf(columns: (ParquetColumn & { kind: string })[], rows: Record<string, unknown>[], forms: readonly FakedForm[]): Promise<ArrayBuffer> {
+async function arrowStreamOf(columns: (ParquetColumn & { kind: string })[], rows: Record<string, unknown>[], forms: readonly FakedForm[], pool: ServedPool): Promise<ArrayBuffer> {
     const A = await import("apache-arrow");
     const n = rows.length;
     const enc = new TextEncoder();
@@ -260,7 +263,7 @@ async function arrowStreamOf(columns: (ParquetColumn & { kind: string })[], rows
         let type: InstanceType<typeof A.DataType>, data: unknown;
         if (c.kind === "utf8" || c.kind === "binary") {
             const parts = c.kind === "utf8"
-                ? servedStrings(cells.map((v) => typeof v === "string" ? v : ""), forms).map((s) => enc.encode(s))
+                ? servedStrings(cells.map((v) => typeof v === "string" ? v : ""), forms, pool).map((s) => enc.encode(s))
                 : cells.map((v) => { const b = v instanceof Uint8Array ? v.slice() : new Uint8Array(0); fakeSecretBytes(b, forms); return b; });
             const offsets = new Int32Array(n + 1);
             parts.forEach((p, i) => { offsets[i + 1] = offsets[i] + p.length; });

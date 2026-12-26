@@ -1,6 +1,6 @@
 // xlsx-mask.ts — turns the sheet the workbook worker read into the one a client may see: every string masked with the session's forms, then cut to what a cell shows and to the answer's size (XLSX_PREVIEW.md, "Mask, then cut").
 
-import { fakeServedText, fakeStrings, type FakedForm } from "../secret-fake";
+import { fakeServedText, fakeStrings, servedPool, type FakedForm } from "../secret-fake";
 import { FILE_PREVIEW_MAX, type SheetCell, type SheetPreview } from "./session-host";
 import { XLSX_BOUNDS, type RawCell, type RawSheet } from "./xlsx-wire";
 
@@ -20,7 +20,7 @@ const cutTo = (s: string, n: number): string => s.length <= n ? s : s.slice(0, /
  */
 export function maskedSheet(raw: RawSheet, forms: readonly FakedForm[]): SheetPreview {
     const names = raw.sheets.map((s) => s.name), before = names.concat(raw.rows.flatMap((r) => r.cells.flatMap(stringsOf)));
-    const after = fakeStrings(before, forms, fakeServedText);
+    const pool = servedPool(), after = fakeStrings(before, forms, fakeServedText, pool);
     let at = names.length;
     const cut = new Set(raw.cut), utf8 = new TextEncoder();
     const rows: SheetPreview["rows"] = [];
@@ -31,7 +31,7 @@ export function maskedSheet(raw: RawSheet, forms: readonly FakedForm[]): SheetPr
             if (c === null) return null;
             if ("formula" in c) return { formula: true };
             if ("text" in c) {
-                const masked = after[at++]!, text = c.cut && c.text.includes("\\") ? fakeServedText(c.text, forms, true) : masked, shown = cutTo(text, XLSX_BOUNDS.cell);
+                const masked = after[at++]!, text = c.cut && c.text.includes("\\") ? fakeServedText(c.text, forms, true, pool) : masked, shown = cutTo(text, XLSX_BOUNDS.cell);
                 if (c.cut || shown !== text) rowCut = true;
                 return shown;
             }

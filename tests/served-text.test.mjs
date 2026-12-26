@@ -245,6 +245,35 @@ test("many strings are masked in one joined call as each is alone, an escape at 
     assert.deepEqual(fakeStrings(strings, forms, fakeServedText), strings.map((s) => fakeServedText(s, forms)));
 });
 
+/** How many bytes `run` reads for escapes: each copy of a text is searched for its first backslash once. */
+const bytesRead = async (run) => {
+    const real = Uint8Array.prototype.indexOf;
+    let n = 0;
+    Uint8Array.prototype.indexOf = function (...a) { if (a.length === 1 && a[0] === 0x5c) n += this.length; return real.apply(this, a); };
+    try { await run(); } finally { Uint8Array.prototype.indexOf = real; }
+    return n;
+};
+/** A text of 15,006 characters that gives up one escape a copy: 3,001 copies to its end. */
+const CHAIN = `\\u005c${"u005c".repeat(3000)}`;
+/** The most that texts of `length` bytes together may read in one call: a joined pass, then each alone, 16 MB over both. */
+const mostRead = (length) => 18 * length + 16_000_000;
+
+test("many strings in one call read no more than one may past their own shares, and a string beside them is masked as it is alone", async () => {
+    const forms = await formsOf(VALUE), twice = JSON.stringify({ k: `{"k":"${escaped(VALUE)}"}` });
+    const strings = [...Array(20).fill(CHAIN), twice, "plain"], length = strings.join("\u0000").length;
+    for (const [what, call] of Object.entries({
+        "the strings of one call": () => fakeStrings(strings, forms, fakeServedText),
+        "an answer's strings": () => fakeValue(strings, forms),
+    })) {
+        let out;
+        const n = await bytesRead(async () => { out = await call(); });
+        assert.ok(n > 16_000_000, `${what}: control, the pool was spent: ${n}`);
+        assert.ok(n <= mostRead(length), `${what}: ${n} bytes read, at most ${mostRead(length)}`);
+        assert.equal(out.length, strings.length);
+        assert.deepEqual(out.slice(-2), [fakeServedText(twice, forms), "plain"], what);
+    }
+});
+
 test("the fake written for an escaped value is the session's own: a write of it restores the value", async () => {
     const forms = await formsOf(VALUE);
     const written = fakeServedText(`{"a":"${escaped(VALUE)}"}`, forms);

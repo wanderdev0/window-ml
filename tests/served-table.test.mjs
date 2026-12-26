@@ -68,6 +68,35 @@ test("a column whose offsets cannot be changed is refused when a value becomes s
     assert.equal(textOf(values), `{"k":"${FAKE}"}`);
 });
 
+/** How many bytes `run` reads for escapes: each copy of a text is searched for its first backslash once. */
+const bytesRead = async (run) => {
+    const real = Uint8Array.prototype.indexOf;
+    let n = 0;
+    Uint8Array.prototype.indexOf = function (...a) { if (a.length === 1 && a[0] === 0x5c) n += this.length; return real.apply(this, a); };
+    try { await run(); } finally { Uint8Array.prototype.indexOf = real; }
+    return n;
+};
+/** A text of 15,006 characters that gives up one escape a copy: 3,001 copies to its end. */
+const CHAIN = `\\u005c${"u005c".repeat(3000)}`;
+/** The most that texts of `length` bytes together may read in one call: a joined pass, then each alone, 16 MB over both. */
+const mostRead = (length) => 18 * length + 16_000_000;
+
+test("the text columns of one table, and the cells of one sheet, read no more than one call may, and the cells beside are masked", async () => {
+    const cells = [...CELLS, ...Array(5).fill(CHAIN)], names = ["a", "b", "c", "d"], length = names.length * cells.join("\u0000").length;
+    const file = bufOf(tableToIPC(tableFromArrays(Object.fromEntries(names.map((n) => [n, vectorFromArray(cells, new Utf8())]))), "file"));
+    let out;
+    const table = await bytesRead(async () => { out = await fakeStoredTable("arrow-file", file, FORMS); });
+    assert.ok(table > 16_000_000, `control, the pool was spent: ${table}`);
+    assert.ok(table <= mostRead(length), `a table: ${table} bytes read, at most ${mostRead(length)}`);
+    const back = tableFromIPC(new Uint8Array(out.buffer));
+    for (const n of names) checkCells([...back.getChild(n)].slice(0, CELLS.length), `column ${n}`);
+
+    const text = Array(20).fill({ text: CHAIN, cut: true });
+    const sheet = await bytesRead(() => { maskedSheet({ sheets: [{ name: "S" }], sheet: 0, rows: [{ n: 1, cells: text }], cut: [] }, FORMS); });
+    // Each cut cell is masked once more by itself.
+    assert.ok(sheet > 16_000_000 && sheet <= mostRead(20 * CHAIN.length) + 9 * 20 * CHAIN.length, `a sheet: ${sheet} bytes read`);
+});
+
 test("a cell that becomes shorter: the cells after it read back whole, and the bytes left at the end are zero", () => {
     const cells = [CELLS[1], "after", "", "last é"], bytes = cells.map((c) => new TextEncoder().encode(c));
     const values = new Uint8Array(bytes.reduce((n, b) => n + b.length, 0)), offsets = new Int32Array(cells.length + 1);

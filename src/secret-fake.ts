@@ -294,8 +294,11 @@ function readQuotes(raw: Uint8Array): EscapesRead | null {
 /** What a masked byte is: covered by a match, or covered and left out of the text. */
 const HIT = 1, DROPPED = 2;
 
-/** How many bytes {@link fakeServedText} reads below a text before it stops reading escapes: eight times the text and 16 MB. */
-const servedBudget = (length: number): number => 8 * length + 16_000_000;
+/** How many bytes of escapes a call may read past each text's own share, all its texts together. */
+export interface ServedPool { left: number }
+
+/** A new pool of 16 MB: one for a call, or for all the calls over one table or sheet. */
+export const servedPool = (): ServedPool => ({ left: 16_000_000 });
 
 /**
  * A text served to code, masked: JSON text is masked per string literal, and a string that holds escaped text of its own
@@ -308,16 +311,17 @@ const servedBudget = (length: number): number => 8 * length + 16_000_000;
  * same way.
  *
  * It ends: reading an escape gives fewer bytes than it had, so each copy is shorter than the one before. Its work is
- * bounded by {@link servedBudget}. Past it, no text that is not read to its end is handed back: from the longest form's
+ * bounded: a text's own share is eight times its bytes, and past that it reads from `pool`. With both spent, no text that is not read to its end is handed back: from the longest form's
  * length before the first unread escape to the end of the text, every byte becomes `*`, so such a text may not parse.
  * @param text the text
  * @param forms the session's forms with their fakes
  * @param cut whether the text was cut at its end, so that the start of a registered value there, at any level, is masked too
+ * @param pool what the texts of one call share, so that many texts read no more than one may past their own shares
  * @returns the text, unchanged when nothing matched; it can be shorter, and has no line break the text had not
  */
-export function fakeServedText(text: string, forms: readonly FakedForm[], cut = false): string {
+export function fakeServedText(text: string, forms: readonly FakedForm[], cut = false, pool = servedPool()): string {
     if (!text.includes("\\")) return fakeSecretText(text, forms);
-    const out = fakeServedBytes(utf8.encode(text), forms, { cut });
+    const out = fakeServedBytes(utf8.encode(text), forms, { cut, pool });
     return out ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(out) : text;
 }
 
@@ -346,18 +350,20 @@ function openAt(s: string, forms: readonly { find: string; ci?: boolean }[]): nu
  * {@link fakeServedText} over the text's bytes, for a text that stays bytes (a stored table's).
  * @param text the bytes, left as they are
  * @param forms the session's forms with their fakes
- * @param how `cut`: as there; `quotes`: the text is a delimited file's, whose quoted cells double each double quote
+ * @param how `cut`: as there; `quotes`: the text is a delimited file's, whose quoted cells double each double quote; `pool`: as there
  * @returns the masked bytes, which can be fewer, or null when nothing matched
  */
-export function fakeServedBytes(text: Uint8Array, forms: readonly FakedForm[], how: { cut?: boolean; quotes?: boolean } = {}): Uint8Array | null {
+export function fakeServedBytes(text: Uint8Array, forms: readonly FakedForm[], how: { cut?: boolean; quotes?: boolean; pool?: ServedPool } = {}): Uint8Array | null {
+    const pool = how.pool ?? servedPool();
     const levels: { raw: Uint8Array; read: EscapesRead | null }[] = [];
     const doubled = how.quotes ? readQuotes(text) : null;
     if (doubled) levels.push({ raw: text, read: doubled });
-    for (let raw: Uint8Array | undefined = doubled?.bytes ?? text, left = servedBudget(raw.length); raw;) {
+    for (let raw: Uint8Array | undefined = doubled?.bytes ?? text, own = 8 * raw.length; raw;) {
         const read = readEscapes(raw);
         levels.push({ raw, read });
-        left -= raw.length;
-        raw = read && left > 0 ? read.bytes : undefined;
+        own -= raw.length;
+        if (own < 0) { pool.left += own; own = 0; }
+        raw = read && (own > 0 || pool.left > 0) ? read.bytes : undefined;
     }
     let unread = levels.at(-1)!.read !== null;   // the budget ended before the escapes did
     const finds = how.cut ? forms.map((f) => ({ find: byteString(utf8.encode(f.find)), ci: f.ci })) : [];
@@ -417,19 +423,20 @@ const JOINT = "\u0000";
  * Many strings masked as {@link fakeSecretText} masks one, in one call over them joined by U+0000 and split again
  * (ruling 133, "Joining"): a call per string costs a search per form, the joined call about one search in all. A
  * registered value may contain U+0000, so the join is made only when no form does, and the split's count is checked;
- * either failing, each string is masked alone.
+ * either failing, each string is masked alone, on what the joined call left of the pool.
  * @param strings the strings
  * @param forms the session's forms with their fakes
  * @param mask what masks one text: {@link fakeSecretText}, or {@link fakeServedText}
+ * @param pool what {@link fakeServedText} shares over the strings
  * @returns the strings masked, in order
  */
-export function fakeStrings(strings: readonly string[], forms: readonly FakedForm[], mask = fakeSecretText): string[] {
+export function fakeStrings(strings: readonly string[], forms: readonly FakedForm[], mask: (text: string, forms: readonly FakedForm[], cut: boolean, pool: ServedPool) => string = fakeSecretText, pool = servedPool()): string[] {
     if (!strings.length) return [];
     if (!forms.some((f) => f.find.includes(JOINT))) {
-        const parts = mask(strings.join(JOINT), forms).split(JOINT);
+        const parts = mask(strings.join(JOINT), forms, false, pool).split(JOINT);
         if (parts.length === strings.length) return parts;
     }
-    return strings.map((s) => mask(s, forms));
+    return strings.map((s) => mask(s, forms, false, pool));
 }
 
 /** Two keys of one object read the same once registered values are replaced, so the object cannot be served
