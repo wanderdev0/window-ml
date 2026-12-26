@@ -10,7 +10,9 @@ import { thumbnailSessionFile } from "./sw-files-thumb";
 import { hintMountsTouched, panelMounts } from "./sw-files-mounts";
 import { setOnCallEnd } from "./sw-shell-call";
 import { previewSessionFile } from "./sw-files-preview";
-import { deleteSessionFile, renameSessionFile } from "./sw-files-manage";
+import { deleteSessionFile, renameSessionFile, setFileDeleteStore } from "./sw-files-manage";
+import { fileDeletesReady, forgetFileDeletes, withDeletes } from "./sw-file-deletes";
+import { isAttachedFilePath } from "../session/files-manage";
 import { readSessionFile } from "./sw-files-read";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
@@ -20,7 +22,7 @@ import { type MlDebugEvent } from "../contract/contract-debug";
 import { createReadback, STILL_STARTING, WAITS_FOR_READBACK } from "../session/readback";
 import { createCommandHandler, THIS_BROWSER, type CommandDeps, type PageOutcome } from "../session/session-commands";
 import { cancelBackgroundChat, configureBackgroundChats, forgetBackgroundChat, isBackgroundChat, releaseEvictedChatFiles, sendBackgroundChat, setBackgroundChatModel, startBackgroundChat } from "./sw-chat";
-import { readStoredText, releaseSessionValues, storeHeld } from "./sw-values";
+import { readStoredText, releaseFileKeys, releaseSessionValues, storeHeld } from "./sw-values";
 import { type StoredSession } from "../contract/contract-messages";
 import { SESSION_CONTRACT_VERSION, type Command, type CommandFrom, type CommandResult, type CommandType, type ArchiveCapability, type BlankStartCapability, type RuntimeInfo, type SessionSummary, type TabGroupInfo, type TabInfo } from "../session/session-host";
 import { FaviconCache, stripOrder } from "./tab-favicons";
@@ -37,9 +39,9 @@ import { cleanTitle, titleMessages } from "../session/session-title";
 import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
 import { bindCrashRows } from "./sw-crash-rows";
 import { bindTaskFeed } from "./sw-task-feed";
-import { bindRunRows } from "./run-covered";
+import { bindRunRows, runCovered } from "./run-covered";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
-import { endWithheld, beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
+import { putBackRun, endWithheld, beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, letGo, MOVE_OTHER_SITE, moveRun, noteOtherSite, setOnDetached, setOnPlaced } from "./move-run";
 import { onAskedSite, placedDocument } from "./adopt-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
@@ -493,6 +495,7 @@ export function configureSessionCommands(run: RunDeps): void {
             run.forgetRun(hash);
             forgetBackgroundChat(hash);
             await sessionStore?.forget([hash]);
+            await forgetFileDeletes(hash).then((keys) => releaseFileKeys(hash, keys)).catch(() => { /* an entry that stays is finished at the next worker start */ });
             await forgetAgentFiles(hash);   // the files its runs wrote (sw-agent-files.ts)
             await forgetFilesLost(hash);   // and the line its discarded writes were parked for (sw-files-lost.ts)
             // A session is in the live store OR the archive; deleting it means from both. Only when the archive is on:
@@ -508,10 +511,16 @@ export function configureSessionCommands(run: RunDeps): void {
         addFilesRule,
         removeFilesRule,
         listFiles: listSessionFiles,
+        sessionCovered: (hash) => runCovered(hash, sessionServer.index.get(hash)?.page?.tabId),
         thumbnailFile: thumbnailSessionFile,
         panelMounts,
         previewFile: (hash, path, max, sheet) => previewSessionFile(hash, path, max, undefined, sheet),
-        deleteFile: (hash, path) => deleteSessionFile(hash, path),
+        deleteFile: async (hash, path) => {
+            const r = await deleteSessionFile(hash, path);
+            // Under `agent/` the offscreen document's commit says so (`filesCommitted`); an attachment's delete is the worker's own.
+            if ("ok" in r && isAttachedFilePath(path)) sessionServer.filesChanged(hash);
+            return r;
+        },
         renameFile: (hash, from, to) => renameSessionFile(hash, from, to),
         readFile: (hash, path, offset, length, version) => readSessionFile(hash, path, offset, length, version),
         renameSession,
@@ -597,7 +606,7 @@ export function configureSessionCommands(run: RunDeps): void {
             // keeps its own copy. Hydrating here means the resume path itself needs no second source.
             // From here on the WORKER drives it: its next turn is started from here, never by the page it sits on.
             // On a tab now: a later resume with no tab tells the model again (`offNoTab`).
-            const filed = { p: offNoTab(history.payload), tabId, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) };
+            const filed = { p: withDeletes(hash, offNoTab(history.payload)), tabId, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) };
             bgRuns.set(hash, filed);
             makeWorkerRun(hash);
             const rebuild = filed.p.rebuild;
@@ -614,7 +623,7 @@ export function configureSessionCommands(run: RunDeps): void {
             // placement is being made that waits: the last one to end does it (`beginPlacement`).
             const unfile = (before?: typeof held): void => {
                 if (placing.others()) { placing.unheld(filed, before); return; }
-                if (before) bgRuns.set(hash, before); else bgRuns.delete(hash);
+                if (before) putBackRun(hash, before); else bgRuns.delete(hash);
                 untrackRun(tabId, hash);
             };
             try {
@@ -661,7 +670,7 @@ export function configureSessionCommands(run: RunDeps): void {
             const restart = held?.restarted && isNoTab(held.tabId) && !runControllers.has(hash) && !runInboxes.has(hash) ? held : undefined;
             // A run this worker still holds: with no tab it is already where this would put it; on a tab it stays there.
             if (!restart && (held || runControllers.has(hash) || runInboxes.has(hash))) return held && !isNoTab(held.tabId) ? "on-tab" : "held";
-            const p = restart ? restart.p : history.payload;
+            const p = restart ? restart.p : withDeletes(hash, history.payload);   // a delete since the history was read is on it
             if (restart) {
                 restart.restarted = false;
                 if (!restart.messages.length) restart.messages = [{ role: "user", content: p.task }];
@@ -847,6 +856,11 @@ export const sessionStore = (() => {
                 },
             },
             retainMs: () => Math.max(0, retentionDays) * DAY_MS,
+            // Refused while the open deletes are not known: a payload handed on without them would list a deleted file.
+            payloadRead: async (hash, p) => {
+                if (!(await fileDeletesReady())) throw new Error("the unfinished file deletes could not be read");
+                return withDeletes(hash, p);
+            },
             limits: storeLimits,
             // Screenshots are written as PNG and shrunk once the writes stop (sw-image-compact.ts).
             onWrite: () => imageCompaction?.kick(),
@@ -877,6 +891,7 @@ defineState({
     read: ({ runId }) => (runId ? sessionStore?.historyForm(runId) : undefined),
 });
 
+setFileDeleteStore(sessionStore);   // a deleted attached file leaves the saved payload too (sw-files-manage.ts)
 // The attached files of a chat that settled before this worker started are named by its saved session alone.
 setSavedPayloadSource(async (runId) => sessionStore?.payload(runId));
 

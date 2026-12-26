@@ -7,6 +7,7 @@
 
 import type { AttachedFile, AttachedFileInfo, AttachedPdf, ElementContext, PromptContext, PromptDisplay, SentFile } from "./contract/contract-run";
 import { b64ToBytes, bytesToB64 } from "./contract/bytes-b64";
+import { FILE_PREFIX } from "./pointers/token-prefixes";
 
 /**
  * The most text one message may carry in files, counted in CHARACTERS of decoded text across all of its files.
@@ -107,9 +108,10 @@ export function lineCount(text: string): number {
 
 /** A file's descriptor, as a transcript keeps it. */
 export function fileInfo(f: FramedFile): AttachedFileInfo {
-    if (isReadPdf(f)) return { name: f.name, type: f.type, bytes: f.bytes, lines: 0, pages: f.pages };
-    if (isHeldText(f)) return { name: f.name, type: f.type, bytes: f.bytes, lines: f.lines };
-    return { name: f.name, type: f.type, bytes: utf8Length(f.text), lines: lineCount(f.text) };
+    const id = f.pointer?.startsWith(FILE_PREFIX) ? { id: f.pointer.slice(FILE_PREFIX.length) } : {};
+    if (isReadPdf(f)) return { name: f.name, type: f.type, bytes: f.bytes, lines: 0, pages: f.pages, ...id };
+    if (isHeldText(f)) return { name: f.name, type: f.type, bytes: f.bytes, lines: f.lines, ...id };
+    return { name: f.name, type: f.type, bytes: utf8Length(f.text), lines: lineCount(f.text), ...id };
 }
 
 /** "server.log · text, 412 lines", "paper.pdf · PDF, 12 pages": what the calm view's chip says. */
