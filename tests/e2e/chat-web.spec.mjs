@@ -8395,3 +8395,75 @@ test("the start page's No tab tip: a second Enter closes it, a click keeps the t
     expect(errors).toEqual([]);
     await page.close();
 });
+
+// --- a reset (the runtime rebuilt the session's history) keeps what is on screen ---
+
+/** A finished agent run of `n` tool steps, each with a sentence before it, added through the fake host; answers with its key. */
+async function steppedRun(page, n, hash = "5eed0001") {
+    return page.evaluate(({ n, hash }) => {
+        const now = Date.now();
+        const base = (i) => ({ id: hash, ts: now - (n - i) * 1000, save: true, session: { hash, turn: i } });
+        const events = [{ ...base(0), kind: "agent", task: "Read the fares", model: "qwen3:32b", maxSteps: n + 5 }];
+        for (let i = 1; i <= n; i++) events.push({ ...base(i), kind: "agent-step", step: i, seq: i, tool: "exec", toolMs: 5,
+            thought: `Looking at fare ${i}.`, arguments: { js: `fare(${i})` }, result: Array.from({ length: 30 }, (_, l) => `fare ${i} line ${l}`).join("\n") });
+        events.push({ ...base(n + 1), kind: "agent-result", summary: "Read them all.", steps: n });
+        globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash }, kind: "agent", status: "done", createdTs: now - n * 1000, lastTs: now, pendingApprovals: 0, title: "Fares", model: "qwen3:32b" }, events);
+        return `laptop:${hash}`;
+    }, { n, hash });
+}
+
+test("a runtime restart that keeps history leaves the open step, the scroll position and the transcript where they were", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const key = await steppedRun(page, 12);
+    await page.goto(`${server.url}#/s/${encodeURIComponent(key)}`);
+    const step = page.locator('.astep.tool[data-astep-seq="6"]');
+    await step.locator(".astep-head").click();
+    await expect(step).toHaveClass(/\bopen\b/);
+    // The reader's own gesture, up to the open step: the page stops following the bottom.
+    const box = await page.locator(".chat-transcript").boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -500);
+    // Settled: the same scroll position two frames running, and not at the bottom.
+    await page.waitForFunction(() => new Promise((done) => {
+        const el = document.querySelector(".chat-transcript");
+        const at = el.scrollTop;
+        requestAnimationFrame(() => requestAnimationFrame(() => done(el.scrollTop === at && el.scrollHeight - at - el.clientHeight > 100)));
+    }));
+    // Messages arrive one task at a time, as they do from a port, so a frame can be drawn between any two.
+    await page.evaluate(() => { globalThis.__chatFake.latencyMs = 5; });
+    const before = await page.evaluate((k) => {
+        const el = document.querySelector(".chat-transcript");
+        const node = el.querySelector('.astep.tool[data-astep-seq="6"]');
+        node.kept = true;
+        const seen = globalThis.__seen = { removed: false, waiting: false, fewest: Infinity, moved: [] };
+        const at = el.scrollTop;
+        const look = () => {
+            if (!node.isConnected) seen.removed = true;
+            if (el.querySelector(`.empty, [class*="chat-wait-"]`)) seen.waiting = true;
+            seen.fewest = Math.min(seen.fewest, el.querySelectorAll(".astep.tool").length);
+            if (el.scrollTop !== at) seen.moved.push(el.scrollTop);
+        };
+        new MutationObserver(look).observe(el, { childList: true, subtree: true });
+        const frame = () => { look(); if (!globalThis.__seenDone) requestAnimationFrame(frame); };
+        requestAnimationFrame(frame);
+        const fake = globalThis.__chatFake, hash = k.split(":")[1];
+        fake.restart(k, true);
+        // Sent after the backfill and its `backfilled`, on the same queue: drawn means the rebuild has ended.
+        fake.emit(k, { id: hash, ts: Date.now(), save: true, session: { hash, turn: 14 }, kind: "agent-step", step: 13, seq: 13, tool: "exec", arguments: { js: "after()" }, result: "after" });
+        return { at, steps: el.querySelectorAll(".astep.tool").length };
+    }, key);
+    await expect(page.locator('.astep.tool[data-astep-seq="13"]')).toBeVisible();
+    const after = await page.evaluate(() => {
+        globalThis.__seenDone = true;
+        const el = document.querySelector(".chat-transcript");
+        const node = el.querySelector('.astep.tool[data-astep-seq="6"]');
+        return { seen: globalThis.__seen, same: !!node?.kept, open: !!node?.classList.contains("open"), at: el.scrollTop };
+    });
+    expect.soft(after.seen.waiting, "no loading or empty state was drawn").toBe(false);
+    expect.soft(after.seen.removed, "the open step stayed in the page").toBe(false);
+    expect.soft(after.seen.fewest, "no step was ever missing").toBe(before.steps);
+    expect.soft(after.seen.moved, "the transcript did not scroll").toEqual([]);
+    expect.soft(after).toMatchObject({ same: true, open: true, at: before.at });
+    expect(errors).toEqual([]);
+    await page.close();
+});
