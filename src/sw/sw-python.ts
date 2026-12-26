@@ -13,9 +13,9 @@ import { cutSnapshot, secretFormsNow } from "./sw-scrub";
 import { maskName } from "../secret-mask";
 import { fakeValue, type FakedForm } from "../secret-fake";
 import { sessionFakeForms } from "./sw-fake-key";
-import { activeRuns, attachedFilesOf, execReads, hydrationDone, isWorkerRun, onSessionRelease, pageValueSession, payloadFiles, runControllers, type ReleaseReason } from "./sw-runs";
+import { activeRuns, attachedFilesOf, deletedFilesOf, execReads, hydrationDone, isWorkerRun, onSessionRelease, pageValueSession, payloadDeletedFiles, payloadFiles, runControllers, type ReleaseReason } from "./sw-runs";
 import type { StartRunPayload } from "../contract/contract-messages";
-import type { FilePointer } from "../pointers/file-pointer";
+import type { DeletedFile, FilePointer } from "../pointers/file-pointer";
 import { TABLE_NOT_HELD } from "../pointers/value-store";
 import { valueHolders, budgetBytes as valueBudgetBytes, claimValue } from "./sw-values";
 import { PY_PACKAGE_LOADS } from "../python/python-env";
@@ -369,7 +369,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     const cell = caller.cell && caller.wireRun ? caller.cell : null;
     const limitMs = cellLimitMs(!!cell, caller.detachedMaxMs, noTimeout);
     const deadline = limitMs === undefined ? undefined : { at: Date.now() + limitMs, limitMs };
-    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}) });
+    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}), ...(cell ? { waits: true } : {}) });
     if (wire) caller.onWire?.(wire.handle);
     // A KEEP holds a worker-hosted run's sandbox through long idle gaps until the turn ends (py-reap.ts); it is told in
     // the run log once per turn, so the person sees the model asked for it.
@@ -533,8 +533,12 @@ let savedPayload: ((runId: string) => Promise<StartRunPayload | undefined>) | nu
  */
 export function setSavedPayloadSource(src: typeof savedPayload): void { savedPayload = src; }
 
-/** FILES_ATTACHED's answer: a session's files in the shape the reader lists them. */
-type AttachedAnswer = { files: { handle: string; name: string; key: string; bytes: number; sha256: string }[] };
+/** FILES_ATTACHED's answer: a session's files in the shape the reader lists them, and the records of the ones the person
+ *  deleted (no key when there are none), so a path that named one says it was deleted. */
+type AttachedAnswer = { files: { handle: string; name: string; key: string; bytes: number; sha256: string; turn: number }[]; deleted?: DeletedFile[] };
+
+/** A session's attached files and the records of its deleted ones, read together so neither is older than the other. */
+type AttachedState = { files: FilePointer[]; deleted: DeletedFile[] };
 
 /**
  * FILES_ATTACHED: the offscreen document asks which files a session holds, for Python's `/files` mount and the files
@@ -543,21 +547,40 @@ type AttachedAnswer = { files: { handle: string; name: string; key: string; byte
  * else, a missing session or one nobody knows gets none.
  * @param message `{ session }`, the run's id
  * @param sender who sent it
- * @returns the files (`handle`, `name`, `key`, `bytes`, `sha256`); a promise only when the saved session is read
+ * @returns the files (`handle`, `name`, `key`, `bytes`, `sha256`, `turn`) and any deleted records; a promise only when the saved session is read
  */
 export function filesAttached(message: any, sender: chrome.runtime.MessageSender): AttachedAnswer | Promise<AttachedAnswer> {
     const session = message?.session;
     if (!isOffscreenSender(sender) || typeof session !== "string" || !session) return { files: [] };
-    const listed = (files: FilePointer[]): AttachedAnswer => ({ files: files.map((f) => ({ handle: f.id, name: f.name, key: f.data, bytes: f.bytes, sha256: f.sha256 })) });
-    const held = attachedFilesOf(session);
-    if (held) return listed(held);
-    return (async () => {
-        await hydrationDone.catch(() => {});   // a run being restored is the newer copy
-        const restored = attachedFilesOf(session);
-        if (restored) return listed(restored);
-        const saved = payloadFiles(await savedPayload?.(session).catch(() => undefined));
-        return listed(attachedFilesOf(session) ?? saved);   // a resume while the store was read holds it now
-    })();
+    const listed = ({ files, deleted }: AttachedState): AttachedAnswer => ({
+        files: files.map((f) => ({ handle: f.id, name: f.name, key: f.data, bytes: f.bytes, sha256: f.sha256, turn: f.turn })),
+        ...(deleted.length ? { deleted } : {}),
+    });
+    const held = heldState(session);
+    return held ? listed(held) : savedOrHeldState(session).then(listed);
+}
+
+/** What this worker holds of a session's attached files, or undefined for a run it does not hold. */
+function heldState(session: string): AttachedState | undefined {
+    const files = attachedFilesOf(session);
+    return files && { files, deleted: deletedFilesOf(session) ?? [] };
+}
+
+/**
+ * The files attached to a session, whether this worker holds its run or only its saved session does.
+ * @param session the run's id
+ */
+export async function savedOrHeldFiles(session: string): Promise<FilePointer[]> { return (await savedOrHeldState(session)).files; }
+
+/** {@link savedOrHeldFiles} with the records of the deleted ones. */
+async function savedOrHeldState(session: string): Promise<AttachedState> {
+    const held = heldState(session);
+    if (held) return held;
+    await hydrationDone.catch(() => {});   // a run being restored is the newer copy
+    const restored = heldState(session);
+    if (restored) return restored;
+    const saved = await savedPayload?.(session).catch(() => undefined);
+    return heldState(session) ?? { files: payloadFiles(saved), deleted: payloadDeletedFiles(saved) };   // a resume while the store was read holds it now
 }
 
 /**

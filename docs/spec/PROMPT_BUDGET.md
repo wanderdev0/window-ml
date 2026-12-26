@@ -942,6 +942,18 @@ in its JSDoc. The texts below are paid once, by the call they answer.
   the `on_ask` sentence a detached cell's text also has.
 - A cell that is not run says so with its reason and that nothing of it ran, so the model can send it again.
 
+## 2026-12-25: `ml.tasks` (docs/spec/ASYNC_CALLS.md, "(b)")
+
+Nothing is added to a request: no tool, parameter or system prompt text changes. The text is in `agent_api_docs`, paid
+only by a call that returns it. Characters, and tokens at four characters each.
+
+| Part | Before | After | Change |
+| --- | --- | --- | --- |
+| `agent_api_docs`, whole | 99,022 | 101,251 | +2,229 chars, ~+557 tok |
+
+- It is the `MlApi` `tasks` line, the `MlTasks` page and the `TaskStatus` type the page names.
+- A refused wait or cancel costs one sentence, paid by the call it answers.
+
 ## 2026-12-25: a stop that ended the Python sandbox says the names are lost (`NAMES_LOST`, `src/sw/sw-python-task.ts`)
 
 Nothing is added to a request. Once per cell whose stop ended the sandbox, the line about a person's Stop or a site's lost
@@ -953,3 +965,10 @@ only from its next cell. The texts are in docs/spec/ASYNC_CALLS.md, ruling (b).
 Nothing is added to a request. Once per stopped cell, where "its names are kept." (19 characters) stood or nothing did, the
 model reads one clause of 59 to 66 characters (about 16 tokens). The old words were wrong for a cell run unasked, whose own
 names are not kept. The table of clauses and sites is in docs/spec/ASYNC_CALLS.md, ruling (b).
+
+## 2026-12-26: a navigate from no tab meets the person's move (`src/sw/no-tab-nav.ts`, TABLESS_RUN.md, part 3)
+
+Nothing is added to a request. Two answers to a `navigate` of a run with no tab, each paid once by the call that gets it:
+
+- No tab opened, since the person's move waits: 149 characters.
+- The tab opened while the person asked: 201 characters and the URL, where the usual answer is 103 and the URL.

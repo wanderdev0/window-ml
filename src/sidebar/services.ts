@@ -12,7 +12,7 @@
 // sessions, `runtime:hash` in the chat page. An implementation that needs the bare hash takes it with `bareHash`.
 
 import type { SentFile } from "../contract/contract-run";
-import type { FileProgress } from "../session/session-host";
+import type { FileProgress, SessionAttachments } from "../session/session-host";
 import type { SendOutcome } from "./drafts";
 
 /** A small utility-model call the UI makes about a session: its title, a block summary, `explain` notes, an
@@ -40,6 +40,14 @@ export interface SidebarServices {
      *  session host asks the session's runtime (its `sideCalls` capability). Read during render, so an
      *  implementation over signals keeps the caller subscribed. */
     sideCalls(session: string): boolean;
+    /** The attached files a session holds and those deleted from it (`FilesListing.attachments`), for the places that show
+     *  a message's files and for the exports. Read during render, over a signal. Undefined means NOT KNOWN: a file is then
+     *  drawn as it was sent, never as deleted. */
+    sessionAttachments?(session: string): SessionAttachments | undefined;
+    /** Say that a view showing this session's files is mounted; returns what to call when it goes. Only a host that asks
+     *  for {@link SidebarServices.sessionAttachments} on demand has it (the panel, the overlay, the HUD card): the chat
+     *  page's store asks by itself. */
+    watchAttachments?(session: string): () => void;
     /** Is there a Python bench to open a script in? Only the extension frames have one today. */
     bench: boolean;
     /** answer an approval gate by the pending step's `seq`. `feedback` is a sentence that reaches the MODEL on a
@@ -183,6 +191,10 @@ export interface SidebarServices {
     /** One task's output for its detail (docs/spec/CHAT_PAGE.md, "The data: TASK_TAIL"): a running task's tail, an ended
      *  task's stored result, read-only. Present exactly where `tasks` is. A read that fails rejects. */
     taskTail?: ((session: string, run: string, id: string) => Promise<import("../contract/contract-debug").TaskTailAnswer>) | null;
+    /** Set for a session on THIS browser's own runtime and build, whose detach limits are this bundle's constants
+     *  (step-limit.ts); `capMin` is the `detachedTaskMaxMin` setting where the surface has it. Null or absent: nobody
+     *  here knows the limit, and a running step draws none. */
+    detachClock?: ((session: string) => { capMin?: number } | null) | null;
     /** The runtime `tasks` answers for: the nav's count sums only its sessions' running tasks. */
     tasksRuntime?: string | null;
     /** persist a display preference (the bench's state, and the like) */

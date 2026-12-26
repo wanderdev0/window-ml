@@ -171,6 +171,23 @@ test("an exec that ends inside its lease answers its result, and no task exists"
     assert.deepEqual(methods(), [], "nothing armed");
 });
 
+test("the call's signal: live while it runs, past its detach too, aborted when the call ends and when its task's cancel begins", T, async () => {
+    const a = fresh(), x = leased({ ...a, expectMs: 200 });
+    await wait(5);
+    assert.equal(x.ctl().signal.aborted, false);
+    x.settle({ result: "42" });
+    await x.p;
+    assert.equal(x.ctl().signal.aborted, true, "ended attached");
+    const b = fresh(), y = leased({ ...b, expectMs: 20 });
+    const d = await y.p;
+    assert.equal(y.ctl().signal.aborted, false, "a detach does not end it");
+    const c = taskAction(b.runId, { op: "cancel", id: d.detached.id });
+    await wait(0);
+    assert.equal(y.ctl().signal.aborted, true, "before the cancel is answered");
+    y.settle({ result: "late" });
+    await c;
+});
+
 test("past its lease it detaches: the answer names the task, the console so far, and the late result reaches the turn's inbox", T, async () => {
     const { runId, tabId } = fresh();
     const live = [];

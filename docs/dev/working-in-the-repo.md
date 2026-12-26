@@ -574,9 +574,11 @@ and a 40 s suite took ten minutes. A rule each lane had to remember did not hold
 `scripts/test-slot.mjs` is one machine-wide queue that every `scripts/test.mjs` spawn, Playwright's main process and
 `npm run coverage` goes through. Since 2026-11-09 it admits up to three runs at once and 13 workers between them (cores
 − 2): a queued run starts when free memory, less the 25% reserve and what the running runs planned and do not hold yet,
-leaves room for its minimum (2 workers for a unit run, 1 for e2e) at the run's price, `base + slope × workers` fitted from
+leaves room for its minimum (2 workers for a unit run, 3 for a full suite, 1 for e2e) at the run's price, `base + slope × workers` fitted from
 past runs of the same command (else the kind's; rule of 2026-11-18, `priceFor`), and gets the workers that room buys.
-A price per worker (peak / workers) ratcheted, because a unit run's peak barely depends on its workers. One run at a time had twelve sessions' 6.5-minute suites queued behind
+A price per worker (peak / workers) ratcheted, because a unit run's peak barely depends on its workers; Python test files
+are the exception, each worker holds a Python of its own. A plain `node --test` ignored its grant until version 9 of the
+script, which starts it with `--test-concurrency=<workers granted>`. One run at a time had twelve sessions' 6.5-minute suites queued behind
 each other while the machine ran three workers. The queue is FIFO among the admissible (a small e2e probe passes a
 waiting suite only while the suite cannot start), and with nothing running the head always starts. Each footprint
 records how many runs shared the machine (`runs`), for a later tuning. Work that is not a test run but wants the memory
@@ -594,7 +596,7 @@ the state lives and the environment a detached job gets: the `test-slot` skill. 
 ledger as kind `tests`, and each sizes itself from free memory less what the other has admitted and not yet started, so a
 sweep and a suite starting together do not count the same room. The limit: it covers only those runners, in clones that
 have pulled it, so before a direct `node --test` or a full suite in an older clone, check
-`pgrep -f 'node --import tsx --test'`. With the fixed `auto_route` switch on, an eligible full unit suite asks the box first even when the laptop is free: the client reads the box `tests` queue and sends the run only when a slot is free, and a full queue or a box that does not answer inside the existing request timeout takes the laptop at once (the `test-slot` skill, "Automatic box routing"). A copy below the queue's `script-version` floor refuses to submit and names
+`pgrep -f 'node --import tsx --test'`. With the fixed `auto_route` switch on, an eligible full unit suite asks the box first even when the laptop is free: the client reads the box `tests` queue and sends the run only when a slot is free, and with a full queue, or a box that does not answer inside the existing request timeout, it waits here and moves to the box when that should finish first (the `test-slot` skill, "Automatic box routing"). A copy below the queue's `script-version` floor refuses to submit and names
 `git fetch origin && git merge origin/main`; the floor is raised only by the owner's `node scripts/test-slot.mjs
 raise-floor` from a clone at main (the `test-slot` skill). A clone that HAS the queue but predates 2026-11-22 is worse
 than one outside it: it reaps the shared queue under its own locale, reads live jobs as a reused pid and frees their

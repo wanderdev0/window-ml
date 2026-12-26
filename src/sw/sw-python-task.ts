@@ -183,7 +183,7 @@ function pyTail(cell: string): TaskExecutor["tail"] {
         // Cut where it splits no secret (`cutSnapshot`; none read, at the cap): the caller masks `text`, and `whole` below.
         const d = pyTailText(ring, n, asked ? ASKED_TAIL_CHARS : OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined);
         if (!asked || !ring) return d.text;
-        if (!d.cut) return { text: d.text };
+        if (!d.cut || asked === "code") return { text: d.text };
         const whole = (await forModel(d.whole)).text;
         const value = await storeText(whole, `task tail ${cell}`).catch(() => undefined);
         return value ? { text: d.text, value, chars: whole.length } : { text: d.text };

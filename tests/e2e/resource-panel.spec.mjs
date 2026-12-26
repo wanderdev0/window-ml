@@ -3589,6 +3589,30 @@ test("resource panel: a stretch with no split is drawn at its real height, not a
     } finally { await ext.close(); await fake.stop(); }
 });
 
+test("resource panel: a saved view is drawn when the capacity arrives before the first reading", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, {
+            chatUrl: `${fake.url}/api/chat/completions`, apiKey: "", apiFormat: "openai",
+            model: "fake-model", debugMode: "overlay",
+        });
+        fake.setCapacity(box(IDLE - 18 * GiB, IDLE - 7 * GiB));
+        fake.setResident([resident("gemma4:31b", 18 * GiB, 0), resident("qwen3.8:27b", 7 * GiB, 1)]);
+        await seedStacked(ext);
+        // The capacity answers once and never again, so a later answer cannot repair the view. The reading is held
+        // until the panel has had the time to take the capacity in; were it too short, the row would prove less, not fail.
+        fake.holdPs();
+        const { frame } = await openPanel(fake, ext);
+        await expect.poll(() => fake.infoPolls(), { timeout: 20000 }).toBeGreaterThan(0);
+        fake.setInfoDelay(600_000);
+        await sleep(500);
+        fake.releasePs();
+        await expect.poll(() => frame.locator(".vram-row:not(.ghost)").count(), { timeout: 25000 }).toBe(2);
+        await expect.poll(() => frame.locator(".rc-plot").count(), { message: "the saved view's three tracks, not the Overview's one", timeout: 10000 }).toBe(3);
+    } finally { await ext.close(); await fake.stop(); }
+});
+
 // SWITCHING A MODEL OFF takes it out of the stack, the totals and every earlier frame — so there is no shape
 // left for the keyboard to point AT, and latching onto it names something that is not drawn.
 test("resource panel: a model switched off is skipped by the keys", async () => {

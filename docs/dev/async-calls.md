@@ -90,6 +90,10 @@ result reaches the model through the run inbox at the next step boundary, or thr
   `wakesOnFinish` and `turnBound`), `cancel`, `tail`. It is keyed by the loop's run id, so another
   run's id and an invented one read the same `UnknownTask`. `ml.current.tasks` is computed at the snapshot's instant by
   `withTasks`, beside `withPolicies`. Python has no `ml.current` yet.
+- **Tasks from code** (`ml.tasks`, `sw-ml-tasks.ts`): `wait`, `cancel` and `tail` over the same table (`awaitTask`, `cancelTask`,
+  `tailTask`). A result a cell waited for is claimed by that cell: when the cell ends well, its own result carries a
+  `collected task <id>: <status>` line and the inbox holds nothing; when it fails, is stopped or is lost, the claim is given
+  back and the result is delivered once. `task-waits.ts` holds who waits for whom, so a wait that could never end is refused.
 - **Rendering.** The dev view draws a task's result as a labelled `UserBubble` (speaker `task <id>`); the calm surfaces
   draw `TaskResultLine` (`task-line.tsx`), one quiet line that opens to the exact text the model got.
 - **A call that must not detach** (the extension's own read in `sw-library-proposal.ts`) passes `lease: false`.

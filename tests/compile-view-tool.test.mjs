@@ -192,3 +192,13 @@ test("handover-offer's pinned withheld set holds compile_view whatever OFFER_COM
     assert.ok(PAGE_RUN_UNUSABLE_BUILTINS.has("compile_view"), "a page-built run drops compile_view (sw-runs.ts)");
     assert.ok(names.includes("compile_view"), `the offer is ${offer[1]}: a hand-over still withholds compile_view, so WITHHELD in tests/handover-offer.test.mjs must name it`);
 });
+
+// --- agent_api_docs: `view` asked for as a member ---
+
+test("agent_api_docs answers view, by any of its spellings, with how to call it, and only for a run that has compile_view", async () => {
+    const { apiDocsTool, VIEW_MEMBER_DOC } = await import("../src/tools/api-docs-tool.ts");
+    const t = apiDocsTool((d) => d, { invocation: async () => null, config: async () => null });
+    const ask = (members, has) => t.run({ members }, { hasTool: (n) => n === has, docsMemory: { sinceDocs: 0, shown: new Set() } });
+    for (const name of ["view", "view.compile", "ml.view", "ml.view.compile"]) assert.equal(await ask([name], "compile_view"), `> ${VIEW_MEMBER_DOC}`, name);
+    assert.match(await ask(["view"], "exec"), /Not found: view/);
+});

@@ -988,6 +988,10 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    step that is open says it by having a body. A disclosure triangle beside a tool's name is a third statement of
    the same thing. */
 .chat.calm .astep-head > .tri { display: none; }
+/* With no chevron, the Tasks dot starts where the head does. */
+.chat.calm .astep.tool > .dot-btn { margin-left: 0; }
+/* A narrow row with a limit keeps the figure whole and drops the word it would cut to a stray letter. */
+.chat.narrow .astep-preview:has(> .dim):has(+ .astep-time.always) { display: none; }
 
 /* ROOM BETWEEN WHAT RAN AND WHAT CAME BACK. Two `details` stacked with no gap put a result hard against the
    code that produced it, which reads as one block with a rule through it rather than as a question and answer. */
@@ -2409,6 +2413,10 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
     .chat-list .head .hbtn, .chat-list-foot .hbtn { min-width: 40px; min-height: 40px; }
     /* A step's head opens it: a row a finger can hit, not a line of text. */
     .chat .astep-head, .chat .block-head { min-height: 40px; }
+    .chat .astep.tool > .astep-head + .dot-btn { height: 40px; margin-top: -40px; }
+    /* Calm has no chevron beside the Tasks dot, so its touch area takes the empty margin on the left. The detailed
+       view has the chevron there and the name on the right, and keeps the small one. */
+    .chat.calm .astep.tool > .dot-btn::before { inset: 0 -6px 0 -18px; }
     /* A reply's small tools (collapse, copy): the glyph stays small, the target does not. */
     .chat .who-toggle, .chat .mrow .icon-btn { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
     /* AND THEY SIT TOGETHER. On a wide panel the collapse chevron leads the line, beside the status dot and the
@@ -2529,6 +2537,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
     opacity: 0; transform: translateY(-50%); transition: opacity .15s ease, transform .12s;
 }
 .astreak-head .tri svg { width: 12px; height: 12px; }
+/* The background dot hangs in the margin, where the chevron does (sidebar.css draws it). */
+.astreak-head > .astreak-run { left: auto; right: 100%; margin-right: 7px; }
 .astreak-head .tri.open { transform: translateY(-50%) rotate(90deg); }
 .astreak:hover .tri, .astreak.open .tri, .astreak-head:focus-visible .tri { opacity: 1; }
 @media (pointer: coarse) { .astreak-head .tri { opacity: 1; } }
