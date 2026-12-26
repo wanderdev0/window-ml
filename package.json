@@ -10,6 +10,7 @@
     "fetch-pyodide": "node scripts/fetch-pyodide-wheels.mjs",
     "fetch-hub": "node scripts/fetch-hub.mjs",
     "fetch-host": "node scripts/fetch-host.mjs",
+    "fetch-gfm-reader": "node scripts/fetch-gfm-reader.mjs",
     "gen-api-docs": "node scripts/gen-api-docs.mjs",
     "gen-build-info": "node scripts/gen-build-info.mjs",
     "typecheck": "npm run gen-api-docs && npm run gen-build-info && node scripts/gen-isolated-kit.mjs && node scripts/gen-core-env.mjs && node scripts/gen-pkg-shipped.mjs && node scripts/gen-pkg-core.mjs && tsc --noEmit && tsc --noEmit -p tsconfig.tests.json",

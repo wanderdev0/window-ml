@@ -7,20 +7,17 @@ import { mayCommand } from "./grants";
 
 /**
  * The banner's sentence for a run that has no tab: that it has none, what it still holds in the background, and when a result is read.
- * Null unless the worker said `noTab`. With `opts.composer` (the composer is drawn below the banner) it ends by saying a message
- * sent here starts the run's next turn with no page: that sentence is for a run the worker holds with no tab (#2106), where a message is a turn with no page.
+ * Null unless the worker said `noTab`. An idle run with no tab says so in the page pick ("page: none") where one
+ * exists, and in this sentence where none does.
  * @param bg the run's background as the worker last said
- * @param opts `composer`: the composer is drawn under the banner (default false)
+ * @param opts `pagePick`: a page pick stands for this session (`pagePickState` is not null)
  * @returns the sentence, or null for no banner
  */
-export function noTabText(bg: TaskBackground | null | undefined, opts: { composer?: boolean } = {}): string | null {
+export function noTabText(bg: TaskBackground | null | undefined, opts: { pagePick: boolean }): string | null {
     if (!bg?.noTab) return null;
-    let text = "This run has no tab.";
     const held = taskMarkText(bg);
-    if (held) text += ` ${held[0].toUpperCase()}${held.slice(1)}.`;
-    if (bg.running + bg.waiting > 0) text += " A result is read at its next turn.";
-    if (opts.composer) text += " A message sent here starts its next turn, with no page.";
-    return text;
+    if (!held) return opts.pagePick ? null : "This run has no tab.";
+    return `This run has no tab. ${held[0].toUpperCase()}${held.slice(1)}. A result is read at its next turn.`;
 }
 
 /**
