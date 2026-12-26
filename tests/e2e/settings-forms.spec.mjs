@@ -174,6 +174,23 @@ test("a site that keeps its Access dropdown has about 12px between it and the se
     }
 });
 
+test("the manifest and secret add forms stand their fields in a column with a gap between them", async () => {
+    for (const [args, size] of [[TOUCH, { width: 390, height: 844 }], [[], { width: 1100, height: 860 }]]) {
+        const { ext, page } = await open(args, size);
+        try {
+            if (size.width > 760) await page.locator(".set-pills [role=tab]", { hasText: "Advanced" }).click();
+            for (const form of [".man-add", ".secrets-add"]) {
+                const found = page.locator(form);
+                await found.waitFor({ state: "attached" });
+                if (!await found.isVisible()) await page.locator("details.set-section", { has: found }).locator("summary").first().click();
+                const boxes = await found.evaluate((f) => [...f.children].map((c) => { const r = c.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: r.height }; }).filter((r) => r.height > 0));
+                expect(boxes.length, form).toBeGreaterThanOrEqual(4);
+                for (let i = 1; i < boxes.length; i++) expect(boxes[i].top - boxes[i - 1].bottom, `${form} at ${size.width}: between field ${i - 1} and field ${i}`).toBeGreaterThanOrEqual(5);
+            }
+        } finally { await ext.close(); }
+    }
+});
+
 // --- the dialogs ---
 
 test("a short phone screen: the whole rule is drawn or scrolls, and Cancel and Add can be scrolled to", async () => {

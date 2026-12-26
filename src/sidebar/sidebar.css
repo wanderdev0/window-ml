@@ -3602,6 +3602,11 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-sub { margin: 12px 2px 0; font-size: 1em; font-weight: 600; color: var(--fg); }
 /* A warning card's buttons. */
 .pol-actions { display: flex; gap: 6px; }
+/* The add forms of the program manifests and the registered secrets: their fields in a column. */
+.pol-add { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+/* The room under such a form. */
+.pol-add { margin-bottom: 10px; }
+.pol-add select { align-self: flex-start; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
 /* One session's run policies, under its hash. */
 .pol-run { margin-top: 8px; }
 /* The one-time notice that the self-approval list moved from hosts to origins, with its Dismiss. */
