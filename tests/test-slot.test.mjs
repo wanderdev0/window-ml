@@ -217,6 +217,28 @@ test("priceFor: a run of named files is priced by the runs that name about as ma
     assert.equal(priceFor(history, { kind: "unit", shape: "node scripts/test.mjs" }).base > 5 * GB, true, "a whole suite keeps its price");
 });
 
+test("a footprint records how many files its run named, and the next run whose shape lost them is priced by that number", () => {
+    // guards: scripts/test-slot.mjs readKind (job.files), the footprint line's files
+    const dir = tmpDir(), deps = laptop(20 * GB, { cap: 1 }), tree = { clone: "/work/clone-a", head: "h", dirty: null };
+    const cmd = (i, n) => ["node", "--import", `./${"long/".repeat(60)}${i}.mjs`, "--test", ...Array.from({ length: n }, (_, k) => `tests/r${i}x${k}.test.mjs`)];
+    let i = 0;
+    const run = (n, peak) => { const t = submit({ cmd: cmd(i++, n), mode: "attached", dir, deps, tree }).ticket; edit(dir, t, (j) => { j.grantedAt = new Date(Date.now() - 60_000).toISOString(); }); finish(t, 0, { dir, deps, peak }); };
+    for (let k = 0; k < 8; k++) { run(1, GB); run(9, 6 * GB); }
+    const lines = fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.deepEqual(lines.map((l) => l.files), Array.from({ length: 8 }, () => [1, 9]).flat());
+    assert.deepEqual([...new Set(lines.map((l) => filesIn(l.shape)))], [null], "the shapes alone do not tell");
+    const real = { memory: deps.memory, maxRuns: 3, resident: () => 0, startTime: deps.startTime };
+    const sizing = (n) => { const t = submit({ cmd: cmd(i++, n), mode: "attached", dir, deps: real, tree }).ticket, { sizing: s } = look(t, { dir, deps: real }).job; cancel(t, { dir, deps: real }); return s; };
+    for (const [n, gb] of [[1, 1], [9, 6]]) { const s = sizing(n); assert.equal(s.from, "files"); assert.ok(Math.abs(s.base + s.slope - gb * GB) < 0.01 * GB, `${n} file(s): ${(s.base + s.slope) / GB} GB`); }
+});
+
+test("a run recorded as a whole suite by `npm test -- core` counts for that genre, and a sample by file count keeps the fixed slope", () => {
+    const asSuite = Array.from({ length: 3 }, () => ({ ...fp("unit", 2, 2 * GB, "npm test -- core"), class: "suite" }));
+    assert.deepEqual([priceFor(asSuite, { kind: "unit", shape: "node scripts/test.mjs core" })].map((p) => [p.from, p.measured]), [["class", 3]]);
+    const steep = Array.from({ length: 8 }, (_, i) => fp("unit", 1 + (i % 4), (1 + (i % 4)) * GB, `node --test tests/s${i}.test.mjs`));
+    assert.deepEqual([priceFor(steep, { kind: "unit", shape: "node --test tests/new.test.mjs" })].map((p) => [p.from, p.slope]), [["files", SLOPE_DEFAULT]]);
+});
+
 test("filesIn counts the files a shape names, with those a long shape dropped", () => {
     for (const [shape, n] of [["node --test tests/a.test.mjs", 1], ["node --test tests/a.test.mjs tests/b.test.js tests/a.test.mjs", 2], ["node --test tests/a.test.mjs …+4 #0123abcd", 5], ["node scripts/test.mjs", null], [null, null]]) assert.equal(filesIn(shape), n, String(shape));
 });

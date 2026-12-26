@@ -219,8 +219,9 @@ than #2294 pruned it (its prune keeps 20 by submission order and knows no hour) 
 inside either bound keeps its log where it is.
 
 The price is measured (rule of 2026-11-18): a run costs `base + slope × workers`, from `priceFor`. The sample is the
-last 40 footprints of the same shape when there are 3 or more, else of the same CLASS (`classOf`: `suite` or
-`suite:<genre>` for the runner and `npm test`, `files` for `--test tests/…` paths, recorded as `class`), else, for a `files`
+last 40 footprints of the same shape when there are 3 or more, else, for a run that names test files, of the runs that
+name about as many (1, 2 to 3, 4 to 6, or more) when there are 8 or more, with a fixed 0.4 GB a worker, else of the same CLASS (`classOf`: `suite` or
+`suite:<genre>` for the runner and `npm test`, `files` for `--files` and `--test tests/…` paths, recorded as `class`), else, for a `files`
 run, the defaults (1 GB + 0.4 GB a worker: the kind's history is dominated by suites, and ad-hoc file sets rarely repeat), else
 the kind's last 40 (a line from before shapes counts here only, or by the class its shape gives), else the defaults; runs of 10 s or more only. The slope is the least-squares slope
 of peak on workers, clamped to [0.1, 1.5] GB, and 0.4 GB with fewer than 8 points or one worker count; the base is the
@@ -236,8 +237,7 @@ more workers. The grant line prints the command as it is run (`runs as:`); the t
 `limit`. A `sh -c` chain is not reached. Neither is a script that starts `node --test` itself: its author passes
 `--test-concurrency=$TEST_SLOT_JOBS` on.
 
-**Runs of named test files are priced by how many they name**: 1, 2 to 3, 4 to 6, or more, each from its own last 40
-runs once there are 8. Two runs of one file cost alike whatever the file, so a file never run before does not wait for
+**Runs of named test files are priced by how many they name.** Two runs of one file cost alike whatever the file, so a file never run before does not wait for
 a suite's memory. `--files`, `npm test -- --files` and `node --test` count the same.
 
 **Python test files are priced by the worker.** A run of named files with one or more from the `python` genre (class

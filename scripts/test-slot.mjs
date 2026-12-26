@@ -444,7 +444,7 @@ export function classOf(shape) {
     return t.includes("--test") && /(^|\s)"?tests\/[^"]*?\.(test|spec)\.[mc]?[jt]sx?(?=["\s]|$)/.test(String(shape)) ? "files" : null;
 }
 
-/** The class of a footprint line. A copy below version 11 recorded a run of the runner's `--files` as a suite named after its first file, and every
+/** The class of a footprint line. A copy from before runs were priced by file count recorded a run of the runner's `--files` as a suite named after its first file, and every
  *  `npm test -- …` as the whole suite: those are read from their shape again. */
 const classOfFootprint = (f) => (f.class == null || (/^suite/.test(f.class) && /\s--files(\s|$)|^npm (run )?test --\s/.test(f.shape ?? "")) ? classOf(f.shape) : f.class);
 
