@@ -189,7 +189,7 @@ test("pictures of a long conversation", async () => {
     await d.page.locator(".msg.user").nth(1).locator(".utext").hover();
     await d.page.screenshot({ path: path.join(PICS, `long-${tag}-1100-on-bubble.png`) });
     await d.page.locator(".msg.asst").nth(1).locator(".md p").first().hover();
-    await d.page.screenshot({ path: path.join(PICS, `long-${tag}-1100-on-reply.png`) });
+    await themes(d.page, `long-${tag}-1100-on-reply`);
     await d.close();
     const p = await openLong({ viewport: PHONE, touch: true });
     await scrollToSecond(p.page, 70);
