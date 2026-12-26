@@ -32,6 +32,8 @@ async function detached(hash, asks = []) {
     for (const a of asks) await w.dispatch(taskAsk(hash, a));
     w.shadow.querySelector(".row").click();
     await w.tick();
+    stepEl(w).querySelector(".astep-head").click();
+    await w.tick();
     return w;
 }
 
