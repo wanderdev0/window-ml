@@ -28,6 +28,13 @@ export interface OpenPreview {
 /** The file the overlay shows, or null (closed). Never holds the file's text, and is never written to a store of any kind. */
 export const filePreviewOpen = signal<OpenPreview | null>(null);   // state: ui (which file the overlay is open for; the bytes are the component's own)
 
+/** How many file viewers are mounted on this page. A chip opens a file only where one is: an entry that draws the
+ *  transcript without it (the phone app's embed) keeps plain chips. */
+export const fileViewers = signal(0);   // state: plumbing (mounted overlays)
+
+/** The control the open overlay was opened from, focused again when it closes; null where the opener named none. */
+let returnTo: HTMLElement | null = null;   // state: ui (dropped on close)
+
 /** One file the overlay can step to: its shown path and the name its row shows. */
 export interface PreviewStep { path: string; name: string }
 
@@ -53,15 +60,23 @@ function openSteps(): (NonNullable<ReturnType<typeof stepAround>> & { more?: boo
 /** The fixed sentence for a file the next listing no longer offers. */
 export const GONE_SENTENCE: Record<PreviewGone, string> = { gone: "This file is no longer listed.", hidden: "This file is hidden from the model now." };
 
-/** Open the overlay for a file: replaces any file already open. @param name the file's name as the row shows it @param mount the folder on disk it is in, absent for the session's files */
-export function openFilePreview(key: SessionKey, path: string, name: string, mount?: string): void {
+/** Open the overlay for a file: replaces any file already open. @param name the file's name as the row shows it @param mount the folder on disk it is in, absent for the session's files @param from the control to focus on close; a step to another file keeps the one it was opened from */
+export function openFilePreview(key: SessionKey, path: string, name: string, mount?: string, from?: HTMLElement): void {
+    if (from) returnTo = from;
+    else if (!filePreviewOpen.peek()) returnTo = null;
     const held = previewSteps.value;   // a list without this file is another folder's or session's
     if (held && (held.key !== key || held.mount !== mount || !held.items.some((s) => s.path === path))) previewSteps.value = null;
     filePreviewOpen.value = { key, path, name, ...(mount ? { mount } : {}) };
 }
 
 /** Close the overlay; its answer is dropped with it. */
-export function closeFilePreview(): void { filePreviewOpen.value = null; previewSteps.value = null; }
+export function closeFilePreview(): void {
+    const to = returnTo;
+    returnTo = null;
+    filePreviewOpen.value = null;
+    previewSteps.value = null;
+    if (to?.isConnected) to.focus();
+}
 
 /**
  * Whether the listing still lets the overlay show `path`: `entry` is what the current listing of its folder shows there.
@@ -160,6 +175,10 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
         });
         return () => { gen.current++; };
     }, [id, asked, gone]);
+    useEffect(() => {
+        fileViewers.value = fileViewers.peek() + 1;
+        return () => { fileViewers.value = fileViewers.peek() - 1; };
+    }, []);
     // Two phases: a row of the panel behind keeps focus and takes arrows itself, so those are taken on the way down; every
     // other key on the way up, after whatever handles it first.
     useEffect(() => {
