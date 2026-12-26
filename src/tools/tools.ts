@@ -31,6 +31,7 @@ export function answerMediaShape(els: Element[], show?: "inline" | "highlight"):
 }
 import { truncate, clipOut, clipValue, errText, elPath, normalizeText, clickSelector, elLine, describeSkeleton, queryAll, deepQueryAll, closedShadowHosts, frameHostOf, selectorError, isCspEvalBlocked, firstHopSealed, isSealedHost } from "../dom/dom";
 import { expandPointers, execCodeIn } from "../pointers/pointer-macro";   // `@tool:` fantasy syntax → a real dereference call
+import { EMPTY_TEXT } from "./tool-answer";
 import { fetchFieldHint } from "../ml/fetch-field-hint";
 import { execErrorLine, execErrorExcerpt, evalWrapper, asyncWrapper } from "./exec-trace";       // a stack frame → the model's own line number
 import { runPipe, pipeHint, PIPE_SYNTAX, PIPE_REF } from "../pointers/text-pipe";
@@ -648,7 +649,7 @@ export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, ver
                 const overNote = capture.dropped ? ceilingNote(capture.dropped) : "";
                 const logged = logs.length ? `console:\n${clipOut(logs.join("\n"), cap)}${overNote ? `\n${overNote}` : ""}` : "";
                 const clampNote = clamped ? `\n\n${clampedNote(cap)}` : "";
-                const withLogs = (value: string) => (logged ? `${logged}\n\nvalue: ${value}` : value) + clampNote;
+                const withLogs = (value: string) => (logged ? `${logged}\n\nvalue: ${value}` : value || EMPTY_TEXT) + clampNote;
                 // The whole result of code that ran in the page's world carries the heading (output-clip.ts): the value went
                 // through the page's own JSON.stringify and an error's text is whatever the page threw.
                 const labelled = (value: string) => pageWorldResult(withLogs(value));

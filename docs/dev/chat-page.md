@@ -141,7 +141,7 @@ A piece of a line that comes and goes (the live line's `· 8s` once the run is q
 start page) are drawn until this device has shown it knows the keys: three sends by Enter with one Shift+Enter, or ten
 sends by Enter alone (`knowsKeys`, counted in `view.keys`). A send by the button counts for nothing. Learned mid-page, the
 composer's hint stays folded instead of coming back as the box empties, and the start page's fades where it stands (it
-keeps its line, since the column is centred and the box would move); the next load does not draw either. All of it is `.chat.calm`-scoped: the panel and the HUD stay still.
+keeps its line, since in a short window folding it away could move the box); the next load does not draw either. All of it is `.chat.calm`-scoped: the panel and the HUD stay still.
 
 **Measuring a long session.** `?long=<n>` on the web build adds a chat of n turns and an agent run of n steps (`long-session.ts`: code, math, tables in some chat turns; dataframes, plots and thoughts in the run's steps). `node tests/e2e/chat-scroll-bench.mjs` (env: `N`, `KIND=chat|agent`, `WIDTH`, `RUNS`, `CV=1`, `E2E_DIST_WEB`) prints the median of RUNS in real Chromium; the header of the file says what each number times. 1000 turns, desktop, median of 3, fake host with no latency:
 
@@ -511,16 +511,27 @@ core asks the platform rather than inferring it from the runtime.
 ## Starting a session from the page
 
 The START PAGE (`src/chat/start-page.tsx`) is what the page shows with nothing open, and what the compose button in
-the list header and on the rail opens: one pill to type in, Gemini's empty screen without the greeting, because this
+the list header and on the rail opens: a box to type in, Gemini's empty screen without the greeting, because this
 is a brainstorming tool and the first thing on it should be somewhere to put a thought. It replaced "Pick a
-session." and a separate start form. Agent is the default kind; a Chat/Agent switch appears when some runtime offers
-both. The pill's row holds what a start needs: where an agent runs (`useTargetPick`'s `inline` form: an open tab by
-title, or a new tab with an optional URL) and, with more than one, which runtime. Enter starts; what starts is saved
-(the start commands save unless told `ephemeral`), so it is in the list the moment the runtime answers. The model
+session." and a separate start form. Agent is the default kind; an Agent | Chat switch (`KindSwitch`) is drawn above
+the box when some runtime offers both. The box's bottom row holds `+` at the left, then the model (a quiet button,
+`ModelPicker`) and send. Where the run happens is in a tray under the box: the runtime, with more than one that can
+start this kind, and for an agent the page (`useTargetPick`'s `inline` form). Where the runtime starts runs with no
+page that can open one themselves (`capabilities.detached` and `detachedResume`) the list is "No tab" and then the open tabs by title, with no URL field and no permission
+to ask for; everything that would have been a new tab (a remembered pick, nothing open, a change of device) is "No tab",
+and a URL typed for one is not sent. A runtime without both lists "New tab" first (then "No tab", with `detached` alone), with an optional URL and
+the permission a new tab may need, since it could otherwise start nothing with no tab open. The resume dialog keeps "New
+tab" on both. A chat with one runtime draws no tray. The layout is
+the same at phone width, where the top bar holds the way back alone. Enter starts; what starts is saved (the start
+commands save unless told `ephemeral`), so it is in the list the moment the runtime answers. With "No tab" picked, an info button beside
+the page picker (`InfoButton`, the resume dialog's) says what such a run can do (`noTabTip`, tab-picker.tsx): on
+hover, and on a press for a keyboard or a finger. Whether the text says the run can ask to open a page is read from
+`capabilities.detachedResume`, a stand-in: that capability (#2197) contains navigate from no tab (#2181), so a runtime
+with one has both; if navigate from no tab ever becomes switchable on its own, the clause gets its own capability. The model
 picker is the chosen runtime's `models.list`, asked once per runtime: its default first and by name ("Default ·
 qwen3:32b"), which sends no `model` so the runtime's own choice stands, and a model whose kinds include `embedding`
 left out (absent kinds mean unknown, never "cannot chat"). Both pickers are one control, `usePickerPop`
-(pop-picker.ts): a pill opening a fixed list that fits the window, a filter, arrows and Enter. The model rows are
+(pop-picker.ts): a button opening a fixed list that fits the window, a filter, arrows and Enter. The model rows are
 the Commander's (A→Z, a `cloud` tag from `where`) without its ★, which writes this browser's config and has no
 meaning for another machine. The tab list is asked again each time the picker opens, and again when the same runtime
 re-announces itself (`useTargetPick` watches the runtime OBJECT, not its id: a worker restart keeps `local` and only
@@ -531,7 +542,7 @@ All of these are refreshes, keeping the old list on screen until the new one lan
 and an icon still on its way the first time is there the second. A refresh never moves the choice. The FIRST list of a
 runtime offers whichever is MORE RECENT, the last tab picked on it from this device (`view.target`, `lastTargets` in
 view-mode.tsx, with `pickedAt`) or the tab last visited (the newest `TabInfo.lastAccessed`; `firstTab` in new-session.tsx;
-a pick stored without `pickedAt` is older than any visit), or a new tab if that was the newer pick, while `rememberedTab` (new-session.tsx) still finds the pick: the same id on the same site, or a
+a pick stored without `pickedAt` is older than any visit), or a new tab or no tab if that was the newer pick, while `rememberedTab` (new-session.tsx) still finds the pick: the same id on the same site, or a
 tab at the exact address (a browser restart renumbers tabs, and an old id on another site is some other tab). Only a pick
 from the list is remembered, never the first guess, and only on the start page: a resume is a question about one run. Tab group names and colours need the optional `tabGroups` permission; where groups arrive unnamed,
 the list's foot offers "Show them" on this browser's own runtime (`ChatExtras.tabGroupsGrant`), which calls
@@ -569,7 +580,7 @@ because a tab had closed.
 are the composer's own `useImageAttach` and `ThumbStrip`, and the images ride on `agent.start` and `chat.start`
 (`images`, data URLs). An image alone is enough to start, as the backend accepts. They are kept under the `start`
 draft key (`drafts.ts`, written through to IndexedDB), so they survive leaving the page, a refused start and a
-reload. On a phone the `＋` sits at the foot beside send: the choices row has no room for a 40px target.
+reload. The `＋` is at the left of the box's bottom row, at every width.
 
 ### The files panel's folders on disk
 
@@ -1061,7 +1072,10 @@ store, and only `installViewPrefs` turns it off; the panel's focus button sets `
   the line was and closes on `--calm-flow-ms` (`.thought-leaving`, chat.css), so the reply under it slides up instead of
   jumping. Under reduced motion it is gone at once. Only within `THOUGHT_HANDOFF_MS` of the line leaving the screen: a
   transcript opened later has nothing to see out.
-- **The phone app is always calm and has no switch for this yet**, so it gets the default.
+- **The phone app is always calm and has its own switch** (the app's Settings → Replies, `mobile/src/show-thinking.ts`;
+  off when absent). The WebView keeps nothing, so the app stores it (AsyncStorage `wml-show-thinking`, not `view.thinking`)
+  and sends it on the theme message (`BridgeTheme.showThinking`), where the page reads anything but `true` as off. An
+  open chat redraws at once.
 
 ### Grouping a run's tool calls
 

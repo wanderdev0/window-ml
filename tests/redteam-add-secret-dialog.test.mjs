@@ -5,8 +5,9 @@
 // no serialized markup, attribute, aria label, tooltip, live field, URL, cookie or web storage but the one input's
 // `value` property, in every state and after every close path; the input in no form and with no `name` attribute, so a
 // browser's form restore or a password manager has nothing to fill; that Add hides a shown value and only the eye or a
-// new dialog shows it again; that the value crosses in exactly one runtime message, the `add`; a late answer, a
-// throwing send, a hostile error text, the logs, and a whole list unreadable.
+// new dialog shows it again; that the value crosses in exactly one runtime message, the `add`; a late answer (a late
+// refusal is drawn as its title and sentence, without the typed name), a throwing send, a hostile error text, the logs,
+// and a whole list unreadable.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { sameNode } from "./same-node.mjs";
@@ -97,6 +98,25 @@ function holdsValue(v = VALUE) {
 const onlyTheField = (v = VALUE) => assert.deepEqual(holdsValue(v), ONLY_FIELD, "the value is held by the one input's property only");
 const nowhere = (v = VALUE) => assert.deepEqual(holdsValue(v), [], "the value is nowhere in the document or the page's stores");
 const carriers = (msgs, v = VALUE) => msgs.filter((m) => safe(m).includes(v));
+
+// guards: the late refusal card is its title and its sentence; the typed name is in none of the card's text, its
+// accessible name, any attribute of it or its children, the page's text, markup or stores, and the value is nowhere.
+function lateRefusalCard(card, name, sentence, value = VALUE, why = "") {
+    assert.ok(card, `${why}: the late refusal card is on the page`);
+    assert.equal(card.querySelector(".warn-title").textContent, "Problem: this secret was not added", why);
+    assert.equal(card.querySelector(".warn-body").textContent, sentence, why);
+    assert.ok(!card.textContent.includes(name), `${why}: the card's text holds the typed name`);
+    const by = card.getAttribute("aria-labelledby");
+    const ref = by ? by.split(/\s+/).map((id) => doc.getElementById(id)?.textContent ?? "").join(" ") : "";
+    const accName = [card.getAttribute("aria-label") ?? "", ref, card.getAttribute("title") ?? "", card.textContent ?? ""].filter(Boolean).join(" | ");
+    assert.ok(!accName.includes(name), `${why}: the card's accessible name holds the typed name`);
+    for (const el of [card, ...card.querySelectorAll("*")]) {
+        for (const a of el.attributes) assert.ok(!a.value.includes(name), `${why}: attribute ${a.name} holds the typed name`);
+    }
+    assert.ok(!doc.body.textContent.includes(name), `${why}: the page's text holds the typed name`);
+    assert.ok(!doc.documentElement.outerHTML.includes(name), `${why}: the page's markup holds the typed name`);
+    assert.deepEqual(holdsValue(value), [], `${why}: the value is nowhere`);
+}
 
 const dialog = () => doc.querySelector(".chat-dialog");
 const nameBox = () => dialog().querySelector(".secrets-name");
@@ -391,37 +411,49 @@ test("the value crosses in exactly one runtime message (the add) and in no other
 
 // --- F. a late answer ---
 
-// guards: an answer that outlived its dialog goes to the page with a name only
-test("a late refusal after the dialog closed puts the name and the fixed sentence on the page, never the value, and a late success adds the row and no card; neither touches a dialog opened since", T, async (t) => {
+// guards: a late refusal is drawn as its title and sentence, without the typed name or the value
+test("a late refusal after the dialog closed is drawn as its title and sentence, without the typed name or the value, for every late reason; a late success adds the row and no card; neither touches a dialog opened since", T, async (t) => {
+    const NAME_IS_VALUE = "The name is the same as a secret's value. Choose a different name.";
+    const reasons = [
+        ["a worker's sentence", { error: "no room" }, "no room"],
+        ["no answer at all", undefined, "The extension could not be reached."],
+        ["the name-is-a-value sentence", { error: NAME_IS_VALUE }, NAME_IS_VALUE],
+        ["a sentence naming another unreadable entry", { error: "The value was not saved. First enter again or remove each secret that cannot be read: OLD_KEY." }, "The value was not saved. First enter again or remove each secret that cannot be read: OLD_KEY."],
+    ];
     const at = await mount(t, { hold: true });
-    await fill(at.host, "NEW_KEY", VALUE);
-    await clickAdd();
-    await clickCancel();
+    for (let i = 0; i < reasons.length; i++) {
+        const [why, answer, sentence] = reasons[i];
+        const typed = `LATE_${i}_KEY`;
+        await fill(at.host, typed, VALUE);
+        await clickAdd();
+        await clickCancel();
+        sameNode(dialog(), null, `${why}: the dialog closed`);
 
-    await fill(at.host, "OTHER", OTHER);
-    const newer = dialog();
-    await at.held[0]({ error: "no room" });
-    sameNode(dialog(), newer, "the newer dialog is the same one");
-    assert.equal(nameBox().value, "OTHER");
-    assert.equal(valueBox().value, OTHER);
-    assert.equal(valueBox().type, "password");
-    sameNode(newer.querySelector(".secrets-err"), null, "the late refusal is not shown in the newer dialog");
-    sameNode(newer.querySelector(".cspin"), null);
-    assert.equal(button("Add", dialog()).disabled, false);
-    const card = at.host.querySelector(".secrets-err");
-    assert.equal(card.querySelector(".warn-title").textContent, "Problem: this secret was not added");
-    assert.equal(card.querySelector(".warn-body").textContent, "NEW_KEY: no room");
-    assert.deepEqual(holdsValue(OTHER), ONLY_FIELD, "the newer dialog's field holds its own value only");
-    assert.deepEqual(holdsValue(VALUE), [], "the earlier value is nowhere");
+        await fill(at.host, "OTHER", OTHER);
+        const newer = dialog();
+        await at.held[i](answer);
+        sameNode(dialog(), newer, `${why}: the newer dialog is the same one`);
+        assert.equal(nameBox().value, "OTHER", why);
+        assert.equal(valueBox().value, OTHER, why);
+        assert.equal(valueBox().type, "password", why);
+        sameNode(newer.querySelector(".secrets-err"), null, `${why}: the late refusal is not shown in the newer dialog`);
+        sameNode(newer.querySelector(".cspin"), null, why);
+        assert.equal(button("Add", dialog()).disabled, false, why);
+        lateRefusalCard(at.host.querySelector(".secrets-err"), typed, sentence, VALUE, why);
+        assert.deepEqual(holdsValue(OTHER), ONLY_FIELD, `${why}: the newer dialog's field holds its own value only`);
+        await clickCancel();
+        sameNode(dialog(), null, why);
+        nowhere(VALUE);
+        nowhere(OTHER);
+    }
 
     // A late success: the row is added, no card, the newer dialog is untouched.
-    await clickCancel();
     await fill(at.host, "LATE_KEY", VALUE);
     await clickAdd();
     await clickCancel();
     await fill(at.host, "THIRD", OTHER);
     const third = dialog();
-    await at.held[1]({ data: { names: ["GITHUB_TOKEN", "LATE_KEY"], count: 2 } });
+    await at.held[reasons.length]({ data: { names: ["GITHUB_TOKEN", "LATE_KEY"], count: 2 } });
     sameNode(dialog(), third);
     assert.ok(at.host.querySelector('[data-secret-name="LATE_KEY"]'), "the late success added its row");
     sameNode(doc.querySelector(".secrets-err"), null, "a late success draws no card");
@@ -432,8 +464,8 @@ test("a late refusal after the dialog closed puts the name and the fixed sentenc
     assert.deepEqual(holdsValue(VALUE), []);
 });
 
-// guards: a late refusal never reaches a gone dialog and never carries the value
-test("a late refusal after the dialog was unmounted, or after a whole-list-unreadable answer closed it, never puts the value in a card and draws the name and sentence on the page", T, async (t) => {
+// guards: a late refusal never reaches a gone dialog, is drawn without the typed name, and never carries the value
+test("a late refusal after the dialog was unmounted draws nothing and leaves no name, and one after a whole-list-unreadable answer closed the dialog is drawn as its title and sentence, without the typed name or the value", T, async (t) => {
     // (a) the section unmounted: the late failure draws nothing and throws nothing
     const a = await mount(t, { hold: true });
     await fill(a.host, "GONE_KEY", VALUE);
@@ -444,6 +476,8 @@ test("a late refusal after the dialog was unmounted, or after a whole-list-unrea
     nowhere();
     sameNode(dialog(), null);
     sameNode(doc.querySelector(".secrets-err"), null);
+    assert.ok(!doc.body.textContent.includes("GONE_KEY"), "the unmounted late refusal puts no typed name on the page");
+    assert.ok(!doc.documentElement.outerHTML.includes("GONE_KEY"), "the unmounted late refusal leaves no typed name in the page");
 
     // (b) the whole list became unreadable: the dialog closes, then the late refusal goes to the page card
     let view = LIST();
@@ -456,9 +490,7 @@ test("a late refusal after the dialog was unmounted, or after a whole-list-unrea
     nowhere();
     sameNode(button("Add secret", b.host), undefined);
     await b.held[0]({ error: "no room" });
-    const card = b.host.querySelector(".secrets-err");
-    assert.equal(card.querySelector(".warn-body").textContent, "WHOLE_KEY: no room");
-    assert.deepEqual(holdsValue(VALUE), []);
+    lateRefusalCard(b.host.querySelector(".secrets-err"), "WHOLE_KEY", "no room", VALUE, "whole list unreadable");
 });
 
 // --- G. a throwing send, no answer, a browser error, a hostile error text ---

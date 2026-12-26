@@ -27,7 +27,7 @@ export const ML_FACADE_NAMES = ["ml", "MlError"] as const;
 
 /**
  * The facade's Python source: defines `_ml_make(send, codec)`, returning `(ml, MlError)`.
- * - A member is any public attribute: `await ml.config()`, `await ml.dereference("@tool:a1b2c3", pipe=".rows")`. Which
+ * - A member is any public attribute: `await ml.config()`, `await ml.dereference("@tool:a1b2c3f", pipe=".rows")`. Which
  *   members a realm has is the SERVER's list, so nothing is copied here; an absent one is an `MlError` the cell can catch.
  * - Keyword arguments become one trailing options object, the wire's convention.
  * - Data shaped like a tag (one key starting with "$") crosses wrapped as `{"$": …}` both ways, unwrapped one level.

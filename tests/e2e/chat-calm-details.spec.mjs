@@ -150,9 +150,15 @@ test("the tab picked last is the start page's choice again after a reload, and s
     await expect.poll(async () => (await commands(page)).at(-1)).toMatchObject({ type: "agent.start", target: { kind: "tab", tabId: cart } });
 
     await page.locator(".chat-list .chat-start").click();
+    // A runtime without `capabilities.detachedResume` still offers "New tab"; the pick is stored as one.
+    const older = () => page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { capabilities: { chat: true, agent: true, tabs: true, detached: true } }));
+    await older();
     await pill.click();
     await list.getByRole("option", { name: "New tab" }).click();
     await page.reload();
+    // The demo laptop has both again after the reload, where "No tab" stands in for the stored new tab.
+    await expect(pill).toContainText("No tab");
+    await older();
     await expect(pill).toContainText("New tab");
     expect(errors).toEqual([]);
     await page.close();

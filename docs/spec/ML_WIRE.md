@@ -21,7 +21,7 @@ pointer store, the run's `current` snapshot).
 
 ```jsonc
 // request, from any client
-{ "client": "mlw-<uuid>", "run": "<run id>", "seq": 12, "call": "dereference", "args": ["@tool:a1b2c3", { "pipe": ".rows" }] }
+{ "client": "mlw-<uuid>", "run": "<run id>", "seq": 12, "call": "dereference", "args": ["@tool:a1b2c3f", { "pipe": ".rows" }] }
 
 // answers
 { "seq": 12, "value": { … } }                                  // plain data

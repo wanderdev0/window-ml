@@ -322,6 +322,12 @@ test("an exec reading ml.current.env gets the run's environment, matching where 
     assert.equal(env.readonlyAutoApprove, false, "isoRun turns the read-only auto-approve off");
 });
 
+test("an isolated exec's empty value is said in words before the world's note, and printed text stands as it is", T, async () => {
+    const { results } = await isoRun(["ml.current.env; return ''", "console.log(ml.current.env.page.approved); return ''"], { us: true });
+    assert.match(results[0], /^The tool ran and returned empty text\.\n\n\(Ran in an isolated world because /);
+    assert.match(results[1], /^console:\ntrue\n\nvalue: \n\n\(Ran in an isolated world because /);
+});
+
 test("a script naming a pointer runs in the run's own user-script world: its value never reaches the page", T, async () => {
     const { toPage, results, log, injected, hash } = await isoRun([FIRST, "window.b = 1; return @tool:exec.toUpperCase()"], { us: true });
     assert.equal(toPage.length, 1, "only the first (plain) script ran in the page's world");
