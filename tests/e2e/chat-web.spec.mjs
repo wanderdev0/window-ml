@@ -8092,6 +8092,22 @@ test("search: several offline devices share one line", async () => {
     await expect(lines).toHaveText(["Lab box and Old Mac are offline, so their older sessions are missing here."]);
     await setRuntime(page, "desk-pc", { online: false });
     await expect(lines).toHaveText(["Lab box, Desk PC and Old Mac are offline, so their older sessions are missing here."]);
+    // The text starts where the results' own label does.
+    const left = (l) => l.evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().left; });
+    expect(Math.abs(await left(lines.first()) - await left(search.locator(".chat-search-label")))).toBeLessThan(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: the archive folder note, which says search still finds archived sessions, is not drawn for a device that cannot be asked", async () => {
+    const { page, errors, search, input } = await openSearch();
+    const note = search.locator(".chat-search-foot");
+    await input.fill("gluten");
+    await expect(note).toContainText("Search still finds archived sessions.");
+    await setRuntime(page, "laptop", { online: false });
+    await expect(note).toHaveCount(0);
+    await setRuntime(page, "laptop", { online: true });
+    await expect(note).toHaveCount(1);
     expect(errors).toEqual([]);
     await page.close();
 });

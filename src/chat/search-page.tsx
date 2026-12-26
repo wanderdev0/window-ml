@@ -177,7 +177,7 @@ export function SearchPage({ store, narrow }: { store: ChatStore; narrow: boolea
                         caveat about what the results are missing could only be read by someone who had scrolled to
                         the end of years of sessions, which is nobody. It is about the list, so it sits where the
                         list starts. */}
-                    <ArchiveFolderNotes store={store} device={device} />
+                    <ArchiveFolderNotes among={askable} />
                     <UnansweredNotes
                         devices={failed.map((rt) => ({ id: rt.id, name: rt.name, asking: !!cursorOf(rt.id)?.loading }))}
                         onRetry={(id) => { const cur = cursorOf(id); if (cur?.failed) askPage(id, cur); }} />
@@ -263,16 +263,16 @@ export function UnaskedNotes({ devices }: { devices: { id: RuntimeId; name: stri
 }
 
 /**
- * A runtime whose archive folder lost its permission, among the ones the device filter is showing: the archive still
- * answers this search (it lives in the browser);
- * only the copy into the folder, the one that survives a wiped profile, is paused until someone clicks in THAT
+ * A runtime whose archive folder lost its permission, among the ones this page may ask: the archive still answers this
+ * search (it lives in the browser); only the copy into the folder, the one that survives a wiped profile, is paused until someone clicks in THAT
  * runtime's own Settings. No command can grant it, so this says where, and opens Settings when it is this browser's.
  */
-function ArchiveFolderNotes({ store, device }: { store: ChatStore; device: RuntimeId | null }) {
+function ArchiveFolderNotes({ among }: { among: RuntimeInfo[] }) {
     // ONLY ABOUT WHAT YOU ARE LOOKING AT. These sit under the results, and a note about a machine the filter has
     // excluded is an answer to a question nobody asked — worse, it reads as being about the results above it, so
     // picking Lab box and being told to reconnect Work laptop's folder looks like Lab box is the one at fault.
-    const lapsed = store.runtimes.value.filter((r) => r.capabilities.archive?.folder === "needs-grant" && (!device || r.id === device));
+    // Nor about a device that cannot be asked now: "Search still finds archived sessions" would be false of it.
+    const lapsed = among.filter((r) => r.capabilities.archive?.folder === "needs-grant");
     if (!lapsed.length) return null;
     return (
         <div class="chat-search-foot">
