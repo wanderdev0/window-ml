@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     T, TEXT, UNREADABLE, PDF, ticks, until, held, hudOn, pageOn, sessionOf, world, settled, move, chatSend, userCount, judge, pageBuilt,
-    holdModel, queuedOnLiveTurn, queuedUnderSend, queuedTab, movedNotes, reader, answered, STEP, holdMove,
+    holdModel, queuedOnLiveTurn, queuedUnderSend, queuedTab, movedNotes, reader, answered, STEP, holdMove, pagePayload, rebuild,
 } from "./send-during-move-world.mjs";
 
 const SALT = "0123456789abcdef0123456789abcdef0123";
@@ -409,4 +409,109 @@ test("a newer move that takes a waiting one's place is still for the site the pe
     await answered(w, hash, sending);
     await ticks(300);
     assert.deepEqual({ tab: w.row(hash).page?.tabId, dropped: (await log(w, hash)).filter(([k]) => k === "move-dropped") }, { tab: 7, dropped: [["move-dropped", "other-site", 10]] });
+});
+
+// --- moves the person may make ---
+
+/** Tab 8's site. */
+const OTHER_SITE = "https://other.example";
+/** A value of the worker's own realm, as one of this one's. */
+const plain = (x) => JSON.parse(JSON.stringify(x));
+const deny = (w, origin) => w.bg.setLocal({ ml_site_schema: 2, ml_site_denied: [origin] });
+/** A turn of the person's that calls one page tool: whether it was sent, and the tab each delegated call went to. */
+async function pageCall(w, hash) {
+    const mark = w.bg.tabMessages.length;
+    w.script.push({ name: "findByText", args: { text: "x" } });
+    const sent = (await chatSend(w, hash, "go on")).sent;
+    await until(w.idle(hash));
+    const calls = w.bg.tabMessages.slice(mark).filter(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && m.payload.name === "findByText" && !m.payload.precheck && !m.payload.renderOnly);
+    return { sent, calls: plain([...new Set(calls.map(([tab]) => tab))]) };
+}
+/** A hidden page's content script (site presence): it asks for the run's tools before it takes the run. */
+function asHidden(w) {
+    const adopts = [];
+    w.hooks.onAdopt = (tab, msg) => { adopts.push([tab, !!msg.payload.injected]); return msg.payload.injected ? undefined : { needInject: true }; };
+    return adopts;
+}
+/** The scripts the worker put into tabs, as [tab, world, files]. */
+const injected = (w) => plain(w.bg.scriptingCalls.filter(([k]) => k === "executeScript").map(([, i]) => [i.target.tabId, i.world, i.files]));
+const TOOLS_IN_OURS = [[8, "ISOLATED", ["injected-isolated.js"]]];
+/** Where a placed run is before its next turn: its row's tab and the tabs that track it. */
+const where = (w, hash) => plain({ tab: w.row(hash).page?.tabId, tracked: w.state().activeRuns.filter(([, ids]) => ids.includes(hash)).map(([tab]) => tab) });
+
+/**
+ * The person resumes, on the chat page, a settled run of tab 7 onto tab 8, which the browser discarded: a send to it
+ * gets no answer, and a reload brings it back showing `url`.
+ */
+async function resumeOntoDiscarded(url) {
+    const { w, hash } = await settled();
+    const tab = w.tabs.find((t) => t.id === 8);
+    Object.assign(tab, { discarded: true, noDocument: true });
+    w.bg.activate(8, { url: tab.url });
+    const adopts = [];
+    w.hooks.onAdopt = (t) => { adopts.push({ tab: t, discarded: !!tab.discarded }); return tab.discarded ? new Promise(() => {}) : undefined; };
+    let reloads = 0;
+    w.bg.context.chrome.tabs.reload = async () => {
+        reloads++;
+        Object.assign(tab, { discarded: false, noDocument: false, url });
+        w.bg.commit(8, { documentId: "doc-8b", url });
+        void w.bg.send({ type: "CONTENT_READY" }, { tab: { id: 8, url }, url, origin: new URL(url).origin, frameId: 0, documentId: "doc-8b" });
+    };
+    w.port.send({ type: "cmd", id: 9000, command: { type: "session.resume", session: sessionOf(hash), target: { kind: "tab", tabId: 8 } } });
+    const result = () => w.port.messages.find((m) => m.type === "result" && m.id === 9000)?.result;
+    // By the clock: the worker asks about a tab that gives no answer only after some seconds.
+    for (const end = Date.now() + 30000; !result() && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(result(), "the resume is answered");
+    await ticks(100);
+    return { w, hash, result: result(), adopts, reloads };
+}
+const ASKED_TWICE = [{ tab: 8, discarded: true }, { tab: 8, discarded: false }];
+
+// pin: a person's move onto a discarded tab rebuilds it, and places the session only if it then shows the site asked for
+test("a person's move of a settled session onto a discarded tab is made once the rebuilt tab shows the site asked for", T, async () => {
+    {
+        const { w, hash, result, adopts, reloads } = await resumeOntoDiscarded("https://other.example/doc");
+        assert.deepEqual({ ok: result.ok, reloads, adopts, ...where(w, hash) }, { ok: true, reloads: 1, adopts: ASKED_TWICE, tab: 8, tracked: [8] }, JSON.stringify(result));
+        assert.deepEqual(await pageCall(w, hash), { sent: true, calls: [8] });
+    }
+    // The other side: the rebuilt tab shows another site.
+    const { w, hash, result, adopts, reloads } = await resumeOntoDiscarded("https://elsewhere.example/");
+    const moves = plain((await log(w, hash)).filter(([kind]) => kind === "move-dropped" || kind === "moved"));
+    assert.deepEqual({ ok: result.ok, reloads, adopts, moves, ...where(w, hash), page: w.row(hash).page?.url },
+        { ok: false, reloads: 1, adopts: ASKED_TWICE.slice(0, 1), moves: [["move-dropped", "other-site", 8]], tab: 7, tracked: [], page: "https://site.example/page" }, JSON.stringify(result));
+    const before = w.turns().length;
+    assert.deepEqual(await pageCall(w, hash), { sent: true, calls: [7] });
+    assert.deepEqual(w.turns().slice(before).map(movedNotes), [0, 0]);
+});
+
+// pin: a run the person started may be moved by them onto a site on their denied list
+test("a person's move of a session they started onto a site they denied is made", T, async () => {
+    const { w, hash } = await settled();
+    deny(w, OTHER_SITE);
+    const adopts = asHidden(w);
+    assert.deepEqual(plain(await move(w, hash)), { data: true });
+    assert.deepEqual(await pageCall(w, hash), { sent: true, calls: [8] });
+    assert.deepEqual({ adopts, injected: injected(w), tab: w.row(hash).page?.tabId }, { adopts: [[8, false], [8, true]], injected: TOOLS_IN_OURS, tab: 8 });
+});
+
+// pin: a person's move of a page-built run onto a denied site is made, and the denial still refuses that site's page
+test("a person's move of a session a page built onto a site they denied is made, and that site's page is still refused", T, async () => {
+    const { w, hash } = await pageBuilt();
+    deny(w, OTHER_SITE);
+    const adopts = asHidden(w);
+    assert.deepEqual(plain(await move(w, hash)), { data: true });
+    assert.deepEqual(await pageCall(w, hash), { sent: true, calls: [8] });
+    assert.deepEqual({ adopts, injected: injected(w), tab: w.row(hash).page?.tabId }, { adopts: [[8, false], [8, true]], injected: TOOLS_IN_OURS, tab: 8 });
+    const denied = { tab: { id: 8, url: `${OTHER_SITE}/doc` }, url: `${OTHER_SITE}/doc`, origin: OTHER_SITE, frameId: 0 };
+    const before = w.turns().length, calls = w.bg.calls.length;
+    const answers = [];
+    for (const [type, payload] of [
+        ["START_RUN", pagePayload("fromdenied1", { rebuild })],
+        ["RESUME_RUN", { runId: hash, task: PAGE_WORDS }],
+        ["INJECT_MESSAGE", { runId: hash, text: PAGE_WORDS }],
+        ["LIST_MODELS", {}],
+    ]) answers.push((await w.bg.send({ type, payload }, denied)).error);
+    await ticks(100);
+    assert.deepEqual(answers, Array(4).fill(`Refused: ${OTHER_SITE} is not allowed to use window.ml.`));
+    assert.deepEqual({ turns: w.turns().length - before, requests: w.bg.calls.length - calls, tab: w.row(hash).page?.tabId }, { turns: 0, requests: 0, tab: 8 });
 });

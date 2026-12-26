@@ -7,9 +7,11 @@ import { resolveHidden, type HideEntry } from "../files-hide";
 import { isBinary } from "./cell-edits";
 import { MOUNT_SENTENCE } from "./files-mount-say";
 import { PREVIEW_SENTENCE } from "./files-preview";
+import { PREVIEW_QUEUE_MAX, PREVIEW_READ_TIMEOUT_MS, isZip } from "./files-preview-serve";
 import { THUMB_HEAD_BYTES, THUMB_PIXELS_MAX, THUMB_SENTENCE, THUMB_SIDE, THUMB_SOURCE_MAX, isThumbImage, thumbFit, tooLargeBytes, tooLargePixels, type ThumbDrawRequest, type ThumbDrawn } from "./files-thumb-serve";
 import { imageHeader } from "./image-header";
-import type { FileListEntry, FilePreview, FileThumbnail, FilesListing, FilesMountRoot } from "./session-host";
+import type { FileListEntry, FilePreview, FileThumbnail, FilesListing, FilesMountRoot, SheetPreview } from "./session-host";
+import { XLSX_BOUNDS, type XlsxReply } from "./xlsx-wire";
 
 /** At most this many panel mounts per runtime, well under the host's 64 per connection; past it the least recently
  *  listed one is released first (proposed figure). */
@@ -41,6 +43,12 @@ export interface PanelHost {
     roots: readonly { given: string; path: string }[];
 }
 
+/** One judged workbook to read: `read` gives bytes of the file as it was judged and nothing once `signal` aborts, which
+ *  it does at `deadline` (ms since the epoch). */
+export interface BookRequest { session: string; size: number; sheet?: number; deadline: number; signal: AbortSignal; read: (offset: number, length: number) => Promise<Uint8Array> }
+/** The masked sheet of a workbook, the reader's refusal, or null when it could not be read. */
+export type BookRead = { table: SheetPreview } | Extract<XlsxReply, { none: unknown }> | null;
+
 /** What `PanelMounts` reads from the runtime. */
 export interface PanelMountsDeps {
     /** The local host, or null when none is connected or it has no mount calls. May connect one. */
@@ -55,6 +63,8 @@ export interface PanelMountsDeps {
     mask(text: string): Promise<string | null>;
     /** Draw a thumbnail from a file's bytes, in the offscreen worker that draws a shelf file's. */
     draw(req: ThumbDrawRequest): Promise<ThumbDrawn>;
+    /** Read a workbook in the offscreen document, which masks its strings with the session's forms. */
+    book(req: BookRequest): Promise<BookRead>;
 }
 
 /** An answer of the mount half, shaped as the shelf's server answers are. */
@@ -156,6 +166,8 @@ export class PanelMounts {
     // state: plumbing — the roots each session has listed, for the change hint; kept past a token's drop, until release.
     private readonly listed = new Map<string, Set<string>>();
     private readonly gate = new Gate(MOUNT_READS_IN_FLIGHT);
+    private readonly books = new Gate(1);
+    private booksAdmitted = 0;   // state: plumbing — workbook previews between admission and answer
     private clock = 0;
 
     constructor(private readonly deps: PanelMountsDeps) {}
@@ -258,25 +270,78 @@ export class PanelMounts {
         }));
     }
 
-    /** A bounded preview of one file of a root, by token: at most `max` bytes of its start, masked before it leaves.
+    /** A bounded preview of one file of a root, by token: at most `max` bytes of its start, or one sheet of a workbook,
+     *  masked before it leaves.
      * @param max already clamped to [1, FILE_PREVIEW_MAX] by the handler
+     * @param sheet which sheet of a workbook, from 0, its shape checked by the handler; for any other file it is refused
      */
-    async preview(hash: string, token: string, path: string, max: number): Promise<MountAnswer<FilePreview>> {
+    async preview(hash: string, token: string, path: string, max: number, sheet?: number): Promise<MountAnswer<FilePreview>> {
         const rec = this.find(hash, token);
         if (!rec) return { fail: "invalid", message: MOUNT_SENTENCE.unknown };
         if (throughGit(path)) return { fail: "forbidden", message: MOUNT_SENTENCE.protected };
+        if (/\.xlsx$/i.test(path)) return this.workbook(rec, path, max, sheet);
         return this.answer<FilePreview>(rec, () => this.gate.run(async (): Promise<MountAnswer<FilePreview>> => {
-            const { basis, size, mount } = await this.judged(rec, path, HOST_FETCH_CAP, () => PREVIEW_SENTENCE.tooLarge);
-            const want = Math.min(size, max);
-            const bytes = await this.read(rec, mount, path, basis, 0, want, HOST_FETCH_CAP);
-            const read = bytes.length;
-            const stopped = size > read;
-            const kept = stopped ? dropPartialUtf8(bytes) : bytes;
-            if (isBinary(kept)) return { ok: { size, read, stopped } };
-            const text = await this.deps.mask(new TextDecoder().decode(kept));
-            if (text === null) refuse("unavailable", PREVIEW_SENTENCE.unavailable);
-            return { ok: { size, text: text!, read, stopped } };
+            const at = await this.judged(rec, path, HOST_FETCH_CAP, () => PREVIEW_SENTENCE.tooLarge);
+            if (sheet !== undefined) refuse("invalid", PREVIEW_SENTENCE.sheet);
+            return this.start(rec, path, max, at);
         }));
+    }
+
+    /**
+     * The preview of a file named `.xlsx`: its sheet when it starts as a zip and is within the workbook's bound, else what
+     * any file answers. One runs at a time, the rest waiting in order, and one deadline from the ask covers the wait, the
+     * host, the parse and the mask. Past it nothing more is read.
+     */
+    private async workbook(rec: Rec, path: string, max: number, sheet: number | undefined): Promise<MountAnswer<FilePreview>> {
+        if (this.booksAdmitted > PREVIEW_QUEUE_MAX) return { fail: "unavailable", message: PREVIEW_SENTENCE.busy };
+        this.booksAdmitted++;
+        const deadline = Date.now() + PREVIEW_READ_TIMEOUT_MS, over = new AbortController(), { signal } = over;
+        const late: Fail = { fail: "unavailable", message: PREVIEW_SENTENCE.unavailable };
+        const gone = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Refuse(late)), { once: true }));
+        gone.catch(() => { /* raced below */ });
+        const timer = setTimeout(() => over.abort(), PREVIEW_READ_TIMEOUT_MS);
+        // Every wait is raced, so a host that stalls gives back the places it held.
+        const within = <T>(fn: () => Promise<T>): Promise<T> => Promise.race([signal.aborted ? gone : fn(), gone]);
+        try {
+            return await within(() => this.books.run(() => within(() => this.answer<FilePreview>(rec, () => this.gate.run(() => within(async (): Promise<MountAnswer<FilePreview>> => {
+                const at = await this.judged(rec, path, HOST_FETCH_CAP, () => PREVIEW_SENTENCE.tooLarge);
+                const { basis, size, mount } = at;
+                const bytes = (offset: number, length: number) => this.read(rec, mount, path, basis, offset, length, HOST_FETCH_CAP, undefined, signal);
+                const head = await bytes(0, Math.min(size, 4));
+                if (!isZip(head)) {
+                    if (sheet !== undefined) refuse("invalid", PREVIEW_SENTENCE.sheet);
+                    return this.start(rec, path, max, at, signal);
+                }
+                if (size > XLSX_BOUNDS.file) return sheet !== undefined ? refuse("invalid", PREVIEW_SENTENCE.sheet) : { ok: { size, read: head.length, stopped: true } };
+                // What the host refused a chunk with is kept here, so it is answered as any read's is: a changed file is judged again.
+                let failed: { why: unknown } | undefined;
+                const r = await this.deps.book({ session: rec.hash, size, sheet, deadline, signal, read: async (offset, length) => {
+                    try {
+                        const b = await bytes(offset, length);
+                        return b.length === length ? b : refuse("unavailable", PREVIEW_SENTENCE.unavailable);
+                    } catch (why) { failed ??= { why }; throw why; }
+                } });
+                if (failed) throw failed.why;
+                if (!r) return late;
+                if ("table" in r) return { ok: { size, read: size, stopped: false, table: r.table } };
+                if (r.none === "unread") refuse("unsupported", PREVIEW_SENTENCE.sheetUnread);
+                if (sheet !== undefined) refuse("invalid", PREVIEW_SENTENCE.sheet);
+                return { ok: { size, read: size, stopped: false } };
+            }))))));
+        } catch { return late; } finally { clearTimeout(timer); over.abort(); this.booksAdmitted--; }
+    }
+
+    /** The start of a judged file as masked text, or its size alone when it is binary. */
+    private async start(rec: Rec, path: string, max: number, { basis, size, mount }: { basis: HostBasis; size: number; mount: HostMount }, signal?: AbortSignal): Promise<MountAnswer<FilePreview>> {
+        const want = Math.min(size, max);
+        const bytes = await this.read(rec, mount, path, basis, 0, want, HOST_FETCH_CAP, undefined, signal);
+        const read = bytes.length;
+        const stopped = size > read;
+        const kept = stopped ? dropPartialUtf8(bytes) : bytes;
+        if (isBinary(kept)) return { ok: { size, read, stopped } };
+        const text = await this.deps.mask(new TextDecoder().decode(kept));
+        if (text === null) refuse("unavailable", PREVIEW_SENTENCE.unavailable);
+        return { ok: { size, text: text!, read, stopped } };
     }
 
     /** Release a session's panel mounts: its last subscriber ended. */
@@ -367,11 +432,13 @@ export class PanelMounts {
         return { st, basis: basis!, size: basis!.size, mount };
     }
 
-    /** `length` bytes from `offset` in host chunks, each within the basis judged; fewer when the file ended early. */
-    private async read(rec: Rec, mount: HostMount, path: string, basis: HostBasis, offset: number, length: number, cap: number, into?: Uint8Array): Promise<Uint8Array> {
+    /** `length` bytes from `offset` in host chunks, each within the basis judged; fewer when the file ended early.
+     *  Once `signal` aborts nothing more is fetched. */
+    private async read(rec: Rec, mount: HostMount, path: string, basis: HostBasis, offset: number, length: number, cap: number, into?: Uint8Array, signal?: AbortSignal): Promise<Uint8Array> {
         const out = into ?? new Uint8Array(length);
         let got = 0;
         while (got < length) {
+            signal?.throwIfAborted();
             const want = Math.min(READ_CHUNK, length - got);
             const r = await this.deps.hold(() => rec.client.fetch({ session: this.deps.stamp(rec.hash), mount: mount.id, path, basis, offset: offset + got, length: want, cap }));
             const chunk = bytesOf(r.data);

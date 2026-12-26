@@ -837,9 +837,27 @@ const r = await ml.view.compile({ template, tokens: [handle], name });  // the s
   list, or one of several strings, is refused with a sentence that says so (`ISO_REFUSED.viewOneHandle`).
 - The result keeps the [two levels](#two-levels) and carries the same facts as the tool's answer, as fields. No value
   of the output is in it.
+- A failed compile returns `{ errors }` and does not throw; a call refused for its arguments rejects. When an `exec`'s
+  result shows none of a failed or refused call's errors, the worker ends the result with one line saying that the call
+  made no view and quoting the errors (`unreadErrorsNote`). A call the script did not await is waited for first, so its
+  errors are in that line, and a view it made is kept. The line is for the model alone: `withoutModelNotes`
+  removes it where the result is read as JSON or drawn in an answer.
 - Applying from code: the embed string `![caption](@tool:<id> | view:<view-id>)`, added to the answer set with
   `ml.answer({ add })` ([`TOOL_TOKENS.md`](TOOL_TOKENS.md)) or written in the final prose. Not checked: whether
   `ml.answer`'s `add` accepts an embed with a pipe today.
+- **A template written as JSX.** The template is a string. A script in which it stands unquoted does not parse as
+  JavaScript. When every JSX element in the script is the whole body of an arrow function, not `async`, that is the
+  template argument, or the `template` property, of a direct `ml.view.compile` call, and the script with each such arrow
+  written as a string parses, the worker reads each such arrow as the string of its own source, before anything judges
+  the script. All such calls in a script are rewritten or none is. A pointer that expanded inside a template's range
+  means no rewrite, and a run a page built gets none. What is judged, shown on the card and run is the script with the
+  strings; the card, the log and the exports also carry the script as written, marked as rewritten. The range is found
+  by a parser, never by a pattern, and becomes one JSON-escaped string literal, so nothing in it runs. Blank space after
+  the literal keeps what follows on its line and column. The view compiler judges the string as it judges any template:
+  the view language does not grow, and a name from the script is unknown to it. Any other place for JSX, and a script
+  that still does not parse, gets the original syntax error. The model is told once that its template was read as a
+  string. The documentation teaches only the string form. (`src/sw/exec-source.ts`; rows in
+  `tests/view-unquoted-jsx.test.mjs`.)
 - `compile_view` the tool is exactly one call, `ml.view.compile(args.template, args.tokens[0], { name: args.name })`, and its answer is the
   result written as the text lines of [What the model gets back](#what-the-model-gets-back). Same arguments, same
   answer; a test asserts it per fixture. Both forms exist because small models keep the tool form. `tokens` stays a
@@ -877,8 +895,8 @@ Built in slice 1's PR 4 (`exec-routing.ts`, `sw-isolated-exec.ts`, `iso-channel.
   may name the handle; each is read off its own data field. The first of `tokens`, `token`, `data` that is present names the
   handle, and no other field is read; a getter on any field is not called. It is the same request, so it binds nothing the positional form does not.
 - Three mistakes several models made get their own sentence, in the world, before anything is asked: a template that
-  is not a string (`ISO_REFUSED.viewTemplate`), JSX outside quotes, which is a syntax error (`VIEW_JSX_HINT`, beside the
-  engine's own), and a call nobody awaited, which prints `ISO_REFUSED.viewAwait` in place of `{}`.
+  is not a string (`ISO_REFUSED.viewTemplate`), JSX outside quotes in a form that is not read as a string ("A template
+  written as JSX", above), which is a syntax error (`VIEW_JSX_HINT`, beside the engine's own), and a call nobody awaited, which prints `ISO_REFUSED.viewAwait` in place of `{}`.
 - The worker resolves the handle by exact id only (`heldValues`): `TokenStore.get` also resolves a tool alias and a
   label, and a handle never does. A label or alias gets the shape sentence, the same bytes whether or not the run holds
   it; a token-shaped id the run does not hold gets `unknown handle <h>`.

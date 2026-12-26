@@ -186,8 +186,10 @@ test("a time for display: ms from the digits, and no time for one that is short,
 test("nothing in src reads the host's integers as numbers but the one helper", () => {
     const FIELD = String.raw`(?:\bmtimeNs|\.dev|\.ino)\b`;
     const reads = [new RegExp(String.raw`(?:Number|parseInt|parseFloat|BigInt|Math\.\w+)\((?:[^()]|\([^()]*\))*${FIELD}`), new RegExp(String.raw`${FIELD}\s*(?:[-+*%]|/(?!/))\s*[\w(]`), new RegExp(String.raw`[-+*/%]\s*[\w.!?]*\.(?:mtimeNs|dev|ino)\b`)];
-    const hit = (line) => reads.some((re) => re.test(line));
-    for (const bad of ["Number(e.mtimeNs) / 1e6", "Math.floor(basis.mtimeNs / 1e6)", "b.ino + 1", "x - b.dev", "parseInt(b.ino, 10)"]) assert.ok(hit(bad), `control: ${bad}`);
+    // `(e.mtimeNs as number)` and `(e.mtimeNs)` are read as `e.mtimeNs`: a cast or a parenthesis hides nothing.
+    const bare = (line) => line.replace(/(?<![\w$])\(\s*([\w.!?]+)(?:\s+as\s+[\w.| ]+)?\s*\)/g, "$1");
+    const hit = (line) => reads.some((re) => re.test(line) || re.test(bare(line)));
+    for (const bad of ["Number(e.mtimeNs) / 1e6", "Math.floor(basis.mtimeNs / 1e6)", "b.ino + 1", "x - b.dev", "parseInt(b.ino, 10)", "Math.floor((e.mtimeNs as number) / 1e6)", "(b.ino as unknown as number) + 1", "(b.dev) - x"]) assert.ok(hit(bad), `control: ${bad}`);
     assert.equal(hit("mtimeMs: hostMtimeMs(basis.mtimeNs),"), false, "control: the helper's call");
     const found = [];
     for (const f of fs.readdirSync(new URL("../src/", import.meta.url), { recursive: true })) {

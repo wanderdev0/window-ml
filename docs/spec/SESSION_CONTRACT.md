@@ -408,6 +408,12 @@ command because `session.send` would reach a page that no longer holds the sessi
   about the session rather than something anybody said, so a client draws it as a divider and never as a message.
 - **It is the one SESSION-level event kind**, because a chat and a run resume for the same reasons and lose the
   same things. It never creates a session: a note about a session a client does not hold is not a session.
+- **`agent-note` is one line the worker says about a session** (a write that failed, Python state that was lost, a
+  message that was not sent). Only the runtime writes it. It never creates a session, never changes a row's status, its
+  last activity or whether it is unread, and is no message: the model never reads it. It is kept with a saved session
+  and both exports carry it. Its text is masked as every session row leaving the worker is; a workspace is named without
+  its path. A note sent to other clients names no site. A line about one tab only is said on that tab and reaches no
+  other client.
 - **What is kept and what is dropped** is `CHAT_PAGE.md` §Resuming — messages, config and captured outputs kept, so
   a `@tool:` pointer still resolves; live element references, the page's `state`, cached fetches, page-defined
   tools and approval grants dropped, and each named in `dropped`.

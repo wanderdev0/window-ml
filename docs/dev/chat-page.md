@@ -1004,8 +1004,8 @@ paragraph. The brain glyph is the panel's, deliberately: same idea, different de
 
 Three rules it follows:
 
-- **Everything is a hide, never a restructure.** The document is the same one the export, the search and the toggle
-  see, which is the standing rule that a run's raw, model-facing view may be quiet but never unavailable
+- **Nothing calm quietens leaves the session.** It is a CSS hide, except for finished thinking blocks (below), which
+  the shared views do not draw; the export reads the session and the toggle redraws it, which is the standing rule that a run's raw, model-facing view may be quiet but never unavailable
   (AGENTS.md §Showing a run). The approval gate never quiets, because it is the one thing in a transcript that is
   waiting on a person.
 - **The page reads its OWN preference, not the panel's `focusMode`.** They share an origin, so writing that signal
@@ -1013,9 +1013,11 @@ Three rules it follows:
   `installViewPrefs` where they used to call `applyFocus`.
 - **Hover-reveal lives behind `@media (hover: hover) and (pointer: fine)`.** The same rules on a touch screen would
   hide the timestamps, the copy button, the counters and the hash with no gesture that brings any of them back, so
-  a phone gets them dimmed and a mouse gets them on demand.
+  a phone keeps a message's row (time, copy, collapse arrow) drawn at the strength a pointer draws it, and the rest
+  dimmed; a mouse gets them on demand. That row is `--fg-dim` at full strength under both, for contrast on the page:
+  `.time`'s usual `--fg-faint` is under 4.5:1 in both themes.
 
-**What calm does one level in**, all of it CSS over the same document:
+**What calm does one level in**, in CSS over the same document:
 
 | | |
 | --- | --- |
@@ -1024,7 +1026,42 @@ Three rules it follows:
 | a step opening | animates from `height: 0` to `auto` (needs `interpolate-size`), so a long body does not shove the page down in one frame. The close is not animated: the component unmounts the body, and keeping every step's body mounted for a whole run to animate its removal is an expensive way to buy a fifth of a second |
 | a dataframe | its controls appear when the pointer is on the table, bottom right — the top left is where the column names are |
 | a citation | the tip belongs to the CAPTION, not the whole embed: an embed is something you read, and a tip that fires anywhere over it explains the frame on top of the contents. The link form drops the accent colour for the citation green under ordinary text |
-| a reply | copy and the timestamp move UNDER it (they are what you want after reading, not on the first line), the status dot goes unless it is saying something other than "this worked", and the collapse control moves into the gutter |
+| a message's row | under it, not on its first line: the time, copy and edit (below), and the status dot goes unless it is saying something other than "this worked", and the collapse control moves into the gutter |
+
+**A message's time is drawn only under the pointer** (chat.css, `hover: hover` and `pointer: fine`): a bubble's, a
+reply's and a between-step remark's row is shown while the pointer is on the message, on the row or between them, or
+while something in the message has `:focus-visible` (a click's focus does not keep it). What is IN the row is hidden by
+opacity and takes no pointer events; the row itself keeps both its space and its hit area, so nothing moves and reaching
+for a button brings it back. A bubble's row starts at the bubble's bottom edge and is at least its width, so no path from
+the words to a button leaves the message. Images and file chips sent with a message sit 8px under its bubble and the
+row hangs under the last of them: `SentGroup` (user-text.tsx) wraps the three, has no box outside Calm view
+(`display: contents`), and in Calm view is what the row is positioned against and what hovering counts. What says something other than when stays drawn: the status dot and its words
+on a stopped or failed reply, a live dot, a mid-run message not yet picked up. Without that (no hover, or a
+coarse pointer) every row stays drawn, at full strength. A bubble's time ends on the message column's right edge; a reply's row and a remark's start under the words
+(the status where there is one, the time, then the buttons, so the time stays put when a button is absent). `--msg-gap` (40px) is what is seen between messages at rest,
+from a bubble to its reply and from a reply to the next bubble; `--msg-row` is the line a row takes. Measured in
+`tests/e2e/chat-msg-times.spec.mjs`.
+
+### Thinking in a finished reply
+
+**Calm view does not draw a finished thinking block, unless the device turned "Show thinking in finished replies" on**
+(Settings → This page; `view.thinking`, off when absent, so a device with older preferences gets the default). The
+detailed view always draws them. While a reply is written its thinking shows as before: it is the sign that something is
+happening. The DevTools panel, the overlay, the HUD card and the exports never ask (`showThinking` is true in the
+store, and only `installViewPrefs` turns it off; the panel's focus button sets `focusMode` alone).
+
+- **An agent run's thinking is taken off the turns before anything folds them** (`quietThinking`, `thinking-quiet.tsx`),
+  not hidden in CSS: a turn left with nothing is not drawn, so there is no empty box, and a group neither holds nor
+  counts it. With the ordinary fold rule, two runs of one tool that only a thought separated become one run.
+- **A stretch that ended on thinking with no reply to read keeps it** (cancelled, failed, the step cap, an empty answer,
+  or a run that is over and never answered), so the reply is never blank. The same for a chat turn with thinking and no
+  content. A model that answers only in its reasoning channel already has that text as its answer. A run stopped while
+  the thinking was still streaming never recorded it, in either view.
+- **A live line folds away rather than vanishing** (`LiveThought`, `ThoughtAway`): the finished block is drawn once where
+  the line was and closes on `--calm-flow-ms` (`.thought-leaving`, chat.css), so the reply under it slides up instead of
+  jumping. Under reduced motion it is gone at once. Only within `THOUGHT_HANDOFF_MS` of the line leaving the screen: a
+  transcript opened later has nothing to see out.
+- **The phone app is always calm and has no switch for this yet**, so it gets the default.
 
 ### Grouping a run's tool calls
 
@@ -1044,7 +1081,7 @@ three, a tail still growing, a revision's header. Two do not, and neither is abo
   one. (An ANSWERED gate is ordinary work again and folds with the rest: the refusal is about the decision, not
   about the tool or about it having needed approval.)
 - **prose is never grouped.** What the model SAID is the thing this view exists to show. A turn that said something AND called tools is split (`splitProse`, `step-streak.tsx`): the remark stays where it is and its calls fold with the neighbouring run; a split whose calls folded with nothing is rejoined, so an unfolded turn looks as it always did.
-- **the thinking after a group's last call comes out of it.** With a final answer directly after the group, the thinking turns after its last tool call lift to just before that answer (`splitTrailingThinking`, `step-streak.tsx`), so they open without opening the group; a block under `MOVE_THINKING_MIN_TOKENS` (20) or with no text stays in, thinking between calls stays in, and a run with no final answer (stopped, failed, running) keeps all of it in the group.
+- **the thinking after a group's last call comes out of it.** With a final answer directly after the group, the thinking turns after its last tool call lift to just before that answer (`splitTrailingThinking`, `step-streak.tsx`), so they open without opening the group; a block under `MOVE_THINKING_MIN_TOKENS` (20) or with no text stays in, thinking between calls stays in, and a run with no final answer (stopped, failed, running) keeps all of it in the group. With finished thinking left out (above) there is usually nothing to lift.
 
 Two consequences worth knowing before changing it. The minimum is counted in CALLS, not turns, which is the only
 counting that answers both halves of the question — one lone step is not a group, while ONE turn whose model call

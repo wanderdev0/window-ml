@@ -8,7 +8,7 @@
 // Type-only, so the cycle with contract.ts (which re-exports this file) erases at build entirely.
 import type { JsonSchema } from "../contract";
 import type { ExtendProfile, NeutralMessage, TokenUsage, GenPhase, Sampling } from "./contract-chat";
-import type { RemoteToolTarget, RemoteTiming, ShCallSpan, PersistGrant, ReusedGrant, StartAsk } from "./contract-agent";
+import type { RemoteToolTarget, RemoteTiming, ShCallSpan, ShPolicyRefusal, PersistGrant, ReusedGrant, StartAsk } from "./contract-agent";
 import type { RenderDescriptor, ToolFeedback, AnswerMedia } from "./contract-render";
 import type { CellFacts } from "../agent/cell-facts";
 
@@ -352,6 +352,10 @@ export interface DebugAgentStep extends DebugBase {
     remoteMs?: RemoteTiming;
     /** The `ml.sh` calls this step made, in the order they finished. Absent when it made none. */
     shCalls?: ShCallSpan[];
+    /** The `ml.sh` calls of this step a policy refused, in the order they were refused. Absent when there were none. */
+    shRefused?: ShPolicyRefusal[];
+    /** How many more were refused than `shRefused` lists. Absent when it lists them all. */
+    shRefusedMore?: number;
     /** What the cell did (exec / python_exec), recorded by the worker; never model-facing (docs/spec/CELL_FACTS.md). */
     cell?: CellFacts;
     /** A monotonic id per TOOL-call step in a run, so the sidebar can correlate the in-flight START

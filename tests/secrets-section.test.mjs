@@ -599,6 +599,37 @@ test("an add refused after the dialog closed is told on the page, with the name 
     assert.ok(!doc.documentElement.outerHTML.includes(VALUE));
 });
 
+test("a name refused for being a secret's value, once the dialog is closed, is told without the name anywhere on the page", async (t) => {
+    const { NAME_IS_VALUE } = await import("../src/secret-registry.ts");
+    const { host, held } = await showHolding(t);
+    const logged = [];
+    for (const k of ["log", "warn", "error", "info", "debug"]) t.mock.method(console, k, (...a) => { logged.push(a.map(String).join(" ")); });
+    await fillDialog(host, "STORED_VALUE_1");
+    await click(dlg(), "Add");
+    await click(dlg(), "Cancel");
+    await held[0]({ error: NAME_IS_VALUE });
+    const card = host.querySelector(".secrets-err");
+    assert.equal(card.querySelector(".warn-title").textContent, "Problem: this secret was not added");
+    assert.equal(card.querySelector(".warn-body").textContent, "The name is the same as a secret's value. Choose a different name.");
+    assert.ok(!doc.documentElement.outerHTML.includes("STORED_VALUE_1"), "no text, tip or label holds it");
+    assert.deepEqual([...doc.querySelectorAll("input, textarea")].filter((i) => i.value.includes("STORED_VALUE_1")).length, 0);
+    assert.ok(!logged.join("\n").includes("STORED_VALUE_1"));
+});
+
+test("the page itself refuses a name typed as the value too, and a value that is a listed name, sending nothing", async (t) => {
+    const { host } = await showHolding(t);
+    for (const [name, value, why] of [
+        ["SAME_TEXT_1", "SAME_TEXT_1", "The name is the same as a secret's value. Choose a different name."],
+        ["NEW_KEY", "GITHUB_TOKEN", "The value is the same as a saved secret's name. Remove that secret first, then add it under a different name."],
+    ]) {
+        await fillDialog(host, name, value);
+        await click(dlg(), "Add");
+        assert.equal(dlg().querySelector(".secrets-err .warn-body").textContent, why);
+        await click(dlg(), "Cancel");
+    }
+    assert.deepEqual(ops(), []);
+});
+
 for (const [how, reply] of [["refused", { error: "no room" }], ["successful", LIST()]]) {
     test(`a ${how} answer for a closed dialog changes nothing in one opened since`, async (t) => {
         const { host, held } = await showHolding(t);

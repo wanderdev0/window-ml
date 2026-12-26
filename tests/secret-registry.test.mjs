@@ -35,6 +35,29 @@ test("entryRefusal: names", () => {
     for (const ok of ["A", "A".repeat(40), "PLUG_PASSWORD_2"]) assert.equal(entryRefusal([], e(ok, "abcdefgh")), null, ok);
 });
 
+test("entryRefusal: a name equal to a secret's value, the entry's own or a stored one, is refused, whatever else is wrong with the value", () => {
+    const why = "The name is the same as a secret's value. Choose a different name.";
+    assert.equal(entryRefusal([], e("SAME_TEXT_1", "SAME_TEXT_1")), why);
+    assert.equal(entryRefusal([], e("SHORT", "SHORT")), why, "before the length");
+    assert.equal(entryRefusal([e("OTHER", "STORED_VALUE_1")], e("STORED_VALUE_1", "abcdefgh")), why);
+    assert.equal(entryRefusal([e("OTHER", "STORED_VALUE_1")], e("STORED_VALUE_1", "x")), why);
+    assert.equal(entryRefusal([e("SAME_TEXT_1", "SAME_TEXT_1")], e("SAME_TEXT_1", "abcdefgh")), why, "a stored pair is removed first");
+});
+
+test("entryRefusal: a value equal to a stored entry's name is refused", () => {
+    const why = "The value is the same as a saved secret's name. Remove that secret first, then add it under a different name.";
+    assert.equal(entryRefusal([e("STORED_NAME_1", "abcdefgh")], e("NEW", "STORED_NAME_1")), why);
+    assert.equal(entryRefusal([e("STORED_NAME_1", "")], e("NEW", "STORED_NAME_1")), why, "a name whose value the caller does not hold");
+});
+
+test("entryRefusal: names and values are compared whole and as written", () => {
+    const stored = [e("STORED_NAME_1", "STORED_VALUE_1"), e("", "")];
+    for (const x of [e("STORED_VALUE_12", "abcdefgh"), e("STORED_VALUE", "abcdefgh"), e("NEW", "stored_name_1"), e("NEW", "STORED_NAME_12"), e("NEW", "STORED_VALUE_1"), e("STORED_NAME_1", "abcdefgh")]) {
+        assert.equal(entryRefusal(stored, x), null, JSON.stringify(x));
+    }
+    assert.match(entryRefusal(stored, e("NEW", "")), /^The value must be/, "an entry with no readable name matches no value");
+});
+
 // --- the forms a value is matched in ---
 
 test("valueForms: the value first, no duplicates, no empty form", () => {
