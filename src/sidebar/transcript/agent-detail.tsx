@@ -46,6 +46,7 @@ import { TaskAskStepLines } from "./task-ask-card";
 import { TaskAskDeck } from "./task-ask-deck";
 import { CrashedTurnEnd } from "./crash-note";
 import { ShCalls } from "./sh-calls";
+import { WhyText } from "../policy-name";
 import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
 import { useHistoryPaint } from "./history-paint";
@@ -336,11 +337,13 @@ export const KEEP_HINT = (typeof navigator !== "undefined" && /Mac/i.test(naviga
  * @gallery broken policy {"why":{"line":"Asking because the policy \"never reach tracker.example\" is broken: it reads a field the call does not have ('hostt'). It may have been meant to refuse calls like this. Edit it to fix it.","detail":"Asked the person because the policy \"never reach tracker.example\" is broken (it reads a field the call does not have ('hostt')) and could not be checked. Nothing is wrong with the call.","cause":"broken-policy","policy":"never reach tracker.example","policyId":"p4d5e6f"}}
  * @gallery ask policy {"why":{"line":"Asking because the policy \"ask before any rm\" asks about calls like this.","detail":"This call needed approval because the policy \"ask before any rm\" asks the person about calls like it; the call itself did not change.","cause":"ask-policy","policy":"ask before any rm"}}
  * @group card */
-export function AskWhyLine({ why }: { why: import("../../contract").AskWhy }) {
+export function AskWhyLine({ why, session }: { why: import("../../contract").AskWhy; session?: string }) {
     // A broken policy: the card says which and offers to open it for editing. It never offers "remember" (askedByPolicy).
     const edit = why.cause === "broken-policy" && why.policyId ? why.policyId : undefined;
-    return <div class="appr-note appr-askwhy" {...cursorTipPlain(visibleControls(why.detail))}><IconWarn /><span><VisibleText text={why.line} line /></span>
-        {edit ? <button class="test-btn appr-askwhy-edit" onClick={() => services().openAddress?.({ tab: "permissions", section: "policies", policy: edit })} {...cursorTipOn("Open this policy in Settings, Permissions, Policies, ready to edit")}>Edit policy</button> : null}
+    // Where this session's policies are another device's, the route carries no policy: this one's Settings has none of them.
+    const known = !!session && !!services().policyOpener?.(session);
+    return <div class="appr-note appr-askwhy" {...cursorTipPlain(visibleControls(why.detail))}><IconWarn /><span><WhyText why={why} session={session} /></span>
+        {edit ? <button class="test-btn appr-askwhy-edit" onClick={() => services().openAddress?.({ tab: "permissions", section: "policies", ...(known ? { policy: edit, edit: true } : {}) })} {...cursorTipOn("Open this policy in Settings, Permissions, Policies, ready to edit")}>Edit policy</button> : null}
     </div>;
 }
 /** What approving this call also GRANTS for the rest of the session — a host you will not be asked
@@ -680,7 +683,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {/* THE PROGRAMS THIS STEP STARTED (`ml.sh`), between the code that started them and what it printed: it is the order
                         things happened in, and it folds and unfolds with the step. A call still WAITING on you stays outside
                         (`AskList`, below the step), where it can be answered. */}
-                    <ShCalls st={st} />
+                    <ShCalls st={st} hash={hash} />
                     <IoBlock label="Out" tip="What the tool returned to the model." marks={st.streamMarks} reserve={inFlight && st.streamOutput != null}
                         /* HOW LONG IT RAN. `toolMs` is the tool's own wall clock, not the step's — a human at
                            an approval gate is the step's time and none of the machine's work. Live, it ticks
@@ -724,7 +727,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {sheetGrants.length
                         ? <ApprovalSurface.Provider value={true}><div class="appr-note"><IconWarn /><span>Approving grants this run access to {sheetGrants.map((id, i) => <SheetChip key={i} id={id} />)} for the rest of this session — later calls to {sheetGrants.length === 1 ? "it" : "them"} won't re-prompt.</span></div></ApprovalSurface.Provider>
                         : null}
-                    {st.askWhy ? <AskWhyLine why={st.askWhy} /> : null}
+                    {st.askWhy ? <AskWhyLine why={st.askWhy} session={hash} /> : null}
                     <HostAccessNote st={st} />
                     <JsBridgeNote tool={st.tool} args={st.arguments} why={st.askWhy} />
                     <OutputRaiseNote tool={st.tool} args={st.arguments} />

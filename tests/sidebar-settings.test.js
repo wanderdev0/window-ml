@@ -1352,3 +1352,70 @@ test("Settings: origins marked visible are listed with an unmark, and unmarking 
     assert.deepEqual(bg.localStore.ml_site_visible, []);
     sameNodeLoose(section(w, "Sites that may use window.ml").querySelector(".perm-chip[data-visible]"), null);
 });
+
+// --- a policy's name, and "Edit policy": one route into Settings, showing that one policy ---
+
+/** Two policies sharing one label, and a session's card naming the second as broken. */
+const twins = () => policyView({ global: [policy("a", { label: "same", effect: "deny" }), policy("b", { label: "same", effect: "deny", source: "(c) => c.hostt === 1" })], runs: [], broken: { b: "not allowed in a policy: the call has no field 'hostt'" } });
+const whyOf = (id) => ({ ...BROKEN_WHY, line: BROKEN_WHY.line.replace("label a", "same"), policy: "same", policyId: id });
+
+/** A session whose approval card says the policy `id` is broken, open in the panel. */
+async function brokenCard(view, id) {
+    const { w } = await settingsWithPolicies(view);
+    await w.dispatch(agentStart("brk2", "read the site"));
+    await w.dispatch(agentStep("brk2", 1, { seq: 0, pending: true, awaitingApproval: true, tool: "fetch_url", arguments: { url: "https://other.example/" }, askWhy: whyOf(id) }));
+    const open = async () => {
+        w.shadow.querySelector("[aria-label=\"Back\"], .back, .hdr-back")?.click();
+        await w.flush();
+        [...w.shadow.querySelectorAll(".row")].find((r) => /read the site/.test(r.textContent))?.click();
+        await w.flush();
+    };
+    await open();
+    const line = () => w.shadow.querySelector(".appr-askwhy");
+    const click = async (el) => { el.click(); await w.flush(); await w.flush(); await w.flush(); };
+    return { w, open, line, click };
+}
+const shownIds = (w) => [...section(w, "Policies").querySelectorAll(".pol-row[data-policy-id]")].map((r) => r.dataset.policyId);
+const allButton = (w) => [...section(w, "Policies").querySelectorAll("button")].find((b) => b.textContent === "Show all policies");
+
+test("a policy's name opens Settings on that one policy, by its id and not its label, with no editor and a way back to all", async () => {
+    const { w, line, click } = await brokenCard(twins(), "b");
+    const name = line().querySelector("button.policy-name");
+    assert.ok(name, "the name is a button");
+    assert.equal(name.textContent, "same");
+    await click(name);
+    assert.deepEqual(shownIds(w), ["b"]);
+    sameNodeLoose(dialog(w), null, "reading opens no editor");
+    await click(allButton(w));
+    assert.deepEqual(shownIds(w), ["a", "b"]);
+    sameNodeLoose(allButton(w), undefined);
+});
+
+test("Edit policy takes the same route and opens the editor on the one policy shown", async () => {
+    const { w, line, click } = await brokenCard(twins(), "b");
+    await click([...line().querySelectorAll("button")].find((b) => b.textContent === "Edit policy"));
+    assert.deepEqual(shownIds(w), ["b"]);
+    assert.equal(field(w, "Rule").value, "(c) => c.hostt === 1");
+    assert.ok(allButton(w), "the way back is there");
+});
+
+test("a named policy that was deleted says so in place, from the name and from Edit policy, with the way back", async () => {
+    for (const press of ["button.policy-name", "button.appr-askwhy-edit"]) {
+        const { w, line, click } = await brokenCard(twins(), "gone");
+        await click(line().querySelector(press));
+        assert.deepEqual(shownIds(w), [], press);
+        assert.match(section(w, "Policies").textContent, /This policy no longer exists\./, press);
+        sameNodeLoose(dialog(w), null, press);
+        await click(allButton(w));
+        assert.deepEqual(shownIds(w), ["a", "b"], press);
+    }
+});
+
+test("leaving Settings drops the one-policy filter", async () => {
+    const { w, open, line, click } = await brokenCard(twins(), "b");
+    await click(line().querySelector("button.policy-name"));
+    await open();
+    await openSettings(w, "Permissions");
+    await w.flush(); await w.flush();
+    assert.deepEqual(shownIds(w), ["a", "b"]);
+});

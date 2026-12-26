@@ -11,6 +11,7 @@ import { ARRIVAL_ASK, ARRIVAL_DENIED, type AskSite, type StepAsk } from "../../c
 import { ASK_ID } from "../../approval-key";
 import { askSiteOf } from "../../ask-site";
 import { answeredByPolicy } from "../../task-asks";
+import { WhyText } from "../policy-name";
 import { decidedSteps, sendApproval, askKey, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { services } from "../services";
 import { CopyableCode, PauseBadge, hotAsk, type PauseSite } from "../code-block";
@@ -207,20 +208,20 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                 const key = hash && seq != null ? askKey(hash, seq, a.id) : "";
                 const waiting = isWaiting(a);
                 const arrival = a.kind === ARRIVAL_ASK ? "ask" as const : a.kind === ARRIVAL_DENIED ? "deny" as const : undefined;
-                if (!waiting) return isCallAsk(a.kind) ? null : <AskDone key={a.id} a={a} />;
+                if (!waiting) return isCallAsk(a.kind) ? null : <AskDone key={a.id} a={a} session={hash} />;
                 return (
                     <div key={a.id} class="astep-approve ask" {...hotOn(markKey(st, a.id))}>
                         {live && waitingNow.length > 1 ? <PauseBadge n={waitingNow.indexOf(a) + 1} of={waitingNow.length} /> : null}
                         {arrival
                             // An arrival's card is its line: the page, and the policy that holds the run there.
-                            ? <span class="appr-ask"><VisibleText text={a.why?.line ?? String(a.facts?.url ?? "")} line /></span>
+                            ? <span class="appr-ask">{a.why ? <WhyText why={a.why} session={hash} /> : <VisibleText text={String(a.facts?.url ?? "")} line />}</span>
                             : <>
                                 <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <>While it runs, this step asks for <b><VisibleText text={String(a.kind)} line /></b>:</>}</span>
                                 {a.kind === PAGE_ASK_KIND
                                     // The reason is one of its rows, so it is drawn once.
-                                    ? <PageAskFacts a={a} />
+                                    ? <PageAskFacts a={a} session={hash} />
                                     : <>
-                                        {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
+                                        {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><WhyText why={a.why} session={hash} /></span></div> : null}
                                         <FactList lines={askLines(a)} />
                                     </>}
                             </>}
@@ -261,11 +262,11 @@ export function alwaysOf(a: StepAsk, allow: (program: string) => void): { progra
 }
 
 /** One answered ask, as a line under its step. */
-function AskDone({ a }: { a: StepAsk }) {
+function AskDone({ a, session }: { a: StepAsk; session?: string }) {
     if (a.kind === ARRIVAL_ASK || a.kind === ARRIVAL_DENIED) {
         const outcome = a.kind === ARRIVAL_DENIED && a.state === "allowed" ? "went back" : a.kind === ARRIVAL_DENIED && a.state === "denied" ? "ended the run"
             : Object.hasOwn(ASK_DONE, a.state) ? ASK_DONE[a.state] : String(a.state);
-        return <div class={`astep-ask-done ${a.state === "allowed" ? "ok" : "no"}`}>{a.why?.line ?? String(a.facts?.url ?? "")}: {outcome}</div>;
+        return <div class={`astep-ask-done ${a.state === "allowed" ? "ok" : "no"}`}>{a.why ? <WhyText why={a.why} session={session} /> : String(a.facts?.url ?? "")}: {outcome}</div>;
     }
     const argv = a.kind === "put" ? putSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : a.kind;
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";

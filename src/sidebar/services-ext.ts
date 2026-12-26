@@ -174,6 +174,12 @@ export const extensionServices: SidebarServices = {
         try { chrome.runtime.sendMessage({ ...saysMade(), type: "OPEN_CHAT_PAGE", payload: { address: formatAddress(route) } }); }
         catch { /* no runtime channel: the click does nothing */ }
     },
+    // The panel and the page's sidebar show one policy in Settings. The HUD card draws no Settings, and an address names no
+    // policy, so it has no opener.
+    policyOpener: () => (surface.value === "card" ? null : {
+        where: "settings",
+        open: (id) => { void import("./settings/settings").then((m) => m.openPanelRoute({ tab: "permissions", section: "policies", policy: id })); },
+    }),
     // The worker opens the chat page at the session and hands it the path itself: a path is never in a URL.
     openChatAtFile: (hash, path) => {
         try { chrome.runtime.sendMessage({ ...saysMade(), type: "OPEN_CHAT_PAGE", payload: { file: { hash: hash.slice(hash.lastIndexOf(":") + 1), path } } }, () => void chrome.runtime.lastError); }
