@@ -257,7 +257,8 @@ Whose key it is, is decided by what has the focus on the card (`card/card-keys.t
   theirs once a key, a press or typed text of theirs came while it had the focus; a frame, and anything that cannot be told
   from a field, counts as one. What the worker types or clicks counts neither there nor as acting in the card.
 - The command shortcut (Alt+Space unless rebound) goes to an approval that waits on the card, answers nothing, and opens
-  the command bar only when pressed again or when none waits. The card names the shortcut and says it to a screen reader.
+  the command bar only when pressed again or when none waits. The card's header names the shortcut, and a screen
+  reader is told it.
 - The shared hold (`transcript/answer-hold.ts`) covers the card's buttons and every key here, Escape included.
 - A key's hint is drawn on its button only while the key works.
 - Accepting and keeping each take a new press: a key held down from one card does not answer the next.

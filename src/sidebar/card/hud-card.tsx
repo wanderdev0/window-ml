@@ -595,6 +595,7 @@ export function CardApp() {
                 {tabs ? null : <span class="card-bot" aria-hidden="true">🤖</span>}   {/* multi-run: the tab strip already IDs the run — drop the 🤖 to de-clutter */}
                 <span class={`card-head-txt${pending ? " pending" : ""}`} title={tabs ? headText : undefined}>{headText}</span>
                 <span class="sp" />
+                {pendingStep ? <CardKeysLine key={askedKey} /> : null}
                 {/* Maximise the finished-answer card into a near-full-page corner window (animated); toggles back.
                     Only for a single finished run (an approval/working card stays compact). */}
                 {done && !pending && !tabs
@@ -685,11 +686,10 @@ export function CardApp() {
                         {pendingStep.askWhy ? <AskWhyLine why={pendingStep.askWhy} /> : null}
                         {showGrants ? <GrantCard grants={pendingStep.grants!} /> : null}
                         {isRefusedPkgCard(pendingStep.renderIn)
-                            ? <CardAnswers key={gateKey}>{(button) => <><CardKeysLine /><button {...button("no pkg-dismiss", () => decide(false))} aria-label="Dismiss">Dismiss {escKey}</button></>}</CardAnswers>
+                            ? <CardAnswers key={gateKey}>{(button) => <><button {...button("no pkg-dismiss", () => decide(false))} aria-label="Dismiss">Dismiss {escKey}</button></>}</CardAnswers>
                             : saying
                             ? <DenyNote onCancel={() => setSayingFor("")} onInput={(t) => { draft.current = t; }} onSend={(t) => decide(false, false, t || undefined)} />
                             : <CardAnswers key={gateKey}>{(button) => <>
-                                <CardKeysLine />
                                 {/* Deny splits as the transcript's does: the chevron is "deny, and say why", which is
                                     how a person redirects the model (a proposed policy refined in words included). */}
                                 <span class="appr-deny-wrap">
@@ -703,7 +703,6 @@ export function CardApp() {
                               </>}</CardAnswers>}
                     </div>;
                   })()
-                : pendingAsk ? <div class="card-ask-keys"><CardKeysLine key={pendingAsk.id} /></div>
                 : done && !(startAskExpired(run) && run.startAsk?.askOnly) ? <><SiteWaitPrompt s={run} /><CardReply hash={run.hash} /></>
                     : steering ? <CardSteer hash={run.hash} onClose={() => { cardSteerHash.value = ""; }} />
                         : null}

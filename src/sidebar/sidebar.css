@@ -2966,14 +2966,10 @@ html[data-surface="card"] ::-webkit-scrollbar-thumb:hover { background: var(--pa
 .card-foot-appr { flex-direction: column; }
 .card-foot-row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 /* The key that brings the person to the card, at the row's other end; and the same said to a screen reader. */
-/* The same line under a nested ask, whose answers are in the card's body. */
-.card-ask-keys { display: flex; padding: 0 16px 10px; }
-/* The line on a waiting approval card naming the shortcut that brings the keyboard to it. It takes the room the answers leave and wraps in it,
-   so that it never pushes an answer to a second row. */
-.appr-keys { flex: 1 1 0; min-width: min-content; align-self: center; color: var(--fg-dim); font-size: .84em; line-height: 1.5; }
-.appr-keys .kb { white-space: nowrap; }
-/* Kept in its place while it says nothing, so that the answers beside it do not move. */
-.appr-keys.off, .appr-btn .kb.off { visibility: hidden; }
+/* The line in a waiting approval card's header naming the shortcut that brings the keyboard to it: one line, however long the key's name. */
+.appr-keys { flex: none; color: var(--fg-dim); font-size: .84em; white-space: nowrap; }
+/* A key's hint on an answer button, kept in its place while the key does not work, so that no answer moves. */
+.appr-btn .kb.off { visibility: hidden; }
 /* What a screen reader is told when an approval card appears: read, never seen. */
 .appr-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .card-foot .appr-btn { padding: 6px 18px; font-size: 1em; }

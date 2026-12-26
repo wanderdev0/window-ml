@@ -69,7 +69,7 @@ const FIELDS = {
     "a field in a frame": ["<iframe id=f srcdoc='<input id=i>'></iframe>", (page) => page.frameLocator("#f").locator("#i").click(), (page) => page.evaluate(() => document.getElementById("f").contentDocument.getElementById("i").value)],
 };
 for (const [what, [html, enter, read]] of Object.entries(FIELDS))
-    test(`${what}: every letter typed while the card appears reaches it, and Enter there answers nothing`, async () => {
+    test(`${what}: every letter typed while the card appears reaches it, and Enter and Escape there answer nothing`, async () => {
         const p = await pageWith(html);
         await enter(p.page);
         let typed = "", after = 0;
@@ -85,7 +85,7 @@ for (const [what, [html, enter, read]] of Object.entries(FIELDS))
         expect(await read(p.page), "every letter reached the field").toBe(typed);
         expect(await activeId(p.page)).toBe("f");
         await open(p);
-        await p.page.keyboard.press("Enter");
+        for (const k of ["Enter", "Escape"]) await p.page.keyboard.press(k);
         await waits(p);
         await p.end();
     });
@@ -171,12 +171,31 @@ test("acting in the card moves none of its buttons, so no new hold starts", asyn
     const at = () => p.card().evaluate(() => [...document.querySelectorAll(".card-foot .appr-btn")].map((b) => { const r = b.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }));
     const before = await at();
     expect(before).toHaveLength(3);
-    await expect(p.card().locator(".card-foot .appr-keys")).toBeVisible();
-    expect(before[2][1], "Approve stands beside Deny, with the shortcut's line in the same row").toBeLessThan(before[0][1] + before[0][3]);
+    expect(Math.max(...before.map(([, y]) => y)), "the answers stand in one row").toBeLessThan(Math.min(...before.map(([, y, , h]) => y + h)));
+    await expect(p.card().locator(`${YES} .kb`), "no hint for a key that does nothing yet").toBeHidden();
     await actOn(p);
     await expect(p.card().locator(`${YES} .kb`)).toBeVisible();
     expect(await at()).toEqual(before);
     expect(await p.card().locator(`${YES}.hold`).count()).toBe(0);
+    await p.end();
+});
+
+test("the card names the shortcut in one line of its header, however long the key's name is", async () => {
+    const p = await taken();
+    const line = p.card().locator(".card-head .appr-keys");
+    await expect(line).toBeVisible();
+    for (const name of ["", "Alt+Space", "Ctrl+Shift+Space"]) {
+        const at = await line.evaluate((el, name) => {
+            const head = el.closest(".card-head"), title = head.querySelector(".card-head-txt"), h = el.getBoundingClientRect().height;
+            if (name) el.querySelector("kbd").textContent = name;
+            const r = el.getBoundingClientRect(), x = head.querySelector(".card-x").getBoundingClientRect();
+            return { tall: r.height === h, clear: r.right <= x.left && x.right <= head.getBoundingClientRect().right, title: title.scrollWidth <= title.clientWidth };
+        }, name);
+        expect(at, name || "as bound here").toEqual({ tall: true, clear: true, title: true });
+    }
+    expect(await line.evaluate((el) => el.getBoundingClientRect().height < 2 * parseFloat(getComputedStyle(el).fontSize)), "one line").toBe(true);
+    await actOn(p);
+    await expect(line).toHaveCount(0);
     await p.end();
 });
 
