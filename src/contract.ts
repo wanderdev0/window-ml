@@ -154,8 +154,8 @@ export interface MlVars {
      * @param opts `pipe`: line commands (`grep`, `head`, …) over a text or JSON value, to answer only the lines that match */
     get(name: string, opts?: { pipe?: string | string[] }): Promise<unknown>;
     /** Keep a copy of a value under a name, in place of what the name held. A value is JSON data (at most 8 MiB as text),
-     *  bytes (at most 768 KiB) or, from Python, a pandas DataFrame. JavaScript cannot set a table yet: its rows
-     *  (`await t.records()`) are kept as a list. Anything else is refused: a function, a DOM node, a class instance, a Series.
+     *  bytes (at most 768 KiB) or, from Python, a pandas DataFrame. JavaScript cannot set a table yet: set
+     *  `await t.records()`, which is kept as a list of rows. Anything else is refused: a function, a DOM node, a class instance, a Series.
      * @param name the name
      * @param value the value */
     set(name: string, value: unknown): Promise<void>;
