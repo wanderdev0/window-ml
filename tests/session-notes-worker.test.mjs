@@ -253,6 +253,49 @@ test("a registered secret in a storage error's text reads as its marker to a cli
     } finally { restore(); }
 });
 
+test("a note leaves masked by the values registered when it is sent: a new subscription, a page of history, a DevTools panel, both exports", T, async () => {
+    const w = await world({ keep: true, more: { indexedDB: new IDBFactory(), onPdfRead: () => ({ ok: false, code: "encrypted", refusal: "This PDF is encrypted." }) } });
+    const first = client(w.bg, w.hash);
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: w.hash, action: "send", text: "read it", files: [PDF(`${SECRET}.pdf`)], surface: "hud" } }, fromTab(7));
+    assert.ok(await until(() => first.notes().length === 1), "the refusal is said");
+    assert.ok(first.notes()[0].includes(SECRET), "control: nothing was registered when it was written");
+    await sleep(600);
+    await addSecret(w.bg);
+
+    const want = `Your message was not sent: ${MARKER}.pdf: This PDF is encrypted.`;
+    const c = client(w.bg, w.hash);
+    assert.ok(await until(() => c.notes().length === 1), "the note is in what a new subscription is sent");
+    assert.deepEqual(c.notes(), [want]);
+    c.port.send({ type: "cmd", id: 9, command: { type: "session.backfill", session: { runtime: "local", hash: w.hash } } });
+    const page = () => c.port.messages.find((m) => m.type === "result" && m.id === 9)?.result;
+    assert.ok(await until(() => page()), "the page of history is answered");
+    assert.deepEqual(page().data?.events?.filter((e) => e.kind === "agent-note").map((e) => e.text) ?? page(), [want]);
+    const panel = w.bg.connect("ml-devtools");
+    panel.send({ type: "ml-devtools-init", tabId: 7 });
+    const replayed = () => panel.messages.find((m) => m.replay)?.replay;
+    assert.ok(await until(() => replayed()), "the panel is sent the tab's ring");
+    assert.deepEqual(replayed().filter((e) => e.kind === "agent-note").map((e) => e.text), [want]);
+    for (const [name, text] of Object.entries(exportsOf(c.events()))) {
+        assert.match(text, /REDACTED:PW\\?\]\.pdf: This PDF is encrypted/, name);
+        assert.ok(!text.includes(`${SECRET}.pdf: This PDF`), name);
+    }
+});
+
+test("a saved note read back by a later worker leaves masked by the values registered since", T, async () => {
+    const indexedDB = new IDBFactory();
+    const w = await world({ keep: true, more: { indexedDB, onPdfRead: () => ({ ok: false, code: "encrypted", refusal: "This PDF is encrypted." }) } });
+    const c = client(w.bg, w.hash);
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: w.hash, action: "send", text: "read it", files: [PDF(`${SECRET}.pdf`)], surface: "hud" } }, fromTab(7));
+    assert.ok(await until(() => c.notes().length === 1), "the refusal is said");
+    await sleep(600);
+    assert.ok(JSON.stringify(await stored(indexedDB, "events")).includes(`${SECRET}.pdf: This PDF`), "control: it is stored as written");
+    const after = await world({ start: false, more: { indexedDB, local: w.bg.localStore } });
+    await addSecret(after.bg);
+    const later = client(after.bg, w.hash);
+    assert.ok(await until(() => later.notes().length === 1), "read back");
+    assert.deepEqual(later.notes(), [`Your message was not sent: ${MARKER}.pdf: This PDF is encrypted.`]);
+});
+
 test("a registered secret in an attached file's name reads as its marker to a client, the tab and both exports", T, async () => {
     const w = await world({ more: { indexedDB: new IDBFactory(), onPdfRead: () => ({ ok: false, code: "encrypted", refusal: "This PDF is encrypted." }) } });
     await addSecret(w.bg);

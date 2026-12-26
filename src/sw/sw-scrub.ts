@@ -613,6 +613,20 @@ export function forNote(text: string, say: (masked: string) => void): void {
     void registryReady().then(() => { if (registryIsReady()) say(forPerson(text)); }).catch(() => {});
 }
 
+/**
+ * A session event as it leaves the worker, live, held, replayed or paged: an `agent-note`'s text by registered value once
+ * more, so a note kept from before a value was registered leaves masked too, as a row does ({@link forRow}). Synchronous
+ * and fails closed ({@link forPerson}). Every other kind is returned as it is: its text is masked where it is written.
+ * @param event the event as a ring or the store holds it, left unchanged
+ * @returns the event a client may read
+ */
+export function forEventEgress<T>(event: T): T {
+    const e = event as { kind?: unknown; text?: unknown } | null;
+    if (!e || e.kind !== "agent-note" || typeof e.text !== "string") return event;
+    const text = forPerson(e.text);
+    return text === e.text ? event : { ...event, text };
+}
+
 /** What a crossing that cannot wait shows in place of its text before the registry is read. */
 const REGISTRY_NOT_READ = "[held back: the registered secrets are not read yet]";
 

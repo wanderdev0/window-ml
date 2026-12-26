@@ -49,7 +49,7 @@ import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
 import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
-import { forModel, forModelMessages, forNote, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, turnHeld } from "./sw-scrub";
+import { forEventEgress, forModel, forModelMessages, forNote, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, turnHeld } from "./sw-scrub";
 import { workerMl } from "./worker-ml";
 import { createSendDedupe, type DedupeTable } from "../session/send-dedupe";
 import { defineState } from "../state-registry";
@@ -80,7 +80,7 @@ import { captureOwnTab, NOT_SHOWING } from "./sw-capture";
 import { shellCapabilities, refreshShell, onShellStatus, hostMissing, hostIsOutdated, hostRecordNotKept, SHELL_KEYS } from "./sw-shell";
 import { folderRecordFits, type SessionFolder } from "../archive/folder-record";
 import { keptEvent } from "./sw-asks";
-import { onRegistryChanged, registryStateNow } from "./sw-secret-registry";
+import { onRegistryChanged, registryReady, registryStateNow } from "./sw-secret-registry";
 import { coveredBy, coveredNow, onPrivacyChange, placementRefusal, privacyState, tabCovered, urlCovered, type PrivacyState } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
 import { type WorkerClaim, eventSession, pageMayWrite } from "../event-admission";
@@ -558,6 +558,7 @@ export function configureSessionCommands(run: RunDeps): void {
         },
         history: async (hash) => (sessionStore ? await sessionStore.history(hash) : null),
         ...(sessionStore ? { storedEvents: readKept } : {}),
+        leavingEvent: forEventEgress,
         adoptSession: async (tabId, hash, history, site, picked) => {
             if (history.kind !== "agent" || !history.payload) return "none";
             // A run this worker holds on ANOTHER tab is MOVED there (MOVE_RUN.md), with the same checks and record as the HUD's
@@ -965,7 +966,10 @@ if (sessionStore) defineJob({
  * @param hash the session
  */
 async function readKept(hash: string): Promise<MlDebugEvent[]> {
-    return Promise.all((await sessionStore!.read(hash)).map((ev) => keptEvent(ev)));
+    const events = await sessionStore!.read(hash);
+    // A note's mask cannot wait where the events are sent (`forEventEgress`), so the registry's first read is waited for here.
+    if (events.some((ev) => (ev as { kind: string }).kind === "agent-note")) await registryReady().catch(() => {});
+    return Promise.all(events.map((ev) => keptEvent(ev)));
 }
 
 /**
@@ -998,6 +1002,8 @@ export const sessionServer = new SessionServer(new SessionIndex({ runtime: local
     command: runCommand,
     // Every row leaves through the latch and the by-value scrub.
     row: shownRow,
+    // …and every event through a note's mask, whenever the note was written.
+    event: forEventEgress,
     readback: () => readback.settling(),
     // A session's folder-on-disk mounts are held only while a page looks at it.
     unwatched: (hash) => { void panelMounts.release(hash); },
