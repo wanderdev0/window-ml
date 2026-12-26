@@ -849,6 +849,10 @@ characters of the request's JSON and estimated at ~4 characters a token (`estTok
   byte-identical, and it is paid on every request of the run. Its ceiling is `BUDGET` in `tests/compile-view-host.test.mjs`.
 - The Views section and the `View component` sections are served only when the model asks `agent_api_docs`, so a run
   pays nothing for them otherwise.
+- What one docs fetch costs, measured on main at 12f0e630 (2026-12-26) as the characters `agent_api_docs` answers a run
+  that has the tool. `{ tool: "compile_view" }`, the language's reference: 2,588 characters, ~647 tokens.
+  `{ search: "View component" }`, all six component sections: 1,154 characters, ~289 tokens; the same search again names
+  the sections already seen, 207 characters. A model that reads both pays 3,742 characters, ~936 tokens.
 - The docs pointer always resolves (#2523): every run that offers `compile_view` also holds `agent_api_docs`, which the
   DEFAULT row in `tests/compile-view-host.test.mjs` asserts on both exec paths. A page-built run, and one handed over to the
   worker, is never offered `compile_view` (`PAGE_RUN_UNUSABLE_BUILTINS`), so `withToolDetails` never has to inline
