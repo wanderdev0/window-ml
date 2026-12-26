@@ -119,7 +119,8 @@ import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
 import { uncommittedChange } from "./box-patch.mjs";
-import { autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxNoResultLine, endsWithoutLaptop, browserShardFits, partOnly, boxJobFor, boxLogDir, defaultHeadSha, readBoxQueue } from "./test-slot-box.mjs";
+import { NEVER_LEAVES, PART_COST, PART_MARGIN_MS, boxMark, partNames, partOnBox, partPlan, trackedClean } from "./test-slot-part.mjs";
+import { autoPartsEnabled, autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxNoResultLine, endsWithoutLaptop, browserShardFits, partOnly, boxJobFor, boxLogDir, defaultHeadSha, readBoxQueue } from "./test-slot-box.mjs";
 import { HANDLERS, choose, durationOn, finishOn, remaining, slotWait } from "./test-slot-place.mjs";
 import { alive, availableMemory, fmtBytes, footprintTable, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treeFootprint, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
@@ -264,7 +265,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 10;
+export const SCRIPT_VERSION = 11;
 /** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
  *  while one queued before it keeps the cap it was queued under. */
 export const BATCH_CAP_VERSION = 3;
@@ -1296,7 +1297,7 @@ export function startNext(state, dir, deps = {}) {
     state.waiting = null;
     // A pass may end before it judges a job: what an earlier pass said of it is no longer known to hold.
     // `fits` is what the pass says of a full suite's room here; one it never reaches does not start either (placeWaiting).
-    for (const j of queued) { delete j.why; if (j.full) j.fits = false; }
+    for (const j of queued) { delete j.why; if (j.full || j.part) j.fits = false; }
     if (!queued.length) return [];
     const running = state.jobs.filter((j) => j.state === "running");
     const m = (deps.memory ?? readMemory)();
@@ -1320,7 +1321,7 @@ export function startNext(state, dir, deps = {}) {
         const room = above - promised;
         const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap, job.full);
         const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches, shorts, full: !!job.full });
-        if (job.full) job.fits = a.jobs > 0;
+        if (job.full || job.part) job.fits = a.jobs > 0;
         if (job.full && isHeld(job, now)) { job.why = "held for the box, where it should finish first"; state.waiting ??= { ticket: job.ticket, why: job.why }; continue; }
         // An aged batch that does not fit is passed over too, not a barrier: later jobs are still judged and it stays
         // queued for the next pass.
@@ -1441,7 +1442,7 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
         const refused = kind === "batch" ? batchRefusal(state, workers, dir, deps, shape, cls) : null;
         if (refused) return { refused };
         const job = { ticket, mode, kind, cmd, shape, ...(cls ? { class: cls } : {}), cwd, key, clone: tree.clone, head: tree.head, dirty: tree.dirty, by, state: "queued", sv: SCRIPT_VERSION, submittedAt: since ?? new Date().toISOString(),
-            ...(boxJobFor({ cmd, cwd, kind }) === "unit" ? { full: true } : {}),
+            ...(boxJobFor({ cmd, cwd, kind }) === "unit" ? { full: true } : mode === "attached" && partNames({ cmd, cwd, repo: REPO, kind }) ? { part: true } : {}),
             ...(run.files != null ? { files: run.files } : {}), ...(workerCap != null ? { workerCap } : {}),
             ...(kind === "batch" ? { want: workers } : {}), ...(maxTimeMs ? { maxTimeMs } : {}),
             ...(mode === "detached" ? { env: jobEnv(env), log: path.join(dir, `${ticket}.log`) } : {}) };
@@ -1682,7 +1683,8 @@ export function autoRouteCandidate({ cmd, cwd = process.cwd(), kind = "unit", en
  * prints the fixed fallback line first. Never sends command text to the box: only the job name and the checked-out
  * commit sha. Refuses before reading or writing the queue when this copy is below the queue's script-version floor,
  * and does nothing when environment variables that alter the tests are set. A commit the box may not run at all (one
- * that is not pushed, say) is told to `onRefused` with the reason: asking again gets the same answer.
+ * that is not pushed, say) is told to `onRefused` with the reason: asking again gets the same answer. So is a worktree
+ * whose `testslot.box` is `never`, before any request.
  */
 export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log = (s) => console.error(s), out = (s) => console.log(s), env = process.env, signal = null, onRefused = () => {}, deps = {} }) {
     const boxJob = boxJobFor({ cmd, cwd, kind });
@@ -1694,6 +1696,7 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log 
     const dir = slotDir(env);
     const floor = readFloor(dir, log);
     if (floor > SCRIPT_VERSION) throw Object.assign(new Error(`test-slot: refused: ${versionRefusal(floor)}`), { code: "TEST_SLOT_REFUSED" });
+    if ((deps.boxMark ?? boxMark)(cwd) === "never") { onRefused(NEVER_LEAVES); return null; }
     const sha = (deps.headSha ?? deps.boxAttemptOptions?.headSha ?? defaultHeadSha)(cwd);
     const boxed = await (deps.attemptBoxJob ?? attemptBoxJob)({
         job: boxJob, sha, cwd, configDir, logDir: boxLogDir(env), signal,
@@ -1715,9 +1718,30 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log 
     return null;
 }
 
+/**
+ * Send a waiting run of named tests to the box, as `plan` ({@link partPlan}) says: the box result, or null when there is
+ * none, after one line that says so. `onRefused` is told when asking again would get the same answer.
+ */
+async function routePart({ plan, cwd, log, out, env, signal, onRefused, deps }) {
+    const boxed = await (deps.attemptBoxJob ?? attemptBoxJob)({
+        job: "part", sha: plan.sha, only: plan.only, change: plan.change, cwd, configDir: deps.autoRouteConfigDir ?? autoRouteConfigDir(), logDir: boxLogDir(env), signal,
+        ...(deps.boxAttemptOptions ?? {}), cleanTree: trackedClean,
+    });
+    if (boxed.cancelled) throw signal?.reason ?? new Error("test-slot: box job cancelled");
+    if (boxed.ok) {
+        out(boxed.summary);
+        for (const title of boxed.failing ?? []) out(`  ✖ ${title}`);
+        if (boxed.rawLogPath) log(`raw log: ${boxed.rawLogPath}`);
+        return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath, stopped: !!(boxed.memoryStopped || boxed.timedOut) };
+    }
+    if (boxed.refused) onRefused(boxed.refused);
+    else { log(`test-slot: no result from the box (${boxed.reason}); this run is back in its old place in the laptop queue`); onRefused(null); }
+    return null;
+}
+
 /** {@link routeToBox} with this process's signals: one that arrives while the box run is awaited stops that run and
  *  resolves supervised with the signal's exit code. Null when the box did not take the run. */
-async function tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, deps }) {
+async function tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, deps, plan = null, shape = null }) {
     const dir = slotDir(env), at = Date.now();
     const signalCode = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }, handlers = {};
     let boxSignal = signal, ownAbort = null, caught = null;
@@ -1731,8 +1755,9 @@ async function tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, deps }
     }
     const stopped = () => { log("test-slot: box job cancelled"); return { jobs: null, ticket: null, supervised: true, code: signalCode[caught], box: true, cancelled: true }; };
     try {
-        const boxed = await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, onRefused, deps });
-        if (boxed && !caught) recordBoxRun(dir, boxed, Date.now() - at);
+        const boxed = plan ? await routePart({ plan, cwd, log, out, env, signal: boxSignal, onRefused, deps }) : await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, onRefused, deps });
+        if (boxed && !caught && !plan) recordBoxRun(dir, boxed, Date.now() - at);
+        if (boxed && !caught && plan && !boxed.stopped) appendLine(dir, "part-runs.jsonl", { at: new Date().toISOString(), shape, durationMs: Math.max(1_000, Date.now() - at - PART_COST.setup - PART_COST.poll) });
         return boxed ?? (caught ? stopped() : null);
     } catch (e) {
         if (caught) return stopped();
@@ -1767,6 +1792,16 @@ const USUAL_MS = { unit: 180_000, e2e: 120_000, batch: 120_000, short: 5_000 };
  * shows: until the first running job ends at the least, and as long again as it has waited already.
  */
 export function placeWaiting({ job, state, box, dir = slotDir(), now = Date.now(), maxRuns = MAX_RUNS }) {
+    const est = { laptop: laptopFinish({ job, state, dir, now, maxRuns }).finish };
+    if (box) {
+        const durations = boxDurations(dir), one = durationOn("box", durations);
+        est.box = finishOn("box", { wait: box.free ? 0 : slotWait(box.slots, Array(box.running).fill(one), Array(box.queued).fill(one)), durations });
+    }
+    return { chosen: choose(est, job.hold ? "box" : "laptop"), est };
+}
+
+/** The laptop's side of a waiting run's estimate: `{ finish, here }`, in ms from now, with `here` the recorded durations of its shape. */
+function laptopFinish({ job, state, dir, now, maxRuns }) {
     const footprints = readFootprints(dir);
     const took = (j) => footprints.filter((f) => f.kind === j.kind && f.shape && f.shape === j.shape).map((f) => f.durationMs);
     const usual = (j) => { const d = took(j); return d.length || j.full ? durationOn("laptop", d) : USUAL_MS[j.kind] ?? USUAL_MS.unit; };
@@ -1775,12 +1810,23 @@ export function placeWaiting({ job, state, box, dir = slotDir(), now = Date.now(
     const ahead = queued.slice(0, Math.max(0, queued.findIndex((j) => j.ticket === job.ticket))).filter((j) => !(j.full && isHeld(j, now))).map(usual);
     const noRoom = job.fits === false && running.length < maxRuns;
     const wait = Math.max(slotWait(maxRuns, running, ahead), ...(noRoom ? [running.length ? Math.min(...running) : 0, now - Date.parse(job.submittedAt)] : []));
-    const est = { laptop: finishOn("laptop", { wait, durations: took(job) }) };
-    if (box) {
-        const durations = boxDurations(dir), one = durationOn("box", durations);
-        est.box = finishOn("box", { wait: box.free ? 0 : slotWait(box.slots, Array(box.running).fill(one), Array(box.queued).fill(one)), durations });
-    }
-    return { chosen: choose(est, job.hold ? "box" : "laptop"), est };
+    const here = took(job);
+    return { finish: wait + (job.full ? durationOn("laptop", here) : usual(job)), here };
+}
+
+/**
+ * Where a waiting run of named test files or genres should run: `{ chosen, est }` as {@link placeWaiting}, with the box
+ * offered only while its queue for parts has a free slot. It is never held for the box.
+ */
+export function placePart({ job, state, box, dir = slotDir(), now = Date.now(), maxRuns = MAX_RUNS }) {
+    const { finish, here } = laptopFinish({ job, state, dir, now, maxRuns });
+    const onBox = partOnBox({ box, onBox: partDurations(dir, job.shape), here, median: (d) => durationOn("laptop", d) });
+    const est = { laptop: finish, ...(onBox == null ? {} : { box: onBox }) };
+    return { chosen: choose(est, "laptop", PART_MARGIN_MS), est };
+}
+/** How long parts of this shape ran on the box, oldest first, less what PART_COST adds. */
+function partDurations(dir, shape) {
+    try { return fs.readFileSync(path.join(dir, "part-runs.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => r.shape === shape).map((r) => r.durationMs); } catch { return []; }
 }
 
 /** Hold a queued full suite for the box until `until` (ms), or drop its hold with null. */
@@ -1854,6 +1900,10 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
         const readBox = deps.readBox ?? (() => readBoxQueue({ configDir: deps.autoRouteConfigDir ?? autoRouteConfigDir(), ...(deps.boxReadOptions ?? {}) }));
         let box = null, reading = false, readAt = Date.now();
         const boxReadMs = deps.boxReadMs ?? BOX_READ_MS;
+        // A waiting run of named tests is read for at once: it is short, and it was not offered to the box before it queued.
+        let partDone = false, partReadAt = 0;
+        const partsOn = () => !autoRouteEnvRefusal(env).length && (deps.autoPartsEnabled ? deps.autoPartsEnabled() : autoPartsEnabled(deps.autoRouteConfigDir ?? autoRouteConfigDir()));
+        const readParts = deps.readParts ?? (() => readBoxQueue({ queue: "part", configDir: deps.autoRouteConfigDir ?? autoRouteConfigDir(), ...(deps.boxReadOptions ?? {}) }));
         for (;;) {
             const q = look(ticket, { dir, deps: deps.queue });
             sayReaped(q.reaped);
@@ -1896,6 +1946,28 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
                 const until = q.job.hold ? Date.parse(q.job.hold.until) : null;
                 if (place.chosen === "box") { if (until == null || until - now < HOLD_MS - boxReadMs / 2) holdTicket(ticket, now + HOLD_MS, dir); }
                 else if (until != null) { holdTicket(ticket, null, dir); continue; }
+            }
+            if (q.job.part && !partDone && partsOn()) {
+                const now = Date.now();
+                if (!reading && now - partReadAt >= boxReadMs) {
+                    reading = true;
+                    partReadAt = now;
+                    Promise.resolve().then(readParts).then((b) => { box = b; }, () => { box = null; }).finally(() => { reading = false; });
+                }
+                const at = placePart({ job: q.job, state: q.state, box, dir, now });
+                if (at.chosen === "box") {
+                    const names = partNames({ cmd, cwd, repo: REPO, kind });
+                    const plan = (deps.partPlan ?? partPlan)({ names, cwd, table: genreTable(path.join(cwd, "scripts", "test-genres.mjs")) });
+                    if (plan.stays) { partDone = true; log(`test-slot: this run stays on the laptop: ${plan.stays}`); }
+                    else if (withdraw(ticket, dir)) {
+                        const since = q.job.submittedAt;
+                        partDone = true;   // one try: whatever the box answers, the run is not offered again
+                        const boxed = await tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused: (why) => { if (why) onRefused(why); }, deps, plan, shape: q.job.shape });
+                        if (boxed) return boxed;
+                        ticket = enter(since);
+                        continue;
+                    }
+                }
             }
             if (Date.now() - lastSaid >= 30_000) { log(waitingLine(q)); lastSaid = Date.now(); }
             await sleep(pollMs(env));
@@ -2166,6 +2238,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                     only = named.only;
                     if (withUntracked && !withChanges) { console.error("test-slot.mjs: refused: --with-untracked goes with --with-changes"); process.exit(2); }
                     if (withChanges) {
+                        if (boxMark(process.cwd()) === "never") { console.error("test-slot.mjs: refused: testslot.box is never in this worktree; an uncommitted change does not leave it"); process.exit(2); }
                         change = /^[0-9a-f]{40}$/.test(commitArg) ? uncommittedChange({ cwd: process.cwd(), commit: commitArg, withUntracked }) : { refused: "commit must be a full 40-character sha" };
                         if (change.refused) { console.error(`test-slot.mjs: refused: ${change.refused}`); process.exit(2); }
                         console.error(`test-slot: sending the change of ${change.files.length} file(s), ${change.patch.length} bytes; nothing private may be in it:\n${change.files.map((f) => `  ${f}`).join("\n")}`);
@@ -2192,6 +2265,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                 if (boxed.refused) { console.error(`test-slot.mjs: refused: ${boxed.refused}`); process.exit(2); }
                 if (boxed.ok) {
                     console.log(boxed.summary);
+                    for (const title of boxed.failing ?? []) console.log(`  ✖ ${title}`);
                     console.error(`raw log: ${boxed.rawLogPath}`);
                     process.exit(boxed.exit);
                 }

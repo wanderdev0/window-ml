@@ -59,8 +59,9 @@ test("an unasked cell's ml.Point becomes a token, one kept for the next cell too
         expect(out.length, JSON.stringify(out)).toBe(5);
         expect(out[0]).toMatch(/→ @pt:[0-9a-f]+ at \(200, 150\)/);
         expect(out[1]).toMatch(/\{"go":"@pt:[0-9a-f]+ \(200, 150\)","area":"@box:[0-9a-f]+ \(100, 100, 300, 200\)"\}/);
-        // Beside a value JSON cannot carry, no token and one line: the worker's two ways of handing such a value over.
-        for (const o of [out[2], out[3]]) { expect(o).toContain(POINTS_NOT_JSON); expect(o).not.toMatch(/@pt:/); }
+        // Beside a value JSON cannot carry, no token and one line. An array is a JSON list, so a point beside one gets its token.
+        expect(out[2]).toContain(POINTS_NOT_JSON); expect(out[2]).not.toMatch(/@pt:/);
+        expect(out[3]).toMatch(/\{"p":"@pt:[0-9a-f]+ \(200, 150\)","a":\[1,2\]\}/); expect(out[3]).not.toContain(POINTS_NOT_JSON);
         console.log("beside a NaN:", out[2], "| beside an array:", out[3]);
         expect(events.filter((e) => e.kind === "agent-step" && e.tool === "python_exec" && e.pending && (e.awaitingApproval || e.approvalExternal)), "no cell asked").toEqual([]);
         await expect(page).toHaveTitle("clicked");

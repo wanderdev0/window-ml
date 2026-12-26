@@ -725,6 +725,7 @@ const GENRES = {
         "python-read-csv-inside.test.mjs",
         "python-read-csv-nomount.test.mjs",
         "python-read-csv-worker.test.mjs",
+        "python-returned-table.test.mjs",
         "python-run-namespace-py.test.mjs",
         "python-sleep.test.mjs",
         "python-spend-queue.test.mjs",
@@ -782,13 +783,24 @@ const GENRES = {
     // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
     // subject, five files by name prefix.
     runner: {
-        about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
+        about: "the test runner's own tools: the start of the test files, the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
         files: [
             "live-rows.test.mjs",
+            "run-test-files.test.mjs",
             "test-cover.test.mjs",
             "test-index.test.mjs",
             "test-slot.test.mjs",
             "test-times.test.mjs",
+        ],
+    },
+    // The queue's other half: what of it may run on the test box instead of here.
+    "test-box": {
+        about: "sending a test run to the test box: the client, what of a change may go, and which waiting run goes by itself",
+        files: [
+            "box-patch.test.mjs",
+            "test-slot-box.test.mjs",
+            "test-slot-part.test.mjs",
+            "test-slot-place.test.mjs",
         ],
     },
     // What a page may do through window.ml, as the worker decides it: the answer caps, the gate on a page-started message,

@@ -25,7 +25,7 @@ globalThis.chrome = {
     },
 };
 const { _setRegistryForTest, _coldRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
-const { forTurn, forModelHistory, OWN_KEY_NAME } = await import("../src/sw/sw-scrub.ts");
+const { forTurn, scanTurn, forModelHistory, OWN_KEY_NAME } = await import("../src/sw/sw-scrub.ts");
 const { TurnUnreadable } = await import("../src/secret-registry.ts");
 const { DEFAULT_CONFIG } = await import("../src/contract/contract-config.ts");
 
@@ -137,6 +137,21 @@ test("a config that cannot be read refuses the turn too", async () => {
         assert.ok(await forTurn().then(() => false, (e) => e instanceof TurnUnreadable));
         assert.ok(await forTurn({ site: true }).then(() => false, (e) => e instanceof TurnUnreadable));
     } finally { syncFails = false; }
+});
+
+test("a config that cannot be read: a person is told it was the settings, with and without scrubInput: false; a page reads what it reads for the registry", async () => {
+    const said = (p) => p.then(() => assert.fail("not refused"), (e) => { assert.ok(e instanceof TurnUnreadable); return e.message; });
+    const settings = "The message was not sent: the extension's settings could not be read to check it. Try again.";
+    let page;
+    syncFails = true;
+    try {
+        assert.equal(await said(forTurn()), settings);
+        assert.equal(await said(forTurn({ off: true })), settings);
+        assert.equal(await said(scanTurn([`a draft with ${VALUE}`])), settings);
+        page = await said(forTurn({ site: true }));
+        assert.equal(await said(forTurn({ site: true, off: true })), page);
+    } finally { syncFails = false; }
+    assert.equal(page, new TurnUnreadable(false).message, "the text of a registry that cannot be read");
 });
 
 // --- deep: a turn's display and page context ---

@@ -839,19 +839,22 @@ export function scrubClipEnds(raw: string, head: number, tail: number, secrets: 
 }
 
 /**
- * A person's or a page's turn held because the registered secrets it is checked against could not be read (ruling 44,
- * SECRET_HANDLES.md): a store that cannot be read is not an empty one, so the turn is not sent. The message is the
- * one the sender reads. A person is told how to send it as it is; a page is not, since its `scrubInput: false` never
- * turns off the scrub by value.
+ * A person's or a page's turn held because the registered secrets or the settings it is checked against could not be
+ * read (ruling 44, SECRET_HANDLES.md): a store that cannot be read is not an empty one, so the turn is not sent. The
+ * message is the one the sender reads. A person is told how to send it as it is, except when the settings could not be
+ * read, since that send is refused too; a page is not, since its `scrubInput: false` never turns off the scrub by value.
  */
 export class TurnUnreadable extends Error {
     /**
      * @param person whether the turn is the person's (an extension sender), rather than a page's
      * @param repair whether the store holds what only the person can put right, so trying again would not help. A page's
      *  text never says so.
+     * @param settings whether it was the extension's settings that could not be read. A page's text never says so.
      */
-    constructor(person: boolean, repair = false) {
-        super(person && repair
+    constructor(person: boolean, repair = false, settings = false) {
+        super(person && settings
+            ? "The message was not sent: the extension's settings could not be read to check it. Try again."
+            : person && repair
             ? "The message was not sent: the registered secrets could not be read to check it. Settings, Secrets shows which ones. You can also send it with scrubInput: false to send it as it is."
             : person
             ? "The message was not sent: the secret store could not be read to check it. Try again, or send it with scrubInput: false to send it as it is."

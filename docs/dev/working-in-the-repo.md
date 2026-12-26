@@ -596,7 +596,7 @@ the state lives and the environment a detached job gets: the `test-slot` skill. 
 ledger as kind `tests`, and each sizes itself from free memory less what the other has admitted and not yet started, so a
 sweep and a suite starting together do not count the same room. The limit: it covers only those runners, in clones that
 have pulled it, so before a direct `node --test` or a full suite in an older clone, check
-`pgrep -f 'node --import tsx --test'`. With the fixed `auto_route` switch on, an eligible full unit suite asks the box first even when the laptop is free: the client reads the box `tests` queue and sends the run only when a slot is free, and with a full queue, or a box that does not answer inside the existing request timeout, it waits here and moves to the box when that should finish first (the `test-slot` skill, "Automatic box routing"). A copy below the queue's `script-version` floor refuses to submit and names
+`pgrep -fl 'import ts[x].*(--test |run-test-files)'`. With the fixed `auto_route` switch on, an eligible full unit suite asks the box first even when the laptop is free: the client reads the box `tests` queue and sends the run only when a slot is free, and with a full queue, or a box that does not answer inside the existing request timeout, it waits here and moves to the box when that should finish first (the `test-slot` skill, "Automatic box routing"). A copy below the queue's `script-version` floor refuses to submit and names
 `git fetch origin && git merge origin/main`; the floor is raised only by the owner's `node scripts/test-slot.mjs
 raise-floor` from a clone at main (the `test-slot` skill). A clone that HAS the queue but predates 2026-11-22 is worse
 than one outside it: it reaps the shared queue under its own locale, reads live jobs as a reused pid and frees their
@@ -704,7 +704,9 @@ shape means the branch predates the step-gated jobs and needs a rebase. A PR tha
 merge.
 
 **The unit suite runs as three time-balanced shards behind a gate.** `unit (1/3)`, `unit (2/3)`, `unit (3/3)` each
-run `npm test -- --shard=k/3` (the partition is `scripts/test-shards.mjs`; weights and refresh above). Shard 1 also
+run `npm test -- --shard=k/3` (the partition is `scripts/test-shards.mjs`; weights and refresh above). `scripts/test.mjs`
+starts the files slowest first by those weights, through `scripts/run-test-files.mjs`: `node --test` sorts its files by
+name, and a 14 min file that started late kept shard 1 running alone at the end, close to its 25 min limit (2026-12-26). Shard 1 also
 runs the one `npm run typecheck`, `npm run build` and the tools' suites against injected-isolated.js, which was a
 separate `unit (isolated bundle)` job until 2026-12-23: it already has `npm ci` and the pyodide wheels, and the gate
 already failed when either failed. The required check `test (node 26)` is the GATE job (`test`, matrix

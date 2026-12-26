@@ -485,7 +485,7 @@ export interface ScanSpan { start: number; end: number; name: string; token: str
  */
 export async function scanTurn(texts: readonly string[]): Promise<{ spans: ScanSpan[][]; off?: true }> {
     let cfg: MlConfig;
-    try { cfg = await getConfig(); } catch { throw new TurnUnreadable(true); }
+    try { cfg = await getConfig(); } catch { throw new TurnUnreadable(true, false, true); }
     if (cfg.scrubPersonInput === false) return { spans: texts.map(() => []), off: true };
     try { await registryReady(); } catch { throw new TurnUnreadable(true, registryNeedsRepair()); }
     const subs = turnSubs(cfg, (n) => `[REDACTED:${n}]`);
@@ -520,7 +520,7 @@ export async function scanTurn(texts: readonly string[]): Promise<{ spans: ScanS
 export async function forTurn(opts: { site?: boolean; off?: boolean; asIs?: readonly string[] } = {}): Promise<TurnScrub> {
     const site = !!opts.site;
     let cfg: MlConfig;
-    try { cfg = await getConfig(); } catch { throw new TurnUnreadable(!site); }
+    try { cfg = await getConfig(); } catch { throw new TurnUnreadable(!site, false, true); }
     if (!site && (opts.off || cfg.scrubPersonInput === false)) return AS_IS;
     try { await registryReady(); } catch { throw new TurnUnreadable(!site, registryNeedsRepair()); }
     const all = turnSubs(cfg, (name) => (site ? "[REDACTED]" : `[REDACTED:${name}]`));
