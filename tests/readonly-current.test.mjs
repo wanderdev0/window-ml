@@ -8,6 +8,7 @@
 // no page, the page has a DOM and no run context, so a survey needing both is refused on both sides.
 import { test, after } from "node:test";
 import assert from "node:assert";
+import { usageOf } from "../src/agent/current-usage.ts";
 import { JSDOM } from "jsdom";
 import { Worker } from "node:worker_threads";
 import { runAgentLoop } from "../src/agent/agent-loop.ts";
@@ -40,6 +41,7 @@ function sampleSnapshot(now = 1_000_000) {
         ],
         log: [{ t: now - 20_000, level: "warn", subsystem: "page", kind: "discarded", origin: "sw", run: "runhash1", key: "SECRET-KEY" },
               { t: now - 15_000, subsystem: "page", kind: "reloaded", reason: "gone", origin: "sw", run: "runhash1", detail: { tab: 7 } }],
+        usage: usageOf([{ promptTokens: 900, completionTokens: 37 }]),
         now,
     });
 }
@@ -197,7 +199,7 @@ test("WRITE RULES: an annotated meta never reaches the next snapshot, and the sn
 });
 
 test("ADVERSARIAL: nothing on ml.current is a live object, a realm, or a way to address another run", async () => {
-    assert.deepEqual((await inWorkerRealm(`Object.keys(ml.current)`)).value, ["run", "messages", "meta", "log"], "no id lookup to forge");
+    assert.deepEqual((await inWorkerRealm(`Object.keys(ml.current)`)).value, ["run", "messages", "meta", "log", "usage"], "no id lookup to forge");
     for (const js of [
         `ml.current.constructor`, `ml.current.messages.constructor`, `ml.current.meta[0].__proto__`,
         `ml.current.log.constructor.constructor("return this")()`, `ml.current["__proto__"]`,

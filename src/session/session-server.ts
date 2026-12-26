@@ -95,6 +95,9 @@ export class SessionServer {
             /** a row as it may leave: every index update and snapshot crosses it (the worker's by-value scrub,
              *  sw-scrub.ts `forRow`); absent → as the index holds it */
             row?: (row: SessionSummary) => SessionSummary;
+            /** an event as it may leave: every stream message to a page or a sink crosses it when it is sent (the worker's
+             *  sw-scrub.ts `forEventEgress`), so one kept from before a value was registered is masked; absent → as held */
+            event?: (event: MlDebugEvent) => MlDebugEvent;
             /** the runtime's start, while its saved rows are still being read back (readback.ts): a subscription waits for it;
              *  null or absent, there is nothing to wait for */
             readback?: () => Promise<unknown> | null;
@@ -114,6 +117,13 @@ export class SessionServer {
     /** A row as a page or a sink is sent it. */
     private shown(row: SessionSummary): SessionSummary {
         return this.opts.row ? this.opts.row(row) : row;
+    }
+
+    /** A stream message as a page or a sink is sent it. */
+    private leaving(message: SessionStreamMessage): SessionStreamMessage {
+        if (message.type !== "event" || !this.opts.event) return message;
+        const event = this.opts.event(message.event);
+        return event === message.event ? message : { ...message, event };
     }
 
     /** Every row as a page or a sink is sent it: the hub's list, `session.list`, the HUD's bring-here list. */
@@ -152,6 +162,7 @@ export class SessionServer {
     }
 
     private post(client: Client, message: SessionsServerMessage): void {
+        if (message.type === "stream") message = { ...message, message: this.leaving(message.message) };
         try { client.port.postMessage(message); } catch { this.clients.delete(client); }
     }
 
@@ -300,7 +311,7 @@ export class SessionServer {
             for (const sink of this.sinks) {
                 for (const id of out.evicted) sink.index({ type: "remove", id });
                 if (out.summary) sink.index({ type: "upsert", session: this.shown(out.summary) });
-                for (const message of messages) sink.stream(hash, message);
+                for (const message of messages) sink.stream(hash, this.leaving(message));
             }
         }
         if (!this.clients.size) return out;

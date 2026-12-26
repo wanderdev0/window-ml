@@ -8,6 +8,8 @@ import { useContext, useMemo, useEffect, useLayoutEffect, useRef } from "preact/
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { lineMapBetween } from "../line-map";
+import { paddingRows, templateSites, templateSources, type Templates } from "./code/code-templates";
+import { TemplatePreview } from "./code/code-template-preview";
 import { highlight, beautifyJs, htmlLines, mdInline } from "./format";
 import { useCopy } from "./copy-hash";
 import { IconCopy, IconCheck } from "./icons";
@@ -94,26 +96,32 @@ export const PauseBadge = ({ n, of }: { n: number; of: number }) =>
  * allows. Highlighted HTML nests tags, so the box is closed before each tag and reopened after it, which leaves the same
  * text in several adjacent pieces rather than a crossed tree; the first piece carries `site-box-first` and the last
  * `site-box-last` (when this row holds the range's own start or end), which is where the box's side edges are drawn.
- * A character entity counts as one column.
+ * A character entity counts as one column, and a mark's hidden tooltip (`.tt-pop`) counts as none: it is not the code's text.
  * @param html one line of highlighted HTML
  * @param from first column boxed
  * @param to column the box ends before
  * @param startsHere the range begins on this row (draw its left edge)
  * @param endsHere the range ends on this row (draw its right edge)
  * @param who the ask the box belongs to (`data-ask`), whether it is lit (`is-hot`), and its number: where the box ends on this
- *   row the badge follows it, as markup that adds columns, so a row's boxes are cut from the rightmost end to the leftmost
+ *   row the badge follows it, as markup that adds columns, so a row's boxes are cut from the rightmost end to the leftmost.
+ *   `cls` is the box's class when it is not a paused call's; `tpl` makes the box the control of that template's preview, named `label`
  * @returns the line with the box in it; unchanged when no text falls in the range
  */
-export function boxLineHtml(html: string, from: number, to: number, startsHere: boolean, endsHere: boolean, who?: { ask?: string; hot?: boolean; n?: number; of?: number }): string {
-    const tag = (first: boolean, last: boolean) => `<span class="site-box${first ? " site-box-first" : ""}${last ? " site-box-last" : ""}${who?.hot ? " is-hot" : ""}"${who?.ask ? ` data-ask="${escAttr(who.ask)}"` : ""}>`;
+export function boxLineHtml(html: string, from: number, to: number, startsHere: boolean, endsHere: boolean, who?: { ask?: string; hot?: boolean; n?: number; of?: number; cls?: string; label?: string; tpl?: number }): string {
+    const cls = who?.cls ?? "site-box";
+    // The piece the range starts on is the control; the others only name their template, so a click on any of them is its.
+    const control = (first: boolean) => who?.tpl == null ? "" : ` data-tpl="${who.tpl}"${first && startsHere ? ` role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-label="${escAttr(who.label ?? "")}"` : ""}`;
+    const tag = (first: boolean, last: boolean) => `<span class="${cls}${first ? ` ${cls}-first` : ""}${last ? ` ${cls}-last` : ""}${who?.hot ? " is-hot" : ""}"${who?.ask ? ` data-ask="${escAttr(who.ask)}"` : ""}${control(first)}>`;
     const parts: string[] = [];
     const pieces: number[] = [];   // where each opening of the box sits in `parts`
     let open = false, col = 0, i = 0;
     const close = () => { if (open) { parts.push("</span>"); open = false; } };
     while (i < html.length) {
         if (html[i] === "<") {
-            const e = html.indexOf(">", i);
+            let e = html.indexOf(">", i);
             close();
+            // A tooltip's prose (`markedHtml`) is copied whole: its text is not columns of the code.
+            if (html.startsWith('<span class="tt-pop', i)) { const k = html.indexOf("</span>", i); if (k >= 0) e = k + "</span>".length - 1; }
             parts.push(html.slice(i, e < 0 ? html.length : e + 1));
             i = e < 0 ? html.length : e + 1;
             continue;
@@ -177,6 +185,7 @@ export function cutLineHtml(html: string, s: number, e: number): string {
 export interface CodeProps { text: string; lang?: string; format?: boolean; marks?: CodeMark[]; lineIds?: string; markLine?: number | null; markTitle?: string; notes?: Map<number, string>;
     /** where the cell paused, in THIS text's own lines (1-based) and columns (0-based, the end exclusive), already held to it:
      *  an arrow in the gutter of the line each call starts on, its rows tinted, the span boxed. A list when several asks wait. Display only. */ pause?: PauseSite | PauseSite[];
+    /** the model's unquoted JSX templates, with offsets into `text`: each literal that stands for one is boxed, with no arrow, tint or gutter of its own, and the box opens the model's source in a preview. Display only. */ templates?: Templates;
     onMap?: (map: number[] | null) => void;
     /** draw only lines `first`.. of `text` (1-based), line `first + i` cut to the columns `cuts[i]` = `[s, e)` of its raw text with an ellipsis at each end that was cut. The WHOLE text is highlighted, so the kept tokens are coloured as in the whole text; the gutter keeps the text's own numbers, and `pause`, `markLine` and `lineIds` name lines of the whole text, `pause` columns being the DRAWN row's (an ellipsis is one). Display only. */
     slice?: { first: number; cuts: { s: number; e: number }[] };
@@ -190,12 +199,16 @@ export interface CodeProps { text: string; lang?: string; format?: boolean; mark
  *
  *  Everything the panel's setting and tooltip decide comes in as props (`lineNumbers`, `markTip`), so a page with no
  *  panel draws the same block; `Code` is the panel's, with both filled in. */
-export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, onMap, slice, links, lineNumbers = false, markTip, visible: visibleIn }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
+export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, templates, onMap, slice, links, lineNumbers = false, markTip, visible: visibleIn }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
     const surface = useContext(ApprovalSurface);
     const visible: MarkForm | undefined = visibleIn ?? (surface ? (lang === "json" ? "json" : "prose") : undefined);
     const src = displaySource(text, lang, format, marks);
     const pause = pauseIn ? (Array.isArray(pauseIn) ? pauseIn : [pauseIn]) : [];
     const lit = hotAsk.value;
+    const tpls = useMemo(() => templateSites(text, src, templates), [text, src, templates]);
+    // Blank rows the template rewrite left: not drawn. The numbering keeps them, so every line-keyed mark is where it was.
+    const padding = useMemo(() => paddingRows(text, src, templates), [text, src, templates]);
+    const drawn = (n: number) => !padding.has(n) || n === markLine || !!notes?.has(n);
     // BEAUTIFYING MOVES LINE NUMBERS, and js-beautify hands back no map — so one is derived from the two
     // texts (see line-map.ts). Without it a JS stack trace read against this block names a line that has
     // since moved, which is the same silent disagreement the Python side had.
@@ -220,29 +233,39 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
     // something else names, and nothing names line 1 of `23`. A lone "1" beside a one-line value or snippet is
     // noise. A mark or a note still numbers it, since those do name the line.
     const oneLine = !src.replace(/\n+$/, "").includes("\n");
-    if ((!lineNumbers || oneLine) && markLine == null && !notes?.size && !pause.length && !slice)
-        return <pre class="code" ref={preRef}><code class="hljs" {...on} dangerouslySetInnerHTML={{ __html: lk(html) }} /></pre>;
+    const plain = (!lineNumbers || oneLine) && markLine == null && !notes?.size && !pause.length && !slice;
+    // The preview is the block's sibling, so it is wherever the block is: a step's code, an approval card.
+    const withPreview = (block: preact.JSX.Element) => !tpls.length ? block : <>
+        {block}
+        <TemplatePreview pre={preRef} items={templateSources(templates).map((t) => ({ title: t.label, from: t.from }))}
+            render={(from) => <CodeBlock text={from} lang="jsx" links={links} visible={visible} />} />
+    </>;
     const off = slice ? slice.first - 1 : 0;
-    let rows = htmlLines(html);
-    let rawLines = pause.length ? src.split("\n") : [];
+    let rows = plain && !tpls.length ? [] : htmlLines(html);   // a plain block is drawn whole
+    let rawLines = pause.length || tpls.length ? src.split("\n") : [];
     if (slice) {
         const all = src.split("\n");
         rows = slice.cuts.map((c, i) => cutLineHtml(rows[off + i] ?? "", c.s, c.e));
         rawLines = slice.cuts.map((c, i) => { const t = all[off + i] ?? ""; return (c.s > 0 ? "…" : "") + t.slice(c.s, c.e) + (c.e < t.length ? "…" : ""); });
     }
-    return (
+    // Box what the row holds of each paused call and each template, before the links are laid over the text. The rightmost
+    // box is cut first: a badge adds columns, and nothing left of it moves.
+    const boxRow = (ln: string, i: number): string => {
+        const n = i + 1 + off;
+        const here = [
+            ...pause.map((p) => ({ ...p, who: { ask: p.ask, hot: p.ask != null && p.ask === lit, n: p.n, of: p.of } })),
+            ...tpls.map((t) => ({ ...t, who: { cls: "tpl-box", label: t.label, tpl: t.i } })),
+        ].filter((p) => n >= p.line && n <= p.endLine);
+        if (!here.length) return ln;
+        const text = rawLines[i] ?? "";
+        const endCol = (p: typeof here[number]) => n === p.endLine ? p.endCol : text.length;
+        return here.sort((a, b) => endCol(b) - endCol(a)).reduce((h, p) => boxLineHtml(h, n === p.line ? p.col : text.length - text.trimStart().length, endCol(p), n === p.line, n === p.endLine, p.who), ln);
+    };
+    // A block with no gutter keeps none for a template's sake.
+    if (plain) return withPreview(<pre class="code" ref={preRef}><code class="hljs" {...on} dangerouslySetInnerHTML={{ __html: tpls.length ? rows.map(boxRow).filter((_, i) => drawn(i + 1 + off)).map(lk).join("\n") : lk(html) }} /></pre>);
+    return withPreview(
         <pre class="code numbered" ref={preRef}><code class="hljs" {...on}>
-            {rows.map((ln, i) => {
-                // The cell paused somewhere in this row: box the columns each call covers, before the links are laid over the
-                // text. The rightmost box is cut first: its badge adds columns, and nothing left of it moves.
-                const n = i + 1 + off;
-                const here = pause.filter((p) => n >= p.line && n <= p.endLine);
-                if (!here.length) return ln;
-                const text = rawLines[i] ?? "";
-                const endCol = (p: PauseSite) => n === p.endLine ? p.endCol : text.length;
-                return [...here].sort((a, b) => endCol(b) - endCol(a)).reduce((h, p) => boxLineHtml(h, n === p.line ? p.col : text.length - text.trimStart().length, endCol(p), n === p.line, n === p.endLine,
-                    { ask: p.ask, hot: p.ask != null && p.ask === lit, n: p.n, of: p.of }), ln);
-            }).map(lk).map((ln, i) => [
+            {rows.map(boxRow).map(lk).map((ln, i) => !drawn(i + 1 + off) ? null : [
                 // `lineIds` makes each row addressable, so a traceback elsewhere on the page can point AT a
                 // line rather than at the block containing it.
                 // The marked line carries the panel's own tooltip rather than a native `title`: the native
