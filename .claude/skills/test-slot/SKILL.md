@@ -198,9 +198,9 @@ What such a run may send is the worktree's own setting, `testslot.box`:
 | --- | --- |
 | unset | a pushed commit with no tracked change; an untracked file is not sent and does not matter unless it is named |
 | `changes` | also the tracked uncommitted changes, within the limits of `--with-changes`; with a new file in the tree that is in no commit, staged or not, the run stays |
-| `never` | nothing, clean commits and full suites included |
+| `never` | nothing, clean commits and full suites included; a `run --box` you type and `mutate-box.mjs` are refused too |
 
-Set it with `git config extensions.worktreeConfig true`, then `git config --worktree testslot.box <value>`. `changes` counts only when set that way, for one worktree; `never` counts from the clone's shared config as well, and any other value is read as `never`. **Set `never` where you hold private work**, before you start on it. `--with-changes` is refused there too. A named file that is not in the commit keeps the run here, and its name is not sent.
+Set it with `git config extensions.worktreeConfig true`, then `git config --worktree testslot.box <value>`. `changes` counts only when set that way, for one worktree; `never` counts from the clone's shared config as well, and any other value is read as `never`. **Set `never` where you hold private work**, before you start on it. A named file that is not in the commit keeps the run here, and its name is not sent.
 
 Each full suite that waited appends its estimates and the time it took to `placements.jsonl`, and each box run its duration to `box-runs.jsonl`, both in the queue folder; a box run that was stopped, or was over within 2 min, is in neither; neither holds an address or a key.
 

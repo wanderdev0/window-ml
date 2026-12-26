@@ -2607,25 +2607,27 @@ test("the CLI lists the files of a change before it sends it, and refuses the fl
     } finally { await box.close(); g.cleanup(); }
 });
 
-test("the CLI refuses --with-changes where testslot.box is never, before it reads the change, and nothing is asked of the box", async () => {
-    // guards: scripts/test-slot.mjs --with-changes (boxMark)
+test("the CLI refuses every --box run where testslot.box is never, before it reads anything, and nothing is asked of the box", async () => {
+    // guards: scripts/test-slot.mjs --box (boxMark)
     const g = makeGitRepo(), box = await partBox("succeeded"), slot = TMP();
-    const part = (...flags) => runCli(["run", "--box", "part", "--commit", g.head, "--with-changes", ...flags, "--", "core"], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
+    const cli = (...args) => runCli(["run", "--commit", g.head, "--box", ...args], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
+    const jobs = [["unit", "--", "npm", "test"], ["build", "--", "npm", "run", "build"], ["e2e", "--shard", "1"], ["part", "--", "core"], ["part", "--with-changes", "--", "core"], ["part", "--with-changes", "--with-untracked", "--", "core"]];
     try {
-        fs.writeFileSync(path.join(g.repo, "file.txt"), "two\n");
-        fs.writeFileSync(path.join(g.repo, "held.txt"), "new\n");
-        for (const value of ["never", "nevr"]) {
-            gitIn(g.repo, ["config", "testslot.box", value]);
-            for (const flags of [[], ["--with-untracked"]]) {
-                const r = await part(...flags);
-                assert.equal(r.code, 2, r.stderr);
-                assert.match(r.stderr, /refused: testslot\.box is never in this worktree; an uncommitted change does not leave it/);
-                assert.doesNotMatch(r.stderr, /file\.txt|held\.txt/, "no file is named");
+        // The clean, pushed commit is refused as well as a change.
+        for (const dirty of [false, true]) {
+            if (dirty) for (const f of ["file.txt", "held.txt"]) fs.writeFileSync(path.join(g.repo, f), "two\n");
+            for (const value of ["never", "nevr"]) {
+                gitIn(g.repo, ["config", "testslot.box", value]);
+                for (const job of jobs) {
+                    const r = await cli(...job);
+                    assert.deepEqual([r.code, r.stderr.trim()], [2, "test-slot.mjs: refused: testslot.box is never in this worktree, so nothing is sent from it to the box"], job.join(" "));
+                }
             }
         }
         assert.equal(box.requests.length, 0);
+        assert.equal(fs.existsSync(path.join(slot, "queue")), false, "and nothing runs on the laptop instead");
         gitIn(g.repo, ["config", "--unset-all", "testslot.box"]);
-        assert.match((await part("--with-untracked")).stderr, /sending the change of 2 file\(s\)/, "the same tree without the mark");
+        assert.match((await cli("part", "--with-changes", "--with-untracked", "--", "core")).stderr, /sending the change of 2 file\(s\)/, "the same tree without the mark");
     } finally { await box.close(); g.cleanup(); }
 });
 

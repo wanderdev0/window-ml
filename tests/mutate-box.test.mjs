@@ -335,6 +335,18 @@ test("refused before any request: bad arguments, files, patches and checkout exi
     } finally { await box.close(); }
 });
 
+test("no patch is sent from a checkout whose testslot.box is never", async () => {
+    // guards: scripts/mutate-box.mjs prepare (boxMark)
+    const r = repo(), good = r.make("one.patch", "src/a.ts", "ONE\ntwo\n"), box = await fakeBox();
+    try {
+        r.git("config", "testslot.box", "never");
+        const got = await run(["--commit", r.commit, "--tests", "a.test.mjs", "--patch", good], r, box);
+        assert.deepEqual([got.code, got.out], [2, []]);
+        assert.match(got.err.join("\n"), /testslot\.box is never in this worktree, so nothing is sent from it to the box/);
+        assert.deepEqual(box.requests, []);
+    } finally { await box.close(); }
+});
+
 test("a commit without a well-formed excluded list is refused, exit 2", async () => {
     for (const list of [null, "b\na\n"]) {
         const r = repo();
