@@ -2594,7 +2594,7 @@ test("the CLI lists the files of a change before it sends it, and refuses the fl
         for (const [run, why] of [
             [part(), /dirty/],
             [part("--with-untracked"), /goes with --with-changes/],
-            [part("--with-changes"), /1 untracked file\(s\) are not sent without --with-untracked: "new\.txt"/],
+            [part("--with-changes"), /1 new file\(s\) in no commit are not sent without --with-untracked: "new\.txt"/],
             [cli("--box", "unit", "--commit", g.head, "--with-changes", "--", "npm", "test"), /for --box part only/],
             [cli("--with-changes", "--", process.execPath, "-e", ""), /for --box part only/],
         ]) { const r = await run; assert.equal(r.code, 2, r.stderr); assert.match(r.stderr, why); }

@@ -61,7 +61,7 @@ test("new files are listed and refused without the flag, go with it, and the che
     r.put("ignored/secret.txt", "never\n");
     const before = git(r.cwd, "status", "--porcelain");
     const no = r.change();
-    assert.match(no.refused, /^2 untracked file\(s\) are not sent without --with-untracked: "tests\/empty\.txt", "tests\/new\.test\.mjs"$/);
+    assert.match(no.refused, /^2 new file\(s\) in no commit are not sent without --with-untracked: "tests\/empty\.txt", "tests\/new\.test\.mjs"$/);
     const yes = r.change({ withUntracked: true });
     assert.deepEqual(yes.files, ["tests/empty.txt", "tests/new.test.mjs"]);
     assert.doesNotMatch(yes.patch.toString(), /never|ignored/);
@@ -136,6 +136,54 @@ test("an edit that size and time do not show is in the diff, with and without a 
         assert.deepEqual(c.files, fresh ? ["src/a.ts", "src/new.ts"] : ["src/a.ts"]);
         assert.match(c.patch.toString(), /\+ONE/);
     }
+});
+
+test("every name on the shared list is refused in any folder and case, and so is anything under a folder of that name", () => {
+    const { names } = JSON.parse(fs.readFileSync(new URL("../scripts/box-private-names.json", import.meta.url), "utf8"));
+    for (const p of [".env", ".env.local", "prod.env", ".envrc", "a.pem", "server.key", "certs/a.p12", "app.keystore", "id_rsa", ".netrc", ".dev.vars", ".ssh/config", "credentials.json", "secrets.json", "settings.local.json", "tmp/x", "scratchpad/x"]) for (const q of [p, `mobile/${p}`, p.toUpperCase(), `${p}/inner.txt`]) assert.equal(changePathRefusal(q), "a private name", q);
+    for (const p of ["mobile/.npmrc", "a/.NPMRC"]) assert.equal(changePathRefusal(p), "a private name", p);
+    for (const p of ["src/key.ts", "src/keys/a.ts", "src/credentials.ts", "src/env.ts", ".claude/settings.json", "docs/ssh.md", "xenv"]) assert.equal(changePathRefusal(p), null, p);
+    // The list is what the check uses: each entry refuses a name made from it.
+    for (const n of names) assert.equal(changePathRefusal(`dir/${n.replaceAll("*", "x")}`), "a private name", n);
+});
+
+test("a path the ignore rules match is refused staged, force-added or committed after the base, with the flag too", (t) => {
+    for (const how of ["staged", "committed"]) {
+        const r = repo(t);
+        r.put("ignored/x.ts", "x\n");
+        git(r.cwd, "add", "-f", "ignored/x.ts");
+        if (how === "committed") git(r.cwd, "commit", "-q", "-m", "second");
+        const c = r.change({ withUntracked: true });
+        assert.match(c.refused ?? "", /"ignored\/x\.ts": git ignores it/, how);
+        assert.equal(c.patch, undefined);
+    }
+});
+
+test("a new file needs the flag until it is in a commit", (t) => {
+    for (const add of [["add"], ["add", "-N"]]) {
+        const r = repo(t);
+        r.put("src/new.ts", "new\n");
+        git(r.cwd, ...add, "src/new.ts");
+        assert.match(r.change().refused ?? "", /^1 new file\(s\) in no commit are not sent without --with-untracked: "src\/new\.ts"$/, add.join(" "));
+        assert.deepEqual(r.change({ withUntracked: true }).files, ["src/new.ts"]);
+        git(r.cwd, "add", "src/new.ts");
+        git(r.cwd, "commit", "-q", "-m", "second");
+        assert.deepEqual(r.change().files, ["src/new.ts"], "committed after the base");
+    }
+});
+
+test("an edit made while the diff is built is in neither the list nor the diff", (t) => {
+    const r = repo(t), bin = fs.mkdtempSync(path.join(os.tmpdir(), "box-patch-bin-")), real = execFileSync("which", ["git"], { encoding: "utf8" }).trim(), was = process.env.PATH;
+    t.after(() => { process.env.PATH = was; fs.rmSync(bin, { recursive: true, force: true }); });
+    r.put("src/a.ts", "one\nedited\n");
+    // A git that edits another file as soon as it has answered with the list of changed files.
+    fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\n"${real}" "$@"; code=$?\ncase " $* " in *" --raw "*) echo late > "${r.cwd}/src/b.ts";; esac\nexit $code\n`, { mode: 0o755 });
+    process.env.PATH = `${bin}${path.delimiter}${was}`;
+    const c = r.change();
+    process.env.PATH = was;
+    assert.equal(fs.readFileSync(path.join(r.cwd, "src/b.ts"), "utf8"), "late\n", "the edit was made");
+    assert.deepEqual(c.files, ["src/a.ts"]);
+    assert.doesNotMatch(c.patch.toString(), /late|src\/b\.ts/);
 });
 
 test("a file git was told not to look at is refused by name, changed or not", (t) => {
