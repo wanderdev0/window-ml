@@ -1068,7 +1068,9 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* It centres on the FIRST LINE (a 25.5px line, an 11px glyph), and in the gutter it is a thing you reach for, not
    something to read past: it arrives with the pointer over the reply and leaves with it. A touch screen keeps it. */
 @media (hover: hover) and (pointer: fine) {
-    .chat.calm:not(.narrow) .msg.asst > .mrow > .who-toggle { opacity: 0; transition: opacity .18s ease; }
+    /* It takes the pointer while hidden, unlike the rest of the row: it stands outside the reply with a gap between, so a
+       slow hand has left the reply before it gets here, and only pointing AT it brings it back. */
+    .chat.calm:not(.narrow) .msg.asst > .mrow > .who-toggle { opacity: 0; pointer-events: auto; transition: opacity .18s ease; }
     .chat.calm:not(.narrow) .msg.asst:hover > .mrow > .who-toggle,
     .chat.calm:not(.narrow) .msg.asst > .mrow > .who-toggle:focus-visible { opacity: 1; }
     @media (prefers-reduced-motion: reduce) { .chat.calm:not(.narrow) .msg.asst > .mrow > .who-toggle { transition: none; } }

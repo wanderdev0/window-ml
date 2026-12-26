@@ -181,6 +181,7 @@ test("a chat reply's thinking folds away once: collapsing, expanding and a Calm 
     await expect(thinking).toHaveCount(0);
     await page.evaluate(() => { globalThis.__folds = 0; });
 
+    // Pointed at from the gutter, not from the reply: the hidden arrow must take the pointer itself.
     await chevron.click();
     await expect(body).toHaveClass(/\bfolded\b/);
     await chevron.click();
@@ -188,10 +189,14 @@ test("a chat reply's thinking folds away once: collapsing, expanding and a Calm 
     expect(await folds()).toBe(0);
     await expect(thinking).toHaveCount(0);
 
-    const calm = page.getByRole("button", { name: "Calm view" }).first();
-    await calm.click();
+    const toggleCalm = async () => {
+        await page.locator(".chat-gear-btn").first().click();
+        await page.getByRole("menuitemcheckbox", { name: /^Calm view/ }).click();
+        await page.keyboard.press("Escape");
+    };
+    await toggleCalm();
     await expect(thinking).toHaveCount(1);
-    await calm.click();
+    await toggleCalm();
     await expect(thinking).toHaveCount(0);
     expect(await folds()).toBe(0);
     expect(errors).toEqual([]);
