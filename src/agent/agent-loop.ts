@@ -36,6 +36,7 @@ import { pageSpans, runPipe, type PipeLimits } from "../pointers/text-pipe";
 import { fileKindSaid, fileRef, fileSections, firstRead, isTextFile, LOOK_DOC_PAGES_MAX, quoteName } from "../pointers/file-pointer";
 import { FILE_PREFIX } from "../pointers/token-prefixes";
 import type { PdfDoc } from "../pdf/pdf-read";
+import { EMPTY_TEXT } from "../tools/tool-answer";
 import { CITABLE_TOOLS } from "../tools/tool-params";
 import { WORKER_BUILTINS } from "../tools/tool-registry";
 import { tableLiterals } from "../python/table-literals";
@@ -243,9 +244,11 @@ export function clipThrownAfterScrub(text: string, cuts: readonly RedactionCut[]
 
 /** A tool result whose `result` is the text the model reads. The host's answer can carry anything (a page's
  *  envelope, a read-only survey's value), and one that cannot be made a string throws HERE, inside the step that
- *  produced it, where the throw is an error result or a gate rather than the run's end. */
+ *  produced it, where the throw is an error result or a gate rather than the run's end. An empty string is said in
+ *  words ({@link EMPTY_TEXT}): a blank tool message reads as one that got lost. */
 function withText(r: ToolRunResult): ToolRunResult {
-    return typeof r?.result === "string" ? r : { ...r, result: String(r?.result) };
+    const text = typeof r?.result === "string" ? r.result : String(r?.result);
+    return text === r?.result && text ? r : { ...r, result: text || EMPTY_TEXT };
 }
 
 /** The machine's devices and memory for chat_metadata, in GiB like every other memory figure. One line per device

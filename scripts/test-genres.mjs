@@ -777,6 +777,7 @@ const GENRES = {
     "tool-calls": { about: "one tool by itself: running a call, what its return value reads as, its short and full description, the timing protocol of a remote one", files: [
         "tool-answer.test.mjs",
         "tool-details.test.mjs",
+        "tool-empty-text.test.mjs",
         "tool-exec.test.mjs",
         "tool-protocol.test.mjs",
     ] },
