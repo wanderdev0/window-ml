@@ -145,6 +145,21 @@ test("an invalid name or a short value is refused on the page with its reason, n
     assert.ok(!doc.body.innerHTML.includes(VALUE));
 });
 
+test("a value the eye shows is hidden again, and kept, when the form refuses the name", async () => {
+    const host = await show();
+    const field = (await openDialog(host)).querySelector(".secrets-value");
+    type(dlg().querySelector(".secrets-name"), "lower-case");
+    type(field, VALUE);
+    await tick();
+    field.parentElement.querySelector(".secret-eye").click();
+    assert.ok(await waitFor(() => field.type === "text"), "control: the eye showed it");
+    addBtn().click();
+    assert.ok(await waitFor(() => dlg().querySelector(".secrets-err")), "the form refused it");
+    assert.equal(field.type, "password");
+    assert.equal(field.value, VALUE);
+    assert.equal(sent.length, 1, "only the initial read was sent");
+});
+
 test("a name holding a control, a direction or an invisible character is refused in the dialog, and nothing is sent", async () => {
     const host = await show();
     await openDialog(host);
@@ -516,6 +531,27 @@ for (const [how, close] of [
         assert.equal(dlg().querySelector(".secrets-value").type, "password");
     });
 }
+
+test("a dialog the unreadable list closed stays closed when the list can be read again, until Add secret is pressed", async (t) => {
+    const prevOnChanged = chrome.storage.onChanged;
+    storageListeners.length = 0;
+    chrome.storage.onChanged = { addListener: (f) => storageListeners.push(f), removeListener() {} };
+    t.after(() => { chrome.storage.onChanged = prevOnChanged; });
+    const { host } = await showHolding(t);
+    await fillDialog(host);
+    const answers = async (res) => {
+        chrome.runtime.sendMessage = (msg, cb) => cb(res);
+        await settled(() => storageListeners.forEach((f) => f({ ml_secret_registry: {} }, "local")));
+    };
+    await answers({ data: wholeList() });
+    sameNode(host.querySelector(".secrets-add"), null);
+    sameNode(dlg(), null);
+    await answers(LIST());
+    assert.ok(host.querySelector(".secrets-add"), "control: the list is read again");
+    sameNode(dlg(), null);
+    await click(host, "Add secret");
+    assert.ok(dlg());
+});
 
 test("while the add runs: a spinner, a shown value hidden again and kept, and no second send", async (t) => {
     const { host, held } = await showHolding(t);
