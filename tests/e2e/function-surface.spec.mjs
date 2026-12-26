@@ -382,9 +382,9 @@ test("ml.tasks: a detached Python cell is listed, tailed, waited for and cancell
     } finally { await run.close(); }
 });
 
-// Held until the product matches ASYNC_CALLS.md: a cell inside the read-only dialect is not given ml.tasks, so the tail
-// fails with `Absent` where it should answer.
-test.fixme("ml.tasks: a read-only Python cell tails a detached task with no card", async () => {
+test("ml.tasks: a read-only Python cell tails a detached task with no card", async () => {
+    test.skip(!HAS_PYODIDE, NO_PYODIDE);
+    test.setTimeout(180_000);
     const run = await setup({ autoApprovePython: true });
     let id;
     try {
