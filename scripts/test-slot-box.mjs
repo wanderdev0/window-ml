@@ -21,7 +21,7 @@ export const boxJobName = (job, shard = null) => (shard == null ? job : `${job} 
 export const BOX_REASONS = ["unreachable", "timeout", "unauthorized", "frozen", "bad reply", "unknown state"];
 
 /** Why a job that never falls back to the laptop (a browser shard, a part of the unit suite) gave no result, beside BOX_REASONS. */
-export const NO_RESULT_REASONS = ["busy", "refused by the box", "no test counts"];
+export const NO_RESULT_REASONS = ["busy", "refused by the box", "stopped on the box", "no test counts"];
 
 /** The status labels the box may return; any other shape or value reads as "unknown". */
 export const BOX_STATES = ["queued", "running", "succeeded", "failed", "aborted"];
@@ -748,8 +748,10 @@ export async function attemptBoxJob({
     if (job === "part") {
         // Exit 1 is a failed test and also a file name the commit lacks: only a log whose counts fit the state is a result.
         const c = readableUnitCounts(logText), code = boxReplyExitCode(lastReply);
-        if (state === "failed" && !c) return { ok: false, fallback: false, reason: [2, 77].includes(code) ? "refused by the box" : "no test counts" };
-        if (!c || !c.tests || (state === "succeeded") !== (c.fail === 0)) return { ok: false, fallback: false, reason: "no test counts" };
+        const none = (reason) => ({ ok: false, fallback: false, reason, rawLogPath });
+        if (state === "aborted") return none("stopped on the box");
+        if (state === "failed" && !c && [2, 77].includes(code)) return none("refused by the box");
+        if (!c || !c.tests || (state === "succeeded") !== (c.fail === 0)) return none("no test counts");
     }
     if (job === "e2e" && state === "succeeded") {
         // A shard that ran and passed says so itself; the job's own state is not enough for exit 0.

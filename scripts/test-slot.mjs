@@ -457,8 +457,8 @@ const NODE_TEST_VALUE = new Set(["--import", "--require", "--test-name-pattern",
 const requireHere = createRequire(import.meta.url);
 /** The GENRES table and ALL, loaded on first use: `status` and `cancel` never need the runner's table, and a broken
  *  table must not take them down; a table that fails to load answers null, so the shape is unknown. */
-function genreTable() {
-    try { return requireHere("./test-genres.mjs"); } catch { return null; }
+function genreTable(file = "./test-genres.mjs") {
+    try { return requireHere(file); } catch { return null; }
 }
 
 /** `scripts/test.mjs` arguments: the distinct files it runs and its `--jobs` ceiling, or null when any argument is not accounted for. */
@@ -2136,7 +2136,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                 }
                 let only = null;
                 if (boxPart) {
-                    const table = genreTable();
+                    // The table of the checkout whose commit is sent, which may be another clone than this script's.
+                    const table = genreTable(path.join(process.cwd(), "scripts", "test-genres.mjs")) ?? genreTable();
                     const named = table ? partOnly(cmd, table) : { refused: "cannot read scripts/test-genres.mjs" };
                     if (named.refused) { console.error(`test-slot.mjs: refused: ${named.refused}`); process.exit(2); }
                     only = named.only;
@@ -2165,7 +2166,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                     console.error(`raw log: ${boxed.rawLogPath}`);
                     process.exit(boxed.exit);
                 }
-                if (boxShard || boxPart) { console.error(boxNoResultLine(boxed.reason)); process.exit(BOX_NO_RESULT_EXIT); }
+                if (boxShard || boxPart) { console.error(boxNoResultLine(boxed.reason)); if (boxed.rawLogPath) console.error(`raw log: ${boxed.rawLogPath}`); process.exit(BOX_NO_RESULT_EXIT); }
                 console.error(boxFailureLine(boxed.reason));
             }
             const r = await acquire({ cmd, kind, workers, maxTimeMs: maxTime, ...(boxArg != null ? { deps: { autoRouteEnabled: () => false } } : {}) }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });

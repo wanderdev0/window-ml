@@ -2472,6 +2472,7 @@ test("a part is a result only when its counts fit its state; a stop is named; ev
         ["failed", "", stepExit(78), "no test counts"],
         ["failed", "", stepExit(2), "refused by the box"],
         ["failed", "", stepExit(77), "refused by the box"],
+        ["aborted", PART_LOG, {}, "stopped on the box"],
         ["succeeded", "", {}, "no test counts"],
         ["succeeded", RED_PART_LOG, {}, "no test counts"],
         ["succeeded", PART_LOG.replace("tests 3", "tests 0"), {}, "no test counts"],
@@ -2496,7 +2497,7 @@ test("the CLI refuses names it cannot send, and without a result exits 4 and que
             [() => partBox("succeeded"), ["--jobs", "2"], 2, /^$/, /not a test file or genre/],
             [() => partBox("succeeded"), [], 2, /^$/, /usage/],
             [() => partBox("succeeded", PART_LOG, {}, { runningCount: 2 }), ["core"], 4, /^$/, /box job unavailable \(busy\); no result, and nothing runs/],
-            [() => partBox("failed", "", stepExit(1)), ["core"], 4, /^$/, /\(no test counts\); no result/],
+            [() => partBox("failed", "", stepExit(1)), ["core"], 4, /^$/, /\(no test counts\); no result[^\n]*\nraw log: /],
             [() => fakeBox((r, res) => { if (r.path.startsWith("/queues/")) return queueReply(res); res.statusCode = 400; res.end("no"); }), ["core"], 4, /^$/, /\(refused by the box\); no result/],
         ]) {
             const slot = TMP(), box = await start();
