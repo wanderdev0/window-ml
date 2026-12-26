@@ -69,7 +69,7 @@ export function varToWire(value: unknown, spend?: (chars: number) => void): unkn
         if (onPath.has(v)) throw refused("a cycle", path);
         if (depth >= VAR_DEPTH) throw refused(`more than ${VAR_DEPTH} levels`, path);
         onPath.add(v);
-        if (isTable(v)) throw new TypeError(`ml.vars.set: the value${path ? ` has a table at ${path.slice(0, 80)}` : " is a table"}. Set its rows: ml.vars.set(name, await t.records()). Nothing was set.`);
+        if (isTable(v)) throw new TypeError(`ml.vars.set: the value${path ? ` has a table at ${path.slice(0, 80)}` : " is a table"}, which JavaScript cannot set yet. ml.vars.set(name, await t.records()) keeps a list of rows instead, and Python then reads a list, not a DataFrame. Nothing was set.`);
         const own = (k: string | number, at: string): unknown => {
             const d = Object.getOwnPropertyDescriptor(v, k);
             if (!d) throw refused("a hole", at);

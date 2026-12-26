@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDBFactory } from "fake-indexeddb";
 import { ValueStore, IDLE_MS, TOMBSTONE_MS } from "../src/pointers/value-store.ts";
-import { VarsStore, VARS_NAMES, VARS_RUN_BYTES } from "../src/pointers/vars-store.ts";
+import { VarsStore, VARS_NAMES, VARS_RUN_BYTES, VARS_STAGED_MS } from "../src/pointers/vars-store.ts";
 import { VarsBuffer, VAR_TABLES_WAITING, changesSaid, commitVars, dropVars, quoteName, varsDelete, varsGet, varsKeys, varsSet } from "../src/sw/sw-ml-vars.ts";
 import { VAR_BYTES, VAR_JSON_BYTES } from "../src/ml/ml-vars.ts";
 
@@ -198,6 +198,45 @@ for (const buffered of [false, true]) test(`the run's limits, ${buffered ? "in a
     await assert.rejects(varsSet(c, "one-more", t), says("TooLarge", "ml.vars would hold 257 names in this run, past the 256 it may. Nothing was set. Delete a name first."));
     assert.equal(await rows(s.values), at);
     await varsSet(c, "n0", json("a name already set fits"));
+});
+
+// --- a stored row that cannot be deleted ---
+
+/** From now on, every delete of a stored row fails, as when the browser's database refuses a write. */
+const noDrops = (s) => { s.store.drop = async () => { throw new Error("the database refused"); }; };
+
+test("a table past the run's total is refused, its row deleted, and the name stays unset", async () => {
+    const s = make(), half = new Blob([new Uint8Array(VARS_RUN_BYTES / 2 + 1)]);
+    const table = async () => ({ kind: "table", key: await s.store.stage("r1", half, "table"), bytes: half.size });
+    await varsSet(s.call(), "a", await table());
+    await assert.rejects(varsSet(s.call(), "b", await table()), says("TooLarge", "ml.vars would hold 67,108,866 bytes in this run, past the 67,108,864 it may. Nothing was set. Delete a name first."));
+    assert.deepEqual(await varsKeys(s.call()), ["a"]);
+    assert.equal(await rows(s.values), 1);
+});
+
+for (const buffered of [false, true]) test(`a refused table whose row cannot be deleted leaves the name unset and the row stored, and the refusal keeps its sentence, ${buffered ? "in a buffer" : "at once"}`, async () => {
+    const s = make(), c = s.call(buffered ? { buffer: new VarsBuffer() } : {});
+    for (let i = 0; i < VARS_NAMES; i++) await varsSet(s.call(), `n${i}`, json(i));
+    const t = await tableRow(s), drop = s.store.drop;
+    noDrops(s);
+    await assert.rejects(varsSet(c, "one-more", t), says("TooLarge", "ml.vars would hold 257 names in this run, past the 256 it may. Nothing was set. Delete a name first."));
+    assert.equal((await varsKeys(c)).includes("one-more"), false);
+    assert.equal(await rows(s.values), VARS_NAMES + 1, "the row is still stored, so the store's own budget counts it");
+    s.store.drop = drop;
+    s.tick(VARS_STAGED_MS + 1);
+    assert.equal(await s.store.sweep(), 1, "and the sweep takes it");
+});
+
+test("a table set over one still waiting is kept, though the old one's row cannot be deleted", async () => {
+    const s = make(), buffer = new VarsBuffer(), c = s.call({ buffer });
+    await varsSet(c, "t", await tableRow(s, "r1", "old"));
+    const next = await tableRow(s, "r1", "new");
+    const drop = s.store.drop.bind(s.store);
+    s.store.drop = async (run, keys) => { if (!keys.includes(next.key)) throw new Error("the database refused"); return drop(run, keys); };
+    await varsSet(c, "t", next);
+    await commitVars(c, buffer);
+    const [n] = (await s.store.list("r1")).names;
+    assert.equal(await (await s.store.read(n)).text(), "new");
 });
 
 // --- the buffer of a read-only script ---

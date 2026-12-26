@@ -166,9 +166,9 @@ test(`a read-only cell has at most ${VAR_TABLES_WAITING} tables waiting, and its
     assert.equal(await rows(vars.values), 0);
 });
 
-test("a script that sets a table is told to set its rows", HT, async () => {
+test("a script that sets a table is told it cannot yet, and that its rows are kept as a list", HT, async () => {
     const r = await go({ put: async ({ call, stage }) => { await call("vars.set", ["t"], await stage(big)); } },
         [cell("put"), () => `const t = await ml.vars.get("t"); await ml.vars.set("u", t);`, () => `const t = await ml.vars.get("t"); await ml.vars.set("u", await t.records()); return (await ml.vars.get("u")).length;`]);
-    assert.match(r.results[1], /the value is a table\. Set its rows: ml\.vars\.set\(name, await t\.records\(\)\)/);
+    assert.match(r.results[1], /the value is a table, which JavaScript cannot set yet\. ml\.vars\.set\(name, await t\.records\(\)\) keeps a list of rows instead, and Python then reads a list, not a DataFrame\. Nothing was set\./);
     assert.equal(r.results[2], "500");
 });

@@ -144,8 +144,15 @@ names do (section 9 below), and `ml.vars` is for crossing between the two execut
   quota. A call over a limit changes nothing.
 - **Tables.** Python sets a `pandas.DataFrame`, and only that exact class. `get` answers a DataFrame in Python. In JS it
   answers a table with its row count and its first 200 rows; whole columns are read on request, at most 5,000,000 cells a
-  read, a read past that being refused. QuickJS has no reader for a table and is told so. JS sets a table's rows, not the
-  table object.
+  read, a read past that being refused. QuickJS has no reader for a table and is told so. **Not built:
+  `ml.vars.set` of a JavaScript table.** A script holds a reader, some rows and a key to stored bytes, so the host would
+  have to check that the key is that script's, apply the reader's narrowing and encode the whole table, and a page table's
+  column types would have to be inferred. Until then `set` refuses one, saying that `await t.records()` is kept as a list
+  of rows, which Python reads as a list and not as a DataFrame.
+- **A table is stored before the run's total is checked.** One table is refused past 64 MiB before it is stored, and a
+  cell stores one at a time, so a refused set overshoots by at most 64 MiB until its bytes are deleted. The name is
+  written only after the check. If the delete fails the name stays unset, and the bytes count against the value store's
+  quota, not against the run's 64 MiB, until the sweep takes them once they are an hour old.
 - **`pipe`** is an option of `get`, over text and JSON; the lines that match are what crosses. One read answers at most
   1,048,576 characters, so a longer value is read in part this way, and a whole read of it is refused, saying so. On bytes and on a table it is
   refused, naming what to use. There is no `ml.table(<name>)`: `get` of a table is that read.

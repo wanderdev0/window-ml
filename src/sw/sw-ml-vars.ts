@@ -256,6 +256,12 @@ const full = (limit: "bytes" | "names", wanted: number): WireError => new WireEr
     ? `ml.vars would hold ${num(wanted)} bytes in this run, past the ${num(VARS_RUN_BYTES)} it may. Nothing was set. Delete a name first.`
     : `ml.vars would hold ${num(wanted)} names in this run, past the ${VARS_NAMES} it may. Nothing was set. Delete a name first.`);
 
+/**
+ * Delete stored rows no name holds. One that cannot be deleted stays, counted against the value store's quota, until the
+ * sweep takes it: that is no reason to fail the call, to replace its refusal, or to undo the set that made the row old.
+ */
+const letGo = (c: Pick<VarsCall, "store" | "run">, keys: readonly string[]): Promise<void> => c.store.drop(c.run, keys).catch(() => {});
+
 /** Apply ops now, a limit passed said as its sentence. */
 async function apply(c: VarsCall, ops: readonly VarOp[], id: string): Promise<void> {
     try { await c.store.commit(c.run, ops, id); }
@@ -283,7 +289,7 @@ export async function varsSet(c: VarsCall, name: unknown, value: VarValue): Prom
         if (!c.buffer) {
             const key = table ?? await c.store.stage(c.run, blob!, value.kind);
             try { await apply(c, [{ op: "set", name: at, key, kind: value.kind }], crypto.randomUUID()); }
-            catch (e) { await c.store.drop(c.run, [key]); throw e; }
+            catch (e) { await letGo(c, [key]); throw e; }
             return;
         }
         // From here to the buffer's change nothing is awaited but the drop of what it replaces, so the figures hold.
@@ -298,9 +304,9 @@ export async function varsSet(c: VarsCall, name: unknown, value: VarValue): Prom
         // Deleted and set again: last in the order it is applied in.
         changes.delete(at);
         changes.set(at, { op: "set", kind: value.kind, bytes, ...(blob ? { blob } : {}), ...(table ? { key: table } : {}) });
-        if (oldKey && oldKey !== table) await c.store.drop(c.run, [oldKey]);
+        if (oldKey && oldKey !== table) await letGo(c, [oldKey]);
     } catch (e) {
-        if (table) await c.store.drop(c.run, [table]);
+        if (table) await letGo(c, [table]);
         throw e;
     }
 }
@@ -320,7 +326,7 @@ export async function varsDelete(c: VarsCall, name: unknown): Promise<void> {
     // A name only the buffer has is forgotten; one the store has too keeps a delete.
     else if ((await c.store.list(c.run)).names.some((s) => s.name === n.name)) c.buffer.changes.set(n.name, { op: "delete" });
     else c.buffer.changes.delete(n.name);
-    if (key) await c.store.drop(c.run, [key]);
+    if (key) await letGo(c, [key]);
 }
 
 /**
@@ -362,7 +368,7 @@ export async function commitVars(c: Pick<VarsCall, "store" | "run">, buffer: Var
         }
         await apply(c as VarsCall, ops, buffer.id);
     } catch (e) {
-        await c.store.drop(c.run, staged);
+        await letGo(c, staged);
         throw e;
     } finally { buffer.changes.clear(); }
 }
@@ -375,7 +381,7 @@ export async function commitVars(c: Pick<VarsCall, "store" | "run">, buffer: Var
 export async function dropVars(c: Pick<VarsCall, "store" | "run">, buffer: VarsBuffer): Promise<void> {
     const keys = [...buffer.changes.values()].flatMap((w) => (w.op === "set" && w.key ? [w.key] : []));
     buffer.changes.clear();
-    await c.store.drop(c.run, keys);
+    await letGo(c, keys);
 }
 
 /**
