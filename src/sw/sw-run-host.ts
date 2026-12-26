@@ -103,6 +103,7 @@ import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
 import { surveyVars, varsForExec } from "./sw-vars-door";
+import { forgetVars } from "./sw-vars-life";
 import { surveyTail, tasksCall, type TasksCall } from "./sw-ml-tasks";
 import { TaskCallError, type CodeCell } from "./task-waits";
 import { compileView, heldValues, noteViewAsks, unreadErrorsNote, viewCallFor, viewRecordOf, type HeldValues } from "./sw-view-compile";
@@ -465,6 +466,7 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
             // A history an extension surface supplies says nothing of who wrote it: that is read from what this worker holds of
             // the run. A page's is replaced below by the worker's own, marks included.
             if (!origin && Array.isArray(p?.resumeMessages)) p.resumeMessages = authoredFrom(p.resumeMessages, bgRuns.get(p.runId)?.messages ?? []);
+            if (!origin && typeof p?.runId === "string" && !p.resumeMessages?.length && !bgRuns.has(p.runId)) await forgetVars(p.runId);   // a new run, as below
             if (!origin || !p || typeof p !== "object" || typeof p.runId !== "string" || !Array.isArray(p.tools)) return hostScrubbed({ ...message, payload: p });
             // A fork claim names its parent in the page's own origin's namespace, as a page's events do (docs/dev/state.md).
             if (typeof p.forkOf === "string" && HASH_RE.test(p.forkOf)) p.forkOf = await pageParentKey(origin, p.forkOf, (h) => sessionServer.index.get(h)?.origin === origin);
@@ -496,6 +498,7 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
                 const title = covered ? undefined : (await tabNow(tabId))?.title;
                 p.pageContext = workerPageContext(covered ? "" : p.pageUrl ?? sender.url ?? "", title);
             }
+            if (verdict.first) await forgetVars(p.runId);   // a new run starts with no `ml.vars`, whatever an earlier one left under this id
             if (startCancelled()) { answer(cancelledStart()); return; }
             // The person's turn runs at the budget they chose (or the approved one), never at one the page named.
             if (verdict.person && verdict.budget) p.maxSteps = verdict.budget;

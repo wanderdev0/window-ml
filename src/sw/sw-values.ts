@@ -33,7 +33,8 @@ defineState({
 
 /** At most this share of the browser's quota for this origin, whatever the setting says. */
 const QUOTA_SHARE = 0.5;
-const SWEEP_ALARM = "value-store-sweep";
+/** The alarm of the hourly sweep, which the sweep of `ml.vars` names (sw-vars-life.ts) runs on too. */
+export const VALUE_SWEEP_ALARM = "value-store-sweep";
 const SWEEP_EVERY_MIN = 60;
 
 /** The budget in bytes: the setting, lowered to half the origin's quota when the browser reports a smaller one. Also sent
@@ -296,17 +297,17 @@ export function startValueSweeps(liveSessions?: () => Promise<(session: string) 
         id: "value-store.sweep",
         title: "Stored-value sweep",
         trigger: "when the worker starts and every hour",
-        log: { subsystem: "value-store", done: ["evict"] },
+        log: { subsystem: "value-store", done: ["evict"], also: ["vars-dropped"], failed: ["vars-failed"] },
         live: async () => {
-            const a = await chrome.alarms?.get(SWEEP_ALARM).catch(() => undefined);
+            const a = await chrome.alarms?.get(VALUE_SWEEP_ALARM).catch(() => undefined);
             return a ? { nextDue: a.scheduledTime } : {};
         },
     });
     const sweep = () => { void values()?.sweep().catch(() => {}); };
     void firstValuePass(liveSessions, sweep);
     if (!chrome.alarms) return;
-    chrome.alarms.onAlarm.addListener((a) => { if (a.name === SWEEP_ALARM) sweep(); });
-    void chrome.alarms.get(SWEEP_ALARM).then((a) => { if (!a) void chrome.alarms.create(SWEEP_ALARM, { periodInMinutes: SWEEP_EVERY_MIN }); }).catch(() => {});
+    chrome.alarms.onAlarm.addListener((a) => { if (a.name === VALUE_SWEEP_ALARM) sweep(); });
+    void chrome.alarms.get(VALUE_SWEEP_ALARM).then((a) => { if (!a) void chrome.alarms.create(VALUE_SWEEP_ALARM, { periodInMinutes: SWEEP_EVERY_MIN }); }).catch(() => {});
 }
 
 // TEST-ONLY (reachable only from the service worker's realm via serviceWorker.evaluate, like __mlEvictForTest; no page can

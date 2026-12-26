@@ -35,6 +35,7 @@ import { storeHeld } from "./sw-values";
 import { originOf } from "../site-access";
 import { siteDecision } from "./sw-site-access";
 import { ingestSessionEvent, keepSession, noteSession } from "./sw-sessions";
+import { forgetVars } from "./sw-vars-life";
 import { forgetAgentFiles, seedAgentFilesForTest } from "./sw-agent-files";
 import { workerMl } from "./worker-ml";
 import { noteWorkerVision } from "./run-vision";
@@ -108,6 +109,7 @@ export async function startUserRun(tabId: number, req: UserRunRequest, opts: { k
     // Minted before the task is framed: an attached PDF is held for this session, and its outline names its pointer.
     const runId = shortHash();
     try {
+        await forgetVars(runId);   // a new run starts with no `ml.vars`, whatever an earlier one left under this id
         if (opts.agentFiles) await seedAgentFilesForTest(runId, opts.agentFiles);
         return await startMinted(tabId, tab, url, ml, runId, req, checked.files, opts);
     } catch (e) {

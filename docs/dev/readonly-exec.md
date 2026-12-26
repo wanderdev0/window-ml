@@ -867,7 +867,14 @@ A `set` is an effect, and a script that leaves the dialect is run again from the
   when the cell answered or raised, dropped when it left the dialect, was stopped, or the sandbox gave no result. What `get` answers is not a value the
   cell owns, as for every `ml` read: copy it before writing to it (`[*rows, 2]`).
 
-Tests: `tests/ml-vars-readonly.test.mjs`, `tests/ml-vars-readonly-python.test.mjs`.
+- **Tables.** Python alone sets one, and only an exact `pandas.DataFrame` (`_ml_table_arrow`): each object cell, category and index value is
+  checked by exact type before Arrow sees it, so none of their methods runs lifted. The bytes go to the offscreen document beside the call,
+  never in it; it stores them for the run it is executing the cell for and names the row to the worker (`CellVars`, `cell-vars.ts`). In a
+  survey `get` answers the first 200 rows, and `col` and `records` read whole columns on request (`readStoredColumns`).
+- **A worker that restarts** loses a cell's buffer. The offscreen document kept what the cell changed, so the cell's next `ml.vars` call, or the
+  result fetched for the new worker, names what was not kept, unless the store says that cell's commit landed (`VarsStore.applied`).
+
+Tests: `tests/ml-vars-readonly.test.mjs`, `tests/ml-vars-readonly-python.test.mjs`, `tests/ml-vars-table.test.mjs`, `tests/ml-vars-offscreen.test.mjs`.
 
 ## The policy realm
 

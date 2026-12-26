@@ -75,7 +75,7 @@ Declared today:
 | Screenshot compaction | `sw-image-compact.ts` `compactionJob` | `sessions/compact-pass` → `compact-pass-done` / `compact-images-failed` | running, sessions waiting, the quiet timer's due time |
 | Saved-session cleanup | `sw-sessions.ts` | none: each `sessions/evict` is a run, `archive-failed` a failure | none |
 | Saved-session upgrade | `sw-sessions.ts` (`SessionStore.migrate`) | none: each `sessions/migrate` is one session moved to the version-2 form, `migrate-failed` and `write-failed` failures | none |
-| Stored-value sweep | `sw-values.ts` | none: each `value-store/evict` | its alarm's next time |
+| Stored-value sweep | `sw-values.ts` | none: each `value-store/evict`; the `ml.vars` of a session nothing holds as `value-store/vars-dropped` (`sw-vars-life.ts`) | its alarm's next time |
 | Archive folder sync | `sw-archive.ts` `syncFolder` | `archive/folder-sync` → `folder-sync-done` / `folder-sync-failed`, only while a folder is connected | running, month files waiting, the debounce's due time, `blocked` when the grant lapsed |
 | Price snapshot refresh | `sw-prices.ts` `startRefresh` | `prices/refresh` → `refresh-done` / `refresh-failed` | running |
 | Archive screenshot compaction | `sw-image-compact.ts` `archiveImageCompactor` | `archive/image-compact` → `image-compact-done` / `image-compact-failed` | running, archived PNGs waiting (known once a pass has asked), the quiet timer's due time |

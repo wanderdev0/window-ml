@@ -1,6 +1,7 @@
 # One executor: a script in a home context, dispatch to the page, one store
 
-**Status: direction approved, nothing built (2026-12-24, on Shane's words of that day; written by the coordinator).**
+**Status: direction approved (2026-12-24, on Shane's words of that day; written by the coordinator). Built: stage 1
+(`ml.tasks`) and stage 2 (`ml.vars`, section 4).**
 Each stage below is its own plan to the coordinator and its own red-team pass before any code. Section 9 is a
 proposal whose costs are not settled. What is still open is listed at the end.
 
@@ -132,23 +133,45 @@ names do (section 9 below), and `ml.vars` is for crossing between the two execut
 - A map from name to value, per run. Readable and writable from the home context, Python cells and QuickJS. Never
   from page code (pass what it needs as arguments) and not from an `ml.sh` process (argv and files stay its
   interface).
+- The members are `get`, `set`, `keys` and `delete`. A delete of a name that is not set is not an error.
 - `set` stores a **copy**; `get` returns a copy. No live sharing: last write wins on a name, and each `set` is
   atomic. There are no locks. Nothing stronger (compare-and-set, wait-for-name, a queue) until a use asks for it;
   awaiting a handle already covers "wait until the other task has produced it".
-- A value is JSON, bytes, a table (columnar, as stored tables are today) or a pointer. A large value is kept in the
-  value store and the name holds its handle, so "values stay home": `ml.pipe` and `ml.table` on a name go to the
-  value, and only the result crosses. A DOM element cannot be stored; it does not outlive its document.
-- It survives worker eviction (it is not worker memory) and ends with the run, under the value store's quota. A
-  `get` of a name whose value the quota evicted answers an error that names it and says it was evicted, never
-  `undefined` or `None`.
+- A value is JSON, bytes or a table. A pointer is kept as its text. A DOM element cannot be stored; it does not outlive
+  its document. Nothing is converted quietly: a value `set` cannot keep exactly is refused with the reason.
+- **The limits** are constants. One JSON value: 8 MiB as text and 64 levels. One bytes value: 768 KiB. One name: 128
+  characters. One run: 256 names and 64 MiB, which is the only size limit a table has, together with the value store's
+  quota. A call over a limit changes nothing.
+- **Tables.** Python sets a `pandas.DataFrame`, and only that exact class. `get` answers a DataFrame in Python. In JS it
+  answers a table with its row count and its first 200 rows; whole columns are read on request, at most 5,000,000 cells a
+  read, a read past that being refused. QuickJS has no reader for a table and is told so. JS sets a table's rows, not the
+  table object.
+- **`pipe`** is an option of `get`, over text and JSON; the lines that match are what crosses. On bytes and on a table it is
+  refused, naming what to use. There is no `ml.table(<name>)`: `get` of a table is that read.
+- **It ends with the session, not with a turn.** It survives worker eviction, a browser restart, a run's end, Stop, a
+  closed tab and an update of the extension. It is deleted with its session, before the deletion answers; when the
+  session is archived; and before a new run starts under the same id. Names no session holds are swept hourly. After a
+  restore from the archive, a read of a name that is not set says the store did not come back with the session. A `get`
+  of a name whose value the quota evicted answers an error that names it and says so, never `undefined` or `None`.
 - In a run the worker drives it replaces the page's and the isolated world's `state` objects and the "by copy from
   `ml.state`" bridge `PYTHON_DIALECT.md` describes. Python's namespace stays what it is, live objects in the
   kernel; the store is what crosses out of it. `ml.state` on a page stays for page-hosted runs. The upgrade row: a
   run started on the old build keeps working.
 - `ml.vars.keys()` lists the store's names. It is not `names()` of `ML_WIRE.md` (ruling 99, not built), which lists
   the Python namespace; that member stays as specified there.
-- Reading a name is free in both dialects (no effect). Writing one is an effect only on the run's own store, so it
-  is proposed to stay inside the read-only dialect too; that is a dialect extension and gets adversarial rows.
+- **In the read-only dialects** all four members are free. `set` and `delete` wait in a buffer the script's own reads see
+  first. The buffer is kept once, whole, when the script or cell has ended for good, by an error of its own included. It is
+  dropped when the script goes to the person, is stopped, or its sandbox gives no result. If the worker restarts under a
+  running cell the buffer is lost, and the cell's next `ml.vars` call, or its result, names what was not kept.
+- **Secrets.** What `get` and `keys` answer is faked as every value served to code is. A name's identity is the form shown
+  to code: a name registered as a secret after the `set` is still reachable by the form `keys()` gives and by no other run;
+  and the escaped name in the refused-name sentence is shown as the escape, never the raw character. A script that passes a
+  value it already holds can learn whether that value is registered, the limit
+  [`SECRET_HANDLES.md`](SECRET_HANDLES.md) states ("What the worker serves to code is faked (ruling 133)").
+- A name with a control, direction or invisible character, a line separator or a lone surrogate is refused at `set`. Names
+  are exact strings, never folded or trimmed.
+- For stage 3: an answered `get` or `keys` counts as an answered `ml` call in the per-run record that gates `ml.page`;
+  `set` and `delete` do not.
 - A pointer (`@tool:`) stays what the MODEL cites. A name in the store is what CODE reads. One is not the other,
   and a tool output is not put in the store by itself.
 

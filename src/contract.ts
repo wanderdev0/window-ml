@@ -145,6 +145,27 @@ export interface MlSh {
     put(file: string, path: string): Promise<{ path: string; root: string; size: number; sha256: string; replaced: boolean }>;
 }
 
+/** `ml.vars`: values this run keeps by name, shared by its JavaScript and its Python (MlApi `vars`). At most 256 names of
+ *  1 to 128 characters and 64 MiB in one run. A call over a limit throws and changes nothing. */
+export interface MlVars {
+    /** The value a name holds, as a new copy. A name that is not set throws. A table comes back as a DataFrame in Python and
+     *  as a table in JavaScript, read with `await t.records()`.
+     * @param name the name
+     * @param opts `pipe`: line commands (`grep`, `head`, …) over a text or JSON value, to answer only the lines that match */
+    get(name: string, opts?: { pipe?: string | string[] }): Promise<unknown>;
+    /** Keep a copy of a value under a name, in place of what the name held. A value is JSON data (at most 8 MiB as text),
+     *  bytes (at most 768 KiB) or, from Python, a pandas DataFrame. Anything else is refused: a function, a DOM node, a
+     *  class instance, a Series.
+     * @param name the name
+     * @param value the value */
+    set(name: string, value: unknown): Promise<void>;
+    /** Every name that is set, sorted. */
+    keys(): Promise<string[]>;
+    /** Delete a name and its value. A name that is not set is not an error.
+     * @param name the name */
+    delete(name: string): Promise<void>;
+}
+
 /** `ml.tasks`: this run's detached calls, from its own code (MlApi `tasks`). `id` is the task's, from `e.task` of a
  *  `Detached` error or a row of `ml.current.tasks`. */
 export interface MlTasks {
@@ -205,6 +226,10 @@ export interface MlApi {
      *  `r = ml.tasks.wait(id, timeoutMs=5000)`. In a run with no tab, JavaScript has only
      *  `tail`, in a read-only script; `wait` and `cancel` are Python's or the `task` tool's there. */
     readonly tasks?: MlTasks;
+    /** Pass a value between JavaScript and Python, or to a later call: `await ml.vars.set("rows", rows)` in `exec`, then
+     *  `rows = ml.vars.get("rows")` in Python (not awaited there). The names last for the whole session, across turns and
+     *  pages. Present only inside an `exec` or Python cell of a run the extension hosts; a page's `window.ml` has none. */
+    readonly vars?: MlVars;
     /** Curate the CURRENT run's user-facing answer (what the user sees as the result). A run-bound collection —
      *  valid only WHILE your run is executing; from the console outside a run it throws. Free to call from
      *  `exec` (no approval — curating your own answer is a safe operation). Keep it MINIMAL and matched to the
