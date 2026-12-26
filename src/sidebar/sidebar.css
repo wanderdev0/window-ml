@@ -5422,6 +5422,17 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-tab { flex: 0 0 auto; white-space: nowrap; padding: 6px 10px; border: none; border-bottom: 2px solid transparent; background: none; color: var(--fg-dim); font: inherit; cursor: pointer; }
 .sum-tab:hover, .sum-tab:focus-visible { color: var(--fg); outline: none; }
 .sum-tab.on { color: var(--fg); border-bottom-color: var(--fg); }
+/* Under a finger the dialog's X, its copy button and its tabs take taps in a 44px area, drawn as they are. The X grows
+   6px every way; the copy button mostly upward, clear of the tabs; a tab upward into the strip's own padding, since the
+   strip scrolls and clips what reaches outside it. */
+@media (pointer: coarse) {
+    .sum-close, .sum-hash .icon-btn, .sum-tab { position: relative; }
+    .sum-close::before, .sum-hash .icon-btn::before, .sum-tab::before { content: ""; position: absolute; }
+    .sum-close::before { inset: -6px; }
+    .sum-hash .icon-btn::before { inset: -13px -10px -7px; }
+    .sum-tabs { margin-top: 1px; padding-top: 7px; }
+    .sum-tab::before { inset: -7px 0 0; }
+}
 /* `.sum-panel`: the open tab's body on the summary page, held at a height so switching tabs does not jump the card. */
 .sum-panel { min-height: 120px; }
 /* `.sum-access`: the summary page's Access tab (session-access.tsx): a session's rules, one `.pol-row` each, one under another. */
