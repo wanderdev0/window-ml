@@ -9,6 +9,8 @@
 
 import { INVISIBLE } from "../agent/security";
 import { b64ToBytes } from "../contract/bytes-b64";
+import type { TableLike } from "../table/table-data";
+import { previewStoredArrow } from "./sw-values";
 import { VAR_BYTES, VAR_JSON_BYTES, type VarsCallName } from "../ml/ml-vars";
 import { mlPipe, type PipeLimits } from "../pointers/text-pipe";
 import { ValueMissing, type Tombstone } from "../pointers/value-store";
@@ -60,8 +62,9 @@ type Waiting = { op: "delete" } | { op: "set"; kind: VarKind; bytes: number; blo
 /** The changes of one read-only script, by stored name. Its own reads see them; the store does not, until {@link commitVars}. */
 export class VarsBuffer {
     readonly changes = new Map<string, Waiting>();
-    /** The commit's id: the same buffer committed twice applies once. */
-    readonly id = crypto.randomUUID();
+    /** The commit's id: the same buffer committed twice applies once. A cell's is its wire client's handle, by which the
+     *  offscreen document asks whether a commit landed before the worker went (cell-vars.ts). */
+    id: string = crypto.randomUUID();
 }
 
 /** Who calls, and with what. */
@@ -78,7 +81,7 @@ export interface VarsCall {
     /** The caller's budget, charged for what a read copies or a pipe scans. */
     limits?: PipeLimits;
     /** Read a stored table as this door answers one. Absent: this code has no reader for a table. */
-    table?: (blob: Blob, n: { key: string; bytes: number }) => Promise<unknown>;
+    table?: (n: { key: string; bytes: number; name: string }) => unknown;
 }
 
 /** A name of the run as this call sees it: the buffer's changes over what is stored. */
@@ -152,6 +155,17 @@ function evicted(shown: string, why: Tombstone | null): WireError {
         : `${q} was set in this run, but its value is no longer stored. Set it again.`);
 }
 
+/**
+ * Read a table for a script: its preview, for the door to give a reader. For {@link VarsCall.table} of a JS door.
+ * @param n the row and the quoted name
+ * @param forms the call's forms
+ */
+export async function varsTable(n: { key: string; name: string }, forms: readonly FakedForm[]): Promise<TableLike> {
+    const t = await previewStoredArrow(n.key, forms).catch((e) => { throw e instanceof ValueMissing ? new WireError("Evicted", `${n.name} was set in this run, but its value is no longer stored. Set it again.`) : e; });
+    if (!t) throw new WireError("Failed", `${n.name} cannot be read: what was stored under it is not a valid Arrow table. Set it again.`);
+    return t;
+}
+
 /** The bytes of a name this call sees. */
 async function bytesFor(c: VarsCall, n: Seen): Promise<Blob> {
     if (n.waiting?.blob) return n.waiting.blob;
@@ -185,7 +199,10 @@ export async function varsGet(c: VarsCall, name: unknown, pipe?: string | string
     if (n.kind === "table") {
         if (piped) throw new WireError("BadRequest", `${q} holds a table, which a pipe does not read. Read it without a pipe, then use its col or records.`);
         if (!c.table) throw new WireError("Absent", `${q} holds a table, which this code cannot read.`);
-        return c.table(await bytesFor(c, n), { key: n.waiting?.key ?? n.stored!.key, bytes: n.bytes });
+        const key = n.waiting?.key ?? n.stored!.key;
+        if (!n.held) throw evicted(n.shown, await c.store.whyGone(key));
+        c.limits?.charge?.(n.bytes);
+        return c.table({ key, bytes: n.bytes, name: q });
     }
     if (n.kind === "bytes") {
         if (piped) throw new WireError("BadRequest", `${q} holds bytes, and a pipe reads text. Read it without a pipe.`);
@@ -367,7 +384,7 @@ export async function dropVars(c: Pick<VarsCall, "store" | "run">, buffer: VarsB
  * @param forms this moment's forms, or null when they cannot be read: counts are given then, never a name
  * @returns `set "a", "b", delete "old"`, or `2 names set, 1 deleted`
  */
-export function changesSaid(buffer: VarsBuffer, forms: readonly FakedForm[] | null): string {
+export function changesSaid(buffer: { changes: ReadonlyMap<string, { op: "set" | "delete" }> }, forms: readonly FakedForm[] | null): string {
     const of = (op: Waiting["op"]): string[] => [...buffer.changes].flatMap(([name, w]) => (w.op === op ? [name] : []));
     const sets = of("set"), deletes = of("delete");
     if (!forms) return [sets.length ? `${sets.length} name${sets.length === 1 ? "" : "s"} set` : "", deletes.length ? `${deletes.length} deleted` : ""].filter(Boolean).join(", ");

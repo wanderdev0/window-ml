@@ -27,12 +27,12 @@ import { fetchMemberFor } from "./sw-ml-fetch";
 import { dynamicMemberFor, DYNAMIC_MEMBER } from "./sw-ml-dynamic";
 import { getConfig } from "./sw-llm";
 import { isOffscreenSender } from "./sw-offscreen";
-import { WIRE_VALUE_CAP, WireError, argsMeterOf, deliverIfOpen, endWireTask, fakeKeyOf, meterOf, serveWireCall, wireClient, wirePointer, type CallTask, type WireClient, type WireFrom, type WireMember } from "./ml-wire-serve";
+import { WIRE_UNKNOWN_CLIENT, WIRE_VALUE_CAP, WireError, argsMeterOf, deliverIfOpen, endWireTask, fakeKeyOf, meterOf, serveWireCall, wireClient, wirePointer, wireTable, type CallTask, type WireClient, type WireFrom, type WireMember } from "./ml-wire-serve";
 import { onTaskEnd, taskCallEnded, taskEndedRefusal } from "./sw-tasks";
 import { TASKS_CALLS, tasksCall, type TasksCall } from "./sw-ml-tasks";
 import { TaskCallError } from "./task-waits";
 import { VARS_CALLS } from "../ml/ml-vars";
-import { varsAnswer, type VarsCall } from "./sw-ml-vars";
+import { varsAnswer, varsSet, type VarsCall } from "./sw-ml-vars";
 import { varsStore } from "./sw-values";
 import { clientTurnStopped } from "./sw-call-dispatch";
 
@@ -57,9 +57,10 @@ function senderIs(from: WireFrom, sender: chrome.runtime.MessageSender): boolean
  *   (`runBuiltWithFunctionSurface`): off either way, `dynamicTools` is not a member at all,
  *   so every answer (an Absent's list of members included) is as it was before the member existed
  * @param task the detached task this call is from, when the client is marked: each member's ask is that task's
+ * @param row the row of a DataFrame the call carried, from the offscreen document
  * @returns its members, by name
  */
-function membersFor(client: WireClient, forms: readonly FakedForm[] | null, functionSurface = false, task?: CallTask): Record<string, WireMember> {
+function membersFor(client: WireClient, forms: readonly FakedForm[] | null, functionSurface = false, task?: CallTask, row?: MlWireRequest["table"]): Record<string, WireMember> {
     const deref = client.run ? derefByRun.get(client.run) : undefined;
     // `ml.settings`: only for a client bound to a run the worker built. The run is the handle's, which the worker opened.
     const host = workerReadonlyMl(client.tabUrl(), deref, client.run ?? "", forms, !!client.run && isWorkerRun(client.run));
@@ -85,7 +86,7 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null, func
     // ml.tasks: a run the worker built, for code whose opener settles what it read (`WireClient.cell`).
     for (const name of client.cell && client.step && isWorkerRun(client.cell.runId) ? TASKS_CALLS : []) out[`tasks.${name}`] = { run: (...a: unknown[]) => tasksMember(client, name, a) };
     const vars = varsCallOf(client, forms);
-    if (vars) for (const name of VARS_CALLS) out[`vars.${name}`] = { wireArgs: true, run: (...a: unknown[]) => varsAnswer(vars, name, a) };
+    if (vars) for (const name of VARS_CALLS) out[`vars.${name}`] = { wireArgs: true, run: (...a: unknown[]) => (row && name === "set" ? varsSetTable(vars, a, row) : varsAnswer(vars, name, a)) };
     const sh = shContextFor(client, task);
     if (sh) {
         out["sh.run"] = { run: (...a: unknown[]) => shMember(shRun, sh, a), at: (site, ...a) => shMember(shRun, { ...sh, site: { ...site, call: "ml.sh.run" } }, a) };
@@ -104,7 +105,19 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null, func
 function varsCallOf(client: WireClient, forms: readonly FakedForm[] | null): VarsCall | undefined {
     if (!client.run || !isWorkerRun(client.run) || (client.realm !== "full" && !client.vars)) return undefined;
     const store = varsStore();
-    return store ? { store, run: client.run, forms, lang: client.lang ?? "py", limits: meterOf(client), ...(client.realm !== "full" ? { buffer: client.vars } : {}) } : undefined;
+    return store ? { store, run: client.run, forms, lang: client.lang ?? "py", limits: meterOf(client), ...(client.lang === "js" ? {} : { table: wireTable }), ...(client.realm !== "full" ? { buffer: client.vars } : {}) } : undefined;
+}
+
+/**
+ * `ml.vars.set` of a DataFrame, whose bytes the offscreen document has stored.
+ * @param c the call
+ * @param args the cell's arguments: the name alone, since a value beside the table would be two values
+ * @param table the stored row, from the offscreen document's own field of the message
+ */
+async function varsSetTable(c: VarsCall, args: unknown[], table: NonNullable<MlWireRequest["table"]>): Promise<void> {
+    if (args.length === 1 && typeof table.key === "string" && Number.isSafeInteger(table.bytes) && table.bytes >= 0)
+        return varsSet(c, args[0], { kind: "table", key: table.key, bytes: table.bytes });
+    throw new WireError("BadRequest", "ml.vars.set takes a name and a value. Nothing was set.");
 }
 
 /** Why read-only code may not make the call: the cell goes to the person whole. `tail` only reads. */
@@ -227,7 +240,7 @@ export function onMlCall(message: Partial<MlWireRequest>, sender: chrome.runtime
     const task = client ? taskOfCall(client, Date.now()) : undefined;
     // An unknown handle and a wrong sender read the same, so neither tells a caller which handles exist.
     if (!client || !senderIs(client.from, sender)) {
-        sendResponse({ seq, error: { code: "Refused", message: "this sender cannot call ml over the wire" } });
+        sendResponse({ seq, error: { code: "Refused", message: WIRE_UNKNOWN_CLIENT } });
         return true;
     }
     // A task that is not running, or whose end is decided, has every call refused, a policy's allow included (ASYNC_CALLS.md).
@@ -242,7 +255,7 @@ export function onMlCall(message: Partial<MlWireRequest>, sender: chrome.runtime
     // The function surface as the settings say now AND as the run was assembled: turning it on never adds the member to a
     // run already built; turning it off ends it at once. A setting that cannot be read is off.
     Promise.all([sessionFakeForms(fakeKeyOf(client, handle)).catch(() => null), getConfig().then((c) => c.functionSurface === true && !!client.run && runBuiltWithFunctionSurface(client.run), () => false)])
-        .then(([forms, fnSurface]) => serveWireCall(message, { run: client.run, members: membersFor(client, forms, fnSurface, task), argsMeter: argsMeterOf(client), later: (a) => deliverLater(handle, a), isOpen: () => wireClient(handle) !== undefined, scrub, fake: wireFake(forms), onCall: (n) => client.calls.set(n, (client.calls.get(n) ?? 0) + 1) }))
+        .then(([forms, fnSurface]) => serveWireCall(message, { run: client.run, members: membersFor(client, forms, fnSurface, task, message.table), argsMeter: argsMeterOf(client), later: (a) => deliverLater(handle, a), isOpen: () => wireClient(handle) !== undefined, scrub, fake: wireFake(forms), onCall: (n) => client.calls.set(n, (client.calls.get(n) ?? 0) + 1) }))
         .then(sendResponse, async (e) => sendResponse({ seq, error: { code: "Failed", message: await scrub(String((e as Error)?.message || e)) } }));
     return true;
 }

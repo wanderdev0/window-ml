@@ -97,6 +97,9 @@ export interface MlWireRequest {
     /** Where in the cell's code the call was made (`AskSite`), when the cell's runtime could tell: DISPLAY ONLY, checked by
      *  `askSiteOf` where it is read, and a bad one is ignored, never refused. Python cells only. */
     site?: unknown;
+    /** An `ml.vars.set` of a DataFrame: the row its Arrow bytes were stored under, written by the offscreen document, which
+     *  stored them for the run it is executing the cell for. Nothing a cell sends becomes this field. */
+    table?: { key: string; bytes: number };
 }
 
 /** Why a wire call failed. `Absent`: the client's realm has no such member (the dialect reports it as a refusal).
@@ -125,6 +128,9 @@ export interface MlWirePointer { token: string; label: string; size: number }
 export type MlWireAnswer =
     | { seq: number; value: unknown }
     | { seq: number; pointer: MlWirePointer }
+    /** A stored table (`ml.vars.get`): its row and its name quoted for a sentence, for the offscreen document, which hands the cell the bytes and drops the key. Its
+     *  own field, never a shape inside `value`, so no stored data can be read as one. */
+    | { seq: number; table: { key: string; name: string } }
     | { seq: number; error: { code: MlWireErrorCode; message: string; task?: string } }
     | { seq: number; ask: { card: string } };
 

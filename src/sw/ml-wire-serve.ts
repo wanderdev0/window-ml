@@ -31,8 +31,13 @@ export interface WireMember {
     wireArgs?: true;
 }
 
+/** The refusal of a call whose client the worker does not have, or whose sender is not the client's: one text, so neither is told apart. */
+export const WIRE_UNKNOWN_CLIENT = "this sender cannot call ml over the wire";
+
 /** What a member returns to answer with a pointer instead of a value: built by {@link wirePointer}. */
 const POINTER = Symbol("wire pointer");
+/** What a member returns to answer with a stored table: built by {@link wireTable}. */
+const TABLE = Symbol("wire table");
 
 /**
  * Mark a member's result as a pointer: the value stays in the run's store, and the client gets its token.
@@ -41,6 +46,15 @@ const POINTER = Symbol("wire pointer");
  */
 export function wirePointer(p: MlWirePointer): unknown {
     return { [POINTER]: { token: String(p.token), label: String(p.label), size: Number(p.size) || 0 } };
+}
+
+/**
+ * Mark a member's result as a stored table: the offscreen document reads its bytes, fakes them and hands them to the cell.
+ * @param t its row's key, and its name faked and quoted
+ * @returns the marker {@link serveWireCall} answers as `table`
+ */
+export function wireTable(t: { key: string; name: string }): unknown {
+    return { [TABLE]: { key: String(t.key), name: String(t.name) } };
 }
 
 /** Thrown by a member to answer with a specific error code rather than `Failed`. */
@@ -209,6 +223,8 @@ async function answerOf(seq: number, name: string, member: WireMember, args: unk
         return fail(seq, "Failed", namedOnce(name, (e as Error)?.message || String(e)), scrub);
     }
     const p = result && typeof result === "object" ? (result as { [POINTER]?: MlWirePointer })[POINTER] : undefined;
+    const t = result && typeof result === "object" ? (result as { [TABLE]?: { key: string; name: string } })[TABLE] : undefined;
+    if (t) return { seq, table: { ...t } };
     try {
         if (p) return { seq, pointer: fake ? fake({ ...p }) as MlWirePointer : { ...p } };
         return { seq, value: fake ? fake(toWire(result)) : toWire(result) };

@@ -47,7 +47,7 @@ test("a pipe runs over a string as it is and over other JSON as its text; bytes 
     await assert.rejects(varsGet(c, "b", "head 1"), says("BadRequest", '"b" holds bytes, and a pipe reads text. Read it without a pipe.'));
     await assert.rejects(varsGet(c, "t", "head 1"), says("BadRequest", '"t" holds a table, which a pipe does not read. Read it without a pipe, then use its col or records.'));
     await assert.rejects(varsGet(c, "t"), says("Absent", '"t" holds a table, which this code cannot read.'));
-    assert.equal(await varsGet({ ...c, table: (b) => b.text() }, "t"), "arrow");
+    assert.equal(await varsGet({ ...c, table: async ({ key }) => (await s.store.read({ key })).text() }, "t"), "arrow");
 });
 
 test("a read is charged to the caller's budget before the value is made", async () => {

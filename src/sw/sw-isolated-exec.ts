@@ -170,7 +170,7 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
     // which forwards it to the reader of the run's own session (its writes only when its own switch is on too).
     const __fs = __B.members.includes("fs") && __chanAsk ? __mlIsoKit.mlFs((op, args) => __chanAsk({ op: "fs", call: op, args }), { writes: ${EXEC_FS_WRITES} }) : undefined;
     // ml.vars: the run's values by name (ml-vars.ts). The value is copied to plain data in this world, before it is sent.
-    const __vars = __B.members.includes("vars") && __chanAsk ? __mlIsoKit.mlVars((call, args) => __chanAsk({ op: "vars", call, args })) : undefined;
+    const __vars = __B.members.includes("vars") && __chanAsk ? __mlIsoKit.mlVars((call, args) => __chanAsk({ op: "vars", call, args }), (t) => __mlIsoKit.isoTable(t, __chanAsk)) : undefined;
     // ml.view: compile a view against a handle, in the worker, which reads the value under the run's own claim. Only the
     // handle crosses: a string as written, or a result object's own \`token\` data field (ShOut today); anything else
     // crosses as null and the worker says what it takes. No other field of the object is read.

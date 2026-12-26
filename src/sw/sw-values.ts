@@ -10,6 +10,7 @@ import { ValueStore, ValueTooLarge, ValueMissing, type ValueFormat, type ValueRo
 import { VarsStore } from "../pointers/vars-store";
 import type { StoredReadPlan } from "../table/table-plan";
 import { cachedStoredColumns } from "../table/table-decode-cache";
+import { tableFromArrow, type TableLike } from "../table/table-data";
 import { fakeValue, type FakedForm } from "../secret-fake";
 import type { FetchedBody } from "./sw-fetch";
 import { recordHousekeeping } from "./sw-housekeeping";
@@ -200,6 +201,23 @@ export async function readStoredColumns(key: string, names: string[], opts: { de
     const columns: Record<string, unknown[]> = {};
     for (const [name, cells] of Object.entries(read.columns)) columns[name] = fakeValue(cells, forms);
     return { rowCount: read.rowCount, columns };
+}
+
+/** How many of a stored `ml.vars` table's rows a script gets with it: as many as a frame a Python cell returns shows. */
+export const VARS_FIRST_ROWS = 200;
+
+/**
+ * A stored Arrow table's columns, row count and first rows, as code reads them (faked, ruling 133).
+ * @param key its row
+ * @param forms the reading run's session's forms with their fakes
+ * @returns the preview, or null when the bytes are not a readable Arrow table
+ * @throws ValueMissing when the row is gone
+ */
+export async function previewStoredArrow(key: string, forms: readonly FakedForm[]): Promise<TableLike | null> {
+    const bytes = await (await values()!.get(key)).blob.arrayBuffer();
+    let t: TableLike;
+    try { t = await tableFromArrow(bytes, { maxRows: VARS_FIRST_ROWS }); } catch { return null; }
+    return { ...t, columns: fakeValue(t.columns, forms), rows: fakeValue(t.rows, forms) };
 }
 
 /** The person deleted an attached file: release its rows, this session's hold alone. Rejects when the store did, so it is done again. */

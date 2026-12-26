@@ -7,7 +7,7 @@ import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
 import { startPackages } from "../src/python/python-env.ts";
-import { wrapUserSetup, wrapUserScript, injectInputs } from "../src/python/python-runtime.ts";
+import { wrapUserSetup, wrapUserScript, injectInputs, bindTableBytes, bytesOut } from "../src/python/python-runtime.ts";
 import { dialectSetup } from "../src/python/python-dialect-run.ts";
 import { runOn } from "./isolated-harness.mjs";
 import { wireCall } from "./ml-wire-harness.mjs";
@@ -26,11 +26,14 @@ before(async () => {
     assert.strictEqual(String(await py.runPythonAsync(dialectSetup(FILES))), "");
     wire = py.runPython(`
 import json as _j
-def _w(record):
+def _w(record, bind):
     kept = {}
-    async def send(raw):
+    async def send(raw, buf=None):
         req = _j.loads(raw)
         record(raw)
+        if buf is not None:
+            kept[req["args"][0]] = bytes(buf)
+            return _j.dumps({"seq": req["seq"], "value": None})
         call, args = req["call"], req["args"]
         value = None
         if call == "vars.set": kept[args[0]] = args[1]
@@ -39,16 +42,19 @@ def _w(record):
         elif call == "vars.get":
             if args[0] not in kept: return _j.dumps({"seq": req["seq"], "error": {"code": "NotFound", "message": "ml.vars has no such name."}})
             value = kept[args[0]]
+            if type(value) is bytes:
+                bind(value)
+                return _j.dumps({"seq": req["seq"], "table": {"name": '"t"', "buf": "_ml_wbuf_t"}})
         return _j.dumps({"seq": req["seq"], "value": value})
     return send
 _w`, { globals: py.toPy({}) });
 }, { timeout: 240000 });
 
 /** One cell in a fresh namespace, inside the dialect or approved, and the calls that reached the wire. */
-async function run(code, inside = true) {
+async function run(code, inside = true, bad) {
     const ns = py.globals.get("dict")(), calls = [];
     injectInputs(ns, null, undefined);
-    ns.set("_ml_send", wire((raw) => calls.push(JSON.parse(raw))));
+    ns.set("_ml_send", wire((raw) => calls.push(JSON.parse(raw)), (b) => bindTableBytes(py, ns, bad ?? bytesOut(b), "_ml_wbuf_t")));
     await py.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
     await py.runPythonAsync(wrapUserScript(code, "run", inside ? { nodes: NODES } : null), { globals: ns });
     const refused = inside ? ns.get("_ml_not_in_dialect") : undefined, err = ns.get("_err"), jr = ns.get("_json_result");
@@ -92,6 +98,42 @@ test("a value that shares its parts is billed as it is copied, so it stops at th
     const r = await run(`d = ["x"]\nfor _ in range(40): d = [d, d]\nml.vars.set("a", d)`);
     assert.ok(r.refused || r.error, JSON.stringify(r));
     assert.deepStrictEqual(r.calls, []);
+});
+
+// --- a DataFrame ---
+
+for (const inside of [true, false]) test(`a DataFrame round-trips with its types, its index and no attrs, ${inside ? "inside the dialect" : "approved"}`, { timeout: 120000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const r = await run(`import pandas as pd\nimport numpy as np\ndf = pd.DataFrame({"n": [1, 2, 3], "s": ["a", None, "ü"], "f": [0.5, float("nan"), 2.0], ${inside ? "" : `"t": pd.to_datetime(["2026-01-01", "2026-01-02", None]), "c": pd.Categorical(["x", "y", "x"]), `}"b": [True, False, True]}, index=["p", "q", "r"])\nml.vars.set("t", df)\nback = ml.vars.get("t")\nreturn [${inside ? "str(back) == str(df)" : "bool(back.equals(df))"}, ${inside ? "True" : "[str(x) for x in back.dtypes] == [str(x) for x in df.dtypes]"}, list(back.index), ${inside ? "0" : "len(back.attrs)"}]`, inside);
+    assert.deepStrictEqual([r.value, r.refused, r.error, r.calls], [[true, true, ["p", "q", "r"], 0], "", "", ["vars.set", "vars.get"]]);
+});
+
+test("a frame Arrow cannot hold as it is is refused with the reason, and nothing is sent", { timeout: 120000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    for (const [make, why] of [[`pd.DataFrame({0: [1]})`, /column name is not a string/], [`pd.DataFrame([[1, 2]], columns=["a", "a"])`, /two columns have one name/], [`pd.DataFrame({"a": [1, "x"]})`, /Arrow cannot hold it/],
+        [`pd.DataFrame({"a": [[1], [2]]})`, /holds a list/], [`pd.DataFrame({"a": [1]})["a"]`, /cannot be kept/]]) {
+        const r = await run(`import pandas as pd\nml.vars.set("t", ${make})`);
+        assert.match(r.error, why, `${make}: ${JSON.stringify(r)}`);
+        assert.deepStrictEqual(r.calls, []);
+    }
+});
+
+test("no method of an object in a cell, a category or the index is called", { timeout: 120000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const K = `import pandas as pd\nran = []\nclass K(str):\n    def __len__(self): ran.append(1); return 1\n    def __str__(self): ran.append(1); return "k"\n    def __arrow_array__(self, type=None): ran.append(1)\nk = K("k")\n`;
+    for (const make of [`pd.DataFrame({"a": pd.Series([k], dtype=object)})`, `pd.DataFrame({"a": [1]}, index=pd.Index([k], dtype=object))`]) {
+        const r = await run(`${K}df = ${make}\nran.clear()\ntry:\n    ml.vars.set("t", df)\nexcept TypeError as e:\n    pass\nreturn len(ran)`, false);
+        assert.deepStrictEqual([r.value, r.error, r.calls], [0, "", []], make);
+    }
+});
+
+test("stored bytes that are not an Arrow table are the cell's MlError, never a crash", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    for (const junk of ["not arrow at all", "", "\xff\xff\xff\xff\x10\x00\x00\x00aaaaaaaaaaaaaaaaaaaa"]) {
+        const r = await run(`import pandas as pd\nml.vars.set("t", pd.DataFrame({"a": [1]}))\nreturn ml.vars.get("t")`, true, Uint8Array.from(junk, (c) => c.charCodeAt(0)).buffer);
+        assert.match(r.error, /"t" cannot be read: what was stored under it is not a valid Arrow table\. Set it again\./, JSON.stringify(r));
+    }
+    assert.strictEqual((await run("return 1")).value, 1, "the interpreter still runs");
 });
 
 // --- in the worker: what becomes of a cell's changes ---

@@ -49,6 +49,9 @@ export type IsoFsOp = FsOp;
  *  and the call's code and the task still running for `ml.tasks` and `ml.sh`). */
 export type IsoAnswer = { ok: unknown } | { error: string; code?: string; task?: string };
 
+/** An `ml.vars` answer: with `table`, a stored table this exec may read by column from now on. */
+export type VarsIsoAnswer = IsoAnswer & { table?: { key: string; like: TableLike } };
+
 /** What the server reads through: the run's pointer resolver, and the value store. */
 export interface IsoDeps {
     /** The run's pointer resolver now (undefined once the turn has ended). It may wait: the worker's reads a stored text
@@ -66,7 +69,7 @@ export interface IsoDeps {
     tasks?: (call: TasksCall, args: unknown[]) => Promise<IsoAnswer>;
     /** `ml.vars`'s calls, bound by the worker to the run (sw-vars-door.ts); absent for a script that does not name
      *  `ml.vars`. A value crosses in the ml wire's form, both ways. */
-    vars?: (call: VarsCallName, args: unknown[]) => Promise<IsoAnswer>;
+    vars?: (call: VarsCallName, args: unknown[]) => Promise<VarsIsoAnswer>;
     /** `ml.fs`'s calls, bound by the worker to the run's session (sw-fs-call.ts); absent for a script that does not name
      *  `ml.fs`. The op and its arguments are checked here first (`fsArgsOk`). */
     fs?: (op: IsoFsOp, args: unknown[]) => Promise<IsoAnswer>;
@@ -183,7 +186,11 @@ export function isoServer(runId: string, reads: readonly PreRead[], deps: IsoDep
             if (!deps.vars) return { error: ISO_REFUSED.noVars };
             // Each call by NAME, with its own arity.
             if (!c || !Array.isArray(a) || (c === "get" ? a.length !== 1 && a.length !== 2 : a.length !== (c === "set" ? 2 : c === "keys" ? 0 : 1))) return { error: ISO_REFUSED.malformed };
-            try { return await deps.vars(c, a); } catch (e) { return { error: (e as Error)?.message || String(e) }; }
+            try {
+                const { table, ...answer } = await deps.vars(c, a);
+                if (table) tables.set(table.key, table.like);
+                return answer as IsoAnswer;
+            } catch (e) { return { error: (e as Error)?.message || String(e) }; }
         }
         if (left <= 0) return { error: ISO_REFUSED.budget };
         left--;

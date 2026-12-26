@@ -6,6 +6,8 @@
 // script set comes back as something else.
 
 import { fromB64, toB64 } from "./plain-b64";
+import { isTable } from "../table/table-brand";
+import type { TableLike } from "../table/table-data";
 
 /** The members, by name. */
 export const VARS_CALLS = ["get", "set", "keys", "delete"] as const;
@@ -67,6 +69,7 @@ export function varToWire(value: unknown, spend?: (chars: number) => void): unkn
         if (onPath.has(v)) throw refused("a cycle", path);
         if (depth >= VAR_DEPTH) throw refused(`more than ${VAR_DEPTH} levels`, path);
         onPath.add(v);
+        if (isTable(v)) throw new TypeError(`ml.vars.set: the value${path ? ` has a table at ${path.slice(0, 80)}` : " is a table"}. Set its rows: ml.vars.set(name, await t.records()). Nothing was set.`);
         const own = (k: string | number, at: string): unknown => {
             const d = Object.getOwnPropertyDescriptor(v, k);
             if (!d) throw refused("a hole", at);
@@ -119,10 +122,16 @@ export interface MlVars {
 /**
  * The members over a channel, each call one request.
  * @param ask sends a call with its arguments in wire form, and answers in wire form or rejects
+ * @param table makes the table a script gets of a stored one's first rows and its row's key
  */
-export function mlVars(ask: (call: VarsCallName, args: unknown[]) => Promise<unknown>): Readonly<MlVars> {
+export function mlVars(ask: (call: VarsCallName, args: unknown[]) => Promise<unknown>, table?: (t: { key: string; like: TableLike }) => unknown): Readonly<MlVars> {
     return Object.freeze({
-        async get(name: string, opts?: { pipe?: string | string[] }) { return varFromWire(await ask("get", opts?.pipe == null ? [name] : [name, { pipe: opts.pipe }])); },
+        async get(name: string, opts?: { pipe?: string | string[] }) {
+            const got = await ask("get", opts?.pipe == null ? [name] : [name, { pipe: opts.pipe }]);
+            // The worker's own tag: data shaped like one crosses wrapped.
+            const t = got && typeof got === "object" && Object.keys(got).length === 1 ? (got as { $table?: { key: string; like: TableLike } }).$table : undefined;
+            return t && table ? table(t) : varFromWire(got);
+        },
         async set(name: string, value: unknown) { await ask("set", [name, varToWire(value)]); },
         async keys() { return await ask("keys", []) as string[]; },
         async delete(name: string) { await ask("delete", [name]); },

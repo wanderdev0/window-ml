@@ -12,6 +12,7 @@ import { accessibleName, roleOf, ariaState } from "./dom/a11y";
 import { mlPipe } from "./pointers/text-pipe";
 import { mlSchema } from "./ml/ml-schema";
 import { mlRange } from "./util";
+import { asTable, type StoredColumnReader, type Table, type TableLike } from "./table/table-data";
 export { mlFs } from "./ml/ml-fs";
 export { mlVars } from "./ml/ml-vars";
 import type { DerefMeta, DerefValue } from "./contract/contract-pointers";
@@ -28,6 +29,17 @@ const NO_CHANNEL = {
     pipe: "A pointer's .pipe() is not available in this isolated exec: it could not reach the worker. Name the pipe as a literal instead (ml.dereference(\"@tool:<id>\", { pipe: \"<stages>\" })), which is sent with the call.",
     table: "A pointer's stored table is not available in this isolated exec: it could not reach the worker. Read its columns in a read-only exec, which reads stored tables in the worker.",
 };
+
+/** A stored table's columns, read over the call's channel. */
+const columnsOver = (key: string, ask: IsoAsk): StoredColumnReader => (names, plan) =>
+    ask({ op: "cols", key, names: names.map(String), ...(plan?.limit !== undefined ? { limit: plan.limit } : {}) }) as ReturnType<StoredColumnReader>;
+
+/**
+ * The table `ml.vars.get` returns for a stored one: its first rows, and the rest read on request.
+ * @param t its row's key and its first rows, as the worker sent them
+ * @param ask the call's channel
+ */
+export const isoTable = (t: { key: string; like: TableLike }, ask: IsoAsk): Table => asTable(t.like, { frozen: true, readColumns: columnsOver(t.key, ask) });
 
 /**
  * The value `ml.dereference` returns for one read sent with the call.
@@ -48,7 +60,7 @@ export function isoValue(read: { value?: string; meta?: DerefMeta }, i: number, 
     };
     const key = read.meta?.table ? read.meta.value : undefined;
     const readColumns = key && ask
-        ? (names: string[], plan?: { limit?: number }) => ask({ op: "cols", key, names: names.map(String), ...(plan?.limit !== undefined ? { limit: plan.limit } : {}) }) as Promise<{ rowCount: number; columns: Record<string, (string | number | boolean | null)[]> }>
+        ? columnsOver(key, ask)
         : key ? () => Promise.reject(new Error(NO_CHANNEL.table)) : undefined;
     return new DerefText(read.value ?? "", read.meta, again, readColumns);
 }

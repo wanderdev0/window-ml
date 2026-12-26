@@ -8,21 +8,22 @@
 
 import type { VarsCallName } from "../ml/ml-vars";
 import { STEP_BUDGET } from "../readonly-exec/limits";
-import type { IsoAnswer } from "./iso-channel";
+import type { VarsIsoAnswer } from "./iso-channel";
 import { WireError, argsMeterOf, meterOf, toWire, wireSize } from "./ml-wire-serve";
 import type { PipeLimits } from "../pointers/text-pipe";
 import type { VarsStore } from "../pointers/vars-store";
 import { sessionFakeForms } from "./sw-fake-key";
-import { VarsBuffer, changesSaid, commitVars, dropVars, varsAnswer } from "./sw-ml-vars";
+import { VarsBuffer, changesSaid, commitVars, dropVars, varsAnswer, varsTable } from "./sw-ml-vars";
 import { forModel, forPage } from "./sw-scrub";
-import { varsStore } from "./sw-values";
+import { readStoredColumns, varsStore } from "./sw-values";
+import { asTable, type StoredColumnReader, type TableLike } from "../table/table-data";
 
 /**
  * One approved exec's `ml.vars`: each change is applied at once, and all its calls draw on one budget, as a cell's do.
  * @param run the run, from the worker's own record of the exec
  * @returns the channel's server for it, or undefined where the worker has no store
  */
-export function varsForExec(run: string): ((call: VarsCallName, args: unknown[]) => Promise<IsoAnswer>) | undefined {
+export function varsForExec(run: string): ((call: VarsCallName, args: unknown[]) => Promise<VarsIsoAnswer>) | undefined {
     const store = varsStore();
     if (!store) return undefined;
     const spent = { budget: { left: STEP_BUDGET } }, limits = meterOf(spent), meter = argsMeterOf(spent);
@@ -31,7 +32,11 @@ export function varsForExec(run: string): ((call: VarsCallName, args: unknown[])
             meter.charge(wireSize(args, meter.room()));
             const copy = toWire(args, 0, new Set(), false) as unknown[];
             const forms = await sessionFakeForms(run).catch(() => null);
-            return { ok: toWire(await varsAnswer({ store, run, forms, lang: "js", limits }, call, copy)) };
+            let stored: { key: string; like: TableLike } | undefined;
+            const got = await varsAnswer({ store, run, forms, lang: "js", limits, table: async (n) => { stored = { key: n.key, like: await varsTable(n, forms!) }; } }, call, copy);
+            // The channel's server (iso-channel.ts) lets this exec read the row's columns from here on.
+            if (stored) return { ok: { $table: stored }, table: { key: stored.key, like: stored.like } };
+            return { ok: toWire(got) };
         } catch (e) {
             const error = (await forPage({ error: (e as Error)?.message || String(e) })).error;
             return e instanceof WireError ? { error, code: e.code } : { error };
@@ -86,7 +91,13 @@ export function surveyVars(run: string): SurveyVars | undefined {
         host: (call, args, limits) => {
             const answer = last.then(async () => {
                 if (over) throw new WireError("Refused", "ml.vars: the script that made this call has ended. Nothing was read or changed.");
-                try { return await varsAnswer({ store, run, forms: await formsNow(run), lang: "js", limits, buffer }, call, args); }
+                try {
+                    const forms = await formsNow(run);
+                    const table = async (n: { key: string; name: string }) => asTable(await varsTable(n, forms!), {
+                        frozen: true, readColumns: async (names, plan) => await readStoredColumns(n.key, names, {}, await formsNow(run), plan) as Awaited<ReturnType<StoredColumnReader>>,
+                    });
+                    return await varsAnswer({ store, run, forms, lang: "js", limits, buffer, table }, call, args);
+                }
                 catch (e) {
                     // The dialect's own stops and refusals pass as they are: the script must not catch them.
                     if (!(e instanceof WireError)) throw e;
