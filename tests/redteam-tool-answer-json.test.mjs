@@ -1,14 +1,14 @@
 // redteam-tool-answer-json.test.mjs — ADVERSARIAL: #2916, a tool answer that is not text (tool-answer.ts, executeTool's and
 // runOffered's conversion). Each row is what a hostile page must NOT get from the conversion and calls the product code
 // that guards it. End-to-end rows drive a page-offered tool through the real worker, content script and page main world
-// (tests/redteam-page-tool-harness.mjs); direct rows call textContent, valueText and executeTool.
+// (tests/redteam-page-tool-harness.mjs); direct rows call answerText and executeTool.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     isoWorld, offerInPage, execIso, runToEnd, toolMessages, plain, gen, marker, T, storageOf, API_KEY, SITE_ORIGIN,
 } from "./redteam-page-tool-harness.mjs";
-import { NOT_WRITABLE, valueText, textContent } from "../src/tools/tool-answer.ts";
+import { NOT_WRITABLE, answerText as toolAnswerText } from "../src/tools/tool-answer.ts";
 import { executeTool } from "../src/tools/tool-exec.ts";
 import { UI_OUT_CAP } from "../src/contract/contract-chat.ts";
 import { OUTPUT_CAP } from "../src/contract/contract-pointers.ts";
@@ -80,7 +80,7 @@ async function offerBare(page, defs) {
 // --- row 1: a huge or deep object is cut to the cap ---
 
 test("RED TEAM: a huge or deep object answer is cut at the model's cap, losing neither call nor run", T, async () => {
-    // guards: src/tools/tool-answer.ts valueText; src/sw/page-tool-route.ts pageText, pageAnswerCut
+    // guards: src/tools/tool-answer.ts answerText; src/sw/page-tool-route.ts pageText, pageAnswerCut
     // pin: UI_OUT_CAP bounds one page tool answer; OUTPUT_CAP.exec.default bounds the exec tool's result
     const name = `huge_${gen(6)}`, deepName = `deep_${gen(6)}`, okName = `ok_${gen(6)}`;
     const TAIL = marker("TAIL");
@@ -137,21 +137,23 @@ test("RED TEAM: a huge or deep object answer is cut at the model's cap, losing n
     let nativeDeep;
     try { nativeDeep = JSON.stringify(deep); } catch { nativeDeep = null; }
     const t0 = Date.now();
-    const dText = valueText(deep);
+    const dText = toolAnswerText(deep).text;
     assert.equal(dText, nativeDeep ?? NOT_WRITABLE, "the deep chain's conversion differs from what this realm's JSON.stringify does");
-    assert.equal(valueText(deep), dText, "the deep chain's conversion is not stable");
+    assert.equal(toolAnswerText(deep).text, dText, "the deep chain's conversion is not stable");
     assert.ok(Date.now() - t0 < 5000, "the deep chain's conversion took over 5 s");
     const cycle = {}; cycle.self = cycle;
-    assert.equal(valueText(cycle), NOT_WRITABLE, "a cyclic object does not read as the fixed sentence");
-    assert.equal(textContent({ content: "plain" }), "plain", "a text content is read as it is");
-    assert.equal(valueText("plain"), "plain", "plain text is unchanged");
+    assert.equal(toolAnswerText(cycle).text, NOT_WRITABLE, "a cyclic object does not read as the fixed sentence");
+    const plainContent = toolAnswerText({ content: "plain" });
+    assert.equal(plainContent.text, "plain", "a text content is read as it is");
+    assert.equal(plainContent.fromContent, true, "a text content is the answer's content");
+    assert.equal(toolAnswerText("plain").text, "plain", "plain text is unchanged");
     for (const [label, body] of await channels(w)) assert.ok(!body.includes(TAIL), `${label} carries the tail of the huge or deep object`);
 });
 
 // --- row 2: a throwing getter, content getter or toJSON loses neither the call nor the run ---
 
 test("RED TEAM: a throwing getter, content getter or toJSON loses neither the call nor the run, and its message reaches nothing", T, async () => {
-    // guards: src/tools/tool-answer.ts textContent, valueText; src/ml/ml-offer.ts runOffered; src/sw/page-tool-route.ts pageText
+    // guards: src/tools/tool-answer.ts answerText; src/ml/ml-offer.ts runOffered; src/sw/page-tool-route.ts pageText
     // pin: a throwing conversion gives the fixed sentence, never an Error answer and never the thrown text
     const MARK = marker("GETTER");
     const MSG = `page words ${MARK} ${API_KEY}`;
@@ -225,7 +227,7 @@ test("RED TEAM: a toJSON text shaped like labels, [REDACTED:NAME] markers or @to
 // --- row 4: the page replacing its own JSON.stringify ---
 
 test("RED TEAM: the page replacing its own JSON.stringify changes only its own offered tool's answer, only to a string or the fixed sentence", T, async () => {
-    // guards: src/tools/tool-answer.ts valueText (typeof text !== "string"); src/ml/ml-offer.ts runOffered; src/tools/tool-exec.ts executeTool
+    // guards: src/tools/tool-answer.ts answerText (typeof text !== "string"); src/ml/ml-offer.ts runOffered; src/tools/tool-exec.ts executeTool
     // pin: the page's JSON.stringify is called only for a page-offered tool's own object answer
     const REG = `AKR_${gen(20)}`;
     const local = { ml_secret_registry: [{ name: "ACME_TOKEN", value: REG }] };
@@ -268,7 +270,7 @@ test("RED TEAM: the page replacing its own JSON.stringify changes only its own o
 // --- row 5a: a text content is the answer; a getter or toJSON that is read is read once ---
 
 test("RED TEAM: a text content of an offered tool's answer is the answer, and each getter or toJSON read runs once", T, async () => {
-    // guards: src/tools/tool-answer.ts textContent, valueText; src/ml/ml-offer.ts runOffered
+    // guards: src/tools/tool-answer.ts answerText; src/ml/ml-offer.ts runOffered
     // pin: a string content is the answer as it is, other properties of that object are never read; each read property once
     const NAMES = { total: `a_${gen(6)}`, ctext: `b_${gen(6)}`, tojson: `c_${gen(6)}`, wins: `d_${gen(6)}` };
     const defs = [
@@ -294,7 +296,7 @@ test("RED TEAM: a text content of an offered tool's answer is the answer, and ea
 // --- row 5b: a non-text or throwing content getter is read once per answer ---
 
 test("RED TEAM: a non-text or throwing content getter of an offered tool's answer is read once per answer", T, async () => {
-    // guards: src/tools/tool-answer.ts textContent (reads content once) then valueText's JSON.stringify of the same object
+    // guards: src/tools/tool-answer.ts answerText (reads content once, then JSON.stringify of a view answering content with that value)
     // pin: one read of the content getter per answer, whether or not it throws
     const NAMES = { nontext: `e_${gen(6)}`, cthrow: `f_${gen(6)}` };
     const defs = [
@@ -316,7 +318,7 @@ test("RED TEAM: a non-text or throwing content getter of an offered tool's answe
 // --- row 6: a registered value inside an object is masked as in a plain text answer ---
 
 test("RED TEAM: a registered value inside an object is masked as in a plain text answer", T, async () => {
-    // guards: src/sw/sw-scrub.ts forModel (registered-value forms); src/sw/page-tool-route.ts pageText; src/tools/tool-answer.ts valueText
+    // guards: src/sw/sw-scrub.ts forModel (registered-value forms); src/sw/page-tool-route.ts pageText; src/tools/tool-answer.ts answerText
     // pin: a registered value reaches the model only as [REDACTED:<NAME>], in an object answer as in a text answer
     const REG = `AKR_${gen(20)}`;
     const registry = [{ name: "ACME_TOKEN", value: REG }];
@@ -344,7 +346,7 @@ test("RED TEAM: a registered value inside an object is masked as in a plain text
 // --- row 6b: a registered value's JSON-escaped spelling inside an object answer is masked as in a text answer ---
 
 test("RED TEAM: a registered value's JSON-escaped spelling inside an object answer is masked as in a plain text answer", T, async () => {
-    // guards: src/secret-registry.ts registrySubs (the JSON-escaped forms), scrubAll; src/sw/sw-scrub.ts forModel; src/tools/tool-answer.ts valueText
+    // guards: src/secret-registry.ts registrySubs (the JSON-escaped forms), scrubAll; src/sw/sw-scrub.ts forModel; src/tools/tool-answer.ts answerText
     // pin: the escaped spelling JSON.stringify writes for a value reaches the model no more than the raw value does
     const REG = `AKQ"q\\b\nn\u0001c\u00e9_${gen(16)}`;
     const ESC = JSON.stringify(REG).slice(1, -1);
