@@ -1,0 +1,172 @@
+// python-returned-table.test.mjs — what the REAL worker (python-worker.ts) answers for a cell that returns a table: the
+// preview the panel draws and a pointer names, and the whole as Arrow past the preview. tests/python.test.mjs reads the
+// wrapper's own variables back through a copy of the worker's reader, so it cannot see a table the worker leaves out.
+
+import { test, before, after } from "node:test";
+import assert from "node:assert";
+import path from "node:path";
+import fs from "node:fs";
+import os from "node:os";
+import { pathToFileURL } from "node:url";
+import { tableFromIPC } from "apache-arrow";
+import { PY_PACKAGE_LOADS } from "../src/python/python-env.ts";
+
+const DIST = path.resolve(import.meta.dirname, "../dist");
+// The boot's wheels beside the core are a precondition (python-bench-stop.test.mjs says why): skip, naming what is missing.
+const missing = (() => {
+    if (!fs.existsSync(path.join(DIST, "pyodide", "pyodide.mjs"))) return ["dist/pyodide"];
+    try {
+        const pk = JSON.parse(fs.readFileSync(path.join(DIST, "pyodide", "pyodide-lock.json"), "utf8")).packages ?? {};
+        return PY_PACKAGE_LOADS.map((n) => pk[n] ?? pk[Object.keys(pk).find((k) => k.toLowerCase() === n.toLowerCase()) ?? ""])
+            .map((p, i) => (p?.file_name && fs.existsSync(path.join(DIST, "pyodide", p.file_name)) ? null : PY_PACKAGE_LOADS[i])).filter(Boolean);
+    } catch { return ["pyodide-lock.json"]; }
+})();
+const T = { skip: missing.length ? `run \`npm run build\` with the Pyodide core and wheels in place (missing: ${missing.join(", ")})` : false, timeout: 120000 };
+
+let shim = null, handler = null, nextId = 1;
+const posted = [];
+
+before(async () => {
+    if (T.skip) return;
+    shim = fs.mkdtempSync(path.join(os.tmpdir(), "wml-table-"));
+    fs.mkdirSync(path.join(shim, "pyodide"));
+    const at = JSON.stringify(path.join(DIST, "pyodide") + "/");
+    fs.writeFileSync(path.join(shim, "pyodide", "pyodide.mjs"),
+        `import { loadPyodide as real } from ${JSON.stringify(pathToFileURL(path.join(DIST, "pyodide", "pyodide.mjs")).href)};\n` +
+        `export const loadPyodide = (o) => real({ ...o, indexURL: ${at}, packageBaseUrl: ${at} });\n`);
+    globalThis.self = Object.assign(Object.create(globalThis), {
+        name: "readonly",
+        location: { href: pathToFileURL(shim + "/").href },
+        postMessage: (m) => { posted.push(m); },
+        addEventListener: (type, fn) => { if (type === "message") handler = fn; },
+    });
+    await import("../src/python/python-worker.ts");
+    handler({ data: { interruptBuffer: new Int32Array(new SharedArrayBuffer(4)) } });
+}, { timeout: 180000 });
+
+after(() => { if (shim) fs.rmSync(shim, { recursive: true, force: true }); });
+
+/** The worker's answer for one cell. */
+async function cell(code, inside = false, table = null) {
+    const id = nextId++;
+    handler({ data: { id, code, image: null, hardened: true, tables: null, run: "t1", wire: !!table, ...(inside ? { inside: true, libraries: [] } : {}) } });
+    for (let i = 0; i < 12000; i++) {
+        const m = posted.find((p) => p.id === id && !p.partial && !p.started && !p.booted && !p.spending && !p.mlCall);
+        if (m) return m;
+        // The cell's `ml.table`, answered once with the table a pointer to an earlier cell's result holds.
+        const c = table && posted.find((p) => p.id === id && p.mlCall?.call === "table" && !p.answered);
+        if (c) {
+            c.answered = true;
+            const seq = c.mlCall.seq, data = table.ipc
+                ? { kind: "value", label: "s", columns: table.table.columns, format: "arrow-file" }
+                : { kind: "rows", ...table.table };
+            handler({ data: { id, mlAnswer: { seq, answer: { seq, value: { source: { kind: "tool", label: "@tool:abc1234" }, data } }, ...(table.ipc ? { buffer: table.ipc } : {}) } } });
+        }
+        await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error("no answer for cell " + id);
+}
+
+/** The frame `ml.table` would build from the stored whole: its columns and rows, read back from the Arrow bytes. */
+function whole(r) {
+    const t = tableFromIPC(new Uint8Array(r.ipc)), names = t.schema.fields.map((f) => f.name);
+    return { columns: names, rows: t.toArray().map((row) => names.map((n) => { const v = row[n]; return typeof v === "bigint" ? Number(v) : v; })) };
+}
+const PD = "import pandas as pd\nimport numpy as np\n";
+const S3 = "pd.DataFrame({'v': [10, 20, 30]})['v']";
+
+// --- a returned Series is a table, as a frame is: its text for the model, every value behind the pointer ---
+
+for (const inside of [true, false]) {
+    const how = inside ? "inside the dialect" : "approved";
+    test(`a Series of three values answers with its text and its table (${how})`, T, async () => {
+        const r = await cell(PD + S3, inside);
+        assert.equal(r.ok, true, r.error ?? r.notInDialect);
+        assert.equal(r.value, "0    10\n1    20\n2    30\nName: v, dtype: int64");
+        assert.deepEqual(r.table, { columns: ["v"], rows: [[10], [20], [30]] });
+        assert.equal(r.ipc, undefined, "the preview is the whole, so nothing is stored");
+    });
+    test(`a Series past the preview sends its table, its size and the whole (${how})`, T, async () => {
+        const r = await cell(PD + "pd.DataFrame({'v': range(300)})['v']", inside);
+        assert.equal(r.ok, true, r.error ?? r.notInDialect);
+        assert.equal(r.table.rows.length, 200);
+        assert.equal(r.table.rowCount, 300);
+        assert.deepEqual(whole(r), { columns: ["v"], rows: Array.from({ length: 300 }, (_, i) => [i]) });
+    });
+}
+
+for (const [name, n] of [["a short Series", 3], ["a Series past the preview", 300]]) {
+    test(`ml.table on the pointer reads every element and its index: ${name}`, T, async () => {
+        const first = await cell(PD + `pd.Series(range(${n}), index=['k%d' % i for i in range(${n})], name='v')`);
+        assert.equal(!!first.ipc, n > 200, "only a table past the preview is stored");
+        const r = await cell("df = ml.table('@tool:abc1234')\nreturn [list(df.columns), len(df), int(df['v'].sum()), df['index'].iloc[-1]]", false, first);
+        assert.equal(r.ok, true, r.error);
+        assert.deepEqual(r.value, [["index", "v"], n, n * (n - 1) / 2, `k${n - 1}`]);
+    });
+}
+
+test("a Series of one value reads as its text, as a longer one does", T, async () => {
+    const r = await cell(PD + "pd.Series([7], name='v')");
+    assert.equal(r.value, "0    7\nName: v, dtype: int64");
+    assert.deepEqual(r.table, { columns: ["v"], rows: [[7]] });
+});
+
+// --- an index that holds data is kept, one column a level, no two columns alike ---
+
+const INDEXED = [
+    ["no names", "pd.Series([1, 2], index=['a', 'b'])", ["index", "value"], [["a", 1], ["b", 2]]],
+    ["value_counts", "pd.Series(['x', 'y', 'x'], name='city').value_counts()", ["city", "count"], [["x", 2], ["y", 1]]],
+    ["a groupby aggregate", "pd.DataFrame({'k': ['a', 'b', 'a'], 'n': [1, 2, 3]}).groupby('k')['n'].sum()", ["k", "n"], [["a", 4], ["b", 2]]],
+    ["two keys", "pd.DataFrame({'k': ['a', 'b'], 'j': [1, 2], 'n': [3, 4]}).groupby(['k', 'j'])['n'].sum()", ["k", "j", "n"], [["a", 1, 3], ["b", 2, 4]]],
+    ["levels with no names", "pd.Series([5], index=pd.MultiIndex.from_tuples([('a', 1)]))", ["level_0", "level_1", "value"], [["a", 1, 5]]],
+    ["the index and the values share a name", "pd.Series([1], index=pd.Index(['a'], name='v'), name='v')", ["index", "v"], [["a", 1]]],
+    ["…and that name is index", "pd.Series([1], index=['a'], name='index')", ["index_1", "index"], [["a", 1]]],
+    ["a filtered Series keeps its positions", "pd.Series([1, 2, 3])[lambda s: s > 1]", ["index", "value"], [[1, 2], [2, 3]]],
+    ["equal labels", "pd.Series([1, 2], index=['a', 'a'])", ["index", "value"], [["a", 1], ["a", 2]]],
+    ["intervals", "pd.cut(pd.Series([1, 9]), [0, 5, 10]).value_counts()", ["index", "count"], [["(0, 5]", 1], ["(5, 10]", 1]]],
+];
+for (const [name, code, columns, rows] of INDEXED) {
+    test(`a Series' index is a column: ${name}`, T, async () => {
+        const r = await cell(PD + code);
+        assert.equal(r.ok, true, r.error);
+        assert.deepEqual(r.table, { columns, rows });
+    });
+}
+
+test("past the preview the stored whole has the index too", T, async () => {
+    const r = await cell(PD + "pd.Series(range(300), index=['k%d' % i for i in range(300)], name='v')");
+    assert.equal(r.table.rowCount, 300);
+    assert.deepEqual(whole(r), { columns: ["index", "v"], rows: Array.from({ length: 300 }, (_, i) => [`k${i}`, i]) });
+});
+
+// --- an array, an Index or a nested Series is a JSON list ---
+
+const LISTS = [
+    ["an array", "np.arange(3)", [0, 1, 2]],
+    ["an array of one element", "np.array([5])", [5]],
+    ["a numpy scalar", "np.int64(5)", 5],
+    ["two dimensions", "np.arange(4).reshape(2, 2)", [[0, 1], [2, 3]]],
+    ["an array in a list", "[np.arange(2), 1]", [[0, 1], 1]],
+    ["dates", "np.array(['2020-01-02'], dtype='datetime64[D]')", ["2020-01-02"]],
+    ["an Index", "pd.Index(['a', 'b'])", ["a", "b"]],
+    ["a nested Series", "{'a': pd.Series([1, 2])}", { a: [1, 2] }],
+    ["a nested Series whose labels repeat", "{'a': pd.Series([1, 2], index=['x', 'x'])}", { a: [["x", 1], ["x", 2]] }],
+    ["a list json has no word for: NaN and inf, as in a plain list", "np.array([1.0, float('nan'), float('inf')])", "[1.0, NaN, Infinity]"],
+    ["the same plain list", "[1.0, float('nan'), float('inf')]", "[1.0, NaN, Infinity]"],
+];
+for (const [name, code, value] of LISTS) {
+    test(`reads as a list: ${name}`, T, async () => {
+        const r = await cell(PD + code);
+        assert.equal(r.ok, true, r.error);
+        assert.deepEqual(r.value, value);
+        assert.equal(r.table, undefined);
+    });
+}
+
+// --- nothing is stored that no pointer names ---
+
+test("a result json cannot write still sends its table, so a stored whole always has a reader", T, async () => {
+    const r = await cell(PD + "s = pd.DataFrame({'v': range(300)})\nclass F(type(s)):\n    def __str__(self): raise ValueError('no text')\nF.__name__ = 'DataFrame'\nF(s)");
+    assert.ok(r.ipc, "the whole was written");
+    assert.equal(r.table?.rowCount, 300, "and its table goes with it");
+});

@@ -987,3 +987,16 @@ call they answer. Characters, counted from the strings.
 - "Session" is the word `propose_files_rule` and the cards use for the same lifetime.
 - The tool's `summary` changes too (8 characters shorter). It is the step's tooltip and a line of the export's tool list,
   and no request carries it.
+
+## 2026-12-26: `python_exec` says a returned Series is a table (`src/python/python-tool.ts`)
+
+Its description's "a DataFrame → a table" becomes "a DataFrame or Series → a table": 10 characters more in every request
+that offers the tool. A returned Series read as `{}` before, and nothing said it could be returned. Not measured against a
+bench.
+
+The same words go into `ml.table`'s details (src/tools/tool-details.ts), 10 characters more. A run with `agent_api_docs`
+pays for them only when it asks for the details; a run without it has them in every request.
+
+Two texts change that are paid only by the result they are in: `POINTS_NOT_JSON` (src/python/ml-points.ts) no longer names
+a numpy array, which is a list now, 17 characters less; the error of an `ml.table` call on a pointer that is no table
+(src/agent/agent-loop.ts) names a Series beside the DataFrame, 10 more.

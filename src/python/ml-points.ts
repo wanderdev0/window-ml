@@ -23,7 +23,7 @@ export const POINTS_CUT = "The result is too large to search fully, so some poin
 export const POINTS_WITH_IMAGE = "ml.Point and ml.Box are viewport pixels, and this cell worked on an image, so no token was minted. Return the image's pixels and set cast instead.";
 /** The result's line when the cell returned points or boxes and the value reached us as something other than plain JSON, so
  *  none has a place a token could take. */
-export const POINTS_NOT_JSON = "The result holds ml.Point or ml.Box values, but no token was minted: something else in it is not plain JSON (a NaN or a numpy array, for example). Return the points alone, or beside plain values only.";
+export const POINTS_NOT_JSON = "The result holds ml.Point or ml.Box values, but no token was minted: something else in it is not plain JSON (a NaN, for example). Return the points alone, or beside plain values only.";
 /** `ml.Point`'s TypeError. */
 export const POINT_TYPE_ERROR = "ml.Point takes two finite numbers, x and y, in viewport pixels";
 /** `ml.Box`'s TypeError. */
