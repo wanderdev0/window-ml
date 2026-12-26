@@ -27,6 +27,9 @@ export interface BridgeTheme {
     /** The size code is set at in the transcript, in px (`src/native/text-size.ts`). The APP owns it — it is a setting on
      *  its Settings screen — and the page applies it, like the scheme above. Absent keeps the page's default. */
     codeSize?: number;
+    /** "Show thinking in finished replies", the app's own switch. The page keeps finished thinking only for `true`; absent
+     *  (an older app) or anything else is off. While a reply is being written its thinking shows either way. */
+    showThinking?: boolean;
 }
 
 /** Where `resumeRun` picks a saved run back up: an open tab, a new one, or no tab (`fromTab`: off the tab it is on). */

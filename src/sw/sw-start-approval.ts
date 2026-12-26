@@ -551,8 +551,10 @@ export async function gatePageTurn(t: PageTurn): Promise<TurnVerdict> {
         return verdict();
     }
     if ((denials.get(t.origin)?.count ?? 0) >= START_DENIALS_QUIET) return { error: START_REFUSED.quieted };
-    if ([...pending.values()].some((x) => x.origin === t.origin && x.tabId === t.tabId)) return { error: START_REFUSED.waiting };
-    if (pending.size >= START_ASKS_MAX) return { error: START_REFUSED.tooMany };
+    // Only this origin's own cards: another origin's change nothing in what this one is answered.
+    const own = [...pending.values()].filter((x) => x.origin === t.origin);
+    if (own.some((x) => x.tabId === t.tabId)) return { error: START_REFUSED.waiting };
+    if (own.length >= START_ASKS_MAX) return { error: START_REFUSED.tooMany };
     const ask: StartAsk = {
         requestId: crypto.randomUUID(), kind, origin: t.origin, task: t.text,
         ...(written ? { instructions: written, ...(widened?.instructions ? { instructionsNew: true } : {}) } : {}),

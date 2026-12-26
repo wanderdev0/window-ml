@@ -377,3 +377,20 @@ test("the model's view of a consent task-ask ended record has no end, the person
     const snap = snapshotCurrent({ run: { id: "abc123" }, messages: [], recorded: [], log: mine, now: 20 });
     assert.ok(!snap.log.text.includes("ask-lost"), "nor on the greppable text");
 });
+
+// --- where a model-facing view of the log gets its records ---
+
+test("every model-facing view of the log is built from runLogForModel, and nothing else in src reads the raw log for one", async () => {
+    const { readFileSync, readdirSync } = await import("node:fs");
+    const src = new URL("../src/", import.meta.url);
+    const files = readdirSync(src, { recursive: true }).filter((f) => /\.tsx?$/.test(f) && !/\.gen\.ts$/.test(f)).map((f) => [f, readFileSync(new URL(f, src), "utf8")]);
+    const using = (re) => files.filter(([, text]) => re.test(text)).map(([f]) => f).sort();
+    // The compiler holds each caller of `currentLogRecords` and `snapshotCurrent` to a ModelRunLog, so the one cast that makes one is the gate.
+    assert.deepEqual(using(/as (unknown as )?(import\([^)]*\)\.)?ModelRunLog\b/), ["sw/sw-run-log.ts"]);
+    assert.equal(files.find(([f]) => f === "sw/sw-run-log.ts")[1].match(/as unknown as ModelRunLog\b/g).length, 1);
+    // The raw log: its own module, and the ended asks sw-asks.ts looks up by id. The panel reads through DUMP_RUN_LOG.
+    assert.deepEqual(using(/\brunLog\.(all|forRun)\(/), ["sw/sw-asks.ts", "sw/sw-run-log.ts"]);
+    assert.deepEqual(using(/\bcurrentLogRecords\(/), ["agent/current-context.ts", "sw/sw-run-log.ts"]);
+    assert.deepEqual(using(/\bsnapshotCurrent\(/), ["agent/agent-loop.ts", "agent/current-context.ts"]);
+    assert.deepEqual(using(/\brunLogForModel\(/), ["sw/sw-run-host.ts", "sw/sw-run-log.ts", "sw/sw-run-state.ts"]);
+});
