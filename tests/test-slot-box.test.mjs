@@ -15,7 +15,7 @@ import {
     attemptBoxJob, capTimedOut, boxExitCode, boxReplyExitCode, boxTimeStopped, boxMemoryStopped, boxMemoryStopLine, boxTimeStopLine, boxMemoryStopClause, boxTimeStopClause, defaultCleanTree, defaultHeadSha, defaultIsAncestor, defaultRemoteHeads, defaultRemoteUrl,
     formatBoxSummary, isWindowMlRemote, parseUnitCounts, readBoxConfig, validRunId,
     boxChromiumStatus, boxJobFor, loadExpectedSkipTitles, parseSkippedTitles, sameSkipTitles, unitContractOk,
-    autoRouteEnabled, DEFAULT_EXPECTED_SKIPS_FILE,
+    autoRouteEnabled, DEFAULT_EXPECTED_SKIPS_FILE, readBoxQueue,
 } from "../scripts/test-slot-box.mjs";
 import { acquire, autoRouteCandidate, autoRouteEnvRefusal, routeToBox, startTime, MAX_RUNS, SCRIPT_VERSION, versionRefusal } from "../scripts/test-slot.mjs";
 
@@ -1723,6 +1723,25 @@ test("box-first: a free box slot sends an eligible full suite to the box even wh
         assert.deepEqual(box.requests.slice(0, 2).map((x) => `${x.method} ${x.path}`), ["GET /queues/tests", "POST /dags/unit/enqueue"], "the queue is read before the run is sent");
         assert.ok(!said.some((x) => x.includes("falling back")), "no fallback line on a box result");
         assert.equal(fs.existsSync(path.join(env.TEST_SLOT_DIR, "queue.json")), false, "no laptop ticket when the box took it");
+    } finally { await box.close(); }
+});
+
+test("readBoxQueue: the counts by name, and null for a bad reply, a failed one and a missing config", async () => {
+    let reply = (res) => queueReply(res, { queuedCount: 1, runningCount: 2, maxConcurrency: 3 });
+    const box = await fakeBox((r, res) => reply(res));
+    const configDir = configFor(box.base);
+    try {
+        assert.deepEqual(await readBoxQueue({ configDir }), { free: false, running: 2, queued: 1, slots: 3 });
+        reply = (res) => queueReply(res, { runningCount: 1 });
+        assert.deepEqual(await readBoxQueue({ configDir }), { free: true, running: 1, queued: 0, slots: 2 });
+        for (const bad of [(res) => res.end("not json"), (res) => res.end("{}"), (res) => { res.statusCode = 500; res.end("{}"); }]) {
+            reply = bad;
+            assert.equal(await readBoxQueue({ configDir }), null);
+        }
+        assert.deepEqual([...new Set(box.requests.map((x) => `${x.method} ${x.path}`))], ["GET /queues/tests"]);
+        const asked = box.requests.length;
+        assert.equal(await readBoxQueue({ configDir: TMP() }), null);
+        assert.equal(box.requests.length, asked);
     } finally { await box.close(); }
 });
 
