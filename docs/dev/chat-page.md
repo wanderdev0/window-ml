@@ -169,7 +169,8 @@ higher one is new, not a repeat.
   turn the client already had. For a session ON SCREEN the store does not drop it yet (`ChatStore.holding`): the old
   transcript stays drawn, what arrives is held, and `backfilled` forgets the one and reduces the other in one signals
   batch, so views with the same keys stay mounted (an open step, the scroll position) and nothing says "Loading…".
-  Paging is refused while it holds. A `backfilled` that never comes swaps anyway, `LOADED_CEILING_MS` after the last
+  An event of the OLD epoch that arrives meanwhile is still dropped as stale: the feed (`session-feed.ts`) decides
+  that before anything is held. Paging is refused while it holds. A `backfilled` that never comes swaps anyway, `LOADED_CEILING_MS` after the last
   held event or `WAIT_SILENT_MS` after the first. A `backfilled` that holds nothing and is `truncated` keeps what is
   shown. Leaving the session mid-rebuild drops both histories and its feed, so the next open starts fresh. A session
   with nothing on screen is dropped at the `reset`, as before.
