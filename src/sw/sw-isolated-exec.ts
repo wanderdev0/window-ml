@@ -12,7 +12,7 @@
 // source); what it needs from the worker mid-script (a re-pipe, a stored table's columns) is asked over a channel only
 // that world holds, answered for that call alone (iso-channel.ts).
 
-import { namesBody, namesPrelude, takesPart, type NamesCall, type NamesReport } from "./js-scope";
+import { endNamesCode, namesBody, namesPrelude, takesPart, type NamesCall, type NamesReport } from "./js-scope";
 import type { AnswerCuts } from "./page-tool-text";
 import { parse } from "acorn";
 import type { PreRead } from "../pointers/named-reads";
@@ -116,8 +116,9 @@ export function onIsolatedMessage(msg: unknown, sender: chrome.runtime.MessageSe
 }
 
 /** What a leased call adds (sw-exec-task.ts): the tag its wrapper's sourceURL carries, by which a cancel tells its frames
- *  from the page's, and who is told the CDP world's context once it exists. */
-export interface IsoLeaseHooks { tag?: string; onContext?: (id: number) => void; stopped?: () => boolean }
+ *  from the page's, who is told the CDP world's context once it exists, and who is given the read that ends the call's
+ *  names from outside (`endNamesCode`), for a script that was stopped and cannot end them itself. */
+export interface IsoLeaseHooks { tag?: string; onContext?: (id: number) => void; stopped?: () => boolean; onNamesEnd?: (end: () => Promise<NamesReport | undefined>) => void }
 
 /** The comment that names a call's script `wml-exec-<tag>`, ending its source; none without a tag. */
 const sourceUrlTail = (tag: string | undefined): string => (tag ? `\n//# sourceURL=${execSourceUrl(tag)}` : "");
@@ -369,6 +370,11 @@ export async function runInUserScriptWorld(tabId: number, documentId: string, ru
     try {
         await us.configureWorld({ worldId, messaging: !!onStream || !!serve });
         const [expr, body] = forms(code, b.names, n);
+        // In this document only: a world on a later one never had this call.
+        if (takesPart(b.names)) hooks.onNamesEnd?.(async () => {
+            const [res] = await us.execute({ target: { tabId, documentIds: [documentId] }, worldId, injectImmediately: true, js: [{ code: endNamesCode(n) }] });
+            return ((res as { result?: unknown } | undefined)?.result ?? undefined) as NamesReport | undefined;
+        });
         let out: unknown;
         try { out = await run(expr); } catch { out = undefined; }
         if (!isWrapped(out) && hooks.stopped?.()) return { error: TURN_STOPPED };
@@ -463,6 +469,11 @@ export async function runInCdpWorld(tabId: number, documentId: string, runId: st
         const syntaxErr = (r: EvalResult) => /SyntaxError/.test(r?.exceptionDetails?.exception?.description || r?.exceptionDetails?.text || "");
         const [expr, body] = forms(code, b.names, n);
         if (hooks.stopped?.()) return { error: TURN_STOPPED };
+        const inWorld = contextId;
+        if (takesPart(b.names)) hooks.onNamesEnd?.(async () => {
+            const r = await chrome.debugger.sendCommand(target, "Runtime.evaluate", { expression: endNamesCode(n), contextId: inWorld, returnByValue: true }) as EvalResult;
+            return (r?.result?.value ?? undefined) as NamesReport | undefined;
+        });
         let r = await evaluate(expr);
         if (syntaxErr(r)) { if (hooks.stopped?.()) return { error: TURN_STOPPED }; r = await evaluate(body); }
         // A description is V8's stack (the message, then its frames): only the message reaches the model.
@@ -551,6 +562,8 @@ export async function runIsolatedExec(o: {
     /** The script's part in the run's names, and who is told what it left of them (js-scope.ts). */
     names?: NamesCall;
     onNames?: (r: NamesReport) => Promise<unknown>;
+    /** Given what ends the script's names when it is stopped: they are recorded as at an end of its own. */
+    atStop?: (end: () => Promise<void>) => void;
 }): Promise<{ result: string; renderIn: RenderDescriptor; renderOut?: RenderDescriptor }> {
     const renderIn = execIn(o.js, true);
     // Privacy mode (PRIVACY_MODE.md, gate 4): refused before anything is read for the world or sent to the tab.
@@ -570,7 +583,9 @@ export async function runIsolatedExec(o: {
     const { code, templates } = execSource(o.js, true);
     if (o.names) b.names = o.names;
     const serve = o.reads.some((r) => r.error === undefined) || b.sh || b.tasks || b.fs || b.view || b.dynamicTools ? o.serve : undefined;
-    const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.stopped ? { stopped: o.stopped } : {}) };
+    const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.stopped ? { stopped: o.stopped } : {}),
+        // Undefined when the script had ended them itself: its own result brings them.
+        ...(o.atStop ? { onNamesEnd: (end) => o.atStop!(async () => { if (await tabCovered(o.tabId)) return; const r = await end(); if (r) await o.onNames?.(r); }) } : {}) };
     const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks);
     // A tab covered while the world ran: its result is dropped. The script itself is not stopped (a user-scripts world
     // cannot be, from outside; the CDP world ends when gate 2 lets go of the debugger), but nothing it found reaches the run.

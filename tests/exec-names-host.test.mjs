@@ -215,3 +215,32 @@ test("a read-only script that uses a lost name is refused, and is not surveyed b
     assert.match(results[1], /^Error: `rows` from an earlier exec is gone: the page changed\./);
     assert.deepEqual([asked, pageSurveys], [1, 0]);
 });
+
+// --- a script stopped partway ---
+
+/** An exec that waits for good after its first names, detached and then cancelled; the scripts after it. */
+const cancelled = (path, js, after, opts = {}) => {
+    let task;
+    return runOn(path, [
+        { name: "exec", args: { js, world: "isolated", expect_ms: 20 } },
+        { name: "task", args: () => ({ id: task, op: "cancel" }) },
+        ...after.map(iso),
+    ], { ...NONE, ticks: 8000, onStep: (_bg, e) => { task ??= /detached as task (t\w+)/.exec(String(e.result))?.[1]; }, ...opts });
+};
+
+for (const path of ["userScripts", "cdp"]) {
+    test(`a cancelled script keeps the names it had set and not those it never reached (${path})`, T, async () => {
+        const { results, hash, bg } = await cancelled(path, "const got = [1, 2]; let done = false; await new Promise(() => {}); done = true; const late = 3", ["got.push(3); [got.length, done].join()", "typeof late"]);
+        assert.match(results[0], /^Detached: exec detached as task t/);
+        assert.equal(value(results[2]), "3,false", results.join("\n---\n"));
+        assert.equal(value(results[3]), "undefined");
+        const { record } = JSON.parse(JSON.stringify({ record: (await bg.context.chrome.storage.session.get(`ml_js_names:${hash}`))[`ml_js_names:${hash}`] }));
+        assert.deepEqual(Object.keys(record.names).sort(), ["done", "got"]);
+    });
+}
+
+test("a cancelled script that goes on and ends later changes the names it left and brings no others", T, async () => {
+    const { results } = await cancelled("userScripts", "let n = 1; await new Promise((r) => { globalThis.go = r; }); n = 2; const late = 3; n", ["globalThis.go(); await null; await null; n", "n", "typeof late"]);
+    assert.equal(value(results[3]), "2", results.join("\n---\n"));
+    assert.equal(value(results[4]), "undefined");
+});
