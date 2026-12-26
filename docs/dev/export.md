@@ -221,7 +221,8 @@ Stop landed while the call ran and its result was not waited for. `result` is wh
 `streamOutput`, with its `streamMarks`, is what the call had printed, which the model was not given. Absent otherwise and
 on every step stored before it. The Markdown/PDF export writes those lines under "Printed before Stop (not given to the
 model)", then a sentence that the result was not waited for, then the model's text in the collapsed raw block. It only
-accepts more, so `x-schemaVersion` stays 1. `tests/stopped-call-step.test.mjs`.
+accepts more, so `x-schemaVersion` stays 1. Where output was skipped because it came too fast, the 6,144 characters after
+the gap are not kept, as in a task's output, and the gap line counts them. `tests/stopped-call-step.test.mjs`.
 
 **A code card's note.** The Markdown/PDF export writes it after the code as a `Note:` block of plain text, never markdown, since it can hold text from outside; a proposal of several rules writes each rule's code with its own note under it. The reason on a `change_setting` card and on a `propose_files_rule` card is written the same way, with the card's other sentences and paths.
 

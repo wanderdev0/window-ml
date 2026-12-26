@@ -453,7 +453,7 @@ export function StepStreak({ s, hash, render }: { s: ToolStreak; hash?: string; 
                         <span class="astreak-tools" {...cursorTipPlain(s.tools.join(", "), { delayMs: 300, onlyIf: (el) => el.scrollWidth > el.clientWidth })}>{s.tools.map((t, i) =>
                             <span key={t} class={`astreak-name${named.current.has(t) ? "" : " arrived"}`}>{i ? ", " : ""}{t}</span>)}</span></>}
                 {failed ? <span class="astreak-bad">{failed} failed</span> : null}
-                {stopped ? <span class="dim">{stopped} stopped</span> : null}
+                {stopped ? <span class="dim astreak-stopped">{stopped} stopped</span> : null}
                 {/* A GROUP THAT IS STILL GROWING SAYS SO. In "group all" the newest call joins a row that is already
                     closed, so without this the only sign of a run in progress would be the number changing. */}
                 {pending ? <span class="astreak-live">running…</span> : ms != null ? <span class="astreak-ms"><Ticking text={fmtDur(ms)} /></span> : null}

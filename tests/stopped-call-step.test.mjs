@@ -30,12 +30,13 @@ const S = await import("../src/sw/sw-scrub.ts");
 const R = await import("../src/sw/sw-secret-registry.ts");
 const X = await import("../src/sidebar/export/export.ts");
 const J = await import("../src/sidebar/export/export-json.ts");
+const { TokenStore } = await import("../src/pointers/token-pipe.ts");
 const K = await import("../src/session/result-key.ts");
 
 // --- the loop: what the stopped call's own event carries ---
 
 /** A run of one tool call that prints `chunks`, then is stopped and never answers. */
-async function stopped({ chunks = [], keepOutput, atStop, turns, late, stream = true, tool = "slow" } = {}) {
+async function stopped({ chunks = [], keepOutput, atStop, turns, late, stream = true, tool = "slow", opts = {} } = {}) {
     const ctl = new AbortController(), emits = [], messages = [];
     let n = 0, finish;
     const deps = {
@@ -52,7 +53,7 @@ async function stopped({ chunks = [], keepOutput, atStop, turns, late, stream = 
         emit: (ev) => emits.push(ev),
         ...(keepOutput ? { keepOutput } : {}),
     };
-    const out = await L.runAgentLoop("x", { tools: [{ name: tool }], stream, signal: ctl.signal }, deps);
+    const out = await L.runAgentLoop("x", { tools: [{ name: tool }], stream, signal: ctl.signal, ...opts }, deps);
     if (late) { finish({ result: "a real answer" }); await wait(20); }
     return { out, emits, messages, done: emits.filter((e) => e.tool && !e.pending && e.result != null) };
 }
@@ -94,6 +95,23 @@ test("a call that ended by itself carries neither the mark nor a copy of its lin
     const end = emits.find((e) => e.tool && e.result === "ok");
     assert.equal("stoppedMidCall" in end, false);
     assert.equal("streamOutput" in end, false);
+});
+
+test("a stopped call gets no pointer, and a dereference naming the one it would have had finds nothing", async () => {
+    const { toolToken } = await import("../src/util.ts");
+    const tokenStore = new TokenStore(), opts = { toolTokens: true, runHash: "abcd1234", tokenStore };
+    const { done } = await stopped({ chunks: ["SLEEP START\n"], tool: "python_exec", opts });
+    assert.equal(done[0].streamOutput, "SLEEP START\n", "control: the lines are on the step");
+    assert.equal(done[0].token, undefined);
+    assert.equal(tokenStore.size, 0);
+    let n = 0; const answers = [];
+    await L.runAgentLoop("y", { tools: [{ name: "dereference" }], ...opts, seqBase: 5 }, {
+        callModel: async () => n++ ? { content: "done" } : { content: "", tool_calls: [{ id: "d1", name: "dereference", arguments: { ref: `@tool:${toolToken("abcd1234", done[0].seq)}` } }] },
+        runTool: async () => ({ result: "not reached" }), approve: async () => true, autoApprove: () => null,
+        buildMessages: () => [], pushAssistant() {}, pushToolResult: (_m, _c, r) => answers.push(r), emit() {},
+    });
+    assert.match(answers[0], /^No pointers captured/);
+    assert.ok(!answers[0].includes("SLEEP START"), answers[0]);
 });
 
 // --- the mask over the whole of what was printed ---
@@ -247,6 +265,16 @@ test("a stopped call that printed nothing shows the sentence and no heading", as
 test("UPGRADE: a stopped step stored before the mark existed is drawn as it was, with no claim that it was stopped", async () => {
     const w = await panel("old", null);
     assert.doesNotMatch(step(w).textContent, /was stopped while|Printed before Stop/);
+});
+
+test("the dot's tip says the call may still be running, except for a survey, which did end", async () => {
+    const { STOPPED_SURVEY } = await import("../src/agent/cut-call.ts");
+    for (const [i, result] of [STOPPED, STOPPED_SURVEY].entries()) {
+        const w = await panel(`tip${i}`, { ...END, tool: "exec", arguments: { js: "1" }, result });
+        const tip = step(w).querySelector(".dot.warn").parentElement.querySelector(".dot-tip-line").textContent;
+        assert.match(tip, /You stopped the run while this call was running\./);
+        assert.equal(/may still be running/.test(tip), i === 0, tip);
+    }
 });
 
 test("a group counts a stopped call apart from its failures", async () => {

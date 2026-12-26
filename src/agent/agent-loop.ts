@@ -43,6 +43,7 @@ import { readRecords } from "../table/records-table";
 import { withoutModelNotes } from "../sidebar/transcript/model-notes";
 import { REGISTRY_FORM_MAX, shownCounts, type RedactionCut } from "../secret-registry";
 import { CRASH_SUMMARY } from "./crash-summary";
+import { STOPPED_SURVEY } from "./cut-call";
 
 export type Approval = "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled";
 /** What the loop knows about a tool besides running it: its name, whether it asks first, and where it runs. */
@@ -595,8 +596,6 @@ const CANCELLED_RESULT = "The user cancelled the run. Stop here and wait for the
 /** A call Stop landed on while it RAN, which the loop no longer waits for. Its host may not be able to stop it (an
  *  approved exec is the page's own JavaScript), so this never says it stopped. */
 const STOPPED_RUNNING = "Error: the user cancelled the run while this call was running, so its result was not waited for; it may not have stopped. Stop here and wait for their next instructions — do not retry this call.";
-/** A read-only survey Stop landed on: the interpreter is not resumed again (readonly-exec.md), so this one did stop. */
-const STOPPED_SURVEY = "Error: the user cancelled the run while this survey was running, and it was stopped. Stop here and wait for their next instructions — do not retry this call.";
 /** {@link orStopped}'s answer when the run's signal aborted first. */
 const STOPPED: unique symbol = Symbol("stopped");
 
