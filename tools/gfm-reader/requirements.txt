@@ -151,7 +151,7 @@ cmarkgfm==2025.10.22 \
     --hash=sha256:f848d9698023ac9e352d73d92ab58119cb1268b12c3100578cf2d1ca1aeab2bf \
     --hash=sha256:fc14ae28769b501f61a7364a1188c827dfcf839213f02d0159801bb71c8ae989 \
     --hash=sha256:fdf0a4689fb6febcbcaf675f2011a8074b100a4fc323f5754f627183ce492694
-    # via -r /private/tmp/claude-501/s/538975592048/scratchpad/req.in
+    # via -r requirements.in
 pycparser==3.12 ; implementation_name != 'PyPy' \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
     --hash=sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6
