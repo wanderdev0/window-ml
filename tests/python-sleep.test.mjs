@@ -125,8 +125,9 @@ test("a Stop the interpreter sees while a sleep hands its wait to JavaScript is 
         landed = 0;
         let r;
         try {
-            r = await cell(`import time
-seen, whole, kept = {}, 0, "kept"
+            r = await cell(`import sys, time
+seen, whole, kept, unraised = {}, 0, "kept", []
+sys.unraisablehook = lambda u: unraised.append(u.exc_type.__name__)
 def one(n, k):
     got = "slept"
     try:
@@ -148,13 +149,16 @@ for n in (1, 2, 3):
         t = time.monotonic()
         time.sleep(0.01)
         whole += time.monotonic() - t >= 0.009 and sum(range(100)) == 4950
-[seen, whole, kept]`, { run: `at${secs}` });
+sys.unraisablehook = sys.__unraisablehook__
+[seen, whole, kept, unraised]`, { run: `at${secs}` });
         } finally { stopIn = -1; }
-        const [seen, whole, kept] = r.value ?? assert.fail(JSON.stringify(r));
+        const [seen, whole, kept, unraised] = r.value ?? assert.fail(JSON.stringify(r));
         const { slept = 0, KeyboardInterrupt = 0, "KeyboardInterrupt for a garbled wait": garbled = 0, ...others } = seen;
         assert.deepStrictEqual(others, {}, `sleep(${secs}): ${JSON.stringify(seen)}`);
-        assert.strictEqual(KeyboardInterrupt + garbled, landed, `sleep(${secs}): every Stop seen was raised: ${JSON.stringify(seen)}`);
-        assert.strictEqual(slept + landed, 153);
+        // asyncio may be reporting on a task an earlier try left behind when the Stop is read: Python cannot raise it there, and hands it to the hook.
+        assert.ok(unraised.every((n) => n === "KeyboardInterrupt"), JSON.stringify(unraised));
+        assert.strictEqual(KeyboardInterrupt + garbled + unraised.length, landed, `sleep(${secs}): every Stop seen was raised, or counted by the hook: ${JSON.stringify([seen, unraised])}`);
+        assert.strictEqual(slept + landed - unraised.length, 153);
         assert.ok(garbled >= 5, `control: the read fell in the hand-over: ${JSON.stringify(seen)}`);
         assert.deepStrictEqual([whole, kept], [153, "kept"], `sleep(${secs}): the interpreter works after each`);
     }
