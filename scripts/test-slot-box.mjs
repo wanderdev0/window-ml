@@ -18,7 +18,8 @@ export const BOX_SHARDS = ["1", "2", "3", "4"];
 export const boxJobName = (job, shard = null) => (shard == null ? job : `${job} ${shard}/${BOX_SHARDS.length}`);
 
 /** The closed list of box failure reasons; output names one of these and never raw error text. */
-export const BOX_REASONS = ["unreachable", "timeout", "unauthorized", "frozen", "bad reply", "unknown state"];
+const STILL_RUNNING = "still running at this script's limit";
+export const BOX_REASONS = ["unreachable", "timeout", "unauthorized", "frozen", "bad reply", "unknown state", STILL_RUNNING];
 
 /** The status labels the box may return; any other shape or value reads as "unknown". */
 export const BOX_STATES = ["queued", "running", "succeeded", "failed", "aborted"];
@@ -574,7 +575,7 @@ export async function runBoxJob({
     const runPath = ownPath;
     const abandon = async (reason) => {
         try { await stopOwn(); } catch { /* best effort; the fixed reason is what the caller sees */ }
-        return { ok: false, fallback: true, reason };
+        return { ok: false, fallback: reason !== STILL_RUNNING, reason };
     };
     if (signal?.aborted) return cancelled();
     let state = "unknown", lastReply = null;
@@ -604,7 +605,7 @@ export async function runBoxJob({
             queuedPolls++;
             if (queuedPolls >= queuedLimit) return abandon("frozen");
         }
-        if (polls >= limit) return abandon("frozen");
+        if (polls >= limit) return abandon(state === "queued" ? "frozen" : STILL_RUNNING);
         await waitForPoll(sleep, pollMs, signal);
         if (signal?.aborted) return cancelled();
     }
@@ -624,12 +625,13 @@ export async function runBoxJob({
  * With `requireFreeSlot` (automatic routing), it first reads the box `tests` queue and returns `{ ok: false, fallback: false, busy: true }`
  * without enqueueing when no slot is free; that check and every failure keep the existing fallback rules. The raw log
  * is written only to `logDir`; only the safe summary line is returned. Waits are counted polls, not a wall-clock
- * deadline; a job left queued/running at the poll limit is stopped by its own id before falling back.
+ * deadline; a job left queued/running at the poll limit is stopped by its own id. One that was still running gives no
+ * result with `fallback: false`: the caller starts no second run by itself.
  */
 export async function attemptBoxJob({
     job, sha, shard = null, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
-    // 35 min for e2e: past the box's own 30 min limit, so a run over it comes back as the box's time stop.
-    pollMs = 15_000, maxPolls = job === "e2e" ? 140 : 120, maxQueuedPolls = 4, maxTransportFailures = 3, requestTimeoutMs = 15_000,
+    // 50 min for unit and 35 for e2e: past the box's own 44 and 30, so a run over its limit comes back as the box's time stop.
+    pollMs = 15_000, maxPolls = job === "unit" ? 200 : job === "e2e" ? 140 : 120, maxQueuedPolls = 4, maxTransportFailures = 3, requestTimeoutMs = 15_000,
     fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), signal = null,
     cleanTree, headSha, remoteUrl, remoteHeads, isAncestor, makeRunId = boxRunId,
     expectedSkipTitles = undefined, requireFreeSlot = false, queueRecheckMs = 2_500,
@@ -662,7 +664,7 @@ export async function attemptBoxJob({
         cfg, job, params: { commit: full, ...(shard == null ? {} : { shard }) }, pollMs, maxPolls, maxQueuedPolls, maxTransportFailures, requestTimeoutMs, fetchImpl, sleep, signal, makeRunId,
     });
     if (run.cancelled) return { cancelled: true };
-    if (!run.ok) return { ok: false, fallback: true, reason: run.reason };
+    if (!run.ok) return { ok: false, fallback: run.fallback, reason: run.reason };
     const { state, reply: lastReply, logText, abandon } = run;
     const name = boxJobName(job, shard);
     let rawLogPath;

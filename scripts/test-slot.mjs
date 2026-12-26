@@ -1689,6 +1689,10 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log 
         return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath, ...(boxed.memoryStopped ? { memoryStopped: true } : {}), ...(boxed.timedOut ? { timedOut: true } : {}) };
     }
     if (boxed.busy) return null;
+    if (boxed.fallback === false) {   // it ran there to this script's limit: the session decides, not a second whole run
+        log(boxNoResultLine(boxed.reason));
+        return { jobs: null, ticket: null, supervised: true, code: BOX_NO_RESULT_EXIT, box: true, noResult: true };
+    }
     if (boxed.refused) onRefused(boxed.refused); else log(boxFailureLine(boxed.reason));
     return null;
 }
@@ -1725,7 +1729,7 @@ function appendLine(dir, name, record) {
     try { fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(path.join(dir, name), `${JSON.stringify(record)}\n`); } catch { /* measurement only */ }
 }
 /** Whether a box run measures how long a full suite takes there: not stopped or cancelled, and not over too soon. */
-const boxMeasured = (boxed, tookMs, min = BOX_SUITE_MIN_MS) => !boxed.cancelled && !boxed.memoryStopped && !boxed.timedOut && tookMs >= min;
+const boxMeasured = (boxed, tookMs, min = BOX_SUITE_MIN_MS) => !boxed.cancelled && !boxed.noResult && !boxed.memoryStopped && !boxed.timedOut && tookMs >= min;
 /** Keep a box run's duration for the next estimates, when it is one ({@link boxMeasured}). */
 export function recordBoxRun(dir, boxed, tookMs) {
     if (boxMeasured(boxed, tookMs)) appendLine(dir, "box-runs.jsonl", { at: new Date().toISOString(), durationMs: tookMs - HANDLERS.box.setup - HANDLERS.box.poll });
@@ -2156,7 +2160,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                     console.error(`raw log: ${boxed.rawLogPath}`);
                     process.exit(boxed.exit);
                 }
-                if (boxShard) { console.error(boxNoResultLine(boxed.reason)); process.exit(BOX_NO_RESULT_EXIT); }
+                if (boxShard || boxed.fallback === false) { console.error(boxNoResultLine(boxed.reason)); process.exit(BOX_NO_RESULT_EXIT); }
                 console.error(boxFailureLine(boxed.reason));
             }
             const r = await acquire({ cmd, kind, workers, maxTimeMs: maxTime, ...(boxArg != null ? { deps: { autoRouteEnabled: () => false } } : {}) }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });
