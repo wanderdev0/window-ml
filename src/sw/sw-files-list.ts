@@ -5,7 +5,7 @@
 // offscreen document could say reaches a client.
 
 import { ensureOffscreen } from "./sw-offscreen";
-import type { FileListEntry, FilesListing } from "../session/session-host";
+import { ATTACHMENTS_MAX, type FileListEntry, type FilesListing, type SessionAttachments } from "../session/session-host";
 import { noteFilesListed } from "./sw-files-hide";
 
 /** How the worker reaches the offscreen document; replaced in tests. */
@@ -39,6 +39,19 @@ function detailOf(e: FileListEntry): Pick<FileListEntry, "realName" | "hiddenBy"
     };
 }
 
+/** The held and the deleted attachments, rebuilt field by field; anything not of the shape is dropped, and with it the
+ *  certainty that the lists are whole. Undefined with no deleted one. */
+function attachmentsOf(v: unknown): SessionAttachments | undefined {
+    const a = v as { held?: unknown; deleted?: unknown; partial?: unknown } | undefined;
+    if (!a || typeof a !== "object" || !Array.isArray(a.held) || !Array.isArray(a.deleted)) return undefined;
+    const isFile = (f: any): boolean => !!f && typeof f.id === "string" && typeof f.name === "string" && Number.isFinite(f.size) && Number.isSafeInteger(f.turn);
+    const file = (f: any) => ({ id: f.id as string, name: f.name as string, size: f.size as number, turn: f.turn as number });
+    const held = a.held.filter(isFile).slice(0, ATTACHMENTS_MAX).map(file);
+    const deleted = a.deleted.filter((f) => isFile(f) && Number.isFinite(f.at) && Math.abs(f.at) <= 8.64e15 && f.by === "person").slice(0, ATTACHMENTS_MAX).map((f) => ({ ...file(f), at: f.at as number, by: "person" as const }));
+    if (!deleted.length) return undefined;
+    return { held, deleted, ...(a.partial === true || held.length < a.held.length || deleted.length < a.deleted.length ? { partial: true as const } : {}) };
+}
+
 /**
  * One page of one directory of a session's files.
  * @param hash the session, as the command handler resolved it
@@ -55,7 +68,7 @@ export async function listSessionFiles(hash: string, path: string, opts: { curso
     const r = await deps.send({ type: "FILES_LIST", session: hash, path, ...page, ...(detail === true ? { detail: true } : {}) }) as { ok?: unknown; fail?: unknown; message?: unknown } | undefined;
     if (r && isPage(r.ok)) {
         // Only the listed fields go on: a page is rebuilt, never passed through.
-        const { entries, next, count } = r.ok;
+        const { entries, next, count } = r.ok, attachments = path === "" ? attachmentsOf(r.ok.attachments) : undefined;
         const row = (e: FileListEntry): Omit<FileListEntry, "only"> => ({ name: e.name, kind: e.kind, size: e.size, mtimeMs: e.mtimeMs, hidden: e.hidden, readonly: e.readonly, ...(detail === true ? detailOf(e) : {}) });
         // A handle folder's one file, only on a listing of `attached/`, only on a folder, only a file, rebuilt by the same
         // rule (so never with an `only` of its own); anything else of that shape is dropped, the folder kept.
@@ -65,6 +78,7 @@ export async function listSessionFiles(hash: string, path: string, opts: { curso
             ...(next !== undefined ? { next } : {}),
             ...(detail === true ? { detail: true as const } : {}),
             ...(count ? { count: { attached: count.attached, ...(count.agent !== undefined ? { agent: count.agent } : {}) } } : {}),
+            ...(attachments ? { attachments } : {}),
         } };
     }
     if (r && (r.fail === "invalid" || r.fail === "not-found") && typeof r.message === "string") return { fail: r.fail, message: r.message };
