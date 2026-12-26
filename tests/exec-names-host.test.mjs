@@ -244,13 +244,13 @@ test("while privacy mode covers the tab no exec reads a kept name or leaves one;
     const { results } = await mixed("userScripts", [
         plain("const kept = ['before-the-switch']; kept.length"),
         iso("globalThis.mark = 1; kept[0]"), plain("kept[0]"), plain("const during = 1; during"),
-        plain("kept[0]"), plain("typeof during"),
+        iso("globalThis.mark = 2; 'names-no-kept-name'"), plain("kept[0]"), plain("typeof during"),
     ], { onExecute: (bg, inj) => { ran.push(JSON.stringify(inj)); },
-        between: async (i, { bg }) => { if (i === 1) { ran.length = 0; await cover(bg, [7]); } if (i === 4) { assert.doesNotMatch(ran.join(), /before-the-switch/); await cover(bg, []); } } });
-    for (const i of [1, 2]) { assert.match(results[i], /^(Error: )?Privacy mode is on/, `${i}: ${results[i]}`); assert.doesNotMatch(results[i], /before-the-switch/); }
+        between: async (i, { bg }) => { if (i === 1) { ran.length = 0; await cover(bg, [7]); } if (i === 5) { assert.doesNotMatch(ran.join(), /before-the-switch|names-no-kept-name/); await cover(bg, []); } } });
+    for (const i of [1, 2, 4]) { assert.match(results[i], /^(Error: )?Privacy mode is on/, `${i}: ${results[i]}`); assert.doesNotMatch(results[i], /before-the-switch/); }
     assert.equal(value(results[3]).split("\n")[0], "1", "a computation that reads no page is answered in the worker, and leaves no name");
-    assert.equal(value(results[4]).split("\n")[0], "before-the-switch");
-    assert.match(value(results[5]), /^(value: )?undefined/);
+    assert.equal(value(results[5]).split("\n")[0], "before-the-switch");
+    assert.match(value(results[6]), /^(value: )?undefined/);
 });
 
 test("the page's report is held to the names it was sent, and to copies", T, async () => {
