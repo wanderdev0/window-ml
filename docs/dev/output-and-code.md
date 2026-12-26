@@ -107,7 +107,7 @@ too (console / value / error sections), matching python's instead of a raw blob.
 and `CodeRender` (an exec's code, and a code block cited in an answer) search exactly as a cell does: focus the
 block, Ctrl+F. Three things differ, all because a code block does not scroll vertically on its own. The bar sits in
 a zero-height `position: sticky` holder (`.code-find`), so it stays on screen while you read further down a block
-taller than the panel; it takes the toolbar's corner, so `.code-tools` is hidden while it is open. A match is
+taller than the panel; where a toolbar is drawn with its block, `.code-tools` is hidden while it is open. A match is
 revealed by the nearest ancestor that scrolls, and only when it is out of view, so stepping through matches already
 on screen never moves the panel. And the search covers only `pre.code`, not the retry diff above it, which would
 double every hit. In every find, cell or block, text that is on screen but is not the content is skipped
@@ -264,6 +264,15 @@ a lost cell becomes `{"__ml_unrenderable__": "<type name>"}` and the panel draws
 pandas makes of it, numpy scalars and timestamps still convert — since a rule that swallowed working values
 would be worse than the bug it fixes. Real-CPython tests both ways in `tests/python.test.mjs`, end to end in
 `tests/e2e/line-map.spec.mjs`.
+
+**Where a code block's toolbar is (explain / bench / copy).** Never over code (#2933). A step's is in a row that is
+already there, so no block gains a strip: the `rendered | raw` row in the panel (`.io-bar`, hidden while raw is shown),
+a revising call's diff header (code view only), and in the chat page's reading view, which draws neither, the step's
+head (`.astep-tools`, a grid column beside the head button, so the head gives up the width). The step draws it
+(`StepCodeTools`; `hostsCodeTools` says which descriptors), not the block. An embed in an answer has no row: its
+toolbar is above the block while the pointer or keyboard is in it, over the line before, and takes a row of its own only
+where nothing hovers. Rule cards and `CopyableCode` keep their own placement. `tests/e2e/code-block-find.spec.mjs`
+measures every button against every drawn character.
 
 **Affordances on a rendered code block (`CodeTools`, render-panel.tsx).** A block of someone else's code is
 something you read, copy, and want explained, and it offered none of those. Quiet by design — half opacity

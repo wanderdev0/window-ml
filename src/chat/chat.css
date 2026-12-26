@@ -1376,7 +1376,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 @media (hover: hover) and (pointer: fine) {
     .chat.calm .code-tools { opacity: 0; transition: opacity .15s ease; }
     .chat.calm .r-code:hover .code-tools, .chat.calm .io-body:hover .code-tools,
-    .chat.calm .code-tools:focus-within { opacity: 1; }
+    .chat.calm .astep.tool:hover .code-tools, .chat.calm .code-tools:focus-within { opacity: 1; }
     @media (prefers-reduced-motion: reduce) { .chat.calm .code-tools { transition: none; } }
     /* EVERY BLOCK BUTTON IS THE SAME KIND OF QUIET: absent until the pointer is in its block. Two families sat at a
        lower opacity instead (the output cell's corner at half, a wrapped command's copy button always lit), so some

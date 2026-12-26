@@ -4356,8 +4356,29 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
     opacity: 0.35; transition: opacity 0.15s ease;
 }
 .code-block:hover .code-tools, .code-tools:focus-within { opacity: 1; }
-/* `.code-body`: the code part of a block that REVISES another call (CodeBody), the positioning box for `.code-tools`
-   so the toolbar sits over the code and not over the REVISES header above it. */
+/* A STEP'S TOOLBAR SITS IN A ROW THAT IS ALREADY THERE, so no button lies over code: the rendered | raw row
+   (`.io-bar`), a revising call's diff header, or in the reading view the step's head (`.astep-tools`). */
+.io-bar { display: flex; align-items: center; gap: 6px; }
+.io-bar > .code-tools, .astep-tools > .code-tools, .r-diff-tools > .code-tools { position: static; }
+.io-bar > .code-tools { margin-left: auto; margin-bottom: 4px; }
+.io-body:hover .io-bar > .code-tools, .r-diff:hover .r-diff-tools > .code-tools { opacity: 1; }
+/* The head and its toolbar share one line: the head gives up the width the buttons take. */
+.astep.tool.tooled { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.astep.tool.tooled > * { grid-column: 1 / -1; }
+.astep.tool.tooled > .astep-head { grid-column: 1; grid-row: 1; }
+.astep.tool.tooled > .astep-tools { grid-column: 2; grid-row: 1; align-self: center; }
+/* AN EMBED IN AN ANSWER has no row above it: its toolbar is drawn above the block while the pointer or the keyboard is
+   in it, over what precedes, and the code does not move. With no hover it keeps a row of its own. */
+@media (hover: hover) {
+    .tok-body .code-block > .code-tools { top: auto; bottom: 100%; right: 0; opacity: 0; pointer-events: none; }
+    .tok-body .code-block:hover > .code-tools, .tok-body .code-block:focus-within > .code-tools { opacity: 1; pointer-events: auto; }
+}
+@media (hover: none) {
+    .tok-body .code-block > .code-tools { position: static; justify-content: flex-end; margin-bottom: 4px; }
+    .tok-body .code-block.finding > .code-tools { display: flex; visibility: hidden; }
+}
+/* `.code-body`: the code part of a block that REVISES another call (CodeBody), the positioning box for a rule card's
+   `.code-tools`, so the toolbar sits over the code and not over the REVISES header above it. */
 .code-body { position: relative; }
 /* A command to paste (CopyableCode): one line, so the copy button sits beside it rather than over its end. */
 .copyable-code .code { padding: 3px 28px 3px 7px; }

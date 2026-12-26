@@ -1,9 +1,10 @@
 // code-block-find.spec.mjs — Ctrl/Cmd+F inside a rendered CODE BLOCK (an exec's code), in a real browser. jsdom has
 // no layout, so the parts that matter here only exist in this file: the match is SCROLLED INTO VIEW by whatever holds
 // the block (a code block does not scroll on its own), the bar STICKS in view while the block is taller than the
-// panel, and the match is actually PAINTED through the highlight registry.
+// panel, and the match is actually PAINTED through the highlight registry. And where the block's TOOLBAR is (explain,
+// bench, copy): no button over a drawn character, and nothing moving under the pointer, on each surface that draws one.
 import { test, expect } from "./fake-log-fixture.mjs";
-import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
+import { launchExtension, configureExtension, waitForMl, openRunInSidebar, approveGates } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
 
@@ -11,6 +12,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Far taller than the panel, so the line searched for starts well below the fold.
 const LINES = 160;
 const EXEC_JS = [...Array(LINES)].map((_, i) => `const needle_${i + 1} = ${i + 1};`).join("\n") + `\nreturn needle_${LINES};`;
+
+// --- the find bar ---
 
 test("code block find: the match scrolls into view, the bar stays on screen, the match paints", async () => {
     const fake = await startFakeLlm({ model: "fake-model" });
@@ -70,7 +73,8 @@ test("code block find: the match scrolls into view, the bar stays on screen, the
         await block.click({ position: { x: 60, y: 30 } });
         await page.keyboard.press("Control+f");
         await expect(block.locator(".r-find")).toBeVisible();
-        expect(await block.locator(".code-tools").isVisible(), "the toolbar steps aside for the bar").toBe(false);
+        const tools = frame.locator(".astep.tool .io-bar > .code-tools").first();
+        await expect(tools, "the toolbar is on the switch's row, out of the bar's way").toBeVisible();
         // The query box takes focus on a timer after the bar mounts: typing before that lands in the block, not the box.
         await expect(block.locator(".r-find-q")).toBeFocused();
         await page.keyboard.type(`needle_${LINES - 10} `);
@@ -92,3 +96,140 @@ test("code block find: the match scrolls into view, the bar stays on screen, the
         site.stop?.();
     }
 });
+
+// --- the toolbar never lies over code ---
+
+// A first line with no space in it fills its whole row at any width, so a button over the block's corner covers it.
+const LONG = "x".repeat(300);
+const PY = `#${LONG}\ntotal = 1\ntotal`;
+const JS = `//${LONG}\nreturn document.title;`;
+const JS2 = `//${LONG}\nreturn document.title.length;`;
+
+/** Every button of a code toolbar against every drawn character of every code block: the characters covered. */
+const covered = (at) => at.evaluate(() => {
+    const boxes = [...document.querySelectorAll(".code-tools button")].map((b) => b.getBoundingClientRect()).filter((r) => r.width);
+    let hit = 0;
+    for (const pre of document.querySelectorAll("pre.code")) {
+        const clip = pre.getBoundingClientRect();
+        const w = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+        for (let t; (t = w.nextNode());) {
+            if (t.parentElement.closest(".tt-pop, .lno")) continue;
+            for (let i = 0; i < t.length; i++) {
+                const r = document.createRange();
+                r.setStart(t, i); r.setEnd(t, i + 1);
+                const c = r.getBoundingClientRect();
+                const left = Math.max(c.left, clip.left), right = Math.min(c.right, clip.right);
+                if (right <= left) continue;
+                if (boxes.some((b) => left < b.right - 0.5 && right > b.left + 0.5 && c.top < b.bottom - 0.5 && c.bottom > b.top + 0.5)) hit++;
+            }
+        }
+    }
+    return hit;
+});
+
+/** Each block stays where it is when the pointer arrives. */
+async function stillUnderPointer(page, at, label) {
+    const blocks = at.locator(".code-block");
+    for (let i = 0; i < await blocks.count(); i++) {
+        const block = blocks.nth(i);
+        await block.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await page.mouse.move(0, 0);
+        await sleep(250);
+        const rest = await block.boundingBox();
+        await block.hover({ position: { x: 20, y: rest.height - 8 } });
+        await sleep(250);
+        const over = await block.boundingBox();
+        expect(Math.abs(over.y - rest.y), `${label}: block ${i} did not move under the pointer`).toBeLessThan(0.5);
+    }
+}
+
+/** A finished run of a Python cell, an exec, its revision, and an answer that embeds the Python cell's code. */
+async function toolbarRun({ touch = false } = {}) {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const site = await startPageServer({});
+    // Touch: a finger as the only input, so `(hover: none)` holds. CDP's touch emulation does not set it in an extension tab.
+    const ext = await launchExtension(touch ? { args: ["--blink-settings=primaryPointerType=2,availablePointerTypes=2,primaryHoverType=1,availableHoverTypes=1"] } : {});
+    await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "overlay", autoApprovePython: true });
+    fake.setScript([
+        { tool: "python_exec", args: { code: PY, mode: "readonly" } },
+        { tool: "exec", args: { js: JS } },
+        { tool: "exec", args: { js: JS2, revises: "@tool:exec", changed: "the length" } },
+        { content: "The code:\n\n![the total](@tool:python_exec:in)" },
+    ]);
+    const page = await ext.context.newPage();
+    await page.setViewportSize({ width: 1400, height: 1000 });
+    await page.goto(site.url + "/");
+    await waitForMl(page);
+    approveGates(ext);
+    approveGates(ext, "exec");
+    await page.evaluate(() => {
+        window.__done = false;
+        window.ml.agent("total it", { approvalRouting: "both", extraTools: [window.ml.pythonTool()], toolTokens: true }).finally(() => { window.__done = true; });
+    });
+    await expect.poll(() => page.evaluate(() => window.__done), { timeout: 40_000 }).toBe(true);
+    const close = async () => { await ext.close(); fake.stop?.(); site.stop?.(); };
+    return { ext, page, close };
+}
+
+/** Open every folded group and step of a transcript. */
+async function openSteps(at) {
+    await expect(at.locator(".astep.tool, .astreak-head").first()).toBeVisible();
+    for (const head of await at.locator(".astreak:not(.expanded) > .astreak-head").all()) await head.click();
+    await expect(at.locator(".astep.tool")).toHaveCount(3);
+    for (let i = 0; i < 3; i++) {
+        const step = at.locator(".astep.tool").nth(i);
+        if (!(await step.locator(".astep-body").count())) await step.locator(".astep-head").click();
+    }
+    await sleep(600);
+}
+
+test("the toolbar in the panel is on the switch's row, the diff header or above an embed, never over code", async () => {
+    const run = await toolbarRun();
+    try {
+        const frame = await openRunInSidebar(run.page, { width: 700 });
+        await openSteps(frame);
+        await expect(frame.locator(".io-bar > .code-tools")).toHaveCount(2);
+        await expect(frame.locator(".r-diff-tools > .code-tools")).toHaveCount(1);
+        await expect(frame.locator(".tok-body .code-block > .code-tools")).toHaveCount(1);
+        await run.page.mouse.move(0, 0);
+        expect(await covered(frame), "no button over a character").toBe(0);
+        await stillUnderPointer(run.page, frame, "panel");
+        expect(await covered(frame), "nor with the pointer in the last block").toBe(0);
+    } finally { await run.close(); }
+});
+
+for (const [name, width, touch] of [["at desktop width", 1280, false], ["on a phone with touch", 390, true]]) {
+    test(`the toolbar in the reading view ${name} is on the step's own line, never over code`, async () => {
+        const run = await toolbarRun({ touch });
+        try {
+            const chat = await run.ext.context.newPage();
+            await chat.setViewportSize({ width, height: 900 });
+            await chat.goto(`chrome-extension://${run.ext.extensionId}/chat.html`);
+            await chat.locator(".chat-row").first().click();
+            await openSteps(chat);
+            expect(await chat.evaluate(() => matchMedia("(hover: none)").matches)).toBe(touch);
+            await expect(chat.locator(".astep-tools > .code-tools")).toHaveCount(2);
+            await expect(chat.locator(".io-bar > .code-tools")).toHaveCount(0);
+            expect(await covered(chat), "no button over a character").toBe(0);
+            // No strip of the toolbar's own between a step's head and its code.
+            const gap = await chat.locator(".astep.tool.tooled").first().evaluate((step) =>
+                step.querySelector(".code-block").getBoundingClientRect().top - step.querySelector(".astep-head").getBoundingClientRect().bottom);
+            expect(gap, "nothing but the step's own spacing above the block").toBeLessThan(16);
+            const tools = chat.locator(".astep-tools > .code-tools").first();
+            const opacity = () => tools.evaluate((el) => Number(getComputedStyle(el).opacity));
+            if (touch) {
+                expect(await opacity(), "shown with no hover").toBeGreaterThan(0);
+                await expect(chat.locator(".tok-body .code-tools button").first()).toBeVisible();
+                expect(await chat.locator(".tok-body .code-tools").evaluate((el) => getComputedStyle(el).position)).toBe("static");
+            } else {
+                await chat.mouse.move(0, 0);
+                await expect.poll(opacity, { message: "quiet at rest" }).toBe(0);
+                await tools.locator("button").last().focus();
+                await expect.poll(opacity, { message: "shown to the keyboard" }).toBe(1);
+                await tools.locator("button").last().blur();
+                await stillUnderPointer(chat, chat, "reading view");
+                expect(await covered(chat), "nor with the pointer in the last block").toBe(0);
+            }
+        } finally { await run.close(); }
+    });
+}

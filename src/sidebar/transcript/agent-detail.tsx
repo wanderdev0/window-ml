@@ -62,7 +62,7 @@ import { isRefusedPkgCard } from "../card/pkg-card-view";
 import { filesRuleAnswers } from "../card/files-rule-card-view";
 export { JsonNode, JtKey, jtPreview, type JsonSchemaNode } from "./json-tree";
 import { StepEditsRow } from "./step-edits-row";
-import { RenderPanel, OutputCell, SeenSplit, PlainOutput, StrippedInside, RanFor, RunningFor, inLineMap, type CodeCtx } from "./render-panel";
+import { RenderPanel, OutputCell, SeenSplit, PlainOutput, StrippedInside, RanFor, RunningFor, StepCodeTools, hostsCodeTools, inLineMap, type CodeCtx } from "./render-panel";
 import { ReplyBubble } from "./reply";
 import { noteLiveAnswer } from "./streaming-md";
 import { CodeExplain, IntentSentence, codeOf, intentFor } from "./summaries";
@@ -89,7 +89,7 @@ const slotOf = (label: string): "in" | "out" | undefined =>
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
  *  so a citation lands on the half it named. */
-export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args, limit }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown; limit?: StepLimit | null }) {
+export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args, limit, toolsInHead }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown; limit?: StepLimit | null; /** the step's head draws the code toolbar (the reading view, which has no switch row) */ toolsInHead?: boolean }) {
     const [showRaw, setShowRaw] = useRawView();   // rendered by default when a descriptor targets this block
     // The capped, scrollable, FINDABLE cell wraps the RAW view of either slot — which is the view you go to
     // in order to search for a token, and the one with no structure of its own to cap it. It is also where an
@@ -111,9 +111,13 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
                     same jump as the live rail, vertically. `reserve` holds its space until it's usable. */}
                 {render || reserve
                     ? <>
-                        <RawToggle raw={showRaw} onRaw={setShowRaw} disabled={!render}
-                            tips={render ? { rendered: "A debug visualisation for you — not shown to the model.", raw: "Exactly what the model sent/received. All it knows." } : { rendered: "Available once this step finishes.", raw: "Available once this step finishes." }} />
-                        {render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} args={args} /></ApprovalSurface.Provider>
+                        {/* The switch's row also holds the code's toolbar, at its right, so no button lies over code. */}
+                        <div class="io-bar">
+                            <RawToggle raw={showRaw} onRaw={setShowRaw} disabled={!render}
+                                tips={render ? { rendered: "A debug visualisation for you — not shown to the model.", raw: "Exactly what the model sent/received. All it knows." } : { rendered: "Available once this step finishes.", raw: "Available once this step finishes." }} />
+                            {render && ctx && !showRaw && !toolsInHead ? <StepCodeTools d={render} ctx={ctx} /> : null}
+                        </div>
+                        {render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} args={args} toolsHosted={!!ctx && hostsCodeTools(render)} /></ApprovalSurface.Provider>
                             /* RAW is shared by every tool and has no renderer-specific structure, so it
                                carries the DEFAULT anchor for the slot. A rendered view may declare a finer
                                one (python-in's code, python-out's value) and wins by being the visible
@@ -614,12 +618,18 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     const railed = focusMode.value;
     const sheetGrants = gate ? externalSheetGrant(st.arguments) : [];
     const showGrants = gate && hasPersistGrants(st.grants);
+    // Which step the In's code came from, and what it produced, so the block can ask the utility model about itself.
+    const codeCtx: CodeCtx | undefined = hash && st.seq != null ? { hash, seq: st.seq, result: st.result } : undefined;
+    // The chat page's reading view draws no `In:` row and no switch, so there the code's toolbar is on the step's head.
+    // `focusMode` is what re-renders this; `data-calm` is what tells the reading view from the panel's focus mode.
+    const toolsInHead = focusMode.value && document.documentElement.hasAttribute("data-calm");
+    const headTools = toolsInHead && open && codeCtx && inRender && hostsCodeTools(inRender) ? <StepCodeTools d={inRender} ctx={codeCtx} /> : null;
     return (
         // A batch of calls from one model answer enters as a short cascade rather than as a block: `slot` sets
         // each row's entrance delay on the custom property below (not `animationDelay`, which would also delay
         // a pending step's own `busy-fade` pulse).
         <div ref={rootRef} data-astep-seq={st.seq} data-rev={stepRev}
-            class={`astep tool${fresh ? " fresh" : ""}${dimmed ? " away" : ""}${open ? " open" : ""}${closing ? " closing" : ""}${handoff != null ? " handoff" : handed && open ? " handed" : ""}${inFlight ? " pending" : ""}${(awaiting || askWaiting) && !cut ? " awaiting" : ""}${st.approval ? (st.approval === "denied" ? " appr-no" : (st.approval === "skipped" || st.approval === "cancelled") ? " appr-skip" : " appr-yes") : ""}`}
+            class={`astep tool${headTools ? " tooled" : ""}${fresh ? " fresh" : ""}${dimmed ? " away" : ""}${open ? " open" : ""}${closing ? " closing" : ""}${handoff != null ? " handoff" : handed && open ? " handed" : ""}${inFlight ? " pending" : ""}${(awaiting || askWaiting) && !cut ? " awaiting" : ""}${st.approval ? (st.approval === "denied" ? " appr-no" : (st.approval === "skipped" || st.approval === "cancelled") ? " appr-skip" : " appr-yes") : ""}`}
             style={handoff ? { "--handoff-h": `${handoff}px` } : fresh && slot ? { "--in-delay": `${Math.min(slot, 5) * 45}ms` } : undefined}>
             <button class="astep-head" onClick={toggle}>
                 <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span>
@@ -652,6 +662,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                 {!open && inFlight && !awaiting && !askWaiting && !gateOnComputer(st) ? <span class={`astep-time${limit ? " always" : ""}`}><RunningFor since={st.ts} limit={limit} /></span> : null}
             </button>
             {dotOpens ? dot : null}
+            {headTools ? <div class="astep-tools">{headTools}</div> : null}
             {open
                 ? <div class={`astep-body${closing ? " closing" : ""}${railed ? " railed" : ""}`} ref={bodyRef}>
                     {/* The reading view's fold rail, as an open group has: the line that says where this call ends
@@ -669,9 +680,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                                the only place that holds both halves — the two RenderDescriptors are rendered
                                in separate blocks and neither can see the other. */
                             failLine={failLine}
-                            /* Which step this code came from, and what it produced — so the block can ask
-                               the utility model to annotate ITSELF. Only the step holds both halves. */
-                            ctx={hash && st.seq != null ? { hash, seq: st.seq, result: st.result } : undefined}
+                            ctx={codeCtx} toolsInHead={toolsInHead}
                             failed={stepFailed}
                             /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`): drawn on python_exec's code. */
                             pause={pausedSites(st, hash ?? undefined, live)}
