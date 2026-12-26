@@ -601,6 +601,7 @@ const GENRES = {
         "send-dedupe.test.mjs",
         "send-during-move-gates.test.mjs",
         "send-during-move.test.mjs",
+        "send-move-replaced.test.mjs",
         "send-refused-composer.test.mjs",
         "send-stopped.test.mjs",
     ] },
