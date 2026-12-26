@@ -1180,6 +1180,9 @@ function runCli(args, env = {}, cwd = ROOT) {
     return spawnCli(args, env, cwd).done;
 }
 
+/** A folder outside every checkout, so a `testslot.box` set on this one does not answer for the row. */
+const UNMARKED = TMP();
+
 test("the CLI refuses box flags it cannot validate before reading config or making a request", async () => {
     const box = await fakeBox();
     const dir = configFor(box.base);
@@ -1196,7 +1199,7 @@ test("the CLI refuses box flags it cannot validate before reading config or maki
         for (const [args, why] of cases) {
             const home = tempHomeDecoy();
             homes.push(home);
-            const r = await runCli(args, withPreload({ HOME: home, TEST_SLOT_BOX_DIR: dir, TEST_SLOT_DIR: TMP(), TEST_SLOT_BOX_TRACE: preload.trace }, preload));
+            const r = await runCli(args, withPreload({ HOME: home, TEST_SLOT_BOX_DIR: dir, TEST_SLOT_DIR: TMP(), TEST_SLOT_BOX_TRACE: preload.trace }, preload), UNMARKED);
             assert.equal(r.code, 2, args.join(" "));
             assert.match(r.stderr, why, args.join(" "));
             assert.ok(r.stderr.startsWith("test-slot.mjs: refused:") || r.stderr.startsWith("test-slot.mjs:"), args.join(" "));
@@ -2412,7 +2415,7 @@ test("the CLI refuses a browser shard it cannot validate, or one with a command,
             [["submit", "--shard", "1", "--", process.execPath, "-e", ""], /for run only/],
         ];
         for (const [args, why] of cases) {
-            const r = await runCli(args, { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: dir, TEST_SLOT_DIR: TMP() });
+            const r = await runCli(args, { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: dir, TEST_SLOT_DIR: TMP() }, UNMARKED);
             assert.equal(r.code, 2, args.join(" "));
             assert.match(r.stderr, why, args.join(" "));
         }
