@@ -35,8 +35,8 @@ runtime) and hash, and what the page offers for a session follows what its runti
   new-tab page or `about:blank` (2026-09-17). The agent runs as a
   background-hosted run (the loop in the service worker, DOM tools delegated to the bound tab). A third option,
   headless, is shown disabled as a placeholder: headless agents and subagents are deliberately deferred.
-  Proposed (2026-11-14): "No tab" replaces "New tab", a run with no page that gets one later
-  ([`TABLESS_RUN.md`](TABLESS_RUN.md)).
+  On the start page "No tab" replaces "New tab": a run with no page that gets one later
+  ([`TABLESS_RUN.md`](TABLESS_RUN.md), §The start page below).
 - **Plain chats live here too.** A conversation with no page tools needs no tab at all.
 - **One index across tabs.** The overlay and the DevTools panel show one tab's sessions; this page shows every session
   from every tab, plus saved ones. The background holds the index.
@@ -65,6 +65,27 @@ runtime) and hash, and what the page offers for a session follows what its runti
 - **The session list pane hides**, Gemini-style, on a wide layout only.
 - **Approvals are reused exactly.** Inline approval decisions are already accepted only from extension-origin senders,
   and this page is one. Nothing new to build.
+
+## The start page
+
+What the page shows with nothing open, and what the compose button opens. Implementation: `docs/dev/chat-page.md`
+§Starting a session from the page.
+
+- **Top to bottom: the kind, the box, where it runs.** An Agent | Chat switch, drawn when some runtime offers both, with
+  Agent the default. Under it the box: the text field, and a bottom row with `+` at the left and the model and send at
+  the right. Under the box a tray says where the run happens.
+- **The tray holds only what there is to choose.** The runtime, when more than one can start this kind; for an agent,
+  the page: "No tab" first, then the open tabs. A chat with one runtime has no tray.
+- **The form asks for no URL and opens no tab.** A run started with "No tab" opens the page it needs itself, with
+  `navigate` and its usual approval ([`TABLESS_RUN.md`](TABLESS_RUN.md)). A remembered "New tab" is read as "No tab".
+  Only a runtime whose runs cannot do that still lists "New tab", with its optional URL and the notice of a permission
+  it needs.
+- **The switch and the box do not move** when the kind changes or the tray comes, goes or grows.
+- **What a run with no tab can do is said on demand**, with no line under the row: in the "No tab" row's tooltip, and,
+  once "No tab" is picked, in an info button in the tray that opens on hover, on a key and on a tap. Choosing it is not
+  a warning state.
+- **One layout at every width.** At phone width the top bar holds the way back alone; the model stays in the box.
+- **The phone app's start screen is not this one yet**: it keeps its own layout until its own change.
 
 ## Resuming a saved session on a new page
 
