@@ -754,6 +754,7 @@ const GENRES = {
         "redteam-python-read-csv.test.mjs",
         "redteam-python-regex-backtrack.test.mjs",
         "redteam-python-sandbox.test.mjs",
+        "redteam-python-table-shape.test.mjs",
         "redteam-python-table.test.mjs",
         "redteam-shared-packages-realm.test.mjs",
         "redteam-shared-packages-window.test.mjs",
