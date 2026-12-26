@@ -786,3 +786,16 @@ export function parseTemplate(src: string): { root: PNode | null; extra: PNode |
     }
     return { root, extra, statement: null };
 }
+
+/**
+ * Where the one JSX element that opens a text ends, for a reader that finds JSX among JavaScript (sw/exec-source.ts).
+ * A fragment is not an element. Throws ViewParseStop where the text is not an element this parser reads.
+ * @param src text whose first character is the element's `<`
+ * @returns the offset just past the element
+ */
+export function jsxElementEnd(src: string): number {
+    const p = new Parser(src);
+    const n = p.jsx();
+    if (n.type !== "JSXElement") p.stop(0, "a fragment is not one element");
+    return p.i;
+}

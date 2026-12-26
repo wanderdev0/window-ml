@@ -127,6 +127,57 @@ test("button #3 (HUD card): plain Enter approves WITHOUT persisting (Keep is onl
     assert.equal(msg.persist, false, "…but does NOT persist — Keep requires the deliberate combo");
 });
 
+// --- the HUD card over an unquoted JSX template: its box opens the source, and the preview's keys answer no gate ---
+
+test("HUD card: the template's box opens the model's source, and Enter or Escape there neither approves nor denies", async () => {
+    const w = await loadSidebarWorld();
+    await w.raw({ __mlSidebarSurface: "card" });
+    await w.dispatch(agentStart("tplcard", "draw a card"));
+    const from = "(d) => <p>\n  {d.title}\n</p>", text = `return ml.view.compile(${JSON.stringify(from)});`, start = text.indexOf('"');
+    await w.dispatch(agentStep("tplcard", 1, { seq: 1, pending: true, awaitingApproval: true, tool: "exec", arguments: { js: `return ml.view.compile(${from});` },
+        renderIn: { type: "code", text, lang: "javascript", format: true, templates: [{ start, end: start + JSON.stringify(from).length, from }] } }));
+    await w.flush();
+    const posted = [];
+    w.window.postMessage = (d) => posted.push(d);
+    const approvals = () => posted.filter((m) => m.__mlSidebarApp === "approval");
+    const key = (el, k) => el.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, composed: true }));
+
+    const box = w.shadow.querySelector('.action-codeblk .tpl-box[role="button"]');
+    assert.ok(box, "the card's code has the box");
+    key(box, "Enter");
+    await w.tick();
+    const body = w.shadow.querySelector(".tpl-pop .tpl-pop-body");
+    assert.equal(body.querySelector("pre code").textContent, from);
+    key(body, "Enter");
+    key(body, "Escape");
+    await w.tick();
+    sameNodeLoose(w.shadow.querySelector(".tpl-pop"), null);
+    assert.equal(approvals().length, 0);
+    key(box, "Escape");
+    assert.equal(approvals()[0]?.decision, false, "with the preview closed, Escape is the card's deny again");
+});
+
+test("HUD card: a direction or zero-width character is marked in the template's preview as it is in the code", async () => {
+    for (const [i, ch] of ["\u202e", "\u200b"].entries()) {
+        const w = await loadSidebarWorld();
+        await w.raw({ __mlSidebarSurface: "card" });
+        const hash = `tplctl${i}`, from = `(d) => <p>\n  a${ch}b\n</p>`, text = `return ml.view.compile(${JSON.stringify(from)});`, start = text.indexOf('"');
+        await w.dispatch(agentStart(hash, "draw a card"));
+        await w.dispatch(agentStep(hash, 1, { seq: 1, pending: true, awaitingApproval: true, tool: "exec", arguments: { js: "x" },
+            renderIn: { type: "code", text, lang: "javascript", format: true, templates: [{ start, end: start + JSON.stringify(from).length, from }] } }));
+        await w.flush();
+        const box = w.shadow.querySelector('.action-codeblk .tpl-box[role="button"]');
+        const inCode = [...w.shadow.querySelectorAll(".action-codeblk .tpl-box .ctl-mark")].map((m) => m.textContent);
+        assert.equal(inCode.length, 1, "marked in the code");
+        box.dispatchEvent(new w.window.MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
+        await w.tick();
+        const shown = w.shadow.querySelector(".tpl-pop pre code");
+        assert.deepEqual([...shown.querySelectorAll(".ctl-mark")].map((m) => m.textContent), inCode);
+        assert.ok(!shown.textContent.includes(ch), "no raw character left");
+        assert.equal(w.shadow.querySelector(".tpl-pop-sub").textContent, "turned into text");
+    }
+});
+
 // --- the HUD card's deny with a note: what the transcript's split Deny offers, in the card foot --------------
 
 /** A HUD card with one pending click gate, and the approval messages it posts. */
