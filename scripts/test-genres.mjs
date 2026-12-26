@@ -327,6 +327,17 @@ const GENRES = {
             "survey-hints.test.mjs",
         ],
     },
+    // An approved exec of a run: its route, and the names that last across execs (docs/spec/ONE_EXECUTOR.md section 9).
+    exec: {
+        about: "an approved exec: which world it runs in, the names it leaves for later execs, its label and its trace",
+        files: [
+            "exec-names-scope.test.mjs",
+            "exec-names.test.mjs",
+            "exec-page-label.test.mjs",
+            "exec-trace.test.mjs",
+            "exec-world.test.mjs",
+        ],
+    },
     // The read-only exec dialect: the parser and mediated evaluator, and each member a survey may call for free
     // (`ml.pipe`, `ml.jsonPath`, `ml.current`). Four files, so a change to the dialect has its own suite; its rule
     // (adversarial + halting + failure tests on every extension) is in AGENTS.md.

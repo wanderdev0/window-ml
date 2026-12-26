@@ -12,6 +12,7 @@
 // source); what it needs from the worker mid-script (a re-pipe, a stored table's columns) is asked over a channel only
 // that world holds, answered for that call alone (iso-channel.ts).
 
+import { namesBody, namesPrelude, takesPart, type NamesCall, type NamesReport } from "./js-scope";
 import type { AnswerCuts } from "./page-tool-text";
 import { parse } from "acorn";
 import type { PreRead } from "../pointers/named-reads";
@@ -47,10 +48,14 @@ export interface IsolatedBindings { reads: readonly PreRead[]; current?: ExecCur
     /** `ml.dynamicTools` is bound: the call's server asks for and performs the run's server tools (sw-ml-dynamic.ts). */
     dynamicTools?: boolean;
     /** `ml.settings()`'s entries, read for this exec (sw-change-setting.ts `settingEntries`); only in a run the worker built. */
-    settings?: Record<string, unknown> }
+    settings?: Record<string, unknown>;
+    /** The script's part in the names that last across the run's execs (js-scope.ts). Absent: it has none. */
+    names?: NamesCall }
 
 /** What a run of the wrapper returns, the shape `cdpEval` reports. */
-export type IsolatedResult = { ok: true; value: string; logs: string[]; dropped: number } | { error: string };
+export type IsolatedResult = ({ ok: true; value: string; logs: string[]; dropped: number } | { error: string }) & {
+    /** What it left of the run's names, when it took part in them. */
+    names?: NamesReport };
 
 /** The read-only helpers an isolated exec is given, the page's own functions from the kit (isolated-kit.ts `helpers`). */
 export const ISOLATED_HELPERS = ["queryAll", "a11y", "pipe", "schema", "range"] as const;
@@ -252,6 +257,7 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
         return k in t ? t[k] : __no(k);
     }, set() { return false; } });
     const state = (globalThis.__mlState ??= {});
+    ${takesPart(b.names) ? namesPrelude(n, b.names.max) : ""}
     // \`console\` is a parameter of the script bound to this collector, as in the main world (tools.ts): the world's own
     // console is never replaced, and a line after the call returns goes to it.
     const __logs = [], __M = ["log", "info", "warn", "error", "debug"], __N = console, __C = Object.create(null);
@@ -261,12 +267,12 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
     try {
         const __v = await (async (ml, state, console) => ${inner})(ml, state, __C);
         const __vs = __v === undefined ? "(undefined)" : (typeof __v === "string" || __v instanceof String) ? String(__v) : (typeof Element !== "undefined" && __v instanceof Element) ? __v.outerHTML.slice(0, 2000) : (() => { try { return JSON.stringify(__v); } catch { return String(__v); } })();
-        return { __mlWrapped: true, v: __vs, logs: __logs, dropped: __d };
+        return { __mlWrapped: true, v: __vs, logs: __logs, dropped: __d${takesPart(b.names) ? `, names: __names.end(${JSON.stringify(n)})` : ""} };
     } catch (e) {
         // The error's own text, never \`e.stack\`: its frames are the extension's file paths, which the model pays for and
         // cannot act on.
         let __e; try { __e = String(e); } catch { __e = "a value that cannot be printed"; }
-        return { __mlWrapped: true, threw: __e, logs: __logs, dropped: __d };
+        return { __mlWrapped: true, threw: __e, logs: __logs, dropped: __d${takesPart(b.names) ? `, names: __names.end(${JSON.stringify(n)})` : ""} };
     } finally { __on = false; }
 })()`;
 }
@@ -301,15 +307,21 @@ export function unquotedJsx(code: string, error: string): boolean {
 }
 
 /** The two forms, as `cdpEval` tries them: a trailing expression (its value), then a statement body that returns its
- *  last expression. */
-const forms = (code: string): [string, string] => [`(${code.trim().replace(/;\s*$/, "")})`, `{ ${returnLastExpression(code)}\n}`];
+ *  last expression. A script that takes part in the run's names has been parsed, so its form is known and is both. */
+const forms = (code: string, c: NamesCall | undefined, n: string): [string, string] => {
+    const expr = code.trim().replace(/;\s*$/, "");
+    if (!takesPart(c)) return [`(${expr})`, `{ ${returnLastExpression(code)}\n}`];
+    const body = namesBody(c.names.form === "expression" ? expr : returnLastExpression(code), c, n);
+    return [body, body];
+};
 
-type Wrapped = { __mlWrapped: true; v?: string; threw?: string; logs: string[]; dropped?: number };
+type Wrapped = { __mlWrapped: true; v?: string; threw?: string; logs: string[]; dropped?: number; names?: NamesReport };
 
 /** A wrapped value as the caller's result. */
 function unwrap(w: Wrapped): IsolatedResult {
-    if (w.threw !== undefined) return { error: `The exec threw: ${w.threw}${w.logs.length ? `\nconsole:\n${w.logs.join("\n")}` : ""}` };
-    return { ok: true, value: w.v ?? "(undefined)", logs: Array.isArray(w.logs) ? w.logs : [], dropped: typeof w.dropped === "number" ? w.dropped : 0 };
+    const names = w.names ? { names: w.names } : {};
+    if (w.threw !== undefined) return { ...names, error: `The exec threw: ${w.threw}${w.logs.length ? `\nconsole:\n${w.logs.join("\n")}` : ""}` };
+    return { ...names, ok: true, value: w.v ?? "(undefined)", logs: Array.isArray(w.logs) ? w.logs : [], dropped: typeof w.dropped === "number" ? w.dropped : 0 };
 }
 
 const isWrapped = (x: unknown): x is Wrapped => !!x && typeof x === "object" && (x as Wrapped).__mlWrapped === true;
@@ -350,7 +362,7 @@ export async function runInUserScriptWorld(tabId: number, documentId: string, ru
     };
     try {
         await us.configureWorld({ worldId, messaging: !!onStream || !!serve });
-        const [expr, body] = forms(code);
+        const [expr, body] = forms(code, b.names, n);
         let out: unknown;
         try { out = await run(expr); } catch { out = undefined; }
         if (!isWrapped(out) && hooks.stopped?.()) return { error: TURN_STOPPED };
@@ -443,7 +455,7 @@ export async function runInCdpWorld(tabId: number, documentId: string, runId: st
         const evaluate = (inner: string) => chrome.debugger.sendCommand(target, "Runtime.evaluate",
             { expression: isolatedWrapper(inner, b, n, stream, ask) + sourceUrlTail(hooks.tag), contextId, awaitPromise: true, returnByValue: true, userGesture: true }) as Promise<EvalResult>;
         const syntaxErr = (r: EvalResult) => /SyntaxError/.test(r?.exceptionDetails?.exception?.description || r?.exceptionDetails?.text || "");
-        const [expr, body] = forms(code);
+        const [expr, body] = forms(code, b.names, n);
         if (hooks.stopped?.()) return { error: TURN_STOPPED };
         let r = await evaluate(expr);
         if (syntaxErr(r)) { if (hooks.stopped?.()) return { error: TURN_STOPPED }; r = await evaluate(body); }
