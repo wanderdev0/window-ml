@@ -258,10 +258,10 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
   page is adopted. The run carries no `pageOrigin`, `pageUrl` or `pageTitle`, and its page context is one line
   saying it has no page. Its session row has no `page`, and `background.noTab` is set from the start.
 - **The form**: the start page's tab picker offers "No tab" after "New tab" where the runtime has the capability. The
-  resume dialog does not offer it (step 4). A line under the row says what the run can and cannot do, and that
-  `ml.sh` works only from a Python cell, which asks on every call. The pick is remembered per runtime like any other.
-  A remembered "No tab" on a runtime that no longer offers it falls back to the usual first guess. The phone's
-  start sheet does not offer it yet.
+  resume dialog does not offer it (step 4). The row's tooltip, and an info button once it is picked, say what the run
+  can and cannot do (CHAT_PAGE.md §The start page). The pick is remembered per runtime like any other. A remembered "No
+  tab" on a runtime that no longer offers it falls back to the usual first guess. The phone's start sheet does not offer
+  it yet.
 - **Three gaps e3's red team found on #2106, closed here**: `chat_metadata` is answered by the loop, so it no
   longer reads as needing a page. A highlight or a screenshot of a session held with no tab is refused before
   anything is sent to the sentinel. `senderOwnsRun` takes a sender with no tab only when its URL is this

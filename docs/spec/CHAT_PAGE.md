@@ -63,6 +63,24 @@ runtime) and hash, and what the page offers for a session follows what its runti
 - **Approvals are reused exactly.** Inline approval decisions are already accepted only from extension-origin senders,
   and this page is one. Nothing new to build.
 
+## The start page
+
+What the page shows with nothing open, and what the compose button opens. Implementation: `docs/dev/chat-page.md`
+§Starting a session from the page.
+
+- **Top to bottom: the kind, the box, where it runs.** An Agent | Chat switch, drawn when some runtime offers both, with
+  Agent the default. Under it the box: the text field, and a bottom row with `+` at the left and the model and send at
+  the right. Under the box a tray says where the run happens.
+- **The tray holds only what there is to choose.** The runtime, when more than one can start this kind; for an agent,
+  the page: an open tab, a new tab with an optional URL, or no tab where the runtime offers it. A new tab's URL field
+  and the notice of a permission it needs are in the tray too. A chat with one runtime has no tray.
+- **The switch and the box do not move** when the kind changes or the tray comes, goes or grows.
+- **What a run with no tab can do is said on demand**, with no line under the row: in the "No tab" row's tooltip, and,
+  once "No tab" is picked, in an info button in the tray that opens on hover, on a key and on a tap. Choosing it is not
+  a warning state.
+- **One layout at every width.** At phone width the top bar holds the way back alone; the model stays in the box.
+- **The phone app's start screen is not this one yet**: it keeps its own layout until its own change.
+
 ## Resuming a saved session on a new page
 
 From the agent's side, resuming on a different page is a navigation: everything in its context describes the old
