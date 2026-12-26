@@ -97,9 +97,10 @@ async function setup(config = {}, o = {}) {
             async start(script, task = "look at the page") {
                 fake.setScript(script);
                 const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, page.url());
+                // In front before the run starts: setup opened the chat page last, and the first call may read the focus.
+                await page.bringToFront();
                 const started = await ext.sw.evaluate(({ id, text }) => globalThis.__mlStartUserRunForTest(id, { task: text, surface: "hud", hud: "quiet", stream: true, maxSteps: 40 }, { approvalRouting: "both" }), { id: tabId, text: task });
                 run.hash = started.hash;
-                await page.bringToFront();
             },
             /** Wait for the model to have been asked `n` times and for the turn to end. */
             async finished(n, timeout = 90_000) {
