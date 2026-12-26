@@ -1737,7 +1737,7 @@ test("the usage chart's hover overlay lies on its plot at a desktop's width", as
     await page.getByRole("menuitem", { name: "Summary" }).click();
     const dialog = page.getByRole("dialog").last();
     await expect(dialog).toBeVisible();
-    await dialog.getByRole("tab", { name: "Resources" }).click();
+    await dialog.getByRole("tab", { name: "Usage" }).click();
     const plot = dialog.locator(".sum-chart .sum-plot");
     await expect(plot).toBeVisible();
     // Wait for the ResizeObserver to widen the figure past the 320 default.
@@ -4375,8 +4375,7 @@ test("a run with no tab shows a banner, keeps the composer, and the page pick in
     await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
 
     await setBackground(page, CAPPED, { running: 1, waiting: 0, noTab: true });
-    await expect(page.locator(".chat-notab")).toContainText("This run has no tab. 1 running in background. A result is read at its next turn.");
-    await expect(page.locator(".chat-notab")).toContainText("A message sent here starts its next turn, with no page.");
+    await expect(page.locator(".chat-notab")).toHaveText("This run has no tab. 1 running in background. A result is read at its next turn.");
     // The banner says; the chip acts. "Bring it here" is gone.
     await expect(page.locator(".chat-notab button")).toHaveCount(0);
     await page.locator(".chat-lede-sub .chat-pagepick-go").click();
@@ -4457,8 +4456,8 @@ test("the first send to a run whose tab closed resumes it with no tab; a refused
     await box.press("Enter");
     await expect.poll(sent).toEqual(["session.resume", "session.resume", "session.send"]);
     await expect(box).toHaveValue("");
-    await expect(page.locator(".chat-notab")).toContainText("This run has no tab.");
     await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
+    await expect(page.locator(".chat-notab")).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -4512,8 +4511,8 @@ test("the attach form on a run with a tab says what a detach keeps once No tab i
 test("a device without the grant to resume gets no page picker and no Bring it here", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { grants: [{ scope: "view" }] }));
-    await setBackground(page, CAPPED, { running: 0, waiting: 0, noTab: true });
-    await expect(page.locator(".chat-notab")).toHaveText("This run has no tab.");
+    await setBackground(page, CAPPED, { running: 1, waiting: 0, noTab: true });
+    await expect(page.locator(".chat-notab")).toHaveText("This run has no tab. 1 running in background. A result is read at its next turn.");
     await expect(page.locator(".chat-pagepick-go")).toHaveCount(0);
     await expect(page.locator(".chat-notab button")).toHaveCount(0);
     expect(errors).toEqual([]);
@@ -4636,12 +4635,29 @@ test("compact: the header's page pick opens the attach form, and the composer ho
     await page.close();
 });
 
-test("a no-tab run whose composer is drawn says a message starts its next turn", async () => {
+test("a no-tab run draws its banner only while tasks are outstanding, and keeps the composer without it", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED_HERE)}`);
     // CAPPED_HERE has its tab, so canResume is false and the composer stands; noTab on it is the held-with-no-tab case.
-    await setBackground(page, CAPPED_HERE, { running: 0, waiting: 0, noTab: true });
-    await expect(page.locator(".chat-notab")).toHaveText(/This run has no tab\. A message sent here starts its next turn, with no page\./);
+    // The banner is each update's sign of arrival, so every absence below is checked after one that drew it.
+    await setBackground(page, CAPPED_HERE, { running: 1, waiting: 0, noTab: true });
+    await expect(page.locator(".chat-notab")).toBeVisible();
+    await page.evaluate(([key]) => globalThis.__chatFake.updateSummary(key, { page: { url: "https://shop.example.com/" }, background: { running: 0, waiting: 0, noTab: true } }), [CAPPED_HERE]);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
+    await expect(page.locator(".chat-notab")).toHaveCount(0);
     await expect(page.locator(".composer")).toBeVisible();
+    await setBackground(page, CAPPED_HERE, { running: 0, waiting: 1, noTab: true });
+    await expect(page.locator(".chat-notab")).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("an idle no-tab run on a runtime with no page pick says so to a view-only device, with no button", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED_HERE)}`);
+    await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { grants: [{ scope: "view" }], capabilities: { chat: true, agent: true } }));
+    await setBackground(page, CAPPED_HERE, { running: 0, waiting: 0, noTab: true });
+    await expect(page.locator(".chat-notab")).toHaveText("This run has no tab.");
+    await expect(page.locator(".chat-notab button")).toHaveCount(0);
+    await expect(page.locator(".chat-pagepick-go")).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();
 });

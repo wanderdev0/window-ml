@@ -30,6 +30,7 @@ tools/annotate-preview.html
 tools/legend-notebook.html
 pyodide-wheels
 pyodide-core
+/gfm-reader
 
 # Playwright E2E output
 test-results/

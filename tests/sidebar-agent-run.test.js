@@ -634,6 +634,32 @@ test("a resume divider says what the run's Python kept, under the seam, and a na
     assert.equal(lines[2].textContent, "Python: started fresh; why is not recorded");
 });
 
+test("the calm view draws no line for an ordinary resume, the divider for another page, the Python line for lost names; the dev view draws all", async () => {
+    const t0 = Date.now();
+    const A = "https://a.example/", B = "https://b.example/";
+    for (const calm of [true, false]) {
+        const w = await loadSidebarWorld(calm ? { local: { ml_debug_focus: true } } : undefined);
+        await w.dispatch({ ...agentStart("res8", "t"), ts: t0 });
+        await w.dispatch({ ...agentResult("res8", "Done.", 1), ts: t0 + 2 });
+        const note = (n, over) => ({ kind: "session-resumed", id: `res8-r${n}`, ts: t0 + n * 60_000, save: false, session: { hash: "res8", turn: 0 }, fromUrl: A, afterMs: 60_000, dropped: ["approval grants"], ...over });
+        await w.dispatch(note(1, { python: { kept: { count: 3 } } }));   // ordinary: no tab, names kept
+        await w.dispatch(note(2, { url: B }));                          // another page
+        await w.dispatch(note(3, { url: A, python: { gone: true } }));  // names lost
+        w.shadow.querySelector(".row").click();
+        await w.tick();
+        const text = (sel) => [...w.shadow.querySelectorAll(sel)].map((e) => e.textContent);
+        const dividers = text(".resume-divider"), python = text(".resume-python");
+        if (calm) {
+            assert.deepEqual(dividers, ["resumed on b.example"]);
+            assert.deepEqual(python, ["Python: started fresh; why is not recorded"]);
+        } else {
+            assert.equal(dividers.length, 3);
+            assert.ok(dividers.every((d) => / · after 1m/.test(d)), dividers.join(" | "));
+            assert.deepEqual(python, ["Python: kept 3 names", "Python: started fresh; why is not recorded"]);
+        }
+    }
+});
+
 test("agent run: two resumes are two dividers, and a repeat of one is not", async () => {
     const w = await loadSidebarWorld();
     const t0 = Date.now();
