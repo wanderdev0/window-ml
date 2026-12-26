@@ -112,7 +112,7 @@ const FENCE_RUN = /`{3}|~{3}/, BLANK = /^[ \t\r]*$/;
 /** The line under a table's head. */
 const hasTable = (md: string): boolean => md.split("\n").some((l) => /[|:]/.test(l) && /^[\s>]*\|?\s*:?-+:?\s*(?:\|[\s:|-]*)?$/.test(l));
 /** A reference's own line, `[name]: address`: an address or a name could take a fence or a backtick. */
-const DEFINES = /(?:^|\n)[ \t>*+\-\d.)]*\[(?:\\[\s\S]|[^[\]\\])*\]:/;
+const DEFINES = /(?:^|\n)(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*\[(?:\\[\s\S]|[^[\]\\])*\]:/;
 
 /**
  * Read words for what every Markdown reader takes as code.
@@ -163,27 +163,18 @@ export function withoutTags(md: string): string {
     return r.sure || !FENCE_RUN.test(words) ? r.text : r.text.split("\n").map((l) => `> ${l}`).join("\n");
 }
 
-/** What opens or closes a formula, which the print document reads before code. */
-const FORMULA = /\$|\\[()[\]]/;
+/** One word of a plain value: letters and digits, joined by a single point, comma, hyphen, plus or underscore, or by a colon
+ *  between digits; a sign before a number, and a percent sign, a point, a comma or a colon after it. */
+const PLAIN_WORD = /^(?:[+-](?=\d))?[\p{L}\p{N}]+(?:(?:[.,+_-]|(?<=\d):(?=\d))[\p{L}\p{N}]+)*%?[.,:]?$/u;
 
 /**
- * Whether a value written as a code span can stand in the model's words and be one for every reader.
- * @param before the words it would follow, since the last block
- * @param after what would follow it
+ * Whether a cited value can stand in the model's sentence: only a plain one, whose characters make no markup even where
+ * the words around it take its code span apart. Any other value gets a block of its own. A
+ * numbered item's start and a `www.` address are made of plain characters too, and are not plain.
  * @param value the value
- * @param whole the whole answer, which says whether it holds a table
  */
-export function spanStands(before: string, after: string, value: string, whole: string): boolean {
-    const table = hasTable(feeds(whole));
-    if (/[`\\]$/.test(before) || after.startsWith("`")) return false;
-    // A pipe splits a table's cell, and readers part on what is a table; the print document's reader knows spans of one
-    // backtick only; and a formula from outside the value could end inside it.
-    if (/[`|]/.test(value) || before.split(/\n[ \t\r]*\n/).at(-1)!.includes("``")) return false;
-    if (FORMULA.test(value) && FORMULA.test(before + after + whole)) return false;
-    const last = before.slice(before.lastIndexOf("\n") + 1);
-    // The value's own line is not blank, whatever stands before it.
-    return !read(`${before}x`, table).open && !TAKES.test(last.replace(WHOLE, ""));
-}
+export const standsInSentence = (value: string): boolean =>
+    value.split(" ").every((w) => PLAIN_WORD.test(w)) && /[\p{L}\p{N}%]$/u.test(value) && !/^\d+\. |www\./i.test(value);
 
 /**
  * Take text as Markdown. For four things only: the model's answer, its thought, its reasoning, and the person's own

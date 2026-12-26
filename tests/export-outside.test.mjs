@@ -11,7 +11,7 @@ import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before t
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
 const { serializeSessionJson } = await import("../src/sidebar/export/export-json.ts");
 const { markdown } = await import("../src/sidebar/format.ts");
-const { codeSpan, spanStands, withoutTags } = await import("../src/sidebar/export/export-text.ts");
+const { codeSpan, standsInSentence, withoutTags } = await import("../src/sidebar/export/export-text.ts");
 const ts = (await import("@ts-morph/common")).ts;
 import { readFileSync, readdirSync } from "node:fs";
 
@@ -193,26 +193,62 @@ test("the same arrangements, read by GitHub's reader", { skip: NO_GFM }, () => {
     assert.deepEqual(all.filter((_, i) => letThrough(html[i])).slice(0, 5).map((x) => x.said), [], `seed ${SEED}`);
 });
 
-const VALUES = ["**evil**", "**evil** | **evil**", "`**evil**", "x ` **evil**", "\\ **evil**", "a$ **evil**", "a$$ **evil**", "a\\) **evil**", "a\\] **evil**"];
-/** Arrangements around a cited value, those where it stands in the sentence: the parts, and the words. */
-function citesArranged(count) {
-    const { make, next } = arranger(PIECES), out = [];
-    for (let i = 0; i < count; i++) {
-        const before = make(1, 12), after = make(1, 8), value = VALUES[next(VALUES.length)];
-        if (spanStands(before, after, value, `${before}${CITED}${after}`)) out.push({ parts: [before, value, after], words: before + codeSpan(value) + after });
-    }
-    assert.ok(out.length > 1000, `control: values stood in the sentence ${out.length} times`);
-    return out;
-}
+/** Values that stand in the sentence, by what a reader could take each for. */
+const PLAIN = ["42", "-5", "+3.14", "1,234.5", "50%", "12:30:45", "2026-12-26", "a_b_c.py", "read-only", "done. ok", "Total: 5, of 7", "ok", "1.5 kg", "naïve"];
+/** Values that do not, each with something a reader could act on. */
+const NOT_PLAIN = [V, "**x**", "a|b", "a`b", "a$b", "$x$", "\\(x\\)", "a\\", "<b>", "[x]", "a[0]", "{\"a\":1}", "(x)", "a/b", "https://x.example", "www.x.example", "see www.x.example", "WWW.x.example", "a--b", "a__b", "nullwww.x", "done.", "-x", "a@b.example", "#1", "> x", "- x", "+ x", "* x", "1. x", "1.", "---", ":-:", "_x_", "__x__", "~x~", "&lt;", "x!", "a=b", "a  b", " a", "a ", "a\nb", "a\tb", "a\rb", "http:x", "@@IS0@@", ":smile:", ""];
 
-test("no arrangement around a cited value that stands in the sentence makes markup of the value", () => {
-    const bad = citesArranged(40000).filter(({ words }) => /<strong>/.test(new Marked().parse(withoutTags(words))) || /<strong>/.test(markdown(words, { math: true })));
-    assert.deepEqual(bad.slice(0, 5).map((x) => x.parts), [], `seed ${SEED}`);
+test("a plain value stands in the sentence, and any other is a code block of its own, in both exports", () => {
+    for (const value of PLAIN) {
+        assert.ok(standsInSentence(value), value);
+        assert.ok(serializeSession(citing(`it is ${CITED} now`, value)).md.includes(`\nit is \`${value}\` now\n`), value);
+    }
+    for (const value of NOT_PLAIN) {
+        assert.ok(!standsInSentence(value), JSON.stringify(value));
+        const s = citing(`it is ${CITED} now`, value), { md } = serializeSession(s);
+        assert.ok(md.includes(`\nit is \n\n${"`".repeat(3)}\n${value}\n${"`".repeat(3)}\n\n now\n`), JSON.stringify(value));
+        const doc = new JSDOM(sessionToHtml(s, "run")).window.document;
+        assert.ok([...doc.querySelectorAll("pre.code")].some((c) => c.textContent === value.replace(/\r/g, "\n")), `print: ${JSON.stringify(value)}`);
+    }
 });
 
-test("the same arrangements around a cited value, read by GitHub's reader", { skip: NO_GFM }, () => {
-    const all = citesArranged(40000), html = readAsGitHub(all.map((x) => withoutTags(x.words)));
-    assert.deepEqual(all.filter((_, i) => /<strong>/.test(html[i])).slice(0, 5).map((x) => x.parts), [], `seed ${SEED}`);
+/** The markup of a page, as the names of its tags in order. */
+const markupOf = (html) => (html.match(/<\/?(?:a|strong|em|del|h\d|li|ul|ol|table|t[hdr]|thead|tbody|blockquote|hr|img|code|pre|p|input|sup|section)\b/g) || []).join("");
+/** Arrangements around a plain value, with its code span whole, broken (its backticks are text), and gone. */
+function citesArranged(count) {
+    const { make, next } = arranger(PIECES);
+    return Array.from({ length: count }, () => {
+        const before = make(1, 12), after = make(1, 8), value = PLAIN[next(PLAIN.length)];
+        return { parts: [before, value, after], value, forms: (v) => [before + codeSpan(v) + after, `${before}\\\`${v}\\\`${after}`, `${before} ${v} ${after}`] };
+    });
+}
+/** A value's words, each as a plain word of its length that no reader acts on (`marked` ends a list by a line's length too). */
+const neutral = (value) => value.replace(/\S/g, "z");
+/** A formula of the model's own around the value that does not parse, with it or with the plain word: shown as it is written. */
+const UNDRAWN = /class="katex-error"/;
+/** The arrangements where the value makes markup that neutral words in its place do not, as `read` reads them. */
+function valueMakes(all, read) {
+    const docs = all.flatMap((x) => [...x.forms(x.value), ...x.forms(neutral(x.value))]), html = read(docs), bad = [];
+    all.forEach((x, i) => { for (let f = 0; f < 3; f++) if (!UNDRAWN.test(html[i * 6 + f] + html[i * 6 + 3 + f]) && markupOf(html[i * 6 + f]) !== markupOf(html[i * 6 + 3 + f])) bad.push([["whole", "broken", "gone"][f], ...x.parts]); });
+    return bad.slice(0, 5);
+}
+
+/** Words as the print document draws them; KaTeX's warnings about a formula made of scraps are not this test's. */
+function printed(words) {
+    const { warn } = console;
+    console.warn = () => {};
+    try { return markdown(words, { math: true }); } finally { console.warn = warn; }
+}
+
+test("no arrangement around a plain value makes markup of it, with its code span whole, broken or gone", () => {
+    const all = citesArranged(6000);
+    assert.deepEqual(valueMakes(all, (docs) => docs.map((d) => new Marked().parse(withoutTags(d)))), [], `the Markdown file, seed ${SEED}`);
+    assert.deepEqual(valueMakes(all, (docs) => docs.map(printed)), [], `the print document, seed ${SEED}`);
+    assert.ok(valueMakes([{ value: "**x**", parts: [], forms: (v) => [v, v, v] }], (docs) => docs.map((d) => new Marked().parse(d))).length, "control: a value that is markup is found");
+});
+
+test("the same arrangements around a plain value, read by GitHub's reader", { skip: NO_GFM }, () => {
+    assert.deepEqual(valueMakes(citesArranged(6000), (docs) => readAsGitHub(docs.map((d) => withoutTags(d)))), [], `seed ${SEED}`);
 });
 
 /** Every string of a session's JSON export. */
@@ -243,6 +279,8 @@ const EDGES = (T) => ({
     "a tag right after a www address": "www.x.example/" + T,
     "a backslash and a tag after a bare address": "https://x.example/\\" + T,
     "a fence line that is a reference's address": "[a]:\n```js\n" + T + "\n```",
+    "a fence line that is the address of a reference with a bracket in its name": "[a\\]b]:\n```js\n" + T + "\n```",
+    "a backtick after an address behind an escaped bracket": "\\<https://x.example/>`" + T + "`",
     "a backtick in a reference's name": "[x][r`f] " + T + " `\n\n[r`f]: /u",
     "a backslash before a backtick": "a \\` " + T + " `",
     "a backtick in a mail address with a dot": "<a.b`c@d.example> " + T + " `",
@@ -270,6 +308,11 @@ test("a reference in one place's words and its definition in another's: the tag 
     assert.deepEqual(madeBy(parse(md)), []);
 });
 
+test("a tag in code on a line with a dollar sign is text, since a reader that typesets could take the backticks", () => {
+    assert.doesNotMatch(withoutTags("$`<b data-evil>`$"), /<b/);
+    assert.match(withoutTags("`<b data-evil>`"), /<b/, "control: code on a line with none stays as it is");
+});
+
 test("a stated limit: text between two dollar signs of a line is written as it is, so a reader that typesets it does", () => {
     assert.ok(serializeSession(step({ argIssues: ["$x$ and $y$"] })).md.includes("arg issues: $x$ and $y$"));
 });
@@ -282,6 +325,10 @@ const GLUED = {
     "after an unmatched backtick on the line before": `it\`s\nso ${CITED}`,
     "at the start of a line, after an unmatched backtick on the one before": `it\`s\n${CITED}`,
     "after an unmatched backtick and carriage returns": `it\`s\r\r${CITED}`,
+    "after a backtick, carriage returns and a quote": `\`\`\r\r"'${CITED}`,
+    "after a backtick and a formula over a blank line": `\`\\(\n    \n# \n-|-\n\\)${CITED}`,
+    "after a backtick, an address and a formula over a blank line": `\`https://x.example/\\(a\n\n\n> \\)[${CITED}'`,
+    "after a backtick, a mail address and a carriage return": `\tmailto:a@b.example\`\r\`[${CITED}\n[^a]: x`,
     "after a backslash": `a \\${CITED} ok`,
     "after a backtick": `\`${CITED}`,
     "before a backtick": `${CITED}\` x`,
@@ -314,6 +361,24 @@ test("a cited value's own block is fenced by one backtick more than the longest 
     const value = "a ```` b **evil**", { md } = serializeSession(citing(`it\`s ${CITED}`, value));
     assert.ok(md.includes(`\n\`\`\`\`\`\n${value}\n\`\`\`\`\`\n`), md);
     assert.deepEqual(madeBy(parse(md)), []);
+});
+
+test("a cited value that reads as a formula is the text the tool returned, in the print document too", () => {
+    for (const value of ["$\\text{evil}$", "\\(\\text{evil}\\)", "$x^2$", "a$b and c$d"]) {
+        const doc = new JSDOM(sessionToHtml(citing(`see ${CITED} ok`, value), "run")).window.document;
+        assert.equal(doc.querySelectorAll(".katex").length, 0, value);
+        assert.ok([...doc.querySelectorAll("code")].some((c) => c.textContent === value), value);
+    }
+});
+
+test("a cited formula is typeset: a plain one in the sentence, any other in a paragraph of its own whatever stands before it", () => {
+    const formula = (said, value) => citing(said, value, { type: "python-out", latex: true, value });
+    assert.ok(serializeSession(formula(`so ${CITED} ok`, "x")).md.includes("so  $x$  ok"));
+    for (const said of [`so ${CITED} ok`, `it\`s $5 ${CITED} ok`]) {
+        const s = formula(said, "\\frac{x^{2}}{2}");
+        assert.ok(serializeSession(s).md.includes("\n\n$\\frac{x^{2}}{2}$\n\n"));
+        assert.equal(new JSDOM(sessionToHtml(s, "run")).window.document.querySelectorAll(".katex .mfrac").length, 1);
+    }
 });
 
 test("a cited value stays in its sentence, and in its table's cell, where nothing before it is open", () => {

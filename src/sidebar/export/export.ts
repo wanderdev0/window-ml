@@ -54,7 +54,7 @@ import type { DiffRow } from "../../diff";
 import { putSubject } from "../../shell/sh-put";
 import { shownText } from "../../python/pkg-card";
 import { settingValueLines } from "../../setting-text";
-import { asMarkdown, codeSpan, fence, mdLine, plainLine, spansOf, spanStands, withoutTags, type Markdown, type Text } from "./export-text";
+import { asMarkdown, codeSpan, fence, mdLine, plainLine, spansOf, standsInSentence, withoutTags, type Markdown, type Text } from "./export-text";
 
 type Sidecar = { name: string; bytes: Uint8Array };
 
@@ -94,8 +94,8 @@ const personWords = (text: string): Markdown => asMarkdown(text);
 /** What heads a block of the model's words, and of the person's, as they were. */
 const RAW_MODEL = "raw (as the model wrote it)", RAW_TYPED = "raw (as typed)";
 
-/** A cited formula inside an answer: in `$…$`, which a reader typesets, unless it holds something Markdown would read first. */
-const citedMath = (raw: string): string => (/[`<$*~\n]|\]\s*[[(]|(?:^|[\s(])_.*_(?:$|[\s).,])/.test(raw) ? codeSpan(raw) : `$${raw}$`);
+/** A cited formula as Markdown: in `$…$`, which a reader typesets, or null where it holds something Markdown would read first. */
+const citedMath = (raw: string): string | null => (/[`<$*~\n@]|:\/\/|www\.|\]\s*[[(]|(?:^|[\s(])_.*_(?:$|[\s).,])/i.test(raw) ? null : `$${raw}$`);
 
 // Write an answer, resolving any `@tool:<id>` citation to the ACTUAL output of the step it references —
 // inlined via the sink's own verbs (a real table/image/code), like the live card does with RenderPanel. A
@@ -108,14 +108,7 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
     // BLOCK citation (a table/image/code) so blocks stand alone while inline values flow in the sentence.
     let buf = "";
     const flush = () => { if (buf.trim()) d.prose(answerWords(buf)); buf = ""; };
-    const segs = splitAnswer(text, isAlias);
-    /** A cited value in the sentence, or a block of its own where what the model wrote around it could take the span apart. */
-    const inSentence = (i: number, value: string, written: string): void => {
-        const next = segs[i + 1];
-        if (spanStands(buf, next?.kind === "prose" ? next.text : "", value, text)) buf += written;
-        else { flush(); d.code(value); }
-    };
-    for (const [i, seg] of segs.entries()) {
+    for (const seg of splitAnswer(text, isAlias)) {
         if (seg.kind === "prose") { buf += seg.text; continue; }
         // A bare `@view:` embed exports as the output its record names, as a `| view:` embed does (a view is not drawn
         // here); an id no step of this run minted is said so. A name means the latest view so
@@ -139,14 +132,22 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
         // the HTML/PDF sink's KaTeX renders it (the `.md` sink keeps the `$…$` literal, which is what a coding
         // assistant wants). Mirrors the sidebar's autoLatex.
         const isLatex = raw && (seg.fmt === "latex" || (!seg.fmt && desc?.type === "python-out" && !!desc.latex));
-        if (isLatex) { inSentence(i, raw, ` ${citedMath(raw)} `); continue; }
+        if (isLatex) {
+            // A formula is typeset, in the sentence when it is plain and otherwise in a paragraph of its own.
+            const math = citedMath(raw);
+            if (math && standsInSentence(raw)) { buf += ` ${math} `; continue; }
+            flush();
+            if (math) d.prose(answerWords(math)); else d.code(raw);
+            continue;
+        }
         if (desc && ["image", "look", "table", "code", "python-in", "python-out", "exec-out"].includes(desc.type)) {
             flush(); emitTokenBlock(step, seg.slot, d);
             if (seg.label && seg.label.trim()) d.note(seg.label.trim());   // the model's caption, like a figure caption
             continue;
         }
         if (raw && (raw.length > 80 || /\n/.test(raw))) { flush(); d.code(raw); continue; }   // long → its own block
-        inSentence(i, raw, codeSpan(raw));   // short scalar → inline code, flows in the sentence
+        if (!standsInSentence(raw)) { flush(); d.code(raw); continue; }
+        buf += codeSpan(raw);   // a short plain value → inline code, flows in the sentence
     }
     flush();
     d.details(`${rawLabel} · ${RAW_MODEL}`, () => d.code(text));

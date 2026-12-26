@@ -61,15 +61,21 @@ and words whose fences readers could part on stand in a quote, which ends for ea
 is a code block holding the words byte for byte; it stands beside an answer when the answer has citations or the Markdown
 file changed a byte of it.
 
-A cited value is text. A short one stands in the sentence as a code span where one surely opens there, and otherwise in a
-code block of its own (`spanStands`), in both exports. A value that holds a backtick or a pipe, or a formula's
-mark where the answer has one too, always gets the block. `tests/export-outside.test.mjs` has a row for each place and shape.
+A cited value is text. It stands in the sentence, as a code span, only when it is plain (`standsInSentence`): at most 80
+characters on one line, made of letters, digits, single spaces and `. , : % + -`, with an underscore only inside a word
+and a colon only after a word or inside a time. It ends in a letter, a digit or `%`, and is neither a numbered item's
+start nor a `www.` address. Such a value makes no markup even where the words around it take its span apart. Every other
+value gets a code block of its own, in both exports, so a value such as `a[0]` or `{"a":1}` leaves its sentence. A cited
+formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own.
+
+`tests/export-outside.test.mjs` has a row for each place and shape.
 The rows read the Markdown file with `marked` and with GitHub's own reader, cmark-gfm (`npm run fetch-gfm-reader`; the rows
 skip without it, and CI has it), and the print document with the reader that draws it.
 
 Three limits. A heading in an answer is a heading of the file, so an answer can write `## Step 9`. A bare address, a
 `www.` address, an `@name` or a `#number` in a line of text is still made a link by a reader that links those, such as
-GitHub. And text between two dollar signs is typeset by a reader that typesets it.
+GitHub. And text between two dollar signs is typeset by a reader that typesets it, as the print document does with the
+model's own words, and with those between `\(` and `\)` or `\[` and `\]`; a value cited there is part of the formula.
 
 **Three surfaces, one exporter (2026-09-24).** The chat page and the phone app export the same sessions with the
 same code, so what used to be `chrome.*` inline in `export.ts` now goes through the services seam
