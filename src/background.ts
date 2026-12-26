@@ -61,7 +61,8 @@ import { reloadCrashed } from "./sw/sw-crash-reload";   // the Reload beside a t
 import { answerGate, answerRefusal, type AnswerGate } from "./sw/sw-answer-gate";
 import { toAsker } from "./sw/top-frame";
 import { isExtensionSender, senderFacts, editSiteAccess, pageRefusal, agentRefusal, readSiteLists, selfApprovalFacts, senderSelfApproves, siteLevels, siteSchemaReady, upgradeNotice, dismissUpgradeNotice } from "./sw/sw-site-access";
-import { policiesReady, forgetRunPolicies, addGlobalPolicy, editPolicy, removePolicy, policyView, sessionPolicies, removeFromSession, isFilesRule } from "./sw/sw-policies";
+import { POLICIES_CHANGED } from "./policies-changed";
+import { policiesReady, onPoliciesChanged, forgetRunPolicies, addGlobalPolicy, editPolicy, removePolicy, policyView, sessionPolicies, removeFromSession, isFilesRule } from "./sw/sw-policies";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX } from "./sw/policy-valid";
 import { addManifest, manifestView, removeManifest } from "./sw/sw-manifests";
 import { librariesReady, removeLibrary, storedLibraries } from "./sw/sw-libraries";
@@ -1963,6 +1964,8 @@ function rightClickedContext(tabId: number): Promise<unknown> {
 watchRedirects();
 // The `/files` reader's hiding rules: a policy change makes the offscreen reader ask for its lists again, then hints each listed session whose rules changed (sw-files-hide.ts).
 signalFilesHideChanges((hash) => { sessionServer.filesChanged(hash); });
+// An open Access tab reads its session's policies again. `runtime.sendMessage` reaches extension pages only, and it says nothing of what changed.
+onPoliciesChanged(() => { chrome.runtime.sendMessage({ type: POLICIES_CHANGED }).catch(() => { /* no page open */ }); });
 
 chrome.runtime.onInstalled?.addListener((details) => {
     // A deliberate reload or an update (NOT an idle SW respawn — that never fires onInstalled): invalidate any

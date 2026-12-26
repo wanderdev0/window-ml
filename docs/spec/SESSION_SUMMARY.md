@@ -225,12 +225,25 @@ or model call reaches it.
 
 ### Access tab
 
-PR B: the policies row as a self-contained component on the ruled seam (`SessionHost.sessionPolicies(key)`,
-`removePolicy(key, id, confirm?)`, SessionFeed `policies-changed`; `POLICIES.md`). The other rows follow it.
+**Status: the policies are built, read-only (2026-12-26).** They come through `services().sessionPolicies(key)`
+(`POLICIES.md`, "The route the Access tab reads through"). The other rows of the table follow it, and so does removing a
+policy, with its confirm.
+
+- **What is listed.** Every policy in effect for the session: its own first, then those for all sessions, then the built-in
+  ones under one closed fold with their count. A session with none of its own says so and still lists the others.
+- **What a row shows.** The policy's name; what it does (allows, asks, refuses, hides, shows); what it is about; "This session"
+  or "All sessions"; "overridden" where another policy decides a call both match; why it is broken, if it is; and its code or
+  path behind a fold. A built-in policy never says "overridden": any stored one that matches beats it by design.
+- **One policy.** `openSessionPolicy(key, id)` opens the tab on one policy, drawn alone with its code open and "Show all
+  policies" above it. The id is a filter over this session's rows and nothing else. One that is not among them (deleted
+  since, or another session's) shows "This policy no longer exists." with the same button. Another tab or closing the page clears it.
+- **Unknown is said.** "Not known. This session's policies could not be read." where there is no answer, never an empty list.
+- **Privacy mode.** The tab has no gate of its own: a covered session's row is withheld from the session list, and the
+  summary page closes when its session leaves the list.
 
 | Field | Status | Source today | Gap |
 | --- | --- | --- | --- |
-| Policies in effect | have (worker, #1975) | `sessionPolicies` (#1975); `policies.global`, `policies.run` (local) | The host seam is PR B. |
+| Policies in effect | built, read-only | `services().sessionPolicies` (#1975's worker read) | Removing one, and a remote runtime's. |
 | `ml.sh` host attached, and its roots | partial | `shell.host` (local, browser-wide); `capabilities.shellHost`, `shellSandboxed` (host, booleans) | The contract leaves roots out of the host on purpose; roots are drawn local only. |
 | Programs in `shellRevealsAllow` | need | Not in `src/` | The manifest lane's, #1977. |
 | Hide and show entries | need | — | Ruling 34 (files-host). |
@@ -287,7 +300,7 @@ tasks"):
 
 **Its address.** Every tab of the page has one: `#/s/<runtime:hash>/summary` opens the session with its summary page on
 the summary tab, and `#/s/<runtime:hash>/summary/<tab>` on that tab (`usage`, `resources`, `files`, `access`, `tasks`); a tab the
-hash does not know is the summary tab. As a `window-ml:` link, the same address without `#/` (`LINKS.md`), where an
+hash does not know is the summary tab. `…/summary/access/<policy id>` shows that one policy; a `window-ml:` link does not take the id. As a `window-ml:` link, the same address without `#/` (`LINKS.md`), where an
 unknown tab is no link. Switching tabs and closing the page write the address back; on a phone the page is the session's
 overlay. In the sidebar the tab exists and has no address. The key is ONE segment (`formatRoute` encodes it, so a key
 holding `/` is written `%2F`), which leaves room for a step's address beside the summary's (`s/<runtime:hash>/step/<n>`,

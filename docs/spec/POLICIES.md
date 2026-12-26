@@ -375,8 +375,8 @@ what runs without asking, so it cannot escalate, but it is still the person's li
 ## The effective view: one session's policies as rows
 
 A session's policies are read as ROWS, one per policy, placed against the others of the same consumer, by `sessionPolicies(hash)`
-(`sw-policies.ts`, rows built in `sw-policy-view.ts`) beside `judgeCall` and from the same lists. The page that shows them is a
-separate piece of work; this section is the worker's contract.
+(`sw-policies.ts`, rows built in `sw-policy-view.ts`) beside `judgeCall` and from the same lists. The page that shows them is the
+session summary's Access tab (`SESSION_SUMMARY.md`); this section is the worker's contract.
 
 - **A row is `{consumer, layer, entry, wins, overrides, overriddenBy, removal}`, `removal` being `{class, exposes, reach}`.** `layer` is `default` (the built-in rule,
   one row per consumer that has a policy), `global`, or `session`. `entry` is the policy's `id`, `label`, `source`, `effect`,
@@ -420,12 +420,15 @@ separate piece of work; this section is the worker's contract.
 - **The message.** `POLICIES` `{ op: "session", hash }` reads the rows and `{ op: "removeChecked", hash, id, confirm? }`
   removes one; both are EXTENSION PAGES ONLY like every `POLICIES` op, and no page-relayed message carries either. A policy that
   is not in this session's view (another session's) is refused.
-- **The host seam (the contract the tab will read through).** `SessionHost.sessionPolicies(key) -> rows | null` and
-  `removePolicy(key, id, confirm?)`, with ONE SessionFeed event `policies-changed {hash}` as the change signal. `null` means
-  unknown (the runtime is unreachable, or the host has no policy store), never "none". The host splits the page's
-  `runtime:hash` key on the LAST `:` and hands the worker the bare hash; the worker never sees a runtime. In v1 the extension
-  host alone answers (it maps the event from `onPoliciesChanged`, storage `onChanged` being only its own source) and every other
-  host answers `null`, so the tab hides the remove there. A remote route (a sealed hub command) is left open and is not built.
+- **The route the Access tab reads through (built, read-only).** `services().sessionPolicies(key) -> rows | null` and
+  `services().onPoliciesChanged(fn)`. `null` means unknown (another runtime's session, a surface that reaches no worker, a read
+  that failed), never "none", and the tab says "Not known." The service splits the page's `runtime:hash` key on the LAST `:` and
+  hands the worker the bare hash; the worker never sees a runtime. Only this browser's own pages answer: the extension's chat page
+  for its own runtime's sessions, the sidebar and the DevTools panel. The web build and the phone app have no such service.
+- **The change signal is empty.** After any policy change the worker sends `POLICIES_CHANGED` with `runtime.sendMessage`, which
+  reaches extension pages and no tab. It names no session and no policy; an open tab reads again and drops an answer a newer read overtook.
+- **Left for a remote route, NOT built:** a `SessionHost` member for the read and `removePolicy(key, id, confirm?)`, and a
+  SessionFeed event `policies-changed {hash}`. The session contract holds none of them today, so no hub client gets a policy.
 - **What the renderer decides and what the worker does.** The row carries `removal.class` and `removal.exposes`, so the page shows
   a widening removal's confirm from the row it already holds, with no second read. That confirm is display: the gate is the
   worker's refusal of a widening `removeChecked` without `confirm`. A row's `source` is shown as its label with the source behind
