@@ -118,6 +118,14 @@ test("a cut is a record of the run's execution log, as a page's is", async () =>
     assert.deepEqual(said.map((e) => [e.level, e.subsystem, e.reason, e.detail]), [["warn", "python", "rows", { field: "rows", from: 200, to: 133 }]]);
 });
 
+test("a table with every cut there can be has a record of each, five in all, and a longer list writes no more", async () => {
+    const cuts = [["columns", "columns"], ["columns", "cell"], ["rows", "rows"], ["rows", "cell"], ["rows", "cell-type"]].map(([field, what], i) => ({ field, what, from: i + 2, to: 1 }));
+    const r = await wireRun(async () => {}, { calls: [{ name: "python_exec", args: { code: "df" } }],
+        pyAnswer: () => ({ ok: true, value: "text", stdout: "", table: { columns: ["x"], rows: [[1]], rowCount: 4 }, tableCuts: [...cuts, { field: "rows", what: "rows", from: 9, to: 9 }] }) });
+    const said = plain((await r.bg.context.__mlRunLog.all()).filter((e) => e.run === r.hash && e.kind === "table-capped"));
+    assert.deepEqual(said.map((e) => [e.detail.field, e.reason, e.detail.from]), cuts.map((c) => [c.field, c.what, c.from]));
+});
+
 test("a list of cuts that is not one leaves the cell's result as it is, and records nothing", async () => {
     for (const tableCuts of [5, "rows", {}, [null, 7]]) {
         const r = await wireRun(async () => {}, { calls: [{ name: "python_exec", args: { code: "df" } }],
