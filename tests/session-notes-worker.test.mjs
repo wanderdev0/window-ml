@@ -171,7 +171,7 @@ test("a turn refused on a tab the run is not on is said there and does not enter
 test("a turn refused on a tab the run is not on is said there with a registered secret masked, in the page and the DevTools panel", T, async () => {
     // A chat a page built on tab 8, which no run is on: its refusal is said on that tab alone, and quotes the file's name.
     const H = "aaaa0002";
-    const w = await world({ start: false, more: { indexedDB: new IDBFactory(), session: { ml_pagebuilt: { [H]: { tabId: 8, origin: "https://site.example", kind: "chat", ts: 1 } } } } });
+    const w = await world({ start: false, more: { indexedDB: new IDBFactory(), local: { ml_site_always: ["https://site.example"] }, session: { ml_pagebuilt: { [H]: { tabId: 8, origin: "https://site.example", kind: "chat", ts: 1 } } } } });
     await addSecret(w.bg);
     const panel = w.bg.connect("ml-devtools");
     panel.send({ type: "ml-devtools-init", tabId: 8 });
@@ -203,13 +203,16 @@ test("a store that keeps failing yields one note", T, async () => {
 
 test("a saved session read back after a worker restart has its note once, in its place", T, async () => {
     const indexedDB = new IDBFactory();
+    const w = await world({ keep: true, more: { indexedDB } });
+    const c = client(w.bg, w.hash);
+    await sleep(600);
+    assert.ok((await stored(indexedDB, "events")).length > 0, "control: the first turn is stored before any write fails");
     const restore = failEventWrites("the disk is full", 1);
-    let w, c;
     try {
-        w = await world({ keep: true, more: { indexedDB } });
-        c = client(w.bg, w.hash);
-        assert.ok(await until(() => c.notes().length === 1), "the one failed write is said");
         await followUp(w, "once more");
+        assert.ok(await until(() => c.notes().length === 1), "the one failed write is said");
+        await sleep(600);
+        await followUp(w, "and once more");
         await sleep(600);
     } finally { restore(); }
     assert.equal(restore.count(), 1, "control: one write failed, and the later ones did not");
@@ -283,11 +286,16 @@ test("no model request, in the same worker or after a restart, and no stored his
 
     const after = await world({ start: false, more: { indexedDB, local: w.bg.localStore } });
     after.hash = w.hash;
-    after.bg.commit?.(7, { documentId: "doc-7", url: SITE_URL });
     const later = client(after.bg, w.hash);
     assert.ok(await until(() => later.notes().length === 1), "control: the restarted worker holds the note");
-    later.port.send({ type: "cmd", id: 1, command: { type: "session.send", session: { runtime: "local", hash: w.hash }, text: "after the restart" } });
-    assert.ok(await until(() => after.completions().length >= 1), `the resumed turn asked the model: ${JSON.stringify(later.port.messages.filter((m) => m.type === "result"))}`);
+    // The restarted worker knows no tab for the run: it is resumed with none, then sent its next message.
+    const session = { runtime: "local", hash: w.hash };
+    const results = () => later.port.messages.filter((m) => m.type === "result");
+    later.port.send({ type: "cmd", id: 1, command: { type: "session.resume", session, target: { kind: "detached" } } });
+    assert.ok(await until(() => results().length === 1), "control: the resume is answered");
+    assert.equal(results()[0].result.ok, true, JSON.stringify(results()[0]));
+    later.port.send({ type: "cmd", id: 2, command: { type: "session.send", session, text: "after the restart" } });
+    assert.ok(await until(() => after.completions().length >= 1), `the resumed turn asked the model: ${JSON.stringify(results())}`);
     const body = JSON.stringify(after.completions()[0].body);
     assert.ok(body.includes("after the restart") && body.includes("and now?"), "control: it is the resumed history");
     assert.ok(!body.includes("namespace dropped"));
