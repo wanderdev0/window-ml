@@ -15,6 +15,7 @@
 // token-store LRU drops it. Dropping the pointers in the turn's finally emptied them between turns, which is the
 // exact failure the session-scoped store was introduced to fix.
 
+import { fileDeletesReady, withDeletes, withoutFile } from "./sw-file-deletes";
 import type { InFlightCall } from "../agent/cut-call";
 import { dropLocalTools } from "./sw-local-tools";
 import { bgRunResumable, pushReplay } from "../contract/contract-run";
@@ -26,7 +27,7 @@ import { type StartRunPayload } from "../contract/contract-messages";
 import { createNavBarrier } from "./nav-barrier";
 import { releaseSessionValues } from "./sw-values";
 import { TokenStore } from "../pointers/token-pipe";
-import type { FilePointer } from "../pointers/file-pointer";
+import type { DeletedFile, FilePointer } from "../pointers/file-pointer";
 import { defineState } from "../state-registry";
 import { type CurrentSnapshot } from "../agent/current-context";
 import { contextTextOf, messageRow, pointerRow } from "../agent/state-rows";
@@ -67,6 +68,36 @@ export function beginStart(runId: string, tabId: number): AbortController {
     startingControllers.set(runId, set);
     return ctl;
 }
+
+/** How many sends and Continues are on their way to a run: from the message's arrival until it is delivered, refused or
+ *  thrown. A move, a detach or a release that would take the run off its tab waits for it. A count rather than a start:
+ *  a second message must not depend on whether the first is accepted. */
+const sendHolds = new Map<string, number>();   // state: plumbing: ends with the call that took it; a worker eviction ends both
+const holdEnded: Array<(runId: string) => void> = [];   // state: plumbing
+
+/**
+ * Hold a run where it is while a message for it is on its way.
+ * @param runId the run
+ * @returns lets go of this hold; a second call does nothing
+ */
+export function holdForSend(runId: string): () => void {
+    sendHolds.set(runId, (sendHolds.get(runId) ?? 0) + 1);
+    let held = true;
+    return () => {
+        if (!held) return;
+        held = false;
+        const left = (sendHolds.get(runId) ?? 1) - 1;
+        if (left > 0) { sendHolds.set(runId, left); return; }
+        sendHolds.delete(runId);
+        for (const f of holdEnded) f(runId);
+    };
+}
+
+/** Whether a message is on its way to a run ({@link holdForSend}). */
+export const heldForSend = (runId: string): boolean => sendHolds.has(runId);
+
+/** Add what runs when the last hold on a run ends ({@link holdForSend}). */
+export function onHoldEnded(f: (runId: string) => void): void { holdEnded.push(f); }
 
 /**
  * Drop a start's registration once it has been refused, or once `hostRun` has the real controller.
@@ -363,6 +394,24 @@ defineState({
 // (a reload/update happened) is recognised and invalidated on hydrate rather than silently resumed.
 const EXT_VERSION: string = (() => { try { return chrome.runtime?.getManifest?.().version || ""; } catch { return ""; } })();
 
+let snapWrites = 0;   // state: plumbing — counts snapshot writes and removals, so a rewrite never puts an older snapshot over a newer one
+
+/**
+ * Take a deleted file out of a run's stored snapshot, if it has one (FILE_MANAGE.md, "The order of a delete"). A run that
+ * stores a newer snapshot meanwhile wins: that one is read again. Rejects when storage did.
+ */
+export async function dropFileFromSnapshot(runId: string, record: DeletedFile): Promise<void> {
+    const storage = typeof chrome !== "undefined" ? chrome.storage?.local : undefined;
+    if (!storage) return;
+    for (;;) {
+        const seen = snapWrites, key = BGRUN_KEY(runId);
+        const snap = (await storage.get([key]))?.[key] as BgRunSnap | undefined;
+        if (seen !== snapWrites) continue;
+        if (snap?.p) await storage.set({ [key]: { ...snap, p: withoutFile(snap.p, record) } });
+        return;
+    }
+}
+
 /** Snapshot a live run to storage so a worker evicted mid-run can resume it: called before the first step and
  *  after each one. The in-memory maps are the fast path; this is what makes an interrupted run resumable. Returns the
  *  write, for what must wait until the snapshot is stored (none with no storage). */
@@ -373,12 +422,13 @@ export const persistRun = (runId: string, snap: BgRunSnap): Promise<void> | unde
     // promise for every write, so the writes keep their order); at once when it is known, as every write after the worker's
     // restore is.
     const taken = { ...snap, version: EXT_VERSION, ts: Date.now() };
+    snapWrites++;
     try {
         const storage = chrome.storage?.local;
         if (!storage) return;
         const known = sessionTokenNow();
-        if (known) return storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: known } }).catch(() => { /* storage unavailable */ });
-        return sessionToken().then((token) => storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: token } })).catch(() => { /* storage unavailable */ });
+        if (known) return storage.set({ [BGRUN_KEY(runId)]: { ...taken, p: withDeletes(runId, taken.p), browser: known } }).catch(() => { /* storage unavailable */ });
+        return sessionToken().then((token) => storage.set({ [BGRUN_KEY(runId)]: { ...taken, p: withDeletes(runId, taken.p), browser: token } })).catch(() => { /* storage unavailable */ });
     } catch { /* storage unavailable */ }
     return undefined;
 };
@@ -428,6 +478,7 @@ export function forgetRunModel(runId: string): void {
 
 /** Drop a settled run's storage snapshot — it is only there to survive an eviction, and the run no longer can. */
 export const deleteRun = (runId: string): void => {
+    snapWrites++;
     try { void chrome.storage?.local?.remove(BGRUN_KEY(runId)); } catch { /* storage unavailable */ }
     if (handedToWorker.delete(runId)) saveHandedToWorker();
 };
@@ -436,6 +487,7 @@ export const deleteRun = (runId: string): void => {
 // extension install/update (a deliberate reload / a version bump): in-flight runs must NOT survive it — their
 // snapshot may be from old code, and a reload is often exactly how you try to kill a runaway.
 export async function purgeAllBgRuns(): Promise<void> {
+    snapWrites++;
     try {
         const all = await chrome.storage.local.get(null);
         const keys = Object.keys(all || {}).filter(k => k.startsWith("ml_bgrun_"));
@@ -479,12 +531,14 @@ export async function hydratePersistedRuns(): Promise<void> {
         // naming one is never bound to the tab that holds that id now. Asked before storage is read, as the session index asks.
         const [{ fresh }, token] = await Promise.all([browserSession(), sessionToken()]);
         const all = await chrome.storage.local.get(null);
+        if (!(await fileDeletesReady())) return;   // no snapshot is handed on without the deletes still open on it
         for (const [k, v] of Object.entries(all)) {
             if (!k.startsWith("ml_bgrun_") || !v) continue;
             // The stamp is read here and goes no further: no snapshot in memory carries it.
             const { browser, ...snap } = v as BgRunSnap;
             const runId = snap.p?.runId;
             if (!runId || typeof snap.tabId !== "number" || bgRuns.has(runId)) continue;
+            snap.p = withDeletes(runId, snap.p);
             // Invalidate a snapshot from a different extension version (reload/update) or a stale one (zombie):
             // delete the storage key and never resume it. Un-stamped legacy snapshots fail the version check
             // here too — the self-heal for zombies written before this guard existed.
@@ -662,6 +716,11 @@ export const isArriving = (tabId: number, runId: string): boolean => !!arriving.
 interface Placement { tabId: number; over?: true }
 /** A run as this worker holds it. */
 type HeldRun = typeof bgRuns extends Map<string, infer V> ? V : never;
+/** File a run's earlier snapshot again: a file deleted while another one stood in its place is off it too. */
+export function putBackRun(runId: string, before: HeldRun): void {
+    Object.assign(before.p, withDeletes(runId, before.p));
+    bgRuns.set(runId, before);
+}
 /** What a run's snapshot goes back to when no placement took it: the one held before, or nothing. */
 interface Unheld { tabId: number; before?: HeldRun }
 /** The placements being made, by run, and the snapshots filed by one that failed while another was still being made. */
@@ -693,7 +752,7 @@ export function beginPlacement(runId: string, tabId: number): { over: () => bool
             // A turn that started meanwhile has the run now.
             if (runControllers.has(runId) || runInboxes.has(runId) || startingControllers.has(runId)) return;
             for (let snap = bgRuns.get(runId), u = snap && unheld.get(snap); snap && u && snap.tabId === u.tabId; snap = u.before, u = snap && unheld.get(snap)) {
-                if (u.before) bgRuns.set(runId, u.before); else bgRuns.delete(runId);
+                if (u.before) putBackRun(runId, u.before); else bgRuns.delete(runId);
                 untrackRun(u.tabId, runId);
             }
         },
@@ -861,6 +920,23 @@ export const payloadFiles = (p: StartRunPayload | undefined): FilePointer[] =>
 /** The files a run the worker built holds, from its payload. */
 const workerFiles = (runId: string): FilePointer[] => payloadFiles(bgRuns.get(runId)?.p);
 
+/** The records of the attached files the person deleted that a payload carries, when the worker built its run. */
+export const payloadDeletedFiles = (p: StartRunPayload | undefined): DeletedFile[] =>
+    (p?.builtBy === "worker" && Array.isArray(p.deletedFiles) ? p.deletedFiles : []);
+
+/** The records of the attached files the person deleted from a run the worker built, from its payload. */
+const workerDeletedFiles = (runId: string): DeletedFile[] => payloadDeletedFiles(bgRuns.get(runId)?.p);
+
+/**
+ * The person deleted an attached file: every copy of the run in this worker's memory follows, in place, since the live
+ * turn stores and hands on the payload it started with. No await, so no reader runs between them.
+ */
+export function dropFileFromMemory(runId: string, record: DeletedFile): void {
+    for (const p of heldPayloads(runId)) Object.assign(p, withoutFile(p, record));
+    void warmShownNames();
+    tokensByRun.get(runId)?.files.noteDeleted(record);
+}
+
 /**
  * The files attached to a session, read without making a pointer store for it: its live store's shelf, else the run's
  * payload (a worker evicted since).
@@ -870,6 +946,16 @@ const workerFiles = (runId: string): FilePointer[] => payloadFiles(bgRuns.get(ru
 export function attachedFilesOf(runId: string): FilePointer[] | undefined {
     const live = tokensByRun.get(runId);
     return live ? live.files.all() : bgRuns.has(runId) ? workerFiles(runId) : undefined;
+}
+
+/**
+ * The records of the attached files the person deleted from a session, read as {@link attachedFilesOf} reads its files.
+ * @param runId the session's run id
+ * @returns the records, or undefined for a run this worker does not hold
+ */
+export function deletedFilesOf(runId: string): DeletedFile[] | undefined {
+    const live = tokensByRun.get(runId);
+    return live ? live.files.deleted() : bgRuns.has(runId) ? workerDeletedFiles(runId) : undefined;
 }
 
 /** This run's pointer store, created on the first turn and REUSED by every later turn of the same session. A store
@@ -882,6 +968,7 @@ export const sessionTokens = (runId: string): TokenStore => {
     // A file's name is said as the model is shown it; its forms are read ahead, since the shelf cannot wait.
     fresh.files.nameShown = shownNameNow;
     void warmShownNames();
+    for (const d of workerDeletedFiles(runId)) fresh.files.noteDeleted(d);
     tokensByRun.set(runId, fresh);
     while (tokensByRun.size > MAX_TOKEN_SESSIONS) dropTokenStore(tokensByRun.keys().next().value as string);
     return fresh;
