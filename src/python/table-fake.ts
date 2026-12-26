@@ -151,12 +151,13 @@ export async function fakeArrow(buffer: ArrayBuffer, forms: readonly FakedForm[]
         const id = d.type.typeId;
         if (ARROW.text.has(id) || ARROW.bytes.has(id)) {
             if (!d.values) return;
-            if (d.values.buffer !== buffer) throw new TableNotFaked(column, `${d.type} stored compressed`);
+            const compressed = () => new TableNotFaked(column, `${d.type} stored compressed`);
+            if (d.values.buffer !== buffer) throw compressed();
             // A fixed-size binary has no offsets: value i is the `byteWidth` bytes at i × `byteWidth`.
             const width = d.type.byteWidth ?? 0;
             const offsets = id === 15 ? Float64Array.from({ length: d.offset + d.length + 1 }, (_, i) => i * width) : d.valueOffsets;
-            // Offsets the reader copied out of the table (they were not aligned in it) cannot be moved in it.
-            const copied = offsets && offsets.buffer !== buffer ? () => new TableNotFaked(column, `${d.type} with offsets that are not aligned`) : undefined;
+            // Offsets the reader copied out of the table (their buffer alone was compressed) cannot be moved in it.
+            const copied = offsets && id !== 15 && offsets.buffer !== buffer ? compressed : undefined;
             if (offsets) fakeSpans(d.values, offsets as { [i: number]: number | bigint }, d.offset, d.offset + d.length, forms, ARROW.text.has(id), copied);
         } else if (ARROW.views.has(id)) {
             const got = [...makeVector(d as never)].map((v) => v == null ? "" : typeof v === "string" ? v : new TextDecoder().decode(v as Uint8Array));

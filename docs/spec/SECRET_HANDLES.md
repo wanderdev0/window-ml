@@ -2010,8 +2010,8 @@ behind those places.
      has its value's byte length (a fake is drawn at the form's UTF-8 length, and a match that is not an occurrence
      becomes as many `*` bytes), so each value is overwritten where it lies. A text cell is masked as served text, so one
      holding JSON escapes can become shorter: the cells after it move down, the column's offsets with them, and the bytes
-     left at its end are zeroed. Offsets the reader copied out of the table, as they were not aligned in it, cannot be
-     moved, and such a column refuses the read when a cell becomes shorter. A match never spans two
+     left at its end are zeroed. Offsets that were not read where they lie (their buffer alone is
+     compressed) cannot be moved, and such a column refuses the read when a cell becomes shorter. A match never spans two
      cells: text values are joined by NUL with no form holding NUL, and bytes are faked value by value, so a value split
      across two adjacent cells is not faked in either, which is the stated limit below, and no cell is changed by a
      match in its neighbour. Every column is decided by its Arrow TYPE (`table-fake.ts` `ARROW`), each type in exactly

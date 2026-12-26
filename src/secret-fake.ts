@@ -322,7 +322,7 @@ export function fakeServedText(text: string, forms: readonly FakedForm[], cut = 
 }
 
 /** What ends a text that was cut inside an escape or a character: an unfinished escape, half a surrogate pair, U+FFFD. */
-const CUT_ESCAPE = /(?:\\ud[89ab][0-9a-f]{2})?(?:\\(?:u[0-9a-f]{0,3})?)?$|\u00ef\u00bf\u00bd$/i;
+const CUT_ESCAPE = /(?:\\ud[89ab][0-9a-f]{2}|\u00ef\u00bf\u00bd)?(?:\\(?:u[0-9a-f]{0,3})?)?$/i;
 
 /** Where the start of a form, or of a GitHub token, stands at the end of a cut text; -1 when none does. */
 function openAt(s: string, forms: readonly { find: string; ci?: boolean }[]): number {

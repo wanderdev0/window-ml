@@ -79,23 +79,22 @@ test("a cell that becomes shorter: the cells after it read back whole, and the b
     assert.ok(left.every((b) => b === 0));
 });
 
-test("Arrow: a column whose offsets are not aligned in the table is refused in a sentence that names the column and no value", async () => {
-    /** The cells in a column called `name`, with two bytes more of padding after the schema's message: all that follows it is off by two. */
-    const unaligned = (name) => {
+test("Arrow: a column the reader copied out of the table is refused in a sentence that names the column and no value", async () => {
+    /** The cells in a column called `name`, with two bytes more of padding after the schema's message: the reader copies what is then not aligned. */
+    const moved = (name) => {
         const stream = tableToIPC(tableFromArrays({ [name]: vectorFromArray(CELLS, new Utf8()) }), "stream");
-        const length = new DataView(stream.buffer, stream.byteOffset).getInt32(4, true), moved = new Uint8Array(stream.length + 2);
-        moved.set(stream.subarray(0, 8 + length));
-        moved.set(stream.subarray(8 + length), 10 + length);
-        new DataView(moved.buffer).setInt32(4, length + 2, true);
-        return moved;
+        const length = new DataView(stream.buffer, stream.byteOffset).getInt32(4, true), out = new Uint8Array(stream.length + 2);
+        out.set(stream.subarray(0, 8 + length));
+        out.set(stream.subarray(8 + length), 10 + length);
+        new DataView(out.buffer).setInt32(4, length + 2, true);
+        return out;
     };
-    const moved = unaligned("text");
-    assert.deepEqual([...tableFromIPC(moved).getChild("text")], CELLS, "control: the table still reads");
-    await assert.rejects(fakeStoredTable("arrow-stream", moved.buffer, FORMS), (e) => {
-        assert.equal(e.message, "column text is Utf8 with offsets that are not aligned, which cannot be served with registered values replaced, so this table is not read.");
+    assert.deepEqual([...tableFromIPC(moved("text")).getChild("text")], CELLS, "control: the table still reads");
+    await assert.rejects(fakeStoredTable("arrow-stream", moved("text").buffer, FORMS), (e) => {
+        assert.equal(e.message, "column text is Utf8 stored compressed, which cannot be served with registered values replaced, so this table is not read.");
         return e instanceof TableNotFaked;
     });
-    for (const name of [VALUE, escaped(VALUE)]) await assert.rejects(fakeStoredTable("arrow-stream", unaligned(name).buffer, FORMS), (e) => {
+    for (const name of [VALUE, escaped(VALUE)]) await assert.rejects(fakeStoredTable("arrow-stream", moved(name).buffer, FORMS), (e) => {
         assert.ok(e instanceof TableNotFaked && /named with a registered value/.test(e.message) && e.message.includes(FAKE), e.message);
         return !e.message.includes(VALUE) && !e.message.includes("\\u00");
     });
