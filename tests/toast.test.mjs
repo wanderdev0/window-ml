@@ -1,4 +1,4 @@
-// toast.test.mjs — the warning card at the foot of a view (src/sidebar/toast.tsx): how long it stays, what holds it, and what closes it.
+// toast.test.mjs — the note at the foot of a view (src/sidebar/toast.tsx): how long it stays, what holds it, and what closes it.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -23,7 +23,7 @@ async function mounted(t, run) {
     document.body.append(other, slot);
     render(h(ToastSlot, {}), slot);
     const card = () => slot.querySelector(".toast");
-    const texts = () => [...slot.querySelectorAll(".toast .warn-body")].map((n) => n.textContent);
+    const texts = () => [...slot.querySelectorAll(".toast .chat-notice > span")].map((n) => n.textContent);
     const show = async (text) => { showToast(text); await redraw(); await redraw(); };
     const pass = async (ms) => { t.mock.timers.tick(ms); await redraw(); };
     const over = (type) => card().dispatchEvent(new dom.window.Event(type));

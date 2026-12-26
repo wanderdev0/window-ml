@@ -383,7 +383,7 @@ only after that; the worker refuses a widening removal without it. Nothing in th
   while `atBottom`, and holds still while a pointer is down in it, pinning again once the click has been dispatched: a
   line arriving between press and release moved what was pressed, and the click went to nothing. The chat page's own
   follow (`pin-glide.ts`) has no such hold.
-- **The toast** (`toast.tsx`, `leaving-note.ts`): `showToast(text)` puts the amber `WarnCard` at the foot of the view,
+- **The toast** (`toast.tsx`, `leaving-note.ts`): `showToast(text)` puts a plain note, the chat page's `.chat-notice`, at the foot of the view,
   for a click that did not happen (today: a file that cannot be opened, `askFileOpen`, from an edits row and from a
   reply's link alike). `ToastSlot` is a row of NO HEIGHT just above the composer (`app.tsx`: the panel and the
   overlay) and the card stands on it, so nothing moves and the composer is never under it. It covers no part of a

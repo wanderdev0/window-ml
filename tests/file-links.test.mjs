@@ -179,7 +179,7 @@ async function withReply(answer, run) {
         render(h(ToastSlot, {}), slot);
         render(h(ReplyBubble, { content: `See ${LINK}.`, status: "ok", model: "m", profile: null, ts: 1, msg: MSG }), root);
         await settle();
-        const said = () => [...slot.querySelectorAll(".warn-card-amber .warn-body")].map((n) => n.textContent);
+        const said = () => [...slot.querySelectorAll(".toast .chat-notice > span")].map((n) => n.textContent);
         await run({ link: root.querySelector("span.md-file"), asked, said, drawn: () => root.querySelector(".md-link").parentElement.innerHTML });
     } finally { hideToast(); installServices(before); render(null, root); render(null, slot); root.remove(); slot.remove(); }
 }

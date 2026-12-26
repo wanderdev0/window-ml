@@ -292,7 +292,7 @@ const REFUSED = { ok: false, refused: true }, FAILED = { ok: false, refused: fal
 const REFUSED_SAYS = "This file can't be opened: its session was not saved, or it was deleted.";
 const FAILED_SAYS = "This file can't be opened right now. Try again.";
 /** What the toast says, read from the body of each card the slot holds. */
-const said = (slot) => [...slot.querySelectorAll('.toast-slot[role="status"] .warn-card-amber .warn-body')].map((n) => n.textContent);
+const said = (slot) => [...slot.querySelectorAll('.toast-slot[role="status"] .toast .chat-notice > span')].map((n) => n.textContent);
 
 /** The opened row over a service that gives each of `answers` in turn, with the view's toast slot beside it. */
 async function withAnswers(answers, run, props = { hash: "local:aaaa0001" }) {
@@ -317,7 +317,7 @@ for (const [what, answer, sentence] of [
     assert.equal(asked.length, 1, "the service was asked once");
     assert.deepEqual(said(slot), [sentence]);
     assert.equal(root.innerHTML, before, "nothing in the row changed");
-    sameNode(root.querySelector(".warn-card"), null, "no card in the row");
+    sameNode(root.querySelector(".chat-notice"), null, "no note in the row");
 }));
 
 test("Cmd or Ctrl, with or without shift, and Enter each say it; a plain, shift or middle click opens nothing and says nothing", () =>

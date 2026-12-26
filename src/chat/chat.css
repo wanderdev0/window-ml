@@ -305,13 +305,11 @@ html, body, #root { height: 100%; }
    the eye has nothing to follow to it. Fourteen pixels and a fade is enough to say "this just came in" without the
    message being unreadable while it travels. It is not animated OUT, because the only thing that would buy is a
    prettier departure for something the reader has already finished with. */
-.chat-notice { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3);
-    animation: chat-notice-in .24s cubic-bezier(0, 0, .2, 1) both; }
+/* The note itself is drawn in sidebar.css, which the sidebar's toast shares. */
+.chat-notice { animation: chat-notice-in .24s cubic-bezier(0, 0, .2, 1) both; }
 @keyframes chat-notice-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .chat-notice { animation: none; } }
 .chat-notice.error { border-color: var(--err); }
-.chat-notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.chat-notice-x { background: none; border: none; color: var(--fg-dim); font-size: 1.2em; cursor: pointer; min-width: 32px; min-height: 32px; }
 
 /* The web adapter's full-size image. */
 .chat-lightbox { position: fixed; inset: 0; background: rgb(0 0 0 / .85); display: flex; align-items: center; justify-content: center; z-index: 60; cursor: zoom-out; }

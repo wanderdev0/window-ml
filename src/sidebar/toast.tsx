@@ -1,4 +1,4 @@
-// toast.tsx — the amber warning card that floats over the foot of a view for a few seconds, saying why something the person clicked did not happen.
+// toast.tsx — the short note that floats over the foot of a view for a few seconds, saying why something the person clicked did not happen.
 //
 // The card is drawn in a `ToastSlot`, a row of no height that the panel and the overlay put just above their composer:
 // the card stands on it, over what is above, so nothing in the page moves and the composer is never under it, and it
@@ -6,9 +6,7 @@
 
 import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
-import { IconClose } from "./icons";
 import { useLeavingNote } from "./leaving-note";
-import { WarnCard } from "./settings/settings-row";
 
 /** How long a toast is on screen before it leaves by itself. */
 export const TOAST_MS = 6000;
@@ -41,8 +39,10 @@ export function Toast({ text, onGone, expires = true }: { text: string; onGone?:
     return (
         <div class="toast-box">
             <div ref={card} class="toast">
-                <WarnCard tone="amber" title="Warning">{text}</WarnCard>
-                <button class="hbtn toast-x" aria-label="Dismiss" onClick={close}><IconClose /></button>
+                <div class="chat-notice">
+                    <span>{text}</span>
+                    <button class="chat-notice-x" aria-label="Dismiss" onClick={close}>×</button>
+                </div>
             </div>
         </div>
     );
