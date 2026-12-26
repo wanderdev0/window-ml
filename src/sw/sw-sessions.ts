@@ -20,7 +20,7 @@ import { HASH_RE, hintSession, type SentFile } from "../contract/contract-run";
 import { FilesRefused, isPdfFile, pdfToPageRun, textFiles } from "../attached-files";
 import { type MlDebugEvent } from "../contract/contract-debug";
 import { createReadback, STILL_STARTING, WAITS_FOR_READBACK } from "../session/readback";
-import { createCommandHandler, THIS_BROWSER, type CommandDeps, type PageOutcome } from "../session/session-commands";
+import { createCommandHandler, THIS_BROWSER, type CommandDeps, type MessageWay, type PageOutcome } from "../session/session-commands";
 import { cancelBackgroundChat, configureBackgroundChats, forgetBackgroundChat, isBackgroundChat, releaseEvictedChatFiles, sendBackgroundChat, setBackgroundChatModel, startBackgroundChat } from "./sw-chat";
 import { readStoredText, releaseFileKeys, releaseSessionValues, storeHeld } from "./sw-values";
 import { type StoredSession } from "../contract/contract-messages";
@@ -41,7 +41,7 @@ import { bindCrashRows } from "./sw-crash-rows";
 import { bindTaskFeed } from "./sw-task-feed";
 import { bindRunRows, runCovered } from "./run-covered";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
-import { putBackRun, endWithheld, beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
+import { holdForSend, putBackRun, endWithheld, beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, letGo, MOVE_OTHER_SITE, moveRun, noteOtherSite, setOnDetached, setOnPlaced } from "./move-run";
 import { onAskedSite, placedDocument } from "./adopt-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
@@ -69,8 +69,8 @@ import { endTasks } from "./sw-tasks";
 import { recordHousekeeping, senderOrigin } from "./sw-housekeeping";
 import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
 import { afterTabEvents, pageHashFor, tabOriginOf } from "./page-session-map";
-import { MovedDuringSend, pageBuilder, RUN_CHANGED_TABS, RUN_CHANGED_TABS_CONTINUE, TurnNotHosted } from "./page-route";
-import { TurnRefused } from "../session/turn-refused";
+import { MovedDuringSend, pageBuilder, SendStopped, TurnNotHosted } from "./page-route";
+import { RUN_CHANGED_TABS, RUN_CHANGED_TABS_CONTINUE, TurnRefused } from "../session/turn-refused";
 import { archiveCall, lastFolderReport, onFolderChange, scheduleFolderSync, syncFolder } from "./sw-archive";
 import { archiveCompactionJob, archiveImageCompactor, compactionJob, compactionPaused, imageCompactor } from "./sw-image-compact";
 import { defineJob } from "../job-registry";
@@ -101,17 +101,28 @@ import { approvalFor } from "./sw-start-approval";
  * into "the page did not answer; it may still be loading, or the extension cannot run there".
  *
  * The re-injection itself is `restoreContentScripts` (sw-page-restore.ts), shared with the worker's run start.
+ * @param tabId the tab
+ * @param message what to ask
+ * @param way a person's message on its way: a Stop takes it back while the scripts are put back
+ * @returns the page's answer, or undefined when there is none
+ * @throws {TurnRefused} a Stop took the message back before anything in the tab took it
  */
-async function askPage(tabId: number, message: object): Promise<unknown> {
+async function askPage(tabId: number, message: object, way?: MessageWay): Promise<unknown> {
     try {
+        way?.hand();
         return await chrome.tabs.sendMessage(tabId, message);
     } catch (err) {
         if (!NO_RECEIVER.test(String((err as Error)?.message || err))) throw err;
     }
+    way?.again();
     try {
-        if (!await restoreContentScripts(tabId)) return undefined;
+        const restored = await restoreContentScripts(tabId);
+        way?.unstopped();
+        if (!restored) return undefined;
+        way?.hand();
         return await chrome.tabs.sendMessage(tabId, message);
-    } catch {
+    } catch (e) {
+        if (e instanceof TurnRefused) throw e;
         // The extension may not script this tab at all (a restricted page, or site access withheld), or the page went
         // while we were asking. Either way there is no answer, and the caller has the sentence for that.
         return undefined;
@@ -272,12 +283,12 @@ export type RunDeps = Pick<CommandDeps, "steer" | "cancelRun" | "resolveApproval
     /** start a run the user asked for, assembled in the worker (sw-run-start.ts) */
     startUserRun(tabId: number, req: import("../agent/run-assembly").UserRunRequest, opts?: { sender?: Omit<import("../contract/contract-run").PromptOrigin, "surface"> }): Promise<{ hash: string }>;
     /** a message or Continue for a run the worker built; null when the run is not the worker's (sw-run-start.ts) */
-    userRunAction(hash: string, action: "send" | "continue", body: Record<string, unknown>, fromTabId?: number, origin?: import("../contract/contract-run").PromptOrigin): Promise<PageOutcome | null>;
+    userRunAction(hash: string, action: "send" | "continue", body: Record<string, unknown>, fromTabId?: number, origin?: import("../contract/contract-run").PromptOrigin, noted?: (takeBack: () => void) => void): Promise<PageOutcome | null>;
     /** register a run's builtin toolset in a tab's page and hear its context (the ADOPT_RUN_NOW push) */
     adoptOnTab(tabId: number, runId: string, rebuild: import("../contract").RebuildConfig, judge?: import("./adopt-run").AdoptJudge, site?: string, stopped?: import("./sw-call-dispatch").StopCheck | null, picked?: string): Promise<import("./adopt-run").AdoptAnswer>;
 };
 
-let handler: ((command: Command, from?: CommandFrom) => Promise<CommandResult<CommandType>>) | null = null;
+let handler: ((command: Command, from?: CommandFrom, way?: MessageWay) => Promise<CommandResult<CommandType>>) | null = null;
 
 /**
  * Run one contract command through the same handler the extension's pages use: the hub connection's way in.
@@ -299,7 +310,22 @@ const dedupe = createSendDedupe({
     set: (table) => chrome.storage.session.set({ [DEDUPE_STORAGE_KEY]: table }),
 });
 
+/** A send's or a Continue's way through this worker, held from its arrival so that a Stop takes it back wherever it waits; undefined for any other command. */
+function wayOf(command: Command): MessageWay | undefined {
+    const hash = (command as { session?: { hash?: unknown } }).session?.hash;
+    if ((command.type !== "session.send" && command.type !== "session.continue") || typeof hash !== "string") return undefined;
+    const hold = holdForSend(hash), action = command.type === "session.send" ? "send" : "continue";
+    return { unstopped: () => { if (hold.stopped) throw new TurnRefused(new SendStopped(hold.stopped, action).message); }, hand: hold.hand, again: hold.again, release: hold.release };
+}
+
 async function runCommand(command: Command, from: CommandFrom = THIS_BROWSER): Promise<CommandResult<CommandType>> {
+    const way = wayOf(command);
+    // Let go once the handler has answered, before the dedupe table is written: its turn is hosted or refused by then.
+    try { return await runOnWay(command, from, way); } finally { way?.release(); }
+}
+
+/** The body of {@link runCommand}, with a message's session held where it is. */
+async function runOnWay(command: Command, from: CommandFrom, way: MessageWay | undefined): Promise<CommandResult<CommandType>> {
     const h = handler;
     const starting: CommandResult<CommandType> = { ok: false, error: { code: "unavailable", message: STILL_STARTING } };
     if (!h) return starting;
@@ -308,7 +334,7 @@ async function runCommand(command: Command, from: CommandFrom = THIS_BROWSER): P
         const waiting = readback.wait();
         if (waiting && (await waiting) === "late") return starting;
     }
-    return dedupe(command, from, () => h(command, from));
+    return dedupe(command, from, () => (way ? h(command, from, way).finally(way.release) : h(command, from)));
 }
 
 const tabInfo = (t: chrome.tabs.Tab): TabInfo | null =>
@@ -453,14 +479,15 @@ export function configureSessionCommands(run: RunDeps): void {
             } catch { return false; }   // closed between the check and the focus
         },
         workerTab: (hash) => (isWorkerRun(hash) ? runInboxes.get(hash)?.tabId ?? bgRuns.get(hash)?.tabId : undefined),
-        toPage: async (tabId, action, body, origin) => {
+        toPage: async (tabId, action, body, origin, way) => {
+            let takeBack: (() => void) | undefined;
             // A run the worker built is driven from the worker: the page never carries the person's message.
             if (action === "send" || action === "continue") {
-                const mine = await run.userRunAction(String((body as { hash?: unknown }).hash ?? ""), action, body as Record<string, unknown>, tabId, origin)
+                const mine = await run.userRunAction(String((body as { hash?: unknown }).hash ?? ""), action, body as Record<string, unknown>, tabId, origin, (f) => { takeBack = f; })
                     // `RunMoved`'s sentence speaks of the tab it was typed on, and this message was typed on none.
                     .catch((e) => {
                         if (e instanceof MovedDuringSend) throw new TurnRefused(action === "send" ? RUN_CHANGED_TABS : RUN_CHANGED_TABS_CONTINUE);
-                        throw e instanceof TurnNotHosted ? new TurnRefused(e.message) : e;
+                        throw e instanceof TurnNotHosted || e instanceof SendStopped ? new TurnRefused(e.message) : e;
                     });
                 if (mine) return mine;
             }
@@ -483,7 +510,12 @@ export function configureSessionCommands(run: RunDeps): void {
             const pageHash = await pageHashFor(await tabOriginOf(tabId), String(toSend.hash ?? ""), (h) => sessionServer.index.get(h) ?? undefined, pageBuilder);
             if (!pageHash) return "none";
             toSend.hash = pageHash;
-            const reply = await askPage(tabId, { type: "ML_SESSION_TO_PAGE", action, ...toSend, ...(files ? { files } : { files: undefined }), reqId }) as { outcome?: PageOutcome } | undefined;
+            // Taken back: the record that the page's relay of it is the person's turn goes with it.
+            const handOver = async (): Promise<unknown> => {
+                way?.unstopped();
+                return askPage(tabId, { type: "ML_SESSION_TO_PAGE", action, ...toSend, ...(files ? { files } : { files: undefined }), reqId }, way);
+            };
+            const reply = await handOver().catch((e) => { if (e instanceof TurnRefused) takeBack?.(); throw e; }) as { outcome?: PageOutcome } | undefined;
             return reply?.outcome ?? "no-answer";
         },
         highlight: (tabId, ref) => { chrome.tabs.sendMessage(tabId, { type: "ML_HL_REMOTE", ref, anyMode: true }).catch(() => { /* tab gone */ }); },

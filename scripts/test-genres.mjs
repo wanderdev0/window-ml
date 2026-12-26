@@ -616,7 +616,9 @@ const GENRES = {
         "send-dedupe.test.mjs",
         "send-during-move-gates.test.mjs",
         "send-during-move.test.mjs",
+        "send-move-replaced.test.mjs",
         "send-refused-composer.test.mjs",
+        "send-stopped.test.mjs",
     ] },
     nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: [
         "handover-offer.test.mjs",
@@ -770,6 +772,7 @@ const GENRES = {
     ] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: [
         "page-tool-cut-line.test.mjs",
+        "page-tool-equal-routes.test.mjs",
         "page-tool-help-label.test.mjs",
         "page-tool-prompt.test.mjs",
         "page-tool-route.test.mjs",
