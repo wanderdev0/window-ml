@@ -5218,8 +5218,24 @@ for (const [figures, held, shown, cardBytes, model] of [
         const ext = await launchExtension();
         try {
             await fill(fake);
+            await ext.sw.evaluate(() => chrome.storage.local.set({ ml_res_window: 4 }));
             const { chat, dialog } = await openSessionResources(fake, ext);
             await expect(dialog.locator(".vram-total")).toContainText(shown, { timeout: 25000 });
+            expect(await cutAtEachWidth(chat, dialog, ".vram-head")).toEqual({});
+            // Scrubbed back, the header also carries the instant it reads. The strip is there once the session
+            // outlasts the short window seeded above.
+            await chat.setViewportSize({ width: 1100, height: 850 });
+            await expect.poll(async () => {
+                const strip = await dialog.locator(".rc-scrub-track").boundingBox({ timeout: 1000 }).catch(() => null);
+                const win = strip && await dialog.locator(".rc-scrub-win").boundingBox();
+                if (!win) return 0;
+                const y = strip.y + strip.height / 2;
+                await chat.mouse.move(win.x + win.width / 2, y);
+                await chat.mouse.down();
+                await chat.mouse.move(strip.x + strip.width * 0.25, y, { steps: 5 });
+                await chat.mouse.up();
+                return dialog.locator(".vram-at").count();
+            }, { timeout: 40000 }).toBe(1);
             expect(await cutAtEachWidth(chat, dialog, ".vram-head")).toEqual({});
             // A larger text size moves the width the header runs out at.
             await chat.addStyleTag({ content: ".chat-dialog .vram { font-size: 18px !important; }" });
