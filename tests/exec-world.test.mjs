@@ -472,6 +472,16 @@ test("the survey and the route read the name ml.dynamicTools the same way, for e
     }
 });
 
+test("a survey that names ml.dynamicTools and needs the page before it reaches the member has no page leg: it is put to the person", T, async () => {
+    const js = "const t = document.title; return t // ml.dynamicTools";
+    const on = await worldRun([{ js }], { autoRO: true, config: { functionSurface: true } });
+    assert.equal(on.execMsgs.filter((p) => p.readonlyTry).length, 0, "never the page's leg");
+    assert.deepEqual(on.log, [["exec-isolated", "dynamic-tools"]]);
+    assert.equal(on.approvals, 1);
+    const off = await worldRun([{ js }], { autoRO: true, config: { functionSurface: false } });
+    assert.deepEqual([off.execMsgs.filter((p) => p.readonlyTry).length, off.approvals], [1, 0]);
+});
+
 test("with the function surface off, a survey naming ml.dynamicTools keeps the page's leg and nobody is asked", T, async () => {
     const r = await worldRun([{ js: "return ml.dynamicTools" }], { autoRO: true, config: { functionSurface: false } });
     assert.deepEqual(r.roLog, [["readonly-page", "reads-page"]]);
