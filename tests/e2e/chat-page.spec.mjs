@@ -1519,13 +1519,13 @@ test("the display preferences saved on the chat page are there after a reload, a
         await wrap.selectOption("scroll");
         await chat.getByTitle("Larger").first().click();
         await expect(font).toHaveText("110%");
-        expect(await root()).toEqual(["off", "on", "14px"]);
-        await open();
-        await expect(lines).toBeChecked();
-        await expect(speed).toBeChecked();
-        await expect(wrap).toHaveValue("scroll");
-        await expect(font).toHaveText("110%");
-        expect(await root()).toEqual(["off", "on", "14px"]);
+        expect.soft(await root()).toEqual(["off", "on", "14px"]);
+        await open();   // the reload
+        await expect.soft(lines).toBeChecked();
+        await expect.soft(speed).toBeChecked();
+        await expect.soft(wrap).toHaveValue("scroll");
+        await expect.soft(font).toHaveText("110%");
+        expect.soft(await root()).toEqual(["off", "on", "14px"]);
         expect(errors).toEqual([]);
     } finally { await ext.context.close(); }
 });
