@@ -988,6 +988,10 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    step that is open says it by having a body. A disclosure triangle beside a tool's name is a third statement of
    the same thing. */
 .chat.calm .astep-head > .tri { display: none; }
+/* With no chevron, the Tasks dot starts where the head does. */
+.chat.calm .astep.tool > .dot-btn { margin-left: 0; }
+/* A narrow row with a limit keeps the figure whole and drops the word it would cut to a stray letter. */
+.chat.narrow .astep-preview:has(> .dim):has(+ .astep-time.always) { display: none; }
 
 /* ROOM BETWEEN WHAT RAN AND WHAT CAME BACK. Two `details` stacked with no gap put a result hard against the
    code that produced it, which reads as one block with a rule through it rather than as a question and answer. */
@@ -1230,8 +1234,11 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* THE FILE OVERLAY (src/chat/file-preview.tsx) on the same backdrop as the image: a bar across the top with the file's NAME at
    the left and its controls at the right, one line under it when a read stopped short, then the body, which scrolls. */
 .chat-lightbox.chat-overlay-named { background: rgb(0 0 0 / .62); backdrop-filter: blur(6px); flex-direction: column; align-items: stretch; justify-content: flex-start; cursor: default; }
-.chat-overlay-bar { display: flex; align-items: center; gap: 12px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: var(--panel); border-bottom: 1px solid var(--border); flex: none; }
-.chat-overlay-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--fg); }
+/* The name wraps and is shown whole, a hidden character's marker in one piece; one that would fill the screen scrolls. The
+   controls stay on its first line, so they do not move from one file to the next. */
+.chat-overlay-bar { display: flex; align-items: flex-start; gap: 12px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: var(--panel); border-bottom: 1px solid var(--border); flex: none; }
+.chat-overlay-name { flex: 1; min-width: 0; box-sizing: border-box; max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; line-height: 20px; padding: 7px 0; font-weight: 600; color: var(--fg); }
+.chat-overlay-name .ctl-mark { white-space: nowrap; }
 .chat-overlay-ctl { display: flex; align-items: center; gap: 10px; flex: none; }
 .chat-overlay-ctl .hbtn { color: var(--fg); min-width: 34px; min-height: 34px; }
 .chat-overlay-notice { flex: none; padding: 6px 14px; font-size: .88em; color: var(--fg-dim); background: color-mix(in srgb, var(--panel) 80%, transparent); }
@@ -1246,10 +1253,11 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-preview-steps .hbtn { color: var(--fg); min-width: 34px; min-height: 34px; }
 .chat-preview-steps .hbtn:disabled { color: var(--fg-dim); background: transparent; opacity: .4; cursor: default; }
 .chat-preview-pos { text-align: center; white-space: nowrap; font-size: .88em; font-variant-numeric: tabular-nums; color: var(--fg-dim); }
-/* A phone has no room for the name beside the steps: it takes its own row. */
+/* A phone has no room for the name beside the steps: it takes its own row, under them, so a longer name moves no button. */
 @media (max-width: 520px) {
-    .chat-overlay-bar:has(.chat-preview-steps) { flex-wrap: wrap; row-gap: 4px; }
-    .chat-overlay-bar:has(.chat-preview-steps) .chat-overlay-name { flex-basis: 100%; }
+    .chat-overlay-name { padding: 10px 0; }
+    .chat-overlay-bar:has(.chat-preview-steps) { flex-wrap: wrap; align-items: center; row-gap: 4px; }
+    .chat-overlay-bar:has(.chat-preview-steps) .chat-overlay-name { order: 1; flex-basis: 100%; padding: 2px 0; }
     .chat-overlay-bar:has(.chat-preview-steps) .chat-overlay-ctl { margin-left: auto; }
 }
 .chat-preview-seg .chat-seg-opt.on { background: var(--panel-2); }
@@ -2405,6 +2413,10 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
     .chat-list .head .hbtn, .chat-list-foot .hbtn { min-width: 40px; min-height: 40px; }
     /* A step's head opens it: a row a finger can hit, not a line of text. */
     .chat .astep-head, .chat .block-head { min-height: 40px; }
+    .chat .astep.tool > .astep-head + .dot-btn { height: 40px; margin-top: -40px; }
+    /* Calm has no chevron beside the Tasks dot, so its touch area takes the empty margin on the left. The detailed
+       view has the chevron there and the name on the right, and keeps the small one. */
+    .chat.calm .astep.tool > .dot-btn::before { inset: 0 -6px 0 -18px; }
     /* A reply's small tools (collapse, copy): the glyph stays small, the target does not. */
     .chat .who-toggle, .chat .mrow .icon-btn { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
     /* AND THEY SIT TOGETHER. On a wide panel the collapse chevron leads the line, beside the status dot and the
@@ -2525,6 +2537,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
     opacity: 0; transform: translateY(-50%); transition: opacity .15s ease, transform .12s;
 }
 .astreak-head .tri svg { width: 12px; height: 12px; }
+/* The background dot hangs in the margin, where the chevron does (sidebar.css draws it). */
+.astreak-head > .astreak-run { left: auto; right: 100%; margin-right: 7px; }
 .astreak-head .tri.open { transform: translateY(-50%) rotate(90deg); }
 .astreak:hover .tri, .astreak.open .tri, .astreak-head:focus-visible .tri { opacity: 1; }
 @media (pointer: coarse) { .astreak-head .tri { opacity: 1; } }

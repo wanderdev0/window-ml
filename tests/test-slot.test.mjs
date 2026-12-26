@@ -1006,7 +1006,7 @@ test("batch: the CLI takes --kind batch --workers N and refuses a bad count with
 });
 
 test("batch: a job asking for longer than BATCH_TIME_CAP_MS is refused at submit; the cap is 20 min, above the 15 min overrun mark", () => {
-    assert.deepEqual([BATCH_OVERRUN_MS, BATCH_TIME_CAP_MS, BATCH_CAP_VERSION, SCRIPT_VERSION], [15 * 60_000, 20 * 60_000, 3, 7]);
+    assert.deepEqual([BATCH_OVERRUN_MS, BATCH_TIME_CAP_MS, BATCH_CAP_VERSION, SCRIPT_VERSION], [15 * 60_000, 20 * 60_000, 3, 8]);
     const refusal = "a batch job may run at most 20 minutes; split the work into chunks and submit each chunk as its own batch job";
     assert.equal(batchTimeRefusal(BATCH_TIME_CAP_MS), null);
     assert.equal(batchTimeRefusal(BATCH_TIME_CAP_MS + 1), refusal);
@@ -1159,7 +1159,7 @@ const queueRec = (dir, ticket) => queueRecs(dir).find((j) => j.ticket === ticket
 
 test("short: only the five exact command arrays are short, whatever kind the submitter names", () => {
     assert.deepEqual(SHORT_COMMANDS.map((a) => [...a]), [["npm", "run", "build:all"], ["npx", "tsc", "--noEmit", "-p", "."], ["npm", "run", "-s", "build:all"], ["npm", "run", "build"], ["npm", "run", "-s", "build"]]);
-    assert.deepEqual([SHORT_MEMORY_BYTES, SHORT_CAP_MS, SCRIPT_VERSION], [2 * GB, 2 * 60_000, 7]);
+    assert.deepEqual([SHORT_MEMORY_BYTES, SHORT_CAP_MS, SCRIPT_VERSION], [2 * GB, 2 * 60_000, 8]);
     for (const cmd of SHORT_COMMANDS) assert.equal(shortCommandFor([...cmd]), "short");
     for (const cmd of [["npm", "test"], ["npm", "run", "build", "-s"], ["npm", "-s", "run", "build"], ["npm", "run", "-s", "build", "--", "--watch"], ["npm", "run", "-s", "test"], ["npm", "run", "build:all", "--silent"], ["npm", "run", " build:all"], ["sh", "-c", "npm run build:all"], ["npx", "tsc", "--noEmit"], ["npx", "tsc", "--noEmit", "-p", "./"], ["./node_modules/.bin/tsc", "--noEmit", "-p", "."], ["node", "scripts/test.mjs"], ["npm", "run", "build:all", 1], [], "npm run build:all", null, undefined]) assert.equal(shortCommandFor(cmd), null, JSON.stringify(cmd));
     const deps = noRoom(), t1 = tree();
@@ -1339,6 +1339,42 @@ test("short: an attached run past its cap says so on stderr, not the longer-time
     assert.match(stderr, /^test-slot: stopped over its cap: this short build or type check ran past its 0 min cap and is not requeued$/m);
     assert.doesNotMatch(stderr, /TEST_SLOT_MAX_TIME/);
     assert.deepEqual([look(ticket, { dir, deps: room }).job.kind, look(ticket, { dir, deps: room }).job.state], ["short", "timedout"]);
+});
+
+// --- exit: no background compile that process.exit could wait on for good ---
+
+test("stopBackgroundCompile: hot functions made after it are never compiled on a V8 worker, and without it they are", () => {
+    const hot = (stop) => {
+        const src = `import { stopBackgroundCompile } from ${JSON.stringify(pathToFileURL(SLOT).href)}; ${stop ? "stopBackgroundCompile();" : ""} console.log("== hot");
+            let s = 0;
+            for (let k = 0; k < 20; k++) {
+                const f = new Function("a", "let t = " + k + "; for (let i = 0; i < 20000; i++) t = (t * 31 + a + i) | 0; return t;");
+                for (let j = 0; j < 60; j++) s ^= f(j);
+                await new Promise((r) => setImmediate(r));
+            }
+            console.log("== end", s);`;
+        const r = spawnSync(process.execPath, ["--trace-opt", "--trace-osr", "--input-type=module", "-e", src], { cwd: ROOT, encoding: "utf8" });
+        assert.equal(r.status, 0, r.stderr);
+        const ran = r.stdout.split("== hot\n")[1];
+        assert.match(ran, /== end/);
+        return ran.split("\n").filter((l) => l.includes("kConcurrent")).length;
+    };
+    assert.ok(hot(false) > 0, "control: V8 compiles hot functions in the background, and the trace says so");
+    assert.equal(hot(true), 0);
+});
+
+test("the queue script and the test runner stop background compiles when run, and an import of the queue script does not", () => {
+    // Which flags each entry point sets; what they do is the row above. Sparkplug's background compiles have no trace line.
+    const log = `data:text/javascript,import v8 from "node:v8"; const set = v8.setFlagsFromString; v8.setFlagsFromString = (f) => { console.error("v8 flag " + f); set(f); };`;
+    const flags = (...a) => {
+        const r = spawnSync(process.execPath, ["--import", log, ...a], { cwd: ROOT, env: { ...process.env, TEST_SLOT_DIR: tmpDir() }, encoding: "utf8" });
+        assert.equal(r.status, 0, r.stderr);
+        return r.stderr.split("\n").filter((l) => l.startsWith("v8 flag ")).map((l) => l.slice("v8 flag ".length));
+    };
+    const all = ["--no-concurrent-sparkplug", "--no-maglev", "--no-turbofan"];
+    assert.deepEqual(flags(SLOT, "status"), all);
+    assert.deepEqual(flags(path.join(ROOT, "scripts", "test.mjs"), "--list"), all);
+    assert.deepEqual(flags("--input-type=module", "-e", `await import(${JSON.stringify(pathToFileURL(SLOT).href)})`), []);
 });
 
 // --- the wall-clock cap: a job past it is stopped ---
