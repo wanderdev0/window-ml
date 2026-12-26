@@ -884,7 +884,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             + `Read one by passing it as \`token\`, e.g. "@tool:${all[all.length - 1].id}"${byLabel}`;
     };
     /** `look` at an IMAGE POINTER. A screenshot the run already captured is addressable like any other output,
-     *  so `look { selector: "@tool:abc123" }` re-examines it — a different question about the SAME pixels —
+     *  so `look { selector: "@tool:abc1231" }` re-examines it — a different question about the SAME pixels —
      *  instead of re-screenshotting a page that has since scrolled or changed. The store lives here, so the
      *  loop resolves the pointer and hands the image down; `look` never learns about tokens.
      *  Returns null when the selector isn't a pointer (the ordinary path), or an error string when it is one
