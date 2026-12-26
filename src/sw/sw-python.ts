@@ -416,8 +416,9 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         const dropped = (res as { dropped?: { count: number; afterCell: number } } | undefined)?.dropped;
         if (dropped && caller.wireRun) recordRunLog(caller.wireRun, { subsystem: "python", kind: "dropped", reason: "after-result", detail: { count: dropped.count, afterCell: dropped.afterCell } });
         // A returned table cut to its limits (table-fit.ts `pythonTable`), told as a page's cut answer is.
-        const cuts = (res as { tableCuts?: PythonTableCut[] } | undefined)?.tableCuts;
-        if (cuts && caller.wireRun) for (const c of cuts) recordRunLog(caller.wireRun, { level: "warn", subsystem: "python", kind: "table-capped", reason: c.what, detail: { field: c.field, from: c.from, to: c.to } });
+        const cuts = (res as { tableCuts?: unknown } | undefined)?.tableCuts;
+        // At most one of each kind of cut (`PythonTableCut.what`: rows, columns, cell, cell-type).
+        if (Array.isArray(cuts) && caller.wireRun) for (const c of (cuts as (PythonTableCut | null)[]).slice(0, 4)) if (c && typeof c === "object") recordRunLog(caller.wireRun, { level: "warn", subsystem: "python", kind: "table-capped", reason: c.what, detail: { field: c.field, from: c.from, to: c.to } });
         // The offscreen document marked this cell's worker before posting it (py-mark.ts): no later cell there runs inside.
         if ((res as { markSet?: unknown } | undefined)?.markSet === true && caller.wireRun) recordRunLog(caller.wireRun, { subsystem: "python", kind: "outside-mark", reason: "outside-cell", detail: { principal } });
         if (key && caller.disclose && caller.tabId != null) claimValue(key, pageValueSession(caller.tabId));
