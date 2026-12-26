@@ -53,8 +53,8 @@ export interface ValueRow {
     lastReadAt: number;
 }
 
-/** Why a value left the store. */
-export type EvictReason = "budget" | "idle" | "session-end";
+/** Why a value left the store. `deleted`: the person deleted the attached file it held ({@link ValueStore.releaseKeys}). */
+export type EvictReason = "budget" | "idle" | "session-end" | "deleted";
 
 /** What an evicted key leaves behind, so a read can say why it failed. */
 export interface Tombstone { key: string; reason: EvictReason; at: number; bytes: number; source?: string }
@@ -162,7 +162,9 @@ export class ValueMissing extends Error {
     readonly key: string;
     readonly tombstone: Tombstone | null;
     constructor(key: string, tombstone: Tombstone | null) {
-        super(tombstone
+        super(tombstone?.reason === "deleted"
+            ? `the stored value ${key} held a file the person deleted, so it cannot be read again.`
+            : tombstone
             ? `the stored value ${key}${tombstone.source ? ` (${tombstone.source})` : ""} was evicted ${WHY[tombstone.reason]}, so only its preview is left. Re-run the step that produced it to get the whole value again.`
             : `the stored value ${key} is not in the store (never stored, or evicted long enough ago that the record of it is gone). Re-run the step that produced it.`);
         this.name = "ValueMissing";
@@ -170,7 +172,7 @@ export class ValueMissing extends Error {
         this.tombstone = tombstone;
     }
 }
-const WHY: Record<EvictReason, string> = {
+const WHY: Record<Exclude<EvictReason, "deleted">, string> = {
     budget: "to keep the value store within its storage budget",
     idle: "after going unread for a day",
     "session-end": "when its session ended",
@@ -368,6 +370,39 @@ export class ValueStore {
             .map((r): Eviction => ({ key: r.key, reason: "session-end", bytes: r.bytes, sessions: r.sessions, ...(r.source ? { source: r.source } : {}) })), await this.rows());
         await this.apply(plan);
         return plan;
+    }
+
+    /**
+     * The person deleted a file: end one session's hold on exactly these rows (FILE_MANAGE.md, "The order of a delete").
+     * A row another session holds too stays for it; one this session does not hold is left alone; the rest go, each with
+     * a `deleted` tombstone, and a blob goes with its last row. One transaction, so a failure releases nothing and the
+     * call can be made again; a second call finds nothing to do.
+     * @param session the run's hash
+     * @param keys the file's rows (its `data` and its `doc`)
+     * @returns the rows that went
+     */
+    async releaseKeys(session: string, keys: readonly string[]): Promise<Eviction[]> {
+        const db = await this.open();
+        const tx = db.transaction([ROWS, BLOBS, TOMBS], "readwrite");
+        const rows = tx.objectStore(ROWS), blobs = tx.objectStore(BLOBS);
+        const at = this.now();
+        const out: Eviction[] = [];
+        const work = (async () => {
+            for (const key of new Set(keys)) {
+                const r = await done(rows.get(key)) as ValueRow | undefined;
+                if (!r?.sessions.includes(session)) continue;
+                if (r.sessions.length > 1) { rows.put({ ...r, sessions: r.sessions.filter((s) => s !== session) }); continue; }
+                rows.delete(key);
+                tx.objectStore(TOMBS).put({ key, reason: "deleted", at, bytes: r.bytes, ...(r.source ? { source: r.source } : {}) } satisfies Tombstone);
+                // Asked after this row is gone: 0 for a blob no other row reads, a legacy one (never in the index) included.
+                const kept = await done(rows.index("blob").count(blobOf(r))) > 0;
+                if (!kept) blobs.delete(blobOf(r));
+                out.push({ key, reason: "deleted", bytes: r.bytes, sessions: r.sessions, ...(r.source ? { source: r.source } : {}), ...(kept ? { shared: true as const } : {}) });
+            }
+        })();
+        await Promise.all([work, committed(tx)]);
+        for (const e of out) this.onEvict(e);
+        return out;
     }
 
     /** The periodic sweep (worker start, the alarm): idle values, anything over the budget, and expired tombstones. */

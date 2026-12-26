@@ -4,6 +4,7 @@
 import { type FsErrorCode, type FsError, quotedPath } from "../python/files-reader";
 import type { FakedForm } from "../secret-fake";
 import type { AgentFiles } from "./agent-files";
+import type { DeletedFile } from "../pointers/file-pointer";
 
 /** One file the person attached to a session, as the shelf holds it: what the reader lists under `attached/<handle>/<name>`. */
 export interface AttachedFile {
@@ -18,6 +19,8 @@ export interface AttachedFile {
     sha256: string;
     /** When it was attached, ms since the epoch. */
     attachedMs: number;
+    /** The turn it was attached in, 1-based; absent where the source does not say. */
+    turn?: number;
 }
 
 /** Where the reader's bytes come from: the shelf's files for a session, and a stored Blob by key. A Blob holds no bytes
@@ -25,6 +28,9 @@ export interface AttachedFile {
 export interface FilesSource {
     /** The files `session` holds, in any order; empty for a session that holds none. */
     attached(session: string): Promise<readonly AttachedFile[]>;
+    /** The records of the attached files the person deleted from `session`, so a path that named one says so; empty for
+     *  none, and a source that keeps no records leaves it out. */
+    deleted?(session: string): Promise<readonly DeletedFile[]>;
     /** The stored bytes under `key`, for a session that holds them; throws when they are gone or not the session's. */
     blob(key: string, session: string): Promise<Blob>;
     /** The secrets' forms now, with the session's fakes (secret-fake.ts), asked at every read so a value registered

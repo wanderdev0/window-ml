@@ -1,6 +1,6 @@
 // bring-here.ts — the HUD's "bring a session here": which sessions it offers, and bringing one (MOVE_RUN.md).
 
-import { bgRuns, isWorkerRun, runControllers, runInboxes, runRebuilds, startingControllers } from "./sw-runs";
+import { bgRuns, isWorkerRun, runControllers, runInboxes, runRebuilds, heldForSend, startingControllers } from "./sw-runs";
 import { moveRun, type MoveOutcome } from "./move-run";
 import { localRuntimeId, runSessionCommand, sessionServer } from "./sw-sessions";
 import { THIS_BROWSER } from "../session/session-commands";
@@ -23,7 +23,7 @@ export function bringableSessions(tabId: number, tabUrl: string): BringableSessi
     for (const s of sessionServer.shownList()) {
         if (s.kind !== "agent") continue;
         const hash = s.id.hash;
-        if (startingControllers.has(hash)) continue;
+        if (startingControllers.has(hash) || (heldForSend(hash) && !runControllers.has(hash) && !runInboxes.has(hash))) continue;
         // A turn waiting at a gate is running too: its move waits for the answer and the step's end, as any live move does.
         if (s.status === "running" || s.status === "waiting" || runControllers.has(hash)) {
             if (!isWorkerRun(hash) || !runRebuilds.has(hash)) continue;
