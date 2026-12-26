@@ -4868,6 +4868,8 @@ pre.code.dlines > code.hljs { display: block; }
 .stor-toolrow > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stor-toolbar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
 .stor-toolbar > span { display: block; height: 100%; background: var(--warn); }
+/* A largest session has no bar, so its title takes the bar's column too. */
+.stor-largest .stor-toolrow > :first-child { grid-column: span 2; }
 /* A largest session you can OPEN (when the surface can open one): a button spanning its row, its cells still on the
    list's grid through `subgrid`, so the size column lines up with the plain rows and the button has a box to hover,
    focus and click — a `display: contents` button has none. */
