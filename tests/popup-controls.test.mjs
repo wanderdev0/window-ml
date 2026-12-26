@@ -336,6 +336,27 @@ test("popup: two answers on their way, one failing with its re-read and one acce
     assert.equal(listed(), "abc");
 });
 
+test("popup: a failed answer puts back only its own request, once", async () => {
+    // guards: src/popup/waiting.tsx, putBack
+    const ask = (name) => ({ origin: `https://${name}.example`, domain: `${name}.example`, kind: "access", agents: false, at: Date.now(), state: "pending", asks: 1, allowed: false });
+    let broken = false;
+    const p = await loadPopup({ fastTimers: true, answers: { ACCESS_REQUESTS: (pl) => {
+        // a's answer fails late, and so does the read after it; d's is accepted at once, with a still waiting.
+        if (pl.decision && pl.origin === "https://a.example") { broken = true; return { error: "nope", delay: 300 }; }
+        if (pl.decision) return { data: { requests: ["a", "b", "c"].map(ask) } };
+        return broken ? { error: "nope" } : { data: { requests: ["a", "b", "c", "d"].map(ask) } };
+    } } });
+    const listed = () => [...p.doc.querySelectorAll(".req-row code")].map((c) => c.textContent[8]).join("");
+    const press = (name) => [...p.doc.querySelectorAll(".req-row")].find((x) => x.querySelector("code").textContent.includes(`//${name}.`)).querySelector(".req-buttons button").click();
+    press("a");
+    await p.flush(10);
+    assert.equal(listed(), "bcd");
+    press("d");
+    await p.flush(40);
+    assert.equal(p.payloads("ACCESS_REQUESTS").filter((pl) => pl.decision).length, 2);
+    assert.equal(listed(), "abc");
+});
+
 // --- waiting: a row that has just moved does not answer for a second ---
 
 /** Sites a and b asking, and what the worker was told of each. */
@@ -379,11 +400,11 @@ test("popup: after that second the row answers its own press", async () => {
     assert.deepEqual({ told, listed: listed() }, { told: [["https://a.example", "always"], ["https://b.example", "deny"]], listed: [] });
 });
 
-/** One site asking on a connected popup with a model loaded; `answerIt` answers it and lets the popup draw. */
-async function lastAsking() {
-    const request = { origin: "https://a.example", domain: "a.example", kind: "access", agents: false, at: Date.now(), state: "pending", asks: 1, allowed: false };
-    let list = [request];
-    const p = await loadPopup({ fastTimers: true, preset: presets.connected(), answers: { ACCESS_REQUESTS: (pl) => { if (pl.decision) list = []; return { data: { requests: list } }; } } });
+/** One site asking (or `names`) on a connected popup with a model loaded; `answerIt` answers the top one and lets the popup draw. */
+async function lastAsking(names = ["a"]) {
+    const ask = (name) => ({ origin: `https://${name}.example`, domain: `${name}.example`, kind: "access", agents: false, at: Date.now(), state: "pending", asks: 1, allowed: false });
+    let list = names.map(ask);
+    const p = await loadPopup({ fastTimers: true, preset: presets.connected(), answers: { ACCESS_REQUESTS: (pl) => { if (pl.decision) list = list.filter((x) => x.origin !== pl.origin); return { data: { requests: list } }; } } });
     const drawn = async () => { for (let i = 0; i < 20; i++) await null; };
     const answerIt = async () => { p.doc.querySelector(".req-buttons button").click(); await drawn(); assert.equal(el(p, "waiting").hidden, true, "the card is gone"); };
     /** What the popup asked the worker to do, reads left out. */
@@ -421,6 +442,91 @@ test("popup: after that second those cards answer", async () => {
     }
 });
 
+/** From here on the popup's one-second timers run on a clock that the returned function moves. */
+function holdClock(p) {
+    const { setTimeout: set, clearTimeout: clear } = p.win;
+    const due = new Map();
+    let now = 0, n = 0;
+    p.win.setTimeout = (fn, ms, ...a) => { if (ms !== 1000) return set(fn, ms, ...a); due.set(`clock${++n}`, [now + ms, fn]); return `clock${n}`; };
+    p.win.clearTimeout = (id) => { if (!due.delete(id)) clear(id); };
+    return async (ms) => {
+        now += ms;
+        for (const [id, [at, fn]] of [...due]) if (at <= now && due.delete(id)) fn();
+        await p.flush(2);
+    };
+}
+
+/** A connected popup that lists the requests `first`, then `then` once the site's Access is edited, on a held clock. */
+async function relisted(first, then) {
+    const ask = ([name, over]) => ({ origin: `https://${name}.example`, domain: `${name}.example`, kind: "access", agents: false, at: Date.now(), state: "pending", asks: 1, allowed: false, ...over });
+    let reads = 0;
+    const p = await loadPopup({ fastTimers: true, preset: presets.connected(), accessRequests: (pl) => ({ requests: (pl?.decision || reads++ === 0 ? first : then).map(ask) }) });
+    const advance = holdClock(p);
+    await click(p, radio(p, "access", "session"), 8);
+    /** The buttons of one site's row. */
+    const buttons = (name) => [...[...p.doc.querySelectorAll(".req-row")].find((x) => x.querySelector("code").textContent.includes(`//${name}.`)).querySelectorAll("button")];
+    const decisions = () => p.payloads("ACCESS_REQUESTS").filter((pl) => pl.decision).length;
+    return { p, advance, buttons, decisions };
+}
+
+test("popup: a request drawn where another row was, or moved to a place no row had, does not answer for a second", async () => {
+    // guards: src/popup/waiting.tsx, useMoves
+    for (const [first, then, name] of [[[["a"]], [["b"]], "b"], [[["k"]], [["n"], ["k"]], "k"]]) {
+        const { p, buttons, decisions } = await relisted(first, then);
+        assert.deepEqual(buttons(name).map((b) => b.disabled), [true, true, true], name);
+        buttons(name)[1].click();
+        await p.flush(2);
+        assert.equal(decisions(), 0, name);
+    }
+});
+
+test("popup: a moved row's Review… and Let it start agents do not answer for a second", async () => {
+    // guards: src/popup/waiting.tsx, RequestItem
+    for (const [over, words] of [[{ kind: "selfApprove", allowed: true }, "Review…"], [{ allowed: true, agents: true }, "Let it start agents"]]) {
+        const { p, advance, buttons, decisions } = await relisted([["a"], ["x", over]], [["x", over]]);
+        const button = () => buttons("x").find((b) => b.textContent === words);
+        const acted = () => !el(p, "selfApproveDialog").hidden || decisions() > 0;
+        assert.equal(button().disabled, true, words);
+        button().click();
+        await p.flush(2);
+        assert.equal(acted(), false, words);
+        await advance(1000);
+        button().click();
+        await p.flush(2);
+        assert.equal(acted(), true, words);
+    }
+});
+
+test("popup: the cards below the requests are held for a second from their latest change", async () => {
+    // guards: src/popup/waiting.tsx, setRequests
+    const { p, did, controls } = await lastAsking(["a", "b"]);
+    const advance = holdClock(p);
+    const answer = async (row) => { p.doc.querySelectorAll(".req-row")[row].querySelector(".req-buttons button").click(); await p.flush(3); };
+    const stop = async () => { controls.stop().click(); await p.flush(3); return did().includes("CANCEL_ALL_RUNS"); };
+    await answer(1);
+    await advance(600);
+    await answer(0);
+    assert.equal(el(p, "waiting").hidden, true);
+    await advance(600);
+    assert.equal(await stop(), false, "0.6 s after the latest change");
+    await advance(400);
+    assert.equal(await stop(), true);
+});
+
+test("popup: Enter and Space on a held card have their default prevented", async () => {
+    // guards: src/popup/waiting.tsx, swallow
+    for (const name of ["stop", "free", "unload", "access"]) {
+        const { p, answerIt, controls } = await lastAsking();
+        const advance = holdClock(p);
+        const prevented = (key) => !controls[name]().dispatchEvent(new p.win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+        await answerIt();
+        assert.deepEqual(["Enter", " "].map(prevented), [true, true], name);
+        if (name === "access") continue;
+        await advance(1000);
+        assert.deepEqual(["Enter", " "].map(prevented), [false, false], name);
+    }
+});
+
 // --- waiting: the list after a site edit ---
 
 test("popup: a list that cannot be read after a site edit keeps the last one", async () => {
@@ -432,6 +538,16 @@ test("popup: a list that cannot be read after a site edit keeps the last one", a
         assert.equal(reads, 2, "the edit reads the list again");
         assert.deepEqual([...p.doc.querySelectorAll(".req-row code")].map((c) => c.textContent), ["https://a.example"], JSON.stringify(failure));
     }
+});
+
+test("popup: a site edit that changes the requests holds the cards below for a second", async () => {
+    // guards: src/popup/waiting.tsx, reloadRequests
+    const { p, advance } = await relisted([["a"]], []);
+    const stop = async () => { el(p, "stopAllRuns").click(); await p.flush(3); return p.payloads("CANCEL_ALL_RUNS").length; };
+    assert.equal(el(p, "waiting").hidden, true);
+    assert.equal(await stop(), 0);
+    await advance(1000);
+    assert.equal(await stop(), 1);
 });
 
 // --- VRAM: the capacity bar, the spill, one model's unload ---
