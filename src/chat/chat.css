@@ -2034,6 +2034,11 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
     .chat-settings-body .set-section > .set-check:has(> input.switch) + .set-check:has(> input.switch) { margin-top: var(--tap); }
 }
 .chat-settings-body .test-btn { padding: 8px 18px; border-radius: 999px; }
+/* A waiting request's answers each on one line, the row wrapping where they do not fit. */
+.chat-settings-body .req-buttons { flex-wrap: wrap; }
+.chat-settings-body .req-buttons .test-btn { white-space: nowrap; }
+/* A server tool's functions are switch rows, set apart. */
+.chat-settings-body .srv-bundle > .srv-fn { margin-top: 10px; }
 /* Under a finger the settings' buttons, its radio rows and a request's tick row are 44px targets. */
 @media (pointer: coarse) {
     .chat-settings-body :is(.test-btn, .raw-btn, .stepper button, .req-check, .bk-choices > .set-check) { min-height: 44px; }
