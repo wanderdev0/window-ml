@@ -8,6 +8,7 @@ import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";
+import { pressOpen } from "./open-answer.mjs";
 import { pointerOnlyInfo, newPointerOnly } from "./touch-probe.mjs";
 
 const ROOT = path.resolve(process.env.E2E_DIST_WEB || "dist-web");
@@ -120,7 +121,7 @@ test("phone: the list first, a session on its own, approve through the runtime, 
     const box = await approve.boundingBox();
     expect(box.height).toBeGreaterThanOrEqual(40);
 
-    await approve.click();
+    await pressOpen(approve);
     await expect.poll(() => commands(page)).toContainEqual({ type: "approval.answer", session: { runtime: "laptop", hash: "3f9a0c21" }, seq: 2, decision: "approve" });
     // The gate closes because the runtime sent the resolved step, not because the button assumed it would.
     await expect(page.locator(".astep-approve")).toHaveCount(0);
@@ -7232,7 +7233,8 @@ function seekReplacement(page, action) {
         const ghosts = deck ? [...deck.querySelectorAll(".task-ask-ghost")] : [];
         if (ghosts.length !== 1) return { ghosts: ghosts.length };
         const ghost = ghosts[0];
-        const anims = deck.getAnimations({ subtree: true }).filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime));
+        // The replacement's own animations: the answers' dimming while they are held (answer-hold.ts) is a separate, longer one.
+        const anims = deck.getAnimations({ subtree: true }).filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime) && !a.effect.target.matches(".appr-btn"));
         const total = Math.max(0, ...anims.map((a) => a.effect.getComputedTiming().endTime));
         const own = ghost.getAnimations().map((a) => a.effect.getComputedTiming().endTime);
         for (const a of anims) a.pause();

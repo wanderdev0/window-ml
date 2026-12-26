@@ -8,7 +8,7 @@ import { contextByRun, hydrationDone, stateKeyFor } from "./sw-runs";
 import { senderOrigin } from "./sw-housekeeping";
 import { CONSOLE_STEPS, evalConsole, evalWatch, stateTree, treeShape, WATCH_STEPS, watchList, type ConsoleJs, type ConsoleResult, type WatchJs, type WatchResult, type WatchShape } from "../state-watch";
 import { evalReadonly, NeedsPage } from "../readonly-exec";
-import { runLog } from "./sw-run-log";
+import { runLogForModel } from "./sw-run-log";
 import { sessionServer } from "./sw-sessions";
 import { pageHashFor } from "./page-session-map";
 import { originOf } from "../site-access";
@@ -80,7 +80,7 @@ export async function handleRunStateDump(payload: unknown, sender: chrome.runtim
     // `ml.current` in a watch is the LIVE snapshot, the object the model reads, made once for every watch of this read.
     const live = run ? contextByRun.get(run) : undefined;
     // With the shared watches in it, as the model's own read has them (sw-shared-watches.ts).
-    const current = live ? await withUserWatches(live({ log: await runLog.forRun(run) })) : undefined;
+    const current = live ? await withUserWatches(live({ log: await runLogForModel(run) })) : undefined;
     const tree = stateTree(snap.members, snap.entries, current === undefined ? undefined : JSON.parse(JSON.stringify(current)));
     const shape = treeShape(tree);
     if (!watches.length && entry === undefined) return { data: { ts: Date.now(), ...snap, shape } };
