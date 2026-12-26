@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { jsonResponse, loadBackground } from "./helpers.js";
-import { pageWriter, pageMayRead, BY_WORKER } from "../src/sw/sw-debug.ts";
+import { debugBuffer, forgetInRings, pageWriter, pageMayRead, relayDebugEvent, ringEvents, BY_WORKER } from "../src/sw/sw-debug.ts";
 
 const T = { timeout: 15000 };
 const flush = async (n = 20) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -337,4 +337,20 @@ test("a page loading after the person deletes the tab's last run is replayed non
     };
     assert.ok((await replayed(false)).includes("agent-result"), "positive control: a finished run is replayed to the page that loads next");
     assert.deepEqual(await replayed(true), []);
+});
+
+test("a full ring that takes an event while the deleted session's key is computed: every entry of that session is still left out", T, async () => {
+    const tab = 4242, key = (await import("./helpers.js")).pageKey(OA, "ovl00006");
+    const write = (hash, step) => relayDebugEvent(tab, pageWriter(OA), ev("agent-step", hash, { step }));
+    try {
+        write("ovl00007", 0);
+        for (let i = 1; i <= 3; i++) write("ovl00006", i);
+        while (debugBuffer.get(tab).length < 500) write("ovl00007", debugBuffer.get(tab).length);
+        const forgetting = forgetInRings(key);
+        write("ovl00007", 500);   // at the cap: the oldest entry goes, and every later one moves down a place
+        assert.equal(debugBuffer.get(tab).length, 500, "positive control: the ring is at its cap");
+        await forgetting;
+        assert.deepEqual(kindsOf(ringEvents(tab), "ovl00006"), []);
+        assert.equal(ringEvents(tab).length, 497, "and only that session's");
+    } finally { debugBuffer.delete(tab); }
 });

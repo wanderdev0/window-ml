@@ -95,7 +95,8 @@ export function ringEvents(tabId: number): unknown[] {
  */
 export async function forgetInRings(key: string): Promise<void> {
     for (const [tabId, ring] of debugBuffer) {
-        for (const e of ring) {
+        // A copy: an event relayed while a key is computed drops the oldest entry of a full ring, which would skip one here.
+        for (const e of [...ring]) {
             if (!("page" in e.by)) continue;
             const hash = eventSession(e.event);
             if (hash === undefined) continue;
