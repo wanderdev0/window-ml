@@ -5382,6 +5382,10 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-access, .sum-access-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 /* `.sum-access-all`: the way from one rule back to all of them, at the left above it. */
 .sum-access .sum-access-all { align-self: flex-start; }
+/* A row is padded the same on both sides, so its code block sits centred in it; the settings page's row is tighter at the right, for buttons this one has not. */
+.sum-access .pol-row { padding: 6px 10px 8px; }
+/* The line under the open built-in fold sits evenly between the fold's head and the first rule. */
+.sum-access .disc .set-hint { margin: 6px 0; }
 /* A rule folded inside the open built-in list keeps a closed chevron: `.disc.open .tri` would turn every one under it. */
 .sum-access .disc:not(.open) > .disc-headrow > .disc-head .tri { transform: none; }
 /* Under a finger the tab's button and folds are 44px tall. */
