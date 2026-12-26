@@ -134,6 +134,15 @@ export function SentAsIs({ names }: { names?: readonly string[] | null }) {
     return <div class="sent-asis" {...cursorTipOn("You chose to send these registered values as they were. The model read them.")}>Sent as is: {list.join(", ")}</div>;
 }
 
+/** A sent message and what went WITH it (images, file chips) as one group, so the reading view can draw them together
+ *  and put the message's time under the last of them (chat.css `.sent-group`). Everywhere else the wrapper has no box
+ *  (`display: contents`), and a message with nothing attached gets no wrapper.
+ *  @group sidebar/transcript
+ *  @gallery none it only groups its children */
+export function SentGroup({ attached, children }: { attached: boolean; children: ComponentChildren }) {
+    return attached ? <div class="sent-group">{children}</div> : <>{children}</>;
+}
+
 /**
  * The images sent with a message, as square TILES under its bubble rather than inside it (the way a messaging app
  * shows photos you sent): each cropped to fill its tile, opened full size on a click. Outside the bubble, the bubble
