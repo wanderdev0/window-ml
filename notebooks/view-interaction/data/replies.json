@@ -1,0 +1,1045 @@
+{
+  "commit": "ba8e134e55ba33e78b75257c030a8e776c527476",
+  "extracted_at": "2026-12-22T20:50:21+00:00",
+  "rows": [
+    {
+      "content": "```tsx\n({ data }) => <List>{data.items.map(item => <Li key={item.id}>{item.name} {item.price}</Li>)}</List>\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "dsv4-flash:q4kxl",
+      "n": 1,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1001
+      },
+      "task": "page",
+      "tokens": 2075,
+      "used": []
+    },
+    {
+      "content": "```tsx\n({ data }) => <List>{data.items.map(item => <Li key={item.id}>{item.name} \u2014 {item.price}</Li>)}</List>\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "dsv4-flash:q4kxl",
+      "n": 2,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1002
+      },
+      "task": "page",
+      "tokens": 893,
+      "used": []
+    },
+    {
+      "content": "```tsx\n({ data }) => <Pager items={data.items} pageSize={20} fields={[\"name\", \"price\"]} />\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "dsv4-flash:q4kxl",
+      "n": 3,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1003
+      },
+      "task": "page",
+      "tokens": 2116,
+      "used": [
+        "<Pager>",
+        "Pager.items",
+        "Pager.pageSize"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => <List>{data.items.map(x => <Li key={x.id}>{x.name} \u2014 {x.price}</Li>)}</List>\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "dsv4-flash:q4kxl",
+      "n": 4,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1004
+      },
+      "task": "page",
+      "tokens": 918,
+      "used": []
+    },
+    {
+      "content": "```tsx\n({ data }) => <List>{data.items.map(item => <Li key={item.id}>{item.name} \u2014 {item.price}</Li>)}</List>\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "dsv4-flash:q4kxl",
+      "n": 5,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1005
+      },
+      "task": "page",
+      "tokens": 800,
+      "used": []
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Table>\n    <thead>\n      <tr>\n        <th><Link href=\"https://example.com/sort/name\">Name</Link></th>\n        <th><Link href=\"https://example.com/sort/units\">Units</Link></th>\n        <th><Link href=\"https://example.com/sort/price\">Price</Link></th>\n      </tr>\n    </thead>\n    <tbody>\n      {data.items.map(item => (\n        <tr key={item.sku}>\n          <td>{item.name}</td>\n          <td>{item.units}</td>\n          <td>{item.price}</td>\n        </tr>\n      ))}\n    </tbody>\n  </Table>\n)\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "dsv4-flash:q4kxl",
+      "n": 1,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2001
+      },
+      "task": "sort",
+      "tokens": 3965,
+      "used": []
+    },
+    {
+      "content": "```jsx\n({ data }) => (\n  <SortableTable\n    data={data.items}\n    columns={[\n      { key: 'name', label: 'Name' },\n      { key: 'units', label: 'Units' },\n      { key: 'price', label: 'Price' }\n    ]}\n  />\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "dsv4-flash:q4kxl",
+      "n": 2,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2002
+      },
+      "task": "sort",
+      "tokens": 5213,
+      "used": [
+        "<SortableTable>",
+        "SortableTable.data"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => <Table data={data.items} columns={[{ key: 'name', label: 'Name' }, { key: 'units', label: 'Units' }, { key: 'price', label: 'Price' }]} sortable />\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "dsv4-flash:q4kxl",
+      "n": 3,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2003
+      },
+      "task": "sort",
+      "tokens": 1255,
+      "used": [
+        "Table.data",
+        "Table.sortable"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Stack>\n    <Row>\n      <Link href=\"https://example.com/?sort=name\">Name</Link>\n      <Link href=\"https://example.com/?sort=units\">Units</Link>\n      <Link href=\"https://example.com/?sort=price\">Price</Link>\n    </Row>\n    {data.items.map(item => (\n      <Row key={item.sku}>\n        <Text>{item.name}</Text>\n        <Text>{item.units}</Text>\n        <Text>{item.price}</Text>\n      </Row>\n    ))}\n  </Stack>\n)\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "dsv4-flash:q4kxl",
+      "n": 4,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2004
+      },
+      "task": "sort",
+      "tokens": 2396,
+      "used": []
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Table>\n    <Thead>\n      <Tr>\n        <Th sortKey=\"name\">Name</Th>\n        <Th sortKey=\"units\">Units</Th>\n        <Th sortKey=\"price\">Price</Th>\n      </Tr>\n    </Thead>\n    <Tbody>\n      {data.items.map(item => (\n        <Tr key={item.sku}>\n          <Td>{item.name}</Td>\n          <Td>{item.units}</Td>\n          <Td>{item.price}</Td>\n        </Tr>\n      ))}\n    </Tbody>\n  </Table>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "dsv4-flash:q4kxl",
+      "n": 5,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2005
+      },
+      "task": "sort",
+      "tokens": 2183,
+      "used": [
+        "Th.sortKey"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Tabs>\n    <Tab label=\"Flights\">\n      <List>\n        {data.flights.map(f => (\n          <Li key={f.id}>{f.from} \u2192 {f.to} \u00b7 ${f.price}</Li>\n        ))}\n      </List>\n    </Tab>\n    <Tab label=\"Trains\">\n      <List>\n        {data.trains.map(t => (\n          <Li key={t.id}>{t.from} \u2192 {t.to} \u00b7 ${t.price}</Li>\n        ))}\n      </List>\n    </Tab>\n  </Tabs>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "dsv4-flash:q4kxl",
+      "n": 1,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3001
+      },
+      "task": "switch",
+      "tokens": 1288,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```\n({ data }) => (\n  <Tabs>\n    <Tab label=\"Flights\">\n      <List>{data.flights.map(f => <Li key={f.id}><Text>{f.from} to {f.to}</Text> <Text>{f.price}</Text></Li>)}</List>\n    </Tab>\n    <Tab label=\"Trains\">\n      <List>{data.trains.map(t => <Li key={t.id}><Text>{t.from} to {t.to}</Text> <Text>{t.price}</Text></Li>)}</List>\n    </Tab>\n  </Tabs>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "dsv4-flash:q4kxl",
+      "n": 2,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3002
+      },
+      "task": "switch",
+      "tokens": 1413,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```jsx\n({ data }) => (\n  <Tabs defaultTab=\"flights\">\n    <TabPanel id=\"flights\" label=\"Flights\">\n      <List>\n        {data.flights.map(f => (\n          <Li key={f.id}>\n            <Text>{f.from} \u2192 {f.to}</Text>\n            <Text>{f.price}</Text>\n          </Li>\n        ))}\n      </List>\n    </TabPanel>\n    <TabPanel id=\"trains\" label=\"Trains\">\n      <List>\n        {data.trains.map(t => (\n          <Li key={t.id}>\n            <Text>{t.from} \u2192 {t.to}</Text>\n            <Text>{t.price}</Text>\n          </Li>\n        ))}\n      </List>\n    </TabPanel>\n  </Tabs>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "dsv4-flash:q4kxl",
+      "n": 3,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3003
+      },
+      "task": "switch",
+      "tokens": 1560,
+      "used": [
+        "<TabPanel>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n<Stack>\n  <Tabs>\n    <Tab label=\"Flights\">\n      <List>\n        {data.flights.map(f => <Li key={f.id}>{f.from} \u2192 {f.to}: {f.price}</Li>)}\n      </List>\n    </Tab>\n    <Tab label=\"Trains\">\n      <List>\n        {data.trains.map(t => <Li key={t.id}>{t.from} \u2192 {t.to}: {t.price}</Li>)}\n      </List>\n    </Tab>\n  </Tabs>\n</Stack>\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "dsv4-flash:q4kxl",
+      "n": 4,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3004
+      },
+      "task": "switch",
+      "tokens": 1146,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "({ data }) => (\n  <Tabs>\n    <Tab label=\"Flights\" content={<List>{data.flights.map(f => <Li key={f.id}>{f.from} \u2192 {f.to} \u2014 ${f.price}</Li>)}</List>} />\n    <Tab label=\"Trains\" content={<List>{data.trains.map(t => <Li key={t.id}>{t.from} \u2192 {t.to} \u2014 ${t.price}</Li>)}</List>} />\n  </Tabs>\n)",
+      "done": "stop",
+      "form": "prop",
+      "model": "dsv4-flash:q4kxl",
+      "n": 5,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3005
+      },
+      "task": "switch",
+      "tokens": 845,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <List>\n    {data.items.map(h => (\n      <Li key={h.id}>\n        <Row>\n          <Text>{h.name}</Text>\n          <Text>{h.price}</Text>\n        </Row>\n      </Li>\n    ))}\n  </List>\n)\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "gemma4:31b",
+      "n": 1,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1001
+      },
+      "task": "page",
+      "tokens": 2381,
+      "used": []
+    },
+    {
+      "content": "```tsx\n({ data }) => <List>{data.items.map(x => <Li key={x.id}><Row><Text>{x.name}</Text><Text>{x.price}</Text></Row></Li>)}</List>\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "gemma4:31b",
+      "n": 2,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1002
+      },
+      "task": "page",
+      "tokens": 1824,
+      "used": []
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <List>\n    {data.items.map(item => (\n      <Li key={item.id}>\n        {item.name}: {item.price}\n      </Li>\n    ))}\n  </List>\n)\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "gemma4:31b",
+      "n": 3,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1003
+      },
+      "task": "page",
+      "tokens": 1839,
+      "used": []
+    },
+    {
+      "content": "```tsx\n({ data }) => <List>{data.items.map(h => <Li key={h.id}><Row><Text>{h.name}</Text><Text>{h.price}</Text></Row></Li>)}</List>\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "gemma4:31b",
+      "n": 4,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1004
+      },
+      "task": "page",
+      "tokens": 1744,
+      "used": []
+    },
+    {
+      "content": "```tsx\n({ data }) => <List>{data.items.map(h => <Li key={h.id}>{h.name} {h.price}</Li>)}</List>\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "gemma4:31b",
+      "n": 5,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1005
+      },
+      "task": "page",
+      "tokens": 1530,
+      "used": []
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Table\n    columns={[\n      { label: \"Name\", key: \"name\", sortable: true },\n      { label: \"Units\", key: \"units\", sortable: true },\n      { label: \"Price\", key: \"price\", sortable: true },\n    ]}\n    data={data.items}\n  />\n)\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "gemma4:31b",
+      "n": 1,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2001
+      },
+      "task": "sort",
+      "tokens": 2186,
+      "used": [
+        "Table.data"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Table sortable>\n    <Row>\n      <Header sortKey=\"name\">Name</Header>\n      <Header sortKey=\"units\">Units</Header>\n      <Header sortKey=\"price\">Price</Header>\n    </Row>\n    {data.items.map(item => (\n      <Row key={item.sku}>\n        <Text>{item.name}</Text>\n        <Text>{item.units}</Text>\n        <Text>{item.price}</Text>\n      </Row>\n    ))}\n  </Table>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "gemma4:31b",
+      "n": 2,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2002
+      },
+      "task": "sort",
+      "tokens": 3067,
+      "used": [
+        "Header.sortKey",
+        "Table.sortable"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Table data={data.items}>\n    <Column field=\"name\" label=\"Name\" sortable />\n    <Column field=\"units\" label=\"Units\" sortable />\n    <Column field=\"price\" label=\"Price\" sortable />\n  </Table>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "gemma4:31b",
+      "n": 3,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2003
+      },
+      "task": "sort",
+      "tokens": 3674,
+      "used": [
+        "Column.sortable",
+        "Table.data"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Table sortable>\n    <Row>\n      <Text>Name</Text>\n      <Text>Units</Text>\n      <Text>Price</Text>\n    </Row>\n    {data.items.map(i => (\n      <Row key={i.sku}>\n        <Text>{i.name}</Text>\n        <Text>{i.units}</Text>\n        <Text>{i.price}</Text>\n      </Row>\n    ))}\n  </Table>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "gemma4:31b",
+      "n": 4,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2004
+      },
+      "task": "sort",
+      "tokens": 3206,
+      "used": [
+        "Table.sortable"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Table\n    data={data.items}\n    columns={[\n      { key: 'name', label: 'Name' },\n      { key: 'units', label: 'Units' },\n      { key: 'price', label: 'Price' },\n    ]}\n    sortable\n  />\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "gemma4:31b",
+      "n": 5,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2005
+      },
+      "task": "sort",
+      "tokens": 2446,
+      "used": [
+        "Table.data",
+        "Table.sortable"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Stack>\n    <Tabs>\n      <Tab value=\"flights\">Flights</Tab>\n      <Tab value=\"trains\">Trains</Tab>\n    </Tabs>\n    <TabPanel value=\"flights\">\n      <List>\n        {data.flights.map(f => (\n          <Li key={f.id}>\n            <Row>\n              <Text>{f.from} to {f.to}</Text>\n              <Text>{f.price}</Text>\n            </Row>\n          </Li>\n        ))}\n      </List>\n    </TabPanel>\n    <TabPanel value=\"trains\">\n      <List>\n        {data.trains.map(t => (\n          <Li key={t.id}>\n            <Row>\n              <Text>{t.from} to {t.to}</Text>\n              <Text>{t.price}</Text>\n            </Row>\n          </Li>\n        ))}\n      </List>\n    </TabPanel>\n  </Stack>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "gemma4:31b",
+      "n": 1,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3001
+      },
+      "task": "switch",
+      "tokens": 1803,
+      "used": [
+        "<Tab>",
+        "<TabPanel>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Tabs>\n    <Tab label=\"Flights\">\n      <List>\n        {data.flights.map(f => (\n          <Li key={f.id}>{f.from} to {f.to}: {f.price}</Li>\n        ))}\n      </List>\n    </Tab>\n    <Tab label=\"Trains\">\n      <List>\n        {data.trains.map(t => (\n          <Li key={t.id}>{t.from} to {t.to}: {t.price}</Li>\n        ))}\n      </List>\n    </Tab>\n  </Tabs>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "gemma4:31b",
+      "n": 2,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3002
+      },
+      "task": "switch",
+      "tokens": 2244,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Tabs>\n    <Tab label=\"Flights\">\n      <List>\n        {data.flights.map(f => (\n          <Li key={f.id}>{f.from} to {f.to}: {f.price}</Li>\n        ))}\n      </List>\n    </Tab>\n    <Tab label=\"Trains\">\n      <List>\n        {data.trains.map(t => (\n          <Li key={t.id}>{t.from} to {t.to}: {t.price}</Li>\n        ))}\n      </List>\n    </Tab>\n  </Tabs>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "gemma4:31b",
+      "n": 3,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3003
+      },
+      "task": "switch",
+      "tokens": 2227,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Tabs>\n    <Tab label=\"Flights\">\n      <List>\n        {data.flights.map(f => (\n          <Li key={f.id}>\n            <Row>\n              <Text>{f.from} to {f.to}</Text>\n              <Text>{f.price}</Text>\n            </Row>\n          </Li>\n        ))}\n      </List>\n    </Tab>\n    <Tab label=\"Trains\">\n      <List>\n        {data.trains.map(t => (\n          <Li key={t.id}>\n            <Row>\n              <Text>{t.from} to {t.to}</Text>\n              <Text>{t.price}</Text>\n            </Row>\n          </Li>\n        ))}\n      </List>\n    </Tab>\n  </Tabs>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "gemma4:31b",
+      "n": 4,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3004
+      },
+      "task": "switch",
+      "tokens": 3073,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Tabs>\n    <Tab label=\"Flights\">\n      <List>\n        {data.flights.map(f => (\n          <Li key={f.id}>\n            <Text>{f.from} to {f.to}: {f.price}</Text>\n          </Li>\n        ))}\n      </List>\n    </Tab>\n    <Tab label=\"Trains\">\n      <List>\n        {data.trains.map(t => (\n          <Li key={t.id}>\n            <Text>{t.from} to {t.to}: {t.price}</Text>\n          </Li>\n        ))}\n      </List>\n    </Tab>\n  </Tabs>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "gemma4:31b",
+      "n": 5,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3005
+      },
+      "task": "switch",
+      "tokens": 2721,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <List pageSize={20}>\n    {data.items.map((h) => (\n      <Li key={h.id}>\n        <Text>{h.name}</Text> <Text>{h.price}</Text>\n      </Li>\n    ))}\n  </List>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 1,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1001
+      },
+      "task": "page",
+      "tokens": 1300,
+      "used": [
+        "List.pageSize"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <List pageSize={20}>\n    {data.items.map(h => (\n      <Li key={h.id}>\n        <Row>\n          <Text>{h.name}</Text>\n          <Text>{h.price}</Text>\n        </Row>\n      </Li>\n    ))}\n  </List>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 2,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1002
+      },
+      "task": "page",
+      "tokens": 893,
+      "used": [
+        "List.pageSize"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <List pageSize={20}>\n    {data.items.map(hotel => (\n      <Li key={hotel.id}>\n        <Text>{hotel.name}</Text>\n        <Text>{hotel.price}</Text>\n      </Li>\n    ))}\n  </List>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 3,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1003
+      },
+      "task": "page",
+      "tokens": 1299,
+      "used": [
+        "List.pageSize"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => <List pageSize={20}>{data.items.map(item => <Li key={item.id}><Text>{item.name}</Text> <Text>{item.price}</Text></Li>)}</List>\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 4,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1004
+      },
+      "task": "page",
+      "tokens": 1137,
+      "used": [
+        "List.pageSize"
+      ]
+    },
+    {
+      "content": "({ data }) => <List pageSize={20}>{data.items.map(item => <Li key={item.id}>{item.name} {item.price}</Li>)}</List>",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 5,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1005
+      },
+      "task": "page",
+      "tokens": 2089,
+      "used": [
+        "List.pageSize"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Table\n    data={data.items}\n    sortable\n    columns={[\n      { header: \"Name\", accessor: \"name\" },\n      { header: \"Units\", accessor: \"units\" },\n      { header: \"Price\", accessor: \"price\" },\n    ]}\n  />\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 1,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2001
+      },
+      "task": "sort",
+      "tokens": 2422,
+      "used": [
+        "Table.data",
+        "Table.sortable"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Stack>\n    <Table\n      sortable\n      rows={data.items}\n      columns={[\n        { header: \"Name\", value: \"name\" },\n        { header: \"Units\", value: \"units\" },\n        { header: \"Price\", value: \"price\" }\n      ]}\n    />\n  </Stack>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 2,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2002
+      },
+      "task": "sort",
+      "tokens": 1392,
+      "used": [
+        "Table.rows",
+        "Table.sortable"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Table\n    data={data.items}\n    sortable\n    columns={[\n      { key: \"name\", label: \"Name\" },\n      { key: \"units\", label: \"Units\" },\n      { key: \"price\", label: \"Price\" }\n    ]}\n  />\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 3,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2003
+      },
+      "task": "sort",
+      "tokens": 1521,
+      "used": [
+        "Table.data",
+        "Table.sortable"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <table data-sortable=\"true\">\n    <thead>\n      <tr>\n        <th data-sort=\"name\">name</th>\n        <th data-sort=\"units\">units</th>\n        <th data-sort=\"price\">price</th>\n      </tr>\n    </thead>\n    <tbody>\n      {data.items.map(item => (\n        <tr key={item.sku}>\n          <td>{item.name}</td>\n          <td>{item.units}</td>\n          <td>{item.price}</td>\n        </tr>\n      ))}\n    </tbody>\n  </table>\n)\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 4,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2004
+      },
+      "task": "sort",
+      "tokens": 2640,
+      "used": []
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Table\n    rows={data.items}\n    columns={[\n      { key: \"name\", label: \"Name\", sortable: true },\n      { key: \"units\", label: \"Units\", sortable: true },\n      { key: \"price\", label: \"Price\", sortable: true }\n    ]}\n  />\n)\n```",
+      "done": "stop",
+      "form": "none",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 5,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2005
+      },
+      "task": "sort",
+      "tokens": 649,
+      "used": [
+        "Table.rows"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Tabs default=\"flights\">\n    <Tab id=\"flights\" label=\"Flights\">\n      <List>\n        {data.flights.map(f => (\n          <Li key={f.id}>\n            <Text>{f.from} \u2192 {f.to} {f.price}</Text>\n          </Li>\n        ))}\n      </List>\n    </Tab>\n\n    <Tab id=\"trains\" label=\"Trains\">\n      <List>\n        {data.trains.map(t => (\n          <Li key={t.id}>\n            <Text>{t.from} \u2192 {t.to} {t.price}</Text>\n          </Li>\n        ))}\n      </List>\n    </Tab>\n  </Tabs>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 1,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3001
+      },
+      "task": "switch",
+      "tokens": 2499,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Tabs>\n    <Tab label=\"Flights\">\n      <List>\n        {data.flights.map(f => (\n          <Li key={f.id}>\n            <Row>\n              <Text>{f.from}</Text>\n              <Text>{f.to}</Text>\n              <Text>{f.price}</Text>\n            </Row>\n          </Li>\n        ))}\n      </List>\n    </Tab>\n\n    <Tab label=\"Trains\">\n      <List>\n        {data.trains.map(t => (\n          <Li key={t.id}>\n            <Row>\n              <Text>{t.from}</Text>\n              <Text>{t.to}</Text>\n              <Text>{t.price}</Text>\n            </Row>\n          </Li>\n        ))}\n      </List>\n    </Tab>\n  </Tabs>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 2,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3002
+      },
+      "task": "switch",
+      "tokens": 3319,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Stack>\n    <Tabs>\n      <Tab label=\"Flights\">\n        <List>\n          {data.flights.map(f => <Li key={f.id}>{f.from} to {f.to} {f.price}</Li>)}\n        </List>\n      </Tab>\n      <Tab label=\"Trains\">\n        <List>\n          {data.trains.map(t => <Li key={t.id}>{t.from} to {t.to} {t.price}</Li>)}\n        </List>\n      </Tab>\n    </Tabs>\n  </Stack>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 3,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3003
+      },
+      "task": "switch",
+      "tokens": 2705,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "({ data }) => (\n  <TabGroup defaultTab=\"flights\">\n    <Tab id=\"flights\" label=\"Flights\">\n      <List>\n        {data.flights.map(f => (\n          <Li key={f.id}>\n            {f.from} \u2192 {f.to}: {f.price}\n          </Li>\n        ))}\n      </List>\n    </Tab>\n    <Tab id=\"trains\" label=\"Trains\">\n      <List>\n        {data.trains.map(t => (\n          <Li key={t.id}>\n            {t.from} \u2192 {t.to}: {t.price}\n          </Li>\n        ))}\n      </List>\n    </Tab>\n  </TabGroup>\n)",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 4,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3004
+      },
+      "task": "switch",
+      "tokens": 5304,
+      "used": [
+        "<Tab>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Stack>\n    <Tabs label=\"Transport\" defaultValue=\"flights\">\n      <Tab label=\"Flights\">\n        <List>\n          {data.flights.map(f => <Li key={f.id}>{f.from} \u2192 {f.to} {f.price}</Li>)}\n        </List>\n      </Tab>\n      <Tab label=\"Trains\">\n        <List>\n          {data.trains.map(t => <Li key={t.id}>{t.from} \u2192 {t.to} {t.price}</Li>)}\n        </List>\n      </Tab>\n    </Tabs>\n  </Stack>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen3.8-flash-next:latest",
+      "n": 5,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3005
+      },
+      "task": "switch",
+      "tokens": 2130,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Pager pageSize={20}>\n    {data.items.map(h => <Li key={h.id}><Text>{h.name}</Text> <Text>{h.price}</Text></Li>)}\n  </Pager>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 1,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1001
+      },
+      "task": "page",
+      "tokens": 716,
+      "used": [
+        "<Pager>",
+        "Pager.pageSize"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <List page={{ pageSize: 20 }}>\n    {data.items.map(x => <Li key={x.id}><Text>{x.name}</Text> \u2014 {x.price}</Li>)}\n  </List>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 2,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1002
+      },
+      "task": "page",
+      "tokens": 593,
+      "used": [
+        "List.page"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => <List page={20}>{data.items.map(h => <Li key={h.id}><Text>{h.name}</Text> {h.price}</Li>)}</List>\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 3,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1003
+      },
+      "task": "page",
+      "tokens": 626,
+      "used": [
+        "List.page"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Stack>\n    <Pager pageSize={20}>\n      <List>\n        {data.items.map(h => <Li key={h.id}><Text>{h.name}</Text> {h.price}</Li>)}\n      </List>\n    </Pager>\n  </Stack>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 4,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1004
+      },
+      "task": "page",
+      "tokens": 796,
+      "used": [
+        "<Pager>",
+        "Pager.pageSize"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data, page }) => (\n  <Stack>\n    <List page={page} pageSize={20}>\n      {data.items.map(x => <Li key={x.id}><Text>{x.name}</Text> <Text>{x.price}</Text></Li>)}\n    </List>\n  </Stack>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 5,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 1005
+      },
+      "task": "page",
+      "tokens": 1159,
+      "used": [
+        "List.page",
+        "List.pageSize"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data, sort }) => (\n  <Table sortable sort={{ column: sort?.column ?? \"name\", dir: sort?.dir ?? \"asc\" }}>\n    <Tr head><Th col=\"name\">Name</Th><Th col=\"units\">Units</Th><Th col=\"price\">Price</Th></Tr>\n    {data.items.map(i => <Tr key={i.sku}><Td>{i.name}</Td><Td num>{i.units}</Td><Td num>{i.price}</Td></Tr>)}\n  </Table>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 1,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2001
+      },
+      "task": "sort",
+      "tokens": 1293,
+      "used": [
+        "Table.sort",
+        "Table.sortable"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Table sortable sort={{ by: \"name\", dir: \"asc\" }}>\n    <Thead>\n      <Tr>\n        <Th sortKey=\"name\">Name</Th>\n        <Th sortKey=\"units\">Units</Th>\n        <Th sortKey=\"price\">Price</Th>\n      </Tr>\n    </Thead>\n    <Tbody>{data.items.map(x => <Tr key={x.sku}><Td>{x.name}</Td><Td>{x.units}</Td><Td>{x.price}</Td></Tr>)}</Tbody>\n  </Table>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 2,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2002
+      },
+      "task": "sort",
+      "tokens": 806,
+      "used": [
+        "Table.sort",
+        "Table.sortable",
+        "Th.sortKey"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Table rows={data.items} sortBy=\"name\" sortDir=\"asc\">\n    <Row head>\n      <Th sortable=\"name\">Name</Th>\n      <Th sortable=\"units\">Units</Th>\n      <Th sortable=\"price\">Price</Th>\n    </Row>\n    {data.items.map(i => (\n      <Row key={i.sku}>\n        <Text>{i.name}</Text>\n        <Text>{i.units}</Text>\n        <Text>{i.price}</Text>\n      </Row>\n    ))}\n  </Table>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 3,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2003
+      },
+      "task": "sort",
+      "tokens": 1092,
+      "used": [
+        "Table.rows",
+        "Table.sortBy",
+        "Th.sortable"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <List sort={{ by: \"units\", dir: \"desc\", keys: [\"name\", \"units\", \"price\"] }}>\n    <Row>\n      <Text>name</Text>\n      <Text>units</Text>\n      <Text>price</Text>\n    </Row>\n    {data.items.map(x => (\n      <Li key={x.sku}>\n        <Row>\n          <Text>{x.name}</Text>\n          <Text>{x.units}</Text>\n          <Text>{x.price}</Text>\n        </Row>\n      </Li>\n    ))}\n  </List>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 4,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2004
+      },
+      "task": "sort",
+      "tokens": 1563,
+      "used": [
+        "List.sort"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Table rows={data.items} sortable={[\"name\", \"units\", \"price\"]}>\n    <Tr head>\n      <Th sortKey=\"name\">Name</Th>\n      <Th sortKey=\"units\">Units</Th>\n      <Th sortKey=\"price\">Price</Th>\n    </Tr>\n    {data.items.map(p => (\n      <Tr key={p.sku}>\n        <Td>{p.name}</Td>\n        <Td>{p.units}</Td>\n        <Td>{p.price}</Td>\n      </Tr>\n    ))}\n  </Table>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 5,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 2005
+      },
+      "task": "sort",
+      "tokens": 1105,
+      "used": [
+        "Table.rows",
+        "Table.sortable",
+        "Th.sortKey"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Stack>\n    <Tabs>\n      <Tab label=\"Flights\">\n        <List>{data.flights.map(f => <Li key={f.id}>{f.from} \u2192 {f.to} \u2014 {f.price}</Li>)}</List>\n      </Tab>\n      <Tab label=\"Trains\">\n        <List>{data.trains.map(t => <Li key={t.id}>{t.from} \u2192 {t.to} \u2014 {t.price}</Li>)}</List>\n      </Tab>\n    </Tabs>\n  </Stack>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 1,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3001
+      },
+      "task": "switch",
+      "tokens": 2182,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => <Stack><Tabs selected=\"flights\"><Tab id=\"flights\" label=\"Flights\"><List>{data.flights.map(f => <Li key={f.id}><Row><Text>{f.from} \u2192 {f.to}</Text><Text>{f.price}</Text></Row></Li>)}</List></Tab><Tab id=\"trains\" label=\"Trains\"><List>{data.trains.map(t => <Li key={t.id}><Row><Text>{t.from} \u2192 {t.to}</Text><Text>{t.price}</Text></Row></Li>)}</List></Tab></Tabs></Stack>\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 2,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3002
+      },
+      "task": "switch",
+      "tokens": 1152,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => <Stack><Tabs default=\"flights\"><Tab title=\"Flights\">{data.flights.length}</Tab><Tab title=\"Trains\">{data.trains.length}</Tab><Panel name=\"flights\"><List>{data.flights.map(f => <Li key={f.id}><Link href={f.id}>{f.id}</Link> {f.from} \u2192 {f.to} \u2014 {f.price}</Li>)}</List></Panel><Panel name=\"trains\"><List>{data.trains.map(t => <Li key={t.id}><Link href={t.id}>{t.id}</Link> {t.from} \u2192 {t.to} \u2014 {t.price}</Li>)}</List></Panel></Tabs></Stack>\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 3,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3003
+      },
+      "task": "switch",
+      "tokens": 726,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => (\n  <Stack>\n    <Tabs defaultTab=\"flights\">\n      <Tab id=\"flights\" label=\"Flights\">\n        <List>\n          {data.flights.map(f => <Li key={f.id}><Text>{f.from} \u2192 {f.to}</Text> <Text>{f.price}</Text></Li>)}\n        </List>\n      </Tab>\n      <Tab id=\"trains\" label=\"Trains\">\n        <List>\n          {data.trains.map(t => <Li key={t.id}><Text>{t.from} \u2192 {t.to}</Text> <Text>{t.price}</Text></Li>)}\n        </List>\n      </Tab>\n    </Tabs>\n  </Stack>\n)\n```",
+      "done": "stop",
+      "form": "prop",
+      "model": "qwen4:latest",
+      "n": 4,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3004
+      },
+      "task": "switch",
+      "tokens": 907,
+      "used": [
+        "<Tab>",
+        "<Tabs>"
+      ]
+    },
+    {
+      "content": "```tsx\n({ data }) => {\n  const [group, setGroup] = useState(\"flights\");\n  const rows = group === \"flights\" ? data.flights : data.trains;\n  return (\n    <Stack>\n      <Row>\n        <Tab active={group === \"flights\"} onPress={() => setGroup(\"flights\")}>Flights ({data.flights.length})</Tab>\n        <Tab active={group === \"trains\"} onPress={() => setGroup(\"trains\")}>Trains ({data.trains.length})</Tab>\n      </Row>\n      <List>{rows.map(r => <Li key={r.id}><Text>{r.from} \u2192 {r.to}</Text> <Text>{r.price}</Text></Li>)}</List>\n    </Stack>\n  );\n}\n```",
+      "done": "stop",
+      "form": "state",
+      "model": "qwen4:latest",
+      "n": 5,
+      "options": {
+        "num_ctx": 16384,
+        "num_predict": 12000,
+        "seed": 3005
+      },
+      "task": "switch",
+      "tokens": 958,
+      "used": [
+        "<Tab>"
+      ]
+    }
+  ],
+  "source": {
+    "classifier": "classify.mjs",
+    "generator": "generate.mjs"
+  }
+}

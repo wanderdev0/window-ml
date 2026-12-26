@@ -39,7 +39,7 @@
 import type { TokenUsage } from "./contract/contract-chat";
 import type { PersistGrant, ReusedGrant, ShCallSpan } from "./contract/contract-agent";
 import type { RenderDescriptor, ToolFeedback } from "./contract/contract-render";
-import type { SubcallUsage, DebugAgentConfig, DebugSessionConfig, StepAsk, AskWhy } from "./contract/contract-debug";
+import type { SubcallUsage, DebugAgentConfig, DebugSessionConfig, DebugPageTools, StepAsk, AskWhy } from "./contract/contract-debug";
 import type { CellFacts } from "./agent/cell-facts";
 import type { StepEdits } from "./session/step-edits";
 import type { PromptDisplay } from "./contract/contract-run";
@@ -161,6 +161,9 @@ export interface ExportSession {
     /** The options the session was created with, verbatim: `createChat`'s for a chat,
      *  `ml.agent`'s for a run. */
     config?: DebugSessionConfig | DebugAgentConfig;
+    /** The tools the run's page offered it (`ml.offerTools`) and the origin that offered them: the page's own words, with
+     *  registered secrets replaced. Absent when it offered none. */
+    pageTools?: DebugPageTools;
     /** The initial task, exactly as the model got it. Agent runs only. */
     task?: string;
     /** How {@link ExportSession.task} was SHOWN, when that is not what the person typed: their words and what they

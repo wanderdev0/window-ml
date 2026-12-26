@@ -14,6 +14,7 @@ import { globalCompletion, localCompletionSource, python } from "@codemirror/lan
 import { HighlightStyle, bracketMatching, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { Compartment, EditorState, RangeSet, StateEffect, type StateEffectType, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, drawSelection, gutterLineClass, highlightActiveLine, keymap, lineNumbers, placeholder, rectangularSelection } from "@codemirror/view";
+import { markedParts } from "../agent/security";
 import { HLJS_TAGS } from "./code/hljs-tags";
 import { declaredNames, highlightJs } from "./code/js-syntax";
 import type { CodeEditorFactory, CodeEditorHandle, CodeEditorOptions, EditorSuggestion } from "./code/code-editor-api";
@@ -27,7 +28,7 @@ const HLJS_STYLE = HighlightStyle.define(HLJS_TAGS);
 const THEME = EditorView.theme({
     "&": { color: "var(--code-fg, var(--fg))", backgroundColor: "var(--code-bg, var(--panel))", fontSize: "0.88em" },
     "&.cm-focused": { outline: "none" },
-    ".cm-scroller": { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", lineHeight: "1.5" },
+    ".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.5" },
     ".cm-content": { padding: "8px 0", caretColor: "var(--code-cursor, var(--code-fg, var(--fg)))" },
     ".cm-line": { padding: "0 9px" },
     ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--code-cursor, var(--code-fg, var(--fg)))" },
@@ -44,7 +45,7 @@ const THEME = EditorView.theme({
         background: "var(--panel-2)", border: "1px solid var(--border)", borderRadius: "6px",
         color: "var(--fg)", boxShadow: "0 4px 14px rgba(0,0,0,.28)",
     },
-    ".cm-tooltip-autocomplete > ul": { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", maxHeight: "14em" },
+    ".cm-tooltip-autocomplete > ul": { fontFamily: "var(--mono)", maxHeight: "14em" },
     ".cm-tooltip-autocomplete > ul > li": { padding: "2px 7px" },
     ".cm-tooltip-autocomplete > ul > li[aria-selected]": { background: "var(--accent)", color: "var(--accent-fg)" },
     ".cm-completionIcon": { opacity: 0.55, paddingRight: "0.6em" },
@@ -143,6 +144,23 @@ function suggestSource(suggest: NonNullable<CodeEditorOptions["suggest"]>) {
             })),
         };
     };
+}
+
+/**
+ * Draws the completion list's labels and details with control, direction and invisible characters shown, each marker in a
+ * `.ctl-mark` element. CodeMirror writes these rows itself, so their text nodes are rewritten once it has drawn them; the
+ * row's `label`, which filtering reads, and what it inserts stay exact.
+ */
+function markCompletionRows(view: EditorView): void {
+    const doc = view.dom.ownerDocument;
+    for (const el of view.dom.querySelectorAll(".cm-completionLabel, .cm-completionDetail")) {
+        for (const node of [el, ...el.querySelectorAll("*:not(.ctl-mark)")].flatMap(e => [...e.childNodes])) {
+            if (node.nodeType !== 3) continue;
+            const parts = markedParts(node.textContent ?? "", "prose", true);
+            if (!parts.some(p => p.mark)) continue;
+            node.replaceWith(...parts.map(p => (p.mark ? Object.assign(doc.createElement("span"), { className: "ctl-mark", textContent: p.text }) : p.text)));
+        }
+    }
 }
 
 // LINE NUMBERS, in a compartment so the preference can flip without rebuilding the editor (and losing the
@@ -271,6 +289,7 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
         // two lists merged would show every name twice. They remain the fallback inside `withRemote`.
         options.suggest ? autocompletion({ override: [suggestSource(options.suggest)], selectOnOpen: false })
             : options.complete ? autocompletion({ override: [withRemote(options.complete)] }) : autocompletion(),
+        options.suggest ? EditorView.updateListener.of(update => markCompletionRows(update.view)) : [],
         indentUnit.of("    "),
         language,
         syntaxHighlighting(HLJS_STYLE),

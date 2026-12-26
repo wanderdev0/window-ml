@@ -7,6 +7,7 @@
 import type { FileListEntry } from "../session/session-host";
 import { IconEyeOff, IconEye } from "../sidebar/icons";
 import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
+import { visibleControlsLine } from "../agent/security";
 import type { DirState } from "./files-panel";
 
 /** A path joined to a name in it; `""` is the session's root. */
@@ -18,6 +19,25 @@ export const IconFolder = () => (
         <path d="M1.8 3.8h4l1.4 1.6h7v7.4H1.8z" />
     </svg>
 );
+
+/** A folder with an arrow into it: move to. */
+export const IconFolderMove = () => (
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M1.8 3.8h4l1.4 1.6h7v7.4H1.8z M5.5 9.1h5 M8.6 7.2l1.9 1.9-1.9 1.9" />
+    </svg>
+);
+
+/**
+ * What a row wears beyond its entry, decided by the panel: the field that replaces its name while it is renamed, whether
+ * it can be dragged, and, for a folder that takes a drop, its path and whether a drag is over it.
+ */
+export interface RowExtra { field?: import("preact").ComponentChildren; drag?: boolean; drop?: string; over?: boolean }
+
+/** What says what a row wears, by its selection key. */
+export type RowExtras = (key: string, entry: FileListEntry) => RowExtra;
+
+/** The attributes of a row for its extras. */
+export const dragProps = (x: RowExtra | undefined) => ({ ...(x?.drag ? { draggable: true } : {}), ...(x?.drop != null ? { "data-drop": x.drop } : {}) });
 
 /** A padlock: the entry cannot be written to. */
 const IconLock = () => (
@@ -38,7 +58,7 @@ const IconLock = () => (
  * @gallery read-only {"entry": {"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}}
  */
 export function RowNotes({ entry, parentReadonly = false }: { entry: FileListEntry; parentReadonly?: boolean }) {
-    const sees = entry.realName != null && entry.realName !== "" ? entry.name : null;
+    const sees = entry.realName != null && entry.realName !== "" ? visibleControlsLine(entry.name) : null;
     // `realName` is what the row shows; the masked `name` is what the model sees it as.
     return (
         <span class="fp-notes">
@@ -49,8 +69,20 @@ export function RowNotes({ entry, parentReadonly = false }: { entry: FileListEnt
     );
 }
 
+/** The breadcrumb root's label for a mount: the shelf is "Files", a folder on disk is called by its name. */
+export const mountLabel = (mount?: string): string => (mount ? mount : "Files");
+
 /** The name a row shows: the stored name when the entry has one, else the shown name. */
 export const rowLabel = (e: FileListEntry): string => (e.realName != null && e.realName !== "" ? e.realName : e.name);
+
+/** A shown path written with the names its rows show, for a person to edit: a segment no open listing holds stays as it is. */
+export function labelPath(dirs: ReadonlyMap<string, DirState>, path: string): string {
+    const segs = path.split("/").filter(Boolean);
+    return segs.map((s, i) => {
+        const e = dirs.get(segs.slice(0, i).join("/"))?.entries.find((x) => x.name === s);
+        return e ? rowLabel(e) : s;
+    }).join("/");
+}
 
 /** Whether an element's text is cut off, for a tip that only shows then. */
 export const truncated = (el: Element) => el.scrollWidth > el.clientWidth;

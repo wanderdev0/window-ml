@@ -37,7 +37,20 @@ export { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } from "../task-asks";
  *  the instant `ended`/`limit` ones) answers at the raise time and reports 0. */
 export interface AskOutcome { allowed: boolean; state: Exclude<AskState, "pending">; note?: string; raisedAt: number; answeredAt: number; waitedMs: number;
     /** The ask's id on the step, for {@link noteAskOutcome}; absent when none was recorded (no run, past the cap). */
-    askId?: string }
+    askId?: string;
+    /** Set when a policy saved while the ask waited answered it, and not the person. Which policy is on the ask's own
+     *  record (`StepAsk.by`) for the card and the exports: a call's outcome never carries its label. */
+    answeredBy?: "policy";
+    /** Set when a task's ask was refused with no card: the person had denied the task's rest, or a rule of the task did
+     *  (`StepAsk.refused`). `note` then says which, and nobody declined this call. */
+    refused?: StepAsk["refused"] }
+
+/**
+ * How a call's error words an ask that was not allowed, after "was": `declined` only when somebody or a policy answered
+ * no. An ask refused with no card (`refused`: the task's `on_ask`, its denied rest, a limit) names that reason instead.
+ * @param o the ask's outcome
+ */
+export const unapprovedWords = (o: AskOutcome): string => (o.state === "denied" && !o.refused ? "declined" : `not approved (${o.note ?? o.state})`);
 
 /** How long an ask waits for the person before it is denied (the wall clock runs while a script waits; its step budget
  *  does not). Five minutes, the `ml` wire's ASK_TIMEOUT_MS. */
@@ -265,7 +278,7 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
         rawFacts.delete(e);
         run.emit(seq, list.map((a) => ({ ...a })), liveCopies(list));
         recordRunLog(runId, { ...(state === "allowed" ? {} : { level: "warn" as const }), subsystem: "consent", kind: "ask", reason: state, ms: e.answeredAt - raisedAt, detail: { kind: e.kind, seq } });
-        return { allowed: state === "allowed", state, ...(e.note ? { note: e.note } : {}), raisedAt, answeredAt: e.answeredAt, waitedMs: e.answeredAt - raisedAt, askId: e.id };
+        return { allowed: state === "allowed", state, ...(e.note ? { note: e.note } : {}), raisedAt, answeredAt: e.answeredAt, waitedMs: e.answeredAt - raisedAt, askId: e.id, ...(by !== undefined ? { answeredBy: "policy" as const } : {}) };
     };
     if (list.length >= MAX_ASKS_PER_STEP) {
         // Not recorded on the step: a script past the cap would otherwise grow the event without end. Logged once per step,
@@ -402,6 +415,12 @@ export const TASK_LIMIT_REFUSED = `this task already asked ${MAX_ASKS_PER_STEP} 
 
 /** The reason a task's call is refused while its run has {@link MAX_WAITING_TASK_ASKS} asks waiting. */
 export const WAITING_REFUSED = `this run already has ${MAX_WAITING_TASK_ASKS} asks waiting for the person; wait for an answer before another call that needs approval`;
+
+/**
+ * Whether a run's task asks are all refused because nobody is attached to it.
+ * @param runId the run
+ */
+export const asksNobody = (runId: string): boolean => taskRuns.get(runId)?.unattended === true;
 
 /** The reason a call is refused when its task was detached with `on_ask: "refuse"`. */
 export const OPTION_REFUSED = "refused without asking: this task was detached with on_ask \"refuse\"";
@@ -554,7 +573,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
         const log = taskAskLogOf(state, entry.refused);
         recordRunLog(runId, { ...(state === "allowed" ? {} : { level: "warn" as const }), subsystem: "consent", kind: log.kind, reason: log.reason, ms: entry.answeredAt - raisedAt,
             detail: log.kind === "task-ask-refused" ? { kind: entry.kind, seq, cause: log.cause } : { kind: entry.kind, seq } });
-        const outcome: AskOutcome = { allowed: state === "allowed", state, ...(entry.note ? { note: entry.note } : {}), raisedAt, answeredAt: entry.answeredAt, waitedMs: entry.answeredAt - raisedAt, askId: entry.id };
+        const outcome: AskOutcome = { allowed: state === "allowed", state, ...(entry.note ? { note: entry.note } : {}), raisedAt, answeredAt: entry.answeredAt, waitedMs: entry.answeredAt - raisedAt, askId: entry.id, ...(by !== undefined ? { answeredBy: "policy" as const } : {}), ...(entry.refused ? { refused: entry.refused } : {}) };
         if (moving?.out.sync) moving.out.settled = outcome;
         return outcome;
     };
@@ -745,7 +764,7 @@ function pastLimit(run: TaskAskRun, st: TaskAskState, runId: string, seq: number
     run.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
     // Logged once, when the closing ask is made: a later refusal only raises its count.
     if (first) recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "limit", detail: { kind: closing.kind, seq } });
-    return { allowed: false, state: "denied", note: TASK_LIMIT_REFUSED, raisedAt, answeredAt: raisedAt, waitedMs: 0, askId: closing.id };
+    return { allowed: false, state: "denied", note: TASK_LIMIT_REFUSED, raisedAt, answeredAt: raisedAt, waitedMs: 0, askId: closing.id, refused: "limit" };
 }
 
 /**

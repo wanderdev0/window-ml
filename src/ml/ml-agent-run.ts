@@ -43,6 +43,7 @@ import { pageContext } from "../util";
 import { assembleRun, firstUserTurn, withoutCurrentClause, startPayload, type AssemblyMl } from "../agent/run-assembly";
 import { validateArgs } from "../tools/validate";
 import { surveyWhere } from "../tools/exec-trace";
+import { fetchFieldHint } from "./fetch-field-hint";
 import type { StoredReadPlan } from "../table/table-plan";
 
 /**
@@ -476,7 +477,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
                 // The run's resolver is bound for the attempt: it runs before any tool call, outside
                 // executeTool's binding, and `ml.dereference` reads whatever is bound.
                 const ro = await withRunDeref(toolCtx.deref, () => evalReadonly(roSrc, document, this,
-                    makeAnswerFacade(answerSet, elLine), { checkpoint: () => answerSet.checkpoint(), hidden: hiddenMlMembers((n) => n in byName),
+                    makeAnswerFacade(answerSet, elLine), { checkpoint: () => answerSet.checkpoint(), hidden: hiddenMlMembers((n) => n in byName, false),
                     onLog: live ? (line) => live.push(line + "\n") : undefined,   // each line as it prints, as an approved exec streams it
                     signal: signal ?? undefined }));   // Stop halts the survey at its next await (readonly-exec.md)
                 const { result, elements, render } = formatReadonlyExec(ro.value, ro.logs, undefined, ro.dropped, (args as { maxChars?: unknown }).maxChars);
@@ -494,7 +495,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
                 if (e instanceof ResourceStop) live?.discard();
                 // The line the interpreter was on, when it knows it — the same fact the approved path
                 // reports from a real stack, and the model is retrying this code either way.
-                const { at, where } = surveyWhere(e);
+                const { at, where } = surveyWhere(e, fetchFieldHint(errText(e), (args as { js: string }).js));
                 const msg = `Error: ${errText(e)}${where}`;
                 const { in: renderIn } = descriptorFor(byName[name], { result: msg }, args);
                 return { result: msg, renderIn, renderOut: { type: "exec-out" as const, error: `${errText(e)}${where}`, ...(at ? { errorLine: at } : {}) } };
@@ -578,7 +579,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
             // anything it already cited INLINE in its reply (no auto-fallback — nothing uncited is promoted).
             // `tokenRenders` is loop-internal — strip it from the result ml.agent() resolves to the caller.
             const { tokenRenders, ...rr } = r;
-            const media = answerSet.media(); const answer = finalizeAnswer(answerSet, r.summary);
+            const media = answerSet.media(); const answer = finalizeAnswer(answerSet, r.summary, tokenRenders);
             const outputs = resolveOutputs(answer, r.summary, tokenRenders || []);   // structured data → res.outputs (headless)
             emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: r.steps }, summary: r.summary, steps: r.steps, hitCap: !!r.hitCap, cancelled: !!r.cancelled, ...(media.length ? { answerMedia: media } : {}), ...(answer ? { answer } : {}) });
             return { ...rr, elements: answerSet.elements() as Node[], ...(media.length ? { answerMedia: media } : {}), ...(answer ? { answer } : {}), ...(outputs.length ? { outputs } : {}), hash: runHash };

@@ -160,6 +160,17 @@ export function refineProgramManifest(gen) {
     patch(doc, "$defs.ManifestFlavours.properties.gnu.properties.probe.properties.range", { pattern: `^\\s*${COMPARATOR}(?:\\s+${COMPARATOR})*\\s*$` });
     patch(doc, "$defs.FlavourOverlay.properties.flags", { propertyNames: { pattern: "^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$" } });
 
+    // Resources (PROGRAM_MANIFEST.md, "Resources"): a name and a family hold no `:`, which joins them in an effect key.
+    const NAME = "^[A-Za-z0-9][A-Za-z0-9._-]*$";
+    patch(doc, "properties.resources", { propertyNames: { pattern: NAME } });
+    patch(doc, "$defs.ProgramEffect.anyOf.2.properties.family", { pattern: NAME });
+    patch(doc, "$defs.ResourceSpec.properties.pattern", { minLength: 1, format: "regex" });
+    patch(doc, "$defs.ResourceSpec.properties.from", { minItems: 1 });
+    const from = "$defs.ResourceSpec.properties.from.items.anyOf";
+    patch(doc, `${from}.0.properties.flag`, { minItems: 1, items: { type: "string", pattern: "^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$" } });
+    patch(doc, `${from}.1.properties.operand.properties.pattern`, { minLength: 1, format: "regex" });
+    patch(doc, `${from}.2.properties.cwd.properties.gitRemote.properties.hosts`, { minItems: 1, items: { type: "string", pattern: "^[a-z0-9.-]+$" } });
+
     // The entrypoint: a relative path with no `.`, `..` or empty segment and no leading `-`; a sha256 in lowercase hex.
     patch(doc, "$defs.ManifestEntrypoint.properties.path", { pattern: `^(?![/-])${SEGMENT}(?:/${SEGMENT})*$` });
     patch(doc, "$defs.ManifestEntrypoint.properties.sha256", { pattern: "^[0-9a-f]{64}$" });

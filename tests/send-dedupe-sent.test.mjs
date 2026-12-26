@@ -83,6 +83,8 @@ const DEDUPED_UNAVAILABLE = [
       command: { ...SEND, session: { runtime: "local", hash: "cccc0003" } },
       setup: (w) => w.index.ingest(ev("cccc0003", "agent", { task: "t", model: "m", maxSteps: 3, config: null }), { tabId: TAB, trusted: true }),
       over: { steer: async () => { throw new TurnUnreadable(true); } } },
+    { name: "session.send: the saved sessions could not be read, and this worker does not hold the session", handedOn: false, src: "SESSIONS_UNREAD",
+      command: { ...SEND, session: { runtime: "local", hash: "dddd0004" } }, setup: (w) => { w.index.savedUnread = true; } },
     { name: "agent.start on a tab: the page did not answer", handedOn: true, src: `"the page did not answer; it may still be loading, or the extension cannot run there"`,
       command: AGENT_TAB, over: { startAgent: async () => ({ outcome: "no-answer" }) } },
     { name: "agent.start with no tab: no answer", handedOn: true, src: `"the page did not answer; it may still be loading, or the extension cannot run there"`,
@@ -105,6 +107,8 @@ const NOT_DEDUPED_UNAVAILABLE = [
     "MOUNT_SENTENCE.unavailable", "MOUNT_SENTENCE.unavailable",               // files.list of a mount
     "THUMB_SENTENCE.unavailable", "THUMB_SENTENCE.unavailable",               // files.thumbnail of a mount
     "PREVIEW_SENTENCE.unavailable", "PREVIEW_SENTENCE.unavailable",           // files.preview of a mount
+    "MANAGE_SENTENCE.unavailable", "MANAGE_SENTENCE.unavailable",             // files.delete, files.rename
+    "READ_SENTENCE.unavailable",                                              // files.read
 ];
 
 // --- an unavailable after the hand-off is remembered; one before it is forgotten ---

@@ -14,6 +14,11 @@ import { mlFetchCache } from "./ml-fetch-cache";
 import { tableLiterals, type TableLiteral } from "../python/table-literals";
 import { isTable } from "../table/table-brand";
 import { tableFromDelimited, castTableColumns } from "../table/table-data";
+import { TableNotWhole, notReadWhole, wholeHtml } from "../table/page-table-caps";
+import { fetchedTable, wholeSheet } from "../table/fetched-table";
+import type { FetchResult, TableLike } from "../contract/contract-fetch";
+import { readRecords, RECORDS_OPTIONS } from "../table/records-table";
+import { logRead, previewRows } from "../table/table-preview";
 
 /** Is this a table handed over BY VALUE (see {@link TableValue})? The `Table` facade throws on keys it does not have, so
  *  it is recognised by its brand before anything probes it. */
@@ -74,7 +79,7 @@ export const pythonExec = async function(this: MlApi, code: string, { image = nu
     });
     if (read.length) extra.inputTables = read.map(({ src, answer: l }) => ({
         name: src, source: l.source,
-        ...(l.data.kind === "rows" ? { columns: l.data.columns, rows: l.data.rows } : l.data.kind === "value" ? { columns: l.data.columns, rows: l.preview ?? [], ...(l.rowCount != null ? { rowCount: l.rowCount } : {}) } : { html: true }),
+        ...previewRows(logRead(l)),
     }));
     const { tablesRead: _read, ...answer } = r as typeof r & { tablesRead?: unknown };
     return Object.keys(extra).length ? { ...answer, ...extra } : answer;
@@ -176,19 +181,27 @@ export const _hoistTable = async function(this: MlApi, src: string | Element | T
     if (typeof src === "string" && /^https?:\/\//i.test(src) && !googleSheetCsvUrl(src)) {
         const cached = mlFetchCache.get(src);
         if (cached?.table) {
-            // The cache's parse is the table; a caller's own delimiter, header or raw parses its text again for this call.
-            const t = (raw || opts.delimiter !== undefined || opts.header !== undefined) && typeof cached.text === "string" && !cached.truncated
-                ? tableFromDelimited(cached.text, { raw, ...delimited }) : cached.table;
+            const t = fetchedTable(cached as FetchResult & { table: TableLike }, `ml.table(${JSON.stringify(src)})`, { raw, ...delimited });
+            if (t.kind === "rows") return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: t.table.columns, rows: t.table.rows } };
+            // The cache holds a prefix: the sandbox reads the stored whole body, as it does a pointer's.
+            return { source: { kind: "fetch", label: cached.url }, preview: t.preview, ...(t.rowCount !== undefined ? { rowCount: t.rowCount } : {}),
+                data: { kind: "value", key: t.key, label: cached.url, columns: t.columns, ...(t.delimiter ? { delimiter: t.delimiter } : {}), ...(t.headerless ? { headerless: true } : {}), ...(t.raw ? { raw: true } : {}) } };
+        }
+        if (cached?.type === "json" && (cached.truncated || cached.json !== undefined)) {
+            const call = `ml.table(${JSON.stringify(src)})`;
+            if (cached.truncated) throw new Error(`${call}: it was not read whole, so nothing from it was used: the JSON was cut at the size a fetch reads.`);
+            if (raw || Object.keys(delimited).length) throw new Error(`${call}: ${RECORDS_OPTIONS}`);
+            const t = readRecords(cached.json, call, null);
             return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: t.columns, rows: t.rows } };
         }
         throw new Error(cached
-            ? `ml.table — "${src}" was fetched but isn't a table (type: ${cached.type}). Only a CSV/TSV reads as a table.`
+            ? `ml.table — "${src}" was fetched but isn't a table (type: ${cached.type}). Only a CSV/TSV or a JSON list of records reads as a table.`
             // EVICTED is not NEVER FETCHED. Telling a model a URL it fetched two steps ago was never
             // fetched sends it hunting for a mistake it did not make.
             : mlFetchCache.wasEvicted(src)
-                ? `ml.table — "${src}" was fetched earlier, but its parsed table has since been dropped from the page's fetch cache to keep memory bounded. Call fetch_url on it again (it is already approved), then read it here.`
+                ? `ml.table — "${src}" was fetched earlier, but its parsed table has since been dropped from the page's fetch cache to keep memory bounded. Fetch it again, then read it here.`
                 // NOT "in this run": the cache is the PAGE's, so a URL the run fetched before it navigated is gone too.
-                : `ml.table — "${src}" is not in this page's fetch cache: it was not fetched here, it was fetched with credentials:true or rendered:true (those reads are never cached), or it was fetched on a page the run has since left (the cache does not survive a navigation). Call fetch_url on it without credentials or rendered, then read it here.`);
+                : `ml.table — "${src}" is not in this page's fetch cache: it was not fetched here, it was fetched with credentials:true or rendered:true (those reads are never cached), or it was fetched on a page the run has since left (the cache does not survive a navigation). Fetch it without credentials or rendered, then read it here.`);
     }
     if (isCurrent || (typeof src === "string" && googleSheetCsvUrl(src))) {
         const target = isCurrent ? (typeof location !== "undefined" ? location.href : "") : String(src);
@@ -201,7 +214,7 @@ export const _hoistTable = async function(this: MlApi, src: string | Element | T
         const { csv, name: sheetName } = await makeBackgroundTaskPromise<{ csv: string; name: string | null }>("FETCH_SHEET_REQUEST", "FETCH_SHEET_RESPONSE", { url: csvUrl });
         // The Sheets export is ALWAYS comma-separated, so it is named rather than discovered: a sheet
         // whose first row holds no comma (one column, or a title cell) would otherwise be guessed at.
-        const sheet = tableFromDelimited(csv, { delimiter: opts.delimiter ?? ",", raw, ...(opts.header !== undefined ? { header: opts.header } : {}) });
+        const sheet = wholeSheet(tableFromDelimited(csv, { delimiter: opts.delimiter ?? ",", raw, ...(opts.header !== undefined ? { header: opts.header } : {}) }), `ml.table(${JSON.stringify(isCurrent ? "current" : String(src))})`);
         const source: TableSource = isCurrent
             ? { kind: "sheet-current", label: (typeof document !== "undefined" && document.title) ? document.title : "current sheet" }
             : { kind: "sheet-external", label: googleSheetId(String(src)) || String(src), name: sheetName };   // label = id (for the link), name = the real title (chip)
@@ -209,8 +222,13 @@ export const _hoistTable = async function(this: MlApi, src: string | Element | T
     }
     notDelimited("a page table");
     if (typeof src === "string") return pageTable(this, src, raw);
-    return { source: { kind: "dom", label: elPath(src) }, data: this._resolveTable(src, raw) };
+    return { source: { kind: "dom", label: elPath(src) }, data: pageData(this._resolveTable(src, raw)) };
 };
+
+/** A page table's data with the fields a table has and no other: the reader hands over a whole table or refuses, so
+ *  nothing beside the data says otherwise. */
+const pageData = (t: ReturnType<MlApi["_resolveTable"]>): ReturnType<MlApi["_resolveTable"]> =>
+    (t.kind === "rows" ? { kind: "rows", columns: t.columns, rows: t.rows } : { kind: "html", html: t.html });
 
 /**
  * A table of THIS page, read from its DOM: a CSS selector's first match, or `"current"` (the page's one non-empty
@@ -224,10 +242,10 @@ export const _hoistTable = async function(this: MlApi, src: string | Element | T
  * @throws a sentence naming what is wrong (no match, no table, an empty or ambiguous one)
  */
 export function pageTable(ml: Pick<MlApi, "_resolveTable">, src: string, raw = false): Pick<LoadedTable, "source" | "data"> {
-    if (src !== "current") return { source: { kind: "dom", label: src }, data: ml._resolveTable(src, raw) as LoadedTable["data"] };
+    if (src !== "current") return { source: { kind: "dom", label: src }, data: pageData(ml._resolveTable(src, raw)) };
     // 0 or >1 → say so, steer to a selector.
     const tables = typeof document !== "undefined" ? nonEmptyTables(document) : [];
-    if (tables.length === 1) return { source: { kind: "dom", label: "current page table" }, data: ml._resolveTable(tables[0], raw) as LoadedTable["data"] };
+    if (tables.length === 1) return { source: { kind: "dom", label: "current page table" }, data: pageData(ml._resolveTable(tables[0], raw)) };
     throw new Error(tables.length === 0
         ? "ml.table('current') — this page is neither a Google Sheet nor has a table with data. Pass a CSS selector."
         : `ml.table('current') — this page has ${tables.length} tables (ambiguous). Pass a CSS selector to pick one.`);
@@ -237,7 +255,8 @@ export function pageTable(ml: Pick<MlApi, "_resolveTable">, src: string, raw = f
  * Resolve a `table` target (selector/Element) to what the sandbox loads as `df`:
  * a structured `{ kind:"rows", columns, rows }` from a clean table/ARIA grid (numeric
  * columns cast page-side so pandas infers numbers, unless `raw`), else `{ kind:"html",
- * html }` (the element's outerHTML) for `pd.read_html`. Page-side.
+ * html }` (the element's outerHTML) for `pd.read_html`. Whole or refused: a table over a limit
+ * (page-table-caps.ts) throws. Page-side.
  */
 export const _resolveTable = function(target: string | Element, raw = false): { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string } {
     let el: Element | undefined;
@@ -253,7 +272,12 @@ export const _resolveTable = function(target: string | Element, raw = false): { 
         }
     } else el = target;
     if (!isElement(el)) throw new Error(`ml.pythonExec: no table element matches "${String(target)}".`);
-    const t = extractTable(el);
+    // A table over a limit is refused by the name the caller gave it, never cut.
+    const whole = <T>(read: () => T): T => {
+        try { return read(); }
+        catch (e) { throw e instanceof TableNotWhole ? new Error(notReadWhole(JSON.stringify((typeof target === "string" ? target : elPath(el)).slice(0, 80)), e.why)) : e; }
+    };
+    const t = whole(() => extractTable(el));
     if (!t) {
         // extractTable couldn't parse it (spans/nested/non-table) → the pd.read_html fallback
         // over outerHTML. That only works if a NON-EMPTY <table> is actually present, so guard
@@ -270,7 +294,7 @@ export const _resolveTable = function(target: string | Element, raw = false): { 
             throw new Error(`ml.pythonExec: "${label}" matched a <${el.tagName.toLowerCase()}> with no <table> inside — python_exec needs a <table> or a clean ARIA grid.`);
         }
         if (!tbl.querySelector("tr") || !(tbl.textContent || "").trim()) throw new Error(`ml.pythonExec: "${label}" matched an EMPTY table (no rows) — it may be collapsed or lazily rendered. Reveal it first (scroll it into view / click a "show"/"load" control), then retry.`);
-        return { kind: "html", html: el.outerHTML };
+        return { kind: "html", html: whole(() => wholeHtml(el.outerHTML)) };
     }
     return { kind: "rows", columns: t.columns, rows: raw ? t.rows : castTableColumns(t.columns, t.rows) };
 };

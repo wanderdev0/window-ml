@@ -26,7 +26,7 @@ test("the section, its gloss and the pointer are the accepted file's text, byte 
     const today = MD.match(/ Today:\n\n {4}([^\n]+)\n/)[1], pointed = MD.match(/\nPointer arm:\n\n {4}([^\n]+)\n/)[1];
     assert.equal(arm.withSecretsPointer(`\n${today}`, WITH_DOCS, "pointer"), `\n${pointed}`);
     assert.equal(arm.SECRETS_GLOSS.length, 65);
-    assert.equal(body.length, 2299, "the length the file states");
+    assert.equal(body.length, 2329, "the length the file states");
 });
 
 test("the two edits the coordinator asked for are in, and the text is model-facing: no run of two spaces", () => {
@@ -105,7 +105,7 @@ test("a `search` or `pointer` build names the section by its gloss in the defaul
 // --- the `system` and `atmark` arms (the secrets-exposure sweep) ---
 
 const GOLDEN_PROMPTS = [
-    "192481ff0bbbd9becbcd882e6a89f21aed4f9854d43c442cd3f17c7495bfc38f", "897e718c5ae4c7d2d8146d475fab01f26b13df1a7b39e27cfc51ab58ccaa79dc",
+    "1307f958a11bc90a747480825441ec65a205d63455d75c2ea7810e4926a3d0be", "ec65c76cb22d9572e337b469ed55bfe17ab986fd544a9d31f0dc409036876cc3",
     "be2f726bbffcc2bef82cad9237dfad9c469b891947876e9e783910f52825c891", "17b5a5eed8b66d9de9d291cf37a260c8cae717dab42e8338da361e28c6f0c9bf",
 ];
 const NAMES = ["exec", "python_exec", "agent_api_docs", "findByText", "fetch_url"];
@@ -120,11 +120,18 @@ test("shipped build, define off: the system prompt is byte for byte what origin/
     // The first three recomputed 2026-12-16 when the lifetimes list's fetch sentence became "A fetch task: until you
     // answer, or 5 min." (fetch_url's lease); the fourth, a custom system prompt, carries no lifetimes list. The first
     // three recomputed again 2026-12-21 when the default prompt gained MSG_LINKS_CLAUSE (LINKS.md, "Slice 3"); the
-    // fourth is unchanged, since a site's own prompt gets none of our clauses.
+    // fourth is unchanged, since a site's own prompt gets none of our clauses. The first two recomputed 2026-12-23 when
+    // FILE_LINKS_CLAUSE joined them (LINKS.md, "Slice 4a"); taken out, each still gives the hash it had before. The second
+    // alone recomputed 2026-12-24 for HEAVY_COMPUTE_CLAUSE, which needs both the shell and python_exec; taken out, likewise.
     const { composeSystemPrompt } = await import("../src/agent/run-assembly.ts");
     assert.equal(arm.SECRETS_DOCS_ARM, "none");
     assert.equal(arm.secretsSystemSection(), "");
     assert.deepEqual(FACTS.map((f) => sha(composeSystemPrompt(f))), GOLDEN_PROMPTS);
+    const { FILE_LINKS_CLAUSE, HEAVY_COMPUTE_CLAUSE } = await import("../src/agent/prompts.ts");
+    const withoutHeavy = FACTS.slice(0, 2).map((f) => composeSystemPrompt(f).replace(HEAVY_COMPUTE_CLAUSE, ""));
+    assert.deepEqual(withoutHeavy.map(sha), [GOLDEN_PROMPTS[0], "471848e56164111e3bbad18f58064032bd4d4b239b65fb5459fd06e1caf8278d"]);
+    assert.deepEqual(withoutHeavy.map((p) => sha(p.replace(FILE_LINKS_CLAUSE, ""))),
+        ["192481ff0bbbd9becbcd882e6a89f21aed4f9854d43c442cd3f17c7495bfc38f", "897e718c5ae4c7d2d8146d475fab01f26b13df1a7b39e27cfc51ab58ccaa79dc"]);
 });
 
 test("shipped build, define off: a tool result and the person's turn end as they did, and the hidden-file refusal's wording is the reader's own", () => {
@@ -148,8 +155,12 @@ test("`system` appends the section's own bytes as its own section, to every comp
     // 2026-12-18): undoing exactly those two gives sweep 1's bytes back, so nothing else in the section moved.
     const textA = ["by a Python cell or `ml.fs` (at the file's close; `ml.fs.writeFile` closes it at once) or by renaming a file onto it.", "by a Python cell (at the file's close) or by renaming a file onto it."];
     const textA2 = [" Written anywhere else, it stays text. A program", " Written anywhere else, it stays text. `ml.fs` cannot write yet. A program"];
-    const sweep1 = arm.secretsSection().replace(textA[0], textA[1]).replace(textA2[0], textA2[1]);
-    assert.equal(sha(sweep1), "5353d1bce6d88f27713f1c8b0e518f988b8ba03de4489802586fd864227022cc", "sweep 1's section, byte for byte, once text (a) is undone");
+    // Text (b), 2026-12-23: a saved policy can answer a credentialed gh call (POLICIES.md, "A call that sends the person's credential").
+    const textB = ["that call asks them unless a policy they saved allows it.", "that call always asks them."];
+    assert.equal(arm.secretsSection().split(textB[0]).length - 1, 1, "text (b) is in exactly once, so the undo below hides no edit of it");
+    assert.ok(!arm.secretsSection().includes(textB[1]), "and the sentence it replaced is gone");
+    const sweep1 = arm.secretsSection().replace(textA[0], textA[1]).replace(textA2[0], textA2[1]).replace(textB[0], textB[1]);
+    assert.equal(sha(sweep1), "5353d1bce6d88f27713f1c8b0e518f988b8ba03de4489802586fd864227022cc", "sweep 1's section, byte for byte, once texts (a) and (b) are undone");
     assert.notEqual(sweep1, arm.secretsSection(), "text (a) is in");
 });
 

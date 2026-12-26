@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { judge, alreadyExit, blockedPlan, testLineCounts, deletedTests, diskOnly, keepBench, agentMarker, isOwnPost, postKey, pickUnread, postedByOthersAfter, awaitCount, unreadLine, localImports, pinPlan, PIN_SUPPORT, touchesTool, diffPaths, missingContexts } from "../scripts/merge-when-green.mjs";
+import { parseApiResponse, rateWait, isRateLimited, api, gh, restList, hooks, resetApiBudget, spareTheBudget, POLL_MS } from "../scripts/merge-when-green.mjs";
 
 // --- the rule: green pipeline, no test removed, nothing unread ---
 
@@ -208,7 +209,7 @@ const posts = {
     comments: [
         { id: 111, user: { login: "bob" }, body: "Please also cover the hub." },
         { id: 222, user: { login: "carol" }, body: "looks fine" },
-        { id: 333, user: { login: "dave" }, body: "CI looks red\n<!-- pr-conflicts -->" },
+        { id: 333, user: { login: "github-actions[bot]", type: "Bot" }, body: "CI looks red\n<!-- pr-conflicts -->" },
     ],
     inline: [{ id: 444, user: { login: "erin" }, body: "Missing index on user_id" }],
 };
@@ -263,6 +264,41 @@ test("a post marked as the merging session's still blocks until --read names it:
     assert.equal(pickUnread(mine, {})[0].own, false);
 });
 
+// --- the conflicts notice: skipped only when the repository's own workflow posted it ---
+
+const CONFLICTS_NOTICE = "This branch conflicts with main.\n<!-- pr-conflicts -->";
+const WORKFLOW = { login: "github-actions[bot]", type: "Bot" };
+for (const [list, kind] of [["reviews", "review"], ["comments", "comment"], ["inline", "inline"]]) {
+    /** What pickUnread lists for one post of this kind carrying the notice's marker, by `user` (absent when undefined). */
+    const listed = (user, read = []) => pickUnread({ [list]: [{ id: 71, body: CONFLICTS_NOTICE, ...(user && { user }) }] }, { read }).map((u) => [u.kind, u.id, u.author]);
+
+    test(`conflicts notice (${kind}): from github-actions[bot] of type Bot it is skipped`, () => {
+        assert.deepEqual(listed(WORKFLOW), []);
+    });
+
+    test(`conflicts notice (${kind}): the marker from another login is listed until --read names it`, () => {
+        assert.deepEqual(listed({ login: "dave", type: "User" }), [[kind, "71", "dave"]]);
+        assert.deepEqual(listed({ login: "other-app[bot]", type: "Bot" }), [[kind, "71", "other-app[bot]"]]);
+        assert.deepEqual(listed({ login: "dave", type: "User" }, ["71"]), []);
+    });
+
+    test(`conflicts notice (${kind}): the marker from login github-actions[bot] with type User, or no type, is listed`, () => {
+        assert.deepEqual(listed({ ...WORKFLOW, type: "User" }), [[kind, "71", WORKFLOW.login]]);
+        assert.deepEqual(listed({ login: WORKFLOW.login }), [[kind, "71", WORKFLOW.login]]);
+    });
+
+    test(`conflicts notice (${kind}): the marker with no user at all is listed`, () => {
+        assert.deepEqual(listed(undefined), [[kind, "71", "?"]]);
+        assert.deepEqual(listed(null), [[kind, "71", "?"]]);
+    });
+
+    test(`conflicts notice (${kind}): a post from the workflow without the marker is listed until --read names it`, () => {
+        const unmarked = (read = []) => pickUnread({ [list]: [{ id: 71, body: "CI looks red", user: WORKFLOW }] }, { read }).map((u) => [u.kind, u.id, u.author]);
+        assert.deepEqual(unmarked(), [[kind, "71", WORKFLOW.login]]);
+        assert.deepEqual(unmarked(["71"]), []);
+    });
+}
+
 // --- --await-review's count: awaitCount over everything on file, and the dates both printed surfaces carry ---
 
 test("awaitCount over everything on file: the #1425 shape, a post predating the head, is not a review of it", () => {
@@ -277,7 +313,7 @@ test("awaitCount over everything on file: the #1425 shape, a post predating the 
     const undated = { reviews: [], comments: [{ id: 9, body: "LGTM", user: { login: "bob" } }], inline: [] };
     for (const none of [own, undated, at("2026-11-07T12:03:15Z")]) assert.equal(awaitCount(none, { session: SESSION, headAt }), 0, JSON.stringify(none));
     // The conflicts notice is not a post at all.
-    assert.equal(awaitCount({ reviews: [], comments: [{ id: 9, body: "CI looks red\n<!-- pr-conflicts -->", user: { login: "dave" }, created_at: "2026-11-07T13:00:00Z" }], inline: [] }, { session: SESSION, headAt }), 0);
+    assert.equal(awaitCount({ reviews: [], comments: [{ id: 9, body: "CI looks red\n<!-- pr-conflicts -->", user: { login: "github-actions[bot]", type: "Bot" }, created_at: "2026-11-07T13:00:00Z" }], inline: [] }, { session: SESSION, headAt }), 0);
 });
 
 test("the pending reason and the printed unread line carry both times, so a post predating the head reads as one", () => {
@@ -607,4 +643,166 @@ test("a rename or copy away from the tool names the tool too: both paths of ever
     assert.deepEqual(diffPaths(status), ["docs/x.md", "scripts/merge-when-green.mjs", "scripts/mwg.mjs", "scripts/lib/h.mjs", "scripts/lib/h2.mjs", "scripts/old.mjs"]);
     assert.deepEqual(touchesTool(diffPaths(status), ["scripts/merge-when-green.mjs"]), ["scripts/merge-when-green.mjs"]);
     assert.deepEqual(diffPaths(""), []);
+});
+
+// --- the API budget guard: X-RateLimit headers of a real call, and a 403 waits for the reset ---
+
+test("a gh api -i response carries the call's own X-RateLimit headers and body", () => {
+    const raw = "HTTP/2.0 200 OK\r\nContent-Type: application/json\r\nX-RateLimit-Remaining: 4871\r\nX-RateLimit-Reset: 1766500000\r\n\r\n{\"ok\":true}\n";
+    const p = parseApiResponse(raw);
+    assert.equal(p.status, 200);
+    assert.equal(p.remaining, 4871);
+    assert.equal(p.reset, 1766500000);
+    assert.equal(p.body.trim(), '{"ok":true}');
+
+    const err = parseApiResponse("HTTP/2.0 403 Forbidden\nX-RateLimit-Remaining: 0\nX-RateLimit-Reset: 1766500000\n\n{\"message\":\"API rate limit exceeded\"}");
+    assert.equal(err.status, 403);
+    assert.equal(err.remaining, 0);
+    assert.equal(parseApiResponse("").status, 0, "empty output is no status, not a success");
+});
+
+test("a 403 or 429 always waits for the reset, never becomes a red result", () => {
+    const now = 1766499000 * 1000;
+    const limited = rateWait({ status: 403, remaining: 0, reset: 1766500000 }, now);
+    assert.ok(limited && limited.ms >= 1_000_000, "waits until the reset");
+    assert.match(limited.why, /answered 403/);
+    assert.ok(rateWait({ status: 429, remaining: 0, reset: 1766500000 }, now), "429 is rate limiting too");
+    // The old rate_limit reading was wrong: this real header says the budget is nearly gone even before a 403.
+    const low = rateWait({ status: 200, remaining: 299, reset: 1766500000 }, now);
+    assert.ok(low && /budget low/.test(low.why));
+    assert.equal(rateWait({ status: 200, remaining: 300, reset: 1766500000 }, now), null);
+    assert.equal(rateWait({ status: 200, remaining: null, reset: null }, now), null, "no headers seen yet: nothing to wait for");
+});
+
+function driveHooks(responses, now = 1_000_000) {
+    const saved = { spawn: hooks.spawn, sleep: hooks.sleep, now: hooks.now };
+    const sleeps = [], calls = [];
+    let i = 0;
+    hooks.sleep = (ms) => sleeps.push(ms);
+    hooks.now = () => now;
+    hooks.spawn = (...args) => {
+        calls.push(args);
+        const r = responses[Math.min(i++, responses.length - 1)];
+        return r;
+    };
+    resetApiBudget();
+    return { sleeps, calls, restore: () => { Object.assign(hooks, saved); resetApiBudget(); } };
+}
+
+test("a rate-limit 403 waits once for its reset and returns the next call's body", () => {
+    const now = 1_000_000, reset = 1_100;
+    const h = driveHooks([
+        { status: 1, stdout: `HTTP/2.0 403 Forbidden\nX-RateLimit-Remaining: 0\nX-RateLimit-Reset: ${reset}\n\n{"message":"API rate limit exceeded"}` },
+        { status: 0, stdout: `HTTP/2.0 200 OK\nX-RateLimit-Remaining: 4999\nX-RateLimit-Reset: ${reset + 3600}\n\n{"ok":true}` },
+    ], now);
+    try {
+        assert.equal(api("repos/x/y").trim(), '{"ok":true}');
+        assert.equal(h.sleeps.length, 1);
+        assert.equal(h.sleeps[0], (reset * 1000 - now) + 5_000);
+        assert.equal(h.calls.length, 2);
+    } finally { h.restore(); }
+});
+
+test("a permission 403 prints its status and message and does not wait", () => {
+    const h = driveHooks([{ status: 1, stdout: 'HTTP/2.0 403 Forbidden\nX-RateLimit-Remaining: 4742\nX-RateLimit-Reset: 1003600\n\n{"message":"Resource not accessible by personal access token"}' }]);
+    try {
+        assert.equal(isRateLimited(parseApiResponse('HTTP/2.0 403 Forbidden\nX-RateLimit-Remaining: 4742\n\n{"message":"Resource not accessible by personal access token"}')), false);
+        assert.throws(() => api("repos/x/y"), /GitHub API 403: Resource not accessible by personal access token/);
+        assert.equal(h.sleeps.length, 0);
+        assert.equal(h.calls.length, 1);
+    } finally { h.restore(); }
+});
+
+test("a GraphQL rate limit waits until the graphql reset it reads from rate_limit", () => {
+    const now = 1_000_000, graphqlReset = 1_180;
+    const h = driveHooks([
+        { status: 1, stdout: "", stderr: "GraphQL: API rate limit already exceeded" },
+        { status: 0, stdout: `${graphqlReset}\n`, stderr: "" },
+        { status: 0, stdout: '{"state":"OPEN"}', stderr: "" },
+    ], now);
+    try {
+        assert.equal(gh("pr", "view", "2714", "--json", "state"), '{"state":"OPEN"}');
+        assert.equal(h.sleeps.length, 1);
+        assert.equal(h.sleeps[0], (graphqlReset * 1000 - now) + 5_000);
+        assert.match(h.calls[1][1].join(" "), /rate_limit.*graphql/);
+    } finally { h.restore(); }
+});
+
+test("a rate-limited gh api call reads the core reset, and restList refuses instead of reading as empty", () => {
+    const now = 1_000_000, coreReset = 1_240;
+    const limited = { status: 1, stdout: "", stderr: "API rate limit exceeded (HTTP 403)" };
+    const reset = { status: 0, stdout: `${coreReset}\n`, stderr: "" };
+    const g = driveHooks([limited, reset, { status: 0, stdout: '[{"id":1}]', stderr: "" }], now);
+    try {
+        assert.equal(gh("api", "repos/x/y"), '[{"id":1}]');
+        assert.equal(g.sleeps.length, 1);
+        assert.equal(g.sleeps[0], (coreReset * 1000 - now) + 5_000);
+        assert.match(g.calls[1][1].join(" "), /rate_limit.*core/);
+    } finally { g.restore(); }
+    const e = driveHooks([limited, reset, limited, reset, limited, reset, limited], now);
+    try {
+        assert.throws(() => restList("repos/x/y/issues/1/comments"), /rate limited.*no verdict/);
+        assert.equal(e.sleeps.length, 3);
+        assert.match(e.calls[1][1].join(" "), /rate_limit.*core/);
+    } finally { e.restore(); }
+    const ok = driveHooks([{ status: 0, stdout: '[[{"id":1}],[{"id":2}]]', stderr: "" }], now);
+    try {
+        assert.deepEqual(restList("repos/x/y/issues/1/comments"), [{ id: 1 }, { id: 2 }]);
+    } finally { ok.restore(); }
+});
+
+test("exhausted rate-limit waits refuse a verdict instead of returning an empty answer", () => {
+    const limited = { status: 1, stdout: 'HTTP/2.0 429 Too Many Requests\nX-RateLimit-Remaining: 0\nRetry-After: 30\n\n{"message":"rate limit"}' };
+    const h = driveHooks([limited]);
+    try {
+        assert.throws(() => api("repos/x/y"), /rate limited.*no verdict/);
+        assert.equal(h.sleeps.length, 3);
+        assert.deepEqual(h.sleeps, [30_000, 30_000, 30_000], "each wait honours the Retry-After header");
+    } finally { h.restore(); }
+    const err = { status: 1, stderr: "GraphQL: API rate limit already exceeded" };
+    const reset = { status: 0, stdout: "1000\n" };
+    const g = driveHooks([err, reset, err, reset, err, reset, err]);
+    try {
+        assert.throws(() => gh("pr", "view", "1"), /rate limited.*no verdict/);
+        assert.equal(g.sleeps.length, 3);
+    } finally { g.restore(); }
+});
+
+test("a low budget in a response's headers makes the next poll wait for the reset", () => {
+    const now = 1_000_000, reset = 1_060;
+    const h = driveHooks([{ status: 0, stdout: `HTTP/2.0 200 OK\nX-RateLimit-Remaining: 100\nX-RateLimit-Reset: ${reset}\n\n{"ok":true}` }], now);
+    try {
+        assert.equal(api("repos/x/y").trim(), '{"ok":true}');
+        assert.equal(h.sleeps.length, 0, "the answer is already in hand");
+        spareTheBudget();
+        assert.equal(h.sleeps.length, 1);
+        assert.equal(h.sleeps[0], (reset * 1000 - now) + 5_000);
+        spareTheBudget();
+        assert.equal(h.sleeps.length, 1, "the budget is forgotten once waited out");
+    } finally { h.restore(); }
+});
+
+test("rateWait treats 429 as a limit even with budget left and honours Retry-After", () => {
+    const now = 1_000_000;
+    const tooMany = rateWait({ status: 429, remaining: 4000, reset: 1_100, retryAfter: null }, now);
+    assert.ok(tooMany);
+    assert.match(tooMany.why, /answered 429/);
+    assert.equal(tooMany.ms, 105_000);
+    const secondary = rateWait({ status: 403, remaining: 4500, reset: 1_100, retryAfter: 30, body: "secondary rate limit" }, now);
+    assert.ok(secondary);
+    assert.equal(secondary.ms, 30_000);
+    assert.match(secondary.why, /Retry-After 30s/);
+    // Retry-After alone makes a 403 a limit, with a body that does not say rate limit; the header is parsed off the raw reply.
+    const rawRetry = parseApiResponse("HTTP/2.0 403 Forbidden\nRetry-After: 30\n\n{\"message\":\"forbidden\"}");
+    assert.equal(rawRetry.retryAfter, 30);
+    assert.equal(isRateLimited(rawRetry), true);
+    const rawWait = rateWait(rawRetry, now);
+    assert.ok(rawWait);
+    assert.equal(rawWait.ms, 30_000);
+    assert.ok(rateWait({ status: 403, remaining: 4000, reset: 1_100, retryAfter: null, body: "You have exceeded a secondary rate limit" }, now));
+    assert.equal(rateWait({ status: 403, remaining: 4742, reset: 1_100, retryAfter: null, body: "Resource not accessible by personal access token" }, now), null);
+});
+
+test("the poll interval is at least 180 s", () => {
+    assert.ok(POLL_MS >= 180_000, `POLL_MS was ${POLL_MS}`);
 });

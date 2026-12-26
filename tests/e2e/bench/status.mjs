@@ -32,7 +32,8 @@ export function statusText(s, now = Date.now()) {
     const clock = (t) => new Date(t).toISOString().slice(11, 19);
     const out = [`# ${s.name}: ${s.finished ? "finished" : "running"}`, "",
         ...(s.spec?.runsIn ? [`Runs in ${s.spec.runsIn}.`, ""] : []),
-        `${done} of ${runs.length} runs done${failed ? `, ${failed} failed` : ""}${s.memory?.paused ? "; PAUSED at the memory budget" : ""}. Written ${new Date(now).toISOString()}${s.finished ? "" : ", rewritten every few seconds while the sweep runs"}.`, ""];
+        `${done} of ${runs.length} runs done${failed ? `, ${failed} failed` : ""}${s.memory?.paused ? "; PAUSED at the memory budget" : ""}${s.stopped ? `; STOPPED by ${s.stopped.signal}` : ""}. Written ${new Date(now).toISOString()}${s.finished ? "" : ", rewritten every few seconds while the sweep runs"}.`, "",
+        ...(s.stopped ? ["The runs it cut short are not recorded.", `Resume: ${s.stopped.resume}`, ""] : [])];
     if (running.length) {
         out.push("## Running now", "");
         for (const r of running) out.push(`- ${r.taskId} · ${Object.values(r.combo ?? {}).join(" · ")} · r${r.repeat}${r.live?.step != null ? `: step ${r.live.step}${r.live.maxSteps ? ` of ${r.live.maxSteps}` : ""}` : ""}${r.live?.last ? ` (${r.live.last})` : ""}`);

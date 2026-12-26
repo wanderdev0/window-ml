@@ -198,6 +198,10 @@ export type FileResolution = { file: FilePointer; error?: undefined } | { file?:
 export class FileShelf {
     private byId = new Map<string, FilePointer>();
 
+    /** A stored name as the model is shown it, its secrets masked; undefined when that cannot be told now. The worker's
+     *  shelf gets the real one (sw-runs.ts `sessionTokens`); with none, a file is named by its id alone. */
+    nameShown: (name: string) => string | undefined = () => undefined;
+
     /** Hold a file. The same bytes held twice are one file: the pointer already held is returned. */
     note(f: FilePointer): FilePointer {
         for (const g of this.byId.values()) if (g.sha256 === f.sha256) return g;

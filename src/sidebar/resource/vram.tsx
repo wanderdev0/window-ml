@@ -44,6 +44,7 @@ import { TrackEditor } from "./track-editor";
 import { RowTip, sparkAt, SparkTip, ModelRow, GhostRow } from "./model-rows";
 import { toHost } from "../parent-channel";
 import { WindowChip } from "./resource-scrub";
+import { saysMade } from "../made";
 
 /** A machine-level banner for GPUs the server can see and cannot use.
  *
@@ -281,8 +282,9 @@ export function VramPanel() {
         const last = resourceHistory.value.at(-1);
         return last ? { ...last, capacity: last.capacity ?? capacity.value } : null;
     })();
-    // Restore the saved view once capacity is known (a layout can only be validated against a real box).
-    useEffect(() => { if (latestSample?.capacity && !layout.value) restoreLayout(latestSample); }, [capacity.value]);
+    // Restore the saved view once capacity is known (a layout can only be validated against a real box) AND a reading
+    // is in, whichever comes second: with the capacity alone, a capacity that came first restored nothing.
+    useEffect(() => { if (latestSample?.capacity && !layout.value) restoreLayout(latestSample); }, [capacity.value, !!latestSample]);
     // Ask what each resident model IS, once per name (see probeCaps).
     useEffect(() => { for (const m of loaded || []) probeCaps(m.model); }, [loaded]);
     useEffect(() => {
@@ -293,7 +295,7 @@ export function VramPanel() {
     }, [loaded]);
 
     const evict = (model?: string) =>
-        chrome.runtime.sendMessage({ type: "OLLAMA_UNLOAD", payload: model ? { model } : {} }, () => pollPs());
+        chrome.runtime.sendMessage({ type: "OLLAMA_UNLOAD", payload: model ? { model } : {}, ...saysMade() }, () => pollPs());
 
     if (err) return <div class="vram"><div class="vram-empty">VRAM unavailable — no Ollama backend.</div></div>;
     // Drag the panel's bottom edge to trade height with the session list below it. Which one you want more of

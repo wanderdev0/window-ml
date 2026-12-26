@@ -125,6 +125,8 @@ export const INVENTORY: readonly InventoryEntry[] = [
     // --- never: grants that last one browser session ---
     session("ml_site_session", "grant", "sites allowed for this browser session only"),
     session("ml_start_approved", "grant", "agent starts allowed on a card, this browser session"),
+    session("ml_run_sites", "grant", "the site that started a run whose tab closed, this browser session; approves nothing"),
+    session("ml_ends_withheld", "grant", "runs whose page was refused an answer, so the worker alone tells their ends, this browser session; grants nothing"),
     session("ml_start_denials", "grant", "declined starts, this browser session"),
     session("ml_agent_opened", "grant", "tabs an agent opened, this browser session"),
     local("ml_site_upgrade_notice", "sites", "a one-time notice about a migration on this machine"),
@@ -172,6 +174,7 @@ export const OTHER_STORES: readonly { name: string; backup: "yes" | "never"; why
     { name: "ml-hub-keyring", backup: "never", why: "the hub pairing and its private keys: pairing is redone on a new machine" },
     { name: "ml-values", backup: "never", why: "fetched tables a run holds; refetchable" },
     { name: "ml-archive-folder", backup: "never", why: "a handle to a folder on this machine" },
+    { name: "ml-secret-vault", backup: "never", why: "the key stored secrets are encrypted under, non-extractable: neither they nor their key is ever in a backup" },
     { name: "ml-backup-keyring", backup: "never", why: "the backup data key, non-extractable; the backup file carries its wrapped copies instead" },
     { name: "ml-agent-files", backup: "never", why: "a session's run-made files under /files/agent/, which no backup file carries today; a cell's before copies in it are scratch, dropped when the cell ends, and never carried" },
 ];

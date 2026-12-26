@@ -171,6 +171,23 @@ test("an exec that ends inside its lease answers its result, and no task exists"
     assert.deepEqual(methods(), [], "nothing armed");
 });
 
+test("the call's signal: live while it runs, past its detach too, aborted when the call ends and when its task's cancel begins", T, async () => {
+    const a = fresh(), x = leased({ ...a, expectMs: 200 });
+    await wait(5);
+    assert.equal(x.ctl().signal.aborted, false);
+    x.settle({ result: "42" });
+    await x.p;
+    assert.equal(x.ctl().signal.aborted, true, "ended attached");
+    const b = fresh(), y = leased({ ...b, expectMs: 20 });
+    const d = await y.p;
+    assert.equal(y.ctl().signal.aborted, false, "a detach does not end it");
+    const c = taskAction(b.runId, { op: "cancel", id: d.detached.id });
+    await wait(0);
+    assert.equal(y.ctl().signal.aborted, true, "before the cancel is answered");
+    y.settle({ result: "late" });
+    await c;
+});
+
 test("past its lease it detaches: the answer names the task, the console so far, and the late result reaches the turn's inbox", T, async () => {
     const { runId, tabId } = fresh();
     const live = [];
@@ -397,6 +414,21 @@ test("an error that arrives while the cancel runs is the terminate's: the verdic
     await taskAction(runId, { op: "cancel", id: r.detached.id });
     await wait(20);
     assert.match(runInboxes.get(runId).queue[0].text, /cancelled after \d+ s: It was stopped/);
+});
+
+test("a task that ends before the debugger attaches for its hold: it is not attached", T, async () => {
+    const attached = [], attach = chrome.debugger.attach;
+    chrome.debugger.attach = async (t) => { attached.push(t.tabId); };
+    try {
+        const kept = X.armExecTask(9101);
+        assert.equal(await kept.armed, true, "control: a task still running has its tab armed");
+        assert.deepEqual(attached, [9101]);
+        kept.disarm();
+        const ended = X.armExecTask(9102);
+        ended.disarm();
+        assert.equal(await ended.armed, false);
+        assert.deepEqual(attached, [9101]);
+    } finally { chrome.debugger.attach = attach; }
 });
 
 // --- the turn's end and a page change ---

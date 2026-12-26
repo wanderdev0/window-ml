@@ -32,7 +32,6 @@ export type PageRequestType =
     | "HOUSEKEEPING_REPORT_REQUEST"   // a page-side mechanism (the fetch cache) reporting what it decided
     | "PYTHON_PREWARM_REQUEST"   // a run with python_exec is starting: start Pyodide now so its first call does not wait
     | "SAVE_SESSION_REQUEST" | "GET_SESSION_REQUEST" | "PYTHON_EXEC_REQUEST" | "FETCH_SHEET_REQUEST" | "FETCH_URL_REQUEST"
-    | "CDP_SHADOW_RESOLVE_REQUEST"   // read-only: resolve a `>>>` selector into a SEALED closed shadow root via CDP (discovery)
     | "LIST_SERVER_TOOLS_REQUEST"   // discover the OpenWebUI server-side tools this key may use (valid `toolIds`)
     | "SERVER_TOOL_REQUEST"   // run ONE of them ourselves, in our own loop, streaming its frames back
     | "INFO_REQUEST"                // machine CAPACITY: per-device VRAM totals/free + system RAM (Ollama /api/info)
@@ -65,7 +64,6 @@ export type BackgroundMessageType =
     | "HOUSEKEEPING_REPORT"   // another context reporting what it decided; origin is stamped from the sender
     | "PYTHON_PREWARM"   // start Pyodide ahead of a run (run start with python_exec, or the Commander opening)
     | "SAVE_SESSION" | "GET_SESSION" | "PYTHON_EXEC" | "FETCH_SHEET" | "FETCH_SHEET_TITLE" | "FETCH_URL"
-    | "CDP_SHADOW_RESOLVE"   // read-only CDP resolve of a `>>>` selector across sealed shadow roots (discovery half of sealed reach)
     | "LIST_SERVER_TOOLS"   // GET OpenWebUI /api/v1/tools/ — the server-side tools, with their function specs
     | "SERVER_TOOL_EXEC"   // run ONE of them ourselves (privileged: the user's API key), streaming NDJSON frames back
     | "OLLAMA_INFO"         // GET Ollama /api/info — machine capacity (per-device VRAM, system RAM)
@@ -111,7 +109,10 @@ export type MlWireErrorCode = "Absent" | "Refused" | "SecretHandle" | "Denied" |
     | "Detached"
     /** Inside the read-only dialect, the call needs the person (`ml.table` of an unapproved Sheet): the cell raises
      *  `NotInDialect` and goes to them whole (docs/spec/ML_TABLE.md). Never answered to an approved cell, which asks. */
-    | "Asks";
+    | "Asks"
+    /** `ml.tasks`: the run holds no task of that id; the wait ran out while the task (`error.task`) runs on; the code's own
+     *  end came during its wait (docs/spec/ASYNC_CALLS.md "(b)"). */
+    | "UnknownTask" | "StillRunning" | "Aborted";
 
 /** A value too big to cross: it stays in the run's store under `token`, and a narrower read (a pipe) fetches part of it. */
 export interface MlWirePointer { token: string; label: string; size: number }
@@ -278,7 +279,12 @@ export interface StartRunPayload {
      *  once, at assembly, with the function surface on (page-tools-read.ts), the one place it is written; the five fields
      *  of each, checked by `offerToolsError`. A page's START_RUN cannot set it (`PAGE_STRIPPED_KEYS`). Absent: none offered,
      *  or a run stored before this field existed. */
-    pageTools?: { origin: string; tools: Record<string, unknown>[] };
+    pageTools?: import("../sw/page-tools-read").PageTools;
+    /** `pageTools` as the session shows it (registered values replaced, no offer id), written beside it at assembly and carried
+     *  by the start event. A page's START_RUN cannot set it (`PAGE_STRIPPED_KEYS`). */
+    pageToolsShown?: import("./contract-debug").DebugPageTools;
+    /** Set in place of `pageTools` when the run lost them: why, and the origin that had offered them. Never cleared: a run takes one offer. */
+    pageToolsDropped?: { cause: import("../sw/page-tool-text").PageToolsDropCause; origin: string };
 }
 
 /** The serializable state a fresh document needs to rebuild a background-hosted run's BUILTIN toolset after
@@ -389,6 +395,10 @@ export interface RunToolInPagePayload {
      *  the target). A non-null error means the action can only fail → the background SKIPS the human gate
      *  and returns it. The tool's run() never fires; the precheck must not mutate the DOM. */
     precheck?: boolean;
+    /** A call to a tool the page offered (`ml.offerTools`, slice D): the main world looks the name up in the last accepted offer ONLY, never in the run's toolset or a builtin. */
+    offered?: true;
+    /** With `offered`: the offer id the run read at its assembly. The content script forwards the call only while its own offer has this id, and never passes it to the main world. */
+    offerId?: string;
 }
 
 /** The result of a delegated tool call, crossing back from the page to the background. Only the
@@ -401,6 +411,8 @@ export interface PageToolEnvelope {
     /** the page holds no run by this id: it never re-adopted it, or the run ended there (delegate-send.ts reads it after a
      *  navigation's re-adopt did not come) */
     noRun?: true;
+    /** the content script's word on a call to an offered tool: the offer the run read is no longer the one held, and nothing was posted */
+    offerStale?: true;
     /** the turn's curated answer (the `answer` tool's set, finalized), sent only for a `finish` (sw-run-host.ts) */
     answer?: string;
     /** real nodes stay page-side; the background only learns how many */
@@ -454,7 +466,8 @@ export interface PageToolEnvelope {
     element?: { tag: string; href: string | null; name: string };
     /** RESERVED-surface click: the page-side tool couldn't synth-click a cross-origin iframe / sealed shadow
      *  target and needs a CDP click at this viewport coordinate — the BACKGROUND (trusted) does it. `hint` is
-     *  an optional stuck-loop re-snap nudge the background appends to the click result. */
+     *  an optional stuck-loop re-snap nudge the background appends to the click result. Which call may be answered with
+     *  this and the four fields below is `reply-asks.ts`'s; a reply with one on another call is not used at all. */
     cdpClick?: { x: number; y: number; hint?: string; verify?: boolean };
     /** STRICT-PAGE exec: main-world eval was blocked by the page's CSP/Trusted-Types, so the background re-runs
      *  the same approved `source` via CDP `Runtime.evaluate` (debugger is CSP-exempt). See EXEC_STRICT_CSP.md. */

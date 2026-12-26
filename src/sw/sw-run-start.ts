@@ -7,13 +7,15 @@
 // page context and runs the tools. It never supplies the task, the model, the prompt, the toolset or the approval
 // flags.
 
+import { openShCalls } from "./sh-calls";
 import { pageUrlShown } from "./page-url-shown";
 import type { ElementContext } from "../contract";
 import { assertSampling, type Sampling } from "../contract/contract-chat";
 import type { StartRunPayload } from "../contract/contract-messages";
 import { imagesRefusal, shortHash, type AttachedFile, type PromptDisplay, type PromptOrigin, type SentFile } from "../contract/contract-run";
 import { FilesRefused, checkFilesField, cleanFiles, isPdfFile, pdfToPageRun } from "../attached-files";
-import { PageGone, RUN_DETACHED, RUN_MOVED, RunMoved, pageRouteFor } from "./page-route";
+import { setOnHeldDropped } from "./move-run";
+import { MovedDuringSend, PageGone, RUN_DETACHED, RUN_MOVED, RunMoved, TurnNotHosted, pageRouteFor } from "./page-route";
 import { ImagesRefused } from "../image-gate";
 import { framePrompt } from "../agent/prompts";
 import { promptSurfaceOf } from "../agent/prompt-surface";
@@ -25,9 +27,9 @@ import { dropLocalTools, registerLocalTools } from "./sw-local-tools";
 import { buildWorkerTools, workerRunTab } from "./worker-tools";
 import { pyMediaFor } from "./worker-media";
 import { hostRun } from "./sw-run-host";
-import { bgRuns, bufferReplay, isWorkerRun, makeWorkerRun, runControllers, runInboxes, runModelFor, runRebuilds, startingControllers, tabPageUrl, workerRunsStarting, beginStart, endStart, sessionTokens, releaseSessionTokens, turnByRun } from "./sw-runs";
+import { bgRuns, bufferReplay, isWorkerRun, makeWorkerRun, runControllers, runInboxes, runModelFor, runRebuilds, startingControllers, tabPageUrl, workerRunsStarting, beginStart, endStart, holdForSend, sessionTokens, releaseSessionTokens, turnByRun } from "./sw-runs";
 import { attachFiles, attachPaste, readPdfOffscreen } from "./sw-attach";
-import { asIsTokens, cutSnapshot, forTurn, withAsIs, type TurnScrub } from "./sw-scrub";
+import { asIsTokens, cutSnapshot, forPerson, forTurn, withAsIs, type TurnScrub } from "./sw-scrub";
 import type { FilePointer } from "../pointers/file-pointer";
 import { storeHeld } from "./sw-values";
 import { originOf } from "../site-access";
@@ -55,7 +57,7 @@ import { isNoTab, NO_TAB_NAV_CLAUSE, noTabExecClause } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { shownUrl } from "./sw-privacy";
 import { placementRefusal } from "./sw-privacy";
-import { readPageTools } from "./page-tools-read";
+import { readPageTools, storedPageTools } from "./page-tools-read";
 import { PlacementRefused } from "../privacy-placement";
 
 /** Whether a run the worker builds offers `python_install`. On since the install step (docs/plan/repl/PACKAGES_INSTALL.md,
@@ -122,6 +124,7 @@ export async function startUserRun(tabId: number, req: UserRunRequest, opts: { k
 /** {@link startUserRun} once the run has its id: attach the files, assemble, adopt, host. */
 async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url: string, ml: ReturnType<typeof workerMl>, runId: string, req: UserRunRequest, files: SentFile[] | undefined, opts: { keep?: boolean; approvalRouting?: "both"; answer?: true; sampling?: Sampling; sender?: Omit<PromptOrigin, "surface"> }): Promise<{ hash: string }> {
     const shelf = sessionTokens(runId).files;
+    openShCalls(runId);
     // What the person sends is scrubbed by registered value where it becomes the turn (ruling 39): the task as framed, its
     // files at rest, a long paste's pointer and the page context. Read first, so a store that cannot be read refuses the
     // run before anything is held (ruling 44).
@@ -145,9 +148,9 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     // `task` wherever a call can detach: an ml.sh call, a python_exec cell past its lease (sw-python-task.ts), or an
     // isolated exec past its (sw-exec-task.ts).
     const base = [...(recipe.options.tools ?? (ml as { domTools?: { name: string }[] }).domTools ?? []), ...(recipe.options.extraTools ?? [])];
-    const extraTools = [...(recipe.options.extraTools ?? []), proposePolicyTool(defineTool), changeSettingTool(defineTool), ...(shellOn ? [proposeManifestTool(defineTool), proposeFilesRuleTool(defineTool)] : []), ...(offersTask(shellOn, base.map((t) => t?.name)) ? [taskTool(defineTool)] : []),
+    const extraTools = [...(recipe.options.extraTools ?? []), proposePolicyTool(defineTool, undefined, { shell: shellOn }), changeSettingTool(defineTool), ...(shellOn ? [proposeManifestTool(defineTool), proposeFilesRuleTool(defineTool)] : []), ...(offersTask(shellOn, base.map((t) => t?.name)) ? [taskTool(defineTool)] : []),
         ...(OFFER_PYTHON_INSTALL ? [pythonInstallTool(defineTool)] : []), ...(OFFER_COMPILE_VIEW ? [compileViewTool(defineTool)] : [])];
-    const asm = await assembleRun(ml, recipe.task, { ...recipe.options, extraTools, ...(shellOn ? { shell: true } : {}), ...(opts.answer ? { answer: true } : {}), functionSurface });
+    const asm = await assembleRun(ml, recipe.task, { ...recipe.options, extraTools, ...(shellOn ? { shell: true } : {}), ...(opts.answer ? { answer: true } : {}), current: true, functionSurface });
     const rebuild = rebuildFor(asm, true, "worker");
     noteWorkerVision(runId);   // its vision facts are the worker's own (run-vision.ts)
     // Remote tools, and the builtins that never read the page, run HERE (sw-local-tools.ts, worker-tools.ts); everything
@@ -155,7 +158,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     const names = asm.toolset.map((t) => t.name);
     // The tab read at each use: the run host re-points the tools when the run moves or its tab is replaced (retabWorkerRun).
     const tabNow = (): number => workerRunTab(runId) ?? tabId;
-    registerLocalTools(runId, [...asm.toolset.filter((t) => !!t.remote), ...buildWorkerTools(runId, tabId, () => pageUrlShown(tabNow(), url), names, pyMediaFor(runId, tabNow))],
+    registerLocalTools(runId, [...asm.toolset.filter((t) => !!t.remote), ...buildWorkerTools(runId, tabId, () => pageUrlShown(tabNow(), url), names, pyMediaFor(runId, tabNow), shellOn)],
         { model: asm.runModel, driverSees: asm.driverSees, visionModel: asm.runVisionModel });
     // Marked worker-built BEFORE its id reaches the page (the push below carries it): from then on a page's own
     // START_RUN, RESUME_RUN or INJECT_MESSAGE naming it is refused, so the page cannot host its own run under the hash
@@ -200,7 +203,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
         startedBy: "person",
         // The switch as this run was assembled with it: the live setting can end the member, never add it (sw-runs.ts).
         ...(functionSurface ? { functionSurface: true } : {}),
-        ...(pageTools ? { pageTools } : {}),
+        ...(pageTools ? { pageTools, pageToolsShown: await storedPageTools(pageTools) } : {}),
     };
     if (opts.keep) keepSession(runId);
     // The run's result reaches every surface through its own lifecycle events (`builtBy: "worker"`), so nobody
@@ -356,6 +359,23 @@ function takeBackAll(hash: string, held: readonly PendingSteer[]): void {
     held.forEach(() => noteRefusedTurn(hash, "the run's turn did not start."));
 }
 
+/**
+ * The tab a settled run is on, asked again after the awaits of a message for it, or a refusal when the run has left the
+ * tab the message was judged for: a move queued in its last turn, or its tab closing, does not wait for the message.
+ * @param hash the run
+ * @param tabId the tab the message was judged for
+ * @returns that tab, or the new id the browser gave it (`retabRuns`: the same page)
+ * @throws {MovedDuringSend} the run is on another tab, or on none
+ */
+function stillHere(hash: string, tabId: number): number {
+    const run = bgRuns.get(hash);
+    const on = run?.tabId;
+    if (on === undefined) throw new PageGone();
+    if (on === tabId) return on;
+    if (!isNoTab(on) && !isNoTab(tabId) && !run?.leftTabs?.includes(tabId)) return on;
+    throw new MovedDuringSend(isNoTab(on));
+}
+
 /** A worker-built run's vision facts, for routing a later turn's images: the model it is on now, and what its build
  *  decided about seeing (`rebuild.driverSees`, `rebuild.visionModel`), and the model it was built on. */
 function turnVision(hash: string): { driverSees: boolean; runModel: string | null; visionModel: string | null } {
@@ -388,6 +408,13 @@ function turnVision(hash: string): { driverSees: boolean; runModel: string | nul
  * @throws {PageGone} no page may frame the message here and the worker may not drive it from this tab
  */
 export async function userRunAction(hash: string, action: "send" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: ElementContext; maxSteps?: number; surface?: string; asIs?: unknown }, fromTabId?: number, sentFrom?: PromptOrigin, startedBy?: { line: string; ready: () => Promise<boolean> }): Promise<"steer" | "turn" | "continued" | "busy" | "none" | null> {
+    // From before the first await, so that no move, detach or release takes the run off the tab read below.
+    const release = holdForSend(hash);
+    try { return await actOnRun(hash, action, body, fromTabId, sentFrom, startedBy); } finally { release(); }
+}
+
+/** The body of {@link userRunAction}, with the run held where it is. */
+async function actOnRun(hash: string, action: "send" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: ElementContext; maxSteps?: number; surface?: string; asIs?: unknown }, fromTabId?: number, sentFrom?: PromptOrigin, startedBy?: { line: string; ready: () => Promise<boolean> }): Promise<"steer" | "turn" | "continued" | "busy" | "none" | null> {
     const stored = bgRuns.get(hash);
     const live = runInboxes.get(hash);
     const tabId = stored?.tabId ?? live?.tabId;
@@ -509,6 +536,7 @@ export async function userRunAction(hash: string, action: "send" | "continue", b
             pendingSteers.set(hash, held);
             return "steer";
         }
+        stillHere(hash, tabId);
         // Re-register the builtin toolset in the page first: the document may not be the one the last turn ran on.
         // Registered as a start for that await: a CANCEL_ALL_RUNS there must stop this resume, not find nothing live.
         // Not on a page the run is still held on (nav-arrival.ts): the turn judges it again, and the person answers first.
@@ -535,19 +563,27 @@ export async function userRunAction(hash: string, action: "send" | "continue", b
             // A turn started for a task never runs on an empty inbox: its result may have been read while the page was adopted.
             if (startedBy && !await startedBy.ready()) { endStart(hash, starting); return takeBack("none"); }
             if (starting.signal.aborted) { endStart(hash, starting); return takeBack("none"); }
+            const on = stillHere(hash, tabId);
             // Delivered from here on, with no await before the turn is hosted: recorded BEFORE `hostRun` copies the stored
             // payload into the turn's, so the turn and what it stores at its end carry them.
             if (action === "send") rollBack = noteSend(hash, turn, added);
             else if (!startedBy) resetTaskChain(hash);   // the person's Continue breaks the chain too
-            if (text || attached.length) announce(tabId, { kind: "agent-say", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text, ...(display ? { display } : {}), ...shown });
+            if (text || attached.length) announce(on, { kind: "agent-say", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text, ...(display ? { display } : {}), ...shown });
             if (startedBy) noteRunLine(hash, startedBy.line);
             const steps = stepBudget(body.maxSteps);
             endStart(hash, starting);
+            // An answer given before `hostRun` returns is a refusal of the turn; any later one is the turn's own end, which
+            // the session's events report.
+            let refusal: string | undefined, returned = false;
             hostRun({ type: "RESUME_RUN", payload: { runId: hash, task: text, ...(steps ? { maxSteps: steps } : {}) } },
-                tabId, () => { /* reported through the session's events */ }, action === "send" ? origin : undefined, undefined, routed.images, note);
+                on, (r) => { if (!returned && r?.error) refusal = String(r.error); }, action === "send" ? origin : undefined, undefined, routed.images, note);
+            returned = true;
+            if (refusal !== undefined) throw new TurnNotHosted(forPerson(refusal));
             hosted = true;
             flushPendingSteers(hash);
         } finally {
+            // Ended above on every known way out; a throw between them must not leave the run starting for good.
+            endStart(hash, starting);
             if (!hosted) dropPendingSteers(hash);
         }
         return action === "continue" ? "continued" : "turn";
@@ -571,3 +607,6 @@ setTaskTurnHost({
     },
     say: noteRunLine,
 });
+
+// A queued move that messages held back too long is said in the run's step list, on whatever surface shows it.
+setOnHeldDropped(noteRunLine);

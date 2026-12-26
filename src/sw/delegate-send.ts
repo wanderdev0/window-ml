@@ -8,6 +8,7 @@ import { isNoTab } from "./no-tab";
 import { refuseIfRunCovered } from "./run-covered";
 import { refuseIfCovered } from "./sw-privacy";
 import { noteCrash, sendTurn } from "./crash-latch";
+import { refuseIfStopped, type StopCheck } from "./sw-call-dispatch";
 
 // EVERY RUN_TOOL_IN_PAGE send goes through this: it waits out any in-flight navigation on the tab before
 // delegating. On a tab with no navigation pending, whenReady resolves immediately (zero cost) — so a
@@ -85,21 +86,28 @@ const runOf = (msg: unknown): string | undefined => {
     return typeof id === "string" && id ? id : undefined;
 };
 
+/** The document a delegated send is pinned to: its id, or how to ask for it at each send; undefined for whichever the tab holds. */
+export type DocumentPin = string | (() => string | undefined) | undefined;
+
 /** Send a message into a run's tab and wait for the page's answer, the way every delegated tool call is sent: held
  *  while the tab navigates, and watched while it waits, so a discarded tab is rebuilt and a frozen one is bounded
  *  (see above). Also how the worker pushes a run's toolset into a tab (sw-run-start.ts `adoptOnTab`). `beforeSend`, if
- *  given, runs just before each send, after every wait, and refuses it by throwing or rejecting. */
-export const delegateSend = (tabId: number, msg: unknown, documentId?: string, beforeSend?: () => void | Promise<void>): Promise<any> => {
+ *  given, runs just before each send, after every wait, and refuses it by throwing or rejecting. `stopped` is the check of
+ *  the turn the send belongs to, read in the send's own synchronous step: a call does not start once its turn is stopped.
+ *  Null only for a send a Stop must not hold back (a turn's finish, an adopt, putting the page back).
+ *  `documentId` pins the send to that document; a function is asked in the send's own step, after `beforeSend`, for a
+ *  caller that reads the tab again before each send (adopt-run.ts: a discarded tab rebuilt here is another document). */
+export const delegateSend = (tabId: number, msg: unknown, documentId: DocumentPin, beforeSend: (() => void | Promise<void>) | undefined, stopped: StopCheck | null): Promise<any> => {
     // A crash under a turn's page call ends that turn after its step (crash-latch.ts), however the caller surfaces the
     // error: recorded here, at the one place every crash of a delegated call leaves by, for the turn the send began in.
     const turn = sendTurn(msg);
-    return sendWatched(tabId, msg, documentId, beforeSend).catch((e) => {
+    return sendWatched(tabId, msg, documentId, beforeSend, stopped).catch((e) => {
         if (e instanceof PageUnreachable && e.state === "crashed") noteCrash(msg, tabId, turn);
         throw e;
     });
 };
 
-const sendWatched = async (tabId: number, msg: unknown, documentId?: string, beforeSend?: () => void | Promise<void>): Promise<any> => {
+const sendWatched = async (tabId: number, msg: unknown, documentId: DocumentPin, beforeSend: (() => void | Promise<void>) | undefined, stopped: StopCheck | null): Promise<any> => {
     // A run with no tab (no-tab.ts): its page tools are answered before they get here, and anything else has no page.
     if (isNoTab(tabId)) throw new Error("the run has no tab");
     // THE RUN'S LOG, not the transcript: a step already shows how long a tool took. What it cannot show is that
@@ -137,7 +145,9 @@ const sendWatched = async (tabId: number, msg: unknown, documentId?: string, bef
     const send = async () => {
         await guard();
         await beforeSend?.();
-        const answer = await (documentId ? chrome.tabs.sendMessage(tabId, msg, { documentId }) : chrome.tabs.sendMessage(tabId, msg));
+        refuseIfStopped(stopped);   // the last word before the send: no await may come between them
+        const pin = typeof documentId === "function" ? documentId() : documentId;
+        const answer = await (pin ? chrome.tabs.sendMessage(tabId, msg, { documentId: pin }) : chrome.tabs.sendMessage(tabId, msg));
         await guard();
         return answer;
     };
@@ -159,6 +169,7 @@ const sendWatched = async (tabId: number, msg: unknown, documentId?: string, bef
         // one way to touch the tab that does not take the person's screen away from them, and the new document
         // re-adopts the run on CONTENT_READY, which is exactly what the barrier waits for. One retry: if the
         // page cannot answer after being rebuilt, the tool fails with a sentence instead of looping.
+        refuseIfStopped(stopped);   // nor is a tab rebuilt for a call that may not be sent again
         note("discarded", { level: "warn", ms: e.waitedMs });
         navBarrier.noteNavigating(tabId);
         const ok = await chrome.tabs.reload(tabId).then(() => true, () => false);

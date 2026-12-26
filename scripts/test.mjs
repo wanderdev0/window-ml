@@ -29,17 +29,20 @@ import { stalenessReport } from "./check-dist-fresh.mjs";
 import { askedFrom, shouldArm } from "./test-live-arm.mjs";
 import { ALL, GENRES } from "./test-genres.mjs";
 import { loadWeights, parseShard, partition, slimTimings } from "./test-shards.mjs";
-import { acquire } from "./test-slot.mjs";
+import { acquire, stopBackgroundCompile } from "./test-slot.mjs";
 import { watchRunner } from "./watch-runner.mjs";
 import { baselineCount, baselineRefusal, buildBaseline, finishRun, parseRun, readBaseline, readHistory } from "./test-times.mjs";
 import { flakeHintFromReport } from "./ci-flaky.mjs";
 
+stopBackgroundCompile();   // every path below ends with process.exit
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-// THE NODE THE REPO PINS (.nvmrc, `engines`): CI runs it, and a suite that passes on another major is not the one CI
-// runs. Refused up front with the fix, rather than failing later in a way that looks like a test's fault.
-const PINNED = Number(readFileSync(path.join(ROOT, ".nvmrc"), "utf8").trim());
-if (Number(process.versions.node.split(".")[0]) < PINNED) {
+// THE NODE THE REPO PINS (.nvmrc, `engines`): CI runs the exact patch .nvmrc names (every CI job installs it), and a
+// suite that passes on another major is not the one CI runs. Refused up front with the fix, rather than failing later
+// in a way that looks like a test's fault.
+const PINNED = readFileSync(path.join(ROOT, ".nvmrc"), "utf8").trim();
+const PINNED_MAJOR = Number(PINNED.split(".")[0]);
+if (Number(process.versions.node.split(".")[0]) < PINNED_MAJOR) {
     console.error(`test.mjs: Node ${process.versions.node} is older than the pinned ${PINNED} (.nvmrc). On macOS: \`brew install node\`, and drop any PATH entry for an older keg (\`/opt/homebrew/opt/node@22/bin\`, often in ~/.zshrc); with nvm: \`nvm use\`.`);
     process.exit(1);
 }

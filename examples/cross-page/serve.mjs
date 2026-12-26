@@ -151,12 +151,14 @@ const CROSS_PAGE = (crossOrigin) => page({
 
 /**
  * Start the test site: the same-origin chain on `port`, plus one cross-domain page on `crossPort`.
- * Pass 0 for ephemeral ports (the harness does; the CLI uses 8080/8081). Returns { url, crossOrigin, stop }.
+ * Pass 0 for ephemeral ports (the harness does; the CLI uses 8080/8081). Returns { url, crossOrigin, stop }; rejects,
+ * with nothing left listening, when a port is taken.
  */
 export function startPageServer({ port = 0, crossPort = 0, host = "127.0.0.1" } = {}) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
         const cross = createServer((_req, res) => send(res, CROSS_PAGE(`http://${host}:${crossPortActual}`)));
         let crossPortActual;
+        cross.once("error", reject);
         cross.listen(crossPort, host, () => {
             crossPortActual = cross.address().port;
             const crossOrigin = `http://${host}:${crossPortActual}`;
@@ -290,6 +292,7 @@ export function startPageServer({ port = 0, crossPort = 0, host = "127.0.0.1" } 
                 if (r[p]) return send(res, r[p]);
                 send(res, page({ badge: "404", title: "No such page", body: `<p>Try <a class="x" href="/">the start</a>.</p>`, next: null }), 404);
             });
+            outer.once("error", (e) => cross.close(() => reject(e)));
             outer.listen(port, host, () => {
                 resolve({
                     url: `http://${host}:${outer.address().port}`,

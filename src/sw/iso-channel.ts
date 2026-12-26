@@ -1,6 +1,6 @@
 // iso-channel.ts — what the worker answers an isolated exec that asks for more while it runs: a re-pipe of a pointer the
-// approved source named, or a stored table's columns sent with the call; and the calls of `ml.sh`, `ml.fs` and
-// `ml.view` the worker bound to it. Pure apart from the deps it is handed.
+// approved source named, or a stored table's columns sent with the call; and the calls of `ml.sh`, `ml.tasks`, `ml.fs`
+// and `ml.view` the worker bound to it. Pure apart from the deps it is handed.
 
 // An isolated exec (sw-isolated-exec.ts) is sent its named reads with the call (named-reads.ts). A value's `.pipe()` and
 // a stored table's `col`/`records` (a view's included) need the worker mid-script, so the world asks over a channel
@@ -15,6 +15,8 @@ import type { TableLike } from "../contract/contract-fetch";
 import { pipeStages } from "../pointers/token-pipe";
 import { FS_READ_OPS, FS_WRITE_OPS, type FsOp } from "../ml/ml-fs";
 import { checkReadPlan, type StoredReadPlan } from "../table/table-plan";
+import { PAGE_BUNDLE } from "./page-tool-text";
+import type { TasksCall } from "./sw-ml-tasks";
 
 /** How many requests one isolated exec may send. Past it every request is refused without any work. */
 export const ISO_ASK_MAX = 256;
@@ -36,8 +38,9 @@ export const ISO_FS_OPS = [...FS_READ_OPS, ...FS_WRITE_OPS] as const;
 /** The op an isolated exec's `ml.fs` request names, as the call's server checks it. */
 export type IsoFsOp = FsOp;
 
-/** What a request is answered with: the data, or the error the world throws (with the reader's errno code, for `ml.fs`). */
-export type IsoAnswer = { ok: unknown } | { error: string; code?: string };
+/** What a request is answered with: the data, or the error the world throws (with the reader's errno code for `ml.fs`,
+ *  and the call's code and the task still running for `ml.tasks` and `ml.sh`). */
+export type IsoAnswer = { ok: unknown } | { error: string; code?: string; task?: string };
 
 /** What the server reads through: the run's pointer resolver, and the value store. */
 export interface IsoDeps {
@@ -51,6 +54,9 @@ export interface IsoDeps {
     /** `ml.sh`'s calls, bound by the worker to the run and the step the exec runs in (sw-shell-call.ts); absent for a
      *  script that does not name `ml.sh`, which then has no `ml.sh` to call. */
     sh?: (call: "run" | "read" | "put", args: unknown[]) => Promise<IsoAnswer>;
+    /** `ml.tasks`' calls, bound by the worker to the run and this exec as the waiting cell (sw-ml-tasks.ts); absent for a
+     *  script that does not name `ml.tasks`. The id and the option are checked there. */
+    tasks?: (call: TasksCall, args: unknown[]) => Promise<IsoAnswer>;
     /** `ml.fs`'s calls, bound by the worker to the run's session (sw-fs-call.ts); absent for a script that does not name
      *  `ml.fs`. The op and its arguments are checked here first (`fsArgsOk`). */
     fs?: (op: IsoFsOp, args: unknown[]) => Promise<IsoAnswer>;
@@ -63,7 +69,7 @@ export interface IsoDeps {
     view?: (template: string, handle: string, name?: string | false) => Promise<IsoAnswer>;
     /** `ml.dynamicTools`'s calls, `(bundle, fn, args)`, bound by the worker to the run and the step the exec runs in
      *  (sw-ml-dynamic.ts); absent unless the switch is on and the script names it. Each is asked of the person there. */
-    dyn?: (args: [string, string, Record<string, unknown>]) => Promise<IsoAnswer>;
+    dyn?: (args: [string, string, Record<string, unknown>] | [string] | [string, unknown]) => Promise<IsoAnswer>;
 }
 
 /** The sentence a refused request throws in the world. */
@@ -76,6 +82,7 @@ export const ISO_REFUSED = {
     held: "That stored table is not held by this run.",
     ended: "The run's pointers are gone (the turn ended), so this read was not answered.",
     noSh: "ml.sh is not available in this exec: the approved script did not name it.",
+    noTasks: "ml.tasks is not available in this exec: the approved script did not name it.",
     noFs: "ml.fs is not available in this exec: the approved script did not name it.",
     fsBudget: `This exec read the session's files more than ${ISO_FS_ASK_MAX} times through ml.fs, so the rest are refused. Read larger ranges, or fewer files in one exec.`,
     fsReadOnly: "ml.fs: the session's files are read-only in this exec.",
@@ -197,11 +204,22 @@ export function isoServer(runId: string, reads: readonly PreRead[], deps: IsoDep
             if ((c !== "run" && c !== "read" && c !== "put") || !Array.isArray(a) || a.length > 2 || (c === "put" && a.length !== 2)) return { error: ISO_REFUSED.malformed };
             try { return await deps.sh(c, a); } catch (e) { return { error: (e as Error)?.message || String(e) }; }
         }
+        if (q.op === "tasks") {
+            const c = (q as { call?: unknown }).call, a = (q as { args?: unknown }).args;
+            if (!deps.tasks) return { error: ISO_REFUSED.noTasks };
+            // Each call by NAME; `cancel` takes the id alone.
+            if ((c !== "wait" && c !== "cancel" && c !== "tail") || !Array.isArray(a) || a.length < 1 || a.length > (c === "cancel" ? 1 : 2)) return { error: ISO_REFUSED.malformed };
+            try { return await deps.tasks(c, a); } catch (e) { return { error: (e as Error)?.message || String(e) }; }
+        }
         if (q.op === "dyn") {
             const a = (q as { args?: unknown }).args;
             // Unbound, the world has no ml.dynamicTools to send this from: only a request built by hand gets here, and it is
             // answered as any request the worker does not answer, so no sentence names a member this exec cannot call.
             if (!deps.dyn) return { error: ISO_REFUSED.malformed };
+            // The listing, `ml.dynamicTools("<bundle>"[, "<name>"])`: the worker says which bundle has one.
+            if (Array.isArray(a) && ((a.length === 1 && typeof a[0] === "string") || (a.length === 2 && a[0] === PAGE_BUNDLE))) {
+                try { return await deps.dyn(a.length === 1 ? [a[0] as string] : [a[0] as string, a[1]]); } catch (e) { return { error: (e as Error)?.message || String(e) }; }
+            }
             // Exactly a bundle id, a function name and one plain object of arguments.
             if (!Array.isArray(a) || a.length !== 3 || typeof a[0] !== "string" || typeof a[1] !== "string" || !a[2] || typeof a[2] !== "object" || Array.isArray(a[2])) return { error: ISO_REFUSED.malformed };
             try { return await deps.dyn([a[0], a[1], a[2] as Record<string, unknown>]); } catch (e) { return { error: (e as Error)?.message || String(e) }; }

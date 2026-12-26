@@ -1,6 +1,7 @@
-// page-card-tree.test.mjs — the page tool's ask card offers its arguments as a collapsible JSON tree (src/sidebar/transcript/page-ask-card.tsx, json-tree.tsx): behind a toggle only a click opens, offered only for a value whose exact text it re-draws, and INERT, so nothing a page wrote becomes a control in it. The panel's own value tree (ValueOut) keeps its behaviour.
+// page-card-tree.test.mjs — the page tool's ask card offers its arguments as a collapsible JSON tree (src/sidebar/transcript/page-ask-card.tsx, json-tree.tsx): behind a toggle only a click opens, offered only for a value whose exact text it re-draws, and INERT, so nothing a page wrote becomes a control in it. The panel's own value tree (ValueOut) stays the ordinary one: a hover card, no hidden count.
 import { test, before, after } from "node:test";
 import assert from "node:assert";
+import { sameNodeLoose, sameNodes } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -55,11 +56,11 @@ test("the exact code text is the default; the toggle opens a tree on a click, an
     const args = { sku: "A-100", nested: { a: 1, b: [1, 2] }, other: { x: 1 } };
     await withCard(args, async (card, line) => {
         assert.equal(codeOf(card).textContent, line.shown);
-        assert.equal(treeOf(card), null, "no tree until a click");
+        sameNodeLoose(treeOf(card), null, "no tree until a click");
         assert.equal(toggle(card).getAttribute("aria-label"), S.PAGE_ARGS_VIEW.toTree);
         click(toggle(card));
         await until(() => treeOf(card), "the tree");
-        assert.equal(codeOf(card), null, "the tree replaces the text");
+        sameNodeLoose(codeOf(card), null, "the tree replaces the text");
         assert.equal(toggle(card).getAttribute("aria-label"), S.PAGE_ARGS_VIEW.toText);
         assert.equal(toggle(card).getAttribute("aria-pressed"), "true");
         // Nothing the data holds opens a node: the root is open, every member that is a container is closed.
@@ -67,15 +68,15 @@ test("the exact code text is the default; the toggle opens a tree on a click, an
         click(toggle(card));
         await until(() => codeOf(card), "the text again");
         assert.equal(codeOf(card).textContent, line.shown);
-        assert.equal(treeOf(card), null);
+        sameNodeLoose(treeOf(card), null);
     });
 });
 
 test("no toggle for string arguments, a cut view, or a text that does not re-draw as it was", async () => {
-    await withCard("just a string", async (card) => { assert.equal(toggle(card), null); });
+    await withCard("just a string", async (card) => { sameNodeLoose(toggle(card), null); });
     await withCard({ blob: "y".repeat(S.PAGE_ARGS_SHOWN + 500) }, async (card, line) => {
         assert.ok(line.fullLabel, "the fixture is cut");
-        assert.equal(toggle(card), null);
+        sameNodeLoose(toggle(card), null);
     });
     // The pure rule: the compact text of a stored ask is JSON, but not the text the card would draw from it.
     assert.equal(S.argsTreeValue({ a: 1 }, '{"a":1}', false), undefined, "compact JSON does not round-trip to the shown text");
@@ -203,7 +204,7 @@ test("the tree sits in the frame the text view's code block has", async () => {
     });
 });
 
-// --- the panel's own value tree is unchanged ---
+// --- the panel's own value tree is not inert ---
 
 test("the hidden count reads 1 entry, and n entries past one", () => {
     assert.equal(S.entriesHidden(1), "1 entry hidden");
@@ -211,7 +212,7 @@ test("the hidden count reads 1 entry, and n entries past one", () => {
     assert.equal(S.entriesHidden(40), "40 entries hidden");
 });
 
-test("ValueOut's tree keeps its behaviour: a hover card for a string with escapes, raw characters, no hidden count", async () => {
+test("ValueOut's tree is not inert: a hover card for a string with escapes, its characters marked, no hidden count", async () => {
     const host = doc.createElement("div");
     doc.body.appendChild(host);
     const text = JSON.stringify({ a: "window-ml:settings/x https://e.example/x @tool:t", b: "x\u202ey\nz", c: { d: 1, e: 2 } });
@@ -220,7 +221,9 @@ test("ValueOut's tree keeps its behaviour: a hover card for a string with escape
     assert.equal(host.querySelectorAll("a,[href]").length, 0, "an address is no link there either");
     const esc = host.querySelectorAll(".hc");
     assert.equal(esc.length, 1, "only the string with an escape in it carries a hover card");
-    assert.ok(esc[0].textContent.includes("\u202e"), "the character is drawn raw, as it was");
+    assert.ok(esc[0].querySelector(".ctl-mark"), "the character is drawn as a marker");
+    assert.ok(!host.textContent.includes("\u202e"), "and raw nowhere");
+    sameNodes([...new Set([...host.querySelectorAll(".ctl-mark")].map((m) => m.closest(".jt-row")))], [esc[0].closest(".jt-row")], "an ordinary value beside it draws no marker");
     assert.equal(host.querySelectorAll(".jt-hidden").length, 0, "no hidden count");
     assert.ok(node.textContent.includes("{ d, e }"), "the closed node keeps its preview");
     render(null, host);

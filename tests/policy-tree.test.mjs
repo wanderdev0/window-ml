@@ -114,7 +114,7 @@ test("each node the lifter makes is written back so it lifts to itself", () => {
 
 test("a string constant is written in the dialect's own escapes, so every character comes back as it was", () => {
     // The dialect's string reads \n, \t, \r and \<c> as c, and nothing else (no \u): JSON's escapes would change the value.
-    const odd = ['a"b', "a\\b", "line\nbreak", "tab\there", "cr\rhere", "sep\u2028x", "ctl\u0001x", "nul\u0000x", "é\u2014\u2713", "'single'", "\\u0041", "${x}", "`tick`", ""];
+    const odd = ['a"b', "a\\b", "line\nbreak", "tab\there", "cr\rhere", "é\u2014\u2713", "'single'", "\\u0041", "${x}", "`tick`", ""];
     for (const v of odd) {
         const tree = { op: "all", of: [{ op: "is", field: ["argv", 0], value: "git" }, { op: "is", field: ["argv", 1], value: v }] };
         const src = renderPredicate(tree, "sh");
@@ -125,9 +125,29 @@ test("a string constant is written in the dialect's own escapes, so every charac
     }
 });
 
+test("a constant holding a character that would be drawn as nothing, as a line or as another order is refused, in every place a constant is written", () => {
+    // The dialect has no \u escape, so such a character could only be written raw, where a person cannot see it.
+    const git = { op: "is", field: ["argv", 0], value: "git" };
+    const places = (v) => [
+        { op: "is", field: ["argv", 1], value: v },
+        { op: "oneOf", field: ["argv", 1], values: ["ok", v] },
+        { op: "startsWith", field: ["argv", 1], values: [v] },
+        { op: "startsWith", field: ["argv", 1], values: ["ok", v], re: true },
+        { op: "under", field: ["cwd", "path"], value: "/" + v, re: true },
+        { op: "under", field: ["cwd", "path"], value: "/" + v },
+        { op: "uses", name: v },
+        { op: "some", list: ["paths"], test: { op: "is", field: ["@", "path"], value: "/" + v } },
+    ];
+    const all = (t) => ({ op: "all", of: [git, t] });
+    for (const t of places("a-b")) assert.ok(renderPredicate(all(t), "sh").includes("a-b"), `control: ${JSON.stringify(t)} is written`);
+    for (const cp of [0x0000, 0x0001, 0x001b, 0x007f, 0x0085, 0x00ad, 0x200b, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2066, 0xfeff, 0xe0041]) {
+        for (const t of places(`a${String.fromCodePoint(cp)}b`)) assert.throws(() => renderPredicate(all(t), "sh"), /cannot be written/, `U+${cp.toString(16)} in ${t.op}`);
+    }
+});
+
 test("several character prefixes are written as one anchored regex whose metacharacters are escaped", () => {
     const values = ["a.b", "c/d(", "e|f", "g[h]", "i*+?{}^$", "j\\k", "-"];
-    const tree = { op: "all", of: [{ op: "is", field: ["argv", 0], value: "git" }, { op: "startsWith", field: ["argv", 1], values }] };
+    const tree = { op: "all", of: [{ op: "is", field: ["argv", 0], value: "git" }, { op: "startsWith", field: ["argv", 1], values, re: true }] };
     const src = renderPredicate(tree, "sh");
     assert.deepEqual(liftPolicy(src, "sh").tree, tree, src);
     const base = cells(tree, "sh")[0];
@@ -138,7 +158,8 @@ test("several character prefixes are written as one anchored regex whose metacha
 test("a tree no source of the fragment lifts to is refused, never written as something else", () => {
     for (const tree of [
         { op: "argCount", values: [1, 2] },                                  // neither one count nor "at most k"
-        { op: "startsWith", field: ["argv", 1], values: ["a\nb", "c"] },      // a line break cannot be in a regex literal
+        { op: "startsWith", field: ["argv", 1], values: ["a\nb", "c"], re: true },      // a line break cannot be in a regex literal
+        { op: "startsWith", field: ["argv", 1], values: ["a", "c"] },         // one method call tests one prefix
         { op: "is", field: ["argv", 1], value: -1 },                          // a negative number is not a literal of the dialect
         { op: "is", field: ["argv", 1], value: 1e21 },                        // nor an exponent
         { op: "under", field: ["cwd", "path"], value: "relative" },           // a path below something that is not absolute

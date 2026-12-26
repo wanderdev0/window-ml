@@ -29,6 +29,7 @@ import type { MlTool } from "../contract/contract-agent";
 import type { RenderDescriptor } from "../contract/contract-render";
 import type { LiveOutput } from "../agent/agent-loop";
 import { surveyWhere } from "../tools/exec-trace";
+import { fetchFieldHint } from "../ml/fetch-field-hint";
 
 /** What the worker holds for one run, handed in by the host so this module stays testable without one. */
 export interface WorkerReadonlyDeps {
@@ -40,6 +41,8 @@ export interface WorkerReadonlyDeps {
      *  host has no pointer store for the run, and the page leg refuses pointer reads, so such a survey reaches the
      *  human. */
     ml?: Record<string, unknown>;
+    /** Members of `ml` this run does not have, to the sentence a script reaching one reads (`hiddenMlMembers`). */
+    hidden?: ReadonlyMap<string, string>;
     /** The run's Stop: the survey is not resumed after it aborts (`evalReadonly`'s `signal`). */
     signal?: AbortSignal;
     /** The run's `exec` tool, whose `render` draws the step's In. Absent: the same code view the page's `exec` draws
@@ -134,7 +137,7 @@ export async function evalReadonlyInWorker(args: Record<string, unknown>, deps: 
     const meter = newCellMeter();
     try {
         const ro = await evalReadonly(code, null, deps.ml ?? {}, undefined, { realm: "worker", current,
-            onLog: out ? out.push : undefined, signal: deps.signal, meter, ...(deps.shell ? { shell: true } : {}) });
+            onLog: out ? out.push : undefined, signal: deps.signal, meter, ...(deps.hidden ? { hidden: deps.hidden } : {}), ...(deps.shell ? { shell: true } : {}) });
         out?.settle();
         const { result, render } = formatReadonlyExec(ro.value, ro.logs, ro.prints, ro.dropped, args.maxChars, undefined, deps.cut);
         const { in: renderIn, out: renderOut } = descriptorFor(deps.tool, { result, render, ...(deps.tool ? {} : { renderIn: codeIn }) }, args);
@@ -145,7 +148,7 @@ export async function evalReadonlyInWorker(args: Record<string, unknown>, deps: 
         // A trip is answered here as an error, and what the run printed before it is taken back with the rest of the attempt.
         if (e instanceof ResourceStop) out?.drop(); else out?.settle();
         // A runtime error in the script is the model's to fix, reported with its line, exactly as the page path does.
-        const { at, where } = surveyWhere(e);
+        const { at, where } = surveyWhere(e, fetchFieldHint(errText(e), args.js as string));
         const error = `${errText(e)}${where}`;
         const { in: renderIn } = descriptorFor(deps.tool, { result: `Error: ${error}`, ...(deps.tool ? {} : { renderIn: codeIn }) }, args);
         return { kind: "answered", result: `Error: ${error}`, renderIn, renderOut: { type: "exec-out", error, ...(at ? { errorLine: at } : {}) }, cell: noteOf(meter, e instanceof ResourceStop ? e : undefined) };

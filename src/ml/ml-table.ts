@@ -9,11 +9,13 @@
 import { makeBackgroundTaskPromise } from "../bridge";
 import type { MlApi, FetchResult, TableValue } from "../contract";
 import type { Table, TableLike } from "../contract/contract-fetch";
+import { fetchedTable, wholeSheet } from "../table/fetched-table";
 import { googleSheetCsvUrl, isElement, elPath } from "../dom/dom";
 import { mlFetchCache } from "./ml-fetch-cache";
 import { pageTable } from "./ml-python";
 import { isTable, storedReader, isFrozenTablePart } from "../table/table-brand";
 import { asTable, tableFromDelimited, tableOf, type StoredColumnReader } from "../table/table-data";
+import { readRecords, recordsHost, RECORDS_OPTIONS } from "../table/records-table";
 import { currentHasTool } from "../tools/tool-exec";
 
 /** The store reader behind a stored table, so a read-only facade over it keeps reading every row. */
@@ -27,6 +29,7 @@ export type TableSourceKind =
     | { kind: "url"; url: string }                // an http(s) URL; read only from the run's fetch cache
     | { kind: "pointer"; ref: string }            // `@tool:<id>`
     | { kind: "table"; table: Table | TableValue } // a table value already in hand
+    | { kind: "records"; value: unknown[] }        // a list in hand, read as records
     | { kind: "files"; path: string }             // a path under /files/
     | { kind: "bad"; why: string };
 
@@ -50,6 +53,8 @@ function fetchResultUrl(v: object): string | null {
  */
 export function tableSource(src: unknown): TableSourceKind {
     if (isTable(src)) return { kind: "table", table: src as Table };
+    // Before anything reads a property of it: the read-only dialect lets a list through only when the script built it.
+    if (Array.isArray(src)) return { kind: "records", value: src };
     // A real element has no OWN nodeType (it is Node.prototype's); one the page put there is the page's code, and could
     // answer differently each time it is read, so such an object is never an element.
     if (isElement(src) && !Object.getOwnPropertyDescriptor(src, "nodeType")) return { kind: "element", el: src };
@@ -58,7 +63,7 @@ export function tableSource(src: unknown): TableSourceKind {
         if (url !== null) return tableSource(url);
         const own = (k: string): unknown => Object.getOwnPropertyDescriptor(src, k)?.value;
         if (Array.isArray(own("columns")) && Array.isArray(own("rows"))) return { kind: "table", table: src as TableValue };
-        return { kind: "bad", why: `ml.table takes a source string, a fetch result or a table, got an object with no ${FETCH_RESULT_KEYS.join("/")} and no columns/rows.` };
+        return { kind: "bad", why: `ml.table takes a source string, a fetch result or a table, got an object with no ${FETCH_RESULT_KEYS.join("/")} and no columns/rows. For a list of records inside it, pass that list.` };
     }
     if (typeof src !== "string" || !src.trim()) return { kind: "bad", why: `ml.table takes a source string (a CSS selector, "current", a URL, "@tool:<id>" or a /files/ path), got ${src === "" ? "an empty string" : typeof src}.` };
     const s = src.trim();
@@ -87,7 +92,8 @@ export function tableSource(src: unknown): TableSourceKind {
  */
 export function tableSourceAsks(k: TableSourceKind): string | null {
     switch (k.kind) {
-        case "page": case "element": case "pointer": case "table": return null;
+        // A list the dialect's own check did not pass never gets here (evaluator.ts `ownRecords`).
+        case "page": case "element": case "pointer": case "table": case "records": return null;
         // The run's approved store lives with the run, not here; until the dialect can read it a Sheet asks, which is
         // the safe side of the rule (a gap asks, never runs).
         case "sheet": return `ml.table(${k.current ? '"current"' : "a Sheets URL"}) reads a Google Sheet — it needs approval`;
@@ -147,31 +153,53 @@ async function readSource(ml: MlApi, k: TableSourceKind, opts: TableOpts): Promi
     const notDelimited = (what: string): void => {
         if (o.delimiter !== undefined || o.header !== undefined) throw new Error(`ml.table: ${what} names its own columns, so delimiter and header do not apply. Drop them, or read a CSV.`);
     };
+    const notRecords = (call: string): void => { if (o.raw || o.delimiter !== undefined || o.header !== undefined) throw new Error(`${call}: ${RECORDS_OPTIONS}`); };
     switch (k.kind) {
         case "bad": throw new Error(k.why);
+        case "records": {
+            notRecords("ml.table");
+            return unshared(readRecords(k.value, "ml.table", { lang: "js", value: "rows" }));
+        }
         case "files": throw new Error(`ml.table(${JSON.stringify(k.path)}): /files/ is not readable from here yet. Read a page table, a URL this page fetched, a Sheet or a pointer.`);
         case "url": {
             const cached = mlFetchCache.get(k.url);
             if (!cached) throw new Error(mlFetchCache.wasEvicted(k.url)
-                ? `ml.table — "${k.url}" was fetched earlier, but it has since been dropped from the page's fetch cache to keep memory bounded. Fetch it again (it is already approved), then read it here.`
+                ? `ml.table — "${k.url}" was fetched earlier, but it has since been dropped from the page's fetch cache to keep memory bounded. Fetch it again, then read it here.`
                 : `ml.table — "${k.url}" is not in this page's fetch cache: it was not fetched here, it was fetched with credentials or rendered (never cached), or it was fetched on a page the run has since left. Fetch it without credentials or rendered, then read it here.`);
-            if (cached.type !== "csv" || typeof cached.text !== "string") throw new Error(`ml.table — "${k.url}" was fetched but is not a table (type: ${cached.type}). Only a CSV/TSV reads as a table.`);
-            // A body clipped at the fetch cap is a prefix, and a prefix read as the table gives confident wrong numbers.
-            if (cached.truncated) throw new Error(`ml.table — "${k.url}" was fetched clipped at the size cap, so the page holds only its first rows. Read the fetch's "@tool:<id>" pointer, whose whole table is stored.`);
+            if (cached.type === "json" && (cached.truncated || cached.json !== undefined)) {
+                const call = `ml.table(${JSON.stringify(k.url)})`;
+                if (cached.truncated) throw new Error(`${call}: it was not read whole, so nothing from it was used: the JSON was cut at the size a fetch reads.`);
+                notRecords(call);
+                return unshared(readRecords(cached.json, call, recordsHost({ url: k.url }, "js")));
+            }
+            if (cached.type !== "csv" || typeof cached.text !== "string") throw new Error(`ml.table — "${k.url}" was fetched but is not a table (type: ${cached.type}). Only a CSV/TSV or a JSON list of records reads as a table.`);
             const parsed = (cached as FetchResult).table;
-            // The cache's own parse when nothing is overridden; a fresh parse of the kept text when something is.
-            if (!o.raw && o.delimiter === undefined && o.header === undefined && parsed) return frozen(parsed);
-            return fromText(cached.text, o);
+            const call = `ml.table(${JSON.stringify(k.url)})`;
+            if (!parsed) {
+                if (cached.truncated) throw new Error(`${call}: it was not read whole, so nothing from it was used: the page holds only the start of it.`);
+                return fromText(cached.text, o);
+            }
+            const t = fetchedTable(cached as FetchResult & { table: TableLike }, call, o);
+            // A stored body is not read into the page: its pointer reads any column or row of it.
+            if (t.kind === "stored") throw new Error(`${call}: it was not read whole, so nothing from it was used: the page holds only its first ${parsed.rows.length.toLocaleString("en-US")} rows. The whole table is stored: \`const t = await ml.table("@tool:<id>")\` with the fetch's pointer, then \`await t.records()\` or \`await t.col("<name>")\` reads every row; \`t.rows\` is a preview.`);
+            // The cache's own parse is shared, so read-only; a parse made for this call is the caller's.
+            return t.table === parsed ? frozen(parsed) : unshared(t.table);
         }
         case "sheet": {
             const { csv } = await makeBackgroundTaskPromise<{ csv: string; name: string | null }>("FETCH_SHEET_REQUEST", "FETCH_SHEET_RESPONSE", { url: k.csvUrl });
             // The Sheets export is always comma-separated, so it is named, not discovered.
-            return fromText(csv, o, ",");
+            return unshared(wholeSheet(tableFromDelimited(csv, { raw: !!o.raw, delimiter: o.delimiter ?? ",", ...(typeof o.header === "boolean" ? { header: o.header } : {}) }), "ml.table: this Google Sheet"));
         }
         case "pointer": {
             if (typeof ml.dereference !== "function") throw new Error(`ml.table(${JSON.stringify(k.ref)}): a pointer is only live inside an ml.agent run.`);
             const d = await ml.dereference(k.ref);
             const t = (d as { table?: Table }).table;
+            const json = t ? undefined : (d as { json?: unknown }).json;
+            if (!t && json !== undefined && json !== null) {
+                const call = `ml.table(${JSON.stringify(k.ref)})`;
+                notRecords(call);
+                return unshared(readRecords(json, call, recordsHost({ pointer: k.ref }, "js")));
+            }
             if (!t) throw new Error(`ml.table(${JSON.stringify(k.ref)}): that output is not a table.`);
             notDelimited("a pointer's table");
             if (o.raw) throw new Error(`ml.table(${JSON.stringify(k.ref)}, { raw }): a stored table keeps the types it was read with. Read its source URL with raw instead.`);

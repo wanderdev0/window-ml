@@ -92,7 +92,7 @@ function mockHost(pageSize: number, api: EntryApi): FakeHost {
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** Walk the tree to `folder` the way a person does, by clicking each folder row, so the panel's own state lands there. */
+/** Walk the tree to `folder` the way a person does, by double clicking each folder row, so the panel's own state lands there. */
 async function openFolder(host: HTMLElement, folder: string, alive: () => boolean): Promise<void> {
     const parts = folder.split("/").filter(Boolean);
     let at = "";
@@ -104,7 +104,7 @@ async function openFolder(host: HTMLElement, folder: string, alive: () => boolea
             if (!row) await wait(50);
         }
         if (!row || !alive()) return;
-        row.querySelector<HTMLElement>(".fp-row")?.click();
+        row.querySelector<HTMLElement>(".fp-row")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2 }));
         await wait(80);
     }
 }

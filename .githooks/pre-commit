@@ -17,6 +17,20 @@ set -e
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
 [ -z "$staged" ] && exit 0
 
+# A MERGE COMMIT (a conflict resolved, `git commit`): HEAD is the branch's old tip and MERGE_HEAD the other parent.
+# Diffing the index against the merge base, or either parent alone, counts everything the OTHER side brought in as
+# new, so the `--new --staged` ratchets failed on tests and docs that were already on main. Each check gets
+# `--new HEAD --also MERGE_HEAD --staged` and counts only what is new against BOTH parents: a conflict edit that
+# itself adds a test or a symbol is new against both and still fails.
+merge_head=$(git rev-parse --verify -q MERGE_HEAD 2>/dev/null || echo "")
+if [ -n "$merge_head" ]; then
+    base=$(git rev-parse HEAD)
+    also="--also $merge_head"
+else
+    base=$(git merge-base HEAD origin/main 2>/dev/null || echo "")
+    also=""
+fi
+
 # 0. A disk that is nearly full: silent unless free space is under WML_DISK_WARN_GB (default 20), and then a list of
 #    what this work leaves lying around, with the command to clear each. Advice only, never a failure, and nothing is
 #    deleted. A full disk fails builds, the emulator and tests with errors that never say "disk".
@@ -118,8 +132,7 @@ fi
 # knowledge about behaviour lives, and `tests/sidebar.test.js` is 407 of them behind ten section comments: nobody can
 # answer "is this covered?" without reading 150k tokens of it. One comment line is what keeps that from spreading.
 if echo "$staged" | grep -qE '^tests/.*\.(test|spec)\.(m?js|ts)$'; then
-    base=$(git merge-base HEAD origin/main 2>/dev/null || echo "")
-    if [ -n "$base" ] && ! node scripts/test-index.mjs --new "$base" --staged; then
+    if [ -n "$base" ] && ! node scripts/test-index.mjs --new "$base" --staged $also; then
         echo ""
         echo "pre-commit: a test this commit adds sits under no section, in a file that has them, so"
         echo "            \`node scripts/test-index.mjs <concept>\` cannot say what it is about."
@@ -131,8 +144,7 @@ fi
 if echo "$staged" | grep -qE '^(src|mobile)/.*\.(ts|tsx|css)$'; then
     # Against the MERGE BASE, not the previous commit: a branch's second commit should not be asked about
     # a symbol or a class its first commit added and already answered for.
-    base=$(git merge-base HEAD origin/main 2>/dev/null || echo "")
-    if [ -n "$base" ] && ! node scripts/index.mjs --new "$base" --staged; then
+    if [ -n "$base" ] && ! node scripts/index.mjs --new "$base" --staged $also; then
         echo ""
         echo "pre-commit: something this commit ADDS has nothing to search on, so"
         echo "            \`node scripts/index.mjs <concept>\` cannot find it and the next person rebuilds it."
@@ -142,14 +154,14 @@ if echo "$staged" | grep -qE '^(src|mobile)/.*\.(ts|tsx|css)$'; then
     fi
     # JSDoc that CONTRADICTS the code it sits on. TypeScript ignores @param names and types in a .ts file, and
     # contract.ts's JSDoc is lifted verbatim into what the model reads — so a wrong one ships a wrong API doc.
-    if [ -n "$base" ] && ! node scripts/check-jsdoc.mjs --new "$base" --staged; then
+    if [ -n "$base" ] && ! node scripts/check-jsdoc.mjs --new "$base" --staged $also; then
         echo ""
         echo "pre-commit: documentation that describes something the code does not have."
         echo "            A MISSING @param is fine; a WRONG one is not."
         exit 1
     fi
     # A module-level store this commit ADDS, with no answer to "where does this state belong?" (docs/dev/state.md).
-    if [ -n "$base" ] && ! node scripts/check-state.mjs --new "$base" --staged; then
+    if [ -n "$base" ] && ! node scripts/check-state.mjs --new "$base" --staged $also; then
         echo ""
         echo "pre-commit: declare it with defineState (src/state-registry.ts) if it is a run's state,"
         echo "            or mark it \`// state: ui|cache|plumbing|fixed|test\`."
@@ -174,7 +186,6 @@ fi
 # whatever it finds, so it cannot be the reason a commit fails. Ratcheted against the merge base and run on
 # the STAGED tree, so it speaks only when THIS commit makes an oversized file bigger — which is the moment
 # the advice can still be acted on cheaply, rather than in review.
-base=$(git merge-base HEAD origin/main 2>/dev/null || echo "")
 if [ -n "$base" ]; then
     node scripts/check-file-size.mjs "$base" --staged || true
 fi
@@ -182,8 +193,7 @@ fi
 # A doc pointing at a file that is not there: a broken Markdown link anywhere, or a backticked path this commit ADDS.
 # On EVERY commit, not only one that stages a doc: renaming a source file is what breaks a link, and that commit
 # stages no Markdown at all. Old dead backticked paths are a report, never a failure (see the script).
-base=$(git merge-base HEAD origin/main 2>/dev/null || echo "")
-if [ -n "$base" ] && ! node scripts/check-doc-links.mjs --new "$base" --staged; then
+if [ -n "$base" ] && ! node scripts/check-doc-links.mjs --new "$base" --staged $also; then
     echo ""
     echo "pre-commit: a doc points at a file that does not exist. \`node scripts/move-files.mjs\` keeps"
     echo "            links right when files move; a hand rename does not."
@@ -204,6 +214,15 @@ fi
 # (docs/spec/COMPONENT_GALLERY.md). Static and never a failure; CI renders them.
 if echo "$staged" | grep -q '^src/.*\.tsx$'; then
     node scripts/gallery.mjs remind --staged || true
+fi
+
+# A test that hands a page element to `assert.equal`: when it fails, Node writes out the whole page (scripts/check-node-compare.mjs).
+if [ -d node_modules/@ts-morph ] && printf '%s\n' "$staged" | grep -qE '^(tests/.*\.m?js|scripts/node-compare-exempt\.json)$'; then
+    if ! node scripts/check-node-compare.mjs --staged; then
+        echo ""
+        echo "pre-commit: compare page elements with sameNode or notSameNode from tests/same-node.mjs."
+        exit 1
+    fi
 fi
 
 # A staged notebook must carry nbclient's evidence that it was run as committed, and be named in its folder's README

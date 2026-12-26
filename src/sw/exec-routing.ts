@@ -2,7 +2,8 @@
 
 // A script run in the page's main world shares a realm with every script on the page, so whatever it is handed there is
 // the page's too: the pointer values it names, `ml.current` (docs/spec/SITE_ACCESS.md, part 4), and the process host
-// behind `ml.sh`, whose output the page would read and whose calls it could make (docs/spec/SHELL.md), and the session's
+// behind `ml.sh`, whose output the page would read and whose calls it could make (docs/spec/SHELL.md), the run's tasks
+// behind `ml.tasks`, whose results the page would read and which it could end (docs/spec/ASYNC_CALLS.md "(b)"), and the session's
 // files behind `ml.fs` (docs/spec/FILE_ATTACHMENTS.md, "`ml.fs`"). Such a script, and
 // every approved exec on a page the person has not approved, runs in a world of its own instead. Everything else runs
 // in the world the call names (`world`), else the default world: the main world, which is full parity with how the
@@ -14,7 +15,7 @@ import type { ExecWorld } from "../contract/contract-config";
 
 /** What an approved exec's source asks for, read lexically. A miss is safe: what a script does not name literally is
  *  not sent with it (named-reads.ts), and the main world has no `ml.current`, so it fails there rather than leaking. */
-export interface ExecNames { current: boolean; pointers: boolean; sh: boolean; settings: boolean; fs: boolean; view: boolean }
+export interface ExecNames { current: boolean; pointers: boolean; sh: boolean; tasks: boolean; settings: boolean; fs: boolean; view: boolean }
 
 /** Read what a script names. */
 export function execNames(js: string): ExecNames {
@@ -25,6 +26,8 @@ export function execNames(js: string): ExecNames {
         settings: /\bml\s*\.\s*settings\b/.test(code),
         // `ml["sh"]` and a destructured `{ sh }` are misses, and safe ones: the main world has no `ml.sh` to reach.
         sh: /\bml\s*\.\s*sh\b/.test(code),
+        // The run's tasks: the same misses, as safe, since the main world has no `ml.tasks`.
+        tasks: /\bml\s*\.\s*tasks\b/.test(code),
         // The session's files (FILE_ATTACHMENTS.md, "`ml.fs`"): the same misses, as safe, since the main world has no `ml.fs`.
         fs: /\bml\s*\.\s*fs\b/.test(code),
         // Compiling a view (PROVENANCE_TEMPLATES.md, "Where it is reachable"): the same misses, as safe, since the main
@@ -48,7 +51,7 @@ export function namesDynamicTools(js: string): boolean {
 export interface Isolation { userScripts: boolean; cdp: boolean }
 
 /** Every reason a route can give, as a runtime list, so a test can place each one (`surveyMayEnterPage`). */
-export const EXEC_REASONS = ["plain", "current", "settings", "sh", "fs", "view", "pointer", "unapproved-page", "requested", "default"] as const;
+export const EXEC_REASONS = ["plain", "current", "settings", "sh", "tasks", "fs", "view", "pointer", "unapproved-page", "requested", "default"] as const;
 
 /** Why a route was taken, for the execution log and the note the model is given. `requested`: the call's `world`;
  *  `default`: the default world, isolated. */
@@ -64,10 +67,11 @@ export type ExecRoute =
 const ENABLE = "Turn on Debugger-based actions, or allow user scripts, in window.ml Settings → Advanced → \"Debugger-based actions and user scripts\"";
 
 /** Why policy keeps a script out of the page's world, as a `world: "page"` refusal says it. */
-const FORCED: Record<"current" | "settings" | "sh" | "fs" | "view" | "pointer" | "unapproved-page", string> = {
+const FORCED: Record<"current" | "settings" | "sh" | "tasks" | "fs" | "view" | "pointer" | "unapproved-page", string> = {
     current: "it reads ml.current",
     settings: "it reads ml.settings",
     sh: "it runs programs through ml.sh",
+    tasks: "it reads or ends tasks through ml.tasks",
     fs: "it reads the session's files through ml.fs",
     view: "it compiles views through ml.view",
     pointer: "it reads pointer values",
@@ -81,8 +85,8 @@ export interface WorldAsk { world?: unknown; defaultWorld?: ExecWorld }
  * Decide where an approved exec of a worker-built run runs.
  *
  * POLICY first: isolated when the page is not approved (whatever the script names), or when the script names
- * `ml.current`, `ml.sh`, `ml.fs`, `ml.view` or a pointer, and `world: "page"` never overrides it (refused, with why). With no isolation
- * available: refused on an unapproved page and for `ml.current`, `ml.sh`, `ml.fs` and `ml.view` (which the main world never has); a pointer-naming script on
+ * `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view` or a pointer, and `world: "page"` never overrides it (refused, with why). With no isolation
+ * available: refused on an unapproved page and for `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs` and `ml.view` (which the main world never has); a pointer-naming script on
  * an approved page runs in the main world as before, with a note (owner's decision, 2026-10-08), unless the call asked
  * for `world: "isolated"`.
  *
@@ -101,7 +105,7 @@ export function routeExec(js: string, approvedPage: boolean, iso: Isolation, ask
     if (world !== undefined && world !== "page" && world !== "isolated")
         return { where: "refused", reason: "requested", result: `Error: world must be "page" or "isolated", or omitted.` };
     const names = execNames(js);
-    const forced = !approvedPage ? "unapproved-page" : names.sh ? "sh" : names.fs ? "fs" : names.view ? "view" : names.current ? "current" : names.settings ? "settings" : names.pointers ? "pointer" : null;
+    const forced = !approvedPage ? "unapproved-page" : names.sh ? "sh" : names.tasks ? "tasks" : names.fs ? "fs" : names.view ? "view" : names.current ? "current" : names.settings ? "settings" : names.pointers ? "pointer" : null;
     const isolated = (reason: ExecReason): ExecRoute | null =>
         iso.userScripts ? { where: "isolated", how: "userScripts", reason } : iso.cdp ? { where: "isolated", how: "cdp", reason } : null;
     const unavailable = (reason: ExecReason): ExecRoute =>
@@ -122,6 +126,8 @@ export function routeExec(js: string, approvedPage: boolean, iso: Isolation, ask
                 ? `Error: this exec reads ml.settings, which only an isolated world is given, and none is available. change_setting still works, and its result names the old value. ${ENABLE}.`
                 : forced === "sh"
                 ? `Error: this exec runs programs through ml.sh, which only an isolated world is given, and none is available. ${ENABLE}.`
+                : forced === "tasks"
+                ? `Error: this exec reads or ends tasks through ml.tasks, which only an isolated world is given, and none is available. The task tool awaits, tails and cancels them. ${ENABLE}.`
                 : forced === "view"
                 ? `Error: this exec compiles views through ml.view, which only an isolated world is given, and none is available. ${ENABLE}.`
                 : forced === "fs"
@@ -167,14 +173,14 @@ export function pageGlobalHint(route: { where: string; reason: ExecReason }, err
 }
 
 /**
- * A call's arguments without `world` and `expect_ms`, for what goes to the page: the worker routes the call, so the page is
- * not told which world was asked for, nor the estimate only an isolated exec's lease reads.
+ * A call's arguments without `world`, `expect_ms` and `on_ask`, for what goes to the page: the worker routes the call, so the page is
+ * not told which world was asked for, nor the estimate and the option only an isolated exec's lease reads.
  * @param args the call's arguments
  */
 export function withoutWorld(args: Record<string, unknown>): Record<string, unknown> {
-    if (!("world" in args) && !("expect_ms" in args)) return args;   // null too: it is removed, as omitted
-    // `expect_ms` is the worker's (sw-exec-task.ts): the page's exec never detaches, and is not told of it either.
-    const { world: _world, expect_ms: _expect, ...rest } = args;
+    if (!("world" in args) && !("expect_ms" in args) && !("on_ask" in args)) return args;   // null too: it is removed, as omitted
+    // `expect_ms` and `on_ask` are the worker's (sw-exec-task.ts): the page's exec never detaches, and is told of neither.
+    const { world: _world, expect_ms: _expect, on_ask: _onAsk, ...rest } = args;
     return rest;
 }
 

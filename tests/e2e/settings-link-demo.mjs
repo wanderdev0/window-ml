@@ -52,7 +52,7 @@ await page.evaluate((q) => window.ml.chat(q), QUESTION);
 
 await say("The model answers with links to the settings", "It writes [label](window-ml:setting/<key>); the sidebar draws each as a link");
 const sb = await openRunInSidebar(page, { width: 620 });
-const link = sb.locator('button.md-addr[data-addr="setting/shellEnabled"]');
+const link = sb.locator('span.md-addr[data-addr="setting/shellEnabled"]');
 await link.waitFor({ timeout: 10000 });
 await shot("reply-with-links");
 
@@ -73,8 +73,8 @@ await say("A link can name a whole section too", "Back to the reply, then [Progr
 // `‹` goes back to the session the link was clicked in.
 await sb.locator("button.tt.nav", { hasText: "‹" }).first().click({ timeout: 3000 }).catch(() => {});
 await sleep(600);
-if (!(await sb.locator("button.md-addr").count())) { await sb.locator(".row").first().click().catch(() => {}); await sleep(600); }
-const section = sb.locator('button.md-addr[data-addr="settings/extension/advanced/shell"]');
+if (!(await sb.locator("span.md-addr").count())) { await sb.locator(".row").first().click().catch(() => {}); await sleep(600); }
+const section = sb.locator('span.md-addr[data-addr="settings/extension/advanced/shell"]');
 if (await section.count()) {
     await section.click();
     await sb.locator('[data-section="shell"][open]').waitFor({ timeout: 10000 });

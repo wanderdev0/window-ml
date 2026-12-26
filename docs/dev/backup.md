@@ -60,8 +60,9 @@ The byte layout, precise enough to write a decryptor from, is `docs/spec/BACKUP_
   which is what makes guessing a passphrase on a GPU expensive) and under the RECOVERY KEY (128 random bits, so a fast
   HKDF is enough). Either opens any file, on any machine, with nothing else from this one.
 - The browser keeps the data key only as a non-extractable `CryptoKey` plus the two wrapped copies, which it pastes
-  into each header. Nothing in the profile can read the key back out; changing the passphrase needs the old one (or the
-  recovery key) to unwrap it, and only new files carry the new wrap.
+  into each header. Script cannot export the key, but its bytes are in the browser profile, in the files IndexedDB
+  writes: the encryption protects a copy of the backup files that leaves the machine, not a read of the profile folder.
+  Changing the passphrase needs the old one (or the recovery key) to unwrap it, and only new files carry the new wrap.
 
 ## The passphrase and the recovery key (part 2)
 
@@ -189,7 +190,7 @@ and counts only. A `BackupError`'s `reason` travels with the error (`archiveCall
 **The keyring.** `setupKeyring(store, passphrase)` makes the data key, stores it as a non-extractable `CryptoKey` with
 its two wrapped copies in IndexedDB `ml-backup-keyring` (created with `add`, so two contexts racing a set-up cannot both
 win), and returns the recovery key once as 7 groups of 4 for the recovery screen. `loadKeyring` needs no secret: the
-data key is usable but not readable. `changePassphrase` unwraps with the old passphrase or the recovery key and
+data key is usable, and not exportable by script. `changePassphrase` unwraps with the old passphrase or the recovery key and
 replaces only the passphrase wrap; files already written keep their old wraps, so they open with the old passphrase and
 with the recovery key.
 

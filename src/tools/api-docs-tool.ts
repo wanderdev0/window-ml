@@ -75,6 +75,8 @@ export interface DocsSource {
     config(): Promise<MlPublicConfig | null>;
     /** Whether the run has the free `ml.settings()`: true only for a run the worker built (absent: it does not). */
     freeSettings?(): boolean;
+    /** Whether the run has `ml.current`: true only for a run the worker started for the person (absent: it does not). */
+    hasCurrent?(): boolean;
 }
 
 /** A page-hosted run's source: the background, through the content-script relay. */
@@ -232,14 +234,16 @@ export function settingsLinksSection(): string {
  * The "running programs, and setting it up" section of agent_api_docs: what a person with no process host is told, so a
  * model asked to run a program it has no `ml.sh` for can point them at the install. Found by name or by `search`
  * (`ml.sh`, `process host`, `install`); the default view only names it. docs/spec/SHELL.md, "Installing the host".
+ * @param hasCurrent whether the run has `ml.current`: one that has none is not told to read the host's capability there
  * @returns a markdown section
  */
-export function programsSetupSection(): string {
+export function programsSetupSection(hasCurrent: boolean): string {
     return [
         "## Running programs on the person's machine (ml.sh), and setting it up", "",
         "`ml.sh` runs programs (git, npm, a test runner) on the person's machine, through the process host (`wmlhost`), a " +
-        "separate program they install once. `ml.current.runtime.capabilities` reports `shellHost` when one answers. " +
-        "Without `shellHost` you have no `ml.sh`: do not promise a program run. If the person wants one, tell them it needs " +
+        "separate program they install once. " +
+        (hasCurrent ? "`ml.current.runtime.capabilities` reports `shellHost` when one answers. Without `shellHost` " : "Without it ") +
+        "you have no `ml.sh`: do not promise a program run. If the person wants one, tell them it needs " +
         "the process host and point them to Settings, Extension, Advanced, Programs (ml.sh) (`settings/extension/advanced/shell`), " +
         "which shows the one line to paste with this install's extension id. Link it: " +
         "`[Programs (ml.sh)](window-ml:settings/extension/advanced/shell)`.", "",
@@ -401,7 +405,7 @@ export function apiDocsTool(define: typeof defineTool, src: DocsSource): MlTool 
                     { name: "My source", body: sourceSection(), gloss: "your source commit" },
                     { name: "Reading your own setup", body: await selfIntrospectionSection(src), gloss: "what you can read about your own setup" },
                     { name: "Your settings", body: settingsLinksSection(), gloss: "the person's settings and how to link to one" },
-                    { name: "Running programs", body: programsSetupSection(), gloss: "running programs on the person's machine" },
+                    { name: "Running programs", body: programsSetupSection(!!src.hasCurrent?.()), gloss: "running programs on the person's machine" },
                     { name: "Sign-in prompts", body: signInPromptsSection(), gloss: "how to show a sign-in prompt" },
                     // Only for a run that has compile_view: empty, so dropped, in one that does not.
                     { name: "Views", body: viewsSection((n) => !!ctx?.hasTool?.(n)), gloss: VIEWS_GLOSS },
@@ -415,8 +419,8 @@ export function apiDocsTool(define: typeof defineTool, src: DocsSource): MlTool 
             // path) collapses chunks already printed earlier in the dig to one-line stubs.
             const mem = ctx?.docsMemory;
             if (mem) { mem.sinceDocs = 0; if (args.fresh) mem.shown.clear(); }
-            // A member this run does not have (its tool is not in the toolset) is not in its reference either.
-            const absent = ctx?.hasTool ? hiddenMlMembers(ctx.hasTool) : new Map<string, string>();
+            // A member this run does not have (its tool is not in the toolset, or a page built the run) is not in its reference either.
+            const absent = hiddenMlMembers(ctx?.hasTool ?? ((n) => n !== "chat_metadata"), !!src.hasCurrent?.());
             const parts = absent.size ? withoutMembers(ML_API_PARTS, [...absent.keys()]) : ML_API_PARTS;
             for (const [member, why] of agentHiddenWhy(ctx?.hasTool)) absent.set(member, why);
             // A tool of this run asked for as a member is pointed at its own docs, not answered "Not found". A member of

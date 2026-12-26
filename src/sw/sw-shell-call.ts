@@ -14,17 +14,19 @@ import type { EffectsData } from "../effects";
 import type { ShCallSpan, ShUnasked } from "../contract";
 import type { TokenStore } from "../pointers/token-pipe";
 import { bytesOf, HostError, hostTakesEnvelope, READ_CHUNK, type HostClient, type HostPutFacts, type HostEnvelope, type HostFacts, type HostStream } from "../shell/host-protocol";
-import { credentialFor, envelopeFor, isShipped, factsFlavour, flavourReplan, envelopeMismatch, envelopeText, manifestFor, manifestsFor, parseShRun, planSpawn, protectedChangesText, shFacts, shOut, shOutcome, shResult, wireCodeOf, REVEALS_CAUSE, revealsAllowOf, revealsListed, ShRefused, SH_HEAD_BYTES, SH_HOST_TIMEOUT_MS, SH_LEASE_MS, type ShFacts, type ShOut, type ShPlan, type ShResult, type ShRunRequest, utf8CutTail } from "../shell/sh-call";
+import { credentialFor, envelopeFor, isShipped, factsFlavour, flavourReplan, envelopeMismatch, envelopeText, manifestFor, manifestsFor, parseShRun, planSpawn, protectedChangesText, shFacts, shOut, shOutcome, shResult, wireCodeOf, REVEALS_CAUSE, revealsAllowOf, revealsListed, ShRefused, SH_HEAD_BYTES, SH_LEASE_MS, type ShFacts, type ShOut, type ShPlan, type ShResult, type ShRunRequest, utf8CutTail } from "../shell/sh-call";
+import { SH_HOST_TIMEOUT_MS } from "../shell/sh-limits";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
 import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, taskCallEnded, taskEndedRefusal, wakeLead, wakesOnFinish, type TailAnswer, type TaskOutcome } from "./sw-tasks";
 import { toolToken } from "../util";
 import { defineState } from "../state-registry";
 import { binaryKind } from "./body-read";
-import { judgeCall, askWhyOf, askedByPolicy, revealsAskWhy, BROKEN_POLICY_CAUSE } from "./sw-policies";
+import { noteShCall } from "./sh-calls";
+import { judgeCall, askWhyOf, askedByPolicy, revealsAskWhy, speakable, BROKEN_POLICY_CAUSE, UNDESCRIBED_CAUSE } from "./sw-policies";
 import { getConfig } from "./sw-llm";
 import { parseShPut, putFacts, putRefusalText, putTooLargeText, type PutFacts } from "../shell/sh-put";
 import { readStoredBytes, storeText } from "./sw-values";
-import { noteAskOutcome, raiseAsk } from "./sw-asks";
+import { noteAskOutcome, raiseAsk, type AskOutcome } from "./sw-asks";
 import { recordRunLog } from "./sw-run-log";
 import { MAX_DETAIL_STRING } from "../log/housekeeping";
 import { ASKED_TAIL_CHARS, PEEK_DEFAULT_BYTES, peekBytesFor, peekDetail } from "../shell/sh-tail";
@@ -301,7 +303,7 @@ export async function shRun(ctx: ShCallContext, args: readonly unknown[]): Promi
                             : { confirmed: true, text: "it had already ended." },
                         (e) => e instanceof HostError && e.code === "UnknownId" ? { confirmed: true, text: "it had already ended." }
                             : { confirmed: false, text: `the cancel did not reach the host (${(e as Error)?.message || String(e)}).` }),
-                    tail: (n, asked) => h.hello.peek === true ? peekTail(h, id, n, asked === true) : null, tailAbsent: SH_TAIL_ABSENT, settled,
+                    tail: (n, asked) => h.hello.peek === true ? peekTail(h, id, n, asked ?? false) : null, tailAbsent: SH_TAIL_ABSENT, settled,
                 } });
                 keepOnStop();   // a Stop of the turn stops the turn, not a detached task: the model cancels it with `task cancel`
                 recordRunLog(ctx.runId, { subsystem: "shell", kind: "detached", reason: r.expectMs !== undefined ? "expected" : "default", ms: leaseMs, detail: { seq: ctx.seq, id: task, program: r.argv[0] ?? "" } });
@@ -323,16 +325,16 @@ export async function shRun(ctx: ShCallContext, args: readonly unknown[]): Promi
  * @param id the call's id
  * @param lines how many lines per stream
  * @param asked the model asked for this tail (`task tail`): lines first, up to ASKED_TAIL_CHARS per stream, and the whole
- *  peeked text is stored for a pointer when that cut it. Otherwise the host's default read and exec's 500 characters.
+ *  peeked text is stored for a pointer when that cut it (`"code"`, `ml.tasks.tail`: the same read, nothing stored). Otherwise the host's default read and exec's 500 characters.
  */
-async function peekTail(h: ShellHost, id: string, lines: number, asked: boolean): Promise<string | TailAnswer> {
+async function peekTail(h: ShellHost, id: string, lines: number, asked: boolean | "code"): Promise<string | TailAnswer> {
     try {
         const p = await h.client.peek(id, asked ? peekBytesFor(lines) : PEEK_DEFAULT_BYTES);
         // Cut where it splits no secret (`cutSnapshot`; none read, at the cap): the caller masks the text, and `whole` below.
         const cut = (await cutSnapshot()) ?? undefined;
         if (!asked) return peekDetail(p, lines, undefined, cut).text;
         const d = peekDetail(p, lines, ASKED_TAIL_CHARS, cut);
-        if (!d.cut) return { text: d.text };
+        if (!d.cut || asked === "code") return { text: d.text };
         // Scrubbed before it is stored: a pointer's value is read back as it was kept.
         const whole = (await forModel(d.whole)).text;
         const value = await storeText(whole, `task tail ${id}`).catch(() => undefined);
@@ -454,7 +456,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                 verdict = v;
                 // Judged again where the process starts: a policy saved while the card waited still holds.
                 const again = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
-                if (again.decision === "deny") { await discard(); return refuse("Denied", `ml.sh: ${denyText(again.by)}`); }
+                if (again.decision === "deny") { await discard(); return refuse("Denied", policyRefusal("ml.sh", again.by)); }
                 if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh: the run was cancelled"); }
                 // Its task ended or was cancelled while the call was judged: nothing starts.
                 if (taskOver(ctx)) { await discard(); return refuse("Denied", taskEndedRefusal("ml.sh")); }
@@ -479,10 +481,10 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                     catch (e) {
                         if (!(e instanceof HostError && e.code === "PinChanged")) throw e;
                         // The script changed after its facts were read: it is another program than the one judged. Its fresh
-                        // facts no longer match the pin, so the first time it is described afresh and asks. A file the PERSON
-                        // approved that changed before it started is refused: what they approved is not what would run.
+                        // facts no longer match the pin, so the first time it is described afresh and asks. A file whose
+                        // CARD was answered, by the person or a policy, is refused: what the card showed is not what would run.
                         const fresh = await spawn();
-                        if (attempt === 0 && verdict.by !== "person") { facts = fresh; continue; }
+                        if (attempt === 0 && verdict.by !== "person" && verdict.askId === undefined) { facts = fresh; continue; }
                         void h.client.discard(fresh.id).catch(() => { /* gone */ });
                         const hashOf = (x: HostFacts) => x.paths.find((p) => p.sha256 !== undefined);
                         const was = hashOf(facts), now = hashOf(fresh);
@@ -521,7 +523,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
             const k = `${ctx.runId}:${ctx.seq}`;
             // A call no one was asked about is drawn under its step from this, in the card's words: what ran without
             // asking is never only in the run log.
-            const unasked: ShUnasked | undefined = verdict.by === "person" ? undefined
+            const unasked: ShUnasked | undefined = verdict.by === "person" || verdict.askId !== undefined ? undefined
                 : { by: verdict.policy !== undefined ? "policy" : "default", ...(verdict.policy !== undefined ? { policy: verdict.policy } : {}),
                     argv: [...f.argv], ...(f.tilde.length ? { tilde: f.tilde } : {}), ...(f.hiddenSecrets.length ? { hiddenSecrets: f.hiddenSecrets } : {}), ...(f.files.length ? { files: f.files } : {}), outcome: shOutcome(result) as unknown as Record<string, unknown> };
             spansByStep.set(k, [...(spansByStep.get(k) ?? []), shSpanOf(f.argv[0] ?? "", result, unasked)]);
@@ -538,7 +540,18 @@ const ownerOf = (ctx: Pick<ShCallContext, "runId" | "seq">): { run: string; seq:
 const asPolicyFacts = (f: ShFacts): Record<string, unknown> & { effects: EffectsData } => f as unknown as Record<string, unknown> & { effects: EffectsData };
 
 /** A policy's refusal in words. */
-const denyText = (by: unknown): string => `the policy "${(by as { label?: string } | undefined)?.label ?? "?"}" refuses it`;
+const denyText = (by: unknown): string => `the policy "${speakable((by as { label?: string } | undefined)?.label ?? "?")}" refuses it`;
+
+/** How a refusal ends, by the call: what did not happen. */
+const NOT_DONE = { "ml.sh": "the program did not run", "ml.sh.put": "nothing was written" };
+
+/** What the model reads when a policy refuses the call, before a card or after one. */
+const policyRefusal = (call: keyof typeof NOT_DONE, by: unknown): string => `${call}: ${denyText(by)}; ${NOT_DONE[call]}`;
+
+/** What the model reads when an ask was not allowed: the person is named only when they declined this card. A policy, a
+ *  task's own rule and an ask nobody answered have their sentence in the note. */
+const refusalText = (call: keyof typeof NOT_DONE, o: AskOutcome): string =>
+    `${call}: ${o.state === "denied" && !o.answeredBy && !o.refused ? `the person declined${o.note ? ` (${o.note})` : ""}` : o.note || o.state}; ${NOT_DONE[call]}`;
 
 /**
  * Whether the call may start: a policy's answer, the built-in default's (effects inside the placement's bound), or the
@@ -547,8 +560,9 @@ const denyText = (by: unknown): string => `the policy "${(by as { label?: string
  * @param f the call's facts
  */
 export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: string; policy?: string; waitedMs?: number; askId?: string } | { refused: string }> {
+    noteShCall(ctx.runId, asPolicyFacts(f));
     const j = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
-    if (j.decision === "deny") return { refused: `ml.sh: ${denyText(j.by)}` };
+    if (j.decision === "deny") return { refused: policyRefusal("ml.sh", j.by) };
     if (j.decision === "allow") {
         if (j.by === "builtin") return { by: "builtin" };
         const policy = (j.by as { label?: string } | undefined)?.label ?? "?";
@@ -558,10 +572,10 @@ export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: stri
     // yet: the person does, on a card inside the running step. The card offers no "remember" (an ask's card never does).
     // A call that asks only because its program reveals other processes says so, and its card offers "Always allow".
     const why = askWhyOf(j) ?? revealsAskWhy(j, ctx.runId, "sh", asPolicyFacts(f), f.placement);
-    if (why) recordRunLog(ctx.runId, { subsystem: "policy", kind: why.cause === BROKEN_POLICY_CAUSE ? BROKEN_POLICY_CAUSE : askedByPolicy(why) ? "ask" : why.cause === REVEALS_CAUSE ? "reveals" : "lapsed", reason: why.cause, detail: { tool: "sh", policy: why.policy ?? "" } });
+    if (why) recordRunLog(ctx.runId, { subsystem: "policy", kind: why.cause === BROKEN_POLICY_CAUSE ? BROKEN_POLICY_CAUSE : askedByPolicy(why) ? "ask" : why.cause === REVEALS_CAUSE ? "reveals" : why.cause === UNDESCRIBED_CAUSE ? "undescribed" : "lapsed", reason: why.cause, detail: { tool: "sh", policy: why.policy ?? "" } });
     const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "sh", consumer: "sh", facts: asPolicyFacts(f), placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
-    if (!o.allowed) return { refused: `ml.sh: ${o.state === "denied" ? "the person declined" : o.note || o.state}${o.state === "denied" && o.note ? ` (${o.note})` : ""}${why ? `. ${why.detail}` : ""}` };
-    return { by: "person", waitedMs: o.waitedMs, ...(o.askId ? { askId: o.askId } : {}) };
+    if (!o.allowed) return { refused: `${refusalText("ml.sh", o)}${why ? `. ${why.detail}` : ""}` };
+    return { by: o.answeredBy ?? "person", waitedMs: o.waitedMs, ...(o.askId ? { askId: o.askId } : {}) };
 }
 
 /**
@@ -891,7 +905,7 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
             recordRunLog(ctx.runId, { subsystem: "shell", kind: "put", reason: v.by === "person" ? "person" : v.by === "builtin" ? "builtin" : "policy",
                 ms: Date.now() - startedMs, detail: { seq: ctx.seq, path: done.rel, size: done.size, ...(replaced ? { replaced: true } : {}) } });
             if (v.askId) await noteAskOutcome(ctx.runId, ctx.seq, v.askId, { put: { path: done.rel, size: done.size, sha256: done.sha256 } });
-            if (v.by !== "person") {
+            if (v.by !== "person" && v.askId === undefined) {
                 const k = `${ctx.runId}:${ctx.seq}`;
                 const unasked: ShUnasked = { by: v.policy !== undefined ? "policy" : "default", ...(v.policy !== undefined ? { policy: v.policy } : {}),
                     argv: ["ml.sh.put", req.ref, done.rel], outcome: { put: { path: done.rel, size: done.size, sha256: done.sha256 } } };
@@ -911,8 +925,9 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
  */
 export async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: string; policy?: string; askId?: string } | { refused: string }> {
     const c = f as unknown as Record<string, unknown> & { effects: EffectsData };
+    noteShCall(ctx.runId, c);
     const j = judgeCall(ctx.runId, "sh", c, f.placement);
-    if (j.decision === "deny") return { refused: `ml.sh.put: ${denyText(j.by)}; nothing was written` };
+    if (j.decision === "deny") return { refused: policyRefusal("ml.sh.put", j.by) };
     if (j.decision === "allow" && !f.put.exists) {
         if (j.by === "builtin") return { by: "builtin" };
         const policy = (j.by as { label?: string } | undefined)?.label ?? "?";
@@ -920,9 +935,9 @@ export async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: 
     }
     const why = askWhyOf(j);
     const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "put", consumer: "sh", facts: c, placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
-    if (!o.allowed) return { refused: `ml.sh.put: ${o.state === "denied" ? "the person declined" : o.note || o.state}${o.state === "denied" && o.note ? ` (${o.note})` : ""}; nothing was written` };
+    if (!o.allowed) return { refused: refusalText("ml.sh.put", o) };
     // Judged again: a deny saved while the card waited still holds.
     const again = judgeCall(ctx.runId, "sh", c, f.placement);
-    if (again.decision === "deny") return { refused: `ml.sh.put: ${denyText(again.by)}; nothing was written` };
-    return { by: "person", ...(o.askId ? { askId: o.askId } : {}) };
+    if (again.decision === "deny") return { refused: policyRefusal("ml.sh.put", again.by) };
+    return { by: o.answeredBy ?? "person", ...(o.askId ? { askId: o.askId } : {}) };
 }

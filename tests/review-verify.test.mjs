@@ -10,7 +10,9 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { aimAnswer, jsonResponse, loadBackground } = require("./helpers");
+/** The canvases of these pages by selector, as the worker finds them, each topmost at its centre. */
+const CANVASES = { "#c": { x: 100, y: 25 } };
 
 const T = { timeout: 30000 };
 const SITE0 = { id: 7, windowId: 3, active: true, url: "https://site.example/page", title: "Site" };
@@ -66,7 +68,7 @@ async function run({ calls, page = () => undefined, model = "vlm-driver", cfg = 
     bg = loadBackground({
         config: config({ model, ...cfg }), openTabs: [SITE, OTHER], ...(local ? { local } : {}),
         onCaptureTab: async () => SHOT,
-        onDebuggerCommand: (m) => (m === "Page.captureScreenshot" ? { data: SHOT.split(",")[1] } : undefined),
+        onDebuggerCommand: (m, params) => (m === "Page.captureScreenshot" ? { data: SHOT.split(",")[1] } : aimAnswer(m, params, CANVASES[params?.arguments?.[0]?.value?.[0]])),
         onFetch: async (call) => {
             if (call.url.endsWith("/api/show")) { const caps = CAPS[call.body?.model]; return caps ? jsonResponse({ capabilities: caps, model_info: {} }) : jsonResponse({}, 404); }
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
@@ -161,6 +163,7 @@ const ENVELOPE = {
     scrubbed: "plumbing",       // what a pipe's mask took (counts, key, markers shown): the textValue gate (workerEnvelopes), so a page's is dropped; it feeds the record and the count line
     cite: "plumbing",           // mint and name the step's pointer (a running task's tail); the textValue gate (workerEnvelopes), and the loop honours it only for a worker builtin
     edits: "person",            // the person's diff rows of a cell's edits, on the stored step (sidebar row, exports); the textValue gate (workerEnvelopes), so a page's is dropped; never the model
+    offerStale: "plumbing",     // read only for a page's offered tool (sw/page-tool-route.ts), and only as `true`: the call is refused and the tools dropped
 };
 
 test("every PageToolEnvelope field has a known destination in a worker-built run (a new field must be classified here)", () => {

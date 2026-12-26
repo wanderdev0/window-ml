@@ -1,6 +1,7 @@
 // task-feed-client.ts — the extension pages' side of the person's background-task list: the worker's feed (TASK_LIST), one task's output (TASK_TAIL) and the person's Stop (TASK_CANCEL), as the `tasks`/`taskTail`/`cancelTask` services members.
 
-import type { TaskFeed, TaskTailAnswer } from "../contract/contract-debug";
+import type { TaskFeed, TaskStopAnswer, TaskTailAnswer } from "../contract/contract-debug";
+import { saysMade } from "./made";
 
 /** The runtime the extension pages' task list answers for: this browser, by the name every page knows it by ("local" stays
  *  an alias for whatever this browser's id is, sw-sessions.ts `isLocalRuntime`). */
@@ -28,14 +29,16 @@ export function listTasks(): Promise<TaskFeed> {
  * @param session the row's session key
  * @param run the row's run
  * @param id the task
- * @returns whether the worker confirmed the stop
+ * @param o `ifQueued`: sent only when the confirm was skipped because the row showed the task queued. An older worker
+ *   ignores it and stops the task as it stands
+ * @returns whether the worker confirmed the stop, and `owed` when it stopped nothing because the task had started
  */
-export function cancelTask(session: string, run: string, id: string): Promise<{ confirmed: boolean }> {
+export function cancelTask(session: string, run: string, id: string, o?: { ifQueued?: boolean }): Promise<TaskStopAnswer> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "TASK_CANCEL", payload: { session, run, id } }, (resp: { data?: { confirmed?: unknown } } | undefined) => {
+            chrome.runtime.sendMessage({ type: "TASK_CANCEL", payload: { session, run, id, ...(o?.ifQueued ? { ifQueued: true } : {}) }, ...saysMade() }, (resp: { data?: { confirmed?: unknown; owed?: unknown } } | undefined) => {
                 if (chrome.runtime.lastError) { resolve({ confirmed: false }); return; }
-                resolve({ confirmed: resp?.data?.confirmed === true });
+                resolve({ confirmed: resp?.data?.confirmed === true, ...(resp?.data?.owed === "may-reset-python" ? { owed: "may-reset-python" as const } : {}) });
             });
         } catch { resolve({ confirmed: false }); }
     });

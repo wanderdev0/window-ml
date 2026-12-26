@@ -51,9 +51,11 @@ function geometry(g) {
  * A run an approved page (BUILDER) builds on tab 7, whose driver calls `calls` in order, then answers "done". A
  * `navigate` call moves the tab to its `url`: the page answers it, then the browser commits the new document and, unless
  * `readopt` is false, the destination re-adopts the run. `page(payload)` plays the page for any other tool call.
+ * `hold`: a promise the answer after `calls` waits for, so the turn stays live until it settles or its request is aborted;
+ * `then`: a call that answer makes, with "done" after it.
  */
-async function run({ calls, page = () => undefined, readopt = true, onNavigated = async () => {}, onStart = () => {}, tools = ["navigate", "look", "scroll"], local = { ml_site_always: ["https://builder.example", "https://friend.example"] }, session = {}, config = {}, payload = {}, answer = "done", idb, onPyRun, playTables = false }) {
-    const tab = { id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" };
+async function run({ calls, then, page = () => undefined, readopt = true, onNavigated = async () => {}, onStart = () => {}, tools = ["navigate", "look", "scroll"], local = { ml_site_always: ["https://builder.example", "https://friend.example"] }, session = {}, config = {}, payload = {}, answer = "done", idb, onPyRun, playTables = false, hold }) {
+    const tab = { id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-1" };
     const driverBodies = [], subs = [], adopts = [];
     let bg, docN = 1;
     const sender = () => ({ tab: { id: 7, url: tab.url }, url: tab.url, origin: new URL(tab.url).origin, frameId: 0, documentId: `doc-${docN}` });
@@ -77,7 +79,11 @@ async function run({ calls, page = () => undefined, readopt = true, onNavigated 
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             if (!(Array.isArray(call.body?.tools) && call.body.tools.length)) { subs.push(call.body); return jsonResponse({ model: call.body?.model, choices: [{ message: { content: "the reader's words" } }], usage: { prompt_tokens: 5, completion_tokens: 5 } }); }
             driverBodies.push(call.body);
-            const next = calls[driverBodies.length - 1];
+            const at = driverBodies.length - 1, next = at === calls.length ? then : calls[at];
+            if (at === calls.length && hold) await Promise.race([hold, new Promise((_, reject) => {
+                const s = call.opts.signal, stop = () => reject(new DOMException("aborted", "AbortError"));
+                if (s?.aborted) stop(); else s?.addEventListener("abort", stop);
+            })]);
             return next ? jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${driverBodies.length}`, type: "function", function: { name: next.name, arguments: JSON.stringify(next.args) } }] }, finish_reason: "tool_calls" }] })
                 : jsonResponse({ choices: [{ message: { content: answer } }] });
         },
@@ -186,7 +192,7 @@ test("a run handed over mid-turn is stored as the worker's: its in-flight snapsh
     const bg2 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, local: { ml_site_always: ["https://builder.example"], "ml_bgrun_page-run": { ...snap, ts: Date.now() } },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-back" }],
         onFetch: async (call) => { calls.push(call.url); return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
     });
     await sleep(30);
@@ -349,11 +355,15 @@ for (const { path, revoke, local, session, config } of REVOKE_PATHS) {
 }
 
 test("a revoke while the page is running the run's call: the call's answer is taken, and nothing further of the run reaches the page", T, async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    const { ValueStore } = await import("../src/pointers/value-store.ts");
+    const idb = new IDBFactory();
+    const mine = await new ValueStore({ idb, budgetBytes: () => 1e9 }).put(new Blob(["a\n1\n2\n"]), { format: "csv", session: "page:7" });
     let bgRef = null, handedMidCall = null, mark = null, columns = [];
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-1" };
-    const askColumns = async () => columns.push(plain(await bgRef.send({ type: "VALUE_COLUMNS", runId: "page-run", key: "k", names: ["a"] }, sender)));
+    const askColumns = async () => columns.push(plain(await bgRef.send({ type: "VALUE_COLUMNS", runId: "page-run", key: mine.key, names: ["a"] }, sender)));
     const w = await run({
-        payload: { toolTokens: true }, tools: ["exec", "look", "scroll"],
+        payload: { toolTokens: true }, tools: ["exec", "look", "scroll"], idb,
         calls: [{ name: "exec", args: { js: FIRST_EXEC } }, { name: "look", args: { question: QUESTION } }, { name: "exec", args: { js: POINTER_EXEC } }],
         onStart: (bg) => { bgRef = bg; },
         page: async (p) => {
@@ -371,8 +381,8 @@ test("a revoke while the page is running the run's call: the call's answer is ta
     });
     assert.equal(w.driverBodies.length, 4);
     assert.equal(handedMidCall, true, "handed over while the page's call was in flight");
-    assert.doesNotMatch(String(columns[0]?.error), /^Refused/, `positive control: before the revoke the page was not refused: ${JSON.stringify(columns[0])}`);
-    assert.match(String(columns[1]?.error), /^Refused/, `after it, refused: ${JSON.stringify(columns[1])}`);
+    assert.deepEqual(columns[0]?.columns, { a: [1, 2] }, `positive control: before the revoke the page read the table its tab holds: ${JSON.stringify(columns[0])}`);
+    assert.match(String(columns[1]?.error), /^Refused: this page's site may not use window\.ml\./, `after it, refused: ${JSON.stringify(columns[1])}`);
     assert.match(w.results()[0], new RegExp(POINTER_VALUE), "the in-flight call's answer reached the model");
     const got = pageGotAfter(w.bg.tabMessages.slice(mark).map(([, m]) => plain(m)));
     assert.deepEqual(got.calls, [], `no tool call after the in-flight one: ${JSON.stringify(got.calls)}`);
@@ -450,7 +460,7 @@ test("a run handed over at a revoke stays the worker's across an eviction before
     const bg2 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, local: { ml_site_always: [BUILDER_ORIGIN], ...stored, "ml_bgrun_page-run": { ...stored["ml_bgrun_page-run"], ts: Date.now() } },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-back" }],
         onFetch: async (call) => { calls.push(call.url); return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
     });
     await sleep(30);
@@ -468,7 +478,7 @@ test("a revoke the worker never heard (made while it was evicted) is decided whe
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, local: { ml_site_always: ["https://friend.example"], "ml_bgrun_slept-run": { p, tabId: 7, messages: [], version: "9.9.9", ts: Date.now() } },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
         onFetch: async (call) => { calls.push(call.url); return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
     });
     await sleep(50);
@@ -525,7 +535,7 @@ test("a stale ml_handed_to_worker entry does not take a later page-built run und
     const bg3 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, local: { ...mid, "ml_bgrun_page-run": { ...mid["ml_bgrun_page-run"], ts: Date.now() } },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-back" }],
         onFetch: async () => jsonResponse({ choices: [{ message: { content: "resumed" } }] }),
     });
     await sleep(30);
@@ -544,7 +554,7 @@ test("a page's START_RUN under the id of a run handed to the worker, sent as it 
         const bg = loadBackground({
             config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
             siteGate: true, local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_handed-run": snap, ...(extra ?? {}) },
-            openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+            openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
             onFetch: async (call) => { if (call.url.includes("/chat/completions")) tasks.push(JSON.stringify(call.body)); return jsonResponse({ choices: [{ message: { content: "the page took it" } }] }); },
         });
         // No wait: the page's message is what wakes the worker.
@@ -562,7 +572,7 @@ test("upgrade: storage written before ml_handed_to_worker existed (no key, or a 
         const bg = loadBackground({
             config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
             siteGate: true, local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_old-run": { p, tabId: 7, messages: [], version: "9.9.9", ts: Date.now() }, ...extra },
-            openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+            openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
             onFetch: async () => jsonResponse({ choices: [{ message: { content: "resumed" } }] }),
         });
         await sleep(30);
@@ -697,6 +707,36 @@ test("VALUE_COLUMNS: a value disclosed to an APPROVED page reads back under the 
     assert.equal(no.columns, undefined);
 });
 
+test("VALUE_COLUMNS: while the page is running a worker-hosted run's call, every key the call did not name is answered the same", T, async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    const { ValueStore } = await import("../src/pointers/value-store.ts");
+    const idb = new IDBFactory();
+    const body = (n) => new Blob([`a\n${n}\n`]);
+    const tight = new ValueStore({ idb, budgetBytes: () => 6 });
+    const evicted = await tight.put(body(1), { format: "csv", session: "run-elsewhere", source: "https://source.example/evicted.csv" });
+    await tight.put(body(2), { format: "csv", session: "run-elsewhere" });
+    const seed = new ValueStore({ idb, budgetBytes: () => 1e9 });
+    const elsewhere = await seed.put(body(3), { format: "csv", session: "run-elsewhere" });
+    const unnamed = await seed.put(body(4), { format: "csv", session: "page-run" });
+    let bgRef = null;
+    const got = {};
+    await run({
+        payload: { toolTokens: true }, tools: ["exec", "look", "scroll"], idb,
+        calls: [{ name: "exec", args: { js: FIRST_EXEC } }],
+        onStart: (bg) => { bgRef = bg; },
+        page: async (p) => {
+            if (p.name !== "exec") return undefined;
+            const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-1" };
+            for (const [what, key] of Object.entries({ elsewhere: elsewhere.key, unnamed: unnamed.key, unknown: "v00000000000000ff", evicted: evicted.key })) {
+                got[what] = plain(await bgRef.send({ type: "VALUE_COLUMNS", runId: "page-run", key, names: ["a"] }, sender));
+            }
+            return { result: "ok" };
+        },
+    });
+    const same = { error: "Refused: no run on this page holds that stored table. Re-run the step that made it." };
+    assert.deepEqual(got, { elsewhere: same, unnamed: same, unknown: same, evicted: same });
+});
+
 // --- what a run the worker holds sends its page when it ends: the finish, with nothing of the run ---
 
 const SUMMARY = "SUMMARY-SECRET-6060 the total is 42";
@@ -757,7 +797,7 @@ test("a page's START_RUN or RESUME_RUN under the id of a run the worker holds, d
         const bg = loadBackground({
             config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
             siteGate: true, holdRestore, local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_held-run": snap, ...(extra ?? {}) },
-            openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+            openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
             onFetch: async (call) => { if (call.url.includes("/chat/completions")) tasks.push(JSON.stringify(call.body)); return jsonResponse({ choices: [{ message: { content: "the page took it" } }] }); },
         });
         const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" };
@@ -778,7 +818,7 @@ test("control: an approved page's own START_RUN delivered while the restore is h
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, holdRestore, local: { ml_site_always: [BUILDER_ORIGIN] },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
         onFetch: async () => jsonResponse({ choices: [{ message: { content: "ran" } }] }),
     });
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" };
@@ -796,7 +836,7 @@ test("HALTING: a page's START_RUN and RESUME_RUN while the run restore never fin
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, holdRestore: new Promise(() => {}), local: { ml_site_always: [BUILDER_ORIGIN] },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
         onFetch: async (call) => { if (call.url.includes("/chat/completions")) chats.push(call); return jsonResponse({ choices: [{ message: { content: "ran" } }] }); },
     });
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" };
@@ -835,7 +875,7 @@ test("more than 200 runs handed over at once: every one stays the worker's acros
     const calls = [];
     const bg2 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
-        siteGate: true, local: plain(bg.localStore), openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        siteGate: true, local: plain(bg.localStore), openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-back" }],
         onFetch: async (call) => { calls.push(call.url); return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
     });
     await sleep(50);
@@ -853,7 +893,7 @@ test("after __mlEvictForTest the hand-overs held in memory are gone, as after an
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_evict-run": { p, tabId: 7, messages: [], version: "9.9.9", ts: Date.now() }, ml_handed_to_worker: ["evict-run"] },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
     });
     await sleep(30);
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" };
@@ -911,4 +951,173 @@ test("control: a page-built run handed to the worker keeps the stored value it h
     assert.deepEqual((await store.rows()).find((r) => r.key === key)?.sessions, ["page-run"], "the run's claim outlived the page's, which went with its document");
     const handed = w.bg.pyRuns.filter((m) => m.type === "PY_RUN").map((m) => JSON.stringify(m.read ?? []));
     assert.ok(handed.some((t) => t.includes(key)), `the worker's sandbox was handed the run's stored value: ${handed} / ${w.results().at(-1)}`);
+});
+
+// --- a run whose allowed tab closed, and the site kept for it (ml_run_sites, sw-start-approval.ts) ---
+
+const EXT = { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" };
+const until = async (f, what, ms = 5000) => { for (const t0 = Date.now(); !(await f()); await sleep(10)) if (Date.now() - t0 > ms) throw new Error(`timed out waiting: ${what}`); };
+
+/**
+ * A page-built run handed to the worker at a navigation, with a detached python cell and its turn still live, whose tab
+ * then closes.
+ * @param session what the browser session holds at the start
+ * @param close false: the tab stays open, so the run has its approval and no site is kept for it
+ * @returns the run, `task` (its task's row as the person's list has it), `live` (whether its turn runs), `release` (lets
+ *   the held answer come) and `end`
+ */
+async function handedClosedRun({ session = {}, close = true } = {}) {
+    let release;
+    const hold = new Promise((r) => { release = r; });
+    let bg;
+    const w = await run({
+        hold, session, then: { name: "python_exec", args: { code: "1" } }, onStart: (b) => { bg = b; }, tools: ["navigate", "python_exec"],
+        calls: [{ name: "navigate", args: { url: UNAPPROVED } }, { name: "python_exec", args: { code: "await long_job()", expect_ms: 30 } }],
+        onPyRun: (m) => {
+            if (m.type !== "PY_RUN") return { ok: true, prewarm: "started" };
+            void bg.send({ type: "PY_STARTED", cell: m.cell, client: m.wire?.client, startedAt: Date.now() }, { id: "test", url: "chrome-extension://test/offscreen.html", origin: "chrome-extension://test" });
+            return hold.then(() => ({ ok: true, stdout: "", value: null }));
+        },
+    });
+    const task = async () => ((await bg.send({ type: "TASK_LIST" }, { ...EXT })).data?.rows ?? []).find((r) => r.owner?.run === "page-run" && r.kind === "python");
+    const live = () => bg.context.__mlRunStateForTest().controllers.includes("page-run");
+    const end = async () => { release(); await bg.context.__mlCancelAllRunsForTest(); };
+    try {
+        assert.deepEqual((await w.log()).filter((r) => r.kind === "handed-to-worker").map((r) => r.reason), ["navigated-to-unapproved-site"], "control: the worker holds the run");
+        assert.equal((await task())?.status, "running", `control: its cell is a task (${JSON.stringify(w.results())})`);
+        if (close) {
+            bg.closeTab(7);
+            await until(() => !bg.sessionStore.ml_start_approved?.["page-run"], "the approval goes with its tab");
+        } else assert.ok(bg.sessionStore.ml_start_approved?.["page-run"], "control: the approval is there");
+        assert.equal(bg.sessionStore.ml_run_sites?.["page-run"], close ? BUILDER_ORIGIN : undefined, "the site that started the run is kept, not the one its tab showed");
+        assert.ok(live(), "control: the turn is live");
+    } catch (e) { await end(); throw e; }   // a turn left waiting would hold the file open
+    return { ...w, task, live, release, end };
+}
+/** The person sets a site's agent level. */
+const setLevel = (bg, origin, level) => bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin, level } } }, { ...EXT });
+
+test("a run handed to the worker, its tab closed, then the site that started it loses the agent level: the turn ends and the task is cancelled", T, async () => {
+    const w = await handedClosedRun();
+    try {
+        await setLevel(w.bg, BUILDER_ORIGIN, "off");
+        await until(async () => (await w.task()).status === "cancelled", "the task is cancelled");
+        await until(() => !w.live(), "the turn ends");
+        assert.equal(w.bg.runtimeSent.filter((m) => m.type === "PY_CANCEL").length, 1);
+        await until(() => !w.bg.sessionStore.ml_run_sites?.["page-run"], "the site is named no more");
+    } finally { await w.end(); }
+});
+
+test("control: the same run, with a level kept there (\"always\" to \"ask\") and lost by the site its tab showed: the turn and the task run on", T, async () => {
+    // A count of cards denied at the site's level now. The worker drops it when that level changes, after it has met every
+    // approval and every kept site: once it is gone, the edits below have been acted on in full.
+    const w = await handedClosedRun({ session: { ml_start_denials: { [BUILDER_ORIGIN]: { count: 1, level: "always" } } } });
+    const denied = () => w.bg.sessionStore.ml_start_denials?.[BUILDER_ORIGIN];
+    try {
+        await setLevel(w.bg, new URL(UNAPPROVED).origin, "off");
+        assert.equal(denied()?.count, 1, "control: the count is there until its own site's level changes");
+        await setLevel(w.bg, BUILDER_ORIGIN, "ask");
+        await until(() => !denied(), "the worker has met every approval and kept site after the edit");
+        assert.equal((await w.task()).status, "running");
+        assert.ok(w.live());
+        assert.equal(w.bg.runtimeSent.filter((m) => m.type === "PY_CANCEL").length, 0);
+        assert.equal(w.bg.sessionStore.ml_run_sites?.["page-run"], BUILDER_ORIGIN);
+    } finally { await w.end(); }
+});
+
+/**
+ * What a page of the site that started a handed-over run gets for a steer of it while its turn is live, at "always".
+ * @param close whether the run's tab closed first, which is when its site is kept
+ * @param tabId the tab the page is on
+ * @returns the whole answer, and whether the words reached a model request by the time the person's own steer, sent after
+ *   them, did
+ */
+async function steersHanded(close, tabId) {
+    const w = await handedClosedRun({ close });
+    try {
+        const page = { tab: { id: tabId, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" };
+        const answer = plain(await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "page-run", text: "PAGE WORDS" } }, page));
+        assert.ok(w.live(), "control: the turn was live when it answered");
+        const port = w.bg.connect("ml-sessions", { ...EXT });
+        port.send({ type: "sessions" });
+        port.send({ type: "cmd", id: 1, command: { type: "session.send", session: { runtime: "local", hash: "page-run" }, text: "PERSON WORDS" } });
+        const own = () => port.messages.find((m) => m.type === "result" && m.id === 1)?.result;
+        await until(own, "the person's steer is answered");
+        assert.deepEqual(plain(own()), { ok: true, data: { mode: "steer" } });
+        w.release();
+        const said = (words) => w.driverBodies.some((b) => JSON.stringify(b.messages).includes(words));
+        await until(() => {   // the held answer makes one more call, and the model is asked again after it
+            for (const g of w.bg.context.__mlApprovals.list()) w.bg.context.__mlApprovals.resolve(g.key, true);
+            return said("PERSON WORDS");
+        }, "the person's steer reaches the model");
+        return { answer, reached: said("PAGE WORDS") };
+    } finally { await w.end(); }
+}
+test("a site kept for a run with a live turn changes nothing a page of that site gets: its steer from another tab is refused and reaches no model request, as with the tab open and no site kept, while the person's own reaches it", T, async () => {
+    const kept = await steersHanded(true, 8), none = await steersHanded(false, 8);
+    assert.deepEqual(kept, none);
+    assert.deepEqual(kept, { answer: { data: false }, reached: false });
+});
+// Not compared with the tab open: a page there is refused earlier, as one an agent opened.
+test("the same from the closed tab's own id: refused, and it reaches no model request", T, async () => {
+    assert.deepEqual(await steersHanded(true, 7), { answer: { data: false }, reached: false });
+});
+
+/** This browser session's token, which a stored run names so that its tab id still holds. */
+const TOKEN = "0".repeat(32);
+/** An ended task whose result no turn has read: what keeps a stored site at worker start. */
+const UNREAD = { v: 1, id: "t1", tool: "python_exec", startedMs: Date.now() - 9000, leaseMs: 1000, expectMs: null, status: "done", result: null, text: "out", delivered: false, endedMs: Date.now() - 1000, code: 0 };
+/**
+ * What a page of the site gets for one message about its own run, in a worker that starts from the same stored run, whose
+ * task ended with its result unread.
+ * @param type the page's message
+ * @param level the site's agent level
+ * @param session what the browser session holds: the kept site, an approval, or neither
+ * @returns `got`, what the page and the person saw: the whole answer, how many start cards were raised for it and how many
+ *   requests reached the model; and `approval`, the one the run has afterwards
+ */
+async function pageAsks(type, level, session) {
+    const p = { runId: "kept-run", task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 5, surface: "off", crossOrigin: true, pageUrl: BUILDER, pageOrigin: BUILDER_ORIGIN,
+        rebuild: { toolNames: [], model: "text-driver", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } };
+    let model = 0;
+    const bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
+        siteGate: true, session: { ...session, "ml_tasks:kept-run": [UNREAD], ml_sessions_browser_seen: true, ml_browser_token: TOKEN },
+        local: { ml_site_schema: 2, ml_site_always: [BUILDER_ORIGIN], ml_site_agents: { [BUILDER_ORIGIN]: level }, "ml_bgrun_kept-run": { p, tabId: 7, messages: [{ role: "user", content: "t" }, { role: "assistant", content: "first" }], version: "9.9.9", ts: Date.now(), browser: TOKEN } },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
+        onFetch: async (call) => { if (!call.url.includes("/chat/completions")) return jsonResponse({}); model++; return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
+    });
+    await sleep(50);
+    assert.deepEqual(plain(bg.sessionStore.ml_run_sites ?? {}), level === "off" ? {} : session.ml_run_sites ?? {}, "control: the worker kept what the session named, but for a site with no level");
+    const payload = { START_RUN: p, RESUME_RUN: { runId: "kept-run", task: "more" }, INJECT_MESSAGE: { runId: "kept-run", text: "more" } }[type];
+    let answer;
+    void bg.send({ type, payload }, { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" }).then((a) => { answer = plain(a) ?? "null"; });
+    let cards = 0;
+    await until(async () => {
+        const { data } = await bg.send({ type: "START_ASKS", payload: { tabId: 7 } }, { ...EXT });
+        for (const a of data.asks) { cards++; await bg.send({ type: "SET_START_APPROVAL", payload: { requestId: a.requestId, decision: "deny" } }, { ...EXT }); }
+        return answer !== undefined;
+    }, `${type} is answered`);
+    await sleep(50);
+    const approval = plain(bg.sessionStore.ml_start_approved?.["kept-run"]);
+    await bg.context.__mlCancelAllRunsForTest();
+    return { got: { answer, cards, model }, approval };
+}
+const KEPT = { ml_run_sites: { "kept-run": BUILDER_ORIGIN } };
+
+for (const type of ["START_RUN", "RESUME_RUN", "INJECT_MESSAGE"]) for (const level of ["ask", "always", "off"]) {
+    test(`a site kept for a run changes nothing a page gets: ${type} for that run at "${level}" is answered as with no site kept`, T, async () => {
+        const { got: kept } = await pageAsks(type, level, KEPT), { got: none } = await pageAsks(type, level, {});
+        assert.deepEqual(kept, none);
+        // A steer of a run with no live turn is taken by nobody, whatever the level.
+        const turn = type !== "INJECT_MESSAGE";
+        assert.equal(kept.cards, turn && level === "ask" ? 1 : 0, `whether the person is asked (${JSON.stringify(kept)})`);
+        assert.equal(kept.model > 0, turn && level === "always", `whether a turn started (${JSON.stringify(kept)})`);
+    });
+}
+test("control: an approval of the run does change it: the page's RESUME_RUN at \"ask\" raises no card and starts a turn", T, async () => {
+    const { approval } = await pageAsks("RESUME_RUN", "always", {});
+    const { got } = await pageAsks("RESUME_RUN", "ask", { ml_start_approved: { "kept-run": { ...approval, scope: "agent" } } });
+    assert.equal(got.cards, 0, JSON.stringify(got));
+    assert.ok(got.model > 0, JSON.stringify(got));
 });

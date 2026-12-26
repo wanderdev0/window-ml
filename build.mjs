@@ -46,6 +46,8 @@ const ENTRIES = {
     // PDFs read page by page and drawn (pdf.js, the legacy build, in-thread with its worker half bundled in: no nested worker),
     // a dedicated worker the same offscreen document starts. Its wasm decoders, cmaps and fonts go to dist/pdfjs/ (copyPdfjs).
     "pdf-worker": "src/pdf/pdf-worker.ts",
+    // An .xlsx file read for the preview, a dedicated worker the same document starts and kills at its deadline.
+    "xlsx-worker": "src/session/xlsx-worker.ts",
     // The JS sandbox (QuickJS-ng, WASM), a dedicated worker for an approved script in a run with no page
     // (docs/spec/JS_SANDBOX.md). Its quickjs-ng.wasm is copied next to it (copyQuickjs). Nothing starts it yet.
     "js-worker": "src/js-sandbox/js-worker.ts",
@@ -151,6 +153,10 @@ if (![JSON.stringify("on"), JSON.stringify("off")].includes(DEFINES.__ML_LINKS_S
 DEFINES.__ML_MSG_LINKS_SENTENCE__ ??= JSON.stringify("on");
 if (![JSON.stringify("on"), JSON.stringify("off")].includes(DEFINES.__ML_MSG_LINKS_SENTENCE__))
     throw new Error(`__ML_MSG_LINKS_SENTENCE__ must be "on" or "off", got ${DEFINES.__ML_MSG_LINKS_SENTENCE__}`);
+// The file-links sentence (src/agent/prompts.ts `FILE_LINKS_CLAUSE`): on unless a bench variant says `--define __ML_FILE_LINKS_SENTENCE__='"off"'`.
+DEFINES.__ML_FILE_LINKS_SENTENCE__ ??= JSON.stringify("on");
+if (![JSON.stringify("on"), JSON.stringify("off")].includes(DEFINES.__ML_FILE_LINKS_SENTENCE__))
+    throw new Error(`__ML_FILE_LINKS_SENTENCE__ must be "on" or "off", got ${DEFINES.__ML_FILE_LINKS_SENTENCE__}`);
 // The bench-only Secrets section of agent_api_docs and its count-line pointer (src/tools/secrets-docs-arm.ts): "none"
 // (what ships) unless a bench variant of the secrets sweeps says `--define __SECRETS_DOCS__='"search"'`, `'"pointer"'`, `'"system"'` or `'"atmark"'`.
 DEFINES.__SECRETS_DOCS__ ??= JSON.stringify("none");

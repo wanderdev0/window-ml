@@ -93,10 +93,10 @@ export interface MlSh {
     /** Run one program and wait for it, up to `expectMs` (default: a short lease, which the `Detached` error names): past that it throws `Detached` with `e.task`
      *  and runs on; its result arrives later as a `[task <id> …]` message, and the `task` tool awaits, tails or cancels
      *  it. A non-zero exit is a result (`ok` false), not a throw; a refusal (`Denied`, `Refused`, `BadRequest`) throws
-     *  with `e.code`. `Denied` is the person (or a policy) saying no: `e.message` is `ml.sh: the person declined` and their note when they
-     *  gave one. Uncaught, it ends the exec at that call, so what follows never runs and is never asked; catch it to carry
+     *  with `e.code`. `Denied` is a refusal, and `e.message` says whose: `ml.sh: the person declined (<their note>); the program did not run`,
+     *  `ml.sh: the policy "<name>" refuses it; the program did not run`, or a refusal with no card, whose text says why. Uncaught, it ends the exec at that call, so what follows never runs and is never asked; catch it to carry
      *  on without that call (`try { r = await ml.sh.run(argv) } catch (e) { if (e.code !== "Denied") throw e }`),
-     *  and treat what they wrote as an instruction. Each output comes back as its first 64 KiB of text (`text`,
+     *  and treat the person's note as an instruction. Each output comes back as its first 64 KiB of text (`text`,
      *  `complete`) and a `@tool:` pointer (`token`) to what the host kept. `complete` false means `text` is
      *  only that head, or a binary stream's one-line note (`read` the rest); `truncated` true means the host
      *  stopped keeping output at its capture cap, so the pointer is cut too and `complete` is false.
@@ -145,6 +145,26 @@ export interface MlSh {
     put(file: string, path: string): Promise<{ path: string; root: string; size: number; sha256: string; replaced: boolean }>;
 }
 
+/** `ml.tasks`: this run's detached calls, from its own code (MlApi `tasks`). `id` is the task's, from `e.task` of a
+ *  `Detached` error or a row of `ml.current.tasks`. */
+export interface MlTasks {
+    /** Wait for a task to end, and get its result: `text`, and `value`, a `@tool:` pointer to the whole when it was stored.
+     *  Any end is an answer (`status` `done`, `failed`, `cancelled` or `orphaned`), not a throw. Past `timeoutMs` it throws
+     *  `StillRunning` with `e.task`; the task runs on. A result your code waited for is not delivered again as a
+     *  `[task <id> …]` message, unless the cell fails, is stopped or is lost.
+     * @param id the task
+     * @param opts `timeoutMs`: the longest wait (default: until the task ends) */
+    wait(id: string, opts?: { timeoutMs?: number }): Promise<{ id: string; status: import("./sw/sw-tasks").TaskStatus; text: string; value?: string }>;
+    /** End a task. `cancelled` is true only when this call ended it and whatever ran it confirmed that.
+     * @param id the task */
+    cancel(id: string): Promise<{ id: string; status: import("./sw/sw-tasks").TaskStatus; cancelled: boolean }>;
+    /** A running task's last lines of output (`text` null: its output cannot be read while it runs; "": nothing printed
+     *  yet), or an ended one's text.
+     * @param id the task
+     * @param opts `lines`: how many (default 20, at most 200) */
+    tail(id: string, opts?: { lines?: number }): Promise<{ id: string; status: import("./sw/sw-tasks").TaskStatus; text: string | null; queuedBehind?: string }>;
+}
+
 /** The full `window.ml` surface — the fixed signature every caller (page
  *  scripts, userscripts, the devtools console) type-checks against, and the
  *  contract the object literal in injected.ts is verified against on build.
@@ -178,6 +198,12 @@ export interface MlApi {
      *  all; anywhere else they reject with `EROFS`. A `*Sync` or callback form throws `ERR_ML_FS_UNSUPPORTED`. Python sees
      *  the same files at `/files`. */
     readonly fs?: MlFs;
+    /** Wait for, cancel or read the output of THIS RUN's detached calls: `const r = await ml.tasks.wait(e.task)`.
+     *  Present only inside an `exec` or Python cell of a run the extension hosts, for that run's own tasks; a page's
+     *  `window.ml` has none. The list of tasks is `ml.current.tasks`. In Python the calls are not awaited:
+     *  `r = ml.tasks.wait(id, timeoutMs=5000)`. In a run with no tab, JavaScript has only
+     *  `tail`, in a read-only script; `wait` and `cancel` are Python's or the `task` tool's there. */
+    readonly tasks?: MlTasks;
     /** Curate the CURRENT run's user-facing answer (what the user sees as the result). A run-bound collection —
      *  valid only WHILE your run is executing; from the console outside a run it throws. Free to call from
      *  `exec` (no approval — curating your own answer is a safe operation). Keep it MINIMAL and matched to the
@@ -269,10 +295,12 @@ export interface MlApi {
     pythonExec(code: string, opts?: { image?: string | Element | null; margin?: number; keep?: boolean; onStdout?: (chunk: string, ts?: number) => void }): Promise<{ ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; render?: "latex" | "img" | "figure"; inputImage?: string; inputTables?: TablePreview[]; imageBox?: ShotBox; resultTable?: { columns: string[]; rows: (string | number | null)[][] }; bootMs?: number; runMs?: number }>;
     /** Read a whole table you own: a CSS selector or `"current"` (a page table, or the Google Sheet you are on), an
      *  http(s) URL this page already fetched (read from the fetch cache, never fetched), a fetch result (by its URL),
-     *  a Google Sheets URL, `"@tool:<id>"`, or a table value. `raw` keeps every cell a string; `delimiter` and
+     *  a Google Sheets URL, `"@tool:<id>"`, a table value, or a list of flat records (`[{ name, n }, …]`; a fetched
+     *  JSON body or a pointer holding one reads the same way). `raw` keeps every cell a string; `delimiter` and
      *  `header` override discovery for a CSV or a Sheet. Nothing is copied: a pointer's or a fetched URL's table is
      *  read-only, and `.copy()` gives one you can edit; a page table, a Sheet or a parse with options is yours to edit. A
-     *  second read never returns an edit. In a read-only survey a Sheet, or a URL not yet fetched, needs approval. */
+     *  second read never returns an edit. In a read-only survey a Sheet, a URL not yet fetched, or a list the
+     *  script did not build needs approval. */
     table(src: string | Element | FetchResult | Table | TableValue, opts?: { raw?: boolean; delimiter?: string; header?: boolean }): Promise<Table>;
     /** Resolve `src` once for the read-only dialect: `asks` (null, or why reading it needs the person) and `read`,
      *  which reads exactly the source `asks` judged, so a source the page shapes cannot change between the two. */
@@ -387,7 +415,8 @@ export interface MlApi {
     /** Offer tools to a run the person starts on this page: each `{ name, capabilities, description?, parameters?, summary? }`
      *  (`requiresApproval` is accepted and ignored). Replaces the last offer; `[]` withdraws it, and a refused offer clears
      *  it. Held for this document only. Rejects with `ml.offerTools refused: <why>.` With the setting "Survey the page from code instead of tools" on, a
-     *  run the person starts stores the offer; nothing in this build calls the tools. */
+     *  run the person starts stores the offer. A person-started run calls them as `ml.dynamicTools["@page"].<name>(args)`,
+     *  each call asked unless the person's own policy allows it. */
     offerTools(tools: unknown[]): Promise<{ offered: number }>;
     ps(): Promise<LoadedModel[]>;
     /** DEBUG DUMP of everything the resource panel derives its timeline from — the `__mlDebug` stream, the

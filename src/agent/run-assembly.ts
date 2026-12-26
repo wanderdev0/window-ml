@@ -17,9 +17,9 @@ import type { FramedFile } from "../attached-files";
 import type { StartRunPayload, RebuildConfig } from "../contract/contract-messages";
 import { promptSurfaceClause, promptSurfaceOf } from "./prompt-surface";
 import { stepBudget } from "./step-budget";
-import { UNATTENDED_EXEC_NOTE, UNATTENDED_PY_NOTE, AGENT_SYSTEM, CALL_TITLE_CLAUSE, VISION_CLAUSE, tooltokensClause, shadowClause, SHADOW_TRIGGER_TOOLS, IFRAME_CLAUSE, SHADOW_EXEC_NOTE, SELF_CLAUSE, LINKS_CLAUSE, MSG_LINKS_CLAUSE, PIPE_CLAUSE, PYTHON_CLAUSE, lifetimesClause, EXEC_COMPUTE_CLAUSE, shellClause, UNATTENDED_CLAUSE, NAV_OFF_CLAUSE, currentClause, STEP2_TOOLS, STEP2_CODE, HUD_PROSE_QUIET, HUD_PROSE_PROGRESS, framePrompt } from "./prompts";
+import { UNATTENDED_EXEC_NOTE, UNATTENDED_PY_NOTE, AGENT_SYSTEM, CALL_TITLE_CLAUSE, VISION_CLAUSE, tooltokensClause, shadowClause, SHADOW_TRIGGER_TOOLS, IFRAME_CLAUSE, SHADOW_EXEC_NOTE, SELF_CLAUSE, LINKS_CLAUSE, MSG_LINKS_CLAUSE, FILE_LINKS_CLAUSE, PIPE_CLAUSE, PYTHON_CLAUSE, lifetimesClause, EXEC_COMPUTE_CLAUSE, shellClause, HEAVY_COMPUTE_CLAUSE, UNATTENDED_CLAUSE, NAV_OFF_CLAUSE, currentClause, STEP2_TOOLS, STEP2_CODE, HUD_PROSE_QUIET, HUD_PROSE_PROGRESS, framePrompt } from "./prompts";
 import { buildDereferenceTool, withCodeSurvey, withComposeNote } from "../tools/tools";
-import { dropsFromOffer } from "../tools/tool-registry";
+import { dropsFromOffer, isBuiltinTool } from "../tools/tool-registry";
 import { PAGE_CONTEXT_HEAD } from "./output-clip";
 import { secretsSystemSection } from "../tools/secrets-docs-arm";
 import { DEFAULT_CONFIG } from "../contract/contract-config";
@@ -89,6 +89,9 @@ export interface AssemblyOptions {
     answer?: boolean;
     /** the person turned `ml.sh` on (the worker sets it for a run it builds): the prompt says terminal access may exist */
     shell?: boolean;
+    /** The run has `ml.current` (`readsCurrent`, sw-runs.ts): the WORKER sets it, for a run it starts for the person. A page's
+     *  run never does, so its prompt does not name the member. */
+    current?: boolean;
     /** The person turned `functionSurface` on. The WORKER sets it, from the settings, for a run it builds; a page's run
      *  never does. Tools whose registry `fn` form the run can call from code leave the offer (`dropsFromOffer`). */
     functionSurface?: boolean;
@@ -133,7 +136,7 @@ export interface AssembledRun {
  * @param opts what the run should contain
  * @returns the assembled run
  */
-export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, extraTools = [], serverTools = [], commanderTools = false, system = null, systemAppend = null, model = null, vision = null, unattended = false, navigate = true, crossOrigin = false, toolTokens = false, answer = false, shell = false, functionSurface = false, images = [] }: AssemblyOptions = {}): Promise<AssembledRun> {
+export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, extraTools = [], serverTools = [], commanderTools = false, system = null, systemAppend = null, model = null, vision = null, unattended = false, navigate = true, crossOrigin = false, toolTokens = false, answer = false, shell = false, current = false, functionSurface = false, images = [] }: AssemblyOptions = {}): Promise<AssembledRun> {
     let toolset = [...(tools || ml.domTools || []), ...extraTools];
     // `answer` is for a CALLER that wants elements or a curated block back (`AgentResult.elements`), not for a person
     // reading the reply, which embeds outputs inline. So the default kit leaves it out unless asked; a `tools` list
@@ -313,7 +316,7 @@ export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, 
     const systemPrompt = composeSystemPrompt({
         system, systemAppend, names, vision: hasCap("vision"), toolTokens, answer: !!byName.answer, pierceClosed,
         pipe: toolset.some(t => !!(t.parameters?.properties as Record<string, unknown> | undefined)?.pipe),
-        current: !!(selfIntro && autoRO), unattended, navigate, shell, codeSurvey, ...lifetimeFigures(agentCfg),
+        current: !!(current && selfIntro && autoRO), unattended, navigate, shell, codeSurvey, ...lifetimeFigures(agentCfg),
     });
 
     return {
@@ -428,6 +431,9 @@ export function composeSystemPrompt(f: PromptFacts): string {
         }
         if (has("agent_api_docs")) systemPrompt += SELF_CLAUSE + LINKS_CLAUSE;
         systemPrompt += MSG_LINKS_CLAUSE;   // a link to its own earlier answer needs no docs (LINKS.md, "Slice 3")
+        // A link to a file, only where the run's code can name a `/files/` path (LINKS.md, "Slice 4a"): a Python cell reads
+        // them in every run, an `exec` only through `ml.fs`, which the read-only dialect an unattended run is held to lacks.
+        if (has("python_exec") || (has("exec") && !f.unattended)) systemPrompt += FILE_LINKS_CLAUSE;
         // The pipe dialect, ONCE, when anything in this toolset actually takes a `pipe`. Detected
         // from the SCHEMA rather than a list of tool names, so a new tool that grows a `pipe`
         // parameter is covered without anyone remembering this line — and a toolset with none of
@@ -445,7 +451,10 @@ export function composeSystemPrompt(f: PromptFacts): string {
         if (f.current && has("exec")) systemPrompt += currentClause(has("agent_api_docs"));
         // Terminal access, only where the person turned it on and an `exec` script can reach it. The check on `ml.current` is named
         // only when the run has one: with self-introspection off there is no `ml.current` to read.
-        if (f.shell && has("exec")) systemPrompt += shellClause(has("agent_api_docs"), !!f.current);
+        if (f.shell && has("exec")) {
+            systemPrompt += shellClause(has("agent_api_docs"), !!f.current);
+            if (has("python_exec")) systemPrompt += HEAVY_COMPUTE_CLAUSE;
+        }
         // Headless run: tell the model upfront it's unattended (read-only only), so it doesn't
         // waste steps attempting clicks/typing/mutations that the gate below will just refuse.
         if (f.unattended) systemPrompt += UNATTENDED_CLAUSE;
@@ -460,12 +469,13 @@ export function composeSystemPrompt(f: PromptFacts): string {
 
 /**
  * The system prompt for a run the PAGE hosts: without the self-introspection clause, since a page-hosted survey has no
- * `ml.current` (it would be the run's context in the page's realm). A prompt without the clause is returned as is.
+ * `ml.current` (it would be the run's context in the page's realm), and without the file-links sentence, since it has no
+ * `/files/`. A prompt without them is returned as is.
  * @param systemPrompt as `assembleRun` built it
  * @param toolset the run's tools, which decide the clause's exact text
  */
 export function withoutCurrentClause(systemPrompt: string, toolset: readonly MlTool[]): string {
-    return systemPrompt.replace(currentClause(toolset.some(t => t.name === "agent_api_docs")), "");
+    return systemPrompt.replace(currentClause(toolset.some(t => t.name === "agent_api_docs")), "").replace(FILE_LINKS_CLAUSE, "");
 }
 
 /**
@@ -589,13 +599,15 @@ export function rebuildFor(asm: AssembledRun, crossOrigin: boolean, builtBy?: "w
  * What of a run's rebuild-config may be posted to the page's window (content.ts relays an adopt as `ADOPT_RUN`, which
  * any script on the page reads). A page-built run's comes back as it is: the page made it. A worker's run (built by the
  * worker, or handed to it) names no model and no vision fact: its `look` and `locate` are the worker's (worker-look.ts,
- * worker-locate.ts), which read them from the worker's own copy, and the page answers their geometry only.
+ * worker-locate.ts), which read them from the worker's own copy, and the page answers their geometry only. Its tools are
+ * named only as far as they are the extension's own: a fresh page can rebuild no other, and a tool another site declared
+ * is not this page's to hear of.
  * @param rebuild the run's full rebuild-config, as the worker keeps it
  * @returns what the page is sent
  */
 export function pageRebuild(rebuild: RebuildConfig): RebuildConfig {
     if (rebuild.builtBy !== "worker") return rebuild;
-    return { ...rebuild, model: null, driverSees: false, visionModel: null, groundingModel: null };
+    return { ...rebuild, toolNames: (rebuild.toolNames ?? []).filter(isBuiltinTool), model: null, driverSees: false, visionModel: null, groundingModel: null };
 }
 
 /** How an assembled run is to be hosted: what the host decides rather than what assembly produced. */

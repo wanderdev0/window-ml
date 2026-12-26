@@ -2092,7 +2092,7 @@ const SHEET_EXPORT = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?
 
 /** A worker-built run on tab 7 (site.example, NOT approved) whose model calls python_exec with `args`, approved; the
  *  page attacks with `attack(bg)` while the sandbox runs the call. Returns what the sandbox was given and the page got. */
-async function pythonRun(args, attack) {
+async function pythonRun(args, attack, pageTable) {
     let turns = 0, bg, stolen;
     const runs = [];
     bg = loadBackground({
@@ -2116,7 +2116,7 @@ async function pythonRun(args, attack) {
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
             if (msg.payload.finish) return { result: "" };
-            if (msg.payload.pageRead) return { result: "", pageRead: { table: PAGE_TABLE } };
+            if (msg.payload.pageRead) return { result: "", pageRead: { table: pageTable ?? PAGE_TABLE } };
             if (msg.payload.name === "python_exec" && !msg.payload.renderOnly) return { result: "FROM THE PAGE" };
             return {};
         },
@@ -2126,8 +2126,23 @@ async function pythonRun(args, attack) {
     await flush(30);
     const toPage = bg.tabMessages.filter(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && m.payload.name === "python_exec" && !m.payload.renderOnly).map(([, m]) => m.payload);
     const pageReads = bg.tabMessages.filter(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && m.payload.pageRead).map(([, m]) => JSON.parse(JSON.stringify(m.payload.pageRead)));
-    return { runs, stolen, toPage, pageReads };
+    const shown = bg.tabMessages.filter(([, m]) => m.type === "ML_DEBUG_TO_PAGE" && !m.event?.pending && m.event?.renderIn?.tables).flatMap(([, m]) => [...m.event.renderIn.tables]);
+    return { runs, stolen, toPage, pageReads, shown };
 }
+test("a worker-run cell's page table is refused and nothing of it is drawn when the page says it is a part; with no mark or false it is read and drawn whole", T, async () => {
+    // Sent as JSON, as a message is: `undefined` is an answer with no mark at all.
+    for (const truncated of [true, undefined, "yes", 1, {}, false]) {
+        const { runs, shown } = await pythonRun({ code: `t = ml.table("table#sales")\nreturn 1` }, undefined, JSON.parse(JSON.stringify({ ...PAGE_TABLE, truncated })));
+        const said = `the page answered ${JSON.stringify(truncated)}`;
+        assert.equal(runs.length, 1, `positive control: the cell ran (${said})`);
+        const read = JSON.stringify(runs[0].read), whole = truncated === undefined || truncated === false;
+        assert.equal(shown.length, whole ? 1 : 0, said);
+        assert.equal(read.includes("NORTH FROM THE PAGE"), whole, `${said}: ${read.slice(0, 300)}`);
+        assert.equal(read.includes("the page did not hand over the whole table"), !whole, `${said}: ${read.slice(0, 300)}`);
+        if (whole) assert.deepEqual(["truncated" in shown[0], "rowCount" in shown[0]], [false, false], said);
+    }
+});
+
 /** The table the page answers a worker's `pageRead` with (worker-page-read.ts). */
 const PAGE_TABLE = { label: "table#sales", data: { kind: "rows", columns: ["region"], rows: [["NORTH FROM THE PAGE"]] } };
 const PAGE7 = { tab: { id: 7, url: SITE.url }, url: SITE.url, origin: "https://site.example", frameId: 0 };

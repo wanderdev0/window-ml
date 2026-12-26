@@ -9,7 +9,9 @@ import { useState, useEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { AnswerMedia, PkgRow } from "../contract/contract-render";
 import type { Status, AgentStep } from "./store";
-import { codeLineNumbers, sessionMap } from "./store";
+import { messageRefused } from "./sent-messages";
+import { codeLineNumbers, notTaken, rev, sessionMap, type Session } from "./store";
+import { SurfaceText } from "./visible-text";
 import { resolveTokenStep } from "../pointers/answer-tokens";
 import { scrollToStepSeq } from "./transcript/step-scroll";
 import type { CodeLinks } from "./code-links";
@@ -23,6 +25,9 @@ import { useCopy } from "./copy-hash";
 import { afterOwnAnimations } from "./after-animations";
 import { CodeProps, CodeBlock } from "./code-block";
 import { pkgCardRows } from "./card/pkg-card-view";
+import { made } from "./made";
+import { taskSeqOf } from "../task-asks";
+import type { Made } from "../input-made";
 
 export const DOT_TIP: Record<Status, string> = {
     pending: "In flight — waiting for the model to respond.",
@@ -40,7 +45,7 @@ export const DOT_TIP: Record<Status, string> = {
  *  block — which is to say behind a scroll and behind a disclosure. The dot is the thing the eye is already on.
  *  Same shape as the event lane's tip: the sentence, then a rule, then the figures. A row that is a STATE (a
  *  session's dot, a model's residency) passes neither and is unchanged. */
-export const Dot = ({ status, warn, hollow, tip, ts, ms }: {
+export const Dot = ({ status, warn, hollow, tip, ts, ms, bare, onOpen, onLook }: {
     status: Status; warn?: string;
     /** drawn as a ring, not a disc: the thing never happened (a call that was denied), as opposed to one that failed */
     hollow?: boolean;
@@ -50,8 +55,15 @@ export const Dot = ({ status, warn, hollow, tip, ts, ms }: {
     ts?: number;
     /** how long it took — the tool's own clock, not the step's (a step's time includes a human at a gate) */
     ms?: number;
-}) => (
-    <span class="tt">
+    /** the disc alone, for a control that names the state in words beside it: no tooltip, hidden from a screen reader */
+    bare?: boolean;
+    /** makes the dot a button, named by its tooltip's sentence; it must not be drawn inside another button */
+    onOpen?: () => void;
+    /** the button was pointed at or focused */
+    onLook?: () => void;
+}) => {
+    if (bare) return <span class={`dot ${warn ? "warn" : status}${hollow ? " hollow" : ""}`} aria-hidden="true" />;
+    const body = <>
         <span class={`dot ${warn ? "warn" : status}${hollow ? " hollow" : ""}`} />
         <span class="tt-pop left" role="tooltip">
             <span class="dot-tip-line"><span class={`tip-dot ${warn ? "warn" : status}${hollow ? " hollow" : ""}`} aria-hidden="true" />{warn ?? tip ?? DOT_TIP[status]}</span>
@@ -59,8 +71,11 @@ export const Dot = ({ status, warn, hollow, tip, ts, ms }: {
                 ? <span class="dot-when">{ts != null ? hhmmss(ts) : null}{ts != null && ms != null ? " · " : null}{ms != null ? <b>{fmtDur(ms)}</b> : null}</span>
                 : null}
         </span>
-    </span>
-);
+    </>;
+    return onOpen
+        ? <button type="button" class="tt dot-btn" aria-label={warn ?? tip ?? DOT_TIP[status]} onPointerEnter={onLook} onFocus={onLook} onClick={(e) => { e.stopPropagation(); onOpen(); }}>{body}</button>
+        : <span class="tt">{body}</span>;
+};
 
 /** What makes an address or `@tool:` pointer in code clickable in the panel: an address opens a tab through
  *  `services().openLink`, a pointer scrolls to the step of run `hash` that it names (none, with no `hash`), and the tip is
@@ -76,8 +91,9 @@ export const panelCodeLinks = (hash?: string): CodeLinks => ({
 });
 
 /** A code block as the panel draws one, with the panel's line-number setting and its cursor tooltip on a marked line, and
- *  an address or `@tool:` pointer in it clickable (`hash` is the run a pointer is resolved in). */
-export const Code = ({ hash, ...props }: CodeProps & { hash?: string }) => <CodeBlock {...props} lineNumbers={codeLineNumbers.value} markTip={cursorTipPlain} links={panelCodeLinks(hash)} />;
+ *  an address or `@tool:` pointer in it clickable (`hash` is the run a pointer is resolved in). `noLinks` leaves them text, for
+ *  outside text a person is reading rather than following. */
+export const Code = ({ hash, noLinks, ...props }: CodeProps & { hash?: string; noLinks?: boolean }) => <CodeBlock {...props} lineNumbers={codeLineNumbers.value} markTip={cursorTipPlain} links={noLinks ? undefined : panelCodeLinks(hash)} />;
 
 /** THE POINTER CHIP — the one shell every `@tool:` reference is drawn in: the copy chip under a step, the
  *  "revises" pill on a retry's diff, and whatever names a pointer next. It was a CSS copy for a while and
@@ -241,8 +257,11 @@ export const tokenHover = (s?: string): { onPointerEnter?: () => void; onPointer
 // (e.source === frame.contentWindow, unforgeable by the page) — forwards it to the background as
 // SET_APPROVAL. That authentication is the whole point: the decision is made HERE and the page can't
 // spoof it. Keyed by the run hash + the step's seq.
-export const sendApproval = (hash: string, seq: number, decision: boolean, persist = false, feedback?: string, ask?: string, files?: PkgRow[], rest?: boolean) =>
-    services().answerApproval(hash, seq, decision, persist, feedback, ask, files, rest);
+// `by` is what made the answer, given by a caller that awaited something since the person's event.
+export const sendApproval = (hash: string, seq: number, decision: boolean, persist = false, feedback?: string, ask?: string, files?: PkgRow[], rest?: boolean, by: Made | null = made()) => {
+    notTaken.delete(`${hash}:${seq}`);
+    services().answerApproval(hash, seq, decision, persist, feedback, ask, files, rest, by);
+};
 
 // The "https://host/*" host-permission pattern a step needs granted before it can run: a fetch_url's URL
 // (the background SW fetch needs the host) OR a navigate's destination (a cross-origin nav must RE-INJECT the
@@ -262,13 +281,15 @@ export function grantHostPattern(st: AgentStep): string | null {
 // already granted (no prompt), so it's safe to always try. Degrades gracefully: the approval is sent whether
 // or not the grant succeeds (a denied host just yields the tool's actionable "grant On all sites" error).
 export async function decideGate(st: AgentStep, hash: string, seq: number, ok: boolean, persist: boolean, feedback?: string): Promise<void> {
+    const by = made();   // before the permission request is awaited
+    notTaken.delete(`${hash}:${seq}`);
     if (ok) {
         const pat = grantHostPattern(st);
         const access = services().hostAccess;
-        if (pat && access) await access.request(pat);   // dismissed or unsupported → the fetch returns the actionable error
+        if (pat && access && (await services().mayDecide?.(by) ?? true)) await access.request(pat);   // dismissed or unsupported → the fetch returns the actionable error
     }
     // A python_install card's approval carries the rows the person was shown; the worker approves only those rows.
-    sendApproval(hash, seq, ok, persist, feedback, undefined, ok ? pkgCardRows(st.renderIn) : undefined);
+    sendApproval(hash, seq, ok, persist, feedback, undefined, ok ? pkgCardRows(st.renderIn) : undefined, undefined, by);
 }
 
 /** A tooltip that FOLLOWS THE CURSOR, for a trigger that is wide. The static `.tt`/`.tt-pop` layer anchors to
@@ -428,6 +449,39 @@ export const decidedSteps = new Set<string>();
 export const stepKey = (hash: string, seq: number) => `${hash}:${seq}`;
 /** The key a NESTED ask inside step `seq` is remembered under in {@link decidedSteps}. */
 export const askKey = (hash: string, seq: number, id: string) => `${stepKey(hash, seq)}#${id}`;
+
+/** What a session showed before a message's send flipped it to working. */
+const before = new WeakMap<Session, Pick<Session, "status" | "ended" | "lastTs">>();   // state: ui
+
+/** Show a session working from the moment its message is sent, remembering what it showed in case it is not taken. */
+export function showWorking(s: Session): void {
+    before.set(s, { status: s.status, ended: s.ended, lastTs: s.lastTs });
+    s.status = "pending"; s.lastTs = Date.now();
+}
+
+/**
+ * Take in the shell's `__mlNotTaken`: keep its text for the card or session it belongs to, and make that answerable again.
+ * @param n what was not taken: a step's answer (`hash` and `seq`), a start ask's (`requestId`), or a session action (`hash`, and `sent` for a message)
+ */
+export function answerNotTaken(n: { hash?: string; seq?: number; requestId?: string; text: string; sent?: number }): void {
+    messageRefused(n.sent, n.text);
+    const { hash, seq, requestId, text } = n;
+    const s = hash ? sessionMap.get(hash) : undefined;
+    if (requestId) notTaken.set(requestId, { text });
+    else if (hash && seq !== undefined) {
+        // The refusal names the step alone: a nested ask of it that is answered here and still pending is the one.
+        const asks = [...(s?.steps?.find((st) => st.seq === seq)?.asks ?? []), ...(s?.taskAsks ?? []).filter((a) => taskSeqOf(a) === seq)];
+        let ask = false;
+        for (const a of asks) if (a.state === "pending" && a.id && decidedSteps.delete(askKey(hash, seq, a.id))) ask = true;
+        if (!ask) decidedSteps.delete(stepKey(hash, seq));
+        notTaken.set(stepKey(hash, seq), { text, ask });
+    } else if (hash) {
+        notTaken.set(hash, { text });
+        const was = s && before.get(s);
+        if (s && was) { Object.assign(s, was); before.delete(s); }
+    }
+    rev.value++;
+}
 // An IMAGE that opens in the lightbox — every screenshot the panel draws (a `look`, a locate's marked crop,
 // a python figure) goes through this, so click-to-enlarge means the same thing everywhere.
 // No tooltip here on purpose: `cursor: zoom-in` is the standard affordance for
@@ -549,8 +603,8 @@ export function SheetChip({ id, label }: { id: string; label?: string }) {
     const name = label || fetched || "Google Sheet";
     return (
         <a class="tt sheet-chip" href={`https://docs.google.com/spreadsheets/d/${id}/edit`} target="_blank" rel="noopener" onClick={e => e.stopPropagation()}>
-            <IconSheet /><span class="sheet-chip-name">{name}</span>
-            <span class="tt-pop wrap left" role="tooltip">Google Sheet · {id}</span>
+            <IconSheet /><span class="sheet-chip-name"><SurfaceText text={name} line /></span>
+            <span class="tt-pop wrap left" role="tooltip">Google Sheet · <SurfaceText text={id} line /></span>
         </a>
     );
 }

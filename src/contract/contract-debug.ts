@@ -69,6 +69,9 @@ interface DebugBase {
      *  field's name for that field, or `"all"` for the stub that keeps only which event it is. Set on the WIRE to a
      *  remote device only; never in the store, an export or what the model reads. Absent: the event is whole. */
     omitted?: string[] | "all";
+    /** On a run's start and its ends as the worker writes them: a page was refused an end of this run once, so the worker
+     *  tells every end of it and a page's is dropped (sw-answer-gate.ts). Read only off the worker's own events. */
+    workerEnds?: true;
 }
 
 /** A chat turn STARTED. Emitted before the request goes out, so a turn is visible while it is still running
@@ -191,6 +194,22 @@ export interface LiveToolCall {
  *  supersedes the earlier one. Cleared when the step lands. */
 export interface DebugAgentTurn extends DebugBase { kind: "agent-turn"; step: number; localStep?: number; phases?: GenPhase[]; }
 
+/** One tool a page offered a run (`ml.offerTools`): the fields the run keeps, the page's own words. */
+export interface DebugOfferedTool {
+    name: string;
+    description?: string;
+    summary?: string;
+    parameters?: JsonSchema;
+    capabilities?: string[];
+}
+
+/** The tools a page offered a run the person started on it, and the origin of the document that offered them. Page text
+ *  throughout `tools`, with registered secrets replaced: draw it as data, never as markup. */
+export interface DebugPageTools {
+    origin: string;
+    tools: DebugOfferedTool[];
+}
+
 /** ml.agent runs: a run-start, one event per step (a thought OR a tool call +
  *  result), then a result. `elements` is a COUNT — real DOM nodes can't cross the
  *  window bus (they reach the console via onStep instead).
@@ -198,7 +217,7 @@ export interface DebugAgentTurn extends DebugBase { kind: "agent-turn"; step: nu
  *  `pageUrl`/`pageTitle` are where the run STARTED. Recorded because "which page" is close to a primary
  *  key when comparing runs, and was otherwise recoverable only by regexing it back out of the system
  *  prompt — prose, and only present when `env` was on. A run that navigates ends somewhere else. */
-export interface DebugAgentStart extends DebugBase { kind: "agent"; task: string; images?: string[]; /** how the task is shown when it is not what the person typed (contract-run.ts) */ display?: import("./contract-run").PromptDisplay; model: string | null; maxSteps: number; config: DebugAgentConfig; resumed?: boolean; pageUrl?: string; pageTitle?: string; }
+export interface DebugAgentStart extends DebugBase { kind: "agent"; /** what the page offered this run, as a session keeps it; only the worker writes it, and only when there was an offer */ pageTools?: DebugPageTools; task: string; images?: string[]; /** how the task is shown when it is not what the person typed (contract-run.ts) */ display?: import("./contract-run").PromptDisplay; model: string | null; maxSteps: number; config: DebugAgentConfig; resumed?: boolean; pageUrl?: string; pageTitle?: string; }
 
 /** Where a nested ask stands. `unattended`: the run had nobody to ask, so it was refused at once; `timeout`: nobody
  *  answered in time; `ended`: the run's turn ended while it waited; `limit`: the step had already asked too often; `moved`: its cell detached while it waited, and the
@@ -294,7 +313,8 @@ export interface StepAsk {
     taskEnd?: TaskAskEnd;
     /** Set when a policy added or changed while the ask waited answered it (`state` "allowed" or "denied"): the policy's
      *  label as stored, kept through the same scrub as `note`. Only the worker sets it, from its own re-judge; drawn on the
-     *  card and recorded in both exports; the call's outcome (`AskOutcome`) does not carry it. */
+     *  card and recorded in both exports; the call's outcome (`AskOutcome`) says only that a policy answered,
+     *  never which. */
     by?: { policy: string };
     /** Where in the step's code the call was made, while the ask waits; absent when the runtime could not tell (JavaScript
      *  cells, a call made from a frame that is not the cell's). DISPLAY ONLY ({@link AskSite}). Drawn, for a python_exec
@@ -460,6 +480,9 @@ export interface SubcallUsage { prompt: number; completion: number; calls: numbe
 /** An agent run ENDED, and how: an answer, the step cap, a cancel, or an error. Every run emits exactly one,
  *  which is what lets a reader tell a finished run from one whose page went away. */
 export interface DebugAgentResult extends DebugBase { kind: "agent-result"; summary: string; steps: number; hitCap: boolean; cancelled?: boolean; error?: string | null; answerMedia?: AnswerMedia[];
+    /** The refusal the page that started this turn was given in place of its answer, when it might no longer have it as the
+     *  turn ended (sw-answer-gate.ts). The worker writes it, and that page may write no end of its own for the turn. */
+    withheld?: string;
     /** the curated answer SET resolved to markdown (AgentResult.answer) — the card renders it when it carries a
      *  `@tool:` citation (a designated tool output, e.g. a table/image), which the plain summary can't show. */
     answer?: string; }
@@ -644,6 +667,10 @@ export interface TaskRow {
      *  with lifetime `survives`, never `orphaned`. */
     status: "running" | "done" | "failed" | "cancelled" | "orphaned";
     startedMs: number;
+    /** The id of the task this one waits for, while `status` is `running`: nothing of it has run, and `startedMs` is when it
+     *  was queued. Absent once it starts or ends. A field rather than a status, so a client that does not know it still
+     *  reads the row. */
+    queuedBehind?: string;
     /** `session` is the runtime:hash key (split on the LAST ':'). A live session's header reads its title from the session
      *  list; when `gone`, the header uses `title`, the last known title, drawn as text, null if none was known. */
     owner: { session: string; run: string; step: number | null; gone: boolean; title: string | null };
@@ -654,6 +681,11 @@ export interface TaskRow {
     /** What Stop really does; the UI owns the words. */
     stopCost: "kills-process" | "may-reset-python" | "aborts-request" | "stops-waiting";
 }
+
+/** What the person's Stop on one task answers (TASK_CANCEL). `owed`: the client sent `ifQueued` (it skipped the confirm
+ *  because its row showed the task queued) and the task had started by the time the worker read it, so nothing was stopped
+ *  and the confirm is still to be asked. An older worker never sends it. */
+export interface TaskStopAnswer { confirmed: boolean; owed?: "may-reset-python" }
 
 /** What the feed answers: every task the runtime holds, sorted by session then newest start first, and the runtime's clock
  *  when it answered (epoch ms). */

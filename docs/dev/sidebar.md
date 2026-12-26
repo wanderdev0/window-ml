@@ -119,9 +119,9 @@ test in `tests/e2e/site-access.spec.mjs` (attack 17): a root through the host, a
 or `composedPath()`, a mutation record, focus, the selection or a hit test; the card's iframe (a frame in a shadow tree is
 not in `window.frames` either); a `:host` rule inside a root (`review-look.spec.mjs`). Two paths that bypassed the
 closed root are shut with it: the app posting its theme to `window.parent` (the page heard it and got the frame's window
-as the message source; it goes through `toHost` now, 16e), and the page-started `CDP_SHADOW_RESOLVE`, which pierces closed
-roots and now skips a root whose host has one of our ids (`isOwnUiId`, `ids.ts`) or which holds the shell's stylesheet
-(`SB_STYLE`): the host's id is the page's to rename, the inside of our root is not (17c). Nothing in our roots starts a
+as the message source; it goes through `toHost` now, 16e), and the debugger's shadow resolver, which pierces closed
+roots and skips a root whose host has one of our ids (`isOwnUiId`, `ids.ts`) or which holds the shell's stylesheet
+(`SB_STYLE`): the host's id is the page's to rename, the inside of our root is not (17c); since then no page can start that resolver at all. Nothing in our roots starts a
 drag or a text selection (`NO_DRAG_CSS`, and the lightbox image is not draggable): the page's capture listener reads a
 drag's `dataTransfer` at `dragstart`, which a closed root does not retarget (17d). The DOM tools never see inside our UI either:
 they pierce open roots and the closed roots `shadow-patch.ts` captures in the MAIN world, and ours are attached in the
@@ -242,6 +242,16 @@ draws nothing.
   person's (`agent-person`, a run it built) has its gates take the card's focus; any other run's, a run whose mark went
   missing included, take none (Q15, fails closed). A site's `agent-wait` puts its prompt, labelled "The site asks: ({origin})", over
   the reply box (`SiteWaitPrompt`); an `agent-note` is one dim line in the step list.
+
+## Keys on an approval card
+
+Whose key it is, is decided by what has the focus on the card (`card/card-keys.ts`):
+
+- A text box keeps Enter and Space as typing.
+- A button, a link or another control is pressed by the browser, and the card adds nothing. A held Enter presses it once.
+- With neither focused, a scrolling region included, Enter accepts and Space does nothing.
+- Accepting and keeping each take a new press: a key held down from one card does not answer the next.
+- Escape denies and ⌘/Ctrl+K keeps, wherever the focus is. While the note field is open none of these apply.
 
 ## Mermaid diagrams in model text
 

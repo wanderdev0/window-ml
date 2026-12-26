@@ -16,7 +16,7 @@ import type { MlApi, AgentOptions, MlAgentHandle, ApprovalRequest, RebuildConfig
 import { setPierceClosedShadow } from "../dom/dom";
 import { AgentHandle } from "./ml-agent";
 import { registerRun, finishDelegatedRun, failDelegatedRun } from "../agent/run-delegation";
-import { suspiciousArgsWarning } from "../agent/security";
+import { suspiciousArgsWarning, visibleControlsLine } from "../agent/security";
 
 /**
  * A stateful agent session — the agent analogue of {@link module:ml.createChat}. Two primitives:
@@ -103,7 +103,7 @@ export const approveOnce = function(this: MlApi): (req: ApprovalRequest) => bool
         catch { key = tool + " " + String(args); }
         if (!(key in remembered)) {
             remembered[key] = (typeof window.confirm === "function") && window.confirm(
-                `${suspiciousArgsWarning(args)}window.ml agent wants to run "${tool}":\n\n${renderArgs(args)}\n\n` +
+                `${suspiciousArgsWarning(args)}window.ml agent wants to run "${visibleControlsLine(tool)}":\n\n${renderArgs(args)}\n\n` +
                 `Allow this call? (an identical repeat won't ask again)`
             );
         }
@@ -151,7 +151,7 @@ export const _adoptRun = function(this: MlApi, runId: string, rebuild: RebuildCo
     setCdpEnabled(!!rebuild.cdp);
     const toolset = this._rebuildToolset(rebuild);
     const model = rebuild.model ?? null, driverSees = !!rebuild.driverSees, visionModel = rebuild.visionModel ?? null;
-    registerRun(runId, toolset, model, driverSees, visionModel);
+    registerRun(runId, toolset, model, driverSees, visionModel, rebuild.builtBy === "worker");
     // A run the WORKER built is driven from the worker only (sw-run-start.ts), which refuses a turn from a page: a
     // resume handle here would be a path that can never work.
     if (rebuild.builtBy === "worker") return;

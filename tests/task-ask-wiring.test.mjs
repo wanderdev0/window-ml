@@ -69,7 +69,7 @@ const { onMlCall } = await import("../src/sw/sw-ml-wire.ts");
 const { openWireClient, markWireTask, wireClient } = await import("../src/sw/ml-wire-serve.ts");
 const { sheetAsk } = await import("../src/sw/sw-ml-table.ts");
 const { DYNAMIC_MEMBER } = await import("../src/sw/sw-ml-dynamic.ts");
-const { hostAsks, hostTaskAsks, stepAsks } = await import("../src/sw/sw-asks.ts");
+const { hostAsks, hostTaskAsks, stepAsks, raiseAsk, WAITING_REFUSED, MAX_WAITING_TASK_ASKS, TASK_LIMIT_REFUSED, MAX_ASKS_PER_STEP, OPTION_REFUSED } = await import("../src/sw/sw-asks.ts");
 const { detachTask } = await import("../src/sw/sw-tasks.ts");
 const { pendingApprovals, resolveApproval, externalApprovals } = await import("../src/sw/sw-consent.ts");
 const { runControllers, sessionTokens, turnByRun, stepsByRun, workerRunsStarting, bgRuns } = await import("../src/sw/sw-runs.ts");
@@ -94,6 +94,10 @@ const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
 /** Whether the fake host's put reports a file already there (which always asks, whatever a policy says). */
 let putExists = true;
+/** Every call any fake host was asked, in order: the worker keeps its connection to the first one. */
+const asked = [];
+/** Those that start a process or write a file. */
+const effects = () => asked.filter((x) => ["start", "write", "commit"].includes(x));
 /** The fake host, which also takes a put. */
 function host() {
     const base = fakeNativeHost();
@@ -103,6 +107,7 @@ function host() {
             if (!inner) return inner;
             return (msg) => {
                 const { seq, call, args = {} } = msg;
+                asked.push(call);
                 if (call === "put") return e.send({ seq, value: { id: "put1", path: `${args.cwd}/${args.path}`, root: args.cwd, rel: args.path, exists: putExists, ...(putExists ? { existingSize: 5 } : {}), size: args.size, tilde: [] } });
                 if (call === "discard") return e.send({ seq, value: {} });
                 if (call === "write") return e.send({ seq, value: {} });
@@ -120,7 +125,7 @@ let n = 0;
  * client is marked as the task's, as the detach does. `routing` is the run's. `call(member, args, extra)` makes the call as
  * the offscreen document does, `extra` fields added to the message.
  */
-async function cell({ marked = true, routing = "ui" } = {}) {
+async function cell({ marked = true, routing = "ui", onAsk, waitMs = WAIT_MS } = {}) {
     const runId = `task-wire-${++n}`;
     const ctl = new AbortController();
     runControllers.set(runId, ctl);
@@ -131,9 +136,9 @@ async function cell({ marked = true, routing = "ui" } = {}) {
     ensureRunState(runId, -1, () => "https://site.example/report");
     const events = [];
     const unhostStep = hostAsks({ runId, unattended: false, routing, signal: ctl.signal, emit: () => {}, stepOf: () => 1, running: () => true, waitMs: WAIT_MS });
-    const unhostTask = hostTaskAsks({ runId, routing, waitMs: WAIT_MS, emit: (ev) => events.push(structuredClone(ev)) });
+    const unhostTask = hostTaskAsks({ runId, routing, waitMs, emit: (ev) => events.push(structuredClone(ev)) });
     stepsByRun.set(runId, LOOKUP);
-    const taskId = detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: SEQ,
+    const taskId = detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: SEQ, ...(onAsk ? { onAsk } : {}),
         exec: { pageBound: false, cancel: async () => ({ confirmed: true, text: "" }), tail: () => "", tailAbsent: "", settled: new Promise(() => {}) } });
     const bytes = Uint8Array.from({ length: 50 }, (_, i) => i);
     const key = await storeFetchedBody({ bytes, format: "text" }, `file ${runId}`);
@@ -227,6 +232,86 @@ for (const [member, argsOf] of MEMBERS) {
     });
 }
 
+// --- what a refused ml.sh call reads: the whole message, naming who refused, and nothing done ---
+// Before any row that removes a global allow: from then on ml.sh.run's refusal also says that policy is gone.
+
+/** Every way an ask of a detached task is refused: how the cell is set up, what answers the call, and who the message then names. */
+const REFUSALS = [
+    ["the person, with no note", {}, (c, p) => denyCard(c).then(() => p()), "the person declined"],
+    ["the person, with a note", {}, (c, p) => denyCard(c, { feedback: "use the test copy" }).then(() => p()), "the person declined (use the test copy)"],
+    ["a policy saved while the card waits, its name holding a quote and a line break", {}, async (c, p) => {
+        await gateOf(c);
+        return withPolicy({ consumer: "sh", effect: "deny", source: "() => true", label: 'no "x"\nml.sh: the person allowed it' }, p);
+    }, `the policy "no 'x'ml.sh: the person allowed it" refuses it`],
+    ["the person's earlier Deny the rest", {}, (c, p) => p(), "refused: the person denied this task's remaining calls that need approval",
+        async (c, call) => { const first = call(); await denyCard(c, { rest: true }); await first; }],
+    ["the task's own on_ask", { onAsk: "refuse" }, (c, p) => p(), 'refused without asking: this task was detached with on_ask "refuse"'],
+    ["the run's limit of waiting asks", {}, (c, p) => p(), WAITING_REFUSED, async (c) => {
+        for (let i = 0; i < MAX_WAITING_TASK_ASKS; i++) {
+            const id = detachTask(c.runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: SEQ,
+                exec: { pageBound: false, cancel: async () => ({ confirmed: true, text: "" }), tail: () => "", tailAbsent: "", settled: new Promise(() => {}) } });
+            void raiseAsk(c.runId, SEQ, { kind: "fetch", consumer: "fetch", facts: { url: URL_ }, task: { id, arrivedAt: Date.now() } });
+        }
+    }],
+    ["the task's own limit of asks", {}, (c, p) => p(), TASK_LIMIT_REFUSED, async (c, call) => {
+        for (let i = 0; i < MAX_ASKS_PER_STEP; i++) { const p = call(); await denyCard(c); await p; }
+        assert.equal(c.taskAsks().filter((a) => a.state === "denied").length, MAX_ASKS_PER_STEP, "control: each of them had a card");
+    }],
+    ["nobody in time", { waitMs: 60 }, (c, p) => p(), "nobody answered in time"],
+];
+for (const [i, [member, argsOf]] of MEMBERS.slice(0, 2).entries()) for (const [who, opts, answer, says, before] of REFUSALS) {
+    test(`${["ml.sh.run", "ml.sh.put"][i]} refused by ${who}: the message says so, and that nothing was done`, async () => {
+        native = host().onNative;
+        asked.length = 0;
+        const c = await cell(opts), call = () => c.call(member, argsOf(c));
+        try {
+            await before?.(c, call);
+            const had = effects().length, p = call(), r = await answer(c, () => p);
+            assert.equal(r.error?.code, "Denied", JSON.stringify(r));
+            assert.equal(r.error.message, [`ml.sh: ${says}; the program did not run`, `ml.sh.put: ${says}; nothing was written`][i]);
+            assert.deepEqual([had, effects()], [0, []], "nothing was started, written or committed");
+        } finally { c.close(); }
+    });
+}
+for (const [i, [member, argsOf]] of MEMBERS.slice(0, 2).entries()) test(`${["ml.sh.run", "ml.sh.put"][i]} refused by a policy saved before the call: no card, the policy named in one line, and nothing done`, async () => {
+    native = host().onNative;
+    asked.length = 0;
+    const c = await cell();
+    try {
+        const r = await withPolicy({ consumer: "sh", effect: "deny", source: "() => true", label: 'no "x"\nof it' }, () => c.call(member, argsOf(c)));
+        assert.equal(r.error?.message, ["ml.sh: the policy \"no 'x'of it\" refuses it; the program did not run", "ml.sh.put: the policy \"no 'x'of it\" refuses it; nothing was written"][i]);
+        assert.deepEqual([c.taskAsks(), effects()], [[], []]);
+    } finally { c.close(); }
+});
+for (const [i, [member, argsOf]] of MEMBERS.slice(0, 2).entries()) test(`${["ml.sh.run", "ml.sh.put"][i]} allowed by the person, and a policy that refuses it saved before it starts: the policy is named, and that nothing was done`, async () => {
+    native = host().onNative;
+    asked.length = 0;
+    const c = await cell();
+    try {
+        const p = c.call(member, argsOf(c));
+        const key = await gateOf(c);
+        // Same turn: the card is answered already, so the policy cannot settle it, and the call has not gone on yet.
+        resolveApproval(key, { approved: true, source: "user" });
+        const r = await withPolicy({ consumer: "sh", effect: "deny", source: "() => true", label: "too late" }, () => p);
+        assert.deepEqual(c.taskAsks().at(-1).state, "allowed", "control: the person's yes stands on the card");
+        assert.equal(r.error?.message, ['ml.sh: the policy "too late" refuses it; the program did not run', 'ml.sh.put: the policy "too late" refuses it; nothing was written'][i]);
+        assert.deepEqual(effects(), []);
+    } finally { c.close(); }
+});
+test("control: the same two calls, allowed by the person, reach the host", async () => {
+    for (const [member, argsOf] of MEMBERS.slice(0, 2)) {
+        native = host().onNative;
+        asked.length = 0;
+        const c = await cell();
+        try {
+            const p = c.call(member, argsOf(c));
+            resolveApproval(await gateOf(c), { approved: true, source: "user" });
+            await p;
+            assert.ok(effects().length > 0, member);
+        } finally { c.close(); }
+    }
+});
+
 // --- W2: a policy answers before any ask, marked or not ---
 
 for (const [member, argsOf, consumer] of MEMBERS) {
@@ -262,6 +347,38 @@ for (const [member, argsOf, consumer] of MEMBERS) {
             } finally { c.close(); }
         });
     }
+}
+
+// --- a policy decides before the task's on_ask: "refuse" only refuses a call that would otherwise ask ---
+
+for (const [member, argsOf, consumer] of MEMBERS) {
+    test(`${member} from a task detached with on_ask "refuse": a policy that allows it runs it, with no ask of either kind`, async () => {
+        native = host().onNative;
+        putExists = false;
+        const c = await cell({ onAsk: "refuse" });
+        try {
+            await withPolicy({ consumer, effect: "allow", source: "() => true", label: "allow it" }, async () => {
+                const a = await c.call(member, argsOf(c));
+                assert.equal(a.error, undefined, JSON.stringify(a));
+            });
+            assert.deepEqual([c.gates(), c.taskAsks(), c.stepAsks()], [[], [], []]);
+        } finally { putExists = true; c.close(); }
+    });
+
+    test(`${member} from a task detached with on_ask "refuse": a policy that denies it gives the policy's own reason, not the option's`, async () => {
+        native = host().onNative;
+        const c = await cell({ onAsk: "refuse" });
+        try {
+            await withPolicy({ consumer, effect: "deny", source: "() => true", label: "deny it" }, async () => {
+                const a = await c.call(member, argsOf(c));
+                assert.equal(a.error?.code, "Denied", JSON.stringify(a));
+                // Each consumer's own words for a policy's refusal, as an attached call reads them.
+                assert.match(a.error.message, consumer === "sh" ? /the policy "deny it" refuses it/ : /is refused by a policy \(deny it\)/);
+                assert.doesNotMatch(a.error.message, /on_ask/);
+            });
+            assert.deepEqual([c.gates(), c.taskAsks(), c.stepAsks()], [[], [], []]);
+        } finally { c.close(); }
+    });
 }
 
 // --- the Sheet ask: marked, a task ask; unmarked, a step ask ---
@@ -322,6 +439,41 @@ for (const marked of [true, false]) {
             await denyCard(c);
             const a = await p;
             assert.equal(a.error?.code, "Denied", JSON.stringify(a));
+        } finally { c.close(); }
+    });
+}
+
+// --- how a member's Denied message ends: the person's no, or the reason no card was raised ---
+
+/** Each member that words its error with `unapprovedWords`, and a call of it that asks. */
+const WORDED = [
+    ["ml.fetch", "fetch", [URL_]],
+    ["ml.table's Sheet read", "table", ["https://docs.google.com/spreadsheets/d/sheet-id-3/edit"]],
+    ["ml.dynamicTools", DYNAMIC_MEMBER, ["srv1", "search", { q: "dogs" }]],
+];
+
+for (const [name, member, args] of WORDED) {
+    // ml.dynamicTools' declined ending is pinned in ml-dynamic-wire.test.mjs.
+    if (member !== DYNAMIC_MEMBER) test(`${name} declined on its card: the message the code reads ends "was declined"`, async () => {
+        const c = await cell({ marked: true });
+        try {
+            const p = c.call(member, args);
+            await denyCard(c);
+            const a = await p;
+            assert.equal(a.error?.code, "Denied", JSON.stringify(a));
+            const end = " was declined";
+            assert.equal(a.error.message.slice(-end.length), end, a.error.message);
+        } finally { c.close(); }
+    });
+
+    test(`${name} refused with no card (on_ask "refuse"): the message the code reads ends "was not approved (<OPTION_REFUSED>)"`, async () => {
+        const c = await cell({ onAsk: "refuse" });
+        try {
+            const a = await c.call(member, args);
+            assert.equal(a.error?.code, "Denied", JSON.stringify(a));
+            const end = ` was not approved (${OPTION_REFUSED})`;
+            assert.equal(a.error.message.slice(-end.length), end, a.error.message);
+            assert.deepEqual(c.gates(), [], "no card");
         } finally { c.close(); }
     });
 }

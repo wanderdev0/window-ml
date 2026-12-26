@@ -62,13 +62,15 @@ export interface AgentNode {
  *  only when the path holds that version when the put is applied (null: holds nothing), else the commit is EAGAIN: the
  *  splice of a fake read the file before the transaction (SECRET_HANDLES.md, rulings 100 and 101). A put with `copyOf`
  *  is a copy: `copyOf` is the stored file whose bytes `data` are, a path under `agent/` the store holds, asked of the
- *  hide predicate as the put's own path is. */
+ *  hide predicate as the put's own path is. A rename with `noReplace` is EEXIST when anything at all is at `to`, itself
+ *  included, asked inside the transaction: the person's rename (FILE_MANAGE.md). Without it a rename replaces a file or an
+ *  empty folder, as POSIX does and as `ml.fs` and Python rely on. */
 export type AgentOp =
     | { op: "put"; path: string; data: Blob; ifVersion?: string | null; copyOf?: string }
     | { op: "mkdir"; path: string }
     | { op: "rmdir"; path: string }
     | { op: "unlink"; path: string }
-    | { op: "rename"; from: string; to: string };
+    | { op: "rename"; from: string; to: string; noReplace?: true };
 
 /**
  * Whether a path under `agent/` (relative to it, `d/x.txt`) is hidden: the reader's hide rule bound to one session's list
@@ -256,12 +258,15 @@ export class AgentFiles {
      * `scopes` names the open cells the commit belongs to: each records, at its first touch of a file, the file as it found
      * it, in the same transaction (FILE_ATTACHMENTS.md, "A cell's edits as diffs"); with none, every scope's row of a path
      * the commit touches is marked shared.
+     * `removeHidden` lets this commit's `unlink`s and `rmdir`s take a hidden node: the person's own delete, and no other
+     * caller (FILE_MANAGE.md, "Hidden and masked rows"). Every other op is still asked of `hidden`, and a hidden file it
+     * removes leaves no copy behind for an open cell.
      * @throws {AgentFilesError} the first change what is stored refuses; EACCES, naming the path, for a hidden node;
  *  ENOSPC, naming the last file put, past `maxBytes`; EAGAIN, naming the path, when a put's `ifVersion` is not what the
  *  path holds; EINVAL, naming it, for a `copyOf` that is not a path under `agent/`
      * @throws {TypeError} when `opts.hidden` is not a function
      */
-    async commit(session: string, ops: readonly AgentOp[], opts: { hidden: HidePredicate; maxBytes?: number; scopes?: readonly string[] }): Promise<void> {
+    async commit(session: string, ops: readonly AgentOp[], opts: { hidden: HidePredicate; maxBytes?: number; scopes?: readonly string[]; removeHidden?: true }): Promise<void> {
         const pred = (opts as { hidden?: unknown } | undefined)?.hidden;
         if (typeof pred !== "function") throw new TypeError("AgentFiles.commit: no hide predicate");
         if (!ops.length) return;
@@ -270,6 +275,7 @@ export class AgentFiles {
             try { hidden = (pred as HidePredicate)(p); } catch { hidden = true; }
             if (hidden !== false) throw new AgentFilesError("EACCES", p);
         };
+        const guardRemoval = opts.removeHidden === true ? () => {} : guard;
         const scopes = [...new Set(opts.scopes ?? [])];
         const db = await this.open();
         const tx = db.transaction([NODES, BLOBS, CELLS, BEFORE], "readwrite");
@@ -360,14 +366,14 @@ export class AgentFiles {
                     nodes.put({ session, path: o.path, parent: parentOf(o.path), kind: "dir", size: 0, mtimeMs: at, birthtimeMs: at } satisfies AgentNode);
                 } else if (o.op === "rmdir") {
                     // A folder is removed only empty: a recursive remove reaches the store one node at a time.
-                    guard(o.path);
+                    guardRemoval(o.path);
                     const d = await get(o.path);
                     if (!d) throw new AgentFilesError("ENOENT", o.path);
                     if (d.kind !== "dir") throw new AgentFilesError("ENOTDIR", o.path);
                     if (await hasKids(o.path)) throw new AgentFilesError("ENOTEMPTY", o.path);
                     nodes.delete([session, o.path]);
                 } else if (o.op === "unlink") {
-                    guard(o.path);
+                    guardRemoval(o.path);
                     const f = await get(o.path);
                     if (!f) throw new AgentFilesError("ENOENT", o.path);
                     if (f.kind === "dir") throw new AgentFilesError("EISDIR", o.path);
@@ -380,6 +386,7 @@ export class AgentFiles {
                     guard(to);
                     const src = await get(from);
                     if (!src) throw new AgentFilesError("ENOENT", from);
+                    if (o.noReplace && await get(to)) throw new AgentFilesError("EEXIST", to);
                     if (from === to) continue;
                     if (to.startsWith(from + "/")) throw new AgentFilesError("EINVAL", to);
                     await dirOk(parentOf(to));

@@ -2,6 +2,7 @@
 // served over the `ml-sessions` port to extension pages (session-server.ts). background.ts feeds it from the same
 // places that feed the DevTools panel, so the index holds what a panel would show for every tab at once
 // (docs/dev/chat-page.md §The local index).
+import { holdSessionsPort, inputMadeCommand, inputMarkBackOn } from "./trusted-window";
 import { forgetFilesLost } from "./sw-files-lost";
 import { addFilesRule, removeFilesRule } from "./sw-files-hide";
 import { listSessionFiles } from "./sw-files-list";
@@ -9,11 +10,14 @@ import { thumbnailSessionFile } from "./sw-files-thumb";
 import { hintMountsTouched, panelMounts } from "./sw-files-mounts";
 import { setOnCallEnd } from "./sw-shell-call";
 import { previewSessionFile } from "./sw-files-preview";
+import { deleteSessionFile, renameSessionFile } from "./sw-files-manage";
+import { readSessionFile } from "./sw-files-read";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
 import { HASH_RE, hintSession, type SentFile } from "../contract/contract-run";
 import { FilesRefused, isPdfFile, pdfToPageRun, textFiles } from "../attached-files";
 import { type MlDebugEvent } from "../contract/contract-debug";
+import { createReadback, STILL_STARTING, WAITS_FOR_READBACK } from "../session/readback";
 import { createCommandHandler, THIS_BROWSER, type CommandDeps, type PageOutcome } from "../session/session-commands";
 import { cancelBackgroundChat, configureBackgroundChats, forgetBackgroundChat, isBackgroundChat, releaseEvictedChatFiles, sendBackgroundChat, setBackgroundChatModel, startBackgroundChat } from "./sw-chat";
 import { readStoredText, releaseSessionValues, storeHeld } from "./sw-values";
@@ -35,8 +39,9 @@ import { bindCrashRows } from "./sw-crash-rows";
 import { bindTaskFeed } from "./sw-task-feed";
 import { bindRunRows } from "./run-covered";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
-import { bgRuns, deleteRun, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
-import { detachRun, moveRun, setOnDetached, setOnPlaced } from "./move-run";
+import { endWithheld, beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
+import { detachRun, letGo, MOVE_OTHER_SITE, moveRun, noteOtherSite, setOnDetached, setOnPlaced } from "./move-run";
+import { onAskedSite, placedDocument } from "./adopt-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
 import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
@@ -52,17 +57,18 @@ import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscr
 import { forgetAgentFiles } from "./sw-agent-files";
 import { readPdfOffscreen } from "./sw-attach";
 import type { PdfMessage } from "../pdf/pdf-wire";
-import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource } from "./sw-python";
+import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource, setSavedPayloadSource } from "./sw-python";
 import { resumePython } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
-import { tabNow } from "./top-frame";
+import { tabNow, topFrame } from "./top-frame";
 import { browserSession } from "./browser-session";
 import { cancelRelease, releaseRun } from "./sw-release";
 import { endTasks } from "./sw-tasks";
 import { recordHousekeeping, senderOrigin } from "./sw-housekeeping";
 import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
 import { afterTabEvents, pageHashFor, tabOriginOf } from "./page-session-map";
-import { pageBuilder } from "./page-route";
+import { MovedDuringSend, pageBuilder, RUN_CHANGED_TABS, RUN_CHANGED_TABS_CONTINUE, TurnNotHosted } from "./page-route";
+import { TurnRefused } from "../session/turn-refused";
 import { archiveCall, lastFolderReport, onFolderChange, scheduleFolderSync, syncFolder } from "./sw-archive";
 import { archiveCompactionJob, archiveImageCompactor, compactionJob, compactionPaused, imageCompactor } from "./sw-image-compact";
 import { defineJob } from "../job-registry";
@@ -175,7 +181,7 @@ function localRuntime(): RuntimeInfo {
         // backend behind it); `pythonBench` is MEASURED, because a checkout without the wheels builds a bundle whose
         // bench would fail at run time. `localSettings`: this browser's pages may edit its settings, which only the
         // extension's own pages can (a phone over the hub reports the capability and holds nothing to edit with).
-        capabilities: { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: utilityModelSet, persistence: !!sessionStore, resourcePanel: true, pythonBench: pythonBundled, localSettings: true, switchModel: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin, attachFiles: true, attachPdf: true, listFiles: true, fileThumbnails: true, filePreview: true, ...archiveCapability(), ...blankStartCapability(), ...shellCapabilities(), ...(attentionCodes().length ? { attention: attentionCodes() } : {}) },
+        capabilities: { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: utilityModelSet, persistence: !!sessionStore, resourcePanel: true, pythonBench: pythonBundled, localSettings: true, switchModel: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin, attachFiles: true, attachPdf: true, listFiles: true, fileThumbnails: true, filePreview: true, manageFiles: true, readFiles: true, ...archiveCapability(), ...blankStartCapability(), ...shellCapabilities(), ...(attentionCodes().length ? { attention: attentionCodes() } : {}) },
         // This browser's own pages hold every scope.
         grants: [{ scope: "view" }, { scope: "drive" }, { scope: "approve" }, { scope: "screen" }],
     };
@@ -266,7 +272,7 @@ export type RunDeps = Pick<CommandDeps, "steer" | "cancelRun" | "resolveApproval
     /** a message or Continue for a run the worker built; null when the run is not the worker's (sw-run-start.ts) */
     userRunAction(hash: string, action: "send" | "continue", body: Record<string, unknown>, fromTabId?: number, origin?: import("../contract/contract-run").PromptOrigin): Promise<PageOutcome | null>;
     /** register a run's builtin toolset in a tab's page and hear its context (the ADOPT_RUN_NOW push) */
-    adoptOnTab(tabId: number, runId: string, rebuild: import("../contract").RebuildConfig, judge?: import("./adopt-run").AdoptJudge): Promise<{ pageInfo?: string; error?: string; unanswered?: true }>;
+    adoptOnTab(tabId: number, runId: string, rebuild: import("../contract").RebuildConfig, judge?: import("./adopt-run").AdoptJudge, site?: string, stopped?: import("./sw-call-dispatch").StopCheck | null, picked?: string): Promise<import("./adopt-run").AdoptAnswer>;
 };
 
 let handler: ((command: Command, from?: CommandFrom) => Promise<CommandResult<CommandType>>) | null = null;
@@ -293,7 +299,13 @@ const dedupe = createSendDedupe({
 
 async function runCommand(command: Command, from: CommandFrom = THIS_BROWSER): Promise<CommandResult<CommandType>> {
     const h = handler;
-    if (!h) return { ok: false, error: { code: "unavailable", message: "the extension's worker is still starting" } };
+    const starting: CommandResult<CommandType> = { ok: false, error: { code: "unavailable", message: STILL_STARTING } };
+    if (!h) return starting;
+    // Before the dedupe table: a worker that dies while a keyed send waits leaves no entry, so its retry runs.
+    if (WAITS_FOR_READBACK[command.type]) {
+        const waiting = readback.wait();
+        if (waiting && (await waiting) === "late") return starting;
+    }
     return dedupe(command, from, () => h(command, from));
 }
 
@@ -427,6 +439,7 @@ export function configureSessionCommands(run: RunDeps): void {
             return rows.map((r) => ({ summary: r.summary, ...(r.snippet ? { snippet: r.snippet } : {}) }));
         },
         unarchive: unarchiveSession,
+        documentOf: async (tabId) => (await topFrame(tabId))?.documentId,
         getTab: async (tabId) => { try { return tabInfo(await chrome.tabs.get(tabId)); } catch { return null; } },
         focusTab: async (tabId, windowId) => {
             try {
@@ -440,7 +453,12 @@ export function configureSessionCommands(run: RunDeps): void {
         toPage: async (tabId, action, body, origin) => {
             // A run the worker built is driven from the worker: the page never carries the person's message.
             if (action === "send" || action === "continue") {
-                const mine = await run.userRunAction(String((body as { hash?: unknown }).hash ?? ""), action, body as Record<string, unknown>, tabId, origin);
+                const mine = await run.userRunAction(String((body as { hash?: unknown }).hash ?? ""), action, body as Record<string, unknown>, tabId, origin)
+                    // `RunMoved`'s sentence speaks of the tab it was typed on, and this message was typed on none.
+                    .catch((e) => {
+                        if (e instanceof MovedDuringSend) throw new TurnRefused(action === "send" ? RUN_CHANGED_TABS : RUN_CHANGED_TABS_CONTINUE);
+                        throw e instanceof TurnNotHosted ? new TurnRefused(e.message) : e;
+                    });
                 if (mine) return mine;
             }
             // Privacy mode (gate 9): a page-hosted loop on a covered tab is not handed a message, from any surface (the
@@ -492,7 +510,10 @@ export function configureSessionCommands(run: RunDeps): void {
         listFiles: listSessionFiles,
         thumbnailFile: thumbnailSessionFile,
         panelMounts,
-        previewFile: (hash, path, max) => previewSessionFile(hash, path, max),
+        previewFile: (hash, path, max, sheet) => previewSessionFile(hash, path, max, undefined, sheet),
+        deleteFile: (hash, path) => deleteSessionFile(hash, path),
+        renameFile: (hash, from, to) => renameSessionFile(hash, from, to),
+        readFile: (hash, path, offset, length, version) => readSessionFile(hash, path, offset, length, version),
         renameSession,
         ...(sessionStore ? { storageReport } : {}),
         listModels: async () => {
@@ -527,56 +548,105 @@ export function configureSessionCommands(run: RunDeps): void {
         },
         history: async (hash) => (sessionStore ? await sessionStore.history(hash) : null),
         ...(sessionStore ? { storedEvents: readKept } : {}),
-        adoptSession: async (tabId, hash, history) => {
+        adoptSession: async (tabId, hash, history, site, picked) => {
             if (history.kind !== "agent" || !history.payload) return "none";
             // A run this worker holds on ANOTHER tab is MOVED there (MOVE_RUN.md), with the same checks and record as the HUD's
             // move, never hosted a second time: its memory is fresher than the saved history, so that is not read back.
             // On its own tab it is resumed as before.
+            // Asked before the page is sent anything of the run, and again below once it has answered.
+            if (site !== undefined && !onAskedSite(site, (await tabNow(tabId))?.url)) { noteOtherSite(hash, bgRuns.get(hash)?.tabId, tabId); return "other-site"; }
+            // Read after the last wait before the run is filed: a turn that started, or a move made, during it is seen.
             const held = bgRuns.get(hash);
             // A turn running is not resumed: it is moved, from a surface that says it waits for the step (`moveRun`).
-            if (runControllers.has(hash) || runInboxes.has(hash)) return "busy";
+            const turnLive = (): boolean => runControllers.has(hash) || runInboxes.has(hash) || startingControllers.has(hash);
+            if (turnLive()) return "busy";
+            const placing = beginPlacement(hash, tabId);
             if (held && held.tabId !== tabId) {
-                const rebuild = held.p.rebuild;
-                if (!rebuild) return "none";
+                const rebuild = held.p.rebuild, from = held.tabId;
+                if (!rebuild) { placing.end(); return "none"; }
                 trackRun(tabId, hash, rebuild);
+                const arrived = markArriving(tabId, hash);
+                const onTab = (): number | undefined => bgRuns.get(hash)?.tabId;
+                // This tab is the run's by another placement: one still being made on it, or one that ended on it.
+                const othersTab = (): boolean => placing.shared() || onTab() === tabId;
+                // Resumed or moved onto another tab, or deleted, while the page was asked.
+                const ended = (): boolean => placing.over() || (bgRuns.has(hash) ? onTab() !== from && onTab() !== tabId : !turnLive());
+                // This tab lets go. The run's own rebuild and turn state are dropped only when no one else has it.
+                const unplace = (documentId?: string): void => {
+                    if (othersTab()) return;
+                    if (documentId !== undefined) letGo(tabId, hash, documentId);
+                    if (placing.over() || turnLive() || (bgRuns.has(hash) && onTab() !== from)) releaseRunTab(tabId, hash); else untrackRun(tabId, hash);
+                };
+                try {
                 // The person's resume onto another tab moves the run: judged by that tab, as a move is.
                 // Refused by privacy mode (`PlacementRefused`): unfiled as a page that did not take it, then said.
-                const reply = await run.adoptOnTab(tabId, hash, rebuild, "destination").catch((e: unknown) => { untrackRun(tabId, hash); throw e; });
-                if (reply.error) { untrackRun(tabId, hash); return "unanswered" in reply && reply.unanswered ? "no-answer" : "none"; }
-                const moved = await moveRun(hash, tabId);
-                if ("refused" in moved) { untrackRun(tabId, hash); return "none"; }
+                const reply = await run.adoptOnTab(tabId, hash, rebuild, "destination", site, null, picked).catch((e: unknown) => { unplace(); throw e; });
+                if (reply.elsewhere) { unplace(); noteOtherSite(hash, from, tabId); return "other-site"; }
+                if (reply.error) { unplace(); return reply.unanswered ? "no-answer" : "none"; }
+                if (ended()) { unplace(reply.documentId); return "none"; }
+                const moved = await moveRun(hash, tabId, { site, documentId: reply.documentId, over: placing.over });
+                if ("refused" in moved) { unplace(reply.documentId); return moved.refused === MOVE_OTHER_SITE ? "other-site" : "none"; }
                 void refreshTaskRow(hash);
                 // The budget a resume names rides on the payload, as for a saved session below.
                 if (history.payload.maxSteps !== held.p.maxSteps) held.p = { ...held.p, maxSteps: history.payload.maxSteps };
                 return "adopted";
+                } finally { arrived(); placing.end(); }
             }
             // Put the run back where a resume looks for it. `RESUME_RUN` reads `bgRuns` and nothing else, and it is
             // worker MEMORY: a run that settled yesterday is not in it, which is the whole reason a saved session
             // keeps its own copy. Hydrating here means the resume path itself needs no second source.
             // From here on the WORKER drives it: its next turn is started from here, never by the page it sits on.
             // On a tab now: a later resume with no tab tells the model again (`offNoTab`).
-            bgRuns.set(hash, { p: offNoTab(history.payload), tabId, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) });
+            const filed = { p: offNoTab(history.payload), tabId, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) };
+            bgRuns.set(hash, filed);
             makeWorkerRun(hash);
-            const rebuild = bgRuns.get(hash)!.p.rebuild;
+            const rebuild = filed.p.rebuild;
             trackRun(tabId, hash, rebuild);
+            const arrived = markArriving(tabId, hash);
+            // Resumed onto another tab, or deleted, while this one was asked: it lets go and writes nothing of the run.
+            const elsewhereNow = (documentId?: string): boolean => {
+                if (bgRuns.get(hash)?.tabId === tabId) return false;
+                if (documentId !== undefined) letGo(tabId, hash, documentId);
+                if (bgRuns.has(hash)) releaseRunTab(tabId, hash); else untrackRun(tabId, hash);
+                return true;
+            };
+            // This tab did not take it, so no run stays filed on it: the snapshot goes back to `before`, or away. While another
+            // placement is being made that waits: the last one to end does it (`beginPlacement`).
+            const unfile = (before?: typeof held): void => {
+                if (placing.others()) { placing.unheld(filed, before); return; }
+                if (before) bgRuns.set(hash, before); else bgRuns.delete(hash);
+                untrackRun(tabId, hash);
+            };
+            try {
             // The person's resume onto a tab is a move they start: judged by that tab and its live URL, as a move is
             // (PRIVACY_MODE.md, "A run's tab id and its pages"), not by the saved page.
-            const reply = rebuild ? await run.adoptOnTab(tabId, hash, rebuild, "destination").catch((e: unknown) => { bgRuns.delete(hash); untrackRun(tabId, hash); throw e; }) : { error: "no toolset to rebuild" };
-            const outcome: PageOutcome | "adopted" = !reply.error ? "adopted" : "unanswered" in reply && reply.unanswered ? "no-answer" : "none";
-            // On a tab again: a release deadline set when its tab closed is void.
-            if (!reply.error) void cancelRelease(hash);
+            const reply: import("./adopt-run").AdoptAnswer = rebuild ? await run.adoptOnTab(tabId, hash, rebuild, "destination", site, null, picked).catch((e: unknown) => { if (!elsewhereNow()) unfile(); throw e; }) : { error: "no toolset to rebuild" };
+            const outcome: PageOutcome | "adopted" = !reply.error ? "adopted" : reply.unanswered ? "no-answer" : "none";
+            if (elsewhereNow(reply.documentId)) return "none";
+            if (reply.elsewhere) { unfile(held); noteOtherSite(hash, undefined, tabId); return "other-site"; }
             // Its recorded page is the tab it is on now, as a move's (`placeOnTab`): the saved page is no longer one
             // recorded for it, so a cover on that page does not follow it here.
             if (!reply.error) {
-                const live = await tabNow(tabId);
+                const [live, placed] = await Promise.all([tabNow(tabId), placedDocument(tabId, reply.documentId, site)]);
+                if (elsewhereNow(reply.documentId)) return "none";
+                if (placed !== "here") {
+                    letGo(tabId, hash, reply.documentId);
+                    unfile(held);
+                    if (placed === "reloaded") return "none";
+                    noteOtherSite(hash, undefined, tabId);
+                    return "other-site";
+                }
+                // On a tab again: a release deadline set when its tab closed is void.
+                void cancelRelease(hash);
                 const snap = bgRuns.get(hash);
                 if (snap && live?.url && /^https?:/i.test(live.url)) snap.p = { ...snap.p, pageOrigin: new URL(live.url).origin, pageUrl: live.url, pageTitle: live.title || undefined };
             }
             // A page that did not take it must not leave a run hydrated against a tab that is not holding it: the
             // next thing to read `bgRuns` would believe that tab owns this session.
-            if (outcome !== "adopted") { bgRuns.delete(hash); untrackRun(tabId, hash); }
-            else void refreshTaskRow(hash);
+            if (outcome !== "adopted") unfile();
+            else { placing.took(); void refreshTaskRow(hash); }
             return outcome;
+            } finally { arrived(); placing.end(); }
         },
         // NO TAB (TABLESS_RUN.md, "Resuming with no page"): held as a closed tab leaves a run, filed under the sentinel, its
         // next message a turn with no page. Nothing is opened or adopted. Its next turn is told the tab is not open and,
@@ -713,7 +783,7 @@ export function configureSessionCommands(run: RunDeps): void {
         title: shownTitle,
         captureTab: async (tabId, opts) => {
             for (let attempt = 0; ; attempt++) {
-                try { return await captureOwnTab(tabId, opts); }
+                try { return await captureOwnTab(tabId, opts, null); }
                 catch (err) {
                     if ((err as Error)?.message === NOT_SHOWING) return null;
                     if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/i.test((err as Error)?.message || "") && attempt < CAPTURE_RETRIES) {
@@ -807,6 +877,9 @@ defineState({
     read: ({ runId }) => (runId ? sessionStore?.historyForm(runId) : undefined),
 });
 
+// The attached files of a chat that settled before this worker started are named by its saved session alone.
+setSavedPayloadSource(async (runId) => sessionStore?.payload(runId));
+
 // A run's Python loss the session's record holds and the model was not told (TABLESS_RUN.md, "As built, part 6"): read
 // at each of its cells, so a release whose offscreen document then closed is still told, once (`nsToldAt`).
 setPythonLossSource({
@@ -895,6 +968,7 @@ export const sessionServer = new SessionServer(new SessionIndex({ runtime: local
     command: runCommand,
     // Every row leaves through the latch and the by-value scrub.
     row: shownRow,
+    readback: () => readback.settling(),
     // A session's folder-on-disk mounts are held only while a page looks at it.
     unwatched: (hash) => { void panelMounts.release(hash); },
     ...(sessionStore ? {
@@ -978,8 +1052,10 @@ if (sessionStore) {
             imageCompaction?.kick();
             return true;
         })
-        .catch(() => false);   // no storage: the list is whatever this worker sees from now on
+        .catch(() => { sessionServer.index.savedUnread = true; return false; });   // no storage: the list is whatever this worker sees from now on
 }
+/** This start's rows and runs, which a command or a subscription waits for (`runCommand`, the session server). */
+const readback = createReadback(Promise.all([sessionsLoaded, hydrationDone]));
 
 /**
  * The ids of every tab open now, for `SessionIndex.restore`; EMPTY in a new browser session (browser-session.ts, the answer
@@ -1571,7 +1647,7 @@ export async function refilePageStart(origin: string, runId: string, tabId: numb
     sessionServer.remove(row.id);
     for (const ev of held) {
         const back = underRunId(ev, key, runId);
-        if (pageMayWrite(back.kind, workerClaimOf(back))) ingestSessionEvent(back, { tabId, trusted: false, page, origin });
+        if (pageMayAdd(back)) ingestSessionEvent(back, { tabId, trusted: false, page, origin });
     }
 }
 
@@ -1628,7 +1704,20 @@ export function serveSessionsPort(port: chrome.runtime.Port): void {
         try { port.disconnect(); } catch { /* already gone */ }
         return;
     }
-    sessionServer.attach(port);
+    holdSessionsPort(port);
+    sessionServer.attach({
+        postMessage: (m) => port.postMessage(m), disconnect: () => port.disconnect(), onDisconnect: port.onDisconnect,
+        // A mark coming back, and a command our own UI in a tab sent by the input the worker is sending there, end here.
+        onMessage: { addListener: (fn) => port.onMessage.addListener((m: { type?: unknown; id?: unknown; command?: { type?: unknown }; made?: unknown }) => {
+            if (m?.type === "mark") { inputMarkBackOn(port, m.id); return; }
+            const notTheirs = m?.type === "cmd" ? inputMadeCommand({ cmd: m.command?.type, made: m.made }, port.sender) : undefined;
+            if (notTheirs) {
+                port.postMessage({ type: "result", id: m.id, result: { ok: false, error: { code: "conflict", message: notTheirs } } });
+                return;
+            }
+            fn(m);
+        }) },
+    });
     attachChatPort(port);   // the file a chat page was opened at, if one is held for its tab
     refreshBackendAttention();
 }
@@ -1661,4 +1750,14 @@ export function workerClaimOf(ev: unknown): WorkerClaim {
     if (isWorkerRun(h)) return "owns";
     if (bgRuns.has(h) || runControllers.has(h)) return "hosts";
     return sessionServer.index.binding(h)?.hostedBy === "background" ? "owns" : "none";
+}
+
+/**
+ * Whether the worker lets a page-sent event into the session it names, now: `pageMayWrite` asked with everything the
+ * worker knows of that session. The one question for every path a page's event takes here.
+ * @param ev the event a page sent
+ * @returns true when the page may add it
+ */
+export function pageMayAdd(ev: unknown): boolean {
+    return pageMayWrite((ev as { kind?: unknown } | null)?.kind, workerClaimOf(ev), endWithheld(eventSession(ev) ?? ""));
 }

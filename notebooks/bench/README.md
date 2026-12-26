@@ -40,7 +40,8 @@ Each notebook has a generator beside it (`make-<name>.py`, the file to edit) and
   text (`system`: the section in the system prompt; `atmark`: a pointer line at the mark) change what it does there; 1,260
   runs, 2 tasks, 60 runs a cell, on qwen3.8, gemma4:31b, dsv4-flash. The exposure gate, blind hand labels, six tests under Holm,
   the shipping rule, the replication of the `search` result, token cost. Result: neither arm meets the shipping rule.
-  Generator: `make-secrets-exposure.py`.
+  Generator: `make-secrets-exposure.py`. The rule for a NEXT sweep (a drop in recovery attempts no longer blocks):
+  `data/secrets-section/shipping-rule-next-sweep-2026-12-23.md`.
 - [marker-legibility.ipynb](marker-legibility.ipynb): ruling 134's painted `[REDACTED:<NAME>]`, read rate by font size
   (6-12 CSS px), DPR 1 and 2, through `look`, on qwen3.8 and gemma4:31b; misreads, the plain-box control, the 1920 x 1080
   confirmation and the decision rule. Result: 12 CSS px. Generator: `make-marker-legibility.py`.
