@@ -48,8 +48,16 @@ export function uncommittedChange({ cwd, commit, withUntracked = false }) {
         const plain = (args, encoding = "utf8") => execFileSync("git", args, { cwd, encoding, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 ** 2 });
         const top = plain(["rev-parse", "--show-toplevel"]).replace(/\n$/, "");
         const index = path.join(dir, "index"), own = path.resolve(cwd, plain(["rev-parse", "--git-path", "index"]).replace(/\n$/, ""));
-        if (fs.existsSync(own)) fs.copyFileSync(own, index);
-        const git = (args, encoding = "utf8") => execFileSync("git", args, { cwd: top, encoding, env: { ...process.env, GIT_INDEX_FILE: index }, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 ** 2 });
+        if (fs.existsSync(own)) {
+            fs.copyFileSync(own, index);
+            // Git trusts a file's size and time only when the index is newer than the file, and a copy always is: an edit of
+            // the same size in the same tick was missing from the diff. Older than every file, it has each one's text read.
+            fs.utimesSync(index, 1, 1);
+        }
+        const git = (args, encoding = "utf8") => execFileSync("git", ["-c", "core.fsmonitor=false", ...args], { cwd: top, encoding, env: { ...process.env, GIT_INDEX_FILE: index }, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 ** 2 });
+        // `h` and `S`, or any lower-case letter: assume-unchanged or skip-worktree, whose edits no diff shows.
+        const unseen = git(["ls-files", "-v", "-z"]).split("\0").find((l) => /^[a-zS] /.test(l));
+        if (unseen) return { refused: `${JSON.stringify(unseen.slice(2))}: git was told not to look at its changes` };
         const fresh = git(["ls-files", "-o", "--exclude-standard", "-z"]).split("\0").filter(Boolean);
         if (fresh.length && !withUntracked) return { refused: `${fresh.length} untracked file(s) are not sent without --with-untracked: ${fresh.slice(0, 10).map((f) => JSON.stringify(f)).join(", ")}${fresh.length > 10 ? ", …" : ""}` };
         for (const f of fresh) { const why = changePathRefusal(f); if (why) return { refused: `${JSON.stringify(f)}: ${why}` }; }

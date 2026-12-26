@@ -119,3 +119,31 @@ test("a commit git does not know, or a folder that is no checkout, is refused", 
     t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
     assert.match(uncommittedChange({ cwd: bare, commit: r.commit }).refused, /could not make the diff/);
 });
+
+test("an edit that size and time do not show is in the diff, with and without a new file beside it", (t) => {
+    // guards: scripts/box-patch.mjs uncommittedChange (the copied index is newer than every file)
+    for (const fresh of [false, true]) {
+        const r = repo(t), file = path.join(r.cwd, "src/a.ts"), then = Math.floor(Date.now() / 1000) - 100;
+        git(r.cwd, "config", "core.trustctime", "false");
+        git(r.cwd, "config", "core.checkStat", "minimal");
+        fs.utimesSync(file, then, then);
+        git(r.cwd, "update-index", "--refresh");
+        r.put("src/a.ts", "ONE\ntwo\n");
+        fs.utimesSync(file, then, then);
+        fs.utimesSync(path.join(r.cwd, ".git/index"), then, then);
+        if (fresh) r.put("src/new.ts", "new\n");
+        const c = r.change({ withUntracked: fresh });
+        assert.deepEqual(c.files, fresh ? ["src/a.ts", "src/new.ts"] : ["src/a.ts"]);
+        assert.match(c.patch.toString(), /\+ONE/);
+    }
+});
+
+test("a file git was told not to look at is refused by name, changed or not", (t) => {
+    for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
+        const r = repo(t);
+        r.put("src/a.ts", "changed\n");
+        r.put("src/b.ts", "changed too\n");
+        git(r.cwd, "update-index", flag, "src/b.ts");
+        assert.match(r.change().refused, /"src\/b\.ts": git was told not to look at its changes/, flag);
+    }
+});
