@@ -282,7 +282,7 @@ reached, yet a cancel still ends Playwright's browsers because Playwright closes
 queue. A copy below the script-version floor refuses to submit (see that section); one that predates the check and
 the 2026-11-22 fix does worse than ignore the queue: it reaps this machine's queue under its own locale, reads live
 jobs as a reused pid and frees their slots (2026-11-29 14:07:28Z: two running suites `lost`, three waiting tickets
-`abandoned`, a run granted while both suites still ran). Before either, check `pgrep -f 'node --import tsx --test'`
+`abandoned`, a run granted while both suites still ran). Before either, check `pgrep -fl 'import ts[x].*(--test |run-test-files)'`
 and wait if another run is going, and merge main in that clone; a current copy names such a writer once per queue
 folder (`grep -c sameStart scripts/test-slot.mjs` is 0 on a clone that must pull).
 

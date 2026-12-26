@@ -7,8 +7,12 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { flakeHintFromReport } from "../scripts/ci-flaky.mjs";
+import { parseRun } from "../scripts/test-times.mjs";
 
+/** What AGENTS.md, the test-slot skill and working-in-the-repo.md tell a session to search the process list for. */
+const SEARCH = /pgrep -fl '([^']+)'/;
 const RUNNER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "run-test-files.mjs");
 const FILES = {
     c: 'test("c ok", () => {}); test("c skip", { skip: "why" }, () => {});',
@@ -18,6 +22,7 @@ const FILES = {
     fails: 'test("fails", () => assert.equal(1, 2));',
     late: 'test("ok", () => {}); process.nextTick(() => { throw new Error("late"); });',
     exits: "process.exit(3);",
+    ...Object.fromEntries(["w1", "w2", "w3", "w4"].map((n) => [n, `test("waits", async () => { await new Promise((r) => setTimeout(r, 400)); fs.appendFileSync(process.env.ORDER_LOG, "end ${n}\\n"); });`])),
     hangs: 'fs.appendFileSync(process.env.ORDER_LOG, `pid ${process.pid}\\n`); test("hangs", () => new Promise(() => setInterval(() => {}, 1000)));',
 };
 /** A folder with the small test files above, each of which logs its start. */
@@ -36,6 +41,21 @@ const lines = (out) => out.replace(/\(?\d+(\.\d+)?ms\)?/g, "").replace(/duration
 test("the files start in the order given, not by name", (t) => {
     const s = sample(t), order = ["c", "a", "d", "b"];
     assert.deepEqual(s.go([RUNNER, "--jobs=1"], order).order, order);
+});
+
+test("no more files run at once than --jobs says", (t) => {
+    const s = sample(t);
+    for (const jobs of [1, 2]) {
+        let now = 0, most = 0;
+        for (const l of s.go([RUNNER, `--jobs=${jobs}`], ["w1", "w2", "w3", "w4"]).order) { now += l.startsWith("end") ? -1 : 1; most = Math.max(most, now); }
+        assert.deepEqual([now, most], [0, jobs]);
+    }
+});
+
+test("what this process preloads is preloaded in each test file's own process, as the guard against downloads must be", (t) => {
+    const s = sample(t), hook = path.join(s.dir, "hook.mjs");
+    fs.writeFileSync(hook, 'import fs from "node:fs"; if (/\\.test\\.mjs$/.test(process.argv[1] ?? "")) fs.appendFileSync(process.env.ORDER_LOG, "hook\\n");\n');
+    assert.deepEqual(s.go(["--import", pathToFileURL(hook).href, RUNNER, "--jobs=1"], ["c", "a"]).order, ["hook", "c", "hook", "a"]);
 });
 
 test("a file named twice, by one path or two, runs once, as with node --test", (t) => {
@@ -57,11 +77,13 @@ test("the printed lines and the exit code are those of node --test: passed, fail
 
 test("--times writes the timing lines beside the printed ones", (t) => {
     const s = sample(t), times = path.join(s.dir, "times.jsonl");
-    const r = s.go([RUNNER, "--jobs=2", `--times=${times}`], ["c", "a"]);
+    const r = s.go([RUNNER, "--jobs=2", `--times=${times}`], ["c", "a", "fails"]);
     assert.match(r.out, /✔ c ok/);
-    const rows = fs.readFileSync(times, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    assert.deepEqual(rows.filter((x) => x.k === "file").map((x) => path.basename(x.file)).sort(), ["a.test.mjs", "c.test.mjs"]);
+    const text = fs.readFileSync(times, "utf8"), rows = text.trim().split("\n").map((l) => JSON.parse(l));
+    assert.deepEqual(rows.filter((x) => x.k === "file").map((x) => path.basename(x.file)).sort(), ["a.test.mjs", "c.test.mjs", "fails.test.mjs"]);
     assert.ok(rows.some((x) => x.k === "test" && x.name === "c ok"));
+    // What test.mjs makes of them at the end of a run: the command per failed test.
+    assert.match(flakeHintFromReport(text, { parseRun, root: s.dir, genreOf: () => "core" }).join("\n"), /ci-flaky\.mjs 'fails'/);
 });
 
 test("SIGTERM and SIGINT end the test files still running, and the run fails", { timeout: 60_000 }, async (t) => {
@@ -74,6 +96,14 @@ test("SIGTERM and SIGINT end the test files still running, and the run fails", {
         assert.deepEqual(await ended, [1, null], signal);
         while (true) { try { process.kill(pid, 0); } catch { break; } await new Promise((r) => setTimeout(r, 20)); }
     }
+});
+
+test("the documented process search finds a running suite, a typed node --test and an older clone's suite, and not itself", () => {
+    const root = path.resolve(path.dirname(RUNNER), ".."), texts = ["AGENTS.md", ".claude/skills/test-slot/SKILL.md", "docs/dev/working-in-the-repo.md"].map((f) => SEARCH.exec(fs.readFileSync(path.join(root, f), "utf8"))?.[1]);
+    assert.equal(new Set(texts).size, 1, "the three texts agree");
+    const found = new RegExp(texts[0]), node = "/opt/node --import tsx";
+    for (const line of [`${node} --import file:///r/tests/no-cdn-fetch.mjs /r/scripts/run-test-files.mjs --jobs=8 tests/a.test.mjs`, `${node} --test tests/a.test.mjs`, `${node} --import file:///r/tests/no-cdn-fetch.mjs --test --test-concurrency=8 tests/a.test.mjs`]) assert.match(line, found);
+    for (const line of [`/bin/zsh -c pgrep -fl '${texts[0]}'`, `${node} scripts/other.mjs`]) assert.doesNotMatch(line, found);
 });
 
 test("no file or no worker count is refused", (t) => {

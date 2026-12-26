@@ -209,7 +209,7 @@ test("`test.mjs --shard=k/3` runs shard k's files and no other, for every k", ()
     writeFileSync(probe, [
         'const fs = require("node:fs");',
         'if (process.env.SHARD_PROBE_OUT && /run-test-files\\.mjs$/.test(process.argv[1] ?? "")) {',
-        '    fs.writeFileSync(process.env.SHARD_PROBE_OUT, JSON.stringify(process.argv.slice(2).filter((a) => !a.startsWith("--"))));',
+        '    fs.writeFileSync(process.env.SHARD_PROBE_OUT, JSON.stringify(process.argv.slice(2)));',
         '    process.exit(0);',
         '}',
     ].join("\n"));
@@ -218,12 +218,14 @@ test("`test.mjs --shard=k/3` runs shard k's files and no other, for every k", ()
             const out = path.join(dir, `shard-${k}.json`);
             const env = { ...process.env, TEST_SLOT: "off", NODE_OPTIONS: `--require ${probe}`, SHARD_PROBE_OUT: out };
             delete env.NODE_TEST_CONTEXT;
-            const r = spawnSync(process.execPath, [path.join(ROOT, "scripts", "test.mjs"), `--shard=${k}/${SHARD_COUNT}`], {
+            const r = spawnSync(process.execPath, [path.join(ROOT, "scripts", "test.mjs"), `--shard=${k}/${SHARD_COUNT}`, "--jobs", "3"], {
                 cwd: ROOT, encoding: "utf8", timeout: 20000, env,
             });
             assert.equal(r.status, 0, `test.mjs --shard=${k}/${SHARD_COUNT} exited ${r.status}: ${r.stderr}`);
             assert.match(r.stdout, new RegExp(`shard ${k}/${SHARD_COUNT}`), `the run labels itself as shard ${k}`);
-            const ran = JSON.parse(readFileSync(out, "utf8")).map((f) => f.replace(/^tests\//, ""));
+            const given = JSON.parse(readFileSync(out, "utf8"));
+            assert.ok(given.includes("--jobs=3"), "the worker count reaches the runner");
+            const ran = given.filter((a) => !a.startsWith("--")).map((f) => f.replace(/^tests\//, ""));
             assert.deepEqual([...ran].sort(), [...bins[k - 1]].sort(), `shard ${k} runs exactly its own files`);
             assert.deepEqual(ran, slowestFirst(bins[k - 1], loadWeights()), `shard ${k} gives its slowest files first`);
         }
