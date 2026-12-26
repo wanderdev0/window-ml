@@ -438,6 +438,7 @@ const GENRES = {
             "pipe-backtracking.test.mjs",
             "relay.test.js",
             "replay.test.mjs",
+            "start-card-cap.test.mjs",
             "tools-shadow.test.mjs",
             "trusted-input.test.mjs",
             "vision-characterize.test.mjs",
