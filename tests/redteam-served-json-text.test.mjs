@@ -1,6 +1,6 @@
 // redteam-served-json-text.test.mjs — JSON text served to code is masked per string literal: code that parses a
 // served text, once or again and again, never holds a registered value, whatever spelling it was written in, and the
-// text still parses where it parsed. Made-up values only. Private, local.
+// text still parses where it parsed. Made-up values only.
 // guards: src/secret-fake.ts fakeServedText; src/sw/worker-readonly-ml.ts derefWhole; src/sw/sw-ml-wire.ts wireFake;
 // src/sw/sw-values.ts readStoredColumns; src/sw/sw-run-host.ts tasks.
 import { test } from "node:test";
