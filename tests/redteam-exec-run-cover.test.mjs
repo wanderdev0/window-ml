@@ -117,6 +117,30 @@ test("RED TEAM: a CDP script whose run becomes covered mid-flight gets the fixed
     refusedAlone(r, "cdp");
 });
 
+test("RED TEAM: a CDP script whose tab moves to another page as its run becomes covered gets the fixed text from its next ask to the worker", T, async () => {
+    // guards: at each call the script makes to the worker, judged by the run's recorded page and not by the tab's current one (sw-isolated-exec.ts runIsolatedExec: judged serve)
+    const answers = [];
+    let evals = 0;
+    const r = await runOn("cdp", [{ name: "exec", script: ASK_TWICE, world: "isolated" }], {
+        onBg: (bg) => {
+            const send = bg.context.chrome.debugger.sendCommand;
+            bg.context.chrome.debugger.sendCommand = async (t, m, p) => {
+                const expr = m === "Runtime.evaluate" ? String(p?.expression ?? "") : "";
+                const hit = /^globalThis\.__mlIsoAnswer\((\d+), ([\s\S]*)\)$/.exec(expr);
+                if (hit) answers.push(JSON.parse(hit[2]));
+                if (m === "Runtime.evaluate") evals++;
+                return send(t, m, p);
+            };
+        },
+        onEvaluate: (bg, params, ctx) => { ctx.__testCover = () => { bg.commit(7, { documentId: "doc-1", url: "https://other.example/x" }); bg.setLocal(hold(HELD_RUN_PAGE())); }; },
+    });
+    assert.ok(evals >= 1, "positive control: the script evaluated in the world");
+    assert.equal(answers.length, 2, `the script asked twice: ${JSON.stringify(answers).slice(0, 240)}`);
+    assert.ok(answers[0]?.ok, `positive control: the first read, before the run was covered, was answered: ${JSON.stringify(answers[0]).slice(0, 200)}`);
+    assert.deepEqual(answers[1], { error: PRIVACY_REFUSAL }, "the second read, after the run was covered");
+    refusedAlone(r, "cdp");
+});
+
 // --- on the result: a script that makes no worker call is still covered when it finishes ---
 
 test("RED TEAM: a userScripts script whose run becomes covered before it returns has its result replaced by the fixed text", T, async () => {
