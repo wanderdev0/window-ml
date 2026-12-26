@@ -3,7 +3,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
-const { sameNodeLoose } = require("./same-node.mjs");
+const { sameNode, sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult, openSettings, sidebarCss } = require("./sidebar-helpers");
 
@@ -386,6 +386,149 @@ test("Settings → Site access: 'On all sites' (<all_urls>) shows the note inste
     assert.ok(sect, "the Site access section rendered");
     assert.match(sect.textContent, /all sites/i, "explains that all-sites access is granted");
     sameNodeLoose(sect.querySelector(".perm-add"), null, "no add form when everything is already allowed");
+});
+
+// --- the fetch hosts in Settings: a local address is named as it is typed ---
+
+/** The words for a host that is this machine or a local network. */
+const localWords = (host) => `This reaches your machine or local network: ${host} is not a public address.`;
+
+/** Settings → Permissions with a mocked permissions API that answers a request with `grant`, and the block's handles. */
+async function hostsBlock(grant = true, granted = []) {
+    const w = await loadSidebarWorld();
+    const requested = [];
+    let origins = granted.map((h) => `https://${h}/*`);
+    w.window.chrome.permissions = {
+        getAll: (cb) => cb({ origins }),
+        remove: ({ origins: o }, cb) => { origins = origins.filter((x) => !o.includes(x)); cb(true); },
+        request: ({ origins: o }, cb) => { requested.push(o); if (grant) origins = [...origins, ...o]; cb(grant); },
+        onAdded: { addListener() {}, removeListener() {} }, onRemoved: { addListener() {}, removeListener() {} },
+    };
+    await openSettings(w, "Permissions");
+    await w.flush();
+    const sect = () => [...w.shadow.querySelectorAll(".set-section")].find((s) => /Site access/.test(s.querySelector(".set-group")?.textContent || ""));
+    const input = () => sect().querySelector(".perm-add .perm-input");
+    const type = async (value) => { input().value = value; input().dispatchEvent(new w.window.Event("input", { bubbles: true })); await w.tick(); };
+    const add = async () => { sect().querySelector(".perm-add .test-btn").click(); await w.flush(); };
+    const typed = () => sect().querySelector("[data-local-preview]");
+    const added = () => sect().querySelector("[data-local-added]");
+    const button = () => sect().querySelector(".perm-add .test-btn");
+    const enter = async () => { input().dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await w.flush(); };
+    return { w, sect, type, add, typed, added, input, requested, button, enter };
+}
+
+/** A warning card says the title and the sentence for `host`. */
+const saysLocal = (card, host, why) => {
+    assert.equal(card?.querySelector(".warn-title").textContent, "Warning: a local address", why);
+    assert.equal(card.querySelector(".warn-body").textContent, localWords(host), why);
+};
+
+test("Settings → Site access: a local host is warned of while it is typed, before Add; a public one is not", async () => {
+    const b = await hostsBlock();
+    for (const [value, host] of [["localhost", "localhost"], ["127.0.0.1", "127.0.0.1"], ["printer.local", "printer.local"], ["192.168.1.20", "192.168.1.20"], ["mlbox", "mlbox"], ["  HTTP://Localhost:8080/x ", "localhost"]]) {
+        await b.type(value);
+        saysLocal(b.typed(), host, value);
+        assert.ok(b.typed().closest('[role="status"]'), "announced");
+        assert.equal(b.sect().querySelector(".perm-add .test-btn").disabled, false, value);
+    }
+    assert.deepEqual(b.requested, [], "nothing asked for yet");
+    for (const value of ["example.com", "raw.githubusercontent.com", "8.8.8.8", "localhost.example.com"]) {
+        await b.type(value);
+        sameNode(b.typed(), null, value);
+    }
+    await b.type("localhost");
+    assert.ok(b.typed());
+    await b.type("");
+    sameNode(b.typed(), null, "cleared");
+});
+
+test("Settings → Site access: the local warning stands after the host is added, until the box is typed in or the host revoked", async () => {
+    const b = await hostsBlock();
+    await b.type("localhost");
+    await b.add();
+    assert.deepEqual(b.requested, [["https://localhost/*"]]);
+    assert.equal(b.input().value, "");
+    sameNode(b.typed(), null, "one line, not two");
+    saysLocal(b.added(), "localhost", "after the grant");
+    assert.ok(b.added().closest('[role="status"]'), "announced");
+    await b.type("example.com");
+    sameNode(b.added(), null, "typed over");
+    await b.type("");
+    sameNode(b.added(), null, "and it does not come back");
+    await b.type("127.0.0.1");
+    await b.add();
+    saysLocal(b.added(), "127.0.0.1", "the next host");
+    b.sect().querySelector('.perm-x[aria-label="Revoke 127.0.0.1"]').click();
+    await b.w.flush();
+    sameNode(b.added(), null, "revoked");
+    await b.type("example.com");
+    await b.add();
+    sameNode(b.added(), null, "a public host");
+});
+
+test("Settings → Site access: a refused grant adds no local warning of its own", async () => {
+    const b = await hostsBlock(false);
+    await b.type("localhost");
+    await b.add();
+    assert.equal(b.requested.length, 1);
+    sameNode(b.added(), null);
+    saysLocal(b.typed(), "localhost", "the text is still in the box");
+    await b.type("");
+    sameNode(b.typed(), null);
+    sameNode(b.added(), null);
+});
+
+test("Settings → Site access: a hostile typed value makes no element and is not copied into the local warning", async () => {
+    const b = await hostsBlock();
+    const images = () => b.w.shadow.querySelectorAll("img").length;
+    const before = images();
+    for (const value of ["<img src=x onerror=alert(1)>", "localhost/<img src=x onerror=alert(1)>", "local\u202ehost", "http://localhost/\u202e<img src=x>"]) {
+        await b.type(value);
+        assert.equal(images(), before, JSON.stringify(value));
+        const said = b.typed()?.textContent ?? "";
+        assert.equal(/[<>\p{Cf}]/u.test(said), false, JSON.stringify(value));
+        if (said) saysLocal(b.typed(), "localhost", JSON.stringify(value));
+    }
+});
+
+test("Settings → Site access: a dotless word that is part of a granted host only filters the list", async () => {
+    const b = await hostsBlock(true, ["github.com", "api.github.com", "example.com"]);
+    for (const value of ["github", "GitHub", "api"]) {
+        await b.type(value);
+        assert.equal(b.button().disabled, true, value);
+        sameNode(b.typed(), null, value);
+        await b.enter();
+        assert.deepEqual(b.requested, [], value);
+    }
+});
+
+test("Settings → Site access: a dotless word that matches no granted host is a host to add, with the warning", async () => {
+    const b = await hostsBlock(true, ["github.com"]);
+    await b.type("mlbox");
+    assert.equal(b.button().disabled, false);
+    saysLocal(b.typed(), "mlbox", "typed");
+    await b.enter();
+    assert.deepEqual(b.requested, [["https://mlbox/*"]]);
+    saysLocal(b.added(), "mlbox", "added");
+});
+
+test("Settings → Site access: localhost is a host to add whatever is granted, its hint above the warning", async () => {
+    const b = await hostsBlock(true, ["localhost.example.com"]);
+    await b.type("localhost");
+    assert.equal(b.button().disabled, false);
+    saysLocal(b.typed(), "localhost", "typed");
+    const hint = [...b.sect().querySelectorAll(".set-hint")].find((e) => e.textContent.startsWith("Not granted yet"));
+    assert.ok(!hint, "a granted host matches the text, so the list shows it and no hint");
+    await b.enter();
+    assert.deepEqual(b.requested, [["https://localhost/*"]]);
+});
+
+test("Settings → Site access: the hint for a host not granted yet stands under the field, above the warning", async () => {
+    const b = await hostsBlock(true, ["github.com"]);
+    await b.type("localhost");
+    const hint = [...b.sect().querySelectorAll(".set-hint")].find((e) => e.textContent.startsWith("Not granted yet"));
+    sameNode(b.sect().querySelector(".perm-add").nextElementSibling, hint, "under the field");
+    sameNode(hint.nextElementSibling, b.typed().closest('[role="status"]'), "above the warning");
 });
 
 test("Settings CDP toggle: on by default; switching it just flips the `cdp` flag (no fragile runtime permission request)", async () => {
