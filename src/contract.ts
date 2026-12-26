@@ -174,8 +174,8 @@ export interface MlTasks {
 export interface MlApi {
     /** The page's JS scratchpad: a plain object, bound as `state` in an `exec` that runs in the page's world. Stash
      *  reusable functions and results on it across `exec` calls. It lasts until the page changes and is shared by every
-     *  run in the tab; the binding is read-only (mutate its properties). An `exec` outside the page's world has a `state`
-     *  of its own and no `ml.state`; a read-only `exec` that runs unasked cannot read either. */
+     *  run in the tab; the binding is read-only (mutate its properties). An `exec` in an isolated world has a `state` of
+     *  its own and no `ml.state`; a read-only `exec` that runs unasked cannot read either. */
     readonly state: Record<string, unknown>;
     /** YOUR OWN RUN, as data: the context the next model call gets (`messages`, verbatim), what is known about each
      *  message (`meta`: ids, times, tokens, which tool), the run (`run`), its execution log (`log`, with `log.text`

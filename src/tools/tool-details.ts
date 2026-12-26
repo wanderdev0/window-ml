@@ -200,9 +200,10 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "ONCE, then reuse them (call 1: `state.rows = [...document.querySelectorAll('tr')].map(...)`; call 2: " +
         "`state.rows.filter(r => r.total > 100).length`). Write it bare, not `ml.state`. A script that uses it asks the " +
         "user, even to read it. A navigation or reload empties it. The page's `state` is shared by every run in the tab; " +
-        "a script that runs outside the page's world (it names a pointer or a member the page never has, such as " +
-        "`ml.sh`, or the page is not approved for `window.ml`) gets another one, this run's own. A run with no tab has " +
-        "none, and on a page that blocks `eval` the bare `state` is not bound.",
+        "a script that runs outside the page's world (the call or the settings ask for `isolated`, it names a pointer or " +
+        "a member the page never has, such as `ml.sh`, or the page is not approved for `window.ml`) gets another one, " +
+        "this run's own. A run with no tab has none, and in the page's world, on a page that blocks `eval`, the bare " +
+        "`state` is not bound.",
     ].join("\n\n"),
     fetch_url: [
         "Also works on pages that block the extension (e.g. raw.githubusercontent.com). GET only: no request body and " +
