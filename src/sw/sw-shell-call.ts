@@ -208,7 +208,7 @@ function noteRefusal(ctx: Pick<ShCallContext, "runId" | "seq">, call: ShPolicyRe
     const k = `${ctx.runId}:${ctx.seq}`;
     const now = refusedByStep.get(k) ?? { calls: [], more: 0 };
     if (ask === undefined && now.calls.filter((c) => c.ask === undefined).length >= SH_REFUSED_PER_STEP) now.more++;
-    else now.calls.push({ call, argv, policy: label, at: Date.now(), ...(ask !== undefined ? { ask } : {}) });
+    else now.calls.push({ call, argv, policy: label, ...(typeof by === "object" ? { id: by.id, scope: by.scope } : {}), at: Date.now(), ...(ask !== undefined ? { ask } : {}) });
     refusedByStep.set(k, now);
     if (refusedByStep.size > SPAN_STEPS_MAX) refusedByStep.delete(refusedByStep.keys().next().value!);
 }

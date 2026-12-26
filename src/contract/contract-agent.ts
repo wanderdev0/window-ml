@@ -305,6 +305,10 @@ export interface ShPolicyRefusal {
     argv: string[];
     /** The policy's label. */
     policy: string;
+    /** The policy's id, and whether it held for every session (`global`) or for this run: what finds the policy, since two
+     *  can share a label and one can be renamed or removed later. Absent from a step stored before they were kept. */
+    id?: string;
+    scope?: "global" | "run";
     /** When it was refused, in epoch milliseconds (the worker's clock). */
     at: number;
     /** The ask (`StepAsk.id`) that had allowed the call before the policy refused it. Absent when no one was asked. */

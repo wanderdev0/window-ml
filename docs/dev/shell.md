@@ -97,7 +97,8 @@ ask already shows what ran.
 **A call a policy refused leaves a sign the script cannot take away.** The script reads the refusal as an error and may
 catch it, so `noteRefusal` (sw-shell-call.ts) records it where it is decided: one run-log record (`policy`/`deny`: the
 policy's id, label and scope, and `ml.sh` or `ml.sh.put`, never the argv or a path), and an entry in the step's `shRefused`, drained
-beside the spans by `takeShRefusals` and scrubbed like them. It is a field of its own, NOT a span in `shCalls`: every
+beside the spans by `takeShRefusals` and scrubbed like them, with the policy's `id` and `scope` beside its label (the
+Markdown export prints the label alone; a step stored before they were kept has neither). It is a field of its own, NOT a span in `shCalls`: every
 reader takes a span for a call that ran. A deny that lands after the person allowed the call and before it starts
 carries that ask's id (`ask`), and the ask's entry then reads "allowed, then refused by the policy …" instead of one
 that ran; such a refusal is always listed. Past `SH_REFUSED_PER_STEP` of the others the rest are counted
