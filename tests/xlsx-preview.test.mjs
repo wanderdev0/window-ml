@@ -200,7 +200,7 @@ test("the relay sends the sheet, rebuilds the table field by field, and refuses 
     assert.deepEqual(await relay({ ...head, text: "t", table: TABLE }), { fail: "unavailable", message: PREVIEW_SENTENCE.unavailable }, "text and a table");
 });
 
-test("the command passes a sheet on, refuses one that is no place, and refuses any for a folder on disk", async () => {
+test("the command passes a sheet on, for the shelf and for a folder on disk, and refuses one that is no place", async () => {
     const index = new SessionIndex({ runtime: "local", spawn: "w1" }), asked = [];
     index.ingest({ kind: "agent", id: HASH, ts: 1, save: false, session: { hash: HASH, turn: 0 }, task: "t", model: "m", maxSteps: 3, config: null }, { tabId: 1, trusted: true });
     const run = createCommandHandler({ runtime: "local", index, ownsRuntime: undefined, previewFile: async (...a) => { asked.push(a); return { ok: { size: 0, read: 0, stopped: false } }; }, panelMounts: { preview: async (...a) => { asked.push(["mount", ...a]); return { ok: {} }; } } });
@@ -208,6 +208,9 @@ test("the command passes a sheet on, refuses one that is no place, and refuses a
     assert.equal((await cmd({ sheet: 2 })).ok, true);
     assert.equal((await cmd({})).ok, true);
     assert.deepEqual(asked, [[HASH, "attached/h/a.xlsx", FILE_PREVIEW_MAX, 2], [HASH, "attached/h/a.xlsx", FILE_PREVIEW_MAX]]);
-    for (const more of [{ sheet: -1 }, { sheet: "1" }, { sheet: null }, { sheet: 1.5 }, { sheet: 0, mount: "token" }]) assert.deepEqual(await cmd(more), { ok: false, error: { code: "invalid", message: PREVIEW_SENTENCE.sheet } }, JSON.stringify(more));
+    for (const more of [{ sheet: -1 }, { sheet: "1" }, { sheet: null }, { sheet: 1.5 }, { sheet: -1, mount: "token" }]) assert.deepEqual(await cmd(more), { ok: false, error: { code: "invalid", message: PREVIEW_SENTENCE.sheet } }, JSON.stringify(more));
     assert.equal(asked.length, 2, "a refused command asked nothing");
+    assert.equal((await cmd({ sheet: 2, mount: "token" })).ok, true);
+    assert.equal((await cmd({ mount: "token" })).ok, true);
+    assert.deepEqual(asked.slice(2), [["mount", HASH, "token", "attached/h/a.xlsx", FILE_PREVIEW_MAX, 2], ["mount", HASH, "token", "attached/h/a.xlsx", FILE_PREVIEW_MAX]]);
 });
