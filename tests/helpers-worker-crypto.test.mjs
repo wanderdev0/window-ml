@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-const { workerCrypto } = createRequire(import.meta.url)("./helpers");
+const { workerCrypto, digestHold } = createRequire(import.meta.url)("./helpers");
 const text = new TextEncoder().encode("https://site.example\npage0001");
 
 test("a digest is WebCrypto's own, for every shape of input a worker passes", async () => {
@@ -15,7 +15,47 @@ test("a digest is WebCrypto's own, for every shape of input a worker passes", as
             assert.deepEqual(new Uint8Array(got), new Uint8Array(await crypto.subtle.digest(alg, data)), JSON.stringify(alg));
         }
     }
-    await assert.rejects(c.subtle.digest("MD5", text), { name: "NotSupportedError" });
+});
+
+test("what WebCrypto refuses is refused the same way: a name it does not know, and data that is no buffer", async () => {
+    const c = workerCrypto();
+    for (const alg of ["MD5", "SHA256", "sha1", { name: "SHA256" }, "", undefined]) {
+        const real = await crypto.subtle.digest(alg, text).then(() => null, (e) => e.name);
+        assert.ok(real, `precondition: WebCrypto refuses ${JSON.stringify(alg)}`);
+        await assert.rejects(c.subtle.digest(alg, text), { name: real }, JSON.stringify(alg));
+    }
+    const shared = new SharedArrayBuffer(4);
+    for (const data of ["text", undefined, null, 7, [1, 2], {}, new Blob(["x"]), shared, new Uint8Array(shared)]) {
+        await assert.rejects(crypto.subtle.digest("SHA-256", data), { name: "TypeError" });
+        await assert.rejects(c.subtle.digest("SHA-256", data), { name: "TypeError" }, Object.prototype.toString.call(data));
+    }
+});
+
+test("a digest a test replaced is the one called, and a worker's replacement does not reach the host", async () => {
+    const c = workerCrypto(), real = crypto.subtle.digest, mine = async () => "replaced";
+    crypto.subtle.digest = mine;
+    try { assert.equal(await c.subtle.digest("SHA-256", text), "replaced", "on the host's object"); } finally { delete crypto.subtle.digest; }
+    assert.equal(crypto.subtle.digest, real);
+    c.subtle.digest = mine;
+    assert.equal(await c.subtle.digest("SHA-256", text), "replaced", "on the worker's object");
+    assert.equal(crypto.subtle.digest, real, "the host keeps its own");
+    assert.ok(await workerCrypto().subtle.digest("SHA-256", text) instanceof ArrayBuffer, "and so does the next worker");
+});
+
+test("a held digest answers only when it is released, with the same bytes; only the next match is held", async () => {
+    const hold = digestHold(), c = workerCrypto(hold);
+    hold.next((t) => t.endsWith("page0001"));
+    let got = null;
+    const first = c.subtle.digest("SHA-256", text).then((d) => { got = d; });
+    const want = new Uint8Array(await crypto.subtle.digest("SHA-256", text));
+    assert.deepEqual(new Uint8Array(await c.subtle.digest("SHA-256", text)), want, "a later one overtakes it");
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(hold.held(), true);
+    assert.equal(got, null);
+    hold.release();
+    await first;
+    assert.deepEqual(new Uint8Array(got), want);
+    assert.equal(hold.held(), false);
 });
 
 test("a digest is there before the next timer or immediate, whatever the thread pool is doing", async () => {
