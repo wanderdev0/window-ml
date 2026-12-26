@@ -21,6 +21,9 @@ import type { TasksCall } from "./sw-ml-tasks";
 /** How many requests one isolated exec may send. Past it every request is refused without any work. */
 export const ISO_ASK_MAX = 256;
 
+/** The refusals an exec's world makes itself for `ml.view.compile` and may report, by key of `ISO_REFUSED`: a report naming any other key, or carrying another field, is malformed. */
+export const ISO_VIEW_REFUSALS = ["viewTemplate", "viewOneHandle"] as const;
+
 /** The most stages one re-pipe may carry, and the longest stage: bounds on the worker's work per request, set well past
  *  any pipe a script writes, since the read-only and main-world paths have none. The most columns one read may name. */
 export const ISO_MAX_STAGES = 256, ISO_MAX_STAGE_CHARS = 16384;
@@ -227,6 +230,11 @@ export function isoServer(runId: string, reads: readonly PreRead[], deps: IsoDep
         if (q.op === "view") {
             const c = (q as { call?: unknown }).call, a = (q as { args?: unknown }).args;
             if (!deps.view) return { error: ISO_REFUSED.noView };
+            // A call the world refused itself, named by which refusal: the worker's own sentence, never text from the world.
+            if (c === "refused") {
+                const key = Array.isArray(a) && a.length === 1 && Object.keys(q).length === 3 ? ISO_VIEW_REFUSALS.find((k) => k === a[0]) : undefined;
+                return { error: key ? ISO_REFUSED[key] : ISO_REFUSED.malformed };
+            }
             if (c !== "compile" || !Array.isArray(a) || (a.length !== 2 && a.length !== 3) || typeof a[0] !== "string" || (a.length === 3 && typeof a[2] !== "string" && a[2] !== false)) return { error: ISO_REFUSED.malformed };
             if (a[0].length > ISO_VIEW_TEMPLATE_MAX) return { error: ISO_REFUSED.viewSize };
             if (typeof a[1] !== "string" || a[1].length > ISO_VIEW_HANDLE_MAX) return { error: ISO_REFUSED.viewHandle };
