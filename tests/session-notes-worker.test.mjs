@@ -281,6 +281,29 @@ test("a note leaves masked by the values registered when it is sent: a new subsc
     }
 });
 
+test("a page that loads during a run is replayed the run's note masked by the values registered since", T, async () => {
+    let hold = false, release;
+    const answer = () => jsonResponse({ choices: [{ message: { content: "done" } }] });
+    const w = await world({ more: { indexedDB: new IDBFactory(), onPdfRead: () => ({ ok: false, code: "encrypted", refusal: "This PDF is encrypted." }),
+        onFetch: (call) => !call.url.includes("/chat/completions") ? jsonResponse({ data: [{ id: "m" }] }) : hold ? new Promise((r) => { release = () => r(answer()); }) : answer() } });
+    const act = (more) => w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: w.hash, action: "send", text: "read it", surface: "hud", ...more } }, fromTab(7));
+    await act({ files: [PDF(`${SECRET}.pdf`)] });
+    assert.ok(await until(() => w.onTab(7).length === 1), "the refusal is said");
+    assert.ok(w.onTab(7)[0].includes(SECRET), "control: nothing was registered when it was written");
+    hold = true;
+    void act({ text: "go on" });
+    assert.ok(await until(() => release), "a turn is running");
+    try {
+        await addSecret(w.bg);
+        w.bg.tabMessages.length = 0;
+        const page = { ...fromTab(7), documentId: "doc-7b", frameId: 0 };
+        await w.bg.send({ type: "CONTENT_READY" }, page);
+        void w.bg.send({ type: "SHELL_LISTENING" }, page);
+        assert.ok(await until(() => w.onTab(7).length), "control: the note is in the replay");
+        assert.deepEqual(w.onTab(7), [`Your message was not sent: ${MARKER}.pdf: This PDF is encrypted.`]);
+    } finally { release(); }
+});
+
 test("a saved note read back by a later worker leaves masked by the values registered since", T, async () => {
     const indexedDB = new IDBFactory();
     const w = await world({ keep: true, more: { indexedDB, onPdfRead: () => ({ ok: false, code: "encrypted", refusal: "This PDF is encrypted." }) } });

@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SessionIndex } from "../src/session/session-index.ts";
+import { SessionServer } from "../src/session/session-server.ts";
 
 const H = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
 const WORKER = { trusted: true, tabId: 7 };
@@ -85,4 +86,20 @@ test("a client that subscribes, and one that catches up, are both given the note
     const kinds = (msgs) => msgs.filter((m) => m.type === "event").map((m) => m.event.kind);
     assert.deepEqual(kinds(index.backfill(H)), ["agent", "agent-note", "agent-result"]);
     assert.deepEqual(kinds(index.backfill(H, { epoch: at.epoch, cursor: at.cursor })), ["agent-note", "agent-result"]);
+});
+
+test("the session server passes each event through `event` as it is sent, to a sink and to a page, and keeps its own copy", () => {
+    const { index } = world();
+    const server = new SessionServer(index, { runtime: () => ({ id: "local" }), command: async () => ({ ok: true, data: {} }), event: (e) => (e.kind === "agent-note" ? { ...e, text: "masked" } : e) });
+    const sunk = [], posted = [];
+    let listen;
+    server.watch({ index() {}, stream: (_hash, m) => sunk.push(m) });
+    server.attach({ postMessage: (m) => posted.push(m), onMessage: { addListener: (f) => { listen = f; } }, onDisconnect: { addListener() {} }, disconnect() {} });
+    listen({ type: "events", sub: 1, hash: H });
+    server.ingest(note(), WORKER);
+    listen({ type: "events", sub: 2, hash: H });
+    const said = (msgs) => msgs.filter((m) => m.type === "event" && m.event.kind === "agent-note").map((m) => m.event.text);
+    assert.deepEqual(said(sunk), ["masked"], "the sink");
+    assert.deepEqual(said(posted.filter((m) => m.type === "stream").map((m) => m.message)), ["masked", "masked"], "live, and in a new subscription");
+    assert.equal(index.heldEvents(H).events.at(-1).text, "Not saved: 2 events.", "the index holds it as written");
 });
