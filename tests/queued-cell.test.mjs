@@ -675,6 +675,27 @@ test("a restarted worker ends a waiting cell not run, never as lost or running, 
     } finally { await run.done(); }
 });
 
+// A restarted worker attaches a cell again only after the sandbox said it still holds it (sw-tasks.ts `hydrateTasks`), so
+// an attached cell the sandbox no longer holds has ended: the stored row does not need to say whether it had started.
+test("a restart leaves the tail of a queued cell the sandbox holds as it was, started or not, and says it has just ended only once the sandbox dropped it", T, async () => {
+    for (const started of [false, true]) {
+        const run = newRun(); await hold(run);
+        try {
+            const { id } = await queue(run, "b()");
+            run.end("hold()");
+            await until(() => run.sent("b()").length === 1);
+            if (started) run.start("b()");
+            const read = () => taskAction(run.runId, { op: "tail", id });
+            const before = await read();
+            assert.equal(before, "stdout: nothing printed yet");
+            await evict(run);
+            assert.equal(await read(), before, `started: ${started}`);
+            tailAnswer = { running: false };
+            assert.equal(await read(), "It has just ended; its result arrives on its own.", `started: ${started}`);
+        } finally { tailAnswer = { running: true, text: "" }; await run.done(); }
+    }
+});
+
 test("a waiting row stored with the person's Stop, or its site's lost level, ends as that stop after a restart, in its own words", T, async () => {
     for (const [mark, text] of [["personStopped", PERSON_STOPPED], ["levelLost", LEVEL_LOST]]) {
         const run = newRun(); await hold(run);
