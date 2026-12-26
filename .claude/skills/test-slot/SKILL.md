@@ -197,7 +197,7 @@ What such a run may send is the worktree's own setting, `testslot.box`:
 | Value | What may go by itself |
 | --- | --- |
 | unset | a pushed commit with no tracked change; an untracked file is not sent and does not matter unless it is named |
-| `changes` | also the tracked uncommitted changes, within the limits of `--with-changes`; with an untracked file in the tree the run stays |
+| `changes` | also the tracked uncommitted changes, within the limits of `--with-changes`; with a new file in the tree that is in no commit, staged or not, the run stays |
 | `never` | nothing, clean commits and full suites included |
 
 Set it with `git config extensions.worktreeConfig true`, then `git config --worktree testslot.box <value>`. `changes` counts only when set that way, for one worktree; `never` counts from the clone's shared config as well, and any other value is read as `never`. **Set `never` where you hold private work**, before you start on it. `--with-changes` is refused there too. A named file that is not in the commit keeps the run here, and its name is not sent.

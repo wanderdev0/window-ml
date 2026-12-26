@@ -103,7 +103,7 @@ test("partPlan: each condition that keeps a run here, and what goes when all hol
     assert.match(partPlan({ names: ["core"], cwd: os.tmpdir(), table: TABLE }).stays, /./);
 });
 
-test("partPlan with a worktree's yes: a tracked change goes as the diff, an untracked file or a private name keeps the run here", (t) => {
+test("partPlan with a worktree's yes: a tracked change goes as the diff, a new file, staged or not, or a private name keeps the run here", (t) => {
     const c = clone(t), plan = (...names) => partPlan({ names, cwd: c.main, table: TABLE });
     git(c.main, "config", "extensions.worktreeConfig", "true");
     git(c.main, "config", "--worktree", "testslot.box", "changes");
@@ -112,11 +112,14 @@ test("partPlan with a worktree's yes: a tracked change goes as the diff, an untr
     assert.deepEqual([p.sha, p.only, p.change.files], [c.sha, "tests/a.test.mjs", ["tests/a.test.mjs"]]);
     assert.match(p.change.patch.toString(), /\+two/);
     c.edit(c.main, "new", "new\n");
-    assert.match(plan("a.test.mjs").stays, /1 untracked file\(s\) are not sent/);
+    assert.match(plan("a.test.mjs").stays, /1 new file\(s\) in no commit are not sent/);
     git(c.main, "add", "tests/new.test.mjs");
-    assert.deepEqual(plan("new.test.mjs").change.files, ["tests/a.test.mjs", "tests/new.test.mjs"], "a new file that was added is tracked");
+    assert.match(plan("new.test.mjs").stays, /1 new file\(s\) in no commit are not sent/, "staging a new file does not send it");
+    git(c.main, "rm", "-q", "-f", "tests/new.test.mjs");
     fs.writeFileSync(path.join(c.main, ".env"), "K=1\n");
     git(c.main, "add", "-f", ".env");
+    git(c.main, "commit", "-q", "-m", "a private name in a commit");
+    fs.writeFileSync(path.join(c.main, ".env"), "K=2\n");
     assert.match(plan("a.test.mjs").stays, /private name/);
     git(c.main, "reset", "-q", "--hard");
     assert.equal(plan("a.test.mjs").change, null, "a clean tree sends the commit alone");
