@@ -253,7 +253,7 @@ as in AGENTS.md — they are all under `src/`.
 - **`panel-news-demo.mjs`** — a **narrated demo, not a test** of the resource panel's 2026-09-11/12 features in one run:
   `npm run build && node --import tsx tests/e2e/panel-news-demo.mjs`. A fake box drives the panel over the EVENT
   STREAM the way a patched Ollama does (samples at the stream's cadence, edges between), so it walks: the quant in
-  words, the residual named by process (a tenant, "outside ollama's view", a runner's overhead), the gear's time grid
+  words, the residual named by process (a tenant, "other", a runner's overhead), the gear's time grid
   and load predictions, a LIVE load that overshoots and settles against its dashed prediction, `ml.__loads()`, the
   phase ribbon from engine timings, the drilled-in load curve, the shared kind toggles, and the engine's token count
   climbing through a streamed tool call. `HEADLESS=1` checks the script unseen; `PACE`/`HOLD` as elsewhere. It parks

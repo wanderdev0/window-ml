@@ -10,7 +10,8 @@
 // No `chrome` and no DOM: the local host, the hub host and the fake host all come through here unchanged.
 import { readWholeFile, type Downloaded } from "./file-download";
 import { signal, type ReadonlySignal } from "@preact/signals";
-import type { Command, CommandError, CommandResult, FilesListing, HostStatus, RuntimeId, RuntimeInfo, SendOptions, SessionHost, SessionId, SessionIndexUpdate, SessionKey, SessionSummary, Unsubscribe } from "../session/session-host";
+import type { Command, CommandError, CommandResult, FilesListing, SessionAttachments, HostStatus, RuntimeId, RuntimeInfo, SendOptions, SessionHost, SessionId, SessionIndexUpdate, SessionKey, SessionSummary, Unsubscribe } from "../session/session-host";
+import { takeAttachments } from "../sidebar/session-attachments";
 import { parseSessionKey, sessionKey } from "../session/session-host";
 import { FilesRoots } from "./files-roots";
 import { awaitingStart, batchReduce, forgetSessionReduced, onDebug, titleTried } from "../sidebar/debug-reducer";
@@ -34,6 +35,7 @@ export const WAIT_SILENT_MS = 15_000;
 export type Waiting = "slow" | "silent";
 import { speaksOurContract } from "./grants";
 import type { MlDebugEvent } from "../contract/contract-debug";
+import { WHOLE_REFUSALS } from "../session/turn-refused";
 
 /** A short message the page shows and then lets go of: a command that failed, a session that was deleted. The text
  *  may carry a runtime's message, so it renders as text. */
@@ -102,6 +104,8 @@ export class ChatStore {
     /** How many files each session holds, as the root `files.list` last said (`count`); absent until asked, and after a
      *  runtime that answered `unsupported`: the session menu offers Files only for a session with an entry. */
     private readonly _filesCount = signal<ReadonlyMap<SessionKey, NonNullable<FilesListing["count"]>>>(new Map());
+    /** Each session's held and deleted attached files, from the same root answer as its count (`takeAttachments`). */
+    private readonly _attachments = signal<ReadonlyMap<string, SessionAttachments>>(new Map());   // state: cache
     /** Sessions whose root count is being asked now, and those that changed again meanwhile (asked once more after). */
     private readonly countAsking = new Map<SessionKey, boolean>();
     /** The folders on disk each session may show: names out, tokens kept in (files-roots.ts). */
@@ -163,6 +167,8 @@ export class ChatStore {
     get filesRoots(): ReadonlySignal<ReadonlyMap<SessionKey, readonly string[]>> { return this.roots.names; }
     /** The session's file count, as the runtime last reported it (`files.list`'s root answer). */
     get filesCount(): ReadonlySignal<ReadonlyMap<SessionKey, NonNullable<FilesListing["count"]>>> { return this._filesCount; }
+    /** The session's held and deleted attached files, as the runtime last reported them; absent: not known. */
+    get attachments(): ReadonlySignal<ReadonlyMap<string, SessionAttachments>> { return this._attachments; }
     /** Where each open session's transcript begins, for one that could page back. Absent: nothing to page. */
     get earlier(): ReadonlySignal<ReadonlyMap<SessionKey, EarlierState>> { return this._earlier; }
 
@@ -569,6 +575,7 @@ export class ChatStore {
     }
 
     private takeCount(key: SessionKey, r: CommandResult<"files.list">): void {
+        this._attachments.value = takeAttachments(this._attachments.peek(), key, r);
         const next = new Map(this._filesCount.value);
         if (r.ok && r.data.count) next.set(key, r.data.count);
         else if (!r.ok && (r.error.code === "unsupported" || r.error.code === "not-found" || r.error.code === "forbidden")) next.delete(key);
@@ -625,11 +632,18 @@ export class ChatStore {
         // place every sender passes through, so no view has to remember it.
         if (this.ui && (command.type === "session.send" || command.type === "agent.start") && !("ui" in command)) command = { ...command, ui: [...this.ui] };
         const r = await this.host.send(command, opts);
-        if (!r.ok && !opts?.quiet && r.error.code !== "aborted") {
-            this.notify(`${FAILURE[r.error.code] ?? "Failed"}${r.error.message ? `: ${r.error.message}` : ""}`, "error");
-        }
+        if (!r.ok && !opts?.quiet) this.notifyFailure(r.error);
         if (r.ok && r.note) this.notify(r.note);
         return r;
+    }
+
+    /** The page's notice for a failed command, for a caller that sent it quietly; a command abandoned says nothing. */
+    notifyFailure(error: { code: string; message?: string }): void {
+        const { code, message } = error;
+        if (code === "aborted") return;
+        // A whole sentence of ours stands alone. Only the exact text: a runtime's own message keeps what its code means.
+        const bare = code === "conflict" && message !== undefined && WHOLE_REFUSALS.has(message);
+        this.notify(bare ? message : `${FAILURE[code as keyof typeof FAILURE] ?? "Failed"}${message ? `: ${message}` : ""}`, "error");
     }
 
     /** Show a notice. */

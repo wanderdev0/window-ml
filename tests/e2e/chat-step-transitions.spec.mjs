@@ -196,6 +196,8 @@ test("4. the final reply's text fades in: an opacity run from nothing", async ()
 test("5. the reply's time row grows into place: its height change is a run, not a step", async () => {
     const { page, errors, emit, frames } = await session("chat");
     await page.waitForTimeout(700);
+    // Calm view draws the time only under the pointer: rest it on the waiting reply.
+    await page.locator(".msg.asst").hover();
     const f = await frames(1800, () => reply(emit), REPLY_PROBE);
     expectSmooth(series(f, "row"), "the reply header row", 3);
     expectSmooth(series(f, "msgH"), "the reply's height", 6);

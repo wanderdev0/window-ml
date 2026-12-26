@@ -162,13 +162,13 @@ function wkWorker({ host = fakeNativeHost(), local = {}, fixedRun = false, files
 
 const { proposePolicyTool } = await import("../src/tools/propose-policy-tool.ts");
 const PP = await import("../src/sw/policy-proposal.ts");
-/** What the model reads of the tool: its summary, description and parameters. */
+/** What the tool says of itself: the summary (the step's tooltip), and the description and parameters the model reads. */
 const facing = (t) => JSON.stringify({ summary: t.summary, description: t.description, parameters: t.parameters });
 
 test("without the shell, propose_policy's description and parameters are byte-identical to main's and name no sh", () => {
     for (const t of [proposePolicyTool((d) => d), proposePolicyTool((d) => d, undefined, { shell: false })]) {
-        // main at 1071269d3, hashed before this slice.
-        assert.equal(createHash("sha256").update(facing(t)).digest("hex"), "a8421d87d651b3a71cc26ff78e9e62cb31aa2190163746d54e13ad7690f44cbc");
+        // The description and parameters of main at 1071269d3, with the summary of 2026-12-26.
+        assert.equal(createHash("sha256").update(facing(t)).digest("hex"), "3afeab134fdb8b937f4193f4098294c4a1053ae8f3d3c2e803d9933ed498c984");
         assert.ok(!/"sh"|ml\.sh|argv/.test(facing(t)));
     }
 });
@@ -188,9 +188,9 @@ test("with the shell, the consumer enum holds sh, the description its sh clause,
 
 test("the answer to an approved sh rule names ml.sh calls, for each effect", async () => {
     const say = (effect) => proposePolicyTool((d) => d, { check: () => ({ proposals: [{ consumer: "sh", effect, label: "Run git", source: "" }] }), added: (q) => q.label }, { shell: true }).run({});
-    assert.equal(await say("allow"), 'Added for this run: "Run git". Matching ml.sh calls are now run without asking, unless a stricter rule applies to the call.');
-    assert.equal(await say("deny"), 'Added for this run: "Run git". Matching ml.sh calls are now refused without asking.');
-    assert.equal(await say("ask"), 'Added for this run: "Run git". Matching ml.sh calls now always ask the person.');
+    assert.equal(await say("allow"), 'Added for this session: "Run git". Matching ml.sh calls are now run without asking, unless a stricter rule applies to the call.');
+    assert.equal(await say("deny"), 'Added for this session: "Run git". Matching ml.sh calls are now refused without asking.');
+    assert.equal(await say("ask"), 'Added for this session: "Run git". Matching ml.sh calls now always ask the person.');
 });
 
 test("in a run without the shell, an sh proposal is refused with the sentence that names the run's consumers", () => {
@@ -1377,7 +1377,16 @@ test("a rule added between the card and the answer: the count on the card is sta
     for (const q of rules) P.addRunPolicy(run, { ...q, origin: "proposed" });
     assert.deepEqual(P.runPolicies(run).map((p) => p.label), ["Mine", "No tool0"]);
     const tool = proposePolicyTool((d) => d, { check: () => ({ proposals: rules }), added: (q) => P.runPolicies(run).find((r) => r.source === q.source && r.effect === q.effect)?.label }, { shell: true });
-    assert.match(await tool.run({}), /deny "No tool0"; deny "Mine" \(the run already held the rule "Mine", so "No tool1" was not kept\)/);
+    assert.match(await tool.run({}), /deny "No tool0"; deny "Mine" \(this session already held the rule "Mine", so "No tool1" was not kept\)/);
+});
+
+test("one source proposed with two effects is two rules, and holding one says nothing of the other", async () => {
+    const P = await import("../src/sw/sw-policies.ts");
+    await P.policiesReady;
+    const run = newRun(), of = (effect) => ({ consumer: "sh", effect, source: '(c) => c.argv[0] === "tool"', label: effect }), rules = [of("deny"), of("ask")];
+    assert.deepEqual(P.newToRun(run, rules).map((d) => d.held), [false, false]);
+    P.addRunPolicy(run, { ...of("deny"), origin: "proposed" });
+    assert.deepEqual(P.newToRun(run, rules).map((d) => [d.rule.effect, d.held]), [["deny", true], ["ask", false]]);
 });
 
 test("a proposed deny refuses calls the manifest does not describe, with no card", WK_T, async () => {
@@ -1501,3 +1510,128 @@ test("a stored sh proposed record whose source the current lifter refuses is jud
     storedUnderived('(c) => c.argv.join(" ") === "mytool build"'));
 test("upgrade: a stored sh proposed record that names the resource kind api is judged by its source and marked not derived", WK_T, () =>
     storedUnderived('(c) => c.argv[0] === "mytool" && (c.argv[1] === "build" || c.effects.writes.some((r) => r.kind === "api"))'));
+
+// --- a call a policy refuses leaves a sign, whatever the script does with the error ---
+
+const { shEntries: wkEntries } = await import("../src/shell/sh-entries.ts");
+const WK_DENY = { id: "d1", scope: "global", consumer: "sh", effect: "deny", source: '(c) => c.argv?.[0] === "mytool" || !!c.put', label: "No mytool", origin: "person", createdAt: 1 };
+const wkPutCall = (path) => `ml.sh.put(${JSON.stringify(`@file:${wkFileId(WK_RUN, 1)}`)}, ${JSON.stringify(path)})`;
+/** An exec that makes one call and says nothing of its error, or (`caught` false) lets it end the script. */
+const wkQuiet = (call, caught = true) => ({ name: "exec", args: { js: caught ? `(async () => { try { await ${call}; } catch (e) {} return "fine"; })()` : `(async () => { await ${call}; return "fine"; })()` } });
+const wkDenied = async (w) => (await w.runLog()).filter((e) => e.subsystem === "policy" && e.kind === "deny");
+const wkLast = (r) => r.events.filter((e) => e.tool === "exec" && !e.pending).at(-1);
+
+test("a deny on ml.sh.run or ml.sh.put leaves one log record and one line under the step, whether or not the script catches the error", WK_T, async () => {
+    for (const [tool, call, argv] of [["ml.sh", wkSh("mytool", "x"), ["mytool", "x"]], ["ml.sh.put", wkPutCall("sub/.env"), ["ml.sh.put", `@file:${wkFileId(WK_RUN, 1)}`, "sub/.env"]]]) for (const caught of [true, false]) {
+        const at = `${tool}, ${caught ? "caught" : "not caught"}`;
+        const w = wkWorker({ host: wkPutHost(), fixedRun: true, files: [WK_PDF], local: { ml_policies_global: [WK_DENY] } });
+        const r = await w.run([wkQuiet(call, caught)]);
+        assert.ok(!w.host.calls.some((c) => c.call === "start" || c.call === "commit"), `${at}: control: nothing ran`);
+        assert.equal(r.results[0].includes("No mytool"), !caught, `${at}: control: only an uncaught refusal is in the result`);
+        const log = await wkDenied(w);
+        assert.deepEqual(log.map((e) => e.detail), [{ policy: "d1", label: "No mytool", scope: "global", tool }], `${at}: the record names the policy and nothing the call held`);
+        const st = wkLast(r);
+        assert.equal(st.shCalls, undefined, `${at}: it is not among the calls that ran`);
+        assert.deepEqual(st.shRefused.map(({ at: t, ...x }) => [typeof t, x]), [["number", { call: tool, argv, policy: "No mytool", id: "d1", scope: "global" }]], at);
+        assert.deepEqual(wkEntries(st).map((e) => [e.verdict, e.said]), [["denied", 'refused by the policy "No mytool"']], at);
+    }
+});
+
+test("a deny that lands after the person allowed the call and before it starts leaves a record, and the ask reads as refused", WK_T, async () => {
+    for (const [tool, call] of [["ml.sh", wkSh("mytool", "x")], ["ml.sh.put", wkPutCall("inbox/old.pdf")]]) for (const caught of [true, false]) {
+        const at = `${tool}, ${caught ? "caught" : "not caught"}`;
+        const { id: _i, scope: _s, origin: _o, createdAt: _c, ...rule } = WK_DENY;
+        // The rule is saved one step after the answer: before it, the waiting card would be answered by the rule itself.
+        const w = wkWorker({ host: wkPutHost(), fixedRun: true, files: [WK_PDF], ask: () => { void (async () => { await null; await w.bg.send({ type: "POLICIES", payload: { op: "add", ...rule } }, WK_EXT); })(); return true; } });
+        const r = await w.run([wkQuiet(call, caught)]);
+        const st = wkLast(r);
+        assert.deepEqual(st.asks.map((a) => [a.state, a.answeredBy, a.by]), [["allowed", undefined, undefined]], `${at}: control: the person's answer stood`);
+        assert.ok(!w.host.calls.some((c) => c.call === "start" || c.call === "commit"), `${at}: control: nothing ran`);
+        assert.deepEqual((await wkDenied(w)).map((e) => [e.detail.label, e.detail.tool]), [["No mytool", tool]], at);
+        assert.deepEqual(st.shRefused.map((x) => [x.call, x.ask, x.scope]), [[tool, st.asks[0].id, "global"]], at);
+        assert.equal(st.shRefused[0].id, (await wkDenied(w))[0].detail.policy, `${at}: the id is the policy's own`);
+        assert.deepEqual(wkEntries(st).map((e) => [e.verdict, e.said]), [["denied", 'allowed, then refused by the policy "No mytool"']], at);
+    }
+});
+
+test("a script that tries a refused call in a loop lists the first 50 and counts the rest, each with its log record", WK_T, async () => {
+    const w = wkWorker({ local: { ml_policies_global: [WK_DENY] } });
+    const r = await w.run([{ name: "exec", args: { js: `(async () => { for (let i = 0; i < 53; i++) { try { await ml.sh.run(["mytool", String(i)]); } catch (e) {} } return "fine"; })()` } }, wkQuiet(wkSh("mytool", "next"))]);
+    const [first, next] = r.events.filter((e) => e.tool === "exec" && !e.pending);
+    assert.deepEqual([first.shRefused.length, first.shRefused.at(-1).argv[1], first.shRefusedMore], [50, "49", 3]);
+    assert.deepEqual([next.shRefused.length, next.shRefusedMore], [1, undefined], "a later step holds its own alone");
+    assert.equal((await wkDenied(w)).length, 54);
+});
+
+test("a call allowed and then refused is listed past the bound of 50, and is not counted among the ones left out", WK_T, async () => {
+    const { id: _i, scope: _s, origin: _o, createdAt: _c, ...rule } = WK_DENY;
+    // The first rule leaves one call to the person; the second lands one step after their answer.
+    const w = wkWorker({ local: { ml_policies_global: [{ ...WK_DENY, source: '(c) => c.argv?.[0] === "mytool" && c.argv[1] !== "last"' }] },
+        ask: () => { void (async () => { await null; await w.bg.send({ type: "POLICIES", payload: { op: "add", ...rule } }, WK_EXT); })(); return true; } });
+    const r = await w.run([{ name: "exec", args: { js: `(async () => { for (const a of [...Array(50).keys(), "last"]) { try { await ml.sh.run(["mytool", String(a)]); } catch (e) {} } return "fine"; })()` } }]);
+    const st = wkLast(r);
+    assert.deepEqual(st.asks.map((a) => a.state), ["allowed"], "control: one call was asked about, and allowed");
+    assert.deepEqual([st.shRefused.length, st.shRefused.at(-1).argv[1], st.shRefused.at(-1).ask, st.shRefusedMore], [51, "last", st.asks[0].id, undefined]);
+});
+
+test("a policy's label is recorded masked: a registered value in it is in neither the stored record, the step's line nor ml.current.log", WK_T, async () => {
+    // The second value holds a quote, which the label's one-line form rewrites: it is masked before that.
+    for (const value of ["hunter2-correct-horse", 'hunter2"correct"horse']) {
+        const w = wkWorker({ local: { ml_secret_registry: [{ name: "DB_PASS", value }], ml_policies_global: [{ ...WK_DENY, label: `No ${value} here` }] } });
+        const r = await w.run([wkQuiet(wkSh("mytool", "x")), { name: "exec", args: { js: 'JSON.stringify(ml.current.log.filter((e) => e.kind === "deny")).split("").join("~")' } }]);
+        const [rec, ...more] = await wkDenied(w);
+        assert.equal(more.length, 0);
+        assert.equal(rec.detail.label, "No [REDACTED:DB_PASS] here");
+        assert.equal(r.events.find((e) => e.shRefused).shRefused[0].policy, "No [REDACTED:DB_PASS] here");
+        // Spaced out by the script, so what it held is read here and not what the scrub of its answer made of it.
+        const held = r.results[1].replaceAll("~", "");
+        assert.ok(held.includes("No [REDACTED:DB_PASS] here"), `the script read the record: ${r.results[1].slice(0, 300)}`);
+        assert.ok(!/hunter2|horse/.test(held) && !/hunter2|horse/.test(JSON.stringify(rec)), held);
+    }
+});
+
+test("a call refused before the registered secrets are read records the held-back sentence in the label's place", async () => {
+    const { addGlobalPolicy, removePolicy, policiesReady } = await import("../src/sw/sw-policies.ts");
+    const { _coldRegistryForTest, _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { runLog } = await import("../src/sw/sw-run-log.ts");
+    const { takeShRefusals } = await import("../src/sw/sw-shell-call.ts");
+    await policiesReady;
+    const p = addGlobalPolicy({ consumer: "sh", effect: "deny", source: "(c) => !!c.put", label: "No hunter2-correct-horse here" });
+    try {
+        const put = callOf([], { program: { path: "", inRoot: false }, put: { exists: false, rel: "a.txt" } });
+        const seen = async (setUp) => {
+            const run = newRun();
+            setUp();
+            const v = await decidePut({ runId: run, seq: 2, signal: new AbortController().signal }, put, "@file:abc");
+            assert.ok(v.refused, "control: the policy refused it");
+            const log = (await runLog.forRun(run)).filter((e) => e.kind === "deny");
+            const taken = takeShRefusals(run, 2);
+            assert.equal(takeShRefusals(run, 2), undefined, "taken once: a later step with the same seq does not show it again");
+            return [log.map((e) => e.detail.label), taken.calls.map((c) => c.policy)];
+        };
+        const sentence = "[held back: the registered secrets are not read yet]";
+        assert.deepEqual(await seen(() => _coldRegistryForTest()), [[sentence], [sentence]]);
+        assert.deepEqual(await seen(() => _setRegistryForTest([])), [["No hunter2-correct-horse here"], ["No hunter2-correct-horse here"]], "control: once read, the label stands");
+    } finally { removePolicy(p.id); _setRegistryForTest([]); }
+});
+
+test("a registered value the label's cut would run through leaves no first part in the record or the step's line", async () => {
+    const { addGlobalPolicy, removePolicy, policiesReady, speakable } = await import("../src/sw/sw-policies.ts");
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { runLog } = await import("../src/sw/sw-run-log.ts");
+    const { takeShRefusals } = await import("../src/sw/sw-shell-call.ts");
+    await policiesReady;
+    const value = "hunter2-correct-horse", label = `${"n".repeat(190)} ${value}`;
+    assert.ok(speakable(label).includes("hunter2") && !speakable(label).includes(value), "control: the cut runs through the value");
+    const p = addGlobalPolicy({ consumer: "sh", effect: "deny", source: "(c) => !!c.put", label });
+    try {
+        _setRegistryForTest([{ name: "DB_PASS", value }]);
+        const run = newRun(), put = callOf([], { program: { path: "", inRoot: false }, put: { exists: false, rel: "a.txt" } });
+        assert.ok((await decidePut({ runId: run, seq: 3, signal: new AbortController().signal }, put, "@file:abc")).refused, "control: the policy refused it");
+        const [rec] = (await runLog.forRun(run)).filter((e) => e.kind === "deny");
+        for (const said of [rec.detail.label, takeShRefusals(run, 3).calls[0].policy]) {
+            assert.ok(said.startsWith("nnn") && said.length <= 200, said);
+            assert.ok(!said.includes("hunt"), `no first part: ${said.slice(185)}`);
+        }
+    } finally { removePolicy(p.id); _setRegistryForTest([]); }
+});

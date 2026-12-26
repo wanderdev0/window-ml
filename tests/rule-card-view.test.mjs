@@ -97,6 +97,14 @@ test("an allow's box is closed as well, in the warning's colour, with every line
     assert.ok(!flags.some(hidden));
 });
 
+test("on the code side too the card stands in place of the note", async () => {
+    const w = await shown("rc3", step("rc3"));
+    codeSwitch(w.shadow).click();
+    await w.flush();
+    assert.ok(w.shadow.querySelector(".rulec-code"), "control: the code side");
+    assert.ok(!w.shadow.querySelector(".astep.tool").textContent.includes("THE PROSE NOTE"));
+});
+
 /** A deny's card exactly as the version before the closed line stored it. */
 const STORED = JSON.parse(String.raw`{"effect":"deny","title":"Refuse matching ml.sh calls without asking, in this session","under":[],"rows":[{"label":"Program","value":"git or frob","code":true},{"label":"Subcommand","value":"any subcommand"},{"label":"Argument 1","value":"log","code":true},{"label":"Arguments","value":"1 or more"},{"label":"Paths","value":"also outside your workspace folders, also secret files"},{"label":"Working folder","value":"/w/proj","code":true},{"label":"Repositories whose config can run a program","value":"matched, also when the config could not be read"},{"label":"Runs","value":"in the sandbox on this computer, on this computer without the sandbox or in a container"}],"also":{"title":"This also covers","effects":[{"label":"Writes a file","flags":["git log --output"]},{"label":"Names a path","flags":["git log --output","git log -O"]},{"label":"Runs a program","flags":["git log --ext-diff","git log --textconv","git log --show-signature"]}],"lines":[{"code":"frob","text":"no manifest describes this program, so what it can do is unknown"},{"text":"a working folder outside your workspace folders"}]},"matches":"No ml.sh calls in this run yet.","label":{"title":"The model calls this rule","text":"No log"},"sentence":"argv[0] is one of \"git\" or \"frob\", and argv[1] is \"log\", and cwd.path is \"/w/proj\"","sentenceOpen":false}`);
 
@@ -263,6 +271,23 @@ test("the model's own text is the one at the place the worker names, so a repeat
     assert.equal(w.shadow.querySelector(".rulec-code .code").textContent.trim(), SOURCE);
 });
 
+test("the two buttons over the code carry no tooltip", async () => {
+    const w = await shown("cs10", step("cs10", { arguments: { effect: "allow", when: WRITTEN, label: "x" } }, card({ written: 0 })));
+    codeSwitch(w.shadow).click();
+    await w.flush();
+    assert.equal(which(w.shadow).length, 2, "control: the buttons are drawn");
+    sameNodeLoose(w.shadow.querySelector(".rulec-which .tt-pop, .rulec-which [role='tooltip']"), null);
+});
+
+test("a proposal drawn a section per rule offers the model's own text too", async () => {
+    const d = proposal(["allow", "deny"]);
+    d.rules[0].card.written = 0;
+    delete d.rules[1].card;
+    const w = await shown("cs11", step("cs11", { arguments: { rules: [{ when: WRITTEN }] }, renderIn: d }));
+    assert.equal(w.shadow.querySelectorAll(".rule-section").length, 2, "control: sections, not a deck");
+    assert.equal(await ownText(w), WRITTEN);
+});
+
 test("arguments that hold no text at the named place draw the stored rule alone", async () => {
     for (const [hash, args] of [["cs5", {}], ["cs6", { rules: [null] }], ["cs7", { rules: [{ when: 5 }] }], ["cs8", undefined], ["cs9", { rules: "x" }]]) {
         const w = await shown(hash, step(hash, { arguments: args }, card({ written: 0 })));
@@ -382,6 +407,34 @@ test("each card of a deck opens on its first side, also after the one before was
     w.shadow.querySelector(".rule-deck-next").click();
     await w.flush();
     assert.ok(w.shadow.querySelector(".rulec-rows") && !w.shadow.querySelector(".rulec-code"));
+});
+
+test("another proposal drawn on the same step starts its deck at the first card", async () => {
+    const w = await shown("dk16", step("dk16", { renderIn: proposal(["allow", "deny"]) }));
+    w.shadow.querySelector(".rule-deck-next").click();
+    await w.flush();
+    assert.deepEqual(cards(w.shadow.querySelector(".rule-deck")), ["Title 2"], "control");
+    await w.dispatch(step("dk16", { renderIn: proposal(["allow", "ask"]) }));
+    await w.flush();
+    assert.deepEqual(cards(w.shadow.querySelector(".rule-deck")), ["Title 1"]);
+});
+
+test("no answer of the step that approves is sent while a rule is unseen, Keep included", async () => {
+    const grants = [{ kind: "fetch-url", urls: ["https://a.test/x"] }];
+    const w = await shown("dk17", step("dk17", { renderIn: proposal(["allow", "deny"]), grants }));
+    const posted = [];
+    w.window.postMessage = (d) => posted.push(d);
+    const keep = () => w.shadow.querySelector(".astep-approve .appr-btn.remember");
+    const answers = () => posted.filter((m) => m.__mlSidebarApp === "approval");
+    await unseen(w, 1);
+    keep().click();
+    await w.flush();
+    assert.deepEqual(answers(), []);
+    w.shadow.querySelector(".rule-deck-next").click();
+    await unseen(w, 0);
+    keep().click();
+    await w.flush();
+    assert.deepEqual(answers().map((m) => m.decision), [true], "the control: with each card seen it answers");
 });
 
 test("the step: Accept does nothing until each card was shown, one already held included, and the line counts what is left", async () => {
@@ -532,6 +585,18 @@ test("the corner card asks the same, and Enter still accepts", async () => {
     w.window.postMessage = (d) => posted.push(d);
     w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     assert.equal(posted.find((m) => m.__mlSidebarApp === "approval")?.decision, true);
+});
+
+test("the corner card counts the rules one Accept adds", async () => {
+    const c = await corner("q4", proposal(["allow", "deny"]));
+    assert.equal(c.foot().querySelector(".appr-ask").textContent, "Accept these 2 policies?");
+});
+
+test("a proposal drawn with no count of what it adds is not called new", async () => {
+    const { approvalWords } = await import("../src/sidebar/transcript/approval-row.tsx");
+    const { adds: _, ...stored } = proposal(["allow", "deny"]);
+    const words = approvalWords("propose_policy", stored);
+    assert.doesNotMatch(`${words.ask} ${words.does}`, /\bnew\b/);
 });
 
 test("another tool whose descriptor has a card keeps the ordinary question and Approve", async () => {

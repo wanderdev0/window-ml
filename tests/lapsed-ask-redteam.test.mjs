@@ -129,7 +129,7 @@ const builderSender = (url = BUILDER, doc = "doc-1") => ({ tab: { id: 7, url }, 
  */
 function browser({ calls, onCard = (e, ctx) => ctx.answer(e, false), local = {}, url = BUILDER }) {
     const bodies = [], cards = [];
-    const tab = { id: 7, windowId: 3, active: true, url, title: "Tab" };
+    const tab = { id: 7, windowId: 3, active: true, url, title: "Tab", documentId: "doc-1" };
     let bg;
     const ctx = { answer: (e, decision) => bg.send({ type: "SET_APPROVAL", payload: { runId: e.id, seq: e.seq, decision } }, EXT_PAGE), get bg() { return bg; } };
     bg = loadBackground({

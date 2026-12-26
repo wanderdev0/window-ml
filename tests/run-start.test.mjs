@@ -576,7 +576,8 @@ test("a PDF and a text file sent with a later message are held as that turn's po
     assert.deepEqual(rows.map((row) => [row.format, row.held]).sort(), [["bytes", true], ["paged", true], ["text", true]], "held for the session");
     const say = fanned(w.bg, "agent-say").at(-1);
     assert.equal(say.text, said, "the raw view is what the model got");
-    assert.deepEqual(JSON.parse(JSON.stringify(say.display)), { typed: "read these", context: [{ kind: "file", file: { name: "report.pdf", type: "application/pdf", bytes: 15, lines: 0, pages: 2 } }, { kind: "file", file: { name: "notes.txt", type: "text/plain", bytes: 11, lines: 2 } }] });
+    const [pdfId, notesId] = [...said.matchAll(/pointer="@file:([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(JSON.parse(JSON.stringify(say.display)), { typed: "read these", context: [{ kind: "file", file: { name: "report.pdf", type: "application/pdf", bytes: 15, lines: 0, pages: 2, id: pdfId } }, { kind: "file", file: { name: "notes.txt", type: "text/plain", bytes: 11, lines: 2, id: notesId } }] });
     // The next message counts on from the stored payload.
     await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash, action: "send", text: "and", files: [{ name: "c.txt", type: "text/plain", text: "c" }], surface: "hud" } }, fromTab);
     await w.waitChats(3);
@@ -1990,7 +1991,7 @@ test("UPGRADE: a stored config from before the flag reads as ON: the prompt name
     assert.equal("selfIntrospection" in config, false);
     const { system, toPage, results, log } = await surveyRun(["ml.current.run.step"]);
     // With agent_api_docs, ONE sentence (Shane, 2026-10-08: most runs never need it): what it is, and where to learn it.
-    assert.match(system, /`ml\.current`, in a read-only `exec`, is your own run as data \(messages and their cost, the step, the execution log, your environment, what the user shared\); `agent_api_docs` documents it\./);
+    assert.match(system, /`ml\.current`, in a read-only `exec`, is your own run as data \(messages and their size, tokens used, the step, the execution log, your environment, what the user shared, and `focus`: where they are if not on your page\); `agent_api_docs` documents it\./);
     // DeepSeek V4 Pro and Kimi K3 summed only `estimatedTokens` until the sentence named both (2026-10-09). The
     // panel-bloat cut moved that to the docs the sentence points at (the next test holds them to it).
     // The one fact a real model got wrong with the sentence alone, without looking it up (DeepSeek V4 Pro, 2026-10-08).

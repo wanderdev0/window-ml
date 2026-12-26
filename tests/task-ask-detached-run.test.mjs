@@ -79,16 +79,16 @@ test("STATED LIMIT: between turns a detached cell has no ml.sh and no ml.sh.put;
         named.push(r.error.message.slice(prefix.length).split(", ").map((m) => m.replace(/^ml\./, "")));
     }
     assert.deepEqual(named[0], named[1], "both calls name the same members");
-    const members = named[0];
+    const members = named[0], TASKS = ["tasks.wait", "tasks.cancel", "tasks.tail"];
     assert.ok(members.includes("fetch") && members.includes("table"), `a live fetch and the sheet are there between turns (${members})`);
     assert.ok(!members.some((m) => m.startsWith("sh")), `no ml.sh member is named (${members})`);
-    // Every member the wire can have (sw-ml-wire.ts membersFor: the read-only methods, then table, fetch, dynamicTools and
-    // the three sh members), each called: named in the text exactly when the wire answers it.
-    for (const m of [...ML_READONLY_METHODS, "table", "fetch", "dynamicTools", "sh.run", "sh.read", "sh.put"]) {
+    // Every member the wire can have (sw-ml-wire.ts membersFor: the read-only methods, then table, fetch, dynamicTools,
+    // the three tasks members and the three sh members), each called: named in the text exactly when the wire answers it.
+    for (const m of [...ML_READONLY_METHODS, "table", "fetch", "dynamicTools", ...TASKS, "sh.run", "sh.read", "sh.put"]) {
         const answered = (await wireCall(run.bg, run.first, m, [])).error?.code !== "Absent";
         assert.equal(members.includes(m), answered, `ml.${m}: ${answered ? "the wire answers it" : "the wire has no such member"}, and the text ${members.includes(m) ? "names" : "does not name"} it`);
     }
-    assert.ok(members.every((m) => [...ML_READONLY_METHODS, "table", "fetch", "dynamicTools"].includes(m)), `the text names only members the wire can have (${members})`);
+    assert.ok(members.every((m) => [...ML_READONLY_METHODS, "table", "fetch", "dynamicTools", ...TASKS].includes(m)), `the text names only members the wire can have (${members})`);
     assert.deepEqual(run.taskAsks(), [], "no task ask");
     assert.equal(host.calls.filter((c) => c.call === "spawn").length, 0, "nothing reached the host");
     run.release();
@@ -115,8 +115,12 @@ test("between turns a detached cell's ml.fetch of another site raises its task's
 // moves to the task at the detach (ASYNC_CALLS.md, (A)), under the same id, and still waits; a call after the detach is the task's from the start.
 
 test("a call the cell raised before its detach moves to its task with the same id and still waits; a call after the detach is the task's", T, async () => {
-    let early;
-    const run = await detachedRun({ beforeStart: (wire, bg) => { early = wireCall(bg, wire, "fetch", [OTHER]); } });
+    let early, asked = false;
+    const run = await detachedRun({
+        onEvent: (e) => { asked ||= e.kind === "agent-step" && (e.asks ?? []).some((a) => a.kind === "fetch" && a.state === "pending"); },
+        // The cell starts once its early ask waits: started sooner, it can detach before the ask, which is then the task's from the start.
+        beforeStart: async (wire, bg) => { early = wireCall(bg, wire, "fetch", [OTHER]); await until(() => asked); },
+    });
     try {
         const stepCopy = () => run.stepAsks().flatMap((e) => e.asks).filter((a) => a.kind === "fetch").at(-1);
         await until(() => stepCopy()?.state === "moved");

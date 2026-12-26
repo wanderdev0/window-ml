@@ -14,11 +14,12 @@ import { VIEW_EMBEDS_PER_ANSWER, VIEW_MAX_ITEMS } from "../view/view-node";
 export const PYTHON_FULL = {
     "ml.table": "`df = ml.table(src)` returns a pandas DataFrame you own (no await). src: a CSS selector for " +
         "a page <table>/ARIA grid (the FIRST match) or 'current', a Google Sheets URL, a URL fetch_url already read, an " +
-        "`@tool:` pointer to a table (a fetch_url of a CSV/Parquet/Arrow file, a python_exec that returned a DataFrame), " +
+        "`@tool:` pointer to a table (a fetch_url of a CSV/Parquet/Arrow file, a python_exec that returned a DataFrame or Series), " +
         "and in a run's own sandbox an `@file:` pointer or a /files/ path. Call it once per table and join them in " +
         "pandas. A Google Sheet is read FOR you with the person's login (an external Sheet asks once to approve, then " +
         "reads like any table). `raw=True` keeps every cell a string; `delimiter` and `header` override discovery for " +
-        "a CSV. Where it came from is in `df.attrs`.",
+        "a CSV. A JSON list of flat records (`[{\"name\": \"a\", \"n\": 1}, …]`) reads as a table from a URL, a pointer or a file. " +
+        "Where it came from is in `df.attrs`.",
     cast: "Interpret the return as a clickable coordinate: 'pt' (needs [x,y]/{x,y}) or 'box' ([x1,y1,x2,y2]/{left,top,right,bottom}). Compute it in your INPUT IMAGE's pixel space — casting AUTO-projects it to on-screen VIEWPORT coordinates (dpr + crop offset), so the returned @pt/@box is the correct click point, NOT displaced. Omit for a raw text result.",
     verify: "Set it when the result is an IMAGE (a chart, a picture) you want to check before citing: the image is attached for you to see, or described if you cannot see images. Default false: it costs a picture or a model call.",
 };
@@ -43,7 +44,7 @@ export const EXEC_SHORT = (cap: number, ceiling: number): string =>
     "`ml`: `ml.pipe(text, \"grep x | head\")` filters any string; `ml.queryAll('host >>> inner')` pierces shadow " +
     "roots and same-origin iframes; `ml.a11y(el)` gives a control's role, name and the selector for click/type; " +
     "`ml.fetch(url)` reads another URL inline, and re-reading an approved one from a read-only survey is free; " +
-    "`state` (`ml.state`) persists across calls: stash results and helpers there and reuse them. " +
+    "`state` (bare, not `ml.state`) keeps results and helpers for later calls until the page changes; using it asks the user. " +
     EXEC_PREFER_TOOL;
 
 /** The last sentence of {@link EXEC_SHORT}: a dedicated tool first. A run that surveys in code swaps it (`withCodeSurvey`). */
@@ -195,10 +196,14 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "it from a read-only survey is then free (cached), like `python_exec` on a Google Sheet. Failures aren't " +
         "cached; `ml.fetch(url, { fresh: true })` skips the cache for a live re-fetch and needs approval, even for a " +
         "cached url.",
-        "`state` is a live page kernel, like a notebook's cells: for multi-step work define helpers and stash " +
-        "intermediate results ONCE, then reuse them (call 1: `state.rows = [...document.querySelectorAll('tr')]" +
-        ".map(...)`; call 2: `state.rows.filter(r => r.total > 100).length`). It is one object for the whole page " +
-        "session and every run in this tab, so it survives, but two parallel runs share it.",
+        "`state` keeps values between exec calls on one page: for multi-step work define helpers and stash results " +
+        "ONCE, then reuse them (call 1: `state.rows = [...document.querySelectorAll('tr')].map(...)`; call 2: " +
+        "`state.rows.filter(r => r.total > 100).length`). Write it bare, not `ml.state`. A script that uses it asks the " +
+        "user, even to read it. A navigation or reload empties it. The page's `state` is shared by every run in the tab; " +
+        "a script that runs outside the page's world (the call or the settings ask for `isolated`, it names a pointer or " +
+        "a member the page never has, such as `ml.sh`, or the page is not approved for `window.ml`) gets another one, " +
+        "this run's own. A run with no tab has none, and in the page's world, on a page that blocks `eval`, the bare " +
+        "`state` is not bound.",
     ].join("\n\n"),
     fetch_url: [
         "Also works on pages that block the extension (e.g. raw.githubusercontent.com). GET only: no request body and " +
@@ -279,8 +284,8 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "messages draw the new one and earlier messages keep theirs.",
         `Example: compile_view({ template: ${JSON.stringify(VIEW_DOCS_EXAMPLE.bad)}, tokens: [\"@tool:3c9e41a\"] }) answers\n` +
         `${VIEW_DOCS_EXAMPLE.badAnswer}\nWith h.url it answers\n${VIEW_DOCS_EXAMPLE.goodAnswer}`,
-        "ml.view.compile(template, \"@tool:<id>\", { name: \"hotel-list\" }) does the same from an exec and returns these facts as fields; this tool " +
-        "is one call of it.",
+        "From an exec, await ml.view.compile(template, \"@tool:<id>\", { name: \"hotel-list\" }) does the same and returns these " +
+        "facts as fields. It also takes this tool's arguments as one object: { template, tokens, name }.",
     ].join("\n\n"),
     locate: [LOCATE_FULL.description, ...Object.entries(LOCATE_FULL.params).map(([k, v]) => `\`${k}\`: ${v}`)].join("\n\n"),
     python_exec: Object.entries(PYTHON_FULL).map(([k, v]) => `\`${k}\`: ${v}`).join("\n\n"),

@@ -232,8 +232,12 @@ export interface MlTool {
     summary?: string;
     /** Args are model-supplied JSON, so tools may destructure a specific shape
      *  (`run({ selector }: { selector: string })`); typed `any` so those narrower
-     *  signatures stay assignable to this contract. */
-    run: (args: any, ctx?: ToolContext) => string | ToolResult | Promise<string | ToolResult>;
+     *  signatures stay assignable to this contract.
+     *
+     *  Return text, a ToolResult, or any value JSON can carry: the model reads that as JSON. An object with a text
+     *  `content` is a ToolResult: the model reads the `content` as the answer's text, never the object as JSON.
+     *  An object JSON cannot see into is read as its own text when it has one (a selection, a RegExp, a URLSearchParams). */
+    run: (args: any, ctx?: ToolContext) => unknown;
     requiresApproval: boolean;
     /** e.g. "vision" | "answer" | "meta" ("meta" = self-introspection, answered by the agent loop) */
     capabilities: ("vision"|"answer"|"meta")[];
@@ -294,6 +298,25 @@ export interface ShCallSpan {
     /** Set when the call ran with no one asked (a policy or the built-in default allowed it); a call the person
      *  approved is recorded on its ask instead (`StepAsk.outcome`). */
     unasked?: ShUnasked;
+}
+
+/** One `ml.sh` call of a step that a policy refused, so it never ran: drawn as a denied line under the step in the
+ *  sidebar and both exports. Kept beside the step's {@link ShCallSpan}s and never among them, since every reader takes a
+ *  span for a call that ran. Never sent to the model. */
+export interface ShPolicyRefusal {
+    call: "ml.sh" | "ml.sh.put";
+    /** What was judged: the argv as the host resolved it, or for a put `ml.sh.put`, the file's reference and the path. */
+    argv: string[];
+    /** The policy's label. */
+    policy: string;
+    /** The policy's id, and whether it held for every session (`global`) or for this run: what finds the policy, since two
+     *  can share a label and one can be renamed or removed later. Absent from a step stored before they were kept. */
+    id?: string;
+    scope?: "global" | "run";
+    /** When it was refused, in epoch milliseconds (the worker's clock). */
+    at: number;
+    /** The ask (`StepAsk.id`) that had allowed the call before the policy refused it. Absent when no one was asked. */
+    ask?: string;
 }
 
 /** What let an `ml.sh` call run without asking, and what it reported: drawn as a line under the step in the sidebar and

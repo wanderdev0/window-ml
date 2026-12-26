@@ -63,7 +63,7 @@ Facts the design answers:
    in Python), or through `/files/agent`.
 4. **Two doors for nested asks** (the wire for Python and QuickJS, the channel for isolated exec), and none for the
    page world, which is checked by per-call grants instead.
-5. **Handles exist only for the model.** A script cannot await or cancel a task; `ml.tasks` is ruled but not built.
+5. **Only the model starts a task.** A script reads, awaits and cancels one by its id (`ml.tasks`); it cannot start one.
 
 `SHELL.md` already says "one executor, many places" and "one namespace, values that stay home", with a worker-held
 map from name to handle. No code holds that map. This spec is that map, plus the dispatch model around it.
@@ -120,6 +120,9 @@ This removes fact 1. One script reads a page global and calls `ml.sh` with it.
 
 How a value gets from JS to Python and back, and from one script to a later one.
 
+Narrowed by [`SPECIAL_OBJECTS.md`](SPECIAL_OBJECTS.md), section 6: keeping a value for a later cell is what top-level
+names do (section 9 below), and `ml.vars` is for crossing between the two executors.
+
     await ml.vars.set("rows", rows)             // JS
     const rows = await ml.vars.get("rows")
 
@@ -156,7 +159,7 @@ This removes facts 2 and 3.
 | What | How |
 | --- | --- |
 | start without waiting | any call with the explicit "do not wait" form; returns a handle |
-| wait for a result | `ml.tasks.await(h)` |
+| wait for a result | `ml.tasks.wait(h)`: named `wait` in both languages because `await` is a reserved word in Python |
 | cancel | `ml.tasks.cancel(h)`: total where we own the runtime, partial on a page |
 | one at a time | a resource (`tab`, `kernel`) is held by one task; the cell queue is its wait list |
 | bound to the turn | exec and fetch tasks |
@@ -221,7 +224,8 @@ The proposal is C on top of A and B. A name is live while its context lives, and
 store after that; a name that could not be saved is reported BY NAME at the next cell's start ("`rows` was kept;
 `el` and `fn` were not: the page reloaded"), so the model never reads a stale or silently undefined variable. The
 store is then the one mechanism under both languages, and `ml.vars` is the explicit form of what top-level names do
-implicitly.
+implicitly. The two have different jobs ([`SPECIAL_OBJECTS.md`](SPECIAL_OBJECTS.md), section 6): names keep a value for
+later cells, `ml.vars` crosses between the two executors.
 
 Costs to settle in the plan, before any code: B changes what runs (a source rewrite of approved code: the card must
 show the form that RUNS); a redeclared `const` must not throw across cells; the read-only dialect gains assignment
@@ -238,7 +242,7 @@ so B applies to the home context only; the size of what is saved per cell counts
 
 ## Stages
 
-1. `ml.tasks.await/cancel/tail`.
+1. `ml.tasks.wait/cancel/tail`.
 2. `ml.vars`, in the isolated world, QuickJS and Python. Additive.
 3. `ml.page`, additive. The default world stays `page`.
 4. Model-read text teaches 2 and 3.

@@ -326,6 +326,24 @@ test("a failed run (sidebar) offers Retry, which resumes the same run", async ()
     assert.equal(msg.hash, "rt1");
 });
 
+test("a run held because the secrets could not be read shows its sentence as text, and the control the sentence names is the one beside it, in the transcript and on the card", async () => {
+    const { STEP_HELD, STEP_HELD_UNREAD } = await import("../src/sw/sw-scrub.ts");
+    for (const card of [false, true]) for (const [i, said] of [STEP_HELD, STEP_HELD_UNREAD].entries()) {
+        const at = `${card ? "card" : "transcript"} ${i}`, id = `held${i}`;
+        const w = await loadSidebarWorld();
+        if (card) await w.raw({ __mlSidebarSurface: "card" });
+        await w.dispatch(agentStart(id, "a task", "m", 20));
+        await w.dispatch({ ...agentResult(id, "", 1, false), error: said });
+        if (!card) w.shadow.querySelector(".row").click();
+        await w.tick();
+        const btns = [...w.shadow.querySelectorAll(".continue-run")];
+        assert.equal(btns.length, 1, at);
+        const named = said.match(/\bpress (\w+)/i)?.[1];
+        assert.equal(btns[0].textContent.trim(), named, at);
+        assert.ok([...w.shadow.querySelectorAll("*")].some((e) => !e.children.length && e.textContent === said), `${at}: the whole sentence is on screen, as text`);
+    }
+});
+
 test("a finished or cancelled run offers no Retry", async () => {
     // Retry is for a run that FAILED. A clean finish has nothing to redo, and a cancel was deliberate — offering
     // to re-run what the user just stopped would be the button arguing with them.
@@ -614,6 +632,32 @@ test("a resume divider says what the run's Python kept, under the seam, and a na
     assert.ok(lines[1].querySelector(".time"), "the reset's time is the transcript's own stamp");
     sameNodeLoose(lines[1].querySelector("img"), null, "a name is never parsed");
     assert.equal(lines[2].textContent, "Python: started fresh; why is not recorded");
+});
+
+test("the calm view draws no line for an ordinary resume, the divider for another page, the Python line for lost names; the dev view draws all", async () => {
+    const t0 = Date.now();
+    const A = "https://a.example/", B = "https://b.example/";
+    for (const calm of [true, false]) {
+        const w = await loadSidebarWorld(calm ? { local: { ml_debug_focus: true } } : undefined);
+        await w.dispatch({ ...agentStart("res8", "t"), ts: t0 });
+        await w.dispatch({ ...agentResult("res8", "Done.", 1), ts: t0 + 2 });
+        const note = (n, over) => ({ kind: "session-resumed", id: `res8-r${n}`, ts: t0 + n * 60_000, save: false, session: { hash: "res8", turn: 0 }, fromUrl: A, afterMs: 60_000, dropped: ["approval grants"], ...over });
+        await w.dispatch(note(1, { python: { kept: { count: 3 } } }));   // ordinary: no tab, names kept
+        await w.dispatch(note(2, { url: B }));                          // another page
+        await w.dispatch(note(3, { url: A, python: { gone: true } }));  // names lost
+        w.shadow.querySelector(".row").click();
+        await w.tick();
+        const text = (sel) => [...w.shadow.querySelectorAll(sel)].map((e) => e.textContent);
+        const dividers = text(".resume-divider"), python = text(".resume-python");
+        if (calm) {
+            assert.deepEqual(dividers, ["resumed on b.example"]);
+            assert.deepEqual(python, ["Python: started fresh; why is not recorded"]);
+        } else {
+            assert.equal(dividers.length, 3);
+            assert.ok(dividers.every((d) => / · after 1m/.test(d)), dividers.join(" | "));
+            assert.deepEqual(python, ["Python: kept 3 names", "Python: started fresh; why is not recorded"]);
+        }
+    }
 });
 
 test("agent run: two resumes are two dividers, and a repeat of one is not", async () => {

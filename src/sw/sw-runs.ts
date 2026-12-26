@@ -15,6 +15,7 @@
 // token-store LRU drops it. Dropping the pointers in the turn's finally emptied them between turns, which is the
 // exact failure the session-scoped store was introduced to fix.
 
+import { fileDeletesReady, withDeletes, withoutFile } from "./sw-file-deletes";
 import type { InFlightCall } from "../agent/cut-call";
 import { dropLocalTools } from "./sw-local-tools";
 import { bgRunResumable, pushReplay } from "../contract/contract-run";
@@ -26,7 +27,7 @@ import { type StartRunPayload } from "../contract/contract-messages";
 import { createNavBarrier } from "./nav-barrier";
 import { releaseSessionValues } from "./sw-values";
 import { TokenStore } from "../pointers/token-pipe";
-import type { FilePointer } from "../pointers/file-pointer";
+import type { DeletedFile, FilePointer } from "../pointers/file-pointer";
 import { defineState } from "../state-registry";
 import { type CurrentSnapshot } from "../agent/current-context";
 import { contextTextOf, messageRow, pointerRow } from "../agent/state-rows";
@@ -67,6 +68,75 @@ export function beginStart(runId: string, tabId: number): AbortController {
     startingControllers.set(runId, set);
     return ctl;
 }
+
+/** How many sends and Continues are on their way to a run: from the message's arrival until it is delivered, refused or
+ *  thrown. A move, a detach or a release that would take the run off its tab waits for it. A count rather than a start:
+ *  a second message must not depend on whether the first is accepted. */
+const sendHolds = new Map<string, Set<SendHold>>();   // state: plumbing: ends with the call that took it; a worker eviction ends both
+const holdEnded: Array<(runId: string) => void> = [];   // state: plumbing
+/** Messages a page was handed and has not answered: a Stop marks them and does not count them, and they hold nothing. */
+const handedOver = new Map<SendHold, string>();   // state: plumbing: ends with the call that took the hold
+
+/** Which Stop took a message back: "Stop all", or a Stop on its one session. */
+export type StopReach = "all" | "session";
+
+/** One message on its way to a run. */
+export interface SendHold {
+    /** the Stop pressed while the message was on its way, when one was: its turn does not start */
+    stopped?: StopReach;
+    /** let go of the run; a second call does nothing */
+    release: () => void;
+    /** the page is being handed the message: let go of the run, and still marked by a Stop */
+    hand: () => void;
+    /** nothing took the message that was handed over: it is on its way again */
+    again: () => void;
+}
+
+/**
+ * Hold a run where it is while a message for it is on its way.
+ * @param runId the run
+ * @returns the hold, which a Stop marks ({@link stopSends})
+ */
+export function holdForSend(runId: string): SendHold {
+    const letGo = (): void => {
+        const holds = sendHolds.get(runId);
+        if (!holds?.delete(hold) || holds.size) return;
+        sendHolds.delete(runId);
+        for (const f of holdEnded) f(runId);
+    };
+    const again = (): void => {
+        handedOver.delete(hold);
+        sendHolds.set(runId, (sendHolds.get(runId) ?? new Set<SendHold>()).add(hold));
+    };
+    const hold: SendHold = {
+        release: () => { handedOver.delete(hold); letGo(); },
+        hand: () => { handedOver.set(hold, runId); letGo(); },
+        again,
+    };
+    again();
+    return hold;
+}
+
+/**
+ * Take back the messages on their way: each one's send refuses it instead of starting its turn. A message sent later is
+ * not reached. A message two Stops reach is answered for the first.
+ * @param reach which Stop was pressed
+ * @param runId the one session a Stop was pressed on; every session when absent
+ * @returns how many were on their way
+ */
+export function stopSends(reach: StopReach, runId?: string): number {
+    const holds = runId === undefined ? [...sendHolds.values()].flatMap((s) => [...s]) : [...(sendHolds.get(runId) ?? [])];
+    for (const hold of holds) hold.stopped ??= reach;
+    // Handed to a page: marked in case nothing took it there, and not counted, since the page may have it.
+    for (const [hold, run] of handedOver) if (runId === undefined || run === runId) hold.stopped ??= reach;
+    return holds.length;
+}
+
+/** Whether a message is on its way to a run ({@link holdForSend}). */
+export const heldForSend = (runId: string): boolean => sendHolds.has(runId);
+
+/** Add what runs when the last hold on a run ends ({@link holdForSend}). */
+export function onHoldEnded(f: (runId: string) => void): void { holdEnded.push(f); }
 
 /**
  * Drop a start's registration once it has been refused, or once `hostRun` has the real controller.
@@ -110,7 +180,7 @@ export function startingOwnedBy(runId: unknown, tabId: number | undefined): bool
 // finish-then-follow-up flow); an evicted run reports an actionable error and the caller starts fresh.
 // `moved`: the note a move between turns left for the model (move-run.ts), taken by the next turn's first call;
 // `leftTabs`: the tabs the person moved it off, so a message from one is told where the session went.
-export const bgRuns = new Map<string, { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; moved?: string; leftTabs?: number[]; inFlight?: InFlightCall; restarted?: boolean }>();
+export const bgRuns = new Map<string, { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; usages?: import("../agent/current-usage").UsageSample[]; moved?: string; leftTabs?: number[]; inFlight?: InFlightCall; restarted?: boolean }>();
 /**
  * Whether a run offers a tool by name, as its payload lists it: the settled run's, or during its first turn the live one's.
  * @param runId the run
@@ -145,6 +215,12 @@ defineState({
     id: "run.sub", scope: "session", realm: "worker", audience: "model", lostOn: ["worker-eviction"],
     describe: "What the run's delegated sub-calls (vision, grounding) have spent.",
     read: ({ runId }) => (runId ? bgRuns.get(runId)?.sub : undefined),
+});
+
+defineState({
+    id: "run.usages", scope: "run", realm: "worker", audience: "model", lostOn: ["turn-end"],
+    describe: "The token counts and times of each model call the turn had made when its snapshot was last written, so a turn cut by a worker restart goes on counting where it was.",
+    read: ({ runId }) => (runId ? bgRuns.get(runId)?.usages : undefined),
 });
 
 /** Runs the WORKER assembled (sw-run-start.ts) whose first turn has not settled yet: `bgRuns` holds a run only once a
@@ -199,6 +275,17 @@ defineState({
     describe: "Whether the function-surface setting was on when the worker assembled the run: ml.dynamicTools exists for it only while this holds and the setting is still on. Kept on the run's snapshot and the saved session's payload.",
     read: ({ runId }) => (runId ? runBuiltWithFunctionSurface(runId) || undefined : undefined),
 });
+
+/**
+ * Whether a run has `ml.current` (docs/spec/CURRENT_CONTEXT.md, "A run a page built has no `ml.current`"): one the worker started for the
+ * person. A run a page built has none, and a hand-over to the worker does not give it one, since `startedBy` is never
+ * written there. The prompt, `agent_api_docs`, a survey and an isolated exec all go by this.
+ * @param p the run's payload as the worker holds it (a page's START_RUN has `startedBy` stripped)
+ */
+export const readsCurrent = (p: Pick<StartRunPayload, "startedBy"> | undefined): boolean => p?.startedBy === "person";
+
+/** {@link readsCurrent} of a run by its id: its running turn's payload, or the settled run's. */
+export const runReadsCurrent = (runId: string): boolean => readsCurrent(turnByRun.get(runId)?.().payload ?? bgRuns.get(runId)?.p);
 
 /** Every payload held for a run now: the settled run's, and the one its running turn was hosted with (each later snapshot is written from that one). */
 const heldPayloads = (runId: string): StartRunPayload[] => [...new Set([bgRuns.get(runId)?.p, turnByRun.get(runId)?.().payload])].filter((q) => q !== undefined);
@@ -335,7 +422,7 @@ export function withoutWorkerSession<T extends { hint?: { session?: unknown } | 
 // turn is told so (no-tab.ts `resumedNoTabNote`).
 // `browser`: the token of the browser session that wrote it (browser-session.ts): a snapshot naming a tab, stamped by any
 // other session or by none, is restored with no tab. Stamped at the write, stripped at the restore, never in memory.
-type BgRunSnap = { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; leftTabs?: number[]; version?: string; ts?: number; inFlight?: InFlightCall; restarted?: boolean; browser?: string };
+type BgRunSnap = { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; usages?: import("../agent/current-usage").UsageSample[]; leftTabs?: number[]; version?: string; ts?: number; inFlight?: InFlightCall; restarted?: boolean; browser?: string };
 
 const BGRUN_KEY = (runId: string): string => `ml_bgrun_${runId}`;
 defineState({
@@ -352,6 +439,24 @@ defineState({
 // (a reload/update happened) is recognised and invalidated on hydrate rather than silently resumed.
 const EXT_VERSION: string = (() => { try { return chrome.runtime?.getManifest?.().version || ""; } catch { return ""; } })();
 
+let snapWrites = 0;   // state: plumbing — counts snapshot writes and removals, so a rewrite never puts an older snapshot over a newer one
+
+/**
+ * Take a deleted file out of a run's stored snapshot, if it has one (FILE_MANAGE.md, "The order of a delete"). A run that
+ * stores a newer snapshot meanwhile wins: that one is read again. Rejects when storage did.
+ */
+export async function dropFileFromSnapshot(runId: string, record: DeletedFile): Promise<void> {
+    const storage = typeof chrome !== "undefined" ? chrome.storage?.local : undefined;
+    if (!storage) return;
+    for (;;) {
+        const seen = snapWrites, key = BGRUN_KEY(runId);
+        const snap = (await storage.get([key]))?.[key] as BgRunSnap | undefined;
+        if (seen !== snapWrites) continue;
+        if (snap?.p) await storage.set({ [key]: { ...snap, p: withoutFile(snap.p, record) } });
+        return;
+    }
+}
+
 /** Snapshot a live run to storage so a worker evicted mid-run can resume it: called before the first step and
  *  after each one. The in-memory maps are the fast path; this is what makes an interrupted run resumable. Returns the
  *  write, for what must wait until the snapshot is stored (none with no storage). */
@@ -362,12 +467,13 @@ export const persistRun = (runId: string, snap: BgRunSnap): Promise<void> | unde
     // promise for every write, so the writes keep their order); at once when it is known, as every write after the worker's
     // restore is.
     const taken = { ...snap, version: EXT_VERSION, ts: Date.now() };
+    snapWrites++;
     try {
         const storage = chrome.storage?.local;
         if (!storage) return;
         const known = sessionTokenNow();
-        if (known) return storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: known } }).catch(() => { /* storage unavailable */ });
-        return sessionToken().then((token) => storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: token } })).catch(() => { /* storage unavailable */ });
+        if (known) return storage.set({ [BGRUN_KEY(runId)]: { ...taken, p: withDeletes(runId, taken.p), browser: known } }).catch(() => { /* storage unavailable */ });
+        return sessionToken().then((token) => storage.set({ [BGRUN_KEY(runId)]: { ...taken, p: withDeletes(runId, taken.p), browser: token } })).catch(() => { /* storage unavailable */ });
     } catch { /* storage unavailable */ }
     return undefined;
 };
@@ -417,6 +523,7 @@ export function forgetRunModel(runId: string): void {
 
 /** Drop a settled run's storage snapshot — it is only there to survive an eviction, and the run no longer can. */
 export const deleteRun = (runId: string): void => {
+    snapWrites++;
     try { void chrome.storage?.local?.remove(BGRUN_KEY(runId)); } catch { /* storage unavailable */ }
     if (handedToWorker.delete(runId)) saveHandedToWorker();
 };
@@ -425,6 +532,7 @@ export const deleteRun = (runId: string): void => {
 // extension install/update (a deliberate reload / a version bump): in-flight runs must NOT survive it — their
 // snapshot may be from old code, and a reload is often exactly how you try to kill a runaway.
 export async function purgeAllBgRuns(): Promise<void> {
+    snapWrites++;
     try {
         const all = await chrome.storage.local.get(null);
         const keys = Object.keys(all || {}).filter(k => k.startsWith("ml_bgrun_"));
@@ -468,12 +576,14 @@ export async function hydratePersistedRuns(): Promise<void> {
         // naming one is never bound to the tab that holds that id now. Asked before storage is read, as the session index asks.
         const [{ fresh }, token] = await Promise.all([browserSession(), sessionToken()]);
         const all = await chrome.storage.local.get(null);
+        if (!(await fileDeletesReady())) return;   // no snapshot is handed on without the deletes still open on it
         for (const [k, v] of Object.entries(all)) {
             if (!k.startsWith("ml_bgrun_") || !v) continue;
             // The stamp is read here and goes no further: no snapshot in memory carries it.
             const { browser, ...snap } = v as BgRunSnap;
             const runId = snap.p?.runId;
             if (!runId || typeof snap.tabId !== "number" || bgRuns.has(runId)) continue;
+            snap.p = withDeletes(runId, snap.p);
             // Invalidate a snapshot from a different extension version (reload/update) or a stale one (zombie):
             // delete the storage key and never resume it. Un-stamped legacy snapshots fail the version check
             // here too — the self-heal for zombies written before this guard existed.
@@ -623,6 +733,77 @@ export const reconcileTabPins = async (): Promise<void> => {
     } catch { /* no session storage, or no tabs: nothing to reconcile */ }
 };
 
+/** The runs being placed on a tab, by tab: filed there already, its page not yet known to be the one asked for. Until it
+ *  is, a document that loads in the tab is told nothing of them (CONTENT_READY, SHELL_LISTENING in the router). */
+const arriving = new Map<number, Map<string, number>>();   // state: plumbing — held for the length of one placement
+/**
+ * Mark a run as being placed on a tab, until the returned function is called.
+ * @param tabId the tab
+ * @param runId the run
+ * @returns what ends the mark; call it in the step that files the run for good, or takes it off the tab
+ */
+export function markArriving(tabId: number, runId: string): () => void {
+    const runs = arriving.get(tabId) ?? new Map<string, number>();
+    runs.set(runId, (runs.get(runId) ?? 0) + 1); arriving.set(tabId, runs);
+    let done = false;
+    return () => {
+        if (done) return;
+        done = true;
+        const n = (runs.get(runId) ?? 1) - 1;
+        if (n) runs.set(runId, n); else runs.delete(runId);
+        if (!runs.size) arriving.delete(tabId);
+    };
+}
+/** Whether a run is still being placed on a tab ({@link markArriving}). */
+export const isArriving = (tabId: number, runId: string): boolean => !!arriving.get(tabId)?.has(runId);
+
+/** One placement of a run on a tab by a resume, while it is being made ({@link beginPlacement}). */
+interface Placement { tabId: number; over?: true }
+/** A run as this worker holds it. */
+type HeldRun = typeof bgRuns extends Map<string, infer V> ? V : never;
+/** File a run's earlier snapshot again: a file deleted while another one stood in its place is off it too. */
+export function putBackRun(runId: string, before: HeldRun): void {
+    Object.assign(before.p, withDeletes(runId, before.p));
+    bgRuns.set(runId, before);
+}
+/** What a run's snapshot goes back to when no placement took it: the one held before, or nothing. */
+interface Unheld { tabId: number; before?: HeldRun }
+/** The placements being made, by run, and the snapshots filed by one that failed while another was still being made. */
+const placements = new Map<string, { all: Set<Placement>; unheld: Map<HeldRun, Unheld> }>();   // state: plumbing — held for the length of one placement
+/**
+ * Begin placing a run on a tab: it ends every placement of that run still being made on another tab, whichever page
+ * answers first, so the run is where the person asked for it last.
+ * @param runId the run
+ * @param tabId the tab
+ * @returns `over`: whether a later one ended this one; `shared`: whether another one on this same tab is still being
+ *   made; `others`: the same on any tab; `unheld`: this one failed with `snap` filed on its tab, which stays for the
+ *   others and goes back to `before` when the last of them ends and none took it; `took`: the page took the run;
+ *   `end`: call it when this one is done, made or not
+ */
+export function beginPlacement(runId: string, tabId: number): { over: () => boolean; shared: () => boolean; others: () => boolean; unheld: (snap: HeldRun, before?: HeldRun) => void; took: () => void; end: () => void } {
+    const group = placements.get(runId) ?? { all: new Set<Placement>(), unheld: new Map<HeldRun, Unheld>() };
+    const { all, unheld } = group, mine: Placement = { tabId };
+    for (const p of all) if (p.tabId !== tabId) p.over = true;
+    all.add(mine); placements.set(runId, group);
+    return {
+        over: () => !!mine.over,
+        shared: () => [...all].some((p) => p !== mine && !p.over && p.tabId === tabId),
+        others: () => [...all].some((p) => p !== mine && !p.over),
+        unheld: (snap, before) => { unheld.set(snap, { tabId, before }); },
+        took: () => unheld.clear(),
+        end: () => {
+            if (!all.delete(mine) || all.size) return;
+            placements.delete(runId);
+            // A turn that started meanwhile has the run now.
+            if (runControllers.has(runId) || runInboxes.has(runId) || startingControllers.has(runId)) return;
+            for (let snap = bgRuns.get(runId), u = snap && unheld.get(snap); snap && u && snap.tabId === u.tabId; snap = u.before, u = snap && unheld.get(snap)) {
+                if (u.before) putBackRun(runId, u.before); else bgRuns.delete(runId);
+                untrackRun(u.tabId, runId);
+            }
+        },
+    };
+}
+
 /** Register a run against its tab so the navigation sensor watches it, and decide what that tab's replay buffer
  *  keeps: a fresh run wipes it, a RESUME of the same run must not (a resume never re-emits the `agent` start). */
 export const trackRun = (tabId: number, runId: string, rebuild?: import("../contract").RebuildConfig): void => {
@@ -688,7 +869,7 @@ export const execReads = new Map<string, import("../pointers/named-reads").PreRe
 /** The live turn's context snapshot per background-hosted run (the loop's `contextSink`): what `ml.current` and the
  *  state inspector read while a turn runs. A per-TURN closure like `derefByRun`, dropped with it in `untrackRun`;
  *  between turns `run.messages` reads the history `bgRuns` kept instead. */
-export const contextByRun = new Map<string, (extra?: { model?: string | null; log?: readonly import("../log/run-log").RunLogEvent[] }) => CurrentSnapshot>();
+export const contextByRun = new Map<string, (extra?: import("../agent/current-context").CurrentExtra) => CurrentSnapshot>();
 
 /** The live turn's step numbers per background-hosted run: for one of its calls' OFFSET seq, the cumulative `step` its
  *  step event carries (the transcript's reveal key) and the per-turn `localStep` the person sees. What a call detached in
@@ -784,6 +965,23 @@ export const payloadFiles = (p: StartRunPayload | undefined): FilePointer[] =>
 /** The files a run the worker built holds, from its payload. */
 const workerFiles = (runId: string): FilePointer[] => payloadFiles(bgRuns.get(runId)?.p);
 
+/** The records of the attached files the person deleted that a payload carries, when the worker built its run. */
+export const payloadDeletedFiles = (p: StartRunPayload | undefined): DeletedFile[] =>
+    (p?.builtBy === "worker" && Array.isArray(p.deletedFiles) ? p.deletedFiles : []);
+
+/** The records of the attached files the person deleted from a run the worker built, from its payload. */
+const workerDeletedFiles = (runId: string): DeletedFile[] => payloadDeletedFiles(bgRuns.get(runId)?.p);
+
+/**
+ * The person deleted an attached file: every copy of the run in this worker's memory follows, in place, since the live
+ * turn stores and hands on the payload it started with. No await, so no reader runs between them.
+ */
+export function dropFileFromMemory(runId: string, record: DeletedFile): void {
+    for (const p of heldPayloads(runId)) Object.assign(p, withoutFile(p, record));
+    void warmShownNames();
+    tokensByRun.get(runId)?.files.noteDeleted(record);
+}
+
 /**
  * The files attached to a session, read without making a pointer store for it: its live store's shelf, else the run's
  * payload (a worker evicted since).
@@ -793,6 +991,16 @@ const workerFiles = (runId: string): FilePointer[] => payloadFiles(bgRuns.get(ru
 export function attachedFilesOf(runId: string): FilePointer[] | undefined {
     const live = tokensByRun.get(runId);
     return live ? live.files.all() : bgRuns.has(runId) ? workerFiles(runId) : undefined;
+}
+
+/**
+ * The records of the attached files the person deleted from a session, read as {@link attachedFilesOf} reads its files.
+ * @param runId the session's run id
+ * @returns the records, or undefined for a run this worker does not hold
+ */
+export function deletedFilesOf(runId: string): DeletedFile[] | undefined {
+    const live = tokensByRun.get(runId);
+    return live ? live.files.deleted() : bgRuns.has(runId) ? workerDeletedFiles(runId) : undefined;
 }
 
 /** This run's pointer store, created on the first turn and REUSED by every later turn of the same session. A store
@@ -805,6 +1013,7 @@ export const sessionTokens = (runId: string): TokenStore => {
     // A file's name is said as the model is shown it; its forms are read ahead, since the shelf cannot wait.
     fresh.files.nameShown = shownNameNow;
     void warmShownNames();
+    for (const d of workerDeletedFiles(runId)) fresh.files.noteDeleted(d);
     tokensByRun.set(runId, fresh);
     while (tokensByRun.size > MAX_TOKEN_SESSIONS) dropTokenStore(tokensByRun.keys().next().value as string);
     return fresh;
@@ -854,6 +1063,48 @@ defineState({
 /** The tabs a run was moved off during its FIRST turn, before it has a `bgRuns` entry to keep them in (move-run.ts): read by
  *  {@link keptOnRebuild}, so the turn's checkpoint and its end carry them, and dropped once the turn's end has. */
 export const firstTurnLeftTabs = new Map<string, number[]>();   // state: plumbing — handed to the run's bgRuns entry at its first turn's end
+
+const ENDS_WITHHELD = "ml_ends_withheld";
+const endsWithheld = new Set<string>();
+defineState({
+    id: "run.endWithheld", scope: "session", realm: "worker", audience: "human", lostOn: ["browser-restart"],
+    describe: "Whether a page was ever refused the answer of a turn of this run. From then on the worker tells every end of the run and a page's is refused. Kept in storage.session, so an eviction does not lose it.",
+    read: ({ runId }) => (runId ? endsWithheld.has(runId) : undefined),
+});
+let endsRead: "waiting" | "read" | "failed" = "waiting";   // state: plumbing
+/** Settles once the runs whose ends are withheld are read back (or cannot be): a page's event is judged only after it. */
+export const endsReady: Promise<void> = (async () => {
+    try {
+        const held = (await chrome.storage.session.get(ENDS_WITHHELD))[ENDS_WITHHELD];
+        if (Array.isArray(held)) for (const id of held) if (typeof id === "string") endsWithheld.add(id);
+        endsRead = "read";
+    } catch { endsRead = "failed"; }
+})();
+/** Whether {@link endsReady} has settled, for a caller that must not wait when it need not. */
+export const endsKnown = (): boolean => endsRead !== "waiting";
+
+/**
+ * Whether a page writes no end of a run and the worker tells it: a page was refused one before (sw-answer-gate.ts). An
+ * end names no turn, so a page that could end a later turn could end the refused one again. True for every run while the
+ * record is unread or unreadable.
+ * @param runId the run
+ */
+export const endWithheld = (runId: string): boolean => endsRead !== "read" || endsWithheld.has(runId);
+
+/** Whether a page is known to have been refused an end of this run: what our own surfaces are told, on each start and
+ *  end the worker writes of it (`workerEnds`), so one that loads later learns it too. */
+export const workerTellsEnds = (runId: string): boolean => endsWithheld.has(runId);
+
+/**
+ * Record that a page was refused an end of a run, for as long as the browser runs.
+ * @param runId the run
+ * @returns settles once it is stored, or could not be
+ */
+export async function withholdEnds(runId: string): Promise<void> {
+    endsWithheld.add(runId);
+    await endsReady;
+    try { await chrome.storage.session.set({ [ENDS_WITHHELD]: [...endsWithheld] }); } catch { /* held in memory */ }
+}
 
 /** Each live turn's TAB CELL (MOVE_RUN.md, shape (b)): the setter `hostTurn` registers for the length of the turn,
  *  through which every page send the turn makes from then on goes to the tab given. */

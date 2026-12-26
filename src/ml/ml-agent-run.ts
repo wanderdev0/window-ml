@@ -477,7 +477,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
                 // The run's resolver is bound for the attempt: it runs before any tool call, outside
                 // executeTool's binding, and `ml.dereference` reads whatever is bound.
                 const ro = await withRunDeref(toolCtx.deref, () => evalReadonly(roSrc, document, this,
-                    makeAnswerFacade(answerSet, elLine), { checkpoint: () => answerSet.checkpoint(), hidden: hiddenMlMembers((n) => n in byName),
+                    makeAnswerFacade(answerSet, elLine), { checkpoint: () => answerSet.checkpoint(), hidden: hiddenMlMembers((n) => n in byName, false),
                     onLog: live ? (line) => live.push(line + "\n") : undefined,   // each line as it prints, as an approved exec streams it
                     signal: signal ?? undefined }));   // Stop halts the survey at its next await (readonly-exec.md)
                 const { result, elements, render } = formatReadonlyExec(ro.value, ro.logs, undefined, ro.dropped, (args as { maxChars?: unknown }).maxChars);

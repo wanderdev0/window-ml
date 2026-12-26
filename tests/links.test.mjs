@@ -101,7 +101,7 @@ test("red-team (views): no address a link can name carries a verb — it names a
     const { parseViewAddress } = await import("../src/link-address.js");
     const k = "laptop:3f9a0c21";
     const good = ["tasks", ...["running", "done", "failed", "cancelled", "orphaned"].map((s) => `tasks/${s}`),
-        `s/${k}`, `s/${k}/summary`, ...["resources", "files", "access", "tasks"].map((t) => `s/${k}/summary/${t}`)];
+        `s/${k}`, `s/${k}/summary`, ...["usage", "resources", "files", "access", "tasks"].map((t) => `s/${k}/summary/${t}`)];
     for (const a of good) {
         const r = parseViewAddress(a);
         assert.ok(r, a);
@@ -305,7 +305,7 @@ test("agent_api_docs' default view names the settings section, and a search for 
 
 test("agent_api_docs' programs section points at an address the renderer accepts, and a search for ml.sh or the host returns it", async () => {
     const { apiDocsTool, programsSetupSection } = await import("../src/tools/api-docs-tool.ts");
-    const text = programsSetupSection();
+    const text = programsSetupSection(true);
     const addresses = [...text.matchAll(/`(?:\[[^\]]+\]\(window-ml:)?(settings\/extension\/[A-Za-z0-9_/]+)/g)].map((m) => m[1]);
     assert.ok(addresses.length >= 2 && new Set(addresses).size === 1, "the plain and the link form name one address");
     assert.deepEqual(parseAddress(addresses[0]), { tab: "advanced", section: "shell" });

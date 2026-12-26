@@ -1,15 +1,18 @@
-// tests/popup-whitelist.test.js — the toolbar popup's "This site" block and the self-approval list: the popup no longer
-// edits the self-approval list (slice 3, Q14: it is the strongest grant, and the popup is the one-click surface), and it
+// tests/popup-whitelist.test.js — the toolbar popup's "This site" card and what waits for the person: the popup does not
+// edit the self-approval list (slice 3, Q14: it is the strongest grant, and the popup is the one-click surface), and it
 // shows the current site's agent level on a line of its own.
 //
 // The popup bundle is loaded into jsdom over the real popup.html, with a chrome mock that answers what the popup asks at
 // load (storage, SITE_ACCESS for the current tab's origin) and nothing else.
-const { test } = require("node:test");
+const { before, test } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 
 /** The popup in jsdom (tests/helpers-popup-fixture.mjs): its active tab at `tabUrl`, the worker's answers by message type. */
 const loadPopup = async (opts) => (await import("./helpers-popup-fixture.mjs")).loadPopup(opts);
+/** The helpers that know where things are in the popup's DOM. */
+let at;
+before(async () => { at = await import("./helpers-popup-fixture.mjs"); });
 
 // --- the self-approval list is edited in DevTools Settings only ---
 
@@ -23,29 +26,28 @@ test("popup: there is no self-approval editor, and nothing the popup does at loa
 
 // --- "This site": the agents line ---
 
-/** [decision, levels, implied, the state line, the agents line or null when it is hidden]. */
+const OFF = "", ASK = "Each start asks you first.", ALWAYS = "Starts agents without asking.";
+
+/** [decision, levels, implied, the pill, the access note, the agents line (null while it is shut)]. */
 const CASES = [
-    ["always", { use: "always", agents: "off", selfApprove: false }, false, "is allowed to use window.ml.", "Agents: it may not start agents."],
-    ["always", { use: "always", agents: "ask", selfApprove: false }, false, "is allowed to use window.ml.", "Agents: it may start agents, and each start asks you."],
-    ["session", { use: "session", agents: "always", selfApprove: false }, false, "is allowed to use window.ml until the browser restarts.", "Agents: it starts agents without asking."],
-    ["always", { use: "always", agents: "denied", selfApprove: false }, false, "is allowed to use window.ml.", "Agents: denied. It cannot ask again."],
-    ["always", { use: "always", agents: "always", selfApprove: true }, true, "is allowed, and approves its own actions (DevTools Settings → Permissions).", "Agents: it approves its own actions (DevTools Settings → Permissions)."],
-    ["denied", { use: "denied", agents: "off", selfApprove: false }, false, "is denied: its calls are refused.", null],
-    ["unknown", { use: "unknown", agents: "off", selfApprove: false }, false, "is not allowed to use window.ml. Its calls are refused.", null],
+    ["always", { use: "always", agents: "off", selfApprove: false }, false, "Allowed", "", { chosen: "off", says: OFF }],
+    ["always", { use: "always", agents: "ask", selfApprove: false }, false, "Allowed", "", { chosen: "ask", says: ASK }],
+    ["session", { use: "session", agents: "always", selfApprove: false }, false, "This session", "Until the browser restarts.", { chosen: "always", says: ALWAYS }],
+    ["always", { use: "always", agents: "denied", selfApprove: false }, false, "Allowed", "", { chosen: null, says: "Denied: it can't ask. Stop denying" }],
+    ["always", { use: "always", agents: "always", selfApprove: true }, true, "Allowed", "", { chosen: null, says: "Approves its own actions. Set in DevTools Settings → Permissions." }],
+    ["denied", { use: "denied", agents: "off", selfApprove: false }, false, "Denied", "Refused, and it can't ask again. Stop denying", null],
+    ["unknown", { use: "unknown", agents: "off", selfApprove: false }, false, "Off", "Its calls are refused, and it sees nothing of window.ml. Let it ask · Deny", null],
 ];
 
-test("popup: This site shows the agent level on its own line, hidden while the site itself is not allowed", async () => {
-    for (const [decision, levels, implied, state, agents] of CASES) {
+test("popup: This site shows the agent level on its own line, shut while the site itself is not allowed", async () => {
+    for (const [decision, levels, implied, pill, note, agents] of CASES) {
         const p = await loadPopup({ site: { decision, levels, ...(implied ? { implied } : {}) } });
         const label = `${decision}/${levels.agents}/${levels.selfApprove}`;
-        assert.equal(p.doc.getElementById("siteAccess").hidden, false, label);
-        assert.equal(p.doc.getElementById("siteOrigin").textContent, "https://site.example", label);
-        assert.equal(p.doc.getElementById("siteState").textContent, state, label);
-        const line = p.doc.getElementById("siteAgents");
-        assert.equal(line.hidden, agents === null, `${label}: hidden`);
-        if (agents) assert.equal(line.textContent, agents, label);
-        // Revoke takes every grant away, self-approval included, so an approval it implies is revocable here too.
-        if (implied) assert.equal(p.doc.getElementById("siteRevoke").hidden, false, label);
+        assert.equal(at.byId(p, "siteOrigin").textContent, "https://site.example", label);
+        const shows = at.siteShows(p);
+        assert.deepEqual([shows.pill, shows.note, shows.agents], [pill, note, agents], label);
+        // Off takes every grant away, self-approval included, so an approval it implies is revocable here too.
+        if (implied) assert.ok(at.radio(p, "access", "unknown"), label);
     }
 });
 
@@ -56,34 +58,21 @@ test("popup: no user-facing line in This site uses an em-dash", async () => {
     }
 });
 
-// --- "This site": the agents buttons (slice 3 PR 3) ---
+// --- "This site": the agents choice (slice 3 PR 3) ---
 
-/** The buttons each agent level offers, and the level each one sets (SITE_ACCESS_SLICE3.md 1.3). */
-const AGENT_BUTTONS = {
-    off: [["Let it start agents", "ask"]],
-    ask: [["Always allow agents", "always"], ["No agents", "off"]],
-    always: [["Ask each time", "ask"], ["No agents", "off"]],
-    denied: [["Stop denying", "off"]],
-};
-const buttonsOf = (p) => [...p.doc.querySelectorAll("#siteAgentButtons button")].map((b) => b.textContent);
-
-test("popup: each agent level offers its buttons, and each sends the agents edit for this origin with the level it names", async () => {
-    for (const [decision, levels, implied, , agents] of CASES) {
+test("popup: each agent level is a choice between off, ask and always, or Stop denying, and each sends the agents edit for this origin with the level it names", async () => {
+    for (const [decision, levels, implied, , , agents] of CASES) {
         const label = `${decision}/${levels.agents}/${levels.selfApprove}`;
         const p = await loadPopup({ site: { decision, levels, ...(implied ? { implied } : {}) } });
-        const row = p.doc.getElementById("siteAgentButtons");
-        // Hidden with the agents line (the site may not use window.ml), and while the site approves its own actions.
-        if (agents === null || levels.selfApprove) {
-            assert.equal(row.hidden, true, `${label}: hidden`);
-            assert.deepEqual(buttonsOf(p), [], `${label}: no buttons`);
-            continue;
-        }
-        assert.equal(row.hidden, false, label);
-        assert.deepEqual(buttonsOf(p), AGENT_BUTTONS[levels.agents].map(([t]) => t), label);
-        for (const [text, level] of AGENT_BUTTONS[levels.agents]) {
+        // None with the agents line shut (the site may not use window.ml), and none while the site approves its own actions.
+        const offered = [...p.doc.querySelectorAll('#siteAgents [data-seg="agents"] [data-v], #siteAgentsUndeny')].map((b) => b.textContent);
+        const expected = agents === null || levels.selfApprove ? [] : levels.agents === "denied" ? ["Stop denying"] : ["Off", "Ask", "Always"];
+        assert.deepEqual(offered, expected, label);
+        for (const text of expected) {
+            const level = text === "Stop denying" ? "off" : text.toLowerCase();
+            if (level === levels.agents) continue;   // the chosen one again is no edit
             const q = await loadPopup({ site: { decision, levels } });
-            [...q.doc.querySelectorAll("#siteAgentButtons button")].find((b) => b.textContent === text).click();
-            await q.flush();
+            await at.click(q, [...q.doc.querySelectorAll('#siteAgents [data-seg="agents"] [data-v], #siteAgentsUndeny')].find((b) => b.textContent === text), 5);
             const edits = q.sent.filter((m) => m.type === "SITE_ACCESS" && m.payload?.edit).map((m) => m.payload.edit);
             assert.deepEqual(edits, [{ op: "agents", origin: "https://site.example", level }], `${label}: ${text}`);
         }
@@ -152,7 +141,7 @@ test("popup: Allow this session, Always allow (with the agents box) and Deny eac
     const r = req({ origin: "https://asker.example", kind: "access", agents: true });
     const click = async (text, tick = false) => {
         const p = await loadPopup({ accessRequests: (pl) => ({ requests: pl.decision ? [] : [r] }) });
-        if (tick) p.doc.querySelector(".req-check input").checked = true;
+        if (tick) await at.click(p, p.doc.querySelector(".req-check input"));
         [...p.doc.querySelectorAll(".req-buttons button")].find((b) => b.textContent === text).click();
         await p.flush();
         assert.equal(p.doc.getElementById("waiting").hidden, true, `${text}: answered, the block empties`);
@@ -180,7 +169,7 @@ test("popup: self-approval is never one click: Review… opens the confirmation,
     assert.equal(dlg.hidden, true);
     assert.equal(p.doc.querySelector(".req-row .hint").textContent, "https://asker.example asks to approve its own actions.");
     assert.deepEqual([...p.doc.querySelectorAll(".req-buttons button")].map((b) => b.textContent), ["Review…"]);
-    p.doc.querySelector(".req-buttons button").click();
+    await at.click(p, p.doc.querySelector(".req-buttons button"));
     assert.equal(dlg.hidden, false);
     assert.equal(p.doc.getElementById("selfApproveOrigin").textContent, "https://asker.example wants to approve its own actions.");
     assert.equal(p.doc.getElementById("selfApproveSays").textContent, "The site says: “my own tool”");
@@ -188,6 +177,7 @@ test("popup: self-approval is never one click: Review… opens the confirmation,
     assert.equal(allow.disabled, true, "Allow is disabled as the dialog opens");
     assert.deepEqual(decisions(p), [], "opening the confirmation decides nothing");
     await new Promise((res) => setTimeout(res, 1100));
+    await p.flush(1);
     assert.equal(allow.disabled, false);
     allow.click();
     await p.flush();
@@ -195,7 +185,7 @@ test("popup: self-approval is never one click: Review… opens the confirmation,
     assert.deepEqual(decisions(p), [{ origin: "https://asker.example", decision: { kind: "selfApprove", answer: "allow" } }]);
 
     const q = await loadPopup({ accessRequests: (pl) => ({ requests: pl.decision ? [] : [r] }) });
-    q.doc.querySelector(".req-buttons button").click();
+    await at.click(q, q.doc.querySelector(".req-buttons button"));
     q.doc.getElementById("selfApproveDeny").click();
     await q.flush();
     assert.deepEqual(decisions(q), [{ origin: "https://asker.example", decision: { kind: "selfApprove", answer: "deny" } }]);
@@ -204,42 +194,41 @@ test("popup: self-approval is never one click: Review… opens the confirmation,
 // --- "This site": presence (docs/spec/SITE_PRESENCE.md): Let it ask / Hide window.ml ---
 
 const LV = { use: "unknown", agents: "off", selfApprove: false };
-const ASK_LINE = "can see window.ml and ask for access, but cannot use it.";
-const visibleButton = (p, id) => { const b = p.doc.getElementById(id); return b.hidden ? null : b.textContent; };
+const HIDDEN_NOTE = "Its calls are refused, and it sees nothing of window.ml. Let it ask · Deny";
+const visibleButton = (p, id) => p.doc.getElementById(id)?.textContent ?? null;
 const visibleEdits = (p) => p.sent.filter((m) => m.type === "SITE_ACCESS" && m.payload?.edit).map((m) => m.payload.edit);
 
 test("popup: Let it ask is offered for an unknown origin that sees nothing, and only then", async () => {
     const hidden = await loadPopup({ site: { decision: "unknown", levels: LV, presence: "hidden" } });
     assert.equal(visibleButton(hidden, "siteLetAsk"), "Let it ask");
-    assert.equal(hidden.doc.getElementById("siteLetAsk").title, "The site sees that window.ml is here, and may ask you for access after you click on it.");
+    assert.equal(await at.tipOf(hidden, at.byId(hidden, "siteLetAsk")), "The site sees that window.ml is here, and may ask you for access after you click on it.");
     assert.equal(visibleButton(hidden, "siteHide"), null);
     for (const [decision, levels, presence] of [["always", { ...LV, use: "always" }, "full"], ["session", { ...LV, use: "session" }, "full"], ["denied", { ...LV, use: "denied" }, "hidden"]]) {
         const p = await loadPopup({ site: { decision, levels, presence } });
         assert.equal(visibleButton(p, "siteLetAsk"), null, decision);
         assert.equal(visibleButton(p, "siteHide"), null, decision);
     }
-    hidden.doc.getElementById("siteLetAsk").click();
-    await hidden.flush();
+    await at.click(hidden, at.byId(hidden, "siteLetAsk"), 5);
     assert.deepEqual(visibleEdits(hidden), [{ op: "visible", origin: "https://site.example", on: true }]);
 });
 
-test("popup: a marked origin shows the ask line and Hide window.ml, which sends on:false", async () => {
+test("popup: a marked origin reads Can ask and offers Hide it, which sends on:false", async () => {
     const lists = { always: [], session: [], denied: [], agents: {}, selfApprove: [], visible: ["https://site.example"] };
     const p = await loadPopup({ site: { decision: "unknown", levels: LV, presence: "ask", lists } });
     assert.equal(p.doc.getElementById("siteOrigin").textContent, "https://site.example");
-    assert.equal(p.doc.getElementById("siteState").textContent, ASK_LINE);
+    assert.deepEqual([at.siteShows(p).pill, at.siteShows(p).note], ["Can ask", "It can see window.ml and ask you for access. Hide it · Deny"]);
     assert.equal(visibleButton(p, "siteLetAsk"), null);
-    assert.equal(visibleButton(p, "siteHide"), "Hide window.ml");
-    assert.equal(p.doc.getElementById("siteHide").title, "The site sees nothing of window.ml again.");
-    p.doc.getElementById("siteHide").click();
-    await p.flush();
-    assert.deepEqual(visibleEdits(p), [{ op: "visible", origin: "https://site.example", on: false }]);
+    assert.equal(visibleButton(p, "siteHide"), "Hide it");
+    assert.equal(await at.tipOf(p, at.byId(p, "siteHide")), "The site sees nothing of window.ml again.");
     assert.doesNotMatch(p.doc.getElementById("siteAccess").textContent, /—/);
+    await at.click(p, at.byId(p, "siteHide"), 5);
+    assert.deepEqual(visibleEdits(p), [{ op: "visible", origin: "https://site.example", on: false }]);
 });
 
-test("popup: an ask that comes from Let sites ask for access (not marked) shows the line and no Hide window.ml", async () => {
+test("popup: an ask that comes from Let sites ask for access (not marked) reads Can ask and offers no Hide it", async () => {
     const p = await loadPopup({ site: { decision: "unknown", levels: LV, presence: "ask" } });
-    assert.equal(p.doc.getElementById("siteState").textContent, ASK_LINE);
+    assert.deepEqual([at.siteShows(p).pill, at.siteShows(p).note], ["Can ask", "It can see window.ml and ask you for access. Deny"]);
+    assert.notEqual(at.siteShows(p).note, HIDDEN_NOTE);
     assert.equal(visibleButton(p, "siteHide"), null);
     assert.equal(visibleButton(p, "siteLetAsk"), null, "it already asks");
 });
@@ -264,13 +253,13 @@ test("popup: the self-approval confirmation marks the site's reason, and the nex
     const asks = [req({ origin: "https://a.example", kind: "selfApprove", allowed: true, reason: HIDDEN_REASON }), req({ origin: "https://b.example", kind: "selfApprove", allowed: true, reason: "plain" })];
     const p = await loadPopup({ accessRequests: () => ({ requests: asks }) });
     const review = [...p.doc.querySelectorAll("#waitingList .req-buttons button")].filter((b) => b.textContent === "Review\u2026");
-    const says = p.doc.getElementById("selfApproveSays");
-    review[0].click();
-    assert.equal(says.textContent, HIDDEN_SHOWN);
-    assert.deepEqual(ctlMarks(says), HIDDEN_MARKS);
-    review[1].click();
-    assert.equal(says.textContent, "The site says: \u201cplain\u201d");
-    assert.deepEqual(ctlMarks(says), []);
+    const says = () => p.doc.getElementById("selfApproveSays");
+    await at.click(p, review[0]);
+    assert.equal(says().textContent, HIDDEN_SHOWN);
+    assert.deepEqual(ctlMarks(says()), HIDDEN_MARKS);
+    await at.click(p, review[1]);
+    assert.equal(says().textContent, "The site says: \u201cplain\u201d");
+    assert.deepEqual(ctlMarks(says()), []);
 });
 
 // --- the header's way to the browser's page for this extension ---
@@ -288,22 +277,23 @@ test("popup: the puzzle-piece button opens this extension's page in the browser,
     assert.equal(p.closed.value, true);
 });
 
-// --- the API key's eye (SecretInput's, in the popup's plain HTML) ---
+// --- the API key's eye (SecretInput's) ---
 
 test("popup: the API key is hidden, its eye shows it and hides it again, and a key saved elsewhere is hidden again", async () => {
     const p = await loadPopup();
     const key = p.doc.getElementById("apiKey");
-    const eye = p.doc.getElementById("apiKeyEye");
+    const eye = p.doc.querySelector(".secret-eye");
     assert.equal(key.type, "password");
     assert.equal(eye.getAttribute("aria-pressed"), "false");
-    eye.click();
+    await at.click(p, eye);
     assert.equal(key.type, "text");
     assert.equal(eye.getAttribute("aria-pressed"), "true");
     assert.equal(eye.getAttribute("aria-label"), "Hide what is typed");
-    eye.click();
+    await at.click(p, eye);
     assert.equal(key.type, "password");
-    eye.click();
+    await at.click(p, eye);
     p.changed({ apiKey: { newValue: "sk-saved-elsewhere" } });
+    await p.flush(8);
     assert.equal(key.value, "sk-saved-elsewhere");
     assert.equal(key.type, "password", "a key that changed from outside is hidden again");
     assert.equal(eye.getAttribute("aria-pressed"), "false");

@@ -14,13 +14,14 @@ import {
 } from "../session/session-host";
 import { capTitle } from "../session/session-title";
 import { b64Bytes, checkFilesField, frameFiles, isPdfFile, type FramedFile } from "../attached-files";
-import type { SentFile } from "../contract/contract-run";
+import type { PromptDisplay, SentFile } from "../contract/contract-run";
+import type { DeletedFile } from "../pointers/file-pointer";
 import { holds } from "./grants";
 import { fakePng } from "./fake-png";
-import { MANAGE_SENTENCE, isAgentPath } from "../session/files-manage";
+import { MANAGE_SENTENCE, isAgentPath, isAttachedFilePath } from "../session/files-manage";
 import { READ_SENTENCE, isReadRange, tellsMasked } from "../session/files-read";
 import { isFilePath } from "../session/mount-path";
-import { bytesToB64 } from "../contract/bytes-b64";
+import { b64ToBytes, bytesToB64 } from "../contract/bytes-b64";
 import { holdsRefusedChar } from "../session/new-name";
 
 interface Logged { cursor: number; event: MlDebugEvent }
@@ -97,6 +98,8 @@ export interface FakeFsNode extends Omit<FileListEntry, "kind" | "size" | "mtime
     mtimeMs?: number;
     hidden?: boolean;
     readonly?: boolean;
+    /** of an attached file: the message it came with, 1-based, as the runtime keeps it */
+    turn?: number;
 }
 
 const DEMO_MTIME = Date.UTC(2026, 10, 20, 9, 30);
@@ -191,6 +194,9 @@ export class FakeHost implements SessionHost {
     /** each session's hiding rules, as `policy.files` made them: literal paths only, the fake's whole rule language */
     private filesRules = new Map<SessionKey, { id: string; effect: "hide" | "show"; source: string }[]>();
     private filesRuleSeq = 0;
+    /** each session's records of deleted attached files */
+    private filesDeleted = new Map<SessionKey, DeletedFile[]>();
+    private attachSeq = 0;
 
     /** each session's folders on disk, where `setRoots` gave it its own */
     private rootsOf = new Map<SessionKey, FakeRoot[]>();
@@ -556,8 +562,10 @@ export class FakeHost implements SessionHost {
         });
         const files = (ns: FakeFsNode[]): number => ns.reduce((t, f) => t + (f.children ? files(f.children) : 1), 0);
         const shelf = (name: string) => tree.find((t) => t.name === name)?.children ?? [];
+        const deleted = c.path === "" && key ? this.filesDeleted.get(key) : undefined;
         return { ok: true, data: {
             entries, ...(at + n < level!.length ? { next: String(at + n) } : {}), ...(detail ? { detail: true as const } : {}),
+            ...(deleted ? { attachments: { deleted, held: shelf("attached").flatMap((h) => (h.children ?? []).map((f) => ({ id: h.name, name: f.realName ?? f.name, size: f.content?.length ?? f.size ?? 0, turn: f.turn ?? 0 }))) } } : {}),
             ...(c.path === "" ? { count: { attached: files(shelf("attached")), ...(this.filesCountsAgent ? { agent: files(shelf("agent")) } : {}) } } : {}),
             ...(c.path === "" && !c.mount && this.rootsFor(key).length ? { mounts: this.rootsFor(key).map((r) => ({ token: this.rootToken(key!, r.name), name: r.name })) } : {}),
         } };
@@ -612,8 +620,27 @@ export class FakeHost implements SessionHost {
         return { ok: true, data: { size: bytes.length, version, base64: bytesToB64(bytes.subarray(c.offset, c.offset + c.length)), ...(node.masked && tellsMasked(c.offset, c.length) ? { masked: true as const } : {}) } };
     }
 
-    /** `files.delete` and `files.rename` on the scripted tree, under `agent/` only, with the runtime's refusals: all or
-     *  nothing, then `files-changed`. The tree is copied first, since `DEMO_FILES` is shared by every session. */
+    /** Keep a message's attached files as the runtime does, one handle folder under `attached/` each, and name each file's
+     *  handle in the message's display, which is how a later delete finds its place in the conversation. */
+    private keepAttached(key: SessionKey, files: readonly SentFile[] | undefined, display: PromptDisplay | undefined, turn: number): void {
+        if (!files?.length) return;
+        const tree = structuredClone(this.filesOf.get(key) ?? DEMO_FILES);
+        let shelf = tree.find((t) => t.name === "attached");
+        if (!shelf) tree.unshift(shelf = { name: "attached", readonly: true, children: [] });
+        const chips = display?.context.flatMap((c) => (c.kind === "file" ? [c.file] : [])) ?? [];
+        files.forEach((f, i) => {
+            const id = `f${String(++this.attachSeq).padStart(6, "0")}`;
+            const content = isPdfFile(f) ? b64ToBytes(f.data)! : new TextEncoder().encode(f.text);
+            shelf.children!.push(frozen({ name: id, children: [{ name: f.name, content, mtimeMs: Date.now(), turn, ...(isPdfFile(f) ? {} : { preview: { text: f.text } }) }] }));
+            if (chips[i]) chips[i]!.id = id;
+        });
+        this.filesOf.set(key, tree);
+        this.filesChanged(key);
+    }
+
+    /** `files.delete` and `files.rename` on the scripted tree, under `agent/`, and Delete of one attached file, with the
+     *  runtime's refusals: all or nothing, then `files-changed`. The tree is copied first, since `DEMO_FILES` is shared by
+     *  every session. */
     private manageFiles(key: SessionKey, c: Extract<Command, { type: "files.delete" | "files.rename" }>): CommandResult<Command["type"]> {
         const bad = (code: "invalid" | "not-found" | "conflict" | "forbidden", message: string) => ({ ok: false as const, error: { code, message } });
         const tree = structuredClone(this.filesOf.get(key) ?? DEMO_FILES);
@@ -636,7 +663,8 @@ export class FakeHost implements SessionHost {
             return (rule ? rule.effect === "hide" : !!n.hidden) || !!n.children?.some((k) => hidden(k, `${stored}/${k.realName ?? k.name}`));
         };
         const from = c.type === "files.delete" ? c.path : c.from;
-        if (!isAgentPath(from) || (c.type === "files.rename" && !isAgentPath(c.to))) return bad("invalid", MANAGE_SENTENCE.path);
+        const attached = c.type === "files.delete" && isAttachedFilePath(from);
+        if (!attached && (!isAgentPath(from) || (c.type === "files.rename" && !isAgentPath(c.to)))) return bad("invalid", MANAGE_SENTENCE.path);
         const at = find(from);
         if (at === "shared") return bad("invalid", MANAGE_SENTENCE.shared);
         if (!at) return bad("not-found", MANAGE_SENTENCE.missing);
@@ -653,6 +681,13 @@ export class FakeHost implements SessionHost {
             const { realName: _was, ...node } = at.node;
             into.node.children.push({ ...node, name });
         } else at.list.splice(at.list.indexOf(at.node), 1);
+        if (attached) {
+            // Its handle folder goes with it, and a record of it stays, for its place in the conversation.
+            const id = from.split("/")[1]!, folder = find(`attached/${id}`);
+            if (folder && folder !== "shared" && !folder.node.children?.length) folder.list.splice(folder.list.indexOf(folder.node), 1);
+            const record: DeletedFile = { id, name: at.node.realName ?? at.node.name, size: at.node.content?.length ?? at.node.size ?? 0, turn: at.node.turn ?? 0, at: Date.now(), by: "person" };
+            this.filesDeleted.set(key, [record, ...(this.filesDeleted.get(key) ?? [])]);
+        }
         this.filesOf.set(key, tree);
         this.filesChanged(key);
         return { ok: true, data: c.type === "files.delete" ? { files: 1, folders: 0, hidden: 0 } : {} } as CommandResult<Command["type"]>;
@@ -942,6 +977,7 @@ export class FakeHost implements SessionHost {
                 const hash = newHash();
                 const key = sessionKey({ runtime: rt.id, hash });
                 this.addSession({ id: { runtime: rt.id, hash }, kind: "agent", status: "running", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: !c.ephemeral, task: c.task });
+                this.keepAttached(key, att.files, framed.display, 1);
                 this.emit(key, { id: hash, ts: Date.now(), save: !c.ephemeral, session: { hash, turn: 0 }, kind: "agent", task: framed.text, ...(framed.display ? { display: framed.display } : {}), ...(c.images?.length ? { images: c.images } : {}), model: c.model ?? "fake", maxSteps: c.maxSteps ?? 10, config: undefined as never } as MlDebugEvent);
                 return ok({ session: { runtime: rt.id, hash } });
             }
@@ -984,6 +1020,7 @@ export class FakeHost implements SessionHost {
                 if (att.reason) return fail("invalid", att.reason);
                 const framed = frameFiles(c.text, fakeRead(att.files));
                 if (h.summary.kind === "agent") {
+                    this.keepAttached(key, att.files, framed.display, 1 + h.log.filter((e) => e.event.kind === "agent" || e.event.kind === "agent-say").length);
                     this.emit(key, { ...base, kind: "agent-say", text: framed.text, ...(framed.display ? { display: framed.display } : {}), ...(c.images ? { images: c.images } : {}), sayId: `say-${now}` });
                     return ok({ mode: h.summary.status === "running" || h.summary.status === "waiting" ? "steer" : "turn" });
                 }

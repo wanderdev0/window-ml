@@ -140,7 +140,7 @@ test("(a) a row identical to a stored GLOBAL policy is still stored on the run: 
     const pols = await runPolicies(bg);
     assert.equal(pols.length, 1, "the run's own row exists beside the global one");
     assert.equal(pols[0].label, ALLOW_SITE.label, "and it is the label the person just approved on the card, not the global row's");
-    assert.match(String(results[0]), /^Added for this run: "Read other\.example"/);
+    assert.match(String(results[0]), /^Added for this session: "Read other\.example"/);
 });
 
 // --- (b) no row smuggled past PROPOSAL_ROWS_MAX ---
@@ -189,7 +189,7 @@ test("(c) repeating a stored rule with a new label changes no stored label, adds
     const pols = await runPolicies(bg);
     assert.equal(pols.length, 1, "the repeated rule was stored twice");
     assert.equal(pols[0].label, ALLOW_SITE.label, "the stored label was rewritten by the repeat");
-    assert.match(String(results[1]), /the run already held the rule "Read other\.example", so "Everything, always" was not kept/, `the model was not told: ${JSON.stringify(results[1]).slice(0, 200)}`);
+    assert.match(String(results[1]), /this session already held the rule "Read other\.example", so "Everything, always" was not kept/, `the model was not told: ${JSON.stringify(results[1]).slice(0, 200)}`);
 });
 
 test("(c) the same source with another EFFECT is a second row, not a rewrite: the earlier label survives and the deny wins", T, async () => {
@@ -249,7 +249,7 @@ test("(d) a row repeated INSIDE one proposal is stored once, and the model is to
     const pols = await runPolicies(bg);
     assert.equal(pols.length, 1, "the same rule twice in one proposal was stored twice");
     assert.equal(pols[0].label, ALLOW_SITE.label, "the second copy's label won");
-    assert.match(String(results[0]), /the run already held the rule "Read other\.example", so "Read other\.example again" was not kept/, `the model was not told the second row added nothing: ${JSON.stringify(results[0]).slice(0, 240)}`);
+    assert.match(String(results[0]), /this session already held the rule "Read other\.example", so "Read other\.example again" was not kept/, `the model was not told the second row added nothing: ${JSON.stringify(results[0]).slice(0, 240)}`);
 });
 
 test("(d) a card that was shown is the only thing that can add rows: a refused proposal adds none of its rows", T, async () => {

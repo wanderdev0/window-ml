@@ -18,6 +18,7 @@ import { fixedThumbs, type Thumb, type ThumbSource } from "./files-thumbs";
 import { rowKeys } from "./files-selection";
 import { visibleControlsLine } from "../agent/security";
 import { Name, VisibleText } from "../sidebar/visible-text";
+import { TileName } from "./files-tile-name";
 import { opensWith } from "./files-pointer";
 import { IconClose, IconTrash, IconSave } from "../sidebar/icons";
 
@@ -243,7 +244,7 @@ function GridTile({ it, source, path, detail, onOpen, onPreview, menuFor, marked
         <span class="fp-tile-icon" aria-hidden="true" {...(drawn ? cursorTipPlain(`${pic!.source.width} x ${pic!.source.height}`) : {})}>
             {drawn ? <img class="fp-thumb" src={pic!.image} alt="" decoding="async" draggable={false} /> : <KindIcon kind={fileKindOf(it.entry)} size={40} />}
         </span>
-        {extra?.field ?? <span class="fp-name" {...cursorTipPlain(visibleControlsLine(tipText), { delayMs: 500, onlyIf: truncated })}><Name text={label} /></span>}
+        {extra?.field ?? <TileName key={label} text={label} tip={tipText} />}
         <RowNotes entry={it.entry} parentReadonly={it.parentReadonly} />
     </>;
     const menu = menuFor?.(it.entry, it.stored, detail, it.sel);

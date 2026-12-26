@@ -109,7 +109,10 @@ export type MlWireErrorCode = "Absent" | "Refused" | "SecretHandle" | "Denied" |
     | "Detached"
     /** Inside the read-only dialect, the call needs the person (`ml.table` of an unapproved Sheet): the cell raises
      *  `NotInDialect` and goes to them whole (docs/spec/ML_TABLE.md). Never answered to an approved cell, which asks. */
-    | "Asks";
+    | "Asks"
+    /** `ml.tasks`: the run holds no task of that id; the wait ran out while the task (`error.task`) runs on; the code's own
+     *  end came during its wait (docs/spec/ASYNC_CALLS.md "(b)"). */
+    | "UnknownTask" | "StillRunning" | "Aborted";
 
 /** A value too big to cross: it stays in the run's store under `token`, and a narrower read (a pipe) fetches part of it. */
 export interface MlWirePointer { token: string; label: string; size: number }
@@ -147,6 +150,9 @@ export interface StartRunPayload {
     /** the files the person attached, as `@file:` pointers (file-pointer.ts): the run's shelf is put back from these
      *  after the worker is evicted. Honoured only on a run the worker built; a page's payload has it removed. */
     files?: import("../pointers/file-pointer").FilePointer[];
+    /** What is kept of the attached files the person deleted, beside {@link files}. Absent
+     *  when none was. Removed from a page's payload, as `files` is. */
+    deletedFiles?: import("../pointers/file-pointer").DeletedFile[];
     /** how many messages the person has sent the run, its first included: the turn a file sent with the next one is
      *  attached in (sw-run-start.ts, `nextSend`). Absent on a payload written before it was counted, and read then as
      *  the first message alone. The worker's to set, as `files` is. */

@@ -245,7 +245,10 @@ Changes elsewhere in the popup:
 
 This section changes from chips to rows, one row per allowed origin:
 
-`{origin}` · `[Always | This session]` · `Agents: [Off | Ask each time | Always | Denied]` · ✕
+`{origin}` · `Access [Always | This session]` · `Agents [Off | Ask each time | Always | Denied]` · ✕
+
+Where a site approves its own actions, a sentence saying so stands in place of each choice that fact fixes, and names
+the section that changes it.
 
 | Element | Text |
 | --- | --- |

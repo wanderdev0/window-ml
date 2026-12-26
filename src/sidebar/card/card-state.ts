@@ -30,6 +30,8 @@ export const cardDismissedSet = signal<Set<string>>(new Set());   // state: ui (
 // on a fresh page just because the dismissal that hides it is still being read.
 export const cardDismissLoaded = signal(false);   // state: ui
 export const cardSteerHash = signal<string>("");   // a LIVE run whose HUD card is showing the inline steer box (orb → "Steer this run…")
+/** Counts the times the shell said the card may ask for the focus again, after it put an ask off (card-focus-gate.ts). */
+export const cardFocusFree = signal(0);   // state: ui
 /** Has this run's HUD card been folded to its pill? */
 export const isCardCollapsed = (h: string): boolean => cardCollapsedSet.value.has(h);
 /** Has this run's card been dismissed? Dismissal is per RUN, so a new one still shows. */

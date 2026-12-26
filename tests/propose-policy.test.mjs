@@ -198,7 +198,7 @@ test("ACCEPTANCE: a proposal the person approves becomes a run policy, and the r
     assert.equal(card.text, NARROW.when, "the card shows the code as sent");
     assert.match(card.note, /matches 1 of this run's 1 fetch_url calls \(other\.example\)/);
     assert.match(card.note, /matched none of the \d+ unrelated sites it was tried on/);
-    assert.match(results[1], /^Added for this run: "Read other\.example"/);
+    assert.match(results[1], /^Added for this session: "Read other\.example"/);
     assert.equal(steps.findLast((e) => e.tool === "fetch_url")?.approval, "consented");
     assert.equal(fetched.length, 2);
     const pols = await runPolicies(bg);
@@ -218,7 +218,7 @@ test("an ASK is the one answer a model may propose with the least at stake: it i
     ]);
     assert.deepEqual(cards.map((c) => c.tool), ["propose_policy", "fetch_url", "fetch_url"], "each fetch went to the person");
     assert.match(cards[0].renderIn.note, /^Proposed by the model for this session: ask the person before a fetch when/);
-    assert.match(results[0], /^Added for this run: "Check with me about other\.example"\. Matching fetch_url calls now always ask the person\./);
+    assert.match(results[0], /^Added for this session: "Check with me about other\.example"\. Matching fetch_url calls now always ask the person\./);
     assert.equal(fetched.length, 2);
     const pols = await runPolicies(bg);
     assert.equal(JSON.stringify(pols.map((q) => [q.effect, q.origin])), JSON.stringify([["ask", "proposed"]]));   // JSON: the objects come from the vm
@@ -315,7 +315,7 @@ for (const [name, rules] of [["the spec's order", [ALLOW_SITE, ALLOW_USER, DENY_
         const sections = cards[0].renderIn.rules;
         assert.deepEqual(sections.map((r) => r.effect), rules.map((r) => r.effect), "the card's sections name each rule's effect, in the order sent");
         assert.ok(cards[0].renderIn.text.includes(sections[0].source) && cards[0].renderIn.note.includes(sections[0].note), "the sections are the same rules the whole-proposal text and note carry");
-        assert.match(results[0], /^Added for this run: /);
+        assert.match(results[0], /^Added for this session: /);
         assert.match(results[2], /^(Denied|Refused) by/, "the admin read is refused by the deny");
         assert.deepEqual(fetched, ["https://other.example/user/x"], "only the allowed page was fetched");
         const pols = await runPolicies(bg);
@@ -349,7 +349,7 @@ test("the model is told the STORED label of a rule the run already held, and tha
         { name: "propose_policy", args: { rules: [ALLOW_SITE, DENY_ADMIN] } },
         { name: "propose_policy", args: { rules: [{ ...ALLOW_SITE, label: "A new wording" }, ALLOW_USER] } },
     ]);
-    assert.match(results[1], new RegExp(`allow "${ALLOW_SITE.label}" \\(the run already held the rule "${ALLOW_SITE.label}", so "A new wording" was not kept\\)`));
+    assert.match(results[1], new RegExp(`allow "${ALLOW_SITE.label}" \\(this session already held the rule "${ALLOW_SITE.label}", so "A new wording" was not kept\\)`));
     assert.ok(!/A new wording"[;.]/.test(results[1].replace(/so "A new wording" was not kept/, "")), "the sent label is not offered as the stored one");
 });
 

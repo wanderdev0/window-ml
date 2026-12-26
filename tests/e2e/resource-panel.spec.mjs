@@ -2900,8 +2900,8 @@ test("resource panel: the residual is named process by process when the driver l
         await expect.poll(async () => (await legend.textContent()) || "", { timeout: 25000 }).toMatch(/gemma4:31b overhead 614\.4 MiB/);
         const text = await legend.textContent();
         expect(text).toMatch(/python3 \(pid 990\) 3\.00 GiB/);
-        expect(text).toMatch(/outside ollama's view 2\.50 GiB/);
-        expect(text, "the size rule no longer guesses once processes are named").not.toMatch(/unattributed|driver overhead/);
+        expect(text).toMatch(/\bother 2\.50 GiB/);
+        expect(text, "the size rule no longer guesses once processes are named").not.toMatch(/driver overhead/);
 
         // IN THE STACK, and the overhead sits directly on the model it belongs to, tinted with its colour.
         await expect.poll(() => track.locator(".rc-area polygon").count(), { timeout: 10000 }).toBeGreaterThanOrEqual(4);
@@ -2916,7 +2916,7 @@ test("resource panel: the residual is named process by process when the driver l
         await page.mouse.move(plot.x + plot.width * 0.6, plot.y + 4);
         const tip = frame.locator(".rc-tip-pool");
         await expect(tip).toBeVisible({ timeout: 5000 });
-        expect(await tip.textContent()).toMatch(/python3 \(pid 990\).*outside ollama's view/);
+        expect(await tip.textContent()).toMatch(/python3 \(pid 990\).*other 2\.50 GiB/);
     } finally { await ext.close(); await fake.stop(); }
 });
 
@@ -3589,6 +3589,30 @@ test("resource panel: a stretch with no split is drawn at its real height, not a
     } finally { await ext.close(); await fake.stop(); }
 });
 
+test("resource panel: a saved view is drawn when the capacity arrives before the first reading", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, {
+            chatUrl: `${fake.url}/api/chat/completions`, apiKey: "", apiFormat: "openai",
+            model: "fake-model", debugMode: "overlay",
+        });
+        fake.setCapacity(box(IDLE - 18 * GiB, IDLE - 7 * GiB));
+        fake.setResident([resident("gemma4:31b", 18 * GiB, 0), resident("qwen3.8:27b", 7 * GiB, 1)]);
+        await seedStacked(ext);
+        // The capacity answers once and never again, so a later answer cannot repair the view. The reading is held
+        // until the panel has had the time to take the capacity in; were it too short, the row would prove less, not fail.
+        fake.holdPs();
+        const { frame } = await openPanel(fake, ext);
+        await expect.poll(() => fake.infoPolls(), { timeout: 20000 }).toBeGreaterThan(0);
+        fake.setInfoDelay(600_000);
+        await sleep(500);
+        fake.releasePs();
+        await expect.poll(() => frame.locator(".vram-row:not(.ghost)").count(), { timeout: 25000 }).toBe(2);
+        await expect.poll(() => frame.locator(".rc-plot").count(), { message: "the saved view's three tracks, not the Overview's one", timeout: 10000 }).toBe(3);
+    } finally { await ext.close(); await fake.stop(); }
+});
+
 // SWITCHING A MODEL OFF takes it out of the stack, the totals and every earlier frame — so there is no shape
 // left for the keyboard to point AT, and latching onto it names something that is not drawn.
 test("resource panel: a model switched off is skipped by the keys", async () => {
@@ -3785,6 +3809,70 @@ test("resource panel: drilling into a model on ANOTHER card keeps its tooltip", 
         expect(await frame.locator(".rc-tip-part:not(.rc-tip-lrow)").count(), "with its parts").toBe(3);
         // The chart went with it — the mode and its tooltip are one reading, not two states that can differ.
         expect(await frame.locator(".rc-track.deep").count(), "and the chart is in the same mode").toBeGreaterThan(0);
+    } finally { await ext.close(); await fake.stop(); }
+});
+
+test("resource panel: where the header has no room for \"in use\", it reads the figure alone and never a cut word", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, {
+            chatUrl: `${fake.url}/api/chat/completions`, apiKey: "", apiFormat: "openai",
+            model: "fake-model", debugMode: "overlay",
+        });
+        fake.setCapacity(box(IDLE - 18 * GiB, IDLE));
+        fake.setResident([resident("gemma4:31b", 18 * GiB, 0)]);
+        await seedStacked(ext);
+        const { page, frame } = await openPanel(fake, ext);
+        const total = frame.locator(".vram-head .vram-total");
+        await expect(total).toHaveText("18.00 GiB in use", { timeout: 25000 });
+        // What the one-line box draws of its own words. Each width is measured on an unshrunk copy, since a range inside
+        // a clipped box answers with the clipped width.
+        const layout = () => total.evaluate((el) => {
+            const natural = (text) => {
+                const copy = el.cloneNode(false);
+                copy.textContent = text;
+                copy.style.cssText = "position:absolute;visibility:hidden;display:inline-block;width:auto;height:auto;white-space:nowrap";
+                el.parentElement.append(copy);
+                const w = copy.getBoundingClientRect().width;
+                copy.remove();
+                return w;
+            };
+            const box = el.getBoundingClientRect();
+            const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            let unit = null;
+            for (let n = walk.nextNode(); n && !unit; n = walk.nextNode()) {
+                const at = n.data.indexOf("in use");
+                if (at >= 0) { unit = document.createRange(); unit.setStart(n, at); unit.setEnd(n, at + 6); }
+            }
+            const below = [...unit.getClientRects()].every((r) => r.top >= box.bottom - 1);
+            const full = el.textContent.slice(0, el.textContent.indexOf("in use") + 6);
+            return { figureWhole: box.width >= natural(full.slice(0, -7)) - 0.5,
+                unit: below ? "not drawn" : box.width >= natural(full) - 0.5 ? "whole" : "cut",
+                oneLine: box.height < parseFloat(getComputedStyle(el).fontSize) * 2 };
+        });
+        const width = (px) => inShell(page, (roots, w) => { roots.sidebar.getElementById("ml-sb-host").style.width = w; }, `${px}px`);
+
+        await width(560);
+        await expect.poll(layout).toEqual({ figureWhole: true, unit: "whole", oneLine: true });
+        await width(360);
+        await expect.poll(layout).toEqual({ figureWhole: true, unit: "not drawn", oneLine: true });
+        // Not drawn, and still read out: the text is whole.
+        await expect(total).toHaveText("18.00 GiB in use");
+
+        // As narrow as a 360px phone's summary dialog leaves the header (about 260px): it wraps, and neither the
+        // figure nor a scope label is cut.
+        await width(284);
+        const scopeLabels = () => frame.locator(".vram-head .rc-scope").evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            return [...el.querySelectorAll(".rc-scope-seg")].map((seg) => {
+                const r = document.createRange(); r.selectNodeContents(seg.firstChild);
+                const t = r.getBoundingClientRect();
+                return `${seg.firstChild.textContent}: ${t.left >= box.left - 0.5 && t.right <= box.right + 0.5 ? "whole" : "cut"}`;
+            });
+        });
+        await expect.poll(scopeLabels).toEqual(["session: whole", "full: whole"]);
+        await expect.poll(layout).toMatchObject({ figureWhole: true, oneLine: true });
     } finally { await ext.close(); await fake.stop(); }
 });
 

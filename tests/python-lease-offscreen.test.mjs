@@ -164,6 +164,19 @@ test("PY_TAIL answers the cell's kept output, bounded, and running:false once it
     assert.equal(await send({ type: "PY_TAIL", cell }, PAGE), undefined, "a content script is not answered");
 });
 
+test("PY_TAIL with `kept` adds the line times, whether the front is gone and how much was printed; without it the answer is the text alone", async () => {
+    const { cell, post, w } = await leased();
+    assert.deepEqual(await send({ type: "PY_TAIL", cell, kept: true }), { running: true, text: "", marks: [], dropped: false, total: 0 }, "nothing printed yet");
+    w.reply({ id: post.id, partial: true, chunk: "a\n", ts: 10 });
+    w.reply({ id: post.id, partial: true, chunk: "b\n", ts: 20 });
+    assert.deepEqual(await send({ type: "PY_TAIL", cell, kept: true }), { running: true, text: "a\nb\n", marks: [[0, 10], [2, 20]], dropped: false, total: 4 });
+    assert.deepEqual(await send({ type: "PY_TAIL", cell }), { running: true, text: "a\nb\n" });
+    w.reply({ id: post.id, partial: true, chunk: "x".repeat(PY_TAIL_RING_CHARS), ts: 30 });
+    const r = await send({ type: "PY_TAIL", cell, kept: true });
+    assert.deepEqual([r.dropped, r.total, r.marks], [true, PY_TAIL_RING_CHARS + 4, [[0, 30]]]);
+    w.reply({ id: post.id, ok: true, stdout: "" });
+});
+
 // --- the cancel ---
 
 test("PY_CANCEL interrupts the cell; a cell that answers in time is not killed and the cancel says interrupted", async () => {
@@ -172,10 +185,22 @@ test("PY_CANCEL interrupts the cell; a cell that answers in time is not killed a
     await tick();
     assert.equal(Atomics.load(w.flag, 0), 2, "SIGINT written into the cell's worker");
     w.reply({ id: post.id, ok: false, stdout: "", error: "KeyboardInterrupt" });
-    assert.deepEqual(await cancel, { how: "interrupted" });
+    assert.deepStrictEqual(await cancel, { how: "interrupted", kept: "all" });
     assert.equal((await answer).error, "KeyboardInterrupt", "the cell's own answer is the worker's");
     await sleep(PY_INTERRUPT_KILL_MS + 100);
     assert.equal(w.terminated, false);
+});
+
+test("the cancel's answer says which names are left: earlier ones for a cell posted inside that did not finish, all for one that did or that was approved", async () => {
+    const ended = { ok: false, stdout: "", error: "KeyboardInterrupt" }, finished = { ok: true, stdout: "", value: 1 };
+    for (const [extra, result, kept] of [[{ inside: true }, ended, "earlier"], [{ inside: true }, { ok: false, stdout: "", notInDialect: "x" }, "earlier"], [{ inside: true }, finished, "all"], [{}, ended, "all"], [{}, finished, "all"]]) {
+        const { cell, post, w } = await leased({ extra });
+        assert.strictEqual(post.inside === true, extra.inside === true, "control: the worker was posted the cell as asked");
+        const cancel = send({ type: "PY_CANCEL", cell });
+        await tick();
+        w.reply({ id: post.id, ...result });
+        assert.deepStrictEqual(await cancel, { how: "interrupted", kept }, JSON.stringify([extra, result]));
+    }
 });
 
 test("PY_CANCEL kills the sandbox when the interrupt does not land in time, and says killed, with the interpreter never having looked", async () => {
@@ -280,7 +305,7 @@ test("PY_CANCEL before the cell started interrupts it as it starts", async () =>
     await tick();
     assert.equal(Atomics.load(w.flag, 0), 2, "written at the start");
     w.reply({ id: post.id, ok: false, stdout: "", error: "KeyboardInterrupt" });
-    assert.deepEqual(await cancel, { how: "interrupted" });
+    assert.deepStrictEqual(await cancel, { how: "interrupted", kept: "all" });
 });
 
 test("PY_CANCEL of a cell that is not running answers ended; a content script is not answered", async () => {

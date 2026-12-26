@@ -50,7 +50,7 @@ const offeredPerCall = (bodies) => bodies.map((b) => (b.tools ?? []).map((t) => 
 function browser({ calls, onCard = (e, ctx) => ctx.answer(e, true), page = () => undefined, local = {}, url = "https://site.example/page", onNavigate }) {
     const bodies = [];
     const cards = [];
-    const tab = { id: 7, windowId: 3, active: true, url, title: "Tab" };
+    const tab = { id: 7, windowId: 3, active: true, url, title: "Tab", documentId: "doc-1" };
     let bg;
     const ctx = {
         answer: (e, decision) => bg.send({ type: "SET_APPROVAL", payload: { runId: e.id, seq: e.seq, decision } }, EXT_PAGE),

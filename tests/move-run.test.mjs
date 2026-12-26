@@ -57,8 +57,9 @@ async function start({ onAsk, onExec, execs = 1, gone = new Set() } = {}) {
 }
 /** The content-script shell on a tab, forwarding the card's answer (what SET_APPROVAL arrives as). */
 const shellOn = (tabId) => ({ tab: { id: tabId, url: SITE_URL }, url: SITE_URL, origin: "https://site.example", frameId: 0 });
-/** The extension's own HUD frame on a tab (what INJECT_MESSAGE from the composer arrives as). */
-const hudOn = (tabId) => ({ tab: { id: tabId, url: SITE_URL }, url: HUD_URL, frameId: 1 });
+/** The extension's own HUD frame on a tab (what INJECT_MESSAGE from the composer arrives as). The sender's tab carries the
+ *  page that tab shows, as the browser reports it: a move is refused when the two are different sites. */
+const hudOn = (tabId, url = { 8: "https://other.example/doc", 10: "https://third.example/page" }[tabId] ?? SITE_URL) => ({ tab: { id: tabId, url }, url: HUD_URL, frameId: 1 });
 /** Waits until `done()` holds, for at most `cap` macrotasks. */
 async function until(done, cap = 4000) { for (let i = 0; i < cap && !done(); i++) await tick(); return done(); }
 

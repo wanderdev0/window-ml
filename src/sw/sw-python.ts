@@ -3,6 +3,8 @@
 // whoever is awaiting the run. Created lazily on first use and reused after.
 
 import { senderTrust, tabGrants } from "./sw-consent";
+import type { AnswerGate } from "./sw-answer-gate";
+import { toAsker } from "./top-frame";
 import { isExtensionSender } from "./sw-site-access";
 import { recordHousekeeping, sessionArea } from "./sw-housekeeping";
 import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscreen";
@@ -11,9 +13,9 @@ import { cutSnapshot, secretFormsNow } from "./sw-scrub";
 import { maskName } from "../secret-mask";
 import { fakeValue, type FakedForm } from "../secret-fake";
 import { sessionFakeForms } from "./sw-fake-key";
-import { activeRuns, attachedFilesOf, execReads, hydrationDone, isWorkerRun, onSessionRelease, pageValueSession, payloadFiles, runControllers, type ReleaseReason } from "./sw-runs";
+import { activeRuns, attachedFilesOf, deletedFilesOf, execReads, hydrationDone, isWorkerRun, onSessionRelease, pageValueSession, payloadDeletedFiles, payloadFiles, runControllers, type ReleaseReason } from "./sw-runs";
 import type { StartRunPayload } from "../contract/contract-messages";
-import type { FilePointer } from "../pointers/file-pointer";
+import type { DeletedFile, FilePointer } from "../pointers/file-pointer";
 import { TABLE_NOT_HELD } from "../pointers/value-store";
 import { valueHolders, budgetBytes as valueBudgetBytes, claimValue } from "./sw-values";
 import { PY_PACKAGE_LOADS } from "../python/python-env";
@@ -24,6 +26,7 @@ import { anchorDeadline, fakeKeyOf, openWireClient } from "./ml-wire-serve";
 import { hoistKey, tableOpts } from "../python/table-answer";
 import type { HoistedAnswer, TableAnswer, TableReadOpts } from "../python/table-answer";
 import { recordRunLog } from "./sw-run-log";
+import type { PythonTableCut } from "../table/table-fit";
 import { lostEntry, parkFilesLost } from "./sw-files-lost";
 import { hydrateTasks, rehydratedCellTask } from "./sw-tasks";
 import { plainPyOutcome } from "./sw-python-late";
@@ -34,6 +37,7 @@ import { defineState } from "../state-registry";
 import { DEFAULT_CONFIG, filesQuotaBytes } from "../contract/contract-config";
 import { idleMinutes } from "../python/py-reap";
 import { dropRunInstalls, runInstalls } from "./sw-pkg-installs";
+import type { KeptText } from "../agent/kept-output";
 
 // LIVE python_exec stdout streaming: maps a run's streamId (the page requestId) → its tabId, so a PY_STDOUT
 // chunk the offscreen doc forwards can be relayed to the RIGHT page. Set when a streaming PYTHON_EXEC starts,
@@ -101,7 +105,7 @@ async function forgetPythonBridged(runId: string): Promise<void> {
     bridgedRuns.delete(runId);
     await editBridged((ids) => ids.includes(runId) ? ids.filter((x) => x !== runId) : null);
 }
-const pyStreamTabs = new Map<string, number | null | ((chunk: string, ts?: number) => void)>();
+const pyStreamTabs = new Map<string, null | ((chunk: string, ts?: number) => void)>();
 
 defineJob({
     id: "pyodide.prewarm",
@@ -156,8 +160,9 @@ export interface PythonCaller {
     /** Whether this caller may read a stored table held by `holders`. Absent: a run hosted on its tab, or the tab the
      *  key was disclosed to. */
     valueOk?: (holders: string[], key: string) => boolean;
-    /** Where live stdout goes: a tab, one of our surfaces (null), or a function (a run's own output, in the worker). */
-    stream?: number | null | ((chunk: string, ts?: number) => void);
+    /** Where live stdout goes: one of our surfaces (null), or a function (a run's own output, in the worker, or a page's
+     *  gate). Absent: nowhere. */
+    stream?: null | ((chunk: string, ts?: number) => void);
     /** Record a returned frame's key as disclosed to the tab (`pageValueSession`). False for a run in the worker, whose
      *  loop claims it under the run's own session. */
     disclose: boolean;
@@ -246,15 +251,19 @@ export async function hoistedAsRead(sent: { src: string; opts?: unknown }[], tab
     });
 }
 
-/** PYTHON_EXEC through the router: the caller is read off the sender, which the browser sets. */
-export function pythonExec(message: any, sender: chrome.runtime.MessageSender, sendResponse: (r: any) => void): void {
+/** PYTHON_EXEC through the router: the caller is read off the sender, which the browser sets. A page's live chunks go
+ *  through the message's `gate`, which asks its gates again at each one. */
+export function pythonExec(message: any, sender: chrome.runtime.MessageSender, sendResponse: (r: any) => void, gate?: AnswerGate): void {
     const ownSurface = isExtensionSender(sender);
+    const tabId = sender.tab?.id;
     void runPython(message.payload, message.requestId, {
         ownSurface, tabId: sender.tab?.id, untrusted: async () => (await senderTrust(sender)) === "untrusted",
         // The discriminator is the sending FRAME's own url, not `sender.tab`: the overlay sidebar is an extension
         // iframe INSIDE a tab, and relaying its chunks through that tab's content script would post them to the page
         // instead of to the bench that asked. `sender.url` is set by Chrome and a page cannot forge it.
-        stream: ownSurface ? null : sender.tab?.id, disclose: true, tabUrl: () => sender.tab?.url ?? "",
+        stream: ownSurface ? null : gate && tabId != null
+            ? (chunk, ts) => gate.frame(() => { const to = toAsker(sender); if (to) chrome.tabs.sendMessage(tabId, { type: "PYTHON_STREAM", requestId: message.requestId, chunk, ts }, to).catch(() => { /* page gone */ }); })
+            : undefined, disclose: true, tabUrl: () => sender.tab?.url ?? "",
     }).then(sendResponse);
 }
 
@@ -362,7 +371,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     const cell = caller.cell && caller.wireRun ? caller.cell : null;
     const limitMs = cellLimitMs(!!cell, caller.detachedMaxMs, noTimeout);
     const deadline = limitMs === undefined ? undefined : { at: Date.now() + limitMs, limitMs };
-    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}) });
+    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}), ...(cell ? { waits: true } : {}) });
     if (wire) caller.onWire?.(wire.handle);
     // A KEEP holds a worker-hosted run's sandbox through long idle gaps until the turn ends (py-reap.ts); it is told in
     // the run log once per turn, so the person sees the model asked for it.
@@ -406,6 +415,10 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         // Callbacks an earlier cell of this run handed to JavaScript fired after its result and ran nothing (cell-gate.ts).
         const dropped = (res as { dropped?: { count: number; afterCell: number } } | undefined)?.dropped;
         if (dropped && caller.wireRun) recordRunLog(caller.wireRun, { subsystem: "python", kind: "dropped", reason: "after-result", detail: { count: dropped.count, afterCell: dropped.afterCell } });
+        // A returned table cut to its limits (table-fit.ts `pythonTable`), told as a page's cut answer is.
+        const cuts = (res as { tableCuts?: unknown } | undefined)?.tableCuts;
+        // At most one of each kind of cut (`PythonTableCut.what`: rows, columns, cell, cell-type).
+        if (Array.isArray(cuts) && caller.wireRun) for (const c of (cuts as (PythonTableCut | null)[]).slice(0, 4)) if (c && typeof c === "object") recordRunLog(caller.wireRun, { level: "warn", subsystem: "python", kind: "table-capped", reason: c.what, detail: { field: c.field, from: c.from, to: c.to } });
         // The offscreen document marked this cell's worker before posting it (py-mark.ts): no later cell there runs inside.
         if ((res as { markSet?: unknown } | undefined)?.markSet === true && caller.wireRun) recordRunLog(caller.wireRun, { subsystem: "python", kind: "outside-mark", reason: "outside-cell", detail: { principal } });
         if (key && caller.disclose && caller.tabId != null) claimValue(key, pageValueSession(caller.tabId));
@@ -526,8 +539,12 @@ let savedPayload: ((runId: string) => Promise<StartRunPayload | undefined>) | nu
  */
 export function setSavedPayloadSource(src: typeof savedPayload): void { savedPayload = src; }
 
-/** FILES_ATTACHED's answer: a session's files in the shape the reader lists them. */
-type AttachedAnswer = { files: { handle: string; name: string; key: string; bytes: number; sha256: string }[] };
+/** FILES_ATTACHED's answer: a session's files in the shape the reader lists them, and the records of the ones the person
+ *  deleted (no key when there are none), so a path that named one says it was deleted. */
+type AttachedAnswer = { files: { handle: string; name: string; key: string; bytes: number; sha256: string; turn: number }[]; deleted?: DeletedFile[] };
+
+/** A session's attached files and the records of its deleted ones, read together so neither is older than the other. */
+type AttachedState = { files: FilePointer[]; deleted: DeletedFile[] };
 
 /**
  * FILES_ATTACHED: the offscreen document asks which files a session holds, for Python's `/files` mount and the files
@@ -536,21 +553,40 @@ type AttachedAnswer = { files: { handle: string; name: string; key: string; byte
  * else, a missing session or one nobody knows gets none.
  * @param message `{ session }`, the run's id
  * @param sender who sent it
- * @returns the files (`handle`, `name`, `key`, `bytes`, `sha256`); a promise only when the saved session is read
+ * @returns the files (`handle`, `name`, `key`, `bytes`, `sha256`, `turn`) and any deleted records; a promise only when the saved session is read
  */
 export function filesAttached(message: any, sender: chrome.runtime.MessageSender): AttachedAnswer | Promise<AttachedAnswer> {
     const session = message?.session;
     if (!isOffscreenSender(sender) || typeof session !== "string" || !session) return { files: [] };
-    const listed = (files: FilePointer[]): AttachedAnswer => ({ files: files.map((f) => ({ handle: f.id, name: f.name, key: f.data, bytes: f.bytes, sha256: f.sha256 })) });
-    const held = attachedFilesOf(session);
-    if (held) return listed(held);
-    return (async () => {
-        await hydrationDone.catch(() => {});   // a run being restored is the newer copy
-        const restored = attachedFilesOf(session);
-        if (restored) return listed(restored);
-        const saved = payloadFiles(await savedPayload?.(session).catch(() => undefined));
-        return listed(attachedFilesOf(session) ?? saved);   // a resume while the store was read holds it now
-    })();
+    const listed = ({ files, deleted }: AttachedState): AttachedAnswer => ({
+        files: files.map((f) => ({ handle: f.id, name: f.name, key: f.data, bytes: f.bytes, sha256: f.sha256, turn: f.turn })),
+        ...(deleted.length ? { deleted } : {}),
+    });
+    const held = heldState(session);
+    return held ? listed(held) : savedOrHeldState(session).then(listed);
+}
+
+/** What this worker holds of a session's attached files, or undefined for a run it does not hold. */
+function heldState(session: string): AttachedState | undefined {
+    const files = attachedFilesOf(session);
+    return files && { files, deleted: deletedFilesOf(session) ?? [] };
+}
+
+/**
+ * The files attached to a session, whether this worker holds its run or only its saved session does.
+ * @param session the run's id
+ */
+export async function savedOrHeldFiles(session: string): Promise<FilePointer[]> { return (await savedOrHeldState(session)).files; }
+
+/** {@link savedOrHeldFiles} with the records of the deleted ones. */
+async function savedOrHeldState(session: string): Promise<AttachedState> {
+    const held = heldState(session);
+    if (held) return held;
+    await hydrationDone.catch(() => {});   // a run being restored is the newer copy
+    const restored = heldState(session);
+    if (restored) return restored;
+    const saved = await savedPayload?.(session).catch(() => undefined);
+    return heldState(session) ?? { files: payloadFiles(saved), deleted: payloadDeletedFiles(saved) };   // a resume while the store was read holds it now
 }
 
 /**
@@ -704,7 +740,7 @@ export async function cancelPyCell(cell: string): Promise<CellCancelAnswer> {
     try {
         const r = await chrome.runtime.sendMessage({ type: "PY_CANCEL", cell }) as CellCancelAnswer | undefined;
         if (!r?.how) return { how: "ended" };
-        return { how: r.how, ...(r.why ? { why: r.why } : {}) };
+        return { how: r.how, ...(r.why ? { why: r.why } : {}), ...(r.kept ? { kept: r.kept } : {}) };
     } catch { return { how: "ended" }; }
 }
 
@@ -720,21 +756,32 @@ export async function tailPyCell(cell: string): Promise<string | null> {
     } catch { return null; }
 }
 
+/**
+ * What the offscreen document keeps of a leased cell's output, with its line times and whether its front is gone: the
+ * person's read of a running task. Null when the cell is no longer running there.
+ * @param cell the cell's id
+ */
+export async function keptPyCell(cell: string): Promise<KeptText | null> {
+    try {
+        const r = await chrome.runtime.sendMessage({ type: "PY_TAIL", cell, kept: true }) as ({ running?: boolean } & Partial<KeptText>) | undefined;
+        return r?.running ? { text: String(r.text ?? ""), marks: r.marks ?? [], dropped: r.dropped === true, total: Number(r.total) || 0 } : null;
+    } catch { return null; }
+}
+
 /** PY_STDOUT: relay one live stdout chunk from the offscreen host to whoever is awaiting that stream — a page
  *  through its content script, one of our own surfaces over the runtime channel. */
 export function relayPyStdout(message: any): void {
     // A live stdout chunk from the offscreen Pyodide host → relay to the run's page (keyed by streamId), which
     // resolves it as a PYTHON_EXEC_RESPONSE progress event to the awaiting ml.pythonExec (→ the tool's ctx.stream).
     if (!pyStreamTabs.has(message.streamId)) return;
-    const tabId = pyStreamTabs.get(message.streamId);
-    // A run's tool answered in the worker: straight to its output, never through a tab.
-    if (typeof tabId === "function") { try { tabId(String(message.chunk ?? ""), message.ts); } catch { /* a bad sink must not break the relay */ } return; }
+    const sink = pyStreamTabs.get(message.streamId);
+    // A run's tool answered in the worker, straight to its output, or a page's own call, to its gate.
+    if (sink) { try { sink(String(message.chunk ?? ""), message.ts); } catch { /* a bad sink must not break the relay */ } return; }
     const chunk = { type: "PYTHON_STREAM", requestId: message.streamId, chunk: message.chunk, ts: message.ts };
     // A SURFACE (the bench) is an extension context, so the chunk goes out on the runtime channel every
-    // such context hears; it is filtered by requestId at the other end, which is unique per run. A PAGE
-    // is reached the long way, through its content script.
-    if (tabId == null) chrome.runtime.sendMessage(chunk).catch(() => { /* nobody listening → drop */ });
-    else chrome.tabs.sendMessage(tabId, chunk).catch(() => { /* page gone → drop */ });
+    // such context hears; it is filtered by requestId at the other end, which is unique per run. A PAGE's chunks
+    // took the branch above: its sink sends them through its content script, behind the message's gate (`pythonExec`).
+    chrome.runtime.sendMessage(chunk).catch(() => { /* nobody listening → drop */ });
 }
 
 let bundleChecked: Promise<boolean> | null = null;

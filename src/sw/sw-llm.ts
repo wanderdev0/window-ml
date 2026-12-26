@@ -4,6 +4,7 @@
 // server-tool-mode handback probe. Also the model-list/server-tool/setModel/unload plumbing. Extracted from
 // background.ts verbatim; it depends only on the shared contract (types + DEFAULT_CONFIG/modelFilterAllows)
 // and chrome/fetch. All server JSON is genuinely opaque, so it's typed `any`; our own data uses the contract.
+import type { SendCheck } from "./sw-scrub";
 import { sendable } from "../agent/cut-call";
 import { spendForCall } from "./sw-prices";
 import type { JsonSchema } from "../contract";
@@ -754,7 +755,9 @@ async function observed<T>(payload: FetchLlmPayload, call: () => Promise<T>): Pr
 // fail-fast, builds the wire body, and returns a `send(body, stream)` that does
 // the privileged fetch (returning parsed JSON, or the raw Response when
 // streaming). fetchLLM and streamLLM both build on this.
-export async function prepareRequest(payload: FetchLlmPayload, signal?: AbortSignal) {
+// `check` is a live history's (sw-scrub.ts, `historyCheck`): worker code passes it beside the payload, never in it, so no
+// message can supply one or turn it off. `send` runs it on `payload.messages` right before every fetch, retries included.
+export async function prepareRequest(payload: FetchLlmPayload, signal?: AbortSignal, check?: SendCheck) {
     const config = await getConfig();
     const headers = authHeaders(config);
     /**
@@ -928,14 +931,19 @@ export async function prepareRequest(payload: FetchLlmPayload, signal?: AbortSig
     // Wait ms, but reject early if the run is aborted mid-pause (so a cancel during a rate-limit backoff
     // doesn't hang until the timer fires).
     const abortableWait = (ms: number): Promise<void> => new Promise((resolve, reject) => {
-        const t = setTimeout(resolve, ms);
-        signal?.addEventListener("abort", () => { clearTimeout(t); reject(new DOMException("Aborted", "AbortError")); }, { once: true });
+        // A check that would hold the next send ends the wait: that send then says so.
+        const unhear = check?.onHeld(() => { clearTimeout(t); unhear?.(); resolve(); });
+        const t = setTimeout(() => { unhear?.(); resolve(); }, ms);
+        signal?.addEventListener("abort", () => { clearTimeout(t); unhear?.(); reject(new DOMException("Aborted", "AbortError")); }, { once: true });
     });
 
     // WHAT A THINKING-MODE SERVER WANTS BACK: the thinking of each assistant turn that called tools, by the index of its
     // wire message (the wire list is the neutral list, one to one). A turn from a transcript written before the field existed
     // has none and is sent an EMPTY string: the server checks that the field is there, and nothing is invented for it.
-    const reasoningAt: (string | null)[] = config.apiFormat === "ollama" ? [] : messages.map((m) => m.role === "assistant" && m.tool_calls?.length ? (typeof m.reasoning === "string" ? m.reasoning : "") : null);
+    const reasoningOf = (list: NeutralMessage[]): (string | null)[] => config.apiFormat === "ollama" ? [] : list.map((m) => m.role === "assistant" && m.tool_calls?.length ? (typeof m.reasoning === "string" ? m.reasoning : "") : null);
+    let reasoningAt = reasoningOf(messages);
+    // The wire messages after a check masked the history: every later send takes them, whichever body its caller built.
+    let maskedWire: ChatBody["messages"] | undefined;
     const withReasoning = (b: ChatBody): ChatBody => ({ ...b, messages: (b.messages as any[]).map((m, i) => reasoningAt[i] != null && m?.role === "assistant" ? { ...m, reasoning_content: reasoningAt[i] } : m) as any });
     const wantKey = JSON.stringify([config.chatUrl, model]);
 
@@ -954,9 +962,19 @@ export async function prepareRequest(payload: FetchLlmPayload, signal?: AbortSig
         let hintDropped = false;
         // Set once a 400 naming `reasoning_content` has been retried WITH it; remembered only if that retry succeeds.
         let reasoningAdded = false, asked = false;
+        if (maskedWire) requestBody = { ...requestBody, messages: maskedWire };
         if (reasoningAt.some((x) => x != null)) { await readWantsReasoning(); if (wantsReasoning.has(wantKey)) { requestBody = withReasoning(requestBody); reasoningAdded = true; } }
         for (let attempt = 0; ; attempt++) {
             let res: Response;
+            // Nothing is awaited between this check and the fetch below: a value registered during the setup above, or during
+            // a retry's wait, is masked in what is sent.
+            if (check?.(payload.messages)) {
+                const list = onlyDataUrls(sendable(payload.messages), config.apiFormat);
+                maskedWire = list.map((m) => format.buildMessage(m));
+                reasoningAt = reasoningOf(list);
+                requestBody = { ...requestBody, messages: maskedWire! };
+                if (reasoningAdded) requestBody = withReasoning(requestBody);
+            }
             const sentAt = Date.now();
             try {
                 res = await fetch(config.chatUrl, {
@@ -1035,13 +1053,13 @@ const HANDBACK_ERROR =
     '"Default" on older builds), or check that the tool id is correct.';
 
 /** One non-streamed model call (`fetchLLMCall`), heard by the request observer. */
-export async function fetchLLM(payload: FetchLlmPayload, signal?: AbortSignal): Promise<LlmResult | { content: string | null; tool_calls: ToolCall[]; usage: TokenUsage | null }> {
-    return observed(payload, () => fetchLLMCall(payload, signal));
+export async function fetchLLM(payload: FetchLlmPayload, signal?: AbortSignal, check?: SendCheck): Promise<LlmResult | { content: string | null; tool_calls: ToolCall[]; usage: TokenUsage | null }> {
+    return observed(payload, () => fetchLLMCall(payload, signal, check));
 }
 
 /** The call itself. */
-async function fetchLLMCall(payload: FetchLlmPayload, signal?: AbortSignal): Promise<LlmResult | { content: string | null; tool_calls: ToolCall[]; usage: TokenUsage | null }> {
-    const { config, format, body, send, model, requestId } = await prepareRequest(payload, signal);
+async function fetchLLMCall(payload: FetchLlmPayload, signal?: AbortSignal, check?: SendCheck): Promise<LlmResult | { content: string | null; tool_calls: ToolCall[]; usage: TokenUsage | null }> {
+    const { config, format, body, send, model, requestId } = await prepareRequest(payload, signal, check);
     const _t0 = Date.now();   // wall-clock of this model call → usage.genMs (for the run's tok/s)
     const spend = spendForCall(config);   // the prices this call runs under (sw-prices.ts); nothing unless spend tracking is set
 
@@ -1140,13 +1158,13 @@ function servedProto(res: Response, asked: ProtoMode | null, url: string): boole
 // emitted to the caller before we retry the next mode). `onReasoning` gets the
 // separate thinking stream the same way, for a caller that shows it live (a
 // worker-hosted chat, sw-chat.ts); without it the thinking only lands at the end.
-export async function streamLLM(payload: FetchLlmPayload, onDelta: (delta: string) => void, signal?: AbortSignal, onReasoning?: (delta: string) => void): Promise<{ content: string; sources: unknown[]; model: string; reasoning: string | null; usage: TokenUsage | null }> {
-    return observed(payload, () => streamLLMCall(payload, onDelta, signal, onReasoning));
+export async function streamLLM(payload: FetchLlmPayload, onDelta: (delta: string) => void, signal?: AbortSignal, onReasoning?: (delta: string) => void, check?: SendCheck): Promise<{ content: string; sources: unknown[]; model: string; reasoning: string | null; usage: TokenUsage | null }> {
+    return observed(payload, () => streamLLMCall(payload, onDelta, signal, onReasoning, check));
 }
 
 /** The streamed call itself, heard by the request observer through `streamLLM`. */
-async function streamLLMCall(payload: FetchLlmPayload, onDelta: (delta: string) => void, signal?: AbortSignal, onReasoning?: (delta: string) => void): Promise<{ content: string; sources: unknown[]; model: string; reasoning: string | null; usage: TokenUsage | null }> {
-    const { config, format, body, send, model, protoAsked, requestId } = await prepareRequest(payload, signal);
+async function streamLLMCall(payload: FetchLlmPayload, onDelta: (delta: string) => void, signal?: AbortSignal, onReasoning?: (delta: string) => void, check?: SendCheck): Promise<{ content: string; sources: unknown[]; model: string; reasoning: string | null; usage: TokenUsage | null }> {
+    const { config, format, body, send, model, protoAsked, requestId } = await prepareRequest(payload, signal, check);
     const _t0 = Date.now();   // wall-clock of this streamed call → usage.genMs
     const spend = spendForCall(config);   // the prices this call runs under (sw-prices.ts); nothing unless spend tracking is set
 
@@ -1277,8 +1295,9 @@ export async function streamAgentTurn(
     payload: FetchLlmPayload,
     onDelta: (acc: { reasoning: string; content: string; phases: GenPhase[]; phaseChanged: boolean; tokens?: number; reasoningTokens?: number; calls?: LiveToolCall[] }) => void,
     signal?: AbortSignal,
+    check?: SendCheck,
 ): Promise<{ content: string | null; tool_calls: ToolCall[]; reasoning: string | null; usage: TokenUsage | null }> {
-    return observed(payload, () => streamAgentTurnCall(payload, onDelta, signal));
+    return observed(payload, () => streamAgentTurnCall(payload, onDelta, signal, check));
 }
 
 /** The streamed agent turn itself, heard by the request observer through `streamAgentTurn`. */
@@ -1286,8 +1305,9 @@ async function streamAgentTurnCall(
     payload: FetchLlmPayload,
     onDelta: Parameters<typeof streamAgentTurn>[1],
     signal?: AbortSignal,
+    check?: SendCheck,
 ): Promise<{ content: string | null; tool_calls: ToolCall[]; reasoning: string | null; usage: TokenUsage | null }> {
-    const { config, format, body, send, model, protoAsked, requestId } = await prepareRequest(payload, signal);
+    const { config, format, body, send, model, protoAsked, requestId } = await prepareRequest(payload, signal, check);
     const _t0 = Date.now();   // wall-clock of this streamed agent-turn call → usage.genMs
     const spend = spendForCall(config);   // the prices this call runs under (sw-prices.ts); nothing unless spend tracking is set
     let content = "", reasoning = "";

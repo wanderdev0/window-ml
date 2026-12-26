@@ -78,6 +78,52 @@ function loadDotEnv() {
     }
 }
 
+const hostCrypto = require("node:crypto").webcrypto, hostDigest = hostCrypto.subtle.digest;
+/**
+ * WebCrypto for a worker realm, with SHA digests computed on this thread. The real `digest` runs in the thread pool, so
+ * a test that waits a number of timer turns for work behind one (a page's event is keyed by a digest) passes or fails
+ * by the machine's load. What WebCrypto refuses goes to WebCrypto, and so does every call once a test replaced the
+ * host's `digest`; a test that put its own `crypto` on the global gets that one, unchanged.
+ * @param hold a {@link digestHold}: the digests it matches answer only when the test lets them
+ */
+function workerCrypto(hold) {
+    if (globalThis.crypto !== hostCrypto) return globalThis.crypto;
+    const digest = async (alg, data) => {
+        const name = /^sha-(1|256|384|512)$/i.exec(String(alg?.name ?? alg))?.[1];
+        const buffer = ArrayBuffer.isView(data) ? data.buffer : data;
+        if (!name || !require("node:util").types.isArrayBuffer(buffer) || hostCrypto.subtle.digest !== hostDigest) return hostCrypto.subtle.digest(alg, data);
+        const bytes = ArrayBuffer.isView(data) ? new Uint8Array(buffer, data.byteOffset, data.byteLength) : new Uint8Array(buffer);
+        const out = new Uint8Array(require("node:crypto").createHash(`sha${name}`).update(bytes).digest()).buffer;
+        await hold?.wait(Buffer.from(bytes).toString());
+        return out;
+    };
+    const over = (real, own) => new Proxy(real, {
+        get: (t, k) => own[k] ?? (typeof t[k] === "function" ? t[k].bind(t) : t[k]),
+        set: (_t, k, v) => { own[k] = v; return true; },   // a test's replacement stays in this worker
+    });
+    return over(hostCrypto, { subtle: over(hostCrypto.subtle, { digest }) });
+}
+
+/**
+ * Hold a worker's digest until the test releases it, for a row about what may overtake one: in a browser a digest takes
+ * a while, and what the page sends next does not wait for it. Pass it as `loadBackground({ digests })`.
+ * `next(match)` holds the next digest whose input text `match` accepts, and that one only; `held()` says one is
+ * waiting; `release()` lets it answer.
+ */
+function digestHold() {
+    let match = null, go = null;
+    return {
+        next(m) { match = m; },
+        held: () => go !== null,
+        release() { const g = go; go = null; g(); },
+        wait(text) {
+            if (!match?.(text)) return undefined;
+            match = null;
+            return new Promise((r) => { go = r; });
+        },
+    };
+}
+
 function jsonResponse(obj, status = 200) {
     return {
         ok: status >= 200 && status < 300,
@@ -180,7 +226,7 @@ function aimAnswer(method, params, canvas) {
     return undefined;
 }
 
-function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, sessionFails = {}, onGetFrame, onPyTail }) {
+function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, localFails, sessionFails = {}, onGetFrame, onPyTail, digests }) {
     // chrome.storage.session as the worker finds it. A test that seeds a run's snapshot and no session plays an EVICTION, as
     // such rows always have: the mark that this browser session has run a worker is there, and its token, which every
     // snapshot this browser session wrote is stamped with (browser-session.ts): every seeded snapshot is given it, one copied
@@ -200,6 +246,8 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
     const nativeConnects = [];
     const nativePorts = [];
     const captures = [];        // captureVisibleTab arg lists, for screenshot tests
+    const tabPorts = [];        // ports the worker opened to a tab (chrome.tabs.connect), as the mock makes them
+    const tabConnect = { answer: null };   // `tabConnect.answer = (port) => …` plays the tab's side of the next ports
     const tabMessages = [];     // chrome.tabs.sendMessage arg lists, for reverse-channel tests
     const tabsCreated = [];     // chrome.tabs.create props, for the PDF-print tab flow
     const tabsRemoved = [];     // chrome.tabs.remove ids
@@ -239,7 +287,8 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
     const committedDocs = new Map();   // tabId → the main-frame documentId last committed, for webNavigation.getFrame
     /** The tab's top-frame document now: the last committed, else an open tab's first (`doc-<tabId>`). */
     let topFrame = "F-top";   // the frame id the last Page.getFrameTree reported (a debugger fake below)
-    const docOf = (tabId) => committedDocs.get(tabId) ?? (openTabs.some((t) => t.id === tabId && !t.noDocument) ? `doc-${tabId}` : undefined);   // `noDocument`: getFrame names none
+    const closedTabs = new Set();   // tabs bg.closeTab closed: like the browser, getFrame names no document for one
+    const docOf = (tabId) => { if (closedTabs.has(tabId)) return undefined; const t = openTabs.find((o) => o.id === tabId && !o.noDocument); return committedDocs.get(tabId) ?? (t ? t.documentId ?? `doc-${tabId}` : undefined); };   // `noDocument`: getFrame names none; `documentId`: the first document's id, with no commit fired
     const committedUrls = new Map();   // tabId → the main-frame URL last committed (or activated), for webNavigation.getFrame
     /** The tab's top-frame URL now, as getFrame reports it: the last committed, else the open tab's. */
     const urlOf = (tabId) => committedUrls.get(tabId) ?? openTabs.find((t) => t.id === tabId)?.url;
@@ -305,7 +354,7 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
         TextEncoder,
         structuredClone,   // every service worker has it; a fetch cache keeps a frozen copy made with it
         // WebCrypto, which every MV3 service worker has: the worker mints each request's id (`hint.request`) with it.
-        crypto: globalThis.crypto,
+        crypto: workerCrypto(digests),
         // As every worker has it. Without it `ml.current` (snapshotCurrent copies the context) threw in this realm
         // only, so no test here had read a run's own context through the worker.
         structuredClone,
@@ -388,7 +437,9 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                 },
                 onChanged: { addListener: (fn) => syncListeners.push(fn) },
                 local: {
+                    // `localFails(key)`: true makes that read reject, as a storage error does.
                     get: async (key) => {
+                        if (localFails?.(key)) throw new Error("storage.local unavailable");
                         // get(null) → ALL keys (hydratePersistedRuns/purgeAllBgRuns). `holdRestore` (a promise) slows exactly this
                         // read, so a test can deliver a message to a worker that has not restored its runs yet.
                         // A copy, as the browser's storage returns: a worker that changes what it read does not change storage.
@@ -599,6 +650,20 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                     if (pin && docOf(args[0]) && docOf(args[0]) !== pin) throw new Error("Could not establish connection. Receiving end does not exist.");
                     tabMessages.push(args); return onTabMessage ? await onTabMessage(...args) : undefined;
                 },
+                // A port to a tab's content scripts. `bg.tabConnect.answer(port)` plays the page's side: `port.say(m)` posts to the
+                // worker and `port.drop()` ends it from there. With none set nothing listens in the tab, and the port ends at
+                // once, as Chrome ends it.
+                connect: (tabId, info = {}) => {
+                    const onMsg = new Set(), onDisc = new Set();
+                    const slot = (set) => ({ addListener: (f) => set.add(f), removeListener: (f) => set.delete(f) });
+                    const port = { tabId, name: info.name, frameId: info.frameId, open: true, onMessage: slot(onMsg), onDisconnect: slot(onDisc), postMessage: () => {},
+                        disconnect: () => { if (!port.open) return; port.open = false; port.ended?.(); },
+                        say: (m) => { if (port.open) for (const f of [...onMsg]) f(m, port); },
+                        drop: () => { if (!port.open) return; port.open = false; for (const f of [...onDisc]) f(port); } };
+                    tabPorts.push(port);
+                    queueMicrotask(() => (tabConnect.answer ? tabConnect.answer(port) : port.drop()));
+                    return port;
+                },
                 // The PDF-print flow opens a print.html tab and later removes it by id.
                 // `openCreated`: the created tab is open from then on (`openTabs`), loaded, titled by its URL's host.
                 create: async (props) => {
@@ -675,6 +740,7 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
         nativeConnects, nativePorts,
         captures,
         tabMessages,
+        tabPorts, tabConnect,
         tabsCreated,
         tabsRemoved,
         tabsBack,
@@ -719,14 +785,14 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
         },
         /** Commit a main-frame document on a tab, the way the browser reports a navigation (webNavigation.onCommitted). */
         commit: (tabId, { documentId, url = "https://page.test/", frameId = 0, ...extra }) => {
-            if (frameId === 0) { committedDocs.set(tabId, documentId); committedUrls.set(tabId, url); }
+            if (frameId === 0) { closedTabs.delete(tabId); committedDocs.set(tabId, documentId); committedUrls.set(tabId, url); }
             for (const fn of [...committedListeners]) fn({ tabId, frameId, documentId, url, ...extra });
         },
         /** A tab opened FROM another tab's page (a link into a new tab, `window.open`): webNavigation.onCreatedNavigationTarget. */
         openedFrom: (sourceTabId, tabId, url = "https://page.test/") => { for (const fn of [...targetListeners]) fn({ sourceTabId, sourceFrameId: 0, tabId, url }); },
         /** A prerendered document becoming the tab's top frame (activation): the browser fires no main-frame commit
          *  for it (its commit was reported earlier, with the prerender's own non-zero frameId); getFrame names it. */
-        activate: (tabId, { documentId, url }) => { committedDocs.set(tabId, documentId); committedUrls.set(tabId, url); },
+        activate: (tabId, { documentId, url }) => { closedTabs.delete(tabId); committedDocs.set(tabId, documentId); committedUrls.set(tabId, url); },
         /** A same-document navigation of the tab's top frame, as the browser reports one: `kind` "history" (pushState) or
          *  "fragment" (a hash change). The document, and its id, stay. */
         sameDocumentNav: (tabId, { kind = "history", url = "https://page.test/" } = {}) => {
@@ -762,7 +828,7 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
             return { kept, answered };
         },
         /** Simulates the user closing a tab (chrome.tabs.onRemoved). */
-        closeTab: (tabId) => { badges.delete(tabId); for (const fn of tabRemovedListeners) fn(tabId, {}); },   // a tab's badge goes with it
+        closeTab: (tabId) => { closedTabs.add(tabId); badges.delete(tabId); for (const fn of tabRemovedListeners) fn(tabId, {}); },   // a tab's badge goes with it
         /** Simulates the user switching to a tab: it becomes its window's `active` one in `openTabs`, and
          *  chrome.tabs.onActivated fires. */
         activateTab: (tabId) => {
@@ -1275,4 +1341,4 @@ function pageKey(origin, hash) {
     return "pg_" + require("node:crypto").createHash("sha256").update(`${origin}\n${hash}`).digest("base64url");
 }
 
-module.exports = { aimAnswer, EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };
+module.exports = { workerCrypto, digestHold, aimAnswer, EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };

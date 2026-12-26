@@ -19,7 +19,7 @@ const TIPS = `
   <div class="rc-tip-line rc-tip-of">out of 95.59 GiB</div>
   <div class="rc-tip-when"><span>15:19:30.074</span><span class="rc-tip-ago">11m 41s ago</span></div>
   <div class="rc-tip-line rc-tip-dim rc-tip-holders"><span class="rc-tip-consumer"><i class="rc-tip-dot"></i>gemma4:31b</span></div>
-  <div class="rc-tip-line rc-tip-dim rc-tip-holders"><span class="rc-tip-consumer"><i class="rc-tip-dot"></i>outside ollama's view 10.75 MiB</span></div>
+  <div class="rc-tip-line rc-tip-dim rc-tip-holders"><span class="rc-tip-consumer"><i class="rc-tip-dot"></i>other 10.75 MiB</span></div>
   <div class="rc-tip-line rc-tip-keys"><span><kbd>↑↓</kbd> pick a model</span><span class="rc-tip-pct">45%</span></div>
 </div>
 <div class="rc-tip rc-tip-event" role="tooltip" style="position:static">

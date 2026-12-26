@@ -208,6 +208,8 @@ test("the DevTools panel's settings hold no switch; its on/off rows are plain ch
     for (const id of ["connection", "models", "appearance", "advanced", "permissions"]) {
         [...w.shadow.querySelectorAll(".set-tab")].find((b) => b.textContent.trim().toLowerCase() === id).click();
         await w.flush();
+        // Its section draws nothing until the worker has answered with the site lists.
+        if (id === "permissions") await until("the row for sites that ask", () => w.shadow.querySelector('[data-setting="siteRequests"]'));
         assert.equal(w.shadow.querySelectorAll('[role="switch"], .switch').length, 0, `${id}: no switch`);
         for (const row of w.shadow.querySelectorAll("[data-setting]:not([data-section])")) {
             const box = row.querySelector(':scope > input[type="checkbox"]');
@@ -259,4 +261,28 @@ test("Group all tool calls: a click on its words or on the line under them flips
     await tick();
     for (const el of words()) { el.click(); await tick(); assert.equal(store.groupAllTools.value, on, el.textContent); }
     viewMode.calm.value = true;
+});
+
+// --- "Show thinking in finished replies", this page's own on/off row ---
+
+test("Show thinking in finished replies is a switch that flips its setting, with a hint per view, and is disabled outside Calm view", async () => {
+    viewMode.calm.value = true;
+    store.showThinking.value = false;
+    const root = await show("page");
+    const sw = root.querySelector('input[role="switch"][aria-label="Show thinking in finished replies"]');
+    const hint = () => sw.closest(".chat-set-row").querySelector(".chat-set-hint").textContent;
+    assert.equal(sw.checked, false);
+    assert.equal(hint(), "While a reply is being written, its thinking always shows.");
+    sw.click(); await tick();
+    assert.equal(store.showThinking.value, true);
+    sw.click(); await tick();
+    assert.equal(store.showThinking.value, false);
+    viewMode.calm.value = false;
+    await tick();
+    assert.equal(sw.disabled, true);
+    assert.equal(hint(), "Only in Calm view. With Calm view off, thinking always shows.");
+    sw.click(); await tick();
+    assert.equal(store.showThinking.value, false, "a disabled switch changes nothing");
+    viewMode.calm.value = true;
+    store.showThinking.value = true;
 });

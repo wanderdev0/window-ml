@@ -81,6 +81,7 @@ export const KEEPS_MARK: Readonly<Record<string, Readonly<Record<string, string>
         kept("the read the cache holds, which later reads share", "fetch")),
     answer: kept(PRIMITIVE, "add", "remove", "clear"),
     sh: kept("a promise of the worker's answer", "run", "read"),
+    tasks: kept("a promise of the worker's answer", "tail"),
     effects: kept(PRIMITIVE, "has", "uses"),
     call: keeps(kept(PRIMITIVE, "String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite"), kept(NODE, "getComputedStyle"),
         kept("a new array, left unmarked: `[]` and `new Array(n)` are the forms a script writes to", "Array")),

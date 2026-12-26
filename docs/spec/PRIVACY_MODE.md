@@ -258,6 +258,11 @@ client, and the saved row is stored. Judged by the worker's own switch at the mo
   replaced. With "this tab", so is a row whose page or current page is a URL the switch holds (by hash), whatever tab
   it names. With "all tabs", so is every row, on a tab or not. Nothing stored changes: the index and the saved row keep
   the page, so the run's own judge (`runCovered`, above, rule 2) still reads where the run was.
+- **A page's event that is indexed after its tab was covered names no page.** The worker reads its switch again where it
+  indexes the event and drops it, as the router drops a covered tab's. A run a page started before its tab was covered
+  still starts; its row names no page, and what it does on the tab meets the cover like any run's. Its
+  own start names no page either, in the tab's panels and in the history a new document's card is sent.
+- **A note about a covered tab names no site.**
 - **When the cover ends**, every row is sent again naming its page. A page a covered tab moved to while covered was
   never recorded (above), and a row an older version of the extension rewrote stays with no page.
 - **A restarted worker** lists no row naming a page until its start pass has judged the switch over the rows it
@@ -290,6 +295,10 @@ real index"; the latch: `rows-latch.test.mjs`, `privacy-rows-latch-sw.test.mjs`,
 
 - A page call already sent: its answer is dropped and the model reads the fixed text. The check runs again when the
   answer arrives, in `delegateSend` and on the CDP path.
+- A request the covered tab's own page made: its answer is withheld, and the page gets the refusal an unapproved site
+  gets, never the fixed text. A stream stops reaching it at the next frame (`docs/dev/site-access.md`, "Asked again at
+  the answer"). A run's turn it started is kept for the person: what the run already read stays readable on the
+  extension's own surfaces, as "What it does not do" says.
 - The debugger is detached from covered tabs. An approval card held on a covered tab stays up, but approving it sends
   nothing to the page.
 - An isolated exec already running on the tab: its RESULT IS DROPPED, and the model reads the fixed text. From the

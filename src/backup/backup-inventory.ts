@@ -95,6 +95,7 @@ export const INVENTORY: readonly InventoryEntry[] = [
 
     // --- never: sessions and what a run leaves behind ---
     local("ml_session_", "chat", "a chat's resumable record, per chat: the session's archive row carries the same history (backup.md, \"Resuming a restored chat\")", "never", { prefix: true }),
+    local("ml_file_deletes", "run-state", "attached files whose delete is not finished here (FILE_MANAGE.md, \"The order of a delete\"): the backup reads each session with the delete already applied, and the stored bytes it names are this machine's", "never"),
     local("ml_bgrun_", "run-state", "a live run's resumable snapshot; a restored machine has no run to resume", "never", { prefix: true }),
     session("ml_answer:", "run-state", "a run's answer set, memory-lifetime", { prefix: true }),
     session("ml_session_folder:", "run-state", "an unsaved session's own folder under a workspace's window-ml-files/ (FILE_ATTACHMENTS.md, \"One folder per session\"), memory-lifetime: a saved session's is on its row", { prefix: true }),
@@ -126,6 +127,7 @@ export const INVENTORY: readonly InventoryEntry[] = [
     session("ml_site_session", "grant", "sites allowed for this browser session only"),
     session("ml_start_approved", "grant", "agent starts allowed on a card, this browser session"),
     session("ml_run_sites", "grant", "the site that started a run whose tab closed, this browser session; approves nothing"),
+    session("ml_ends_withheld", "grant", "runs whose page was refused an answer, so the worker alone tells their ends, this browser session; grants nothing"),
     session("ml_start_denials", "grant", "declined starts, this browser session"),
     session("ml_agent_opened", "grant", "tabs an agent opened, this browser session"),
     local("ml_site_upgrade_notice", "sites", "a one-time notice about a migration on this machine"),

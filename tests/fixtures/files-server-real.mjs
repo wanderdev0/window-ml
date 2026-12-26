@@ -33,7 +33,7 @@ const store = {
     },
 };
 const reader = new RangedReader({
-    source: { attached: async () => [], blob: async () => { throw new Error("no attachments here"); }, secretForms: async () => workerData?.forms ?? [] },
+    source: { attached: async () => [], blob: async () => { throw new Error("no attachments here"); }, secretForms: async () => workerData?.forms ?? [], deleted: async () => workerData?.deleted ?? [] },
     agent: store,
     quotaBytes: async () => workerData?.quotaBytes ?? 1 << 30,
     onLost: (rec) => lost.push(rec),

@@ -2,8 +2,9 @@
 // (src/chat/files-panel.tsx, src/chat/files-roots.ts; docs/spec/FILE_ATTACHMENTS.md, "The panel shows the roots"):
 // what a runtime and its folder names must NOT get from the page: a root's token in the DOM, an address, an
 // export, a log or an error text; a token of one session or one root standing in for another's; a name from disk
-// drawn as markup or with its direction-changing characters unmarked; and new tokens followed without end when every
-// refusal is below the root's top or of a thumbnail, or past the three-in-a-minute bound.
+// drawn as markup or with its direction-changing characters unmarked, a workbook from a mount's file name, sheet names
+// and cell included; and new tokens followed without end when every refusal is below the root's top or of a thumbnail,
+// or past the three-in-a-minute bound.
 //
 // A token is minted by the fake runtime (FakeHost: `fr-<n>-<random>`) and is never known to the page's components:
 // the oracle is the command the runtime received (`host.commands`) and the DOM, exports and logs the person can see.
@@ -110,12 +111,25 @@ test("RED TEAM (panel roots): a root's token never reaches the DOM, an address, 
         console[k] = (...a) => { logged.push(a.map((x) => (typeof x === "string" ? x : (() => { try { return JSON.stringify(x); } catch { return String(x); } })())).join(" ")); };
     }
     t.after(() => { for (const k in orig) console[k] = orig[k]; });
-    await setup();
+    // A workbook from the mount, with two sheets: its sheet names and cells are fetched under the root's token too.
+    // pin: chat-store.ts's FilesRoots keeps the token and swaps it in at the send; file-preview.tsx and sheet-table.tsx
+    // never see it, so the overlay's sheet names and cells carry no token either.
+    const sheets = [{ name: "One" }, { name: "Two" }];
+    const wb = (i) => ({ sheets, sheet: i, columns: 1, cut: [], rows: [{ n: 1, cells: [i === 0 ? "first-sheet text" : "second-sheet text"] }] });
+    const roots = ROOTS();
+    roots[0].children.push(file("book.xlsx", { preview: { table: [wb(0), wb(1)] } }));
+    await setup({ roots });
     host.handlers["files.list"] = (c) => (c.mount && c.path === "b" ? { ok: false, error: { code: "not-found", message: "no such folder as b" } } : undefined);
     await choose("work");
     await open("a");
     await open("read.md");
     await open("b");
+    await open("book.xlsx");
+    const pills = [...over.querySelectorAll(".chat-sheet-names button")];
+    assert.equal(pills.length, 2, "control: the workbook from the mount shows both sheet names");
+    await click(pills[1]); await settle();
+    assert.ok(over.textContent.includes("second-sheet text"), "control: the sheet the person picked is drawn");
+    assert.equal(host.commands.some((c) => c.type === "files.preview" && c.path === "book.xlsx" && c.sheet === 1 && c.mount && c.mount !== "files"), true, "control: the sheet pick was sent with the root's token");
     await click(rootButton()); await frame();
     assert.ok(items().length >= 2, "control: the root menu is open with the roots' names");
     assert.match(root.querySelector(".fp-body .fp-error")?.textContent ?? "", /no such folder as b/, "control: a refusal is shown in the page");
@@ -150,9 +164,16 @@ test("RED TEAM (panel roots): a root's token never reaches the DOM, an address, 
 // --- a token from one session or root never stands in for another's ---
 
 test("RED TEAM (panel roots): a token minted for one session or one root is never sent for another's", async () => {
-    await setup({ extra: [{ summary: SUMMARY2 }] });
+    // Each session gets a workbook from its own "books" root, with two sheets: a sheet picked on it is still sent
+    // under that session's and that root's own token only.
+    // guards: src/chat/files-roots.ts FilesRoots.ask — a mounted workbook preview (sheet included) carries the token of
+    // this session's root, never another session's or another root's.
+    const sheets = [{ name: "First" }, { name: "Second" }];
+    const wb = (tag, i) => ({ sheets, sheet: i, columns: 1, cut: [], rows: [{ n: 1, cells: [`${tag}-${i}`] }] });
+    const book = (tag) => file("book.xlsx", { preview: { table: [wb(tag, 0), wb(tag, 1)] } });
+    await setup({ extra: [{ summary: SUMMARY2 }], roots: [...ROOTS(), { name: "books", children: [book("a-work")] }] });
     host.setFiles(KEY2, SHELF());
-    host.setRoots(KEY2, B_ROOTS());
+    host.setRoots(KEY2, [...B_ROOTS(), { name: "books", children: [book("b-work")] }]);
     await store.refreshFilesCount(KEY2); await settle();
     const mounts = (from, hash) => [...new Set(host.commands.slice(from).filter((c) => c.session?.hash === hash && c.mount && c.mount !== "files").map((c) => c.mount))];
 
@@ -196,28 +217,62 @@ test("RED TEAM (panel roots): a token minted for one session or one root is neve
     assert.deepEqual(bn.data.entries.map((e) => e.name), ["b-note.md"], "control: B's own notes root was listed");
     const bNotes = mounts(from, "bbbb0002");
     assert.equal(bNotes.length, 1, `control: session B's notes root was asked under one token: ${JSON.stringify(bNotes)}`);
-    assert.equal(new Set([aWork[0], aNotes[0], bWork[0], bNotes[0]]).size, 4, "four session-root pairs, four distinct tokens");
+    // A workbook from a mount: the sheet the person picks is sent under that session's root's own token.
+    from = host.commands.length;
+    await choose("books");
+    const aBooks = mounts(from, "aaaa0001");
+    assert.equal(aBooks.length, 1, `control: session A's books root was asked under one token: ${JSON.stringify(aBooks)}`);
+    assert.equal(aWork[0] === aBooks[0] || aNotes[0] === aBooks[0], false, "A's third root has its own token");
+    await open("book.xlsx");
+    const pills = [...over.querySelectorAll(".chat-sheet-names button")];
+    assert.equal(pills.length, 2, "control: the workbook's two sheet names are drawn");
+    await click(pills[1]); await settle();
+    assert.ok(over.textContent.includes("a-work-1"), "control: the picked sheet's cell is drawn");
+    const aSheet = host.commands.slice(from).filter((c) => c.type === "files.preview");
+    assert.deepEqual(aSheet.map((c) => [c.session.hash, c.path, c.sheet, c.mount]), [["aaaa0001", "book.xlsx", undefined, aBooks[0]], ["aaaa0001", "book.xlsx", 1, aBooks[0]]], "the default sheet then the picked sheet, each under A's books token only");
+    closeFilePreview(); await settle();
+
+    from = host.commands.length;
+    const bSheet = await store.filePreview(KEY2, "book.xlsx", 1, "books");
+    assert.equal(bSheet.ok, true, JSON.stringify(bSheet));
+    assert.equal(bSheet.data.table.rows[0].cells[0], "b-work-1", "control: B's own workbook from books answered");
+    const bBooks = mounts(from, "bbbb0002");
+    assert.equal(bBooks.length, 1, `control: session B's books root was asked under one token: ${JSON.stringify(bBooks)}`);
+    assert.deepEqual(host.commands.slice(from).filter((c) => c.type === "files.preview").map((c) => [c.session.hash, c.path, c.sheet, c.mount]), [["bbbb0002", "book.xlsx", 1, bBooks[0]]], "B's workbook with its sheet was sent under B's books token alone");
+    assert.deepEqual(mounts(from, "aaaa0001"), [], "no command under A carried B's workbook or token");
+    assert.equal(new Set([aWork[0], aNotes[0], aBooks[0], bWork[0], bNotes[0], bBooks[0]]).size, 6, "six session-root pairs, six distinct tokens");
 
     // Across the whole run, no command under one session ever carried a token minted for the other, and each
-    // session's mounted commands used only its own two tokens.
+    // session's mounted commands used only its own three tokens.
     const allA = mounts(0, "aaaa0001"), allB = mounts(0, "bbbb0002");
-    assert.deepEqual([...allA].sort(), [aWork[0], aNotes[0]].sort(), `A sent only its own tokens: ${JSON.stringify(allA)}`);
-    assert.deepEqual([...allB].sort(), [bWork[0], bNotes[0]].sort(), `B sent only its own tokens: ${JSON.stringify(allB)}`);
+    assert.deepEqual([...allA].sort(), [aWork[0], aNotes[0], aBooks[0]].sort(), `A sent only its own tokens: ${JSON.stringify(allA)}`);
+    assert.deepEqual([...allB].sort(), [bWork[0], bNotes[0], bBooks[0]].sort(), `B sent only its own tokens: ${JSON.stringify(allB)}`);
     for (const t of allA) assert.equal(allB.includes(t), false, `a token of A was sent under B: ${t}`);
     for (const t of allB) assert.equal(allA.includes(t), false, `a token of B was sent under A: ${t}`);
 });
 
 // --- a name from disk and a root's name are drawn as text ---
 
-test("RED TEAM (panel roots): markup and direction-changing characters in file, folder and root names are drawn as text in rows, the path bar, the menu and the overlay", async () => {
+test("RED TEAM (panel roots): markup and direction-changing characters in file, folder and root names and in a workbook's file name, sheet names and cell are drawn as text in rows, the path bar, the menu and the overlay", async () => {
     const xss = [];
     dom.window.__xss = () => xss.push(1);
     const ROOTN = "root<img src=x onerror=__xss()>\u202E";
     const DIRN = "dir<svg onload=__xss()>\u2066";
     const FILEN = "file<b>\u200B\u200F\u202A\n.txt";
+    const BOOKN = "book<img src=x onerror=__xss()>\u202E.xlsx";
+    const SHEETN = "sheet<img src=x onerror=__xss()><b>one</b>";
+    const SHEET2 = "two<svg onload=__xss()>";
+    const CELLN = "cell<img src=x onerror=__xss()><b>value</b>";
     const BADCH = ["\u202E", "\u2066", "\u200B", "\u200F", "\u202A"];
+    const sheets = [{ name: SHEETN }, { name: SHEET2 }];
+    const workbook = file(BOOKN, { preview: { table: [
+        { sheets, sheet: 0, columns: 1, cut: [], rows: [{ n: 1, cells: ["plain"] }] },
+        { sheets, sheet: 1, columns: 1, cut: [], rows: [{ n: 1, cells: [CELLN] }] },
+    ] } });
+    // guards: sheet-table.tsx SheetGrid and SheetNames draw a sheet name and a cell as text nodes; file-preview.tsx draws
+    // the workbook's name from disk through visibleControlsLine, as it does a text file's.
     for (const mode of ["tree", "list", "grid"]) {
-        await setup({ mode, roots: [{ name: ROOTN, children: [dir(DIRN, [text(FILEN, "body text")])] }] });
+        await setup({ mode, roots: [{ name: ROOTN, children: [dir(DIRN, [text(FILEN, "body text"), workbook])] }] });
         // The root menu draws the root's name with its markers and its markup as text.
         await click(rootButton()); await frame();
         const pick = items().find((i) => i.querySelector(".chat-menu-label")?.textContent === visibleControlsLine(ROOTN));
@@ -256,6 +311,33 @@ test("RED TEAM (panel roots): markup and direction-changing characters in file, 
         assert.ok(host.commands.some((c) => c.type === "files.list" && c.path === DIRN), `${mode}: the folder listing keeps the raw name`);
         assert.ok(host.commands.some((c) => c.type === "files.preview" && c.path === `${DIRN}/${FILEN}`), `${mode}: the preview path keeps the raw name`);
         assert.equal(filePreviewOpen.value.path.includes("\u200B"), true, "the overlay's path keeps the raw text");
+        closeFilePreview(); await settle();
+
+        // A workbook from the mount: its file name, its sheet names and a cell are drawn as text.
+        await open(visibleControlsLine(BOOKN));
+        assert.equal(over.querySelector(".chat-overlay-name").textContent, visibleControlsLine(BOOKN), `${mode}: the workbook's overlay header`);
+        assert.ok(over.querySelector(".chat-overlay-name bdi .ctl-mark"), `${mode}: the workbook name's marker element`);
+        assert.equal(over.querySelector('[role="dialog"]').getAttribute("aria-label"), visibleControlsLine(`File ${BOOKN}`), `${mode}: the workbook overlay's accessible name`);
+        const pills = [...over.querySelectorAll(".chat-sheet-names button")];
+        assert.equal(pills.length, 2, `${mode}: the workbook shows both sheet names`);
+        const sheetNames = pills.map((b) => b.querySelector(".chat-sheet-name"));
+        assert.deepEqual(sheetNames.map((n) => n.textContent), [SHEETN, SHEET2], `${mode}: each sheet name is drawn as its literal text`);
+        for (const n of sheetNames) assert.equal(n.childElementCount, 0, `${mode}: no element was parsed from a sheet name`);
+        assert.equal(over.querySelector(".chat-sheet-cell").textContent, "plain", `${mode}: control: the first sheet's cell`);
+        await click(pills[1]); await settle();
+        const cells = [...over.querySelectorAll(".chat-sheet-cell")];
+        assert.deepEqual(cells.map((c) => c.textContent), [CELLN], `${mode}: the cell is drawn as its literal text`);
+        assert.equal(cells[0].childElementCount, 0, `${mode}: no element was parsed from a cell`);
+        assert.equal(filePreviewOpen.value.path, `${DIRN}/${BOOKN}`, "the overlay's path keeps the raw workbook name");
+        assert.equal(host.commands.some((c) => c.type === "files.preview" && c.path === `${DIRN}/${BOOKN}` && c.sheet === 1 && c.mount && c.mount !== "files"), true, `${mode}: the workbook and the sheet picked were sent with the mount's token`);
+        for (const el of [root, over]) {
+            const text = el.textContent;
+            for (const ch of BADCH) assert.equal(text.includes(ch), false, `${mode}: a raw control character is drawn beside the workbook: ${text.slice(0, 300)}`);
+            assert.equal(el.querySelectorAll("[onerror], [onload], [onmouseover], [onclick]").length, 0, `${mode}: an event handler attribute was parsed from the workbook's name, sheet name or cell`);
+            assert.equal(el.querySelectorAll("img[src=x], img[onerror], script, b, strong").length, 0, `${mode}: markup from the workbook's name, sheet name or cell became an element`);
+        }
+        assert.equal(over.querySelectorAll(".chat-overlay-name bdi .ctl-mark").length, 1, `${mode}: only the workbook name's control character is marked`);
+        assert.equal(xss.length, 0, `${mode}: a sheet name, a cell or a workbook file name's script ran`);
         closeFilePreview(); render(null, root); render(null, over);
     }
 });

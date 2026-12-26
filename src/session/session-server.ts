@@ -95,6 +95,12 @@ export class SessionServer {
             /** a row as it may leave: every index update and snapshot crosses it (the worker's by-value scrub,
              *  sw-scrub.ts `forRow`); absent → as the index holds it */
             row?: (row: SessionSummary) => SessionSummary;
+            /** an event as it may leave: every stream message to a page or a sink crosses it when it is sent (the worker's
+             *  sw-scrub.ts `forEventEgress`), so one kept from before a value was registered is masked; absent → as held */
+            event?: (event: MlDebugEvent) => MlDebugEvent;
+            /** the runtime's start, while its saved rows are still being read back (readback.ts): a subscription waits for it;
+             *  null or absent, there is nothing to wait for */
+            readback?: () => Promise<unknown> | null;
             /** a session's last subscriber on any connected page ended (an `unsub` or a closed port): what a runtime
              *  holds only while someone looks, such as its panel mounts (files-mounts.ts), is released */
             unwatched?: (hash: string) => void;
@@ -111,6 +117,13 @@ export class SessionServer {
     /** A row as a page or a sink is sent it. */
     private shown(row: SessionSummary): SessionSummary {
         return this.opts.row ? this.opts.row(row) : row;
+    }
+
+    /** A stream message as a page or a sink is sent it. */
+    private leaving(message: SessionStreamMessage): SessionStreamMessage {
+        if (message.type !== "event" || !this.opts.event) return message;
+        const event = this.opts.event(message.event);
+        return event === message.event ? message : { ...message, event };
     }
 
     /** Every row as a page or a sink is sent it: the hub's list, `session.list`, the HUD's bring-here list. */
@@ -149,6 +162,7 @@ export class SessionServer {
     }
 
     private post(client: Client, message: SessionsServerMessage): void {
+        if (message.type === "stream") message = { ...message, message: this.leaving(message.message) };
         try { client.port.postMessage(message); } catch { this.clients.delete(client); }
     }
 
@@ -162,15 +176,15 @@ export class SessionServer {
             case "events": {
                 if (typeof msg.sub !== "number" || typeof msg.hash !== "string") return;
                 const since = msg.since && typeof msg.since.epoch === "string" && typeof msg.since.cursor === "number" ? msg.since : undefined;
-                if (this.opts.stored && this.index.needsStored(msg.hash, since)) {
-                    const sub: Sub = { hash: msg.hash, loading: [] };
-                    client.subs.set(msg.sub, sub);
-                    void this.fromDisk(client, msg.sub, sub).then(() => { if (since) this.filesResumed(client, msg.sub, msg.hash); });
+                const waiting = this.opts.readback?.();
+                if (waiting) {
+                    const early: Sub = { hash: msg.hash, loading: [] };
+                    client.subs.set(msg.sub, early);
+                    // What `early` queued meanwhile is in the index's ring too, which `subscribe` serves from.
+                    void waiting.then(() => { if (this.clients.has(client) && client.subs.get(msg.sub) === early) this.subscribe(client, msg.sub, msg.hash, since); });
                     return;
                 }
-                client.subs.set(msg.sub, { hash: msg.hash, loading: null });
-                for (const message of this.index.backfill(msg.hash, since)) this.post(client, { type: "stream", sub: msg.sub, message });
-                if (since) this.filesResumed(client, msg.sub, msg.hash);
+                this.subscribe(client, msg.sub, msg.hash, since);
                 return;
             }
             case "unsub": {
@@ -184,6 +198,19 @@ export class SessionServer {
                 void this.run(msg.command).then((result) => this.post(client, { type: "result", id: msg.id, result }));
                 return;
         }
+    }
+
+    /** Answer one subscription: what the index holds past `since`, or the saved events when they are on disk only. */
+    private subscribe(client: Client, sub: number, hash: string, since: StreamPosition | undefined): void {
+        if (this.opts.stored && this.index.needsStored(hash, since)) {
+            const held: Sub = { hash, loading: [] };
+            client.subs.set(sub, held);
+            void this.fromDisk(client, sub, held).then(() => { if (since) this.filesResumed(client, sub, hash); });
+            return;
+        }
+        client.subs.set(sub, { hash, loading: null });
+        for (const message of this.index.backfill(hash, since)) this.post(client, { type: "stream", sub, message });
+        if (since) this.filesResumed(client, sub, hash);
     }
 
     /**
@@ -284,7 +311,7 @@ export class SessionServer {
             for (const sink of this.sinks) {
                 for (const id of out.evicted) sink.index({ type: "remove", id });
                 if (out.summary) sink.index({ type: "upsert", session: this.shown(out.summary) });
-                for (const message of messages) sink.stream(hash, message);
+                for (const message of messages) sink.stream(hash, this.leaving(message));
             }
         }
         if (!this.clients.size) return out;

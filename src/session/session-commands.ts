@@ -14,6 +14,7 @@ import { imagesRefusal, type PromptOrigin, type SentFile } from "../contract/con
 import { FilesRefused, checkFilesField, type FileTarget } from "../attached-files";
 import { TurnUnreadable } from "../secret-registry";
 import { PlacementRefused } from "../privacy-placement";
+import { TurnRefused } from "./turn-refused";
 import { bytesToB64 } from "../contract/bytes-b64";
 import { clientUiOf } from "../agent/current-client";
 import type { SessionHistory } from "./session-store";
@@ -31,9 +32,10 @@ import { inMount, isFilePath } from "./mount-path";
 import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
 import { isPreviewMax, isPreviewSheet, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
 import { PREVIEW_SENTENCE } from "./files-preview";
-import { isAgentPath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
+import { isAgentPath, isAttachedFilePath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
 import { isReadRange, READ_SENTENCE, type FileReadAnswer } from "./files-read";
 import { handedOn } from "./send-dedupe";
+import { SESSIONS_UNREAD } from "./readback";
 import { PAGE_KEY_PREFIX } from "./page-session-key";
 import { FILE_PREVIEW_MAX } from "./session-host";
 
@@ -44,6 +46,22 @@ const personOf = (from: CommandFrom | undefined): boolean => from?.via === "this
 
 /** What `session.unarchive` answers when a live session already holds the archived one's id: nothing was moved. */
 export const UNARCHIVE_ID_LIVE = "a live session already has this session's id, so the archived one was left in the archive, unchanged";
+
+/** What the person is told when the tab shows another site than the one they asked for the session on. Names no site. */
+export const OTHER_SITE = "The tab went to another site before the session arrived, so the session was not moved. Bring it here again if you want it on this site.";
+
+/**
+ * The site a resume that opened its own tab is held to: the address's origin, or its https form when the site answered
+ * http with https on the same host and default ports. Any other origin is another site, `www.` included.
+ * @param asked the address the tab was opened at
+ * @param landed the page it shows, if the browser reports it
+ */
+export function openedSite(asked: string, landed: string | undefined): string {
+    const a = new URL(asked);
+    let l: URL;
+    try { l = new URL(landed ?? asked); } catch { return a.origin; }
+    return a.protocol === "http:" && l.protocol === "https:" && a.hostname === l.hostname && !a.port && !l.port ? l.origin : a.origin;
+}
 
 /** What a page said it did with a relayed session action. `no-answer`: it did not reply in time. */
 export type PageOutcome = "steer" | "turn" | "cancelled" | "continued" | "busy" | "none" | "no-answer";
@@ -110,20 +128,23 @@ export interface CommandDeps {
     unarchive?(hash: string): Promise<boolean | "live">;
     /** one tab, or null when it is gone */
     getTab(tabId: number): Promise<TabInfo | null>;
+    /** The document a tab shows now, as the browser names it; undefined when it names none (a tab it put to sleep). */
+    documentOf?(tabId: number): Promise<string | undefined>;
     /** relay a session action to the page in a tab and wait for what it did; rejects when nothing listens there */
     /** the tab a run the worker drives is on by the worker's own record: a tab, or the no-tab sentinel (sw/no-tab.ts) for
      *  a run held with none; undefined when the worker drives no such run. Asked when the index names no tab. */
     workerTab?(hash: string): number | undefined;
-    toPage(tabId: number, action: "send" | "cancel" | "continue", body: { hash: string; text?: string; images?: string[]; files?: SentFile[]; elementContext?: unknown; maxSteps?: number; asIs?: string[] }, origin?: PromptOrigin): Promise<PageOutcome>;
+    toPage(tabId: number, action: "send" | "cancel" | "continue", body: { hash: string; text?: string; images?: string[]; files?: SentFile[]; elementContext?: unknown; maxSteps?: number; asIs?: string[] }, origin?: PromptOrigin, way?: MessageWay): Promise<PageOutcome>;
     /** bring a tab and its window to the front; false when the tab is gone */
     focusTab(tabId: number, windowId?: number): Promise<boolean>;
     /** outline an element or point on a tab's page (fire and forget) */
     highlight(tabId: number, ref: { selector: string } | { token: string } | null): void;
     /** push a message into a RUNNING background loop's inbox and show it in the transcript; false when no loop runs.
      *  Throws {@link TurnUnreadable} when the secrets it is scrubbed against cannot be read (ruling 44) */
-    steer(hash: string, text: string, origin?: PromptOrigin, asIs?: string[]): boolean | Promise<boolean>;
-    /** abort a background-hosted run and close its open gates; false when none was live */
-    cancelRun(hash: string): boolean;
+    steer(hash: string, text: string, origin?: PromptOrigin, asIs?: string[], way?: MessageWay): boolean | Promise<boolean>;
+    /** abort a background-hosted run and close its open gates; `message` when all it stopped is a message on its way, so a
+     *  loop in the page is still to be told; false when it stopped nothing */
+    cancelRun(hash: string): boolean | "message";
     /** resolve one open approval gate; false when it was already closed */
     resolveApproval(key: string, decision: { approved: true; persist?: boolean } | { approved: false; feedback?: string }): boolean;
     /** release what the run holds in memory, keeping the session (reason `person`); false when a turn is live or it holds nothing */
@@ -165,6 +186,9 @@ export interface CommandDeps {
     /** one page of one directory of a session's `/files/`, under its shown names, read in the offscreen document
      *  (files-list-serve.ts); the command's own failure with its sentence, or the page */
     listFiles?(hash: string, path: string, opts: { cursor?: string; limit?: number; detail?: boolean }): Promise<{ ok: FilesListing } | { fail: "invalid" | "not-found"; message: string }>;
+    /** is a page of this session one privacy mode covers? A hub client's root listing then names no attachment held or
+     *  deleted; absent, or a throw, counts as covered */
+    sessionCovered?(hash: string): Promise<boolean>;
     /** a small picture of one image file of a session's `/files/`, drawn in the offscreen document
      *  (files-thumb-serve.ts); the command's own failure with its fixed sentence, or the picture */
     thumbnailFile?(hash: string, path: string): Promise<FilesThumbAnswer>;
@@ -185,13 +209,16 @@ export interface CommandDeps {
     renameSession(hash: string, title: string | null): void;
     /** every event this runtime still holds for a session, oldest first; empty when it holds none */
     storedEvents?(hash: string): Promise<MlDebugEvent[]>;
+    /** an event as it may leave, as the session server's `event`; absent → as held */
+    leavingEvent?(event: MlDebugEvent): MlDebugEvent;
     /** what a saved session would be CONTINUED from, or null when this browser keeps no history for it */
     history(hash: string): Promise<SessionHistory | null>;
     /**
      * Hand a saved run back to a page: put it where a resume looks for it, and have the page rebuild its toolset.
-     * `"adopted"` when that page now holds it.
+     * `"adopted"` when that page now holds it; `"other-site"` when the tab is no longer on `site`, and nothing was kept.
+     * `documentId` is the document the tab showed when it was picked: no other one is asked.
      */
-    adoptSession(tabId: number, hash: string, history: SessionHistory): Promise<PageOutcome | "adopted">;
+    adoptSession(tabId: number, hash: string, history: SessionHistory, site?: string, documentId?: string): Promise<PageOutcome | "adopted" | "other-site">;
     /** The labels of the run policies a session carries across a resume (sw-policies.ts), for the note's `kept`. */
     runPolicyLabels?(hash: string): string[];
     /** The run policies a session LOST when it was archived, and when (sw-policies.ts), for the note's `dropped`. */
@@ -338,14 +365,29 @@ const ok = <T extends CommandType>(data: any): CommandResult<T> => ({ ok: true, 
 
 const isSessionId = (v: unknown): v is SessionId => !!v && typeof (v as SessionId).runtime === "string" && typeof (v as SessionId).hash === "string";
 
-/** The command handler for one runtime. */
-export function createCommandHandler(deps: CommandDeps): (command: Command, from?: CommandFrom) => Promise<CommandResult<CommandType>> {
+/** A person's message or Continue from the moment its command arrived until it is handed on. */
+export interface MessageWay {
+    /** Asked after each wait, the last time with none left before the hand-over: throws {@link TurnRefused} with the Stop's sentence once a Stop took the message back. */
+    unstopped(): void;
+    /** The page is being handed the message: a Stop pressed from here on is the turn's own, unless nothing takes it. */
+    hand(): void;
+    /** Nothing took the message that was handed over: it is on its way again. */
+    again(): void;
+    /** The way ends: the message was taken, or refused. */
+    release(): void;
+}
+
+/** The command handler for one runtime. `way` is a send's or a Continue's ({@link MessageWay}). */
+export function createCommandHandler(deps: CommandDeps): (command: Command, from?: CommandFrom, way?: MessageWay) => Promise<CommandResult<CommandType>> {
     /** The session a command names, when it is this runtime's and the index holds it. */
     const session = (c: { session?: unknown }): { id: SessionId; error?: undefined } | { id?: undefined; error: CommandResult<any> } => {
         if (!isSessionId(c.session)) return { error: fail("invalid", "a session id is required") };
-        if (!ours(c.session.runtime) || !deps.index.get(c.session.hash)) return { error: fail("not-found", "no such session on this browser") };
+        if (!ours(c.session.runtime)) return { error: fail("not-found", "no such session on this browser") };
+        if (!deps.index.get(c.session.hash)) return { error: unread() ?? fail("not-found", "no such session on this browser") };
         return { id: c.session };
     };
+    /** A session the index does not hold may still be saved when the saved rows could not be read: that is said, never "no such session". */
+    const unread = (): CommandResult<any> | null => (deps.index.savedUnread ? fail("unavailable", SESSIONS_UNREAD) : null);
     /** Is this command addressed to us? By the id we report, or by one we still answer to. */
     const ours = (id: unknown): boolean => (deps.ownsRuntime ? deps.ownsRuntime(id) : id === deps.runtime);
     const ownRuntime = (c: { runtime?: unknown }): CommandResult<any> | null =>
@@ -385,15 +427,17 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
      * `session.resume`, which ask the same question — resuming on another page IS a navigation, so it picks a target
      * the way starting does.
      */
-    const resolveTarget = async (target: { kind?: unknown; tabId?: unknown; url?: unknown } | undefined): Promise<{ tabId: number; url: string; error?: undefined } | { tabId?: undefined; url?: undefined; error: CommandResult<any> }> => {
+    const resolveTarget = async (target: { kind?: unknown; tabId?: unknown; url?: unknown } | undefined): Promise<{ tabId: number; url: string; documentId?: string; error?: undefined } | { tabId?: undefined; url?: undefined; documentId?: undefined; error: CommandResult<any> }> => {
         if (target?.kind === "tab") {
             if (typeof target.tabId !== "number") return { error: fail("invalid", "a tab target needs a tab id") };
+            // The document first: one that replaces it before the tab is read is then another document, never the one picked.
+            const documentId = await deps.documentOf?.(target.tabId);
             const tab = await deps.getTab(target.tabId);
             if (!tab) return { error: fail("not-found", "no such tab") };
             // The extension's content script does not run on the browser's own pages, so a run there could
             // never see anything. Refused here rather than started and left waiting for a page that cannot answer.
             if (!/^https?:/i.test(tab.url)) return { error: fail("forbidden", "the extension cannot run on that page") };
-            return { tabId: target.tabId, url: tab.url };
+            return { tabId: target.tabId, url: tab.url, documentId };
         }
         if (target?.kind === "blank") {
             // The client's own URL, else this browser's configured start page, else the published empty page. There is
@@ -412,12 +456,31 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         return { error: fail("invalid", "a run needs a target: a tab, or a blank tab") };
     };
 
+    /** Hold a run with NO tab, from its history, and say so in its transcript: what `session.resume` with a `detached`
+     *  target does, and what `session.send` does first for a run this worker no longer holds. */
+    const holdNoTab = async (id: SessionId, summary: SessionSummary, history: SessionHistory): Promise<CommandResult<any> | null> => {
+        // The page it was last on is the row's, as the divider says (`noteResume`): the payload's `pageUrl` is the
+        // page it STARTED on, and a resume of a saved session onto a tab does not move it.
+        const python = await deps.pythonState?.(id.hash, history).catch(() => undefined);
+        const held = await deps.resumeDetached!(id.hash, history, summary.page?.url, python);
+        if (held === "on-tab") return fail("conflict", "that session is on a tab; bring it to another tab instead");
+        if (held !== "held") return fail("failed", "this browser could not hold that session with no tab");
+        noteResume(id.hash, summary, undefined, undefined, python);
+        return null;
+    };
+    /** Before a settled run's next turn: hold it again with no tab when its row says it has none and this worker does not
+     *  hold it (an eviction drops a settled run). null when nothing needs holding, at once: the caller then goes on with no wait. Else a promise of the
+     *  refusal, or of null once it is held. */
+    const heldAgain = (id: SessionId, row: SessionSummary): Promise<CommandResult<any> | null> | null => {
+        if (row.kind !== "agent" || !row.saved || !row.background?.noTab || !deps.resumeDetached || deps.workerTab?.(id.hash) != null) return null;
+        return deps.history(id.hash).then((history) => (history?.kind === "agent" && history.payload ? holdNoTab(id, row, history) : null));
+    };
     /** Relay to the session's page; a page with nothing listening, or no answer, is unavailable. */
-    const viaPage = async (hash: string, action: "send" | "cancel" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: unknown; maxSteps?: number; asIs?: string[] } = {}, origin?: PromptOrigin): Promise<PageOutcome | CommandResult<any>> => {
+    const viaPage = async (hash: string, action: "send" | "cancel" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: unknown; maxSteps?: number; asIs?: string[] } = {}, origin?: PromptOrigin, way?: MessageWay): Promise<PageOutcome | CommandResult<any>> => {
         const t = tabOf(hash);
         if (t.error) return t.error;
         try {
-            const outcome = await deps.toPage(t.tabId, action, { hash, ...body }, origin);
+            const outcome = await (way ? deps.toPage(t.tabId, action, { hash, ...body }, origin, way) : deps.toPage(t.tabId, action, { hash, ...body }, origin));
             if (outcome === "no-answer") return handedOn(fail("unavailable", "the page this session runs on did not answer; it may still be loading"));
             return outcome;
         } catch (e) {
@@ -429,6 +492,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (e instanceof PlacementRefused) return fail("forbidden", e.message);
             // The secrets it is scrubbed against could not be read (ruling 44): held, with the reason.
             if (e instanceof TurnUnreadable) return fail("unavailable", e.message);
+            // Refused before a turn was hosted: it did not arrive, so it is not marked `handedOn` and can be sent again.
+            if (e instanceof TurnRefused) return fail("conflict", e.message);
             // Anything else threw while it was being handed on: it may have arrived (send-dedupe.ts `handedOn`).
             return handedOn(fail("unavailable", "the page this session ran on is not reachable (reloaded, or the extension cannot run there)"));
         }
@@ -463,7 +528,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         });
     };
 
-    const handlers: { [T in CommandType]?: (c: Extract<Command, { type: T }>, from: CommandFrom) => Promise<CommandResult<T>> } = {
+    const handlers: { [T in CommandType]?: (c: Extract<Command, { type: T }>, from: CommandFrom, way?: MessageWay) => Promise<CommandResult<T>> } = {
         /**
          * A page of a session's events, for a client whose subscription came back `truncated`.
          *
@@ -496,7 +561,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const end = c.before == null ? base + all.length : Math.min(Math.max(c.before, base), base + all.length);
             const epoch = deps.index.epochOf(s.id.hash);
             let first = Math.max(base, end - limit);
-            let events = all.slice(first - base, end - base);
+            let events = all.slice(first - base, end - base).map((e) => deps.leavingEvent?.(e) ?? e);
             // A step's `edits` (the person's diff rows) never cross to a hub, on either branch below; a local reader keeps them.
             if (from?.via === "hub") events = events.map((e) => withHubPageAsks(withoutStepEdits(e)));
             // OVER A HUB, the page is cut by BYTES as well: a page of screenshots is tens of megabytes, and an answer
@@ -567,7 +632,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (deps.index.get(id.hash)) return deps.unarchive && (await deps.unarchive(id.hash)) === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : ok({ session });
             if (!deps.unarchive) return fail("unsupported", "this runtime keeps no archive");
             const r = await deps.unarchive(id.hash);
-            return r === true ? ok({ session }) : r === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : fail("not-found", "no such session in the archive");
+            return r === true ? ok({ session }) : r === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : unread() ?? fail("not-found", "no such session in the archive");
         },
 
         // An unreachable backend is an empty list, not a failure: the picker then offers the default, which is what
@@ -645,7 +710,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
          * It does not take a turn. Resuming makes the session live on that page; the person's next `session.send`
          * is the turn, which is also why a resume of something already running is a conflict rather than a no-op.
          */
-        "session.resume": async (c) => {
+        "session.resume": async (c, from) => {
             // An archived session resumes like any other: brought back into the live store first, since everything
             // after this (its history, its page, its events) is read from there.
             if (c.session && typeof c.session.hash === "string" && !deps.index.get(c.session.hash) && deps.unarchive) {
@@ -687,13 +752,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // held with no tab, as a closed tab leaves one, and the person's next message is its turn.
             if ((c.target as { kind?: unknown } | undefined)?.kind === "detached") {
                 if (!deps.resumeDetached) return fail("unsupported", "this runtime cannot resume a session with no tab");
-                // The page it was last on is the row's, as the divider says (`noteResume`): the payload's `pageUrl` is the
-                // page it STARTED on, and a resume of a saved session onto a tab does not move it.
-                const python = await deps.pythonState?.(s.id.hash, resumed).catch(() => undefined);
-                const held = await deps.resumeDetached(s.id.hash, resumed, summary.page?.url, python);
-                if (held === "on-tab") return fail("conflict", "that session is on a tab; bring it to another tab instead");
-                if (held !== "held") return fail("failed", "this browser could not hold that session with no tab");
-                noteResume(s.id.hash, summary, undefined, undefined, python);
+                const refused = await holdNoTab(s.id, summary, resumed);
+                if (refused) return refused;
                 if (c.maxSteps != null) {
                     const carried = await viaPage(s.id.hash, "continue", { maxSteps: c.maxSteps });
                     if (typeof carried !== "string") return carried;
@@ -704,8 +764,12 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const t = await resolveTarget(c.target as { kind?: unknown; tabId?: unknown; url?: unknown } | undefined);
             if (t.error) return t.error;
 
-            let outcome: PageOutcome | "adopted";
-            try { outcome = await deps.adoptSession(t.tabId, s.id.hash, resumed); }
+            // The site the person asked for it on: the asking surface's own tab, else the chosen tab as it is now, else the
+            // address of the tab this command opened, which may have led elsewhere.
+            const opened = (c.target as { kind?: unknown } | undefined)?.kind !== "tab";
+            const site = from.site ?? (opened ? openedSite(t.url, (await deps.getTab(t.tabId))?.url) : new URL(t.url).origin);
+            let outcome: PageOutcome | "adopted" | "other-site";
+            try { outcome = await deps.adoptSession(t.tabId, s.id.hash, resumed, site, t.documentId); }
             catch (e) {
                 // Privacy mode refused the adopt (gate 1, judged by the run or its destination): the person's own switch
                 // is the reason, as for a covered tab, never "not reachable".
@@ -713,6 +777,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 return fail("unavailable", "that page is not reachable; the extension may not run there");
             }
             if (outcome !== "adopted") {
+                if (outcome === "other-site") return fail("conflict", OTHER_SITE);
                 if (outcome === "no-answer") return fail("unavailable", "that page did not answer; it may still be loading");
                 if (outcome === "busy") return fail("conflict", "the session is running: wait for its turn to end, or stop it, then resume it");
                 return fail("failed", "that page did not take the session");
@@ -769,7 +834,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             }
         },
 
-        "session.send": async (c, from) => {
+        "session.send": async (c, from, way) => {
             const s = session(c);
             if (s.error) return s.error;
             const text = typeof c.text === "string" ? c.text : "";
@@ -797,18 +862,26 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             }
             const status = deps.index.get(s.id.hash)!.status;
             const running = status === "running" || status === "waiting";
+            // A ROW THAT SAYS `noTab` TAKES THE MESSAGE, so a client sends it with no resume first. The worker's memory
+            // may no longer hold the run (an eviction drops a settled one, while its waiting results keep the mark), and
+            // is then filled from the stored history, as a pageless chat's is.
+            const row = deps.index.get(s.id.hash)!;
+            const holding = running ? null : heldAgain(s.id, row);
+            const refused = holding && await holding;
+            if (refused) return refused;
+            way?.unstopped();
             // A background loop that is running takes the steer directly: the page's handle may be gone (the run
             // navigated), and the inbox is the same one the handle's `say` reaches.
             if (running && !images.length && !att.files && !c.elementContext) {
                 if (text.length > STEER_TEXT_MAX) return fail("invalid", "that message is too long to steer with");
                 const asIs = commandAsIs(c.asIs, from);
-                try { if (await (asIs ? deps.steer(s.id.hash, text, commandOrigin(from, c.ui), asIs) : deps.steer(s.id.hash, text, commandOrigin(from, c.ui)))) return ok({ mode: "steer" }); } catch (err) {
+                try { if (await (way ? deps.steer(s.id.hash, text, commandOrigin(from, c.ui), asIs, way) : asIs ? deps.steer(s.id.hash, text, commandOrigin(from, c.ui), asIs) : deps.steer(s.id.hash, text, commandOrigin(from, c.ui)))) return ok({ mode: "steer" }); } catch (err) {
                     if (err instanceof TurnUnreadable) return fail("unavailable", err.message);
                     throw err;
                 }
             }
             const sendAsIs = commandAsIs(c.asIs, from);
-            const r = await viaPage(s.id.hash, "send", { text, ...(images.length ? { images } : {}), ...(att.files ? { files: att.files } : {}), ...(c.elementContext ? { elementContext: c.elementContext } : {}), ...(sendAsIs ? { asIs: sendAsIs } : {}) }, commandOrigin(from, c.ui));
+            const r = await viaPage(s.id.hash, "send", { text, ...(images.length ? { images } : {}), ...(att.files ? { files: att.files } : {}), ...(c.elementContext ? { elementContext: c.elementContext } : {}), ...(sendAsIs ? { asIs: sendAsIs } : {}) }, commandOrigin(from, c.ui), way);
             if (typeof r !== "string") return r;
             if (r === "steer" || r === "turn") return ok({ mode: r });
             return fail("not-found", "the page no longer holds this session (it was reloaded, or the session was never resumable)");
@@ -845,15 +918,16 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 if (deps.cancelChat(s.id.hash)) return ok({});
                 return fail("conflict", "the session is not running");
             }
-            if (deps.cancelRun(s.id.hash)) return ok({});
+            const stopped = deps.cancelRun(s.id.hash);
+            if (stopped === true) return ok({});
             const status = deps.index.get(s.id.hash)!.status;
-            if (status !== "running" && status !== "waiting") return fail("conflict", "the session is not running");
+            if (status !== "running" && status !== "waiting") return stopped ? ok({}) : fail("conflict", "the session is not running");
             const r = await viaPage(s.id.hash, "cancel");
             if (typeof r !== "string") return r;
-            return r === "cancelled" ? ok({}) : fail("not-found", "the page no longer holds this run");
+            return r === "cancelled" || stopped ? ok({}) : fail("not-found", "the page no longer holds this run");
         },
 
-        "session.continue": async (c) => {
+        "session.continue": async (c, _from, way) => {
             const s = session(c);
             if (s.error) return s.error;
             // A FAILED run continues too: that is its Retry, asking the call that failed again from the last finished step
@@ -864,7 +938,11 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // "50" should hear about it, not silently get the run's old cap back.
             if (c.maxSteps != null && (!Number.isInteger(c.maxSteps) || c.maxSteps < 1 || c.maxSteps > MAX_CONTINUE_STEPS))
                 return fail("invalid", `maxSteps must be a whole number of steps, 1 to ${MAX_CONTINUE_STEPS}`);
-            const r = await viaPage(s.id.hash, "continue", c.maxSteps != null ? { maxSteps: c.maxSteps } : {});
+            const holding = heldAgain(s.id, deps.index.get(s.id.hash)!);
+            const refused = holding && await holding;
+            if (refused) return refused;
+            way?.unstopped();
+            const r = await viaPage(s.id.hash, "continue", c.maxSteps != null ? { maxSteps: c.maxSteps } : {}, undefined, way);
             if (typeof r !== "string") return r;
             if (r === "continued") return ok(c.maxSteps != null ? { maxSteps: c.maxSteps } : {});
             if (r === "busy") return fail("conflict", "the run is already going again");
@@ -1013,6 +1091,11 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             catch { return fail("unavailable", "the session's files could not be read"); }
             if (!r || typeof r !== "object") return fail("unavailable", "the session's files could not be read");
             if (!("ok" in r)) return fail(r.fail, r.message);
+            // Which attachments were deleted is more than the listing says, so a hub client gets none of it for a covered session.
+            if (r.ok.attachments && !detail && await (async () => { try { return await deps.sessionCovered!(s.id.hash); } catch { return true; } })()) {
+                const { attachments: _covered, ...rest } = r.ok;
+                r = { ok: rest };
+            }
             // The roots of the person's folders on disk, at the root of `files`, to a person's command only (ruling B).
             if (c.path === "" && c.cursor === undefined && personOf(from) && deps.panelMounts) {
                 let mounts: FilesMountRoot[] | undefined;
@@ -1064,10 +1147,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 if (!personOf(from) || !deps.panelMounts || typeof c.mount !== "string") return fail("invalid", MOUNT_SENTENCE.unknown);
                 if (!isFilePath(c.path)) return fail("invalid", PREVIEW_SENTENCE.path);
                 if (!isPreviewMax(c.max)) return fail("invalid", PREVIEW_SENTENCE.max);
-                // a workbook in a folder on disk is not read as one, so no file there has a sheet to name
-                if (c.sheet !== undefined) return fail("invalid", PREVIEW_SENTENCE.sheet);
                 let m;
-                try { m = await deps.panelMounts.preview(s.id.hash, c.mount, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX)); }
+                try { m = await deps.panelMounts.preview(s.id.hash, c.mount, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX), ...(c.sheet === undefined ? [] as const : [c.sheet] as const)); }
                 catch { return fail("unavailable", PREVIEW_SENTENCE.unavailable); }
                 if (!m || typeof m !== "object") return fail("unavailable", PREVIEW_SENTENCE.unavailable);
                 return "ok" in m ? ok(m.ok) : fail(m.fail, m.message);
@@ -1094,7 +1175,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const s = session(c);
             if (s.error) return s.error;
             if (!deps.deleteFile) return fail("unsupported", MANAGE_SENTENCE.noRuntime);
-            if (!isAgentPath(c.path)) return fail("invalid", MANAGE_SENTENCE.path);
+            if (!isAgentPath(c.path) && !isAttachedFilePath(c.path)) return fail("invalid", MANAGE_SENTENCE.path);
             const r = await deps.deleteFile(s.id.hash, c.path).catch(() => null);
             if (!r) return fail("unavailable", MANAGE_SENTENCE.unavailable);
             return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);
@@ -1195,10 +1276,11 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         return { sessions: all.slice(0, limit), more: all.length > limit };
     }
 
-    return async (command, from = THIS_BROWSER) => {
-        const h = handlers[command.type] as ((c: Command, from: CommandFrom) => Promise<CommandResult<CommandType>>) | undefined;
+    return async (command, from = THIS_BROWSER, way) => {
+        const h = handlers[command.type] as ((c: Command, from: CommandFrom, way?: MessageWay) => Promise<CommandResult<CommandType>>) | undefined;
         if (!h) return fail("unsupported", `${command.type} is not available on this browser yet`);
-        return h(command, from);
+        // Refused before it was handed on: it did not arrive, so the same command can be sent again.
+        try { return await h(command, from, way); } catch (e) { if (e instanceof TurnRefused) return fail("conflict", e.message); throw e; }
     };
 }
 

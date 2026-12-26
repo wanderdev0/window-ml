@@ -23,7 +23,7 @@ async function until(done, cap = 4000) { for (let i = 0; i < cap && !done(); i++
 const exec = { name: "exec", args: { js: "document.body.remove()" } };
 /** A page tool for a run with no tab: answered with how the run gets a page (no-tab.ts `noPageText`). */
 const click = { name: "click", args: { selector: "#go" } };
-const hudOn = (tabId) => ({ tab: { id: tabId, url: OTHER_URL }, url: HUD_URL, frameId: 1 });
+const hudOn = (tabId) => { const url = tabId === 7 ? SITE_URL : OTHER_URL; return { tab: { id: tabId, url }, url: HUD_URL, frameId: 1 }; };
 const shellOn = (tabId) => ({ tab: { id: tabId, url: SITE_URL }, url: SITE_URL, origin: "https://site.example", frameId: 0 });
 
 /**
@@ -84,7 +84,7 @@ async function run({ first = [exec], onReply, onExec, indexedDB, keep = false, d
         return map;
     };
     // `detached`: started the chat page's way with "No tab" (`agent.start`, a `detached` target), not on tab 7.
-    const { hash } = detached ? await startDetached(port) : await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 6, ...req }, keep ? { keep: true } : undefined);
+    const { hash } = detached ? await startDetached(port, 900, req.maxSteps) : await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 6, ...req }, keep ? { keep: true } : undefined);
     const turns = () => bg.tabMessages.map((a) => a[1]).filter((m) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === hash).length
         + port.messages.filter((m) => m.type === "event" && m.event?.kind === "agent-result" && m.event.id === hash).length;
     const pageCalls = () => bg.tabMessages.filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE" && m.payload?.name && !m.payload.precheck && !m.payload.readonlyTry && !m.payload.renderOnly && !m.payload.finish);
@@ -93,8 +93,8 @@ async function run({ first = [exec], onReply, onExec, indexedDB, keep = false, d
     return { bg, hash, script, turns, pageCalls, bodies, rows, live, port };
 }
 /** Starts a run with no tab over the session channel, as the start form's "No tab" does; returns its hash. */
-async function startDetached(port, id = 900) {
-    port.send({ type: "cmd", id, command: { type: "agent.start", runtime: "local", task: "probe", maxSteps: 6, target: { kind: "detached" } } });
+async function startDetached(port, id = 900, maxSteps = 6) {
+    port.send({ type: "cmd", id, command: { type: "agent.start", runtime: "local", task: "probe", maxSteps, target: { kind: "detached" } } });
     assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === id)), "agent.start is answered");
     const answer = port.messages.find((m) => m.type === "result" && m.id === id).result;
     assert.equal(answer.ok, true, `agent.start with no tab starts: ${JSON.stringify(answer)}`);
@@ -807,6 +807,19 @@ test("navigate as the turn's last step: the run moves onto the opened tab after 
     assert.deepEqual(await send(r, "go on", 2), { ok: true, data: { mode: "turn" } });
     assert.ok(r.bg.tabMessages.some(([t, m]) => t === 4243 && m?.type === "RUN_TOOL_IN_PAGE" && m.payload?.name === "exec"), "the next turn runs on the opened tab");
     assert.match(readText(r.bodies().at(-1)), /its navigate opened the tab at https:\/\/news\.example\/today/);
+});
+
+test("navigate as the last step a turn may take, to a page that redirects while the move is made after it: the run still moves, onto the tab the arrival judge passed", T, async () => {
+    const r = await run({ detached: true, first: [nav()], openCreated: true, redirectTo: "https://landed.example/home", req: { maxSteps: 1 } });
+    // The frame still names the page the card named while the tab names the one it was redirected to.
+    r.bg.commit(4243, { documentId: "doc-4243", url: "https://news.example/today" });
+    await answerCard(r, "navigate", "approve");
+    assert.ok(await until(() => !r.live()), "the turn ends");
+    assert.equal((await r.bg.context.chrome.webNavigation.getFrame({ tabId: 4243, frameId: 0 }))?.url, "https://news.example/today", "control: the frame's URL is not the tab's");
+    assert.ok(await until(() => r.rows().get(r.hash)?.background === undefined), "moved after the turn");
+    r.script.push(exec);
+    await send(r, "go on", 2);
+    assert.ok(r.bg.tabMessages.some(([t, m]) => t === 4243 && m?.type === "RUN_TOOL_IN_PAGE" && m.payload?.name === "exec"), "the next turn runs on the opened tab");
 });
 
 // --- navigate from no tab: the page its tab lands on is judged before the move, and granted only what the judge grants ---
@@ -1651,11 +1664,11 @@ const RESTART_HEAD = `[this session was resumed with no tab: the browser restart
  * holds a page tool. Its snapshot is in local storage, and a saved one's row and history in the store.
  * @returns the old worker, its store, and the run's hash
  */
-async function liveAtRestart({ keep = true, holdAt = 1, first = [click], onExec, detached = false } = {}) {
+async function liveAtRestart({ keep = true, holdAt = 1, first = [click], onExec, detached = false, ...more } = {}) {
     const { IDBFactory } = require("fake-indexeddb");
     const indexedDB = new IDBFactory();
     const never = new Promise(() => { /* the browser closed: this call never answers */ });
-    const old = await run({ first, indexedDB, keep, holdFirst: onExec ? undefined : never, holdAt, onExec, detached });
+    const old = await run({ first, indexedDB, keep, holdFirst: onExec ? undefined : never, holdAt, onExec, detached, ...more });
     if (onExec) assert.ok(await until(() => old.pageCalls().length >= 1), "the page tool is out");
     else assert.ok(await until(() => old.bodies().length >= holdAt + 1), "the held model call is out");
     assert.ok(await until(() => !!old.bg.localStore[`ml_bgrun_${old.hash}`]), "the run's snapshot is stored");
@@ -1725,6 +1738,23 @@ test("restart: a saved run stopped before its first step completed (a snapshot, 
     const sent = r.bodies().at(-1);
     assert.ok(sent, "a model call");
     assert.equal(sent.messages.filter((m) => m.role === "user" && JSON.stringify(m.content).includes("probe")).length, 1, `the turn's task is in the request once: ${JSON.stringify(sent.messages.filter((m) => m.role !== "system"))}`);
+});
+
+test("restart: a turn cut at its first model call reads its task as the scrub left it, not as it was typed, from the stored message and, with none stored, from the stored task", T, async () => {
+    const value = "Zq9SecretValue7731";
+    for (const older of [false, true]) {
+        const b = await liveAtRestart({ holdAt: 0, req: { task: `sign in with ${value}` }, local: { ml_secret_registry: [{ name: "ACME_TOKEN", value }] } });
+        const snap = b.old.bg.localStore[`ml_bgrun_${b.hash}`];
+        assert.equal(snap.messages.filter((m) => m.role === "user" && JSON.stringify(m.content).includes("sign in with [REDACTED:ACME_TOKEN]")).length, 1, `the turn's message is stored: ${JSON.stringify(snap.messages)}`);
+        assert.ok(snap.p.task.includes("sign in with [REDACTED:ACME_TOKEN]") && !JSON.stringify(snap).includes(value), JSON.stringify(snap.p.task));
+        if (older) snap.messages = [];   // as a build stored it that kept no history before the first reply: the task is what starts the turn
+        const r = await afterRestart(b);
+        await resumeHeld(r);
+        assert.equal((await send(r, "go on")).ok, true);
+        const users = r.bodies().at(-1).messages.filter((m) => m.role === "user").map((m) => JSON.stringify(m.content));
+        assert.equal(users.filter((u) => u.includes("sign in with [REDACTED:ACME_TOKEN]")).length, 1, `older ${older}: ${users.join("\n")}`);
+        assert.ok(!JSON.stringify(r.bodies().at(-1)).includes(value), `older ${older}`);
+    }
 });
 
 test("restart: a call in flight when the browser closed: the resumed model is sent the resume's result for it, as after an eviction", T, async () => {

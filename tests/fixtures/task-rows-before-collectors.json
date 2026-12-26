@@ -1,0 +1,43 @@
+[
+  {
+    "v": 1,
+    "id": "tfd8810",
+    "tool": "python_exec",
+    "startedMs": 1798206135777,
+    "leaseMs": 1000,
+    "expectMs": null,
+    "status": "done",
+    "result": null,
+    "text": "42",
+    "delivered": false,
+    "endedMs": 1798206135778,
+    "code": 0,
+    "ref": {
+      "kind": "py",
+      "cell": "cell-ended",
+      "capMs": 3600000
+    },
+    "summary": "print(1)",
+    "step": 4
+  },
+  {
+    "v": 1,
+    "id": "ta4a1f2",
+    "tool": "python_exec",
+    "startedMs": 1798206135777,
+    "leaseMs": 1000,
+    "expectMs": null,
+    "status": "running",
+    "result": null,
+    "text": null,
+    "delivered": false,
+    "code": null,
+    "ref": {
+      "kind": "py",
+      "cell": "cell-running",
+      "capMs": 3600000
+    },
+    "summary": "print(1)",
+    "step": 4
+  }
+]

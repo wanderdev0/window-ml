@@ -421,6 +421,17 @@ test("a step's ml.sh span exports the held files it carries, verbatim", () => {
     assert.deepEqual(sessionToJson(s).session.steps[1].shCalls[0].unasked.hiddenSecrets, ["/w/.env"]);
 });
 
+// --- a step's ml.sh calls: the ones that ran, and the ones a policy refused ---
+
+test("the calls a policy refused are in the JSON as recorded, and a step without them has no such key", () => {
+    const shRefused = [{ call: "ml.sh", argv: ["rm", "-rf", "build"], policy: "Never delete", id: "p1", scope: "run", at: 5 }, { call: "ml.sh", argv: ["ls"], policy: "Kept before the id was", at: 6 }];
+    const step = { step: 1, seq: 1, ts: 1, tool: "exec", arguments: { js: "x" }, result: "0" };
+    const of = (st) => sessionToJson({ hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t", steps: [st], answers: [] }).session.steps[0];
+    const out = of({ ...step, shRefused, shRefusedMore: 3 });
+    assert.deepEqual([out.shRefused, out.shRefusedMore], [shRefused, 3]);
+    assert.ok(!("shRefused" in JSON.parse(JSON.stringify(of(step)))) && !("shRefusedMore" in JSON.parse(JSON.stringify(of(step)))));
+});
+
 test("a step's ml.sh calls export verbatim, a call no one was asked about with what allowed it and the argv the host got", () => {
     const shCalls = [{ program: "ls", durationMs: 4, unasked: { by: "default", argv: ["ls", "-la"], outcome: { ran: "host-sandbox", envelope: null, protectedChanged: null } } }];
     const s = agentSession();

@@ -947,11 +947,11 @@ async function settingsOverWorker({ config = {}, local = {}, sync = {} } = {}) {
 /** The section titled `title`. */
 const section = (w, title) => [...w.shadow.querySelectorAll("details.set-section")].find((d) => d.querySelector("summary")?.textContent.trim() === title);
 
-/** "Sites that may use window.ml" as a person reads it: each row's origin, scope, agent level, and whether it has a revoke. */
+/** "Sites that may use window.ml" as a person reads it: each row's origin, scope, agent level, and whether it has a revoke. A locked control reads null. */
 const siteRows = (w) => [...section(w, "Sites that may use window.ml").querySelectorAll(".perm-row")].map((r) => ({
     origin: r.querySelector(".perm-host").textContent,
-    use: r.querySelector("select.perm-scope").value,
-    agents: r.querySelector("select.perm-agents-select").value,
+    use: r.querySelector("select.perm-scope")?.value ?? null,
+    agents: r.querySelector("select.perm-agents-select")?.value ?? null,
     revoke: !!r.querySelector(`button.perm-x[aria-label="Revoke ${r.dataset.origin}"]`),
 }));
 
@@ -971,11 +971,11 @@ test("UPGRADE (Settings): the old lists render as rows: a and b allowed with age
     assert.deepEqual(siteRows(w), [
         { origin: "http://b.test", use: "always", agents: "ask", revoke: true },
         { origin: "https://a.test", use: "always", agents: "ask", revoke: true },
-        { origin: "https://x.test", use: "always", agents: "always", revoke: true },
+        { origin: "https://x.test", use: null, agents: null, revoke: true },
     ]);
     const sites = section(w, "Sites that may use window.ml");
     assert.deepEqual([...sites.querySelectorAll(".perm-list .perm-host")].map((e) => e.textContent), ["https://c.test"], "c is listed as denied");
-    assert.equal(sites.querySelector('.perm-row[data-origin="https://x.test"] select.perm-agents-select').disabled, true, "self-approval sets agents; it is changed in its own section");
+    assert.equal(sites.querySelector('.perm-row[data-origin="https://x.test"] .perm-locked').textContent, 'Always allowed, and starts agents without asking, because it approves its own actions. Change that in "Sites that approve their own actions".', "self-approval sets both; they are changed in its own section");
     const self = whitelistParts(w);
     assert.deepEqual([...self.sec.querySelectorAll(".perm-chip .perm-host")].map((e) => e.textContent), ["https://x.test"]);
     // The one-time notice, dismissable.
@@ -1090,6 +1090,10 @@ const policyView = (over = {}) => ({
     ...over,
 });
 const fire = (w, el, type) => el.dispatchEvent(new w.window.Event(type, { bubbles: true }));
+/** The open policy dialog, and the control under one of its labels. */
+const dialog = (w) => w.shadow.querySelector(".chat-dialog");
+const field = (w, label) => [...dialog(w).querySelectorAll(".pol-field")].find((l) => l.querySelector("span").textContent === label).querySelector("select, input, textarea");
+const press = (root, text) => [...root.querySelectorAll("button")].find((b) => b.textContent === text).click();
 
 test("policy page: one row per global and per run policy, with its effect, tags and the built-in default", async () => {
     const { w } = await settingsWithPolicies(policyView());
@@ -1133,13 +1137,12 @@ test("policy page: Remove sends op remove with the id", async () => {
 
 test("policy page: Edit then Save sends op edit with only the changed fields", async () => {
     const { w, calls } = await settingsWithPolicies(policyView());
-    const row = () => section(w, "Policies").querySelector('.pol-row[data-policy-id="a"]');
-    [...row().querySelectorAll("button.test-btn")].find((b) => b.textContent === "Edit").click();
+    press(section(w, "Policies").querySelector('.pol-row[data-policy-id="a"]'), "Edit");
     await w.flush();
-    const sel = row().querySelector('select[aria-label="Effect"]'); sel.value = "deny"; fire(w, sel, "change");
-    const src = row().querySelector("textarea"); src.value = '(c) => c.host === "z.test"'; fire(w, src, "input");
+    const sel = field(w, "What it does"); sel.value = "deny"; fire(w, sel, "change");
+    const src = field(w, "Rule"); src.value = '(c) => c.host === "z.test"'; fire(w, src, "input");
     await w.flush();
-    [...row().querySelectorAll("button.test-btn")].find((b) => b.textContent === "Save").click();
+    press(dialog(w), "Save");
     await w.flush();
     assert.deepEqual(calls.at(-1), { type: "POLICIES", payload: { op: "edit", id: "a", effect: "deny", source: '(c) => c.host === "z.test"' } });
 });
@@ -1149,37 +1152,40 @@ test("policy page: an ask policy reads \"asks\", both effect selectors offer it,
     const sec = () => section(w, "Policies");
     assert.equal(sec().querySelector('.pol-row[data-policy-id="a"] .pol-effect').textContent, "asks");
     assert.ok(sec().querySelector('.pol-row[data-policy-id="a"] .pol-effect').classList.contains("pol-ask"));
-    const eff = sec().querySelector('select[aria-label="New policy effect"]');
+    press(sec(), "Add policy");
+    await w.flush();
+    const eff = field(w, "What it does");
     assert.deepEqual([...eff.options].map((o) => o.value), ["allow", "ask", "deny"]);
     eff.value = "ask"; fire(w, eff, "change");
-    const lab = sec().querySelector('input[aria-label="New policy label"]'); lab.value = "check rm"; fire(w, lab, "input");
+    const lab = field(w, "Label"); lab.value = "check rm"; fire(w, lab, "input");
     await w.flush();
-    [...sec().querySelectorAll(".pol-add button.test-btn")].find((b) => b.textContent === "Add").click();
-    await w.flush();
+    press(dialog(w), "Add");
+    await w.flush(); await w.flush();
     assert.equal(calls.at(-1).payload.effect, "ask");
-    const row = () => sec().querySelector('.pol-row[data-policy-id="a"]');
-    [...row().querySelectorAll("button.test-btn")].find((b) => b.textContent === "Edit").click();
+    press(sec().querySelector('.pol-row[data-policy-id="a"]'), "Edit");
     await w.flush();
-    const sel = row().querySelector('select[aria-label="Effect"]');
+    const sel = field(w, "What it does");
     assert.equal(sel.value, "ask", "the editor starts at the stored effect");
     sel.value = "allow"; fire(w, sel, "change");
     await w.flush();
-    [...row().querySelectorAll("button.test-btn")].find((b) => b.textContent === "Save").click();
+    press(dialog(w), "Save");
     await w.flush();
     assert.deepEqual(calls.at(-1), { type: "POLICIES", payload: { op: "edit", id: "a", effect: "allow" } });
 });
 
 test("policy page: Add sends op add with the effect, label and source typed", async () => {
     const { w, calls } = await settingsWithPolicies(policyView());
-    const sec = () => section(w, "Policies");
-    assert.equal(sec().querySelector('select[aria-label="New policy effect"]').value, "allow", "the form defaults to allow");
-    assert.match(sec().querySelector('textarea[aria-label="New policy source"]').value, /c\.host === "example\.com"/, "pre-filled with the starter");
-    const eff = sec().querySelector('select[aria-label="New policy effect"]'); eff.value = "deny"; fire(w, eff, "change");
-    const lab = sec().querySelector('input[aria-label="New policy label"]'); lab.value = "no tracker"; fire(w, lab, "input");
+    press(section(w, "Policies"), "Add policy");
     await w.flush();
-    [...sec().querySelectorAll(".pol-add button.test-btn")].find((b) => b.textContent === "Add").click();
+    assert.equal(field(w, "What it does").value, "allow", "the form defaults to allow");
+    assert.match(field(w, "Rule").value, /c\.host === "example\.com"/, "pre-filled with the starter");
+    const eff = field(w, "What it does"); eff.value = "deny"; fire(w, eff, "change");
+    const lab = field(w, "Label"); lab.value = "no tracker"; fire(w, lab, "input");
     await w.flush();
+    press(dialog(w), "Add");
+    await w.flush(); await w.flush();
     assert.deepEqual(calls.at(-1), { type: "POLICIES", payload: { op: "add", consumer: "fetch", effect: "deny", label: "no tracker", source: '(c) => c.kind === "fetch" && c.host === "example.com"' } });
+    sameNodeLoose(dialog(w), null, "an add the worker took closes the dialog");
 });
 
 // --- the approval card of a broken policy (ruling 108): which policy, why in plain words, and an edit that opens it ---
@@ -1209,10 +1215,9 @@ test("a broken-policy card names the policy, says why, offers no remember, and i
     assert.ok(edit, "an action opens the policy");
     edit.click();
     await w.flush(); await w.flush();
-    const rowA = section(w, "Policies").querySelector('.pol-row[data-policy-id="a"]');
-    assert.ok(rowA.querySelector(".pol-edit"), "the policy is open for editing");
-    assert.equal(rowA.querySelector("textarea").value, "(c) => c.hostt === 1");
-    sameNodeLoose(section(w, "Policies").querySelector('.pol-row[data-policy-id="b"] .pol-edit'), null, "and no other");
+    assert.ok(dialog(w), "the policy is open for editing");
+    assert.equal(field(w, "Rule").value, "(c) => c.hostt === 1");
+    assert.equal(w.shadow.querySelectorAll(".chat-dialog").length, 1, "and no other");
 });
 
 // --- "Waiting for an answer": the sites asking for access, for every site, the popup's rows in Settings ---

@@ -11,7 +11,7 @@ before(async () => {
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://extension.test/chat.html" });
     win = dom.window; doc = win.document;
     win.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {} });
-    globalThis.window = win; globalThis.document = doc; globalThis.Node = win.Node; globalThis.HashChangeEvent = win.HashChangeEvent; globalThis.location = win.location;
+    globalThis.window = win; globalThis.document = doc; globalThis.Node = win.Node; globalThis.HashChangeEvent = win.HashChangeEvent; globalThis.location = win.location; globalThis.ShadowRoot = win.ShadowRoot;
     const area = { get: async () => ({}), set: async () => {}, remove: async () => {}, onChanged: undefined };
     globalThis.localStorage = win.localStorage;
     // Only the policy read is answered: an empty view, so the Policies section draws its add form.
@@ -41,11 +41,11 @@ test("opening the card's route on the chat page fills the Policies add form with
     const root = doc.getElementById("root");
     render(h(Settings.Settings, {}), root);
     let source;
-    for (let i = 0; i < 40 && !source; i++) { await tick(25); source = root.querySelector('textarea[aria-label="New policy source"]'); }
-    assert.ok(source, "the Policies add form is drawn");
+    for (let i = 0; i < 40 && !source; i++) { await tick(25); source = doc.querySelector(".chat-dialog textarea"); }
+    assert.ok(source, "the Add policy dialog is drawn");
     await tick(100);
     assert.ok(source.value.includes(JSON.stringify(RULE.tool)) && source.value.includes(JSON.stringify(ORIGIN)));
-    assert.equal(root.querySelector('select[aria-label="New policy consumer"]').value, "page");
+    assert.equal(doc.querySelectorAll(".chat-dialog select")[1].value, "page");
     const hash = decodeURIComponent(win.location.hash);
     for (const lit of [ORIGIN, RULE.tool, RULE.descriptor, "shop.example"]) assert.ok(!hash.includes(lit), `the hash holds ${lit}`);
     assert.match(win.location.hash, /^#\/settings\//);

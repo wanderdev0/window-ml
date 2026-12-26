@@ -25,6 +25,7 @@ import { STEP_JUMP_EVENT, STEP_GONE_EVENT } from "../sidebar/transcript/step-scr
 import type { ChatStore } from "./chat-store";
 import { mayCommand, resumableHere } from "./grants";
 import { noTabText, mayBringHere } from "./no-tab";
+import { pagePickState } from "./page-pick-state";
 import { ResumeSession, startableOn, type StartKind } from "./new-session";
 import { START_GRACE_MS, StartPage, startFieldShown, useHeldTrue } from "./start-page";
 import { AttentionButton, AttentionPage, useAttention, useOwnCert } from "./attention-page";
@@ -39,7 +40,7 @@ import { SessionModelPicker } from "./model-picker";
 import { ChatSeesImages } from "./sees-images";
 import { DeleteConfirm, RenameDialog, SessionActions, usePeek } from "./row-menu";
 import { GroupDialog } from "./session-groups-ui";
-import { SessionSummaryDialog, SessionTasksPill, showsTasksPill, summaryFor, summaryTab } from "./session-summary";
+import { SessionSummaryDialog, SessionTasksPill, showsTasksPill, summaryFor, summaryPolicy, summaryTab } from "./session-summary";
 import { TasksPage, tasksPreset } from "./task-list";
 import { GearMenu, Rail, mainView, openSession } from "./nav";
 import { SearchPage } from "./search-page";
@@ -100,7 +101,7 @@ function useHashRoute(): void {
             tasksPreset.value = main === "tasks" ? r.status ?? null : null;
             // THE SUMMARY PAGE AND ITS TAB are part of the address (`s/<key>/summary/<tab>`): an address that names them
             // opens it, and one that names the session alone closes the summary it had open (a back gesture).
-            if (key && r.summary) { summaryTab.value = r.summary; summaryFor.value = key; }
+            if (key && r.summary) { summaryTab.value = r.summary; summaryPolicy.value = r.policy ? { key, id: r.policy } : null; summaryFor.value = key; }
             else if (key && summaryFor.value === key) { summaryFor.value = null; summaryTab.value = "summary"; }
         };
         read();
@@ -112,6 +113,7 @@ function useHashRoute(): void {
     const main = mainView.value;
     const tab = settingsTab.value;
     const summary = key && summaryFor.value === key ? summaryTab.value : undefined;
+    const policy = summary === "access" && summaryPolicy.value?.key === key ? summaryPolicy.value.id : undefined;
     const preset = main === "tasks" ? tasksPreset.value ?? undefined : undefined;
     // The FIRST run is skipped: it sees the render before `read` above applied the address, so it would write the list's
     // address over the one the page was opened at, then push that one back once the state caught up. That wiped the hash
@@ -121,13 +123,13 @@ function useHashRoute(): void {
         if (first.current) { first.current = false; return; }
         // What to write is decided by `addressWrite` (route.ts), including leaving an address that moved on since it
         // was read to the reader (tests/chat-core.test.mjs pins every case).
-        const w = addressWrite(location.hash, seenHash, { session: key ?? undefined, summary, main: main ?? undefined, tab: main === "settings" ? tab : undefined, status: preset });
+        const w = addressWrite(location.hash, seenHash, { session: key ?? undefined, summary, policy, main: main ?? undefined, tab: main === "settings" ? tab : undefined, status: preset });
         if (!w) return;
         if (w.how === "clear") { history.replaceState(null, "", location.pathname + location.search); pushedEntry = false; }
         else if (w.how === "replace") history.replaceState(null, "", w.hash);
         else { history.pushState(null, "", w.hash); pushedEntry = true; }
         seenHash = location.hash;
-    }, [key, main, tab, summary, preset]);
+    }, [key, main, tab, summary, policy, preset]);
 }
 
 /** What a session's composer draws beside send: a chat's "This model sees images" toggle (sees-images.tsx) and the
@@ -448,6 +450,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     // A run the worker says has no tab: a banner in the resume bar's place, with "Bring it here" where this device may.
     const noTab = !!summary?.background?.noTab;
     const bringHere = !detached && mayBringHere(rt, sessionKey, summary, store.host.self);
+    const noTabSays = noTabText(summary?.background, { pagePick: pagePickState(rt, sessionKey, summary, store.host.self) !== null });
     // A session whose page went away, opened while the form was up: the form is about THIS session, so it closes.
     // The page chip's attach form (`PagePick`), in the composer's place while it is up; about this session only.
     const [attaching, setAttaching] = useState(false);
@@ -569,13 +572,13 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                 resuming && bringHere
                     ? <ResumeSession store={store} rt={rt} session={{ runtime: id.runtime, hash: id.hash }} extras={extras}
                         onResumed={() => setResuming(false)} onCancel={() => setResuming(false)} />
-                    : <div class="chat-notab" role="status">
-                        <span class="chat-notab-what">{noTabText(summary?.background, { composer: !!(s && canDrive && !canResume) })}</span>
+                    : noTabSays ? <div class="chat-notab" role="status">
+                        <span class="chat-notab-what">{noTabSays}</span>
                         {/* The button group is a row at the end, so a Stop can sit beside "Bring it here" later. */}
                         <span class="chat-notab-actions">
                             {bringHere ? <button class="chat-resume-go" onClick={() => setResuming(true)}>Bring it here</button> : null}
                         </span>
-                    </div>
+                    </div> : null
             ) : null}
             {native ? null : !noTab && canResume && id && rt ? (
                 resuming
@@ -804,6 +807,11 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
     const settingsRt = store.runtimes.value.find((r) => r.capabilities.localSettings && extras?.settings?.(r.id) != null);
     const main = mainView.value;
     useEffect(() => { if (key) store.open(key); else store.close(); }, [key]);
+    // An address's summary page waits for its session only while that session is the open view.
+    useEffect(() => {
+        const k = summaryFor.value, v = view.value;
+        if (k && !(v.name === "detail" && v.hash === k) && !store.index.value.has(k)) { summaryFor.value = null; summaryTab.value = "summary"; summaryPolicy.value = null; }
+    }, [key]);
     useEffect(() => { if (key) { setStarting(null); mainView.value = null; } }, [key]);   // opening a session puts the form and the search page away
     // The compose button opens the start page: it closes whatever is open, because the start page IS the empty page.
     // A COMPACT window's session list is a drawer over the open session, closed whatever `listOpen` says, and never written to it:

@@ -36,6 +36,7 @@ try {
 export const BENCH_STOP_KILLED = "Stopped by restarting the sandbox: it did not answer the interrupt, so its variables are gone.";
 
 import { TABLE_NOT_HELD, ValueStore } from "./pointers/value-store";
+import { KeptOutput } from "./agent/kept-output";
 import { PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_TIMEOUT_MS, benchStopGraceMs, clampDetachedMs, ringAppend, type CellCancelAnswer, type CellCancelWhy } from "./python/py-lease";
 import { htmlToMarkdown } from "./dom/html-to-md";
 import { PNG_DATA_URL } from "./session/image-compact";
@@ -58,6 +59,7 @@ import { fsServer } from "./session/fs-serve";
 import { filesListServer, notifyingCommits } from "./session/files-list-serve";
 import { THUMB_SIDE, THUMB_SOURCE_MAX, filesThumbServer, type ThumbDrawn } from "./session/files-thumb-serve";
 import { filesPreviewServer } from "./session/files-preview-serve";
+import { mountBookServer } from "./session/mount-book-serve";
 import { createXlsxHost } from "./session/xlsx-host";
 import { filesManageServer } from "./session/files-manage-serve";
 import { filesReadServer } from "./session/files-read-serve";
@@ -130,6 +132,7 @@ const filesList = filesListServer({
     open: () => filesReader.openChannel("files", { formsOnce: true }),
     attachedCount: async (session) => (await filesSource.attached(session)).length,
     agentCount: async (session) => (await agentFiles.stats(session)).files,
+    attachments: (session, detail) => filesReader.attachments(session, detail),
 });
 // files.thumbnail (files-thumb-serve.ts): one file a request, a fresh channel each time, the session the worker's word;
 // drawn in the image worker one at a time under a wall-clock cap (thumb-host.ts).
@@ -162,6 +165,12 @@ const filesPreview = filesPreviewServer({
     parse: xlsxHost.parse,
     forms: (session) => filesSource.secretForms(session),
 });
+// The same for a workbook in a folder on disk (mount-book-serve.ts): its bytes are pulled from the worker by a ticket.
+const mountBooks = mountBookServer({
+    parse: xlsxHost.parse,
+    forms: (session) => filesSource.secretForms(session),
+    pull: (ticket, offset) => chrome.runtime.sendMessage({ type: "FILES_BOOK_CHUNK", ticket, offset }),
+});
 // files.delete and files.rename (files-manage-serve.ts): the person's own change, one transaction on a fresh channel, the
 // session the worker's word; the names it is told by are masked as a listing masks them.
 const filesManage = filesManageServer({
@@ -181,6 +190,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type === "FILES_DELETE") { void filesManage.remove(msg.session, msg.path).then(sendResponse); return true; }
     if (msg?.type === "FILES_RENAME") { void filesManage.rename(msg.session, msg.from, msg.to).then(sendResponse); return true; }
     if (msg?.type === "FILES_READ") { void filesRead.read(msg.session, msg.path, msg.offset, msg.length, msg.version).then(sendResponse); return true; }
+    if (msg?.type === "FILES_BOOK") { void mountBooks.book(msg).then(sendResponse); return true; }
     if (msg?.type === "FILES_PREVIEW") { void filesPreview.preview(msg.session, msg.path, msg.max, msg.sheet).then(sendResponse); return true; }
     return undefined;
 });
@@ -190,11 +200,11 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
  * slice 6). The IPC bytes never go further: an ArrayBuffer does not survive the message to the service worker. A
  * frame the budget cannot hold is reported and left unstored; the run still succeeds with its preview.
  */
-async function storeReturnedTable(r: PyResult & { ipc?: ArrayBuffer; valueKey?: string }, budget: unknown): Promise<PyResult> {
+async function storeReturnedTable(r: PyResult & { ipc?: ArrayBuffer }, budget: unknown): Promise<PyResult> {
     const { ipc, ...rest } = r;
     if (!ipc || !(typeof budget === "number" && budget > 0)) return rest;
     writeBudget = budget;
-    try { return { ...rest, valueKey: (await store().put(new Blob([ipc]), { format: "arrow-file", source: "python_exec" })).key } as PyResult; }
+    try { return { ...rest, valueKey: (await store().put(new Blob([ipc]), { format: "arrow-file", source: "python_exec" })).key }; }
     catch (e) {
         reportHousekeeping({ subsystem: "value-store", kind: "refuse", reason: (e as Error)?.name === "ValueTooLarge" ? "budget" : "error", bytes: ipc.byteLength, detail: { source: "python_exec" } });
         return rest;
@@ -208,7 +218,9 @@ type PyResult = { edits?: CellEdits; stopped?: "restarted"; prewarm?: "started" 
     /** This document's word, never the worker's: the inside try was refused by the outside mark (py-mark.ts). */
     marked?: true;
     /** This document's word, never the worker's: this cell's post set the outside mark. */
-    markSet?: true };
+    markSet?: true;
+    /** This document's word, never the worker's: the key it stored the returned table's whole under. */
+    valueKey?: string };
 
 // One worker per PRINCIPAL (PYODIDE_LOCKDOWN.md step 1): a worker-hosted run, a page, `full`. A principal
 // change is a new worker, never a reused one — a patch one principal left in module state must not reach
@@ -276,7 +288,7 @@ type WireStamp = { client: string; run: string | null; worker?: true };
 // service worker, its cap is the detached ceiling, its output is kept in `ring` for `task tail`, and a cancel reaches it
 // by that id. `stopOnStart` is a cancel that came before the cell started, done when it does. `cancel` answers that
 // cancel early when the run ended on its own before the kill: the run's own result is still on its way and is kept.
-const pending = new Map<number, { resolve: (r: PyResult) => void; timer: ReturnType<typeof setTimeout>; streamId?: string; armOnStart?: boolean; principal: string; wire?: WireStamp; spending?: boolean; bench?: boolean; started?: boolean; stopping?: boolean; stopWhy?: CellCancelWhy; cell?: string; detachedMaxMs?: number; ring?: string; stopOnStart?: () => void; markSet?: boolean; cancel?: (a: CellCancelAnswer) => void; edits?: boolean; scope?: string }>();   // state: plumbing
+const pending = new Map<number, { resolve: (r: PyResult) => void; timer: ReturnType<typeof setTimeout>; streamId?: string; armOnStart?: boolean; principal: string; wire?: WireStamp; spending?: boolean; bench?: boolean; started?: boolean; stopping?: boolean; stopWhy?: CellCancelWhy; cell?: string; inside?: boolean; detachedMaxMs?: number; ring?: KeptOutput; stopOnStart?: () => void; markSet?: boolean; cancel?: (a: CellCancelAnswer) => void; edits?: boolean; scope?: string }>();   // state: plumbing
 /** One pending run, as `pending` holds it. */
 type PendingEntry = typeof pending extends Map<number, infer E> ? E : never;
 // THE `ml` WIRE (ML_WIRE.md): which worker a client handle's answers go back to. The handle is this
@@ -600,7 +612,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         if (e.data?.partial) {
             const entry = own(e.data.id, "partial");
             // A leased cell's output is kept here, bounded, for `task tail`: the service worker keeps no copy.
-            if (entry?.cell !== undefined) entry.ring = ringAppend(entry.ring ?? "", String(e.data.chunk ?? ""));
+            if (entry?.cell !== undefined) (entry.ring ??= new KeptOutput(ringAppend)).push(String(e.data.chunk ?? ""), e.data.ts);
             if (entry?.streamId) chrome.runtime.sendMessage({ type: "PY_STDOUT", streamId: entry.streamId, chunk: String(e.data.chunk ?? ""), ts: e.data.ts }).catch(() => { /* no receiver → drop */ });
             return;
         }
@@ -663,9 +675,10 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         }
         const { id, ...result } = e.data as { id: number } & PyResult;
         const entry = own(id, "result");
-        // The mark's two fields are this document's alone: whatever the worker sent under those names is dropped.
+        // These fields are this document's alone: whatever the worker sent under those names is dropped.
         delete result.marked;
         delete result.markSet;
+        delete result.valueKey;
         if (entry?.markSet) result.markSet = true;
         // THE KERNEL'S DEATH (ruling 26): the worker says its interpreter fatally failed. The cell is answered with that,
         // and the worker is ended, so the run's next cell starts a fresh one and opens with the loss line. An install's
@@ -886,9 +899,9 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
         // START bound, and the worker's `started` (the user's cell is about to run) swaps in the script's cap.
         const timer = noTimeout || complete || bench?.reset ? (0 as unknown as ReturnType<typeof setTimeout>)
             : killAfter(id, PY_START_TIMEOUT_MS, `The Python sandbox did not start within ${PY_START_TIMEOUT_MS / 1000}s and was terminated.`, "start-timeout");
-        const entry: Parameters<typeof pending.set>[1] = { resolve, timer, streamId, ...(edits ? { edits: true } : {}), armOnStart: !(noTimeout || complete || bench?.reset), principal, wire, ...(bench?.persist && principal === "own" ? { bench: true } : {}),
+        const entry: Parameters<typeof pending.set>[1] = { resolve, timer, streamId, ...(edits ? { edits: true } : {}), ...(inside ? { inside: true } : {}), armOnStart: !(noTimeout || complete || bench?.reset), principal, wire, ...(bench?.persist && principal === "own" ? { bench: true } : {}),
             // The cap (the person's `detachedTaskMaxMin`, from the worker) is kept only for a leased cell: `cell` is the worker's alone.
-            ...(cell !== undefined ? { cell, ring: "", ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}) } : {}) };   // streamId → the background can key live stdout chunks
+            ...(cell !== undefined ? { cell, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}) } : {}) };   // streamId → the background can key live stdout chunks
         own = entry;
         pending.set(id, entry);
         // The worker creates the run's dict BEFORE the cell runs, so the principal is recorded at the post, not only from
@@ -1212,7 +1225,9 @@ export function interruptCell(cell: string): Promise<CellCancelAnswer> {
         entry.cancel = done;
         entry.resolve = (r) => {
             was(r);
-            done(r.stopped === "restarted" ? { how: "killed", ...(entry.stopWhy ? { why: entry.stopWhy } : {}) } : { how: "interrupted" });
+            done(r.stopped === "restarted" ? { how: "killed", ...(entry.stopWhy ? { why: entry.stopWhy } : {}) }
+                // A cell inside the dialect hands its names over only when it finishes (python-dialect-run.ts).
+                : { how: "interrupted", kept: entry.inside && !r.ok ? "earlier" : "all" });
         };
         const go = () => {
             const flag = workers.get(entry.principal)?.flag;
@@ -1236,7 +1251,9 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     }
     if (msg.type === "PY_TAIL") {
         const entry = [...pending.values()].find((p) => p.cell === msg.cell);
-        sendResponse(entry ? { running: true, text: entry.ring ?? "" } : { running: false });
+        // `kept` is the person's read (sw-python.ts `keptPyCell`): the times, and whether the front is gone, go only to it.
+        const kept = msg.kept === true ? (entry?.ring?.read() ?? { text: "", marks: [], dropped: false, total: 0 }) : null;
+        sendResponse(entry ? { running: true, ...(kept ?? { text: entry.ring?.text ?? "" }) } : { running: false });
         return undefined;
     }
     void interruptCell(msg.cell).then((answer) => sendResponse(answer));

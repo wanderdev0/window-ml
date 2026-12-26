@@ -28,7 +28,7 @@ test("the snapshot names the call in flight from its START, under the session's 
         config: config(),
         onFetch: () => {
             if (++n === 2) atNext = structuredClone(bg.localStore.ml_bgrun_cut1);
-            return n === 1 ? jsonResponse({ choices: [{ message: { content: "", tool_calls: [toolCall("c1")] } }] }) : jsonResponse({ choices: [{ message: { content: "done" } }] });
+            return n === 1 ? jsonResponse({ choices: [{ message: { content: "", tool_calls: [toolCall("c1")] } }], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } }) : jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onTabMessage: (_t, msg) => {
             if (pageTool(msg)) { atTool = structuredClone(bg.localStore.ml_bgrun_cut1); return { result: "ok" }; }
@@ -45,6 +45,7 @@ test("the snapshot names the call in flight from its START, under the session's 
     // emitted so far, or the resumed turn's steps would patch the cut turn's rows.
     assert.equal(atTool.p.stepBase, 11, "the START snapshot's step base is past the steps emitted so far");
     assert.equal(atTool.p.seqBase, 6, "and its seq base past the seqs");
+    assert.deepEqual(atTool.usages?.map((u) => [u.promptTokens, u.completionTokens]), [[100, 10]], "it holds the usage of the turn's calls so far, for a turn cut while the tool runs");
     assert.ok(atNext, "a snapshot exists at the next model call");
     assert.equal(atNext.inFlight, undefined, "the result's checkpoint clears the mark");
     assert.ok(atNext.messages.some((m) => m.role === "tool" && m.tool_call_id === "c1"), "and holds the result");
@@ -122,10 +123,13 @@ test("storage writes of the run's snapshot per step: turn start, the call's STAR
         autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
     } }, { tab: { id: 3 } });
     const marks = log.map((s) => (s.inFlight ? "start" : s.messages.at(-1)?.role ?? "none"));
-    // One write at the turn's start (empty history: a first turn), one naming the call at its START, one after its result.
+    // One write at the turn's start (a first turn: its user message alone), one naming the call at its START, one after its result.
     // A reply with text adds one at its thought. Before the cut call: the turn start, the thought, the DONE (without the
     // result) and one per streamed-output chunk.
-    assert.deepEqual(marks, ["none", "start", "tool"], JSON.stringify(marks));
+    assert.deepEqual(marks, ["user", "start", "tool"], JSON.stringify(marks));
+    assert.deepEqual(log[0].messages.map((m) => m.role), ["user"], "the turn's start stores the turn's message, and no system prompt");
+    assert.match(log[0].messages[0].content, /: go$/, "it is the task");
+    assert.deepEqual(log[0].messages, log.at(-1).messages.filter((m) => m.role === "user"), "as the history the model was sent holds it");
     assert.equal(log.filter((s) => s.inFlight).length, 1, "exactly one write names the call");
 });
 
@@ -172,6 +176,63 @@ test("a run evicted while a call ran: the model is sent the resume's result for 
     // The resumed turn numbers its steps past the cut turn's: nothing it emits patches the cut turn's rows.
     const later = events.filter((e) => e?.kind === "agent-step" && !e.resumeResult);
     assert.ok(later.every((e) => e.step > 3 && (e.seq == null || e.seq > 4)), JSON.stringify(later.map((e) => [e.step, e.seq])));
+});
+
+const META = { name: "chat_metadata", requiresApproval: false, description: "", parameters: {}, capabilities: ["meta"] };
+/** A turn cut after one model call, resurrected: its next call asks for chat_metadata. What the tool said, and the snapshot stored when the call after it went out. */
+async function metaAfterEviction(runId, over) {
+    const seed = snap(runId, 7, over);
+    seed.p.tools = [NOOP, META];
+    const events = [];
+    let n = 0, said, stored;
+    const bg = loadBackground({
+        config: config(), manifestVersion: "9.9.9", local: { [`ml_bgrun_${runId}`]: seed },
+        onFetch: (call) => {
+            if (++n === 1) return jsonResponse({ choices: [{ message: { content: "", tool_calls: [toolCall("m1", "chat_metadata")] } }], usage: { prompt_tokens: 150, completion_tokens: 30, total_tokens: 180 } });
+            said = call.body.messages.find((m) => m.role === "tool" && m.tool_call_id === "m1")?.content;
+            stored = structuredClone(bg.localStore[`ml_bgrun_${runId}`]);
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: (_t, msg) => { if (msg?.type === "ML_DEBUG_TO_PAGE") events.push(msg.event); },
+    });
+    await bg.send({ type: "CONTENT_READY", payload: {} }, { tab: { id: 7 } });
+    void bg.send({ type: "RUN_READOPTED", payload: { runId } }, { tab: { id: 7 } });
+    await settle(() => events.some((e) => e?.kind === "agent-result"));
+    return { said, stored };
+}
+
+test("a turn cut by an eviction goes on counting where it was: the calls stored with it are in the turn's figures, and stored again", async () => {
+    const { said, stored } = await metaAfterEviction("ev-usage", { usages: [{ promptTokens: 100, completionTokens: 10, totalTokens: 110 }] });
+    assert.match(said, /generated this turn: 40 tokens over 2 model calls/);
+    assert.match(said, /cumulative tokens this turn: 250 in \+ 40 out/);
+    assert.deepEqual(stored.usages.map((u) => [u.promptTokens, u.completionTokens]), [[100, 10], [150, 30]], "a second eviction loses neither");
+});
+
+test("a person's next message after a turn that ended starts the counts again: only its own call and tokens", async () => {
+    let n = 0, said;
+    const usage = (p, c) => ({ prompt_tokens: p, completion_tokens: c, total_tokens: p + c });
+    const bg = loadBackground({
+        config: config(),
+        onFetch: (call) => {
+            if (++n === 1) return jsonResponse({ choices: [{ message: { content: "first answer" } }], usage: usage(100, 10) });
+            if (n === 2) return jsonResponse({ choices: [{ message: { content: "", tool_calls: [toolCall("m1", "chat_metadata")] } }], usage: usage(150, 30) });
+            said = call.body.messages.find((m) => m.role === "tool" && m.tool_call_id === "m1")?.content;
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+    });
+    await bg.send({ type: "START_RUN", payload: {
+        runId: "next1", task: "go", systemPrompt: "S", tools: [META], model: "m", think: null, maxSteps: 5,
+        autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
+    } }, { tab: { id: 9 } });
+    await bg.send({ type: "RESUME_RUN", payload: { runId: "next1", task: "and now?" } }, { tab: { id: 9 } });
+    assert.match(said, /generated this turn: 30 tokens over 1 model call /);
+    assert.match(said, /cumulative tokens this turn: 150 in \+ 30 out/);
+});
+
+test("UPGRADE: a cut turn stored without its calls' usage says its tokens are unknown, never the sum since the eviction", async () => {
+    const { said } = await metaAfterEviction("ev-usage-old");
+    assert.match(said, /tokens this turn: unknown \(2 model calls, not all with a reported count\)/);
+    assert.doesNotMatch(said, /generated this turn|cumulative tokens/);
 });
 
 test("the resume's result is stored with the history, and the mark is not: a second eviction writes nothing again", async () => {
@@ -363,7 +424,7 @@ test("storage writes per step for a reply WITH text: the thought's snapshot, and
         await new Promise((r) => setTimeout(r, 200));
         // The snapshot: the turn's start, the step's thought (a reply with text; before the reply is pushed, so the history
         // still ends at the task), the call's START, and its result. Nothing per streamed chunk, nothing at DONE.
-        assert.deepEqual(events.filter((e) => e.startsWith("snap:")), ["snap:none@0", "snap:user@1", "snap:start@1", "snap:tool@1"], JSON.stringify(events));
+        assert.deepEqual(events.filter((e) => e.startsWith("snap:")), ["snap:user@0", "snap:user@1", "snap:start@1", "snap:tool@1"], JSON.stringify(events));
         // The saved history: each position put once, in order, and none put again.
         assert.deepEqual(events.filter((e) => e.startsWith("hput:")), ["hput:0:system", "hput:1:user", "hput:2:assistant", "hput:3:tool", "hput:4:assistant"], JSON.stringify(events));
     } finally { IDBObjectStore.prototype.put = put; }

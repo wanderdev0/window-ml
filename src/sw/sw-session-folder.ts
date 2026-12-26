@@ -9,7 +9,7 @@ import type { SessionFolder } from "../archive/folder-record";
 import { defineState } from "../state-registry";
 import { recordRunLog } from "./sw-run-log";
 import { forModel } from "./sw-scrub";
-import { ingestSessionEvent, sessionServer, sessionStore } from "./sw-sessions";
+import { noteSession, sessionServer, sessionStore } from "./sw-sessions";
 
 /** The worker's one instance. */
 const folders = sessionFolders({
@@ -21,7 +21,7 @@ const folders = sessionFolders({
     },
     session: (hash) => sessionServer.index.get(hash) ?? undefined,
     scrubCuts: async (text) => (await forModel(text)).changed,
-    note: (hash, text) => { ingestSessionEvent({ kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text }, { trusted: true, hosts: false }); },
+    note: noteSession,
     log: (hash, kind, path) => recordRunLog(hash, { subsystem: "session", kind, ...(kind === "folder-made" ? {} : { level: "warn" as const }), detail: { path } }),
     now: Date.now,
 });

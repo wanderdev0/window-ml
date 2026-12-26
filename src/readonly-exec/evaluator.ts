@@ -9,7 +9,7 @@ import { Node } from "./parser";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
+import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
 import { PrintSwap, abridgeRow, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -615,6 +615,20 @@ export class Evaluator {
         }
         if (isWritableTarget(v)) this.owned.add(v as object);
         return v;
+    }
+    /** Whether a list is the script's own down to the values of its records, by provenance: an object it did not build
+     *  answers false before anything reads a property of it. Charged a step for each part it looks at. */
+    private ownRecords(list: unknown[]): boolean {
+        const ours = (v: unknown): boolean => v === null || typeof v !== "object" || this.owned.has(v);
+        if (!this.owned.has(list)) return false;
+        for (let i = 0; i < list.length; i++) {
+            const record = list[i];
+            this.tick(1);
+            if (!ours(record)) return false;
+            if (record === null || typeof record !== "object") continue;
+            for (const k of Object.keys(record)) { this.tick(1); if (!ours((record as Record<string, unknown>)[k])) return false; }
+        }
+        return true;
     }
     /** Containers that are READ-ONLY with a message saying so: `ml.current.messages`, its rows, and everything inside
      *  them. A write there is not a refusal (the human gate would then run the script on the page, where there is no
@@ -1307,6 +1321,8 @@ export class Evaluator {
             const onAnswer = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).answer;
             // `ml.sh` — the worker's program runner, with its OWN allowlist (SH_READONLY_METHODS: run, read), by identity too.
             const onSh = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).sh;
+            // `ml.tasks` — a task's output, with its OWN allowlist (TASKS_READONLY_METHODS: tail), by identity too.
+            const onTasks = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).tasks;
             // THE CURATED FACADES FIRST, where absence is a REFUSAL rather than a typo. `ml` holds only the
             // read-only API, and `ml.answer` only its four curate methods — the real `window.ml` has
             // `setModel`/`chat`/`pythonExec`, so a missing name here means "the dialect withheld it", which
@@ -1324,6 +1340,8 @@ export class Evaluator {
                 if (!ANSWER_METHODS.has(key)) throw new NotInDialect(`method '${key}' not allowed`, { name: `ml.answer.${key}` });
             } else if (onSh) {
                 if (!SH_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.sh.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.sh.${key}` });
+            } else if (onTasks) {
+                if (!TASKS_READONLY_METHODS.has(key)) throw tasksAsks(key);
             } else if (!methodAllowed(obj, key, this.isTokenList)) {
                 // WHICH KIND OF "no" IS THIS? The distinction decides whether a human gets interrupted.
                 //
@@ -1384,13 +1402,17 @@ export class Evaluator {
                     throw new Denied(`${key} can only write into an object or array you built — never a DOM node, a page object, or a builtin`, { name: key });
                 this.notIterating(target, "write into");
             }
+            // Before the preflight, which walks the arguments: a list `ml.table` reads as records is the script's own all
+            // through, or the person is asked and nothing of it is read (docs/spec/ML_TABLE.md, "A JSON list of records").
+            if (onMl && key === "table" && Array.isArray(args[0]) && !this.ownRecords(args[0]))
+                throw new Denied("ml.table over a list this script did not build needs approval. Pass the fetch result, its URL or its pointer to read it without one", { name: "ml.table" });
             const kind = kindOf(obj, this.isTokenList);
             this.convertingArgsAreData(kind, key, args);
             this.regexIsOurs(kind, obj, key, args);
-            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
+            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
             // The cell's meter (CELL_FACTS.md): from the preflight to the copy's charge every step is this call's, but a callback's.
-            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
-            if (row !== null && (onMl || onSh)) { const member = onSh ? `sh.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
+            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
+            if (row !== null && (onMl || onSh || onTasks)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
             const chargedBefore = this.chargeTo;
             if (row !== null) this.chargeTo = row;
             let out: unknown;

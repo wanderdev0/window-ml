@@ -24,7 +24,8 @@ import { MAX_STORED_READ_CELLS } from "../../table/table-data";
 import { previewSize } from "../../table/table-preview";
 import { rev, view, sessionMap, outMaxH, showOutTimes, focusMode, lsSet, BENCH_CODE_KEY, surface, codeLineNumbers, openBench, benchTimes } from "../store";
 import { poolColor } from "../palette";
-import { timeForOffset, alignedMarks, elideHour, hhmmss, hhmmssms, fmtDelta, fmtDur, hourNow, armHourTick, dayBreaks } from "../timestamps";
+import { timeForOffset, alignedMarks, elideHour, hhmmss, hhmmssms, fmtDelta, fmtDur, hourNow, armHourTick, dayBreaks, fmtAge } from "../timestamps";
+import { limitAt, type StepLimit } from "../step-limit";
 import { markdown, truncate, pretty, highlight } from "../format";
 import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes, LocalAddressLine } from "./summaries";
 import { localHostOf } from "../../local-address";
@@ -32,6 +33,7 @@ import { Prose } from "./prose";
 import { JsonNode, JT_CUT, JT_SEEN } from "./json-tree";
 import { parseLooseJson } from "../../json-repair";
 import { notesByLine } from "../code/annotate";
+import { templateSites, templateSources } from "../code/code-templates";
 import { followDrag } from "../drag";
 import { TabStrip } from "../tab-strip";
 import {
@@ -52,6 +54,7 @@ import { PkgCardRender } from "../card/pkg-card-view";
 import { SettingCardRender } from "../card/setting-card-view";
 import { FilesRuleCardRender } from "../card/files-rule-card-view";
 import { useRawView } from "../raw-view";
+import { useNarrow } from "../use-narrow";
 
 /** A tool's returned DOM ELEMENTS, as a hoverable list. Each row carries the same stateless
  *  `clickSelector` the model was handed, so hovering outlines the node on the page and "copy reference"
@@ -709,23 +712,6 @@ function notesForBlock(ctx: CodeCtx | undefined, rv: number): Map<number, string
 export type RevisionView = "code" | "diff" | "split";
 /** Narrower than this (px of the block's own width) two code columns do not fit, and `split` draws as `diff`. */
 export const SPLIT_MIN_PX = 520;
-
-/** Is this element narrower than `min` px? Measured on the element itself (a panel can be dragged to any width, and so
- *  can a docked bench), re-read on every resize. Unmeasurable (no layout, no ResizeObserver) reads as wide enough. */
-function useNarrow(el: { current: HTMLElement | null }, min: number): boolean {
-    const [narrow, setNarrow] = useState(false);
-    useLayoutEffect(() => {
-        const node = el.current;
-        if (!node) return;
-        const read = (w: number): void => setNarrow(w > 0 && w < min);
-        read(node.getBoundingClientRect().width);
-        if (typeof ResizeObserver === "undefined") return;
-        const ro = new ResizeObserver((es) => read(es[0]?.contentRect.width ?? node.getBoundingClientRect().width));
-        ro.observe(node);
-        return () => ro.disconnect();
-    }, [min]);
-    return narrow;
-}
 
 /** The code | diff | split switch of a revising call's block, in the block's header and again in its maximised view, so the
  *  two are one control over one state. `narrow` marks `split` as drawing the diff.
@@ -1545,7 +1531,7 @@ function Traceback({ text, map }: { text: string; map?: number[] | null }) {
 /** A COLLAPSED step's live elapsed time. "running…" says a thing is alive; it does not say whether it has
  *  been alive for two seconds or two minutes, which is the difference between waiting and going to look.
  *  Silent under half a second, so an ordinary fast tool does not flash a number on its way past. */
-export function RunningFor({ since }: { since?: number }) {
+export function RunningFor({ since, limit }: { since?: number; limit?: StepLimit | null }) {
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
         if (since == null) return;
@@ -1555,6 +1541,9 @@ export function RunningFor({ since }: { since?: number }) {
         return () => clearInterval(id);
     }, [since]);
     const ms = since == null ? 0 : Math.max(0, now - since);
+    // With a limit both figures are there from the first draw, in whole seconds, until the time has passed it.
+    const most = limitAt(limit, ms);
+    if (most) return <span class="astep-elapsed" {...cursorTipPlain(most.tip)}> ({fmtAge(ms)} / {fmtAge(most.ms)})</span>;
     if (ms < 500) return null;
     return <span class="astep-elapsed"> ({fmtDur(ms)})</span>;
 }
@@ -1562,7 +1551,7 @@ export function RunningFor({ since }: { since?: number }) {
 /** HOW LONG A SCRIPT RAN, under its output — ticking while it is in flight, settled once it lands. A
  *  first `python_exec` splits its COLD START from the script, because one figure would charge the code
  *  for the seconds spent fetching a runtime. */
-export function RanFor({ live, ms, since, remote }: { live?: boolean; ms?: number; since?: number; remote?: { durationMs: number; bootMs?: number } | null }) {
+export function RanFor({ live, ms, since, remote, limit }: { live?: boolean; ms?: number; since?: number; remote?: { durationMs: number; bootMs?: number } | null; limit?: StepLimit | null }) {
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
         if (!live || since == null) return;
@@ -1572,7 +1561,11 @@ export function RanFor({ live, ms, since, remote }: { live?: boolean; ms?: numbe
         const id = setInterval(() => setNow(Date.now()), 100);
         return () => clearInterval(id);
     }, [live, since]);
-    if (live && since != null) return <div class="r-ranfor live">running… {fmtDur(Math.max(0, now - since))}</div>;
+    if (live && since != null) {
+        const ran = Math.max(0, now - since), most = limitAt(limit, ran);
+        if (most) return <div class="r-ranfor live">running… <span class="astep-elapsed" {...cursorTipPlain(most.tip)}>{fmtAge(ran)} / {fmtAge(most.ms)}</span></div>;
+        return <div class="r-ranfor live">running… {fmtDur(ran)}</div>;
+    }
     if (ms == null) return null;
     // A COLD START is not the script. The first python_exec of a session spends seconds fetching Pyodide and
     // its wheels before a line of the code runs, and a single figure charges the script for time it never
@@ -1800,18 +1793,22 @@ export function PyBenchOut({ d, running, marks, vars }: { d: Extract<RenderDescr
 // tools share one look; "console" (not "stdout") because that's what the JS side actually captured.
 /** A `code` In block — `exec`'s beautified JS, and anything else that renders as source. It publishes the
  *  same `data-cite` anchor and `data-py-map` the Python one does, so a stack trace beside it maps and jumps
- *  identically: the mapping is a property of SHOWING REFORMATTED CODE, not of the language. */
-/** A CODE BLOCK WITH ITS AFFORDANCES — the highlighted source plus `CodeTools` (explain / bench / copy), the
+ *  identically: the mapping is a property of SHOWING REFORMATTED CODE, not of the language.
+ *
+ *  A CODE BLOCK WITH ITS AFFORDANCES — the highlighted source plus `CodeTools` (explain / bench / copy), the
  *  retry diff when the call revises another, and a failing line marked and mapped through the reflow.
  *
  *  Exported so the ANSWER's embedded citations draw code the same way a step does: `![the code](@tool:…:in)`
  *  used to render a bare `Code`, so the same block was explainable in one surface and inert in the other,
  *  purely because of where it was cited. Pass `ctx` to get the tools; without it this is just the block.
  *
- *  A descriptor with several `rules` (a policy proposal) draws one section per rule instead.
+ *  A descriptor with several `rules` (a policy proposal) draws one section per rule instead. One with `templates` boxes
+ *  each string that stands for an unquoted JSX template; the box opens the model's source in a preview (`TemplatePreview`).
  *  @gallery links in code {"d":{"type":"code","lang":"javascript","text":"// docs: https://example.com/docs/api\nconst base = \"https://example.com/v1/items?page=2\";\n// look-alike stays text: https://good.com@evil.com/login\n// not a link: javascript:alert(1)\nreturn fetch(base);"}}
  *  @gallery revising call {"d":{"type":"code","lang":"javascript","text":"const n = 1 + 1;\nreturn n;","revision":{"ref":"9d3822f","tool":"exec","seq":1,"label":"the timeline survey","before":"const n = 1;\nreturn n;","claim":"Counts both lists."}},"ctx":{"hash":"g1","seq":2}}
- *  @gallery {"d":{"type":"code","lang":"javascript","text":"// Rule 1 of 2: allow\nreturn true;\n\n// Rule 2 of 2: deny\nreturn false;","note":"Rule 1 of 2. Covers 3 of 3 fetches.\n\nRule 2 of 2. Covers none.","rules":[{"effect":"allow","source":"return c.host === \"a.example\";","note":"Covers 3 of 3 fetches."},{"effect":"deny","source":"return c.url.includes(\"/admin/\");","note":"Covers none."}]}} */
+ *  @gallery {"d":{"type":"code","lang":"javascript","text":"// Rule 1 of 2: allow\nreturn true;\n\n// Rule 2 of 2: deny\nreturn false;","note":"Rule 1 of 2. Covers 3 of 3 fetches.\n\nRule 2 of 2. Covers none.","rules":[{"effect":"allow","source":"return c.host === \"a.example\";","note":"Covers 3 of 3 fetches."},{"effect":"deny","source":"return c.url.includes(\"/admin/\");","note":"Covers none."}]}}
+ *  @gallery unquoted JSX template {"d":{"type":"code","text":"const view = ml.view.compile(\"(d) => <p>\\n    <b>{d.title}</b>\\n</p>\"\n\n    );\nreturn view;","lang":"javascript","format":true,"note":"1 unquoted JSX template turned into text","templates":[{"start":29,"end":69,"from":"(d) => <p>\n    <b>{d.title}</b>\n</p>"}]}}
+ *  @gallery two templates {"d": {"type": "code", "lang": "javascript", "text": "const v0 = ml.view.compile(\"(d) => <table>\\n    <tbody>\\n        {d.rows.map((r) => <tr key={r.id}>\\n            <td>{r.name}</td>\\n            <td class=\\\"num\\\">{r.price.toFixed(2)}</td>\\n        </tr>)}\\n    </tbody>\\n</table>\");\nconst v1 = ml.view.compile(\"(d) => <p>\\n    <b>{d.title}</b>\\n</p>\");\nreturn v0, v1;", "format": true, "note": "2 unquoted JSX templates turned into text", "templates": [{"start": 27, "end": 229, "from": "(d) => <table>\n    <tbody>\n        {d.rows.map((r) => <tr key={r.id}>\n            <td>{r.name}</td>\n            <td class=\"num\">{r.price.toFixed(2)}</td>\n        </tr>)}\n    </tbody>\n</table>"}, {"start": 259, "end": 299, "from": "(d) => <p>\n    <b>{d.title}</b>\n</p>"}]}} */
 export function CodeRender({ d, failLine, ctx, failed, gate, args }: { d: Extract<RenderDescriptor, { type: "code" }>; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; gate?: string; args?: unknown }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
     // The annotator has to number the lines the READER sees, and `Code` beautifies JS internally — so the
@@ -1822,6 +1819,12 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args }: { d: Extrac
     // beside it still resolves through this map.
     const map = useMemo(() => (shown === d.text ? null : lineMapBetween(d.text, shown)), [d.text, shown]);
     const shownFail = failLine != null ? (map?.[failLine] ?? failLine) : null;
+    // A template with no box has no control to open it from, so its source is drawn under the code instead.
+    const tplSources = templateSources(d.templates);
+    const boxed = new Set(templateSites(d.text, shown, d.templates).map((t) => t.i));
+    const unboxed = tplSources.filter((_, i) => !boxed.has(i));
+    // Where every template has its box, the preview's title says it was turned into text and the note need not.
+    const note = tplSources.length && !unboxed.length ? d.note?.replace(/(^|\. )\d+ unquoted JSX templates? turned into text/, "") : d.note;
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
     // A several-rule proposal is a deck, one card at a time, where there is a step to keep what was shown under and each
@@ -1854,12 +1857,12 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args }: { d: Extrac
             {/* Said out loud, because the rendered text is not always what the caller typed: `exec` expands
                 pointer macros before running, so a reader comparing this against the raw args would
                 otherwise conclude the log is lying to them. */}
-            {d.note && !d.card ? <div class="rp-note"><SurfaceText text={d.note} /></div> : null}
+            {note && !d.card ? <div class="rp-note"><SurfaceText text={note} /></div> : null}
             {/* The same caveat the python side carries, and for the same reason: a beautifier breaks one
                 statement across several rows, so the marked row is where the statement STARTS and the token
                 that actually threw can be a few lines down. Said only when the line really moved — an
                 unconditional caveat is noise that undermines the times it is true. */}
-            <Code text={d.text} lang={d.lang} format={d.format} marks={d.marks} hash={ctx?.hash}
+            <Code text={d.text} lang={d.lang} format={d.format} marks={d.marks} templates={d.templates} hash={ctx?.hash}
                 lineIds="line" markLine={shownFail}
                 markTitle={shownFail != null && shownFail !== failLine
                     ? "This line failed. It is shown reflowed for reading — in the code as written this was one line, so the failure is somewhere in the statement starting here."
@@ -1880,6 +1883,14 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args }: { d: Extrac
                     <div class="code-body">{inner}</div>
                 </CodeDiff>
                 : inner}
+            {/* Outside the diff, so a revising call shows it whichever view it opens on. The model's own text, through the
+                highlighter like any code. */}
+            {unboxed.map((t, i) => (
+                <div class="tpl-source" key={i}>
+                    <div class="tpl-label">{t.label}</div>
+                    <Code text={t.from} lang="jsx" hash={ctx?.hash} />
+                </div>
+            ))}
         </div>
     );
 }

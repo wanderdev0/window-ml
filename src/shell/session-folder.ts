@@ -236,12 +236,15 @@ export function sessionFolders(w: SessionFolderWorld) {
             const hash = a.session;
             const r = await mountSessionFolder(host, hello, a, { get: () => get(hash), set: (f) => set(hash, f), baseName: () => baseName(hash) });
             const at = (f: SessionFolder): string => `${f.root}/${SESSIONS_DIR}/${f.name}`;
+            // A note leaves this computer (a hub, the phone, an export), so it names a workspace without its path; the run
+            // log below keeps the path.
+            const named = (root: string): string => root.split(/[\\/]/).filter(Boolean).at(-1) ?? "the workspace";
             const next = r.folder ? "a new one was made." : "a new one is made at the next read-write mount.";
             if (r.gone) {
                 w.log(hash, "folder-gone", at(r.gone));
                 w.note(hash, r.renamed
-                    ? `This session's folder ${r.gone.name} in ${r.gone.root}/${SESSIONS_DIR} now has another name on disk; ${next}`
-                    : `This session's folder ${r.gone.name} is gone from ${r.gone.root}/${SESSIONS_DIR}; ${next}`);
+                    ? `This session's folder ${r.gone.name} in ${named(r.gone.root)}/${SESSIONS_DIR} now has another name on disk; ${next}`
+                    : `This session's folder ${r.gone.name} is gone from ${named(r.gone.root)}/${SESSIONS_DIR}; ${next}`);
             }
             if (r.taken && r.unmade) {
                 // One line for the pair: the folder is another session's, and the disk refused the new one's name. The
@@ -250,21 +253,21 @@ export function sessionFolders(w: SessionFolderWorld) {
                 w.log(hash, "folder-refused", at({ root: a.workspace, name: r.unmade }));
                 if (!toldTakenUnmade.has(hash)) {
                     toldTakenUnmade.add(hash);
-                    w.note(hash, `This session's folder ${r.taken.name} in ${r.taken.root}/${SESSIONS_DIR} belongs to another session, and a new one could not be made: this disk stores the name ${r.unmade} differently from how it was written. /files is the browser copy here.`);
+                    w.note(hash, `This session's folder ${r.taken.name} in ${named(r.taken.root)}/${SESSIONS_DIR} belongs to another session, and a new one could not be made: this disk stores the name ${r.unmade} differently from how it was written. /files is the browser copy here.`);
                 }
             } else if (r.taken) {
                 w.log(hash, "folder-taken", at(r.taken));
                 w.note(hash, r.folder
-                    ? `This session's folder ${r.taken.name} in ${r.taken.root}/${SESSIONS_DIR} belongs to another session, so a new one was made: ${r.folder.name}. The other folder was not changed.`
-                    : `This session's folder ${r.taken.name} in ${r.taken.root}/${SESSIONS_DIR} belongs to another session; a new one is made at the next read-write mount.`);
+                    ? `This session's folder ${r.taken.name} in ${named(r.taken.root)}/${SESSIONS_DIR} belongs to another session, so a new one was made: ${r.folder.name}. The other folder was not changed.`
+                    : `This session's folder ${r.taken.name} in ${named(r.taken.root)}/${SESSIONS_DIR} belongs to another session; a new one is made at the next read-write mount.`);
             } else if (r.unmade) {
                 w.log(hash, "folder-refused", at({ root: a.workspace, name: r.unmade }));
-                w.note(hash, `This session's folder could not be made in ${a.workspace}/${SESSIONS_DIR}: this disk stores the name ${r.unmade} differently from how it was written. /files is the browser copy here.`);
+                w.note(hash, `This session's folder could not be made in ${named(a.workspace)}/${SESSIONS_DIR}: this disk stores the name ${r.unmade} differently from how it was written. /files is the browser copy here.`);
             }
             if (r.made && r.folder) w.log(hash, "folder-made", at(r.folder));
             if (r.elsewhere && !toldElsewhere.has(hash)) {
                 toldElsewhere.add(hash);
-                w.note(hash, `This session's folder is ${at(r.elsewhere)}; in ${a.workspace}, /files is the browser copy, not a folder on disk.`);
+                w.note(hash, `This session's folder is ${named(r.elsewhere.root)}/${SESSIONS_DIR}/${r.elsewhere.name}; in ${named(a.workspace)}, /files is the browser copy, not a folder on disk.`);
             }
             return r;
         },

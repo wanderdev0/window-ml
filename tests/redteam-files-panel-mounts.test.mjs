@@ -62,7 +62,7 @@ function panelHost({ roots = ["/w/work"], entries = [], mounts: offers = true, p
     };
     const childrenOf = (p) => [...byPath.keys()].filter((k) => k !== p && (p === "" ? !k.includes("/") : k.startsWith(p + "/") && !k.slice(p.length + 1).includes("/"))).sort();
     const sizeOf = (e) => e.size ?? e.data?.length ?? 0;
-    const basisOf = (e) => ({ dev: 1, ino: [...e.path].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7), size: sizeOf(e), mtimeNs: e.mtimeNs ?? 1700000000000000000 });
+    const basisOf = (e) => ({ dev: "1", ino: String([...e.path].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7)), size: sizeOf(e), mtimeNs: e.mtimeNs ?? "1700000000000000000" });
     const host = {
         calls, connections, byPath, entries,
         bytesReturned: (p) => bytes.get(p) ?? 0,
@@ -107,7 +107,7 @@ function panelHost({ roots = ["/w/work"], entries = [], mounts: offers = true, p
                         const kids = childrenOf(args.path);
                         const offset = args.offset ?? 0;
                         const limit = Math.min(args.limit ?? listPageSize, listPageSize);
-                        const page = kids.slice(offset, offset + limit).map((k) => { const e = byPath.get(k); return { name: k.split("/").pop(), kind: e.kind, size: e.kind === "file" ? sizeOf(e) : null, mtimeNs: e.mtimeNs ?? 1700000000000000000 }; });
+                        const page = kids.slice(offset, offset + limit).map((k) => { const e = byPath.get(k); return { name: k.split("/").pop(), kind: e.kind, size: e.kind === "file" ? sizeOf(e) : null, mtimeNs: e.mtimeNs ?? "1700000000000000000" }; });
                         return reply({ mount: args.mount, path: args.path, entries: page, total: kids.length, more: offset + page.length < kids.length });
                     }
                     if (call === "stat") {

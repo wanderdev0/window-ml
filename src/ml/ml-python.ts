@@ -17,7 +17,9 @@ import { tableFromDelimited, castTableColumns } from "../table/table-data";
 import { TableNotWhole, notReadWhole, wholeHtml } from "../table/page-table-caps";
 import { fetchedTable, wholeSheet } from "../table/fetched-table";
 import type { FetchResult, TableLike } from "../contract/contract-fetch";
+import { readRecords, RECORDS_OPTIONS } from "../table/records-table";
 import { logRead, previewRows } from "../table/table-preview";
+import { pythonTable } from "../table/table-fit";
 
 /** Is this a table handed over BY VALUE (see {@link TableValue})? The `Table` facade throws on keys it does not have, so
  *  it is recognised by its brand before anything probes it. */
@@ -67,7 +69,8 @@ export const pythonExec = async function(this: MlApi, code: string, { image = nu
     if (imageBox) extra.imageBox = imageBox;   // for cast:'pt'/'box' → project image px → viewport
     // A returned DataFrame → the UI renders a real table. Past its preview it carries the whole frame's row count, and
     // the value-store key its pointer will name.
-    if (r.table) extra.resultTable = { ...r.table, ...(r.valueKey ? { value: r.valueKey } : {}) };
+    const table = pythonTable(r.table);
+    if (table) extra.resultTable = { ...table, ...(r.valueKey ? { value: r.valueKey } : {}) };
     // What the cell READ, which the worker hands back faked (ruling 133, `tablesRead`, one per table sent), never what this
     // page hoisted: a table it did not hand back is left out.
     const asRead = (r as { tablesRead?: (LoadedTable["data"] | null)[] }).tablesRead;
@@ -186,8 +189,15 @@ export const _hoistTable = async function(this: MlApi, src: string | Element | T
             return { source: { kind: "fetch", label: cached.url }, preview: t.preview, ...(t.rowCount !== undefined ? { rowCount: t.rowCount } : {}),
                 data: { kind: "value", key: t.key, label: cached.url, columns: t.columns, ...(t.delimiter ? { delimiter: t.delimiter } : {}), ...(t.headerless ? { headerless: true } : {}), ...(t.raw ? { raw: true } : {}) } };
         }
+        if (cached?.type === "json" && (cached.truncated || cached.json !== undefined)) {
+            const call = `ml.table(${JSON.stringify(src)})`;
+            if (cached.truncated) throw new Error(`${call}: it was not read whole, so nothing from it was used: the JSON was cut at the size a fetch reads.`);
+            if (raw || Object.keys(delimited).length) throw new Error(`${call}: ${RECORDS_OPTIONS}`);
+            const t = readRecords(cached.json, call, null);
+            return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: t.columns, rows: t.rows } };
+        }
         throw new Error(cached
-            ? `ml.table — "${src}" was fetched but isn't a table (type: ${cached.type}). Only a CSV/TSV reads as a table.`
+            ? `ml.table — "${src}" was fetched but isn't a table (type: ${cached.type}). Only a CSV/TSV or a JSON list of records reads as a table.`
             // EVICTED is not NEVER FETCHED. Telling a model a URL it fetched two steps ago was never
             // fetched sends it hunting for a mistake it did not make.
             : mlFetchCache.wasEvicted(src)

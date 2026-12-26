@@ -4,10 +4,11 @@
 // shared contract types.
 import { dropTabInput, inputMadeDecision, inputMarkBack } from "./sw/trusted-window";
 import { inTabOrder, pageHashFor, tabOriginOf, WORKER_RUN_REFUSED } from "./sw/page-session-map";
+import { finishOpenFileDeletes } from "./sw/sw-files-manage";
 import { mapPageEvent, pageSessionKey } from "./session/page-session-key";
 import { storedSessionOf } from "./session/stored-session-shape";
 import { HASH_RE } from "./contract/contract-run";
-import { PageGone, forgetPageBuilt, forgetPageBuiltTab, movePageBuiltTab, notePageBuilt, pageBuilder } from "./sw/page-route";
+import { PageGone, SendStopped, forgetPageBuilt, forgetPageBuiltTab, movePageBuiltTab, notePageBuilt, pageBuilder } from "./sw/page-route";
 import { dropAllLocalTools, localToolTexts } from "./sw/sw-local-tools";
 import { invocationInfo } from "./sw/sw-invocation";
 import { onIsolatedMessage, pageApproved } from "./sw/sw-isolated-exec";
@@ -25,9 +26,10 @@ import { modelFilterAllows, publicConfig } from "./contract/contract-config";
 import { googleSheetId } from "./dom/dom";
 import { browserInfo, cropDataUrl } from "./util";   // the fork's settings scheme (page-context Browser line); cropDataUrl for the test-only __mlWorkerCropForTest
 import { workerRaster } from "./raster";
+import { holdCardFocus } from "./sw/card-focus-hold";   // our card leaves the keyboard alone while a trusted click is sent
 import { ensureDebuggerAttached, releaseDebugger, cdpClick, cdpScreenshot } from "./sw/sw-cdp";   // CDP/debugger layer (strict-CSP exec, trusted click/type, host-grant-free screenshot)
 import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, captureShowingTab, NOT_SHOWING } from "./sw/sw-capture";
-import { placementRefusal, placementText, PrivacyRefused, sessionCovered, tabCovered } from "./sw/sw-privacy";
+import { coveredNow, placementRefusal, placementText, PrivacyRefused, sessionCovered, tabCovered } from "./sw/sw-privacy";
 import { PlacementRefused } from "./privacy-placement";
 import { buildWorkerTools, workerSpend, runChat } from "./sw/worker-tools";
 import { captureRunTab, workerShot, workerVisionChat, dropAllVisionMemory } from "./sw/worker-vision";   // the worker's vision pieces, test-only until a tool uses them
@@ -41,7 +43,7 @@ import { executeServerTool, serverToolResult } from "./sw/sw-tools";   // run ON
 import { fetchOllamaInfo, getConfig, fetchLLM, streamLLM, prepareRequest, observeRequests, modelCapabilities, listAvailableModels, listServerTools, setModel, listLoadedModels, unloadModels, modelCapabilitiesBatch, embedTexts } from "./sw/sw-llm";   // LLM request/response layer (config, per-format request build, chat calls, model plumbing)
 import { subscribeResourceEvents, recentFrames, resourceStreamStatus } from "./sw/sw-events";
 import { energyRequest, cutOpenStretches, watchPower, watchSpot } from "./sw/sw-energy";
-import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, sessionsLoaded, localRuntimeId, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
+import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, sessionsLoaded, localRuntimeId, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, pageMayAdd, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
 import { backupAction, backupFailure } from "./sw/sw-backup";   // backup and restore, for Settings
 import { archiveCall, folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
 import { startFilesSweep } from "./sw/sw-agent-files";   // the sweep of run-made files no session holds
@@ -56,8 +58,11 @@ import { sessionFakeForms } from "./sw/sw-fake-key";   // code reads a stored ta
 import { PendingApprovalDescriptor, pendingApprovals, externallyResolvable, externalApprovals, resolveApproval, fetchConsent, credFetchGrants, senderTrust, serverToolKey, tabGrants } from "./sw/sw-consent";
 import { syncPresence, isVisible, presence, injectRunTools, injectPageScripts, SITE_REQUESTS_KEY } from "./sw/sw-presence";
 import { reloadCrashed } from "./sw/sw-crash-reload";   // the Reload beside a turn a page crash ended
+import { answerGate, answerRefusal, type AnswerGate } from "./sw/sw-answer-gate";
+import { toAsker } from "./sw/top-frame";
 import { isExtensionSender, senderFacts, editSiteAccess, pageRefusal, agentRefusal, readSiteLists, selfApprovalFacts, senderSelfApproves, siteLevels, siteSchemaReady, upgradeNotice, dismissUpgradeNotice } from "./sw/sw-site-access";
-import { policiesReady, forgetRunPolicies, addGlobalPolicy, editPolicy, removePolicy, policyView, sessionPolicies, removeFromSession, isFilesRule } from "./sw/sw-policies";
+import { POLICIES_CHANGED } from "./policies-changed";
+import { policiesReady, onPoliciesChanged, forgetRunPolicies, addGlobalPolicy, editPolicy, removePolicy, policyView, sessionPolicies, removeFromSession, savedPoliciesUnread, isFilesRule } from "./sw/sw-policies";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX } from "./sw/policy-valid";
 import { addManifest, manifestView, removeManifest } from "./sw/sw-manifests";
 import { librariesReady, removeLibrary, storedLibraries } from "./sw/sw-libraries";
@@ -67,7 +72,7 @@ import { bringableSessions, bringHere } from "./sw/bring-here";
 import { detachRun } from "./sw/move-run";
 import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
-import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
+import { holdForSend, endsKnown, endsReady, isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, isArriving, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy, stopSends } from "./sw/sw-runs";
 import { personCancel, personTail, taskFeed } from "./sw/sw-task-feed";
 import { cancelLevelLostTasks, cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, hasOpenTasks, onTaskCounts, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
@@ -87,14 +92,15 @@ import { FilesRefused, cleanFiles, isPdfFile, pdfToPageRun, textFiles } from "./
 import { adoptOnTab } from "./sw/adopt-run";
 import { pageRebuild } from "./agent/run-assembly";
 import { runControlPayloadError } from "./sw/run-payload-check";
-import { asIsTokens, forBackendFromPage, forPage, forTurn, scanTurn, withAsIs } from "./sw/sw-scrub";   // error text bound for a page, without the config's secrets; a page's model request, without a registered secret
+import { asIsTokens, forBackendFromPage, forEventEgress, forPage, forTurn, scanTurn, withAsIs } from "./sw/sw-scrub";   // error text bound for a page, without the config's secrets; a page's model request, without a registered secret
 import { TurnUnreadable } from "./secret-registry";
 import { registryFailure, secretRegistryOp } from "./sw/sw-secret-registry";
 import { addFilesRule, filesHideList, removeFilesRule, signalFilesHideChanges } from "./sw/sw-files-hide";
+import { bookChunk } from "./sw/sw-mount-book";
 import { pythonPrewarm, pythonExec, pythonInterrupt, relayPyStdout, deletePythonRun, dropPythonLibraries, pythonReaped, filesAttached, filesSecretForms, filesSpliced, filesQuota, filesLost, pythonStarted, pythonDone } from "./sw/sw-python";
 import { focusLineFor } from "./sw/sw-focus";
 import { chatFileHashFor, chatFileOf, chatHashFor, dropChatFile, holdChatFile, openChatPage } from "./sw/sw-open-chat";
-import { eventSession, pageMayWrite, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
+import { eventSession, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
 import { withoutStepEdits } from "./session/step-edits";   // a page's dump carries no step's `edits`
 import { fetchUrlFor, pageFetchCaller } from "./sw/sw-fetch-url";
 import { watchRedirects } from "./sw/sw-redirects";
@@ -148,6 +154,7 @@ void hydrationDone.then(() => reconcileTabPins());
 setReleaseAtReader(releaseAtOf);
 void hydrationDone.then(() => restoreReleases());
 // The value store's idle sweep: now, and on an alarm, since a worker evicted mid-run never releases what its session held.
+void finishOpenFileDeletes();   // the attached files whose delete the last worker did not finish
 startValueSweeps(liveHeldSessions);   // its first pass releases held rows no session can end any more
 // The sweep of unheld run-made files: a backstop for the deletes a stopped worker never finished (FILE_ATTACHMENTS.md).
 startFilesSweep({
@@ -380,11 +387,13 @@ chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
         // Every answer to a page goes through `forPage`: an error's text never carries the server's URL, the key or the
         // model filter (sw-scrub.ts). The person's own surfaces are extension pages and take the branch above.
         let answered = false;
-        const toPage = (r?: unknown): void => { answered = true; void forPage(r).then(sendResponse); };
+        // The gates the message passed on arrival are asked again as its answer leaves (sw-answer-gate.ts).
+        const gate = answerGate(() => answerRefusal(message, sender));
+        const toPage = (r?: unknown, onWithheld?: (refusal: string) => unknown): void => { answered = true; gate.answer(r, sendResponse, onWithheld); };
         // An async handler keeps the channel itself; a fire-and-forget one never answers, so close it here.
         // A handler that throws still answers: the page's promise settles, and the throw is not left unhandled.
         let kept: boolean | undefined;
-        try { kept = route(message, sender, toPage); } catch (e) { if (!answered) toPage({ error: (e as Error)?.message || String(e) }); return; }
+        try { kept = route(message, sender, toPage, gate); } catch (e) { if (!answered) toPage({ error: (e as Error)?.message || String(e) }); return; }
         if (kept !== true && !answered) sendResponse(undefined);
     });
     return true;
@@ -446,15 +455,19 @@ function indexPageEvent(ev: unknown, claim: WorkerClaim, sender: chrome.runtime.
     if ("refused" in g) return;
     void inTabOrder(tabId, async () => {
         const { event, rawHash } = await mapPageEvent(ev, g.origin, (h) => sessionServer.index.get(h)?.origin === g.origin);
+        // A covered tab's event is dropped here as the router drops it (PRIVACY_MODE.md, "Session rows"). Read after the
+        // key, this answers for the wait in the tab's order too; the one in the router, for the site's decision.
+        if (coveredNow(tabId)) return;
         // Read again after the digest: the worker may have taken the hash since the event was relayed (the page's
         // START_RUN registered its run meanwhile). A run it holds for THIS origin gets the event, bounded as the relay
         // bounds one; another origin's run under the same raw hash does not, and the event stays in this origin's namespace.
         const now = workerClaimOf(ev);
         const raw = eventSession(ev);
         if (now !== "none" && raw && runOriginOf(raw) === g.origin) {
-            if (pageMayWrite((ev as { kind?: unknown } | null)?.kind, now)) notePageChat(ingestSessionEvent(ev, { tabId, trusted: false, page }), sender);
+            if (pageMayAdd(ev)) notePageChat(ingestSessionEvent(ev, { tabId, trusted: false, page }), sender);
             return;
         }
+        if (!pageMayAdd(ev)) return;
         notePageChat(ingestSessionEvent(event, { tabId, trusted: false, page, origin: g.origin, ...(rawHash ? { rawHash } : {}) }), sender, rawHash);
     });
 }
@@ -473,8 +486,12 @@ function storedSessionKey(sender: chrome.runtime.MessageSender, hash: string): {
     return "refused" in g ? { refused: `Refused: ${g.refused}.` } : { key: pageSessionKey(g.origin, hash) };
 }
 
+/** Judge a page's event now, or, when it woke this worker, once the runs whose ends are withheld are read back. Events
+ *  that wait keep their order. */
+const onceEndsKnown = (judge: () => void): void => { if (endsKnown()) judge(); else void endsReady.then(judge); };
+
 /** The message router: every handler, behind the origin gate above. */
-function route(message: any, sender: chrome.runtime.MessageSender, sendResponse: (response?: any) => void): boolean | undefined {
+function route(message: any, sender: chrome.runtime.MessageSender, sendResponse: (response?: any, onWithheld?: (refusal: string) => unknown) => void, gate?: AnswerGate): boolean | undefined {
     // A run-control payload is checked whole before any handler reads it: the run host registers a run's controller, inbox,
     // tab and snapshot before it reads the toolset, so a malformed one would leave a run that never starts registered.
     if (RUN_CONTROL_TYPES.has(message?.type)) {
@@ -488,20 +505,23 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     // page that could would draw steps the run never took, or end a run that is waiting (docs/spec/SITE_ACCESS.md,
     // attack 16).
     if (message.type === "ML_DEBUG_EVENT") {
-        const claim = workerClaimOf(message.event);
-        if (sender.tab?.id != null && pageMayWrite(message.event?.kind, claim)) {
-            const ev = withoutPageWhy(message.event);
-            relayDebugEvent(sender.tab.id, pageWriter(sender.origin), ev);
+        const tabId = sender.tab?.id;
+        if (tabId != null) onceEndsKnown(() => {
+            if (coveredNow(tabId) || !pageMayAdd(message.event)) return;
+            const claim = workerClaimOf(message.event), ev = withoutPageWhy(message.event);
+            relayDebugEvent(tabId, pageWriter(sender.origin), ev);
             indexPageEvent(ev, claim, sender);
-        }
+        });
         return;
     }
     // A page's own session events, forwarded by the shell for the session index only (overlay mode, whose events
     // otherwise never leave the page, and off mode with `listPageSessions`). Bound to the sending tab: the index
     // refuses a page writing into a session another tab owns.
     if (message.type === "ML_SESSION_EVENT") {
-        const claim = workerClaimOf(message.event);
-        if (sender.tab?.id != null && pageMayWrite(message.event?.kind, claim)) indexPageEvent(withoutPageWhy(message.event), claim, sender);
+        const tabId = sender.tab?.id;
+        if (tabId != null) onceEndsKnown(() => {
+            if (!coveredNow(tabId) && pageMayAdd(message.event)) indexPageEvent(withoutPageWhy(message.event), workerClaimOf(message.event), sender);
+        });
         return;
     }
     // Await the startup rehydrate before deciding whether to wipe: right after an SW respawn (e.g. a site-access
@@ -543,7 +563,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // copying the whole thing would carry anything the panel happened to put on it. The cost is that a new
         // field must be added HERE too — a step budget added everywhere else still arrived undefined until it was.
         /** Hand the message to the page-hosted loop; resolves to the sentence the person was told when it was refused. */
-        const toPage = async (): Promise<string | undefined> => {
+        const toPage = async (takeBack?: () => void): Promise<string | undefined> => {
             // A run the worker holds is never a page's to drive, and the person's message for it goes to no page: not to
             // the panel's tab when the run is on another (userRunAction answers null there), and not when that failed.
             if (typeof message.hash === "string" && isWorkerRun(message.hash)) return undefined;
@@ -559,17 +579,29 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const relay = async (): Promise<void> => {
                 const hash = typeof message.hash === "string" ? await pageHashFor(await tabOriginOf(message.tabId), message.hash, (h) => sessionServer.index.get(h) ?? undefined, pageBuilder) : undefined;
                 if (!hash) return;
+                if (hold?.stopped) takeBack?.();   // the record that the page's relay of it is the person's turn goes with it
+                if (hold?.stopped) throw new SendStopped(hold.stopped, message.action as "send" | "continue");
+                hold?.release();
                 try { void chrome.tabs.sendMessage(message.tabId, { type: "ML_SESSION_TO_PAGE", action: message.action, hash, text: message.text, images: message.images, ...(files ? { files } : {}), ...(message.surface ? { surface: message.surface } : {}), ...(typeof message.maxSteps === "number" ? { maxSteps: message.maxSteps } : {}) }).catch(() => {}); } catch { /* tab gone */ }
             };
             // A cancel still goes, at once: stopping the loop is the safe direction.
             if (message.action === "cancel") { await relay(); return undefined; }
             const why = await placementRefusal(message.tabId);
-            if (!why) { await relay(); return undefined; }
+            if (!why) {
+                try { await relay(); } catch (e) {
+                    if (!(e instanceof SendStopped)) throw e;
+                    if (typeof message.hash === "string") noteRefusedTurn(message.hash, e, message.tabId);
+                    return e.message;
+                }
+                return undefined;
+            }
             // Not relayed, and said: the person's message does not vanish (F1, PRIVACY_MODE.md gate 9).
             if (typeof message.hash === "string") noteRefusedTurn(message.hash, why, message.tabId);
             return why;
         };
         const sentFiles = cleanFiles(message.files);
+        // Held until the message is handed to the worker's loop or to the page: a Stop pressed before that takes it back.
+        const hold = (message.action === "send" || message.action === "continue") && typeof message.hash === "string" ? holdForSend(message.hash) : undefined;
         // A run the worker built is driven from here: the page never carries the person's message (sw-run-start.ts).
         if ((message.action === "send" || message.action === "continue") && typeof message.hash === "string") {
             // The person's exemption tokens ("send as is", ruling 39) only from an extension page's sender; never to a page.
@@ -577,16 +609,17 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             // Answered on every outcome: the composer is told what became of the message, and `refused` carries only the
             // person's sentence (a PDF to a page run, privacy mode's placement), never the model's fixed text.
             const answer = (data: unknown, refused?: string): void => { try { sendResponse({ data: data ?? null, ...(refused ? { refused } : {}) }); } catch { /* the asker is gone */ } };
-            void userRunAction(message.hash, message.action, { text: message.text, images: message.images, ...(message.files != null ? { files: message.files } : {}), surface: message.surface, maxSteps: message.maxSteps, ...(asIs ? { asIs } : {}) }, message.tabId)
-                .then(async (mine) => { if (mine) return answer(mine); answer(null, await toPage()); }, async (e) => {
+            let takeBack: (() => void) | undefined;
+            void userRunAction(message.hash, message.action, { text: message.text, images: message.images, ...(message.files != null ? { files: message.files } : {}), surface: message.surface, maxSteps: message.maxSteps, ...(asIs ? { asIs } : {}) }, message.tabId, undefined, undefined, (f) => { takeBack = f; })
+                .then(async (mine) => { if (mine) return answer(mine); answer(null, await toPage(takeBack)); }, async (e) => {
                     // As on USER_RUN_ACTION: a refused turn is said in the run's step list, never handed to the page.
                     // A store that cannot be read holds the message (ruling 44): said, never handed to the page unscrubbed.
-                    if (e instanceof ImagesRefused || e instanceof FilesRefused || e instanceof PageGone || e instanceof TurnUnreadable) { noteRefusedTurn(message.hash as string, e.message, typeof message.tabId === "number" ? message.tabId : undefined); return answer(null, e.message); }
+                    if (e instanceof ImagesRefused || e instanceof FilesRefused || e instanceof PageGone || e instanceof TurnUnreadable) { noteRefusedTurn(message.hash as string, e instanceof SendStopped ? e : e.message, typeof message.tabId === "number" ? message.tabId : undefined); return answer(null, e.message); }
                     // Privacy mode covers the tab (gates 1, 7): the person reads their own switch as the reason, never the
                     // model's fixed text, and nothing goes to the page.
                     if (e instanceof PrivacyRefused || e instanceof PlacementRefused) { const why = await placementText(message.tabId); noteRefusedTurn(message.hash as string, why, message.tabId); return answer(null, why); }
                     answer(null, await toPage());
-                });
+                }).finally(() => hold?.release());
             return true;   // async: answered above
         }
         void toPage();
@@ -656,7 +689,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         const toTabId = sender.tab?.id;
         if (!isExtensionSender(sender) || toTabId == null || typeof runId !== "string") { sendResponse({ error: "Refused: a session is moved only from the extension's own surface in the tab it moves to." }); return; }
         // A run with a turn running is not moved yet: the answer says it moves when its current step ends (move-run.ts).
-        void bringHere(runId, toTabId).then((r) => sendResponse("refused" in r ? { error: r.refused } : "queued" in r ? { data: { queued: r.queued } } : { data: true }), (e) => sendResponse({ error: (e as Error)?.message || String(e) }));
+        // The site the person asked for it on is the sender's, fixed now: the tab may go elsewhere before the move is made.
+        void bringHere(runId, toTabId, originOf(sender.tab?.url) ?? "").then((r) => sendResponse("refused" in r ? { error: r.refused } : "queued" in r ? { data: { queued: r.queued } } : { data: true }), (e) => sendResponse({ error: (e as Error)?.message || String(e) }));
         return true;
     }
     // "Detach from this tab" from the HUD (TABLESS_RUN.md, "As built, part 5"): the run on the card's OWN tab goes on with no
@@ -729,10 +763,13 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const resumeIds: string[] = [];
             const seen = new Set<string>();
             const live = new Set<string>();   // still going: running here, or resumed from storage just now
-            let held = false;   // a run here is held on this page by its arrival judgement: nothing of it is sent to the page
+            let held = false;   // a run here is held on this page, by its arrival judgement or while it is being placed: nothing of it is sent to the page
             const addAdopt = (runId: string, rebuild: import("./contract").RebuildConfig): void => {
                 if (seen.has(runId)) return;
                 seen.add(runId);
+                // Being placed here, and this document not yet known to be the one asked for: it is told nothing of the run.
+                // Nothing re-adopts here, so the barrier is let go below: the placement reads the document again and judges it.
+                if (tabId != null && isArriving(tabId, runId)) { held = true; return; }
                 if (arrivalHold(runId)) { held = true; return; }
                 const resume = hydratedRuns.has(runId) && !runControllers.has(runId);   // evicted & not running → re-drive
                 if (resume) {
@@ -792,14 +829,14 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         const doc = typeof sender.documentId === "string" ? sender.documentId : undefined;
         void hydrationDone.then(async () => {
             const ids = activeRuns.get(tabId);
-            const hasActive = !!(ids && ids.size);
-            const hasDone = [...bgRuns.values()].some((snap) => snap.tabId === tabId && !!snap.p.rebuild);
+            const hasActive = [...(ids ?? [])].some((id) => !isArriving(tabId, id));
+            const hasDone = [...bgRuns].some(([id, snap]) => snap.tabId === tabId && !!snap.p.rebuild && !isArriving(tabId, id));
             if (!hasActive && !(hasDone && await isVisible(sender.url ?? sender.tab?.url).catch(() => false))) return;
             if (doc !== undefined && replayedTo.get(tabId) === doc) return;
             const history = runReplayBuffer.get(tabId) || [];
             if (doc !== undefined) replayedTo.set(tabId, doc);   // once per document: a page can ask again at will
             if (!history.length) return;
-            for (const event of history) toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event }, { frameId: 0 });
+            for (const event of history) toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event: forEventEgress(event) }, { frameId: 0 });
             // A COMPLETED-only replay (no live run) has served its purpose: drop the buffer so a later reload doesn't
             // re-show a finished card. A live run keeps its buffer for the next nav.
             if (!hasActive) runReplayBuffer.delete(tabId);
@@ -839,7 +876,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const sameSite = !("refused" in g) && rec?.origin === g.origin;
             const owner = runInboxes.get(runId)?.tabId ?? bgRuns.get(runId)?.tabId;
             const ownsStart = startingOwnedBy(runId, sender.tab?.id);
-            if (!isWorkerRun(runId) && ((owner != null && owner === sender.tab?.id && sameSite) || (ownsStart && (!rec || sameSite)))) cancelBackgroundRun(runId);
+            if (!isWorkerRun(runId) && ((owner != null && owner === sender.tab?.id && sameSite) || (ownsStart && (!rec || sameSite)))) cancelBackgroundRun(runId, { byPage: true });
         });
         return;
     }
@@ -858,6 +895,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // start still in its pre-hostRun awaits (a Stop during hydration is a Stop), resolve every open approval
         // gate, and purge all persisted snapshots so nothing re-adopts + resumes.
         const n = runControllers.size + startingControllers.size;
+        stopSends("all");
         for (const runId of [...startingControllers.keys()]) abortStart(runId);
         for (const [, ctl] of [...runControllers]) { try { ctl.abort(); } catch { /* already gone */ } }
         for (const [key, entry] of [...pendingApprovals]) { pendingApprovals.delete(key); try { entry.resolve(false); } catch { /* gone */ } }
@@ -881,7 +919,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const p = (message.payload || {}) as { x?: number; y?: number; tabId?: number };
             const tabId = sender.tab?.id ?? p.tabId;   // a page → its own tab; a trusted surface → the payload's
             if (typeof tabId !== "number" || typeof p.x !== "number" || typeof p.y !== "number") { sendResponse({ error: "CDP_CLICK needs a tab and numeric x/y." }); return; }
-            const r = await cdpClick(tabId, p.x, p.y, null);
+            const release = await holdCardFocus(tabId);
+            const r = await cdpClick(tabId, p.x, p.y, null).finally(release);
             sendResponse("ok" in r ? { ok: true } : r);
         })();
         return true;   // async
@@ -964,6 +1003,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                 // One session's effective view (docs/spec/POLICIES.md, "The effective view"): a read, so no change to answer with.
                 const hash = str(p.hash, 100);
                 if (!hash) { sendResponse({ error: "a session hash is needed" }); return; }
+                // Unknown, not "none": rows without the saved ones would read as a session with no policies of its own.
+                if (savedPoliciesUnread()) { sendResponse({ error: "the saved policies could not be read" }); return; }
                 sendResponse({ data: sessionPolicies(hash, shellStatus().host?.platform) });
                 return;
             } else if (p.op === "removeChecked") {
@@ -1153,7 +1194,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         userRunAction(p.hash, p.action, message.payload, sender.tab.id).then((outcome) => sendResponse({ data: outcome }), (e) => {
             // Images the run may not be sent (vision not known, no reader): said in the run's step list, since this
             // surface has no other place to say it, and answered as handled so the shell does not hand it to the page.
-            if (e instanceof ImagesRefused || e instanceof FilesRefused || e instanceof PageGone || e instanceof TurnUnreadable) { noteRefusedTurn(p.hash as string, e.message, sender.tab?.id); sendResponse({ data: null, refused: e.message }); return; }
+            if (e instanceof ImagesRefused || e instanceof FilesRefused || e instanceof PageGone || e instanceof TurnUnreadable) { noteRefusedTurn(p.hash as string, e instanceof SendStopped ? e : e.message, sender.tab?.id); sendResponse({ data: null, refused: e.message }); return; }
             // Privacy mode covers the tab: refused with the person's sentence, so the shell does not hand it to the page.
             if (e instanceof PrivacyRefused || e instanceof PlacementRefused) {
                 void placementText(sender.tab?.id ?? null).then((why) => { noteRefusedTurn(p.hash as string, why, sender.tab?.id); sendResponse({ data: null, refused: why }); });
@@ -1171,7 +1212,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     // The HUD Commander's prewarm, from the shell rather than the page (shell.ts), so it is not behind the origin gate. It
     // only starts Pyodide early, which a page could already cause by being where a person opens the Commander.
     if (message.type === "USER_PYTHON_PREWARM") { pythonPrewarm(message, sender, sendResponse); return true; }
-    if (message.type === "PYTHON_EXEC") { pythonExec(message, sender, sendResponse); return true; }   // async
+    if (message.type === "PYTHON_EXEC") { pythonExec(message, sender, sendResponse, gate); return true; }   // async
     // The Python bench's Stop: extension pages only, and never in HANDLE_MAP, so no page can start it (sw-python.ts).
     if (message.type === "PYTHON_INTERRUPT") { pythonInterrupt(sender, sendResponse); return true; }   // async
     // One `ml` call over the wire from a client the worker opened (sw-ml-wire.ts): answered by the sender and the handle,
@@ -1239,6 +1280,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     if (message.type === "PY_NS_DROPPED") { pythonNamespaceDropped(message, sender); return false; }
     if (message.type === "FILES_ATTACHED") { void Promise.resolve(filesAttached(message, sender)).then(sendResponse); return true; }
     if (message.type === "FILES_SECRET_FORMS") { void filesSecretForms(message, sender).then(sendResponse); return true; }
+    if (message.type === "FILES_BOOK_CHUNK") { void bookChunk(message, sender).then(sendResponse); return true; }
     if (message.type === "FILES_SPLICED") { void filesSpliced(message, sender); return false; }
     if (message.type === "FILES_QUOTA") { void filesQuota(sender).then(sendResponse); return true; }
     if (message.type === "FILES_LOST") { void filesLost(message, sender); return false; }
@@ -1271,7 +1313,11 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                     toolId, name, args, signal: ctl.signal,
                     onFrame: streamId ? (frame, at) => {
                         const tabId = serverToolTabs.get(streamId);
-                        if (tabId != null) chrome.tabs.sendMessage(tabId, { type: "SERVER_TOOL_STREAM", requestId: streamId, frame, at }).catch(() => { /* page gone */ });
+                        if (tabId == null) return;
+                        const to = toAsker(sender);
+                        if (!to) return;
+                        const send = (): void => { chrome.tabs.sendMessage(tabId, { type: "SERVER_TOOL_STREAM", requestId: streamId, frame, at }, to).catch(() => { /* page gone */ }); };
+                        if (gate) gate.frame(send); else send();
                     } : undefined,
                 });
                 // The ok/not-ok split is carried through verbatim rather than flattened: a tool that THREW is
@@ -1775,14 +1821,21 @@ chrome.runtime.onConnect.addListener((port) => {
         const refusal = port.sender ? await pageRefusal("FETCH_LLM", port.sender) : null;
         if (refusal) { if (!closed) port.postMessage({ type: "error", error: refusal }); return; }
         const fromPage = !!port.sender?.tab && !isExtensionSender(port.sender);
+        // Asked again at every chunk and at the end (sw-answer-gate.ts). A page refused once is told so, and its stream stops.
+        const gate = fromPage ? answerGate(() => answerRefusal({ type: "FETCH_LLM" }, port.sender!)) : null;
+        const refuse = (error: string): void => { if (closed) return; closed = true; ctl.abort(); port.postMessage({ type: "error", error }); };
+        const post = (m: unknown): void => {
+            if (closed) return;
+            if (gate) gate.frame(() => { if (!closed) port.postMessage(m); }, refuse); else port.postMessage(m);
+        };
         (fromPage || message.payload?.extend === "utility" ? forBackendFromPage(withoutWorkerSession(message.payload)) : Promise.resolve(port.sender?.tab ? withoutWorkerSession(message.payload) : message.payload))
-            .then((payload) => streamLLM(payload, (delta) => { if (!closed) port.postMessage({ type: "chunk", delta }); }, ctl.signal))
-            .then(({ content, sources, model, reasoning, usage }) => { if (!closed) port.postMessage({ type: "done", content, sources, model, reasoning, usage }); })
+            .then((payload) => streamLLM(payload, (delta) => post({ type: "chunk", delta }), ctl.signal))
+            .then(({ content, sources, model, reasoning, usage }) => post({ type: "done", content, sources, model, reasoning, usage }))
             .catch((err) => {
                 const error = String(err?.message || err);
                 // A content script's port answers a page; an extension page's is the person's (sw-scrub.ts).
                 void (port.sender?.tab && !isExtensionSender(port.sender) ? forPage({ error }) : Promise.resolve({ error }))
-                    .then((r) => { if (!closed) port.postMessage({ type: "error", error: r.error }); });
+                    .then((r) => post({ type: "error", error: r.error }));
             });
     });
 });
@@ -1800,11 +1853,14 @@ chrome.runtime.onConnect.addListener(serveSessionsPort);
 
 /**
  * Abort a background-hosted run and close its open gates. Returns whether there was anything live to stop.
- * @param o `levelLost`: also settle the waiting asks of the run's detached tasks, which a Stop leaves in place
+ * @param o `levelLost`: also settle the waiting asks of the run's detached tasks, which a Stop leaves in place; `byPage`:
+ *   the page that built the run cancels it, which takes back no message of the person's
  */
-function cancelBackgroundRun(runId: string, o?: { levelLost?: boolean }): boolean {
+function cancelBackgroundRun(runId: string, o?: { levelLost?: boolean; byPage?: boolean }): boolean | "message" {
     // A start still waiting on the restore, the config or the start card has no controller yet: abort that
     // registration too, or this Stop is dropped and the run starts anyway.
+    // A message on its way is taken back; a site losing its agent level, or a page's own cancel, is not the person's Stop.
+    const taken = o?.levelLost || o?.byPage ? 0 : stopSends("session", runId);
     const starting = abortStart(runId);
     const ctl = runControllers.get(runId);
     if (ctl) ctl.abort();
@@ -1829,7 +1885,7 @@ function cancelBackgroundRun(runId: string, o?: { levelLost?: boolean }): boolea
         entry.resolve({ approved: false, cancelled: true, ...(entry.descriptor.task ? { feedback: CANCELLED_NO_LEVEL } : {}) });
         gates++;
     }
-    return starting || !!ctl || gates > 0;
+    return starting || !!ctl || gates > 0 || (taken > 0 && "message");
 }
 
 // A site's agent cancelled because the site lost the agent level while it ran (Q9) is stopped like the Stop button.
@@ -1845,13 +1901,14 @@ configureSessionCommands({
     // A steer from the chat page goes into the running loop's inbox, the same one a handle's say() reaches through
     // INJECT_MESSAGE, and is shown the way say() shows it: an `agent-say` bubble the loop marks seen when it drains.
     // Scrubbed where it becomes a turn (ruling 39); the bubble shows the words without the model's note.
-    steer: async (hash, text, origin, asIs) => {
+    steer: async (hash, text, origin, asIs, way) => {
         const scrub = await forTurn({ asIs: asIsTokens(asIs) });
+        way?.unstopped();
         const said = scrub.text(text), note = scrub.note(), kept = scrub.sentAsIs();
         return steerRun(hash, `${said}${note}`, origin, note || kept.length ? withAsIs({ typed: said, context: [] }, scrub) as import("./contract/contract-run").PromptDisplay : undefined);
     },
     startUserRun: (tabId, req, opts) => startUserRun(tabId, req, opts),
-    userRunAction: (hash, action, body, fromTabId, origin) => userRunAction(hash, action, body, fromTabId, origin),
+    userRunAction: (hash, action, body, fromTabId, origin, noted) => userRunAction(hash, action, body, fromTabId, origin, undefined, noted),
     adoptOnTab,
     cancelRun: cancelBackgroundRun,
     // Only a run whose loop THIS worker hosts: a live one (its controller) or a resumable one (its snapshot).
@@ -1927,6 +1984,8 @@ function rightClickedContext(tabId: number): Promise<unknown> {
 watchRedirects();
 // The `/files` reader's hiding rules: a policy change makes the offscreen reader ask for its lists again, then hints each listed session whose rules changed (sw-files-hide.ts).
 signalFilesHideChanges((hash) => { sessionServer.filesChanged(hash); });
+// An open Access tab reads its session's policies again. `runtime.sendMessage` reaches extension pages only, and it says nothing of what changed.
+onPoliciesChanged(() => { chrome.runtime.sendMessage({ type: POLICIES_CHANGED }).catch(() => { /* no page open */ }); });
 
 chrome.runtime.onInstalled?.addListener((details) => {
     // A deliberate reload or an update (NOT an idle SW respawn — that never fires onInstalled): invalidate any

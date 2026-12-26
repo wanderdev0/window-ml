@@ -6,10 +6,12 @@
 // line what they would hold, until their PRs mount what fills them.
 
 import { signal } from "@preact/signals";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { RuntimeInfo, SessionKey, SessionKind, SessionStatus, SessionSummary } from "../session/session-host";
+import { sessionKey } from "../session/session-host";
 import type { ChatStore } from "./chat-store";
 import { Dialog } from "../sidebar/dialog";
+import { useFadeEdges } from "./fade-edges";
 import { HoverCard } from "../sidebar/hover-card";
 import { fmtAge } from "../sidebar/timestamps";
 import { truncate } from "../sidebar/format";
@@ -17,11 +19,13 @@ import { approvalsPending, STATUS_LABEL } from "./status-words";
 import { CopyBtn, cursorTipOn } from "../sidebar/ui-kit";
 import { IconClose } from "../sidebar/icons";
 import type { ChatExtras } from "./extras";
-import { ResourcesTab } from "./session-resources";
+import { ResourcesTab, SessionUsage } from "./session-resources";
 import { TasksPill, TasksTab } from "./task-list";
 import { tasksPillWords } from "./task-rows";
 import { services } from "../sidebar/services";
 import { SummaryTab, SUMMARY_TABS } from "./route";
+import { AccessTab } from "./session-access";
+import type { PolicyRow } from "../sw/sw-policy-view";
 import { tabFocus } from "./page-chip";
 
 /** The session whose summary is open, by key, or null. One at a time, drawn by `SessionSummaryDialog`, which reads the
@@ -29,6 +33,19 @@ import { tabFocus } from "./page-chip";
 export const summaryFor = signal<SessionKey | null>(null);   // state: ui — which summary page is open
 /** The open summary page's tab: the router reads and writes it with the page's address (`s/<key>/summary/<tab>`). */
 export const summaryTab = signal<SummaryTab>("summary");   // state: ui — the open summary page's tab
+/** The one policy the Access tab shows, with the session it was asked for: another session's page never reads it. The
+ *  router reads and writes it with the address (`s/<key>/summary/access/<policy id>`). */
+export const summaryPolicy = signal<{ key: SessionKey; id: string } | null>(null);   // state: ui — the Access tab's filter
+
+/**
+ * Open a session's summary page on its Access tab, showing one policy: the ONE call for "which policy was that?".
+ * An id the session does not have (deleted since, or another session's) shows that it no longer exists.
+ * @param key the session
+ * @param id the policy's id
+ */
+export function openSessionPolicy(key: SessionKey, id: string): void {
+    summaryTab.value = "access"; summaryPolicy.value = { key, id }; summaryFor.value = key;
+}
 
 /** The summary tab's words for a status: the list's words where it has them, and the two the list leaves unsaid. */
 const STATE_WORDS = { running: "running", done: "finished", ...STATUS_LABEL } satisfies Partial<Record<SessionStatus, string>>;
@@ -156,13 +173,40 @@ export function SessionHoverCard({ s, rt, title, now = Date.now(), runtimes = 1 
     return <HoverCard card={card}>{truncate(title, 90)}</HoverCard>;
 }
 
-const TAB_NAME: Record<SummaryTab, string> = { summary: "Summary", resources: "Resources", files: "Files", access: "Access", tasks: "Tasks" };
+/** Px of the tab strip's edge its fade covers (`--fade-r`, sidebar.css): the open tab is kept clear of it. */
+const STRIP_FADE = 40;
+
+const TAB_NAME: Record<SummaryTab, string> = { summary: "Summary", usage: "Usage", resources: "Resources", files: "Files", access: "Access", tasks: "Tasks" };
 
 /** What a tab with nothing drawn yet says, in one line: what it would hold, and why it is empty. */
-const EMPTY_TAB: Record<Exclude<SummaryTab, "summary" | "resources" | "tasks">, string> = {
+const EMPTY_TAB: Record<Exclude<SummaryTab, "summary" | "usage" | "resources" | "access" | "tasks">, string> = {
     files: "This session's files. There is no file store yet.",
-    access: "What this session may reach: its policies, the shell host, the page's origin. Not drawn here yet.",
 };
+
+/**
+ * The Access tab with its rows read: this session's policies through `services().sessionPolicies`, read again when any
+ * policy changes. Rows are held with the session they were read for, so another session's are never drawn while the new
+ * ones are on their way, and an answer overtaken by a newer read is dropped.
+ * @gallery none reads the worker; `AccessTab` is the presentational tab, drawn in its own entry
+ */
+function AccessPane({ s, focus, onAll }: { s: SessionSummary; focus?: string; onAll: () => void }) {
+    const key = sessionKey(s.id);
+    const [got, setGot] = useState<{ key: SessionKey; rows: PolicyRow[] | null } | null>(null);
+    useEffect(() => {
+        let turn = 0;
+        const read = (): void => {
+            const mine = ++turn;
+            const put = (rows: PolicyRow[] | null): void => { if (mine === turn) setGot({ key, rows }); };
+            const ask = services().sessionPolicies;
+            if (!ask) { put(null); return; }
+            ask(key).then(put, () => put(null));
+        };
+        read();
+        const off = services().onPoliciesChanged?.(read);
+        return () => { turn = -1; off?.(); };
+    }, [key]);
+    return <AccessTab rows={got?.key === key ? got.rows : undefined} focus={focus} onAll={onAll} />;
+}
 
 /**
  * One session's summary page: its title and id, a tab strip, and the open tab. Drawn inside whatever frame the
@@ -170,9 +214,11 @@ const EMPTY_TAB: Record<Exclude<SummaryTab, "summary" | "resources" | "tasks">, 
  * @gallery {"s":{"id":{"runtime":"local","hash":"a1b2c3d4"},"kind":"agent","status":"waiting","title":"Plot the fare prices","model":"qwen3:32b","createdTs":1795100000000,"lastTs":1795103000000,"pendingApprovals":2,"saved":true,"page":{"url":"https://flights.example/search","title":"Flights AMS → LIS"},"startedBy":{"id":"local","kind":"local","name":"This browser"}},"rt":{"id":"local","name":"This browser","kind":"browser","online":true,"contractVersion":1,"capabilities":{},"grants":[]},"title":"Plot the fare prices","now":1795103120000}
  * @group chat
  */
-export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sidebar, bareKeys, tab: shownTab, onTab, showTab, onClose }: { s: SessionSummary; rt: RuntimeInfo; title: string; now?: number; extras?: ChatExtras; sidebar?: boolean; bareKeys?: boolean;
+export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sidebar, bareKeys, tab: shownTab, onTab, policy, onAllPolicies, showTab, onClose }: { s: SessionSummary; rt: RuntimeInfo; title: string; now?: number; extras?: ChatExtras; sidebar?: boolean; bareKeys?: boolean;
     /** the open tab, where the frame holds it (the chat page's dialog, whose address names it); its own state otherwise */
     tab?: SummaryTab; onTab?: (t: SummaryTab) => void;
+    /** the one policy the Access tab shows, and what clears it */
+    policy?: string; onAllPolicies?: () => void;
     /** brings the session's browser tab to the front (`tabFocus`, the header page chip's own click): the Tab line is a
      *  button where this is given */
     showTab?: () => void;
@@ -181,6 +227,17 @@ export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sid
     const [ownTab, setOwnTab] = useState<SummaryTab>("summary");
     const tab = shownTab ?? ownTab;
     const setTab = onTab ?? setOwnTab;
+    // A narrow card scrolls the strip sideways: keep the open tab in sight, without scrolling the page under it.
+    const strip = useRef<HTMLDivElement>(null);
+    useFadeEdges(strip);
+    useEffect(() => {
+        const el = strip.current, on = el?.querySelector<HTMLElement>('[aria-selected="true"]');
+        if (!el || !on) return;
+        const a = el.getBoundingClientRect(), b = on.getBoundingClientRect();
+        // Clear of the edge's fade, not only of the edge: the browser stops at the strip's own ends.
+        if (b.right > a.right - STRIP_FADE) el.scrollLeft += b.right - a.right + STRIP_FADE;
+        else if (b.left < a.left + STRIP_FADE) el.scrollLeft -= a.left - b.left + STRIP_FADE;
+    }, [tab]);
     return (
         <div class="sum-page">
             <div class="sum-head">
@@ -188,7 +245,7 @@ export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sid
                 {onClose ? <button type="button" class="icon-btn sum-close" aria-label="Close" {...cursorTipOn("Close (Esc)")} onClick={onClose}><IconClose /></button> : null}
             </div>
             <div class="sum-hash"><span class="sum-hash-id">{s.id.hash}</span><CopyBtn text={s.id.hash} tip="Copy the session id" /></div>
-            <div class="sum-tabs" role="tablist" aria-label="Summary sections">
+            <div class="sum-tabs" ref={strip} role="tablist" aria-label="Summary sections">
                 {SUMMARY_TABS.map((t) => (
                     <button type="button" role="tab" id={`sum-tab-${t}`} aria-selected={tab === t} aria-controls="sum-panel"
                         class={`sum-tab${tab === t ? " on" : ""}`} onClick={() => setTab(t)}>{TAB_NAME[t]}</button>
@@ -198,8 +255,10 @@ export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sid
                 {tab === "summary"
                     ? <dl class="sum-lines">{summaryLines(s, rt, now).map((l) => <div class="sum-line" key={l.key} data-field={l.key}><dt>{l.label}</dt>
                         <dd>{l.key === "tab" && showTab ? <button type="button" class="sum-go" data-inline-target {...cursorTipOn("Bring this tab to the front")} onClick={showTab}>{l.value}</button> : l.value}</dd></div>)}</dl>
-                    : tab === "resources" ? <ResourcesTab s={s} rt={rt} extras={extras} sidebar={sidebar} bareKeys={bareKeys} />
+                    : tab === "usage" ? <SessionUsage mapKey={bareKeys ? s.id.hash : sessionKey(s.id)} />
+                    : tab === "resources" ? <ResourcesTab s={s} rt={rt} extras={extras} sidebar={sidebar} />
                     : tab === "tasks" ? <TasksTab s={s} />
+                    : tab === "access" ? <AccessPane s={s} focus={policy} onAll={() => onAllPolicies?.()} />
                     : <p class="sum-empty">{EMPTY_TAB[tab]}</p>}
             </div>
         </div>
@@ -236,14 +295,20 @@ export function SessionSummaryDialog({ store, extras, sidebar }: { store: ChatSt
     const key = summaryFor.value;
     const s = key ? store.index.value.get(key) : undefined;
     const rt = s ? store.runtimes.value.find((r) => r.id === s.id.runtime) : undefined;
-    const gone = !!key && (!s || !rt);
-    useEffect(() => { if (gone) summaryFor.value = null; }, [gone]);
+    // GONE is a session that was here and left. One that has not arrived is not gone: an address opened in a new tab names
+    // its session before the list has come, and the page opens when it does.
+    const here = !!s && !!rt;
+    const drawn = useRef<SessionKey | null>(null);
+    useEffect(() => { if (here) drawn.current = key; }, [here, key]);
+    const gone = !!key && !here && drawn.current === key;
+    useEffect(() => { if (gone) { drawn.current = null; summaryFor.value = null; summaryPolicy.value = null; } }, [gone]);
     if (!s || !rt) return null;
-    const close = () => { summaryFor.value = null; summaryTab.value = "summary"; };
+    const close = () => { summaryFor.value = null; summaryTab.value = "summary"; summaryPolicy.value = null; };
     return (
         <Dialog onClose={close} labelledBy="sum-h" wide>
             <SessionSummaryPage s={s} rt={rt} title={s.title || s.task || "Session"} extras={extras} sidebar={sidebar} bareKeys={sidebar}
-                tab={summaryTab.value} onTab={(t) => (summaryTab.value = t)} showTab={tabFocus(store, rt, s)} onClose={close} />
+                tab={summaryTab.value} onTab={(t) => { summaryTab.value = t; summaryPolicy.value = null; }}
+                policy={summaryPolicy.value?.key === key ? summaryPolicy.value.id : undefined} onAllPolicies={() => (summaryPolicy.value = null)} showTab={tabFocus(store, rt, s)} onClose={close} />
         </Dialog>
     );
 }

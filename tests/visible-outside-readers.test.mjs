@@ -23,6 +23,7 @@ const FIELDS = [
     ["src/state-watch.ts", "WatchResult", ["error", "expr"]],
     ["src/contract/contract-render.ts", "RenderDescriptor", ["token", "error"], "exec-out"],
     ["src/contract/contract-render.ts", "RenderDescriptor", ["token", "error"], "python-out"],
+    ["src/sw/sw-policy-view.ts", "PolicyEntry", ["label", "source", "broken"]],
 ];
 
 /** Where the panel, the chat page and the popup draw. Code that only carries a value (the worker, the tools) is not listed. */
@@ -30,7 +31,7 @@ const DRAWS = /^src\/(?:sidebar|chat|gallery)\/|^src\/[\w-]+\.tsx$|^src\/popup\.
 
 /** How often each file reads each field. A changed count means: look at the new reader, mark what it draws, then list it. */
 const READ_BY = {
-    "DebugAgentConfig(tools).name": { "src/sidebar/transcript/agent-detail.tsx": 3, "src/sidebar/export/export.ts": 2 },
+    "DebugAgentConfig(tools).name": { "src/sidebar/transcript/agent-detail.tsx": 3, "src/sidebar/export/export.ts": 2, "src/sidebar/step-limit.ts": 1 },   // step-limit: compared with the step's tool, never drawn
     "DebugAgentConfig(tools).description": { "src/sidebar/transcript/agent-detail.tsx": 4, "src/sidebar/export/export.ts": 2 },
     "DebugAgentConfig(tools).summary": { "src/sidebar/transcript/agent-detail.tsx": 1, "src/sidebar/export/export.ts": 2 },
     "DebugAgentConfig.system": { "src/sidebar/transcript/agent-detail.tsx": 1, "src/sidebar/export/export.ts": 2 },
@@ -51,6 +52,9 @@ const READ_BY = {
     "RenderDescriptor(exec-out).error": { "src/sidebar/transcript/render-panel.tsx": 3, "src/sidebar/transcript/agent-detail.tsx": 1, "src/sidebar/export/export.ts": 3 },
     "RenderDescriptor(python-out).token": { "src/sidebar/transcript/render-panel.tsx": 5 },
     "RenderDescriptor(python-out).error": { "src/sidebar/transcript/render-panel.tsx": 4, "src/sidebar/transcript/agent-detail.tsx": 3 },
+    "PolicyEntry.label": { "src/chat/session-access.tsx": 1 },
+    "PolicyEntry.source": { "src/chat/session-access.tsx": 1 },
+    "PolicyEntry.broken": { "src/chat/session-access.tsx": 2 },
 };
 
 /** Fewer readers than this in all means the search broke, whatever the list above says. */

@@ -114,13 +114,13 @@ export const FILE_LINKS_CLAUSE =
  *  self-count question takes a few more calls (the model looks it up), the shared-watch question one. Without the docs
  *  there is nowhere to learn it, so the GENERATED shape and those facts stay in the prompt. */
 export const currentClause = (docs: boolean): string => docs
-    ? "\n\n`ml.current`, in a read-only `exec`, is your own run as data (messages and their cost, the step, the " +
-      "execution log, your environment, what the user shared); `agent_api_docs` documents it. A shared watch " +
+    ? "\n\n`ml.current`, in a read-only `exec`, is your own run as data (messages and their size, tokens used, the step, " +
+      "the execution log, your environment, what the user shared, and `focus`: where they are if not on your page); `agent_api_docs` documents it. A shared watch " +
       "(`ml.current.debug.userWatches`) is re-evaluated on every read, so its value is now; its `note` is the user's " +
       "question to answer."
     : `\n\nYou can read YOUR OWN RUN as data: \`ml.current\` in a read-only \`exec\` is \`${CURRENT_SIGNATURE}\`, with \`meta[i]\` describing \`messages[i]\` (system prompt first; a message's size is \`tokens\` when the engine counted it, else \`estimatedTokens\`); ` +
       "`run.step` (1 on this turn's first call), `maxSteps` and `startedTs` are THIS turn's; a read holds the call making it, not its result, and a shared watch is re-evaluated on every read, so its value is now; its `note` is the user's question about it, so answer that. Use it to " +
-      "check what is in your context, what a tool really returned, or what the user shared with you in " +
+      "check what is in your context, what a tool really returned, where the user is (`focus`, absent when on your page or not known), or what they shared with you in " +
       "`ml.current.debug.userWatches`. It is read-only and never " +
       "reaches the page, so a script that also acts on the page cannot read it: read in one exec, act in the next.";
 

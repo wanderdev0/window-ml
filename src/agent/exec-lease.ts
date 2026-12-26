@@ -31,3 +31,11 @@ export const EXEC_TERMINATE_MS = 1000;   // state: fixed
 
 /** How much of a detached exec's console the worker keeps for `task tail`, from the end: 64 KiB (as characters). */
 export const EXEC_TAIL_BYTES = 64 * 1024;   // state: fixed
+
+/**
+ * The model's `expect_ms`, or null when it gave none it could mean: a positive finite number of ms.
+ * @param v the argument
+ */
+export function execExpectMs(v: unknown): number | null {
+    return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : null;
+}

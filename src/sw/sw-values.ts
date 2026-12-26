@@ -194,6 +194,11 @@ export async function readStoredColumns(key: string, names: string[], opts: { de
     return { rowCount: read.rowCount, columns };
 }
 
+/** The person deleted an attached file: release its rows, this session's hold alone. Rejects when the store did, so it is done again. */
+export async function releaseFileKeys(session: string, keys: readonly string[]): Promise<void> {
+    if (keys.length) await values()?.releaseKeys(session, keys);
+}
+
 /** A session is gone: release what it held, except the rows named in `keep`. */
 export function releaseSessionValues(session: string, keep?: readonly string[]): void {
     void values()?.releaseSession(session, keep).catch(() => {});

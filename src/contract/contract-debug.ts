@@ -8,7 +8,7 @@
 // Type-only, so the cycle with contract.ts (which re-exports this file) erases at build entirely.
 import type { JsonSchema } from "../contract";
 import type { ExtendProfile, NeutralMessage, TokenUsage, GenPhase, Sampling } from "./contract-chat";
-import type { RemoteToolTarget, RemoteTiming, ShCallSpan, PersistGrant, ReusedGrant, StartAsk } from "./contract-agent";
+import type { RemoteToolTarget, RemoteTiming, ShCallSpan, ShPolicyRefusal, PersistGrant, ReusedGrant, StartAsk } from "./contract-agent";
 import type { RenderDescriptor, ToolFeedback, AnswerMedia } from "./contract-render";
 import type { CellFacts } from "../agent/cell-facts";
 
@@ -69,6 +69,9 @@ interface DebugBase {
      *  field's name for that field, or `"all"` for the stub that keeps only which event it is. Set on the WIRE to a
      *  remote device only; never in the store, an export or what the model reads. Absent: the event is whole. */
     omitted?: string[] | "all";
+    /** On a run's start and its ends as the worker writes them: a page was refused an end of this run once, so the worker
+     *  tells every end of it and a page's is dropped (sw-answer-gate.ts). Read only off the worker's own events. */
+    workerEnds?: true;
 }
 
 /** A chat turn STARTED. Emitted before the request goes out, so a turn is visible while it is still running
@@ -349,6 +352,10 @@ export interface DebugAgentStep extends DebugBase {
     remoteMs?: RemoteTiming;
     /** The `ml.sh` calls this step made, in the order they finished. Absent when it made none. */
     shCalls?: ShCallSpan[];
+    /** The `ml.sh` calls of this step a policy refused, in the order they were refused. Absent when there were none. */
+    shRefused?: ShPolicyRefusal[];
+    /** How many more were refused than `shRefused` lists. Absent when it lists them all. */
+    shRefusedMore?: number;
     /** What the cell did (exec / python_exec), recorded by the worker; never model-facing (docs/spec/CELL_FACTS.md). */
     cell?: CellFacts;
     /** A monotonic id per TOOL-call step in a run, so the sidebar can correlate the in-flight START
@@ -477,6 +484,9 @@ export interface SubcallUsage { prompt: number; completion: number; calls: numbe
 /** An agent run ENDED, and how: an answer, the step cap, a cancel, or an error. Every run emits exactly one,
  *  which is what lets a reader tell a finished run from one whose page went away. */
 export interface DebugAgentResult extends DebugBase { kind: "agent-result"; summary: string; steps: number; hitCap: boolean; cancelled?: boolean; error?: string | null; answerMedia?: AnswerMedia[];
+    /** The refusal the page that started this turn was given in place of its answer, when it might no longer have it as the
+     *  turn ended (sw-answer-gate.ts). The worker writes it, and that page may write no end of its own for the turn. */
+    withheld?: string;
     /** the curated answer SET resolved to markdown (AgentResult.answer) — the card renders it when it carries a
      *  `@tool:` citation (a designated tool output, e.g. a table/image), which the plain summary can't show. */
     answer?: string; }
@@ -685,7 +695,22 @@ export interface TaskStopAnswer { confirmed: boolean; owed?: "may-reset-python" 
  *  when it answered (epoch ms). */
 export interface TaskFeed { rows: TaskRow[]; at: number }
 
-/** One task's output as the person's detail reads it (TASK_TAIL): `text` is a running task's small tail or an ended
- *  task's stored result, scrubbed as the model reads it; null when there is none, and then `absent` is the executor's own
+/** One task's output as the person's detail reads it (TASK_TAIL): `text` is the last part of a running task's output or an
+ *  ended task's stored result, masked as the model's is; null when there is none, and then `absent` is the executor's own
  *  sentence for that (omitted when the executor has none). Model-written text: drawn as text, never as markup. */
-export interface TaskTailAnswer { status: TaskRow["status"]; text: string | null; absent?: string }
+export interface TaskTailText {
+    status: TaskRow["status"];
+    text: string | null;
+    absent?: string;
+    /** Output before `text` is not in the answer. `text` may be "" with it. */
+    earlier?: true;
+    /** `[offset in UTF-16 units of text, epoch ms]`, ascending: when what follows was printed. Absent: no times. Read them
+     *  through `readMarks` (agent/kept-output.ts). */
+    marks?: [number, number][];
+    /** Only while the task runs. Opaque: compare it for equality and send it back. */
+    rev?: string;
+    same?: undefined;
+}
+
+/** What TASK_TAIL answers: the task's output, or that nothing changed since the revision the asker sent. */
+export type TaskTailAnswer = TaskTailText | { status: TaskRow["status"]; same: true };

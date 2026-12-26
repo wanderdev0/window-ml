@@ -70,6 +70,21 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
   with the run (`valueBudget`, since that document cannot read settings), and returns `valueKey`.
 - `pythonExec` puts `value` and `rowCount` on `resultTable`, so the `python-out` render's `df` carries both. The loop's
   pointer then has the whole `shape` and claims the value, and a later cell's `ml.table("@tool:…")` reads it.
+- What comes back is used only when it has a table's shape (`pythonTable`, `src/table/table-fit.ts`): string columns, rows
+  as wide as the columns, and a `rowCount` no smaller than the rows. Otherwise the cell's text stays and there is no
+  table. Only those three fields are read; the stored value's key is added by whoever stored it.
+- A Python table has no column limit; a page's has 2,000. Both are held to 4,000,000 cells and 100,000 characters a cell,
+  and a cut of rows, columns or cells is a `python`/`table-capped` record in the run's execution log. A column name is
+  cut at 100,000 characters with no record, for a page too. A run a page built has no execution log; there a cut shows
+  only as a `rowCount` above the rows, and its table also passes the page's own limits on the way back.
+
+**A returned Series is a table too.** The model reads its printed text, as for a frame. Its table is one column of values
+(named by the Series, else `value`), after a column per index level when the index holds data (anything but the default
+0, 1, 2, …): named by the level, else `index`, or `level_0`, `level_1` for several, and renamed `index`, `index_1` when it
+would repeat a name. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result
+is a JSON list of its values, and a Series whose index holds data a list of `[label, value]` pairs. The Python for
+this is in `py-result.ts` and runs in the points module, so a name the cell binds does not reach it. A frame's own index
+is still dropped, from the preview and the stored whole alike.
 
 **A Google Sheets URL** or **`'current'`** (the sheet you're on) is fetched as CSV. Numeric columns are **auto-cast**
 (`castTableColumns`: a column ≥90%-numeric after stripping currency/commas/%/accounting-parens → `number|null`, else
@@ -300,7 +315,12 @@ worker drives with `autoApprovePython` on:
    and `list.sort` (`DIALECT_CALLERS`), the pandas methods that call an argument (`DIALECT_PANDAS_CALLERS`, classes
    included) and `os.walk`'s `onerror`. The fixed list is `DIALECT_CALLABLE_ARGS`,
    matched by identity, each entry with its reason; a function an approved cell wrote, a bound method and a partial are
-   not on it. Before the cell starts, `_ml_names` reads its compiled code and asks for a refused builtin it names (a name
+   not on it. **`decimal.Decimal` is accepted where the caller hands it exactly one argument** (`DIALECT_ONE_ARG_CLASSES`):
+   `map` with one iterable, `key=`, and `Series.map`, `Series.apply` and `DataFrame.map` with nothing else but `map`'s
+   `na_action=` (`DIALECT_ONE_VALUE_METHODS`). pandas 3.0.2 gives it one value per call: each element, or each category of
+   a categorical column, used or not; never the Series. A second argument would be a decimal context, so any other
+   argument asks, and so does every other caller (`filter`, `agg`, `groupby`, a list or a dict holding it). The class is
+   matched by identity with the one recorded at setup; a subclass and a class from a module loaded anew ask. Before the cell starts, `_ml_names` reads its compiled code and asks for a refused builtin it names (a name
    the cell certainly bound first is its own), for `.sort` read as a value or called with `*` or `**` (the bound method
    carries no check), and for a name an earlier cell left that holds a C method, an unadmitted builtin or an iterator that
    calls one, at any depth. A decimal context an earlier cell left asks when it is read. For what an
@@ -487,6 +507,24 @@ a Stop; before, it queued behind a runaway run on the worker's chain.
   `own` principal (`interruptBench`). No message can reach another namespace, a model's `python_exec` cell included.
   A model's cell is stopped by its own id (`PY_CANCEL`, `interruptCell`, docs/dev/async-calls.md "Mode 1 on
   `python_exec`"), over this same buffer.
+
+**A sleep is made of slices** (`SLEEP_INSTALL`, sleep.ts). An interrupt is seen between bytecodes, and one `time.sleep(30)`
+has none, so a Stop used to outlast the grace and cost the run its names. At boot, before the packages load, the worker
+replaces `time.sleep` with one that calls Pyodide's own for at most `SLEEP_SLICE_S` (50 ms) at a time against a monotonic
+deadline. `asyncio.sleep` is untouched: it yields already. In Chromium, a bench script's `time.sleep(12)` showed as stopped
+82 ms after the click (one sample on one machine, 2026-12-25).
+- **A Stop that arrives while a sleep hands its wait to the browser** ends the cell as a Stop. Pyodide raises it as a
+  `ConversionError`, mostly with no trace of the interrupt in its chain, so the wrapper turns every `ConversionError` of
+  Pyodide's own sleep into `KeyboardInterrupt`: that conversion failing for another reason would read as a Stop too (none
+  seen in 12,000 sleeps with no Stop). Only the sleep is covered: another wait that goes through Pyodide's `run_sync` is not.
+- **What ends a sleeping cell** is the cap that ends any cell, since a sleep costs no steps: `PY_TIMEOUT_MS` (15 s), or, for a
+  worker-hosted run's leased cell, the person's `detachedTaskMaxMin` (it detaches at its lease first). A cell run
+  unasked has no other bound on sleeping; today `import time` asks, so none sleeps.
+- **Arguments** give CPython's results, its errors included, but for one: infinity and a number past what C holds sleep until
+  the cap or a Stop, where CPython raises `OverflowError`.
+- **Which names are left** is said wherever a stop is reported (docs/spec/ASYNC_CALLS.md, ruling (b)). This build never
+  produces the sentence for a cell the sandbox says nothing of; it is the fallback.
+- **What still loses the names** is a C call that runs past the grace, and a cell that catches `KeyboardInterrupt` and goes on.
 
 **The bench editor's COMPLETION is Jedi, in the sandbox (`COMPLETE_HELPER`/`completeIn`, python-runtime.ts).**
 Static analysis of the script being typed — it is never RUN — so a sandbox that holds no state is no limit for
@@ -874,6 +912,27 @@ readonly cells can import it, and nothing else can.
   offscreen document reads the wheels that worker lacks from the mirror (re-hashed) and the worker unpacks them after
   its lockdown, before the cell (`installWheels`). The namespace is kept. A respawned or reaped worker gets them the
   same way. A wheel that fails to unpack fails that cell before it runs, and the next cell tries again.
+
+## `ml.Point` and `ml.Box` (`ml-points.ts`)
+
+What they are and what is minted: `docs/spec/ML_PYTHON.md`. How it is built:
+
+- **The types are built once per interpreter**, in the module `sys.modules["_ml_point_types"]`, and handed to each cell's
+  facade through its codec. The facade itself is rebuilt each cell: a type built with it would stop matching a point an
+  earlier cell kept.
+- **Inside the dialect** each cell's setup admits the two by identity (`admit`): `allow_kind` for their fields and for the
+  facade's two names, `allow_call` for the constructors. The data check (`_ml_not_inert`) admits a value whose type is
+  exactly one of the two and whose every field, read through its slot, is a finite `int` or `float`. Setting a field, the `_image` link, a subclass and the type
+  used as a value or handed to `map` all ask.
+- **The search** (`found`) runs in the wrapper's epilogue, only once a point was ever built in that interpreter. It sends
+  `points` beside the cell's `value`: each one's path in the parsed value, and its numbers.
+- **The tool does not trust it** (`readPoints`): an approved cell can change the types, the search and the report. At most
+  16 entries are read, and each needs numbers in range and those same numbers at its path in the value the model is shown.
+- **Minting stops at the first refusal** (`mintPoints`): the page would refuse the rest for the same reason.
+- **Beside a value JSON cannot carry no token is minted** (`pointsLost`): the worker sends `points` with it all the same,
+  and that a list is there decides one fixed sentence in the result, nothing else.
+- An approved cell that changes the types cannot reach a later unasked one: "The outside mark", above, whose row is "after
+  an outside cell, an inside cell is never posted" in tests/python-outside-mark.test.mjs. The data check is the second layer.
 
 ## `/files` in Python (FILE_ATTACHMENTS.md, "`/files`: the layout, `ml.fs`, Python's mounts and the backup")
 

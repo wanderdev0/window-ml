@@ -3,6 +3,7 @@
 // defines (docs/spec/SESSION_CONTRACT.md).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { SessionIndex } from "../src/session/session-index.ts";
 
@@ -643,6 +644,55 @@ test("heldEvents: what the ring still has, and where in the session it begins", 
     next.restore([{ summary: ix.get("aaaa0001"), count: 40 }]);
     assert.deepEqual(next.heldEvents("aaaa0001"), { events: [], from: 40, seen: 40 });
     assert.equal(next.ingest(step("aaaa0001", 99), bg()).pos, 40);
+});
+
+// --- how a restored session ended ---
+
+// Each status a row can hold, and what it restores as: one that was going when its worker died is interrupted.
+const RESTORES_AS = { running: "interrupted", waiting: "interrupted", done: "done", error: "error", cancelled: "cancelled", capped: "capped", interrupted: "interrupted" };
+/** Every change that recomputes a row and is no turn of the session. */
+const REFRESHES = {
+    "its background tasks": (ix, h) => ix.setBackground(h, { running: 0, waiting: 1 }),
+    "a crash": (ix, h) => ix.setCrashed(h, { tabId: 7 }),
+    "a pin": (ix, h) => ix.setPinned(h, true),
+    "a title": (ix, h) => ix.setTitle(h, "New"),
+    "a model": (ix, h) => ix.setModel(h, "m2"),
+    "a move to a tab": (ix, h) => ix.onTab(h, 7, { url: "https://example.com/" }),
+    "leaving its tab": (ix, h) => ix.leftTab(h),
+};
+
+test("the statuses these rows go through are every status of the contract", () => {
+    const src = readFileSync(new URL("../src/session/session-host.ts", import.meta.url), "utf8");
+    const line = /export type SessionStatus = ([^;]+);/.exec(src)[1];
+    assert.deepEqual([...line.matchAll(/"(\w+)"/g)].map((m) => m[1]).sort(), Object.keys(RESTORES_AS).sort());
+});
+
+for (const kind of ["agent", "chat"]) for (const [status, want] of Object.entries(RESTORES_AS)) {
+    test(`a saved ${kind} session listed as ${status} restores as ${want}, and stays so when its row changes`, () => {
+        for (const [what, change] of Object.entries(REFRESHES)) {
+            const ix = index(), h = "aaaa0031";
+            ix.restore([{ summary: { id: { runtime: "local", hash: h }, kind, status, createdTs: 500, lastTs: 900, pendingApprovals: 0, saved: true, task: "t" }, count: 3 }]);
+            assert.equal(ix.get(h).status, want);
+            change(ix, h);
+            assert.equal(ix.get(h).status, want, `after ${what}`);
+        }
+    });
+}
+
+test("a restored session that stopped at its step limit runs again on its next step, and then ends as that turn did", () => {
+    const ix = index(), h = "aaaa0032";
+    ix.restore([{ summary: { id: { runtime: "local", hash: h }, kind: "agent", status: "capped", createdTs: 500, lastTs: 900, pendingApprovals: 0, saved: true, task: "t" }, count: 3 }]);
+    ix.ingest(step(h, 2, { ts: 901 }), bg());
+    assert.equal(ix.get(h).status, "running");
+    ix.ingest(result(h, { steps: 2, ts: 902 }), bg());
+    assert.equal(ix.get(h).status, "done");
+});
+
+test("UPGRADE: a row the build before this one stored for a run at its step limit is still at its step limit after its tasks are read back", () => {
+    const stored = JSON.parse('{"id":{"runtime":"local","hash":"aaaa0001"},"kind":"agent","status":"capped","createdTs":900,"lastTs":900,"pendingApprovals":0,"saved":true,"task":"find the price","model":"m"}');
+    const ix = index();
+    ix.restore([{ summary: stored, count: 2 }]);
+    assert.equal(ix.setBackground("aaaa0001", { running: 0, waiting: 1, noTab: true })?.status, "capped");
 });
 
 // --- nested asks: a gate raised inside a running step (src/sw/sw-asks.ts) ---

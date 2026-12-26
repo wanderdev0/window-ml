@@ -248,10 +248,47 @@ on real captured output in its PR.
     value, [`sw-shell-call.ts`](../../src/sw/sw-shell-call.ts) `peekTail`, and the task messages);
   - a resumed run's history ([`forModelHistory`](../../src/sw/sw-scrub.ts)), so a value registered after a session
     was stored is scrubbed from what a resumed model is sent, though the stored session still holds it;
+  - a live run's or worker chat's history, when the registry changes while it is live: right before EVERY request to the
+    model, a retry included, the registry's list is compared with the one the history was last masked under, with nothing
+    awaited between the comparison and the send. The same list sends the history as it is. Another list masks it first:
+    every string, at any depth, field names included, of every message but a turn a person or a page sent. Only a
+    message's role and its worker's mark are left out, and its images, which go unchanged and are not decoded. The field
+    names the code itself reads, a message's and its calls', are never renamed; when two names of one object mask to one
+    text, the later one's value is kept. A removed registration changes the list and restores nothing.
+    - *In a tool call's name or id* a masked value reads `REDACTED_<NAME>`, since those fields take no brackets; a long
+      one is cut and ends in a short code. The same text always reads the same, so a call keeps its result.
+    - *Who wrote a message* decides, never its role. The worker marks the user-role messages it writes (`by: "worker"`: a
+      task's result, a notice, a tool's images), and those are masked. The mark is set by worker code alone, is dropped
+      from what a sender supplies, and is in no request to a backend, no `ml.current.messages` and no history handed to a
+      page. An unmarked turn in the worker's own stored run is one that was sent, and it stays as it was sent.
+    - *A task's result and a notice* are masked when they join the history, before they are drawn in the transcript.
+      *A chat's system text* is masked like its history, from the first request on.
+    - *A history supplied with a start* says nothing of who wrote it. A page's is replaced by the worker's own. In an
+      extension page's, a user message stays as it is only when its text is a turn the worker holds as sent for that run;
+      any other is masked, so with no stored run every earlier one is.
+    - *A run* is masked once, in its own history, as a resumed one is, so its later requests cost nothing more. The saved
+      history and what is exported from it then show the marker in steps the model was sent with the value earlier; the
+      run log records the change (`secrets`/`history-masked`: the step and how many messages changed, no name, no
+      value). *A worker chat* is masked on copies, before the turn's `chat` event, so the event holds what was sent; the
+      stored chat is not rewritten.
+    - *A registry that changed and cannot be read* holds the request: nothing is sent, a retry's wait ends, and the turn
+      ends as a failed one, its finished steps kept, so Retry asks the same step again and runs no tool twice. The person
+      reads what to repair; a page's run answers "The request was not sent." The run log records `secrets`/`step-held`.
+      An unreadable registry whose list has not changed holds nothing: that history is masked under every value known.
+      A registry that has not been read at all (the store's read failed and no list is known) holds the request, for a
+      history begun in that state too: no value is known to mask it under.
+    - *Limits.* A value registered after a person or a page sent it stays in that turn, with whatever was folded into it
+      (a page selection, a file's text): the turn's own scrub ran at its send. What was sent before the registration is
+      not taken back. A turn stored by an earlier version, which has no mark, is sent as it was stored:
+      that version kept task results and notices as user messages too, and those stay as they were sent. A
+      changed server URL or API key starts no new masking. Each change that alters the history costs one prompt-cache
+      miss, from the first altered message on;
   - the utility model's calls ([`forModelMessages`](../../src/sw/sw-scrub.ts), on `utilityCall`): a session's title,
     made from its task, and every `side.call`, in every role, on copies; the call is not sent when the registry cannot
     be read. A call a run makes to a separate model that reads an image has its text masked the same way, its images go
-    unchanged, and it is not sent when the registry cannot be read;
+    unchanged, and it is not sent when the registry cannot be read. A model call an extension page makes itself, outside a
+    run, a chat and the utility model, is sent as written: today that is only the settings' connection test, whose message
+    is a fixed text;
   - the run log's `key`, which keeps an error's raw text for extension pages: the registry's values are scrubbed from
     it, and the backend's own URL, key and filter stay there as today;
   - what the run keeps beside a tool result (`forStored`, the loop's `scrubStored`): the tool's Out render, which the
@@ -453,6 +490,16 @@ on real captured output in its PR.
   storage holds then, so two sent together both land. The body of every error and warning on the page is a fixed
   sentence of ours; its only variable part is the names of the entries that cannot be read, drawn as text. When the
   browser fails a read or a write, its own message is not shown.
+- **A value is typed in a dialog.** "Add secret" opens it, and so does "Enter again", with the name filled in. The value
+  is held by the open dialog only and leaves it once, in the `add` message. It stays in the field, hidden, while the add
+  runs and after a refusal; the field's text can be shown again only by the person's own press of the eye. Closing the
+  dialog in any way empties it, and a success closes it. Closing does not cancel an add that is running; if that add is
+  refused, the page says so with a title and the same fixed sentence, without the name.
+- **A name is never a secret's value.** Names are shown, so an `add` is refused when its name equals its own value or the
+  value of a stored entry, and when its value equals a stored entry's name. The comparison is equality only. The page
+  holds no stored value, so it checks the typed pair and the stored names, and the worker checks all of it. The refusal
+  of a name is drawn without the name. An entry that cannot be read has no value to compare. A pair stored by an older
+  build stays, is scrubbed as before and can be removed.
 - **A value is stored only when all its forms can be built.** An `add` whose value holds half of a surrogate pair is
   refused, on the page and in the worker, before anything is written. A change builds the substitutions of the list it
   would store before it stores it, so no change leaves a stored entry that the scrub does not match. Chrome's storage
@@ -1034,7 +1081,8 @@ does; Shane's line that a default-held value must never reach the model without 
   the option is shape-only, so a page-started call is rejected until the store can be read. A remote host (the web
   build, the phone) gets the same rejection from the runtime and shows it with a retry. In the first build a remote
   person has no per-value override; the only override is the runtime's `scrubPersonInput` setting, changed on the
-  computer.
+  computer. When it is the extension's SETTINGS that cannot be read, nothing can be sent as it is either, so the person's
+  error says that and names no option; a page reads the same text for both.
 - **Shared with the host's `looks_secret`, or separate?** Recommended: separate. `looks_secret`
   (`src/facts.rs` in window-ml-host) classifies a PATH by its components (`.env`, `id_*`, `*.pem`, `.ssh/`); the
   shape list classifies TEXT. One list would hold two kinds of rule. The shape list is shared within the extension
@@ -1927,6 +1975,7 @@ of 300,000) is faked like the preview.
 Three helpers apply it. `fakeStrings` fakes many strings in one call. `fakeValue` fakes a value's strings, an object's
 keys included, and its bytes value by value; with `wire`, it reads ML_WIRE form (`{ $bytes }`, the `{ "$": … }` wrap).
 `fakeToken` fakes a pointer's value (`worker-readonly-ml.ts`), all but its image, which is pixels.
+JSON text served to code is masked per string literal, in a stored table's cell and a workbook preview's too. BUILT.
 
 **Who is served, and through what.**
 
@@ -1966,10 +2015,14 @@ behind those places.
 6. *The offscreen document's table read* (`table-answer.ts`, `tableAnswerBytes`, the `value` branch, through
    `table-fake.ts` `fakeStoredTable`). The forms come from `FILES_SECRET_FORMS` under the client's key. The store keeps
    what the server sent: delimited text, Arrow (file or stream) or Parquet.
-   - *Delimited text* is faked in place with `fakeSecretBytes`.
+   - *Delimited text* is masked as served text (`fakeServedBytes`), a doubled double quote read as one: in place when it
+     holds no backslash, else in a copy.
    - *Arrow* is faked in place. apache-arrow's IPC reader hands out views onto the bytes it was given, and every fake
      has its value's byte length (a fake is drawn at the form's UTF-8 length, and a match that is not an occurrence
-     becomes as many `*` bytes), so each value is overwritten where it lies and no offset moves. A match never spans two
+     becomes as many `*` bytes), so each value is overwritten where it lies. A text cell is masked as served text, so one
+     holding JSON escapes can become shorter: the cells after it move down, the column's offsets with them, and the bytes
+     left at its end are zeroed. Offsets that were not read where they lie (their buffer alone is
+     compressed) cannot be moved, and such a column refuses the read when a cell becomes shorter. A match never spans two
      cells: text values are joined by NUL with no form holding NUL, and bytes are faked value by value, so a value split
      across two adjacent cells is not faked in either, which is the stated limit below, and no cell is changed by a
      match in its neighbour. Every column is decided by its Arrow TYPE (`table-fake.ts` `ARROW`), each type in exactly
@@ -1994,9 +2047,9 @@ behind those places.
    read. A stored table's preview, which the page held and the cell never read, is not shown.
 
 *Joining.* `fakeStrings` and the Arrow values are faked in one call over their text joined by U+0000, then split. A
-registered value may contain U+0000 (the registry refuses no character), so the join is made only when no form contains
-U+0000, and the split's count is checked. If either check fails, each string is faked alone. Arrow values are copied
-back by their offsets, not by a split, so a value holding a NUL byte keeps its place.
+registered value may contain U+0000 (the registry refuses no character), so the join is made only when no form and no
+string contains U+0000, and the split's count is checked. If either check fails, each string is faked alone, and so is each
+Arrow value, so one holding a NUL byte is still masked and keeps it.
 
 *Binary cells.* An Arrow Binary column, and a Parquet `BYTE_ARRAY` column with no string annotation (read as bytes,
 `utf8: false`), are faked value by value with `fakeSecretBytes`. Bytes cannot be joined, since any byte may occur.

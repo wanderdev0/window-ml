@@ -11,6 +11,7 @@
 // what the host already decided to run.  (exec's read-only fast-path is deliberately NOT here — exec is
 // page-context, so a forged "it's read-only" gains nothing the page couldn't already do; it stays a
 // page-side concern of the delegated exec path. See principle-adding-a-privileged-tool.)
+import type { AuthoredMessage } from "./message-author";
 import type { InFlightCall } from "./cut-call";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
 import type { AgentResult, ApprovalDecision } from "../contract/contract-agent";
@@ -45,6 +46,7 @@ export interface RunAgentConfig {
     stream?: boolean;              // opt-in live streaming: the model's thinking AND each tool's live output (ctx.stream)
     runId?: string;                // the run's hash — seeds the deterministic tool-token ids
     seqBase?: number;              // per-turn seq offset so a multi-turn run mints globally-unique token ids (see AgentLoopOptions.seqBase)
+    callUsages?: import("./current-usage").UsageSample[];   // this turn's calls so far, which the loop adds to — see AgentLoopOptions.callUsages
     tokenStore?: import("../pointers/token-pipe").TokenStore;
     labelMatch?: import("../contract").LexicalMetric;   // which lexical metric ranks a near-miss on a pointer label   // the SESSION's `@tool:` pointer store, so pointers span a handle's turns
     after?: "human";               // this turn's first request follows a person (a follow-up, Continue, Retry) — see AgentLoopOptions.after
@@ -89,7 +91,7 @@ export interface RunAgentHostDeps {
     tokenSink?(resolve: (ref: string, pipe?: string | string[], limits?: PipeLimits, mask?: (v: import("../pointers/token-pipe").TokenValue) => import("../pointers/token-pipe").TokenValue) => DerefRead): void;
     /** Receives the run's context snapshot function (agent-loop.ts `contextSink`), for `ml.current` in a read-only
      *  survey evaluated in the worker (sw-readonly.ts). */
-    contextSink?(snapshot: (extra?: { model?: string | null; log?: readonly import("../log/run-log").RunLogEvent[] }) => import("./current-context").CurrentSnapshot): void;
+    contextSink?(snapshot: (extra?: import("./current-context").CurrentExtra) => import("./current-context").CurrentSnapshot): void;
     /** Hold a stored value for this run's session (the value store; see AgentLoopOptions.claimValue). */
     claimValue?(key: string): void;
     /** The whole of a stored text this run holds (see AgentLoopOptions.readText). */
@@ -167,6 +169,19 @@ export interface RunAgentHostDeps {
 /** The origin of `url` for a "reused a grant" note, or the URL itself when it has none. */
 const originOf = (url: string): string => { try { return new URL(url).origin; } catch { return url; } };
 
+/**
+ * This turn's user message as the model is sent it, with its images: a fresh run's first turn (the page context, then the
+ * task), or what a resumed turn adds to its history. The worker stores the same message as the turn starts
+ * (sw-run-host.ts), so a run evicted before its first reply still has it.
+ * @param cfg the turn: its task, images and page context, and the history it continues, if any
+ * @returns the one message, or none when there is neither text nor an image (a.run() with no arg runs over what say() queued)
+ */
+export function turnUserMessage(cfg: Pick<RunAgentConfig, "task" | "pageContext" | "images" | "resumeMessages">): NeutralMessage[] {
+    const text = cfg.resumeMessages?.length ? cfg.task || "" : firstUserTurn(cfg.task || "", cfg.pageContext);
+    return (text || cfg.images?.length)
+        ? [{ role: "user", content: text, ...(cfg.images?.length ? { images: cfg.images } : {}) } as NeutralMessage] : [];
+}
+
 /** Run one agent task in the background, delegating tool execution to the page. This is the design-A
  *  counterpart of the page-side ml.agent loop; both share runAgentLoop's gate-before-execute invariant. */
 // Returns AgentResult WITHOUT `hash` (see runAgentLoop): the page-side ml.agent caller owns the
@@ -179,12 +194,8 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
     // starts with system + task.
     let built: NeutralMessage[] = [];
     const buildMessages = (task: string): NeutralMessage[] => {
-        // This turn's user message — carries native-vision composer images when present. Emitted only when
-        // there's text OR an image (a.run() with no arg + no image runs over what say() already queued).
         const resume = !!cfg.resumeMessages?.length;
-        const text = resume ? task || "" : firstUserTurn(task || "", cfg.pageContext);
-        const userTurn = (text || cfg.images?.length)
-            ? [{ role: "user", content: text, ...(cfg.images?.length ? { images: cfg.images } : {}) } as NeutralMessage] : [];
+        const userTurn = turnUserMessage({ ...cfg, task });
         built = resume && cfg.resumeMessages
             // Continue the handle's prior history. Ensure a system prompt heads it (an idle say() before the
             // first run() has none).
@@ -213,7 +224,8 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
             role: "user",
             content: shotTurnMessage(images.map(p => p.label).join(", "), images.length),
             images: images.map(p => p.image),
-        });
+            by: "worker",
+        } satisfies AuthoredMessage as NeutralMessage);
     };
 
     const loopDeps: AgentLoopDeps = {
@@ -320,7 +332,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         pushToolImages: pushToolImages as AgentLoopDeps["pushToolImages"],
         // Mid-run steering: drain the SW-side inbox (a.say() → INJECT_MESSAGE) and inject as user turns.
         drainInbox: deps.drainInbox,
-        pushUser: (messages, text, images) => (messages as NeutralMessage[]).push({ role: "user", content: text, ...(images?.length ? { images } : {}) }),
+        pushUser: (messages, text, images, by) => (messages as NeutralMessage[]).push({ role: "user", content: text, ...(images?.length ? { images } : {}), ...(by ? { by } : {}) } satisfies AuthoredMessage as NeutralMessage),
         // Wrap emit to checkpoint the live history at the step's thought (an emit with no seq: the reply is not pushed yet).
         // The call in flight is named by `runTool`, once the call runs; a result's checkpoint is `pushToolResult`'s. The
         // START, the DONE and a stream delta (all carry a seq) write nothing.
@@ -333,7 +345,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         toolThrew: deps.toolThrew,
         subcallTokens: deps.subcallTokens,   // this turn's delegated vision sub-call tally (background-accumulated)
     };
-    return runAgentLoop(cfg.task, { tools: cfg.tools, maxSteps: cfg.maxSteps, signal: deps.signal, unattended: cfg.unattended, toolTokens: cfg.toolTokens, runHash: cfg.runId, seqBase: cfg.seqBase, after: cfg.after, stream: cfg.stream, ...(cfg.origin ? { origin: cfg.origin } : {}), tokenStore: cfg.tokenStore, labelMatch: cfg.labelMatch, tokenSink: deps.tokenSink, contextSink: deps.contextSink, claimValue: deps.claimValue, readText: deps.readText, pipeMask: deps.pipeMask, renderPages: deps.renderPages }, loopDeps)
+    return runAgentLoop(cfg.task, { tools: cfg.tools, maxSteps: cfg.maxSteps, signal: deps.signal, unattended: cfg.unattended, toolTokens: cfg.toolTokens, runHash: cfg.runId, seqBase: cfg.seqBase, callUsages: cfg.callUsages, after: cfg.after, stream: cfg.stream, ...(cfg.origin ? { origin: cfg.origin } : {}), tokenStore: cfg.tokenStore, labelMatch: cfg.labelMatch, tokenSink: deps.tokenSink, contextSink: deps.contextSink, claimValue: deps.claimValue, readText: deps.readText, pipeMask: deps.pipeMask, renderPages: deps.renderPages }, loopDeps)
         .then(result => ({ result, messages: built }), (err) => { throw withTurnHistory(err, built); });
 }
 

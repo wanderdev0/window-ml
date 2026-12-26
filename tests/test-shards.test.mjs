@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL, GENRES } from "../scripts/test-genres.mjs";
 import {
-    DEFAULT_MS, SHARD_COUNT, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, fileSums, loadWeights, parseShard, partition, slimTimings, weightOf,
+    DEFAULT_MS, SHARD_COUNT, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, fileSums, loadWeights, parseShard, partition, slimTimings, slowestFirst, weightOf,
 } from "../scripts/test-shards.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -85,6 +85,13 @@ test("heaviest first: a shard's total is within one heaviest file of the lightes
     assert.ok(Math.max(...sums) - Math.min(...sums) <= heaviest, `shard sums ${sums.join(", ")} differ by more than ${heaviest} ms`);
 });
 
+test("slowestFirst: by measured weight, a file without one by the default, equal weights by name", () => {
+    const w = { default: 2000, files: { "tests/slow.test.mjs": 9000, "tests/quick.test.mjs": 2100 } };
+    const given = ["b.test.mjs", "quick.test.mjs", "a.test.mjs", "slow.test.mjs"];
+    assert.deepEqual(slowestFirst(given, w), ["slow.test.mjs", "quick.test.mjs", "a.test.mjs", "b.test.mjs"]);
+    assert.deepEqual(given[0], "b.test.mjs", "the list given is left as it was");
+});
+
 test("parseShard accepts i/n in range and refuses anything else", () => {
     assert.deepEqual(parseShard("1/3"), { index: 1, total: 3 });
     assert.deepEqual(parseShard("3/3"), { index: 3, total: 3 });
@@ -134,6 +141,11 @@ test("fileSums and buildWeights: sums per file per artifact, p90 across artifact
     assert.deepEqual(Object.keys(buildWeights([t1, t2])).sort(), ["about", "default", "files"]);
     assert.equal(buildWeights([t1, t2]).files["tests/b.test.mjs"], 2705, "2000 ms default floor: b is listed, a is not");
     assert.equal(buildWeights([t1, t2]).files["tests/a.test.mjs"], undefined);
+});
+
+test("buildWeights leaves out a harness that defines its importers' tests: it is no test file", () => {
+    const rows = ["tests/some-ui-harness.mjs", "tests/a.test.mjs", "tests/b.test.js"].map((file) => JSON.stringify({ file, name: "a row", ms: 9000 }));
+    assert.deepEqual(buildWeights([rows.join("\n")]).files, { "tests/a.test.mjs": 9000, "tests/b.test.js": 9000 });
 });
 
 // --- tests.yml: the shards, the one typecheck, and the gate under the required name ---
@@ -196,8 +208,8 @@ test("`test.mjs --shard=k/3` runs shard k's files and no other, for every k", ()
     const probe = path.join(dir, "probe.cjs");
     writeFileSync(probe, [
         'const fs = require("node:fs");',
-        'if (process.env.SHARD_PROBE_OUT && process.execArgv.includes("--test")) {',
-        '    fs.writeFileSync(process.env.SHARD_PROBE_OUT, JSON.stringify(process.argv.slice(1)));',
+        'if (process.env.SHARD_PROBE_OUT && /run-test-files\\.mjs$/.test(process.argv[1] ?? "")) {',
+        '    fs.writeFileSync(process.env.SHARD_PROBE_OUT, JSON.stringify(process.argv.slice(2)));',
         '    process.exit(0);',
         '}',
     ].join("\n"));
@@ -206,13 +218,16 @@ test("`test.mjs --shard=k/3` runs shard k's files and no other, for every k", ()
             const out = path.join(dir, `shard-${k}.json`);
             const env = { ...process.env, TEST_SLOT: "off", NODE_OPTIONS: `--require ${probe}`, SHARD_PROBE_OUT: out };
             delete env.NODE_TEST_CONTEXT;
-            const r = spawnSync(process.execPath, [path.join(ROOT, "scripts", "test.mjs"), `--shard=${k}/${SHARD_COUNT}`], {
+            const r = spawnSync(process.execPath, [path.join(ROOT, "scripts", "test.mjs"), `--shard=${k}/${SHARD_COUNT}`, "--jobs", "3"], {
                 cwd: ROOT, encoding: "utf8", timeout: 20000, env,
             });
             assert.equal(r.status, 0, `test.mjs --shard=${k}/${SHARD_COUNT} exited ${r.status}: ${r.stderr}`);
             assert.match(r.stdout, new RegExp(`shard ${k}/${SHARD_COUNT}`), `the run labels itself as shard ${k}`);
-            const ran = JSON.parse(readFileSync(out, "utf8")).map((f) => f.replace(/^tests\//, ""));
+            const given = JSON.parse(readFileSync(out, "utf8"));
+            assert.ok(given.includes("--jobs=3"), "the worker count reaches the runner");
+            const ran = given.filter((a) => !a.startsWith("--")).map((f) => f.replace(/^tests\//, ""));
             assert.deepEqual([...ran].sort(), [...bins[k - 1]].sort(), `shard ${k} runs exactly its own files`);
+            assert.deepEqual(ran, slowestFirst(bins[k - 1], loadWeights()), `shard ${k} gives its slowest files first`);
         }
     } finally {
         rmSync(dir, { recursive: true, force: true });

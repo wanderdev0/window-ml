@@ -141,6 +141,18 @@ test("reporter: a real node:test child yields a file wall time that includes a l
     assert.ok(f.wall - f.sumTop > 500, `wall ${f.wall} sum ${f.sumTop}`);
     rmSync(d, { recursive: true, force: true });
 });
+test("reporter: a test that a helper module declares counts for the file that ran it", () => {
+    const d = realpathSync(tmp());
+    writeFileSync(path.join(d, "rows.mjs"), `import { test } from "node:test"; export const row = (n) => test(n, () => new Promise((r) => setTimeout(r, 300)));\n`);
+    writeFileSync(path.join(d, "a.test.mjs"), `import { test } from "node:test"; import { row } from "./rows.mjs"; row("theirs"); test("own", () => {});\n`);
+    const out = path.join(d, "o.jsonl");
+    spawnSync(process.execPath, ["--test", `--test-reporter=${path.join(ROOT, "scripts", "test-times-reporter.mjs")}`, `--test-reporter-destination=${out}`,
+        path.join(d, "a.test.mjs")], { cwd: d, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "NODE_TEST_CONTEXT")) });
+    const files = [...parseRun(readFileSync(out, "utf8"), d).values()];
+    assert.deepEqual(files.map((f) => [f.file, f.tests.map((x) => [x.name, x.first])]), [["a.test.mjs", [["theirs", true], ["own", false]]]]);
+    assert.ok(files[0].sumTop > 250, `the helper's row is in the sum: ${files[0].sumTop}`);
+    rmSync(d, { recursive: true, force: true });
+});
 test("reporter: a real node:test child charges a top-level before() to the first top-level test, which is marked first", () => {
     const d = realpathSync(tmp());
     const rows = (name, body) => {

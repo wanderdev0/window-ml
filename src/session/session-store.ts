@@ -242,6 +242,8 @@ export interface SessionStoreBackend {
      * ({@link carryNsDropped}).
      */
     noteNsDropped(hash: string, record: NsDropped): Promise<void>;
+    /** Put `next` of the stored payload in `hash`'s `runmeta`, in one transaction with its read; nothing when there is none. */
+    rewritePayload(hash: string, next: (p: StartRunPayload) => StartRunPayload): Promise<void>;
     /** a session's row, events, history and `runmeta`, all of it */
     remove(hashes: string[]): Promise<void>;
 }
@@ -327,6 +329,8 @@ export class SessionStore {
              *  over `budgetBytes`/`maxSessions`. `Infinity` for either means no cap of that kind. */
             limits?: () => { budgetBytes: number; maxSessions: number };
             now?: () => number;
+            /** Every payload read from this store goes through it before it is handed on, a move to the archive's too (sw-file-deletes.ts). */
+            payloadRead?: (hash: string, payload: StartRunPayload) => Promise<StartRunPayload>;
             /** hashes that must survive an eviction: what a page has open */
             protect?: () => readonly string[];
             /**
@@ -491,7 +495,8 @@ export class SessionStore {
         // "how old is this" put the eviction order and the list order out of step. Seeding a new row with `now`
         // instead is the version of this that looks right and is not — every row then reads as "just now", so the
         // oldest session evicted is whichever the worker happened to see first.
-        row.lastTs = Math.max(row.lastTs, summary.lastTs ?? 0, event.ts ?? 0) || now;
+        // A worker's note is no activity (the index leaves `lastTs` alone for it too), so its stamp is left out.
+        row.lastTs = Math.max(row.lastTs, summary.lastTs ?? 0, (event as { kind: string }).kind === "agent-note" ? 0 : event.ts ?? 0) || now;
         this.rows.set(hash, row);
         const queue = this.pending.get(hash) ?? [];
         queue.push(event);
@@ -584,6 +589,25 @@ export class SessionStore {
     }
 
     /**
+     * Change the payload a session would be continued from, wherever it is held: queued, on a row not yet upgraded, or in
+     * `runmeta`. Inside the write lock, so a history write cannot put the old one back. A session this store does not hold
+     * is left alone. Rejects when the stored copy could not be written, so the caller can do it again.
+     */
+    async rewritePayload(hash: string, next: (p: StartRunPayload) => StartRunPayload): Promise<void> {
+        await this.open();
+        const work = this.flushing.then(async () => {
+            const row = this.rows.get(hash);
+            if (!row) return;
+            const queued = this.queuedHistory.get(hash);
+            if (queued?.kind === "agent" && queued.payload) this.queuedHistory.set(hash, { ...queued, payload: next(queued.payload) });
+            if (row.history && !row.form && !(await this.migrateRow(row))) throw new Error("the saved session could not be rewritten");
+            await this.backend.rewritePayload(hash, next);
+        });
+        this.flushing = work.catch((err) => this.opts.onError?.(err));
+        await work;
+    }
+
+    /**
      * The payload a saved run would be continued from, without reading its messages: which files an old chat holds is
      * asked at every path the files panel opens. Undefined for a chat, a run saved without one, or a session not held.
      */
@@ -594,11 +618,18 @@ export class SessionStore {
         const row = this.rows.get(hash);
         if (!row) return undefined;
         const near = this.queuedHistory.get(hash) ?? row.history ?? (row.form ? await this.backend.runMeta(hash) : null);
-        return near?.kind === "agent" ? near.payload : undefined;
+        const p = near?.kind === "agent" ? near.payload : undefined;
+        return p && this.opts.payloadRead ? this.opts.payloadRead(hash, p) : p;
     }
 
     /** {@link history} without the lock, for what already runs inside it (an eviction moving a session to the archive). */
     private async readHistory(row: StoredSessionRow): Promise<SessionHistory | null> {
+        const h = await this.storedHistory(row);
+        return h?.kind === "agent" && h.payload && this.opts.payloadRead ? { ...h, payload: await this.opts.payloadRead(row.hash, h.payload) } : h;
+    }
+
+    /** A session's history as it is stored: what {@link readHistory} hands on once `payloadRead` has been over it. */
+    private async storedHistory(row: StoredSessionRow): Promise<SessionHistory | null> {
         const queued = this.queuedHistory.get(row.hash);
         if (queued) return queued;
         if (row.history) return row.history;
@@ -969,6 +1000,20 @@ export function indexedDbBackend(factory: IDBFactory = indexedDB): SessionStoreB
                 store.put({ ...(old ?? { kind: "agent" }), nsDropped: record }, hash);
             };
             await finished;
+        },
+        async rewritePayload(hash, next) {
+            const d = await open();
+            const tx = d.transaction(RUNMETA, "readwrite");
+            const finished = committed(tx);
+            let why: unknown;
+            const store = tx.objectStore(RUNMETA);
+            const get = store.get(hash);
+            get.onsuccess = () => {
+                const old = get.result as RunMeta | undefined;
+                if (old?.kind !== "agent" || !old.payload) return;
+                try { store.put({ ...old, payload: next(old.payload) }, hash); } catch (e) { why = e; tx.abort(); }
+            };
+            await finished.catch((e) => { throw why ?? e; });   // an abort of our own carries no reason
         },
         async events(hash) {
             const d = await open();

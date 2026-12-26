@@ -51,7 +51,7 @@ export const SH_LIFT_REASONS = [
     "a spread argument",
     "a statement before the function that is not a const",
     "a string's length",
-    "an index into a list other than argv, or not by a constant",
+    "an index other than argv[n] with n a whole number written in the code",
     "an unanchored regex",
     "endsWith other than a host's subdomain",
     "has of an operation or kind the rule language does not know",

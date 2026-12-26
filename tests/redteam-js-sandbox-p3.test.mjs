@@ -40,10 +40,13 @@ const OUTSIDE = "let n = 0; for (let i = 0; i < 3; i++) { n += i; } return n";
 
 let wireSeq = 0;
 /** One `ml` call from a played cell; its answer is the final one (a nested ask can hold it for the cell's room). */
-const mlCall = (bg, client, run, member, args = [], cap = 30000) => Promise.race([
-    bg.send({ type: "ML_CALL", client, run, seq: ++wireSeq, call: member, args }, OFFSCREEN),
-    new Promise((_, rej) => setTimeout(() => rej(new Error(`ml.${member} from the cell was not answered within ${cap} ms`)), cap)),
-]);
+const mlCall = (bg, client, run, member, args = [], cap = 30000) => {
+    let late;
+    return Promise.race([
+        bg.send({ type: "ML_CALL", client, run, seq: ++wireSeq, call: member, args }, OFFSCREEN),
+        new Promise((_, rej) => { late = setTimeout(() => rej(new Error(`ml.${member} from the cell was not answered within ${cap} ms`)), cap); }),
+    ]).finally(() => clearTimeout(late));
+};
 
 /**
  * A worker with the offscreen document played and NO gate answered for the test: the test sees every card and nested
