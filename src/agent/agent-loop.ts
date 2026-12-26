@@ -36,6 +36,7 @@ import { pageSpans, runPipe, type PipeLimits } from "../pointers/text-pipe";
 import { fileKindSaid, fileRef, fileSections, firstRead, isTextFile, LOOK_DOC_PAGES_MAX, quoteName } from "../pointers/file-pointer";
 import { FILE_PREFIX } from "../pointers/token-prefixes";
 import type { PdfDoc } from "../pdf/pdf-read";
+import { EMPTY_TEXT } from "../tools/tool-answer";
 import { CITABLE_TOOLS } from "../tools/tool-params";
 import { WORKER_BUILTINS } from "../tools/tool-registry";
 import { tableLiterals } from "../python/table-literals";
@@ -51,7 +52,7 @@ export interface ToolMeta { name: string; requiresApproval?: boolean; capabiliti
 // executor's world (page-side for the delegated path) so the emitter can show a rendered In/Out.
 // `image` is a screenshot a vision tool (native `look`) captured — INLINE VISION: it's injected into
 // the model's next turn as a user image (via pushToolImages) so the model reasons over the real pixels.
-export interface ToolRunResult { result: string; elements?: unknown[]; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; image?: string; imageLabel?: string; images?: { image: string; label?: string }[]; feedback?: ToolFeedback; reused?: import("../contract").ReusedGrant[]; remoteMs?: import("../contract").RemoteTiming;
+export interface ToolRunResult { result: string; /** The loop's own: the tool answered "", and `result` is the sentence that says so. */ saidEmpty?: true; elements?: unknown[]; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; image?: string; imageLabel?: string; images?: { image: string; label?: string }[]; feedback?: ToolFeedback; reused?: import("../contract").ReusedGrant[]; remoteMs?: import("../contract").RemoteTiming;
     /** The `ml.sh` calls the step made (the worker sets it; ShCallSpan). */
     shCalls?: import("../contract").ShCallSpan[];
     /** The `ml.sh` calls of the step a policy refused, and how many more there were (the worker sets both). */
@@ -243,9 +244,11 @@ export function clipThrownAfterScrub(text: string, cuts: readonly RedactionCut[]
 
 /** A tool result whose `result` is the text the model reads. The host's answer can carry anything (a page's
  *  envelope, a read-only survey's value), and one that cannot be made a string throws HERE, inside the step that
- *  produced it, where the throw is an error result or a gate rather than the run's end. */
+ *  produced it, where the throw is an error result or a gate rather than the run's end. An empty string is said in
+ *  words ({@link EMPTY_TEXT}): a blank tool message reads as one that got lost. */
 function withText(r: ToolRunResult): ToolRunResult {
-    return typeof r?.result === "string" ? r : { ...r, result: String(r?.result) };
+    const text = typeof r?.result === "string" ? r.result : String(r?.result);
+    return text === r?.result && text ? r : { ...r, result: text || EMPTY_TEXT, ...(text ? {} : { saidEmpty: true as const }) };
 }
 
 /** The machine's devices and memory for chat_metadata, in GiB like every other memory figure. One line per device
@@ -827,7 +830,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // was a paragraph of instructions above and below the data a reader wanted. The raw view keeps it all.
             // A minted reduction's pointer holds `text` alone, which is what a view compiled over it read: the embed draws
             // against that, not the result with its header.
-            return { result: `${head}\n\n${text}${derived}${soft}${pin}`, renderOut: derefRender(text), ...(derived ? { viewCopy: text } : {}), ...(took ? { scrubbed: took } : {}) };
+            // A pointer that holds "" reads as the sentence, as the call it names did; a pipe that matched nothing does not.
+            const shown = text || (read("") === "" ? EMPTY_TEXT : "");
+            return { result: `${head}\n\n${shown}${derived}${soft}${pin}`, renderOut: derefRender(text), ...(derived ? { viewCopy: text } : {}), ...(took ? { scrubbed: took } : {}) };
         } catch (e) {
             // Any stage that fails throws with an actionable message — the pipe dialect's existing contract.
             // Surface it verbatim so the model corrects the pipe rather than abandoning the pointer.
@@ -1474,6 +1479,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 // `capture` when the panel's copy dropped a middle part: the pointer keeps one contiguous piece (contract-render.ts).
                 // An exec that printed nothing and RETURNED a long value has only `value`: without it, a cut return value
                 // got a pointer holding exactly the clipped part the model already had, and no note saying it was cut.
+                // The sentence for an empty answer is said to the model; the pointer holds the value itself. An exec's
+                // text can carry a heading or a note beside it, so there the cell's own value tells.
+                const empty = !!tr?.saidEmpty || (r?.type === "exec-out" && r.value === "" && !r.stdout && !r.error);
                 const fuller = fullerOutCopy(r);
                 const full = fuller && fuller.length > result.length ? fuller : undefined;
                 if (full) heldChars = full.length;
@@ -1484,7 +1492,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 const image = tr?.image
                     ?? (r?.type === "image" ? r.src : r?.type === "look" ? r.image : r?.type === "python-out" ? r.image : undefined);
                 const latex = r?.type === "python-out" && r.latex && r.value != null ? String(r.value) : undefined;
-                tokenStore.note({ id: tokenId, tool: call.name, kind, out: result, ...(full ? { full } : {}), ...(image ? { image } : {}), ...(latex ? { latex } : {}), ...(label ? { label } : {}), ...(cite ? { citeKey: cite } : {}), in: JSON.stringify(args), t: Date.now(), step, seq: (opts.seqBase ?? 0) + s, ...(tbl ? { table: tbl } : {}), ...(value ? { value } : {}) });
+                tokenStore.note({ id: tokenId, tool: call.name, kind, out: empty ? "" : result, ...(full ? { full } : {}), ...(image ? { image } : {}), ...(latex ? { latex } : {}), ...(label ? { label } : {}), ...(cite ? { citeKey: cite } : {}), in: JSON.stringify(args), t: Date.now(), step, seq: (opts.seqBase ?? 0) + s, ...(tbl ? { table: tbl } : {}), ...(value ? { value } : {}) });
                 tokenRenders.push({ id: tokenId, tool: call.name, render: tr?.renderOut, result });   // → res.outputs (only if CITED)
             } catch (e) {
                 threw(call.name, "run", e);
