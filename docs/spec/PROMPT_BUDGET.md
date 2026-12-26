@@ -972,3 +972,18 @@ Nothing is added to a request. Two answers to a `navigate` of a run with no tab,
 
 - No tab opened, since the person's move waits: 149 characters.
 - The tab opened while the person asked: 201 characters and the URL, where the usual answer is 103 and the URL.
+
+## 2026-12-26: what `propose_policy` says about how long a rule lasts (`src/tools/propose-policy-tool.ts`)
+
+Nothing is added to a request: the tool's description and parameters do not change. The texts below are paid once, by the
+call they answer. Characters, counted from the strings.
+
+| Text | Change |
+| --- | --- |
+| An added rule: "Added for this session: …" | +4 |
+| A repeated rule: "this session already held the rule …" | +5 per repeated rule |
+| A rule that does not lift: "an index other than argv[n] with n a whole number written in the code" | +11 |
+
+- "Session" is the word `propose_files_rule` and the cards use for the same lifetime.
+- The tool's `summary` changes too (8 characters shorter). It is the step's tooltip and a line of the export's tool list,
+  and no request carries it.
