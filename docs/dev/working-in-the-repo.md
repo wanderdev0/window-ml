@@ -774,10 +774,11 @@ you are replacing.
 The incidents behind the rules above, one line each; the full story is in the section named.
 
 - **`core.hooksPath` does not clone, and its absence is silent.** (Builds, bundles and tests)
-- **Six absences are silent:** `node_modules`, `pyodide-wheels/` (`No module named 'numpy'` at run time),
+- **Seven absences are silent:** `node_modules`, `pyodide-wheels/` (`No module named 'numpy'` at run time),
   `pyodide-core/` (stock Pyodide; the fork's tests skip), `.env`
-  (`USE_ENV=1` dies on ENOENT), the `wmlhub` binary (thirty hub tests SKIP; `npm run fetch-hub`) and the
-  `wmlhost` binary (ml-sh-host.spec SKIPs; `npm run fetch-host`). (Builds,
+  (`USE_ENV=1` dies on ENOENT), the `wmlhub` binary (thirty hub tests SKIP; `npm run fetch-hub`), the
+  `wmlhost` binary (ml-sh-host.spec SKIPs; `npm run fetch-host`) and `gfm-reader/` (the export rows that read as
+  GitHub does skip; `npm run fetch-gfm-reader`). (Builds,
   bundles and tests)
 - **A FAILED build leaves `dist/` alone**, so a silenced failed build looks like a working one. (Builds, bundles and
   tests)

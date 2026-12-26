@@ -6,9 +6,11 @@ import assert from "node:assert";
 import { JSDOM } from "jsdom";
 import { Marked } from "marked";
 import { sameNode } from "./same-node.mjs";
+import { NO_GFM, readAsGitHub } from "./gfm-reader.mjs";
 import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before the import below
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
 const { serializeSessionJson } = await import("../src/sidebar/export/export-json.ts");
+const { markdown } = await import("../src/sidebar/format.ts");
 const { codeSpan, spanStands, withoutTags } = await import("../src/sidebar/export/export-text.ts");
 const ts = (await import("@ts-morph/common")).ts;
 import { readFileSync, readdirSync } from "node:fs";
@@ -162,7 +164,7 @@ const V = "**evil** <b data-evil>", CITED = "![](@tool:abc1234:out)";
 /** Pieces of Markdown that readers put together in different ways. */
 const PIECES = ["`", "``", "```", "~~~", "~~~~", "\n", "\n\n", "\n   ", "\n    ", "\n- ", "\n> ", "\n# ", "|", "\n|---|---|\n", "\n:-:\n", "\\", "x", " ", "\t", "\r", "\r\n", "\n1. ",
     "[a](", ")", "](", " \"", "https://x.example/", "www.x.example/", "<https://a.example/", ">", "[a](https://x.example/b)", "\\[a](/b)", "- ```", "1. ```js\n   ", "\n    ~~~\n    ", "\n```\n", "\n  ```\n", "\n```js\n",
-    "|a|b|\n|---|---|\n|", "[r]:", "][", "$", "\u00a0"];
+    "|a|b|\n|---|---|\n|", "[r]:", "][", "$", "$$", "\\(", "\\[", "\u00a0", "\u2003", "\f"];
 const SEED = 7;   // the same arrangements every run; change it to try others
 /** Arrangements of the pieces: `make(least, most)` joins that many. */
 function arranger(pieces) {
@@ -171,27 +173,46 @@ function arranger(pieces) {
     return { next, make: (least, most) => Array.from({ length: least + next(most - least + 1) }, () => pieces[next(pieces.length)]).join("") };
 }
 
+const TAIL = `\n\nEND\n\n\`\`\`\n${V}\n\`\`\`\n`;
+/** Arrangements of the model's words, each as the Markdown file writes it, with a code block after it. */
+function wordsArranged(count) {
+    const { make, next } = arranger([...PIECES, "<b data-evil>"]);
+    return Array.from({ length: count }, () => { const said = make(2, 13) + (next(2) ? "<b data-evil>" : "`<b data-evil>`"); return { said, md: withoutTags(said) + TAIL }; });
+}
+/** Whether a reader made a tag of the words, or took the code block after them for something else. */
+const letThrough = (html) => /<b data-evil>/.test(html) || !html.includes("<pre><code>**evil** &lt;b data-evil&gt;\n</code>");
+
 test("no arrangement of fences, code spans, links, addresses, lists, quotes and tables lets a tag of the model's words through, or a code block of theirs run on", () => {
-    const { make } = arranger([...PIECES, "<b data-evil>"]), bad = [];
-    for (let i = 0; i < 20000 && bad.length < 5; i++) {
-        const said = make(2, 13) + "<b data-evil>", html = new Marked().parse(`${withoutTags(said)}\n\nEND\n\n\`\`\`\n${V}\n\`\`\`\n`);
-        if (/<b data-evil>/.test(html) || !html.includes("<pre><code>**evil** &lt;b data-evil&gt;\n</code>")) bad.push(said);
-    }
-    assert.deepEqual(bad, [], `seed ${SEED}`);
+    const bad = wordsArranged(20000).filter(({ md }) => letThrough(new Marked().parse(md)));
+    assert.deepEqual(bad.slice(0, 5).map((x) => x.said), [], `seed ${SEED}`);
 });
 
-test("no arrangement around a cited value that stands in the sentence makes markup of the value", () => {
-    const { make, next } = arranger(PIECES), bad = [];
-    let stood = 0;
-    for (let i = 0; i < 40000 && bad.length < 5; i++) {
-        const before = make(1, 12), after = make(1, 8), value = ["**evil**", "**evil** | **evil**", "`**evil**", "\\ **evil**"][next(4)];
-        if (!spanStands(before, after, value, `${before}${CITED}${after}`)) continue;
-        stood++;
-        const words = before + codeSpan(value) + after;
-        for (const written of [words, withoutTags(words)]) if (/<strong>/.test(new Marked().parse(written))) bad.push([before, value, after]);
+test("the same arrangements, read by GitHub's reader", { skip: NO_GFM }, () => {
+    const all = wordsArranged(20000), html = readAsGitHub(all.map((x) => x.md));
+    assert.ok(readAsGitHub(["<b data-evil>" + TAIL]).every(letThrough), "control: a tag as it is gets through");
+    assert.deepEqual(all.filter((_, i) => letThrough(html[i])).slice(0, 5).map((x) => x.said), [], `seed ${SEED}`);
+});
+
+const VALUES = ["**evil**", "**evil** | **evil**", "`**evil**", "x ` **evil**", "\\ **evil**", "a$ **evil**", "a$$ **evil**", "a\\) **evil**", "a\\] **evil**"];
+/** Arrangements around a cited value, those where it stands in the sentence: the parts, and the words. */
+function citesArranged(count) {
+    const { make, next } = arranger(PIECES), out = [];
+    for (let i = 0; i < count; i++) {
+        const before = make(1, 12), after = make(1, 8), value = VALUES[next(VALUES.length)];
+        if (spanStands(before, after, value, `${before}${CITED}${after}`)) out.push({ parts: [before, value, after], words: before + codeSpan(value) + after });
     }
-    assert.ok(stood > 1000, `control: values stood in the sentence ${stood} times`);
-    assert.deepEqual(bad, [], `seed ${SEED}`);
+    assert.ok(out.length > 1000, `control: values stood in the sentence ${out.length} times`);
+    return out;
+}
+
+test("no arrangement around a cited value that stands in the sentence makes markup of the value", () => {
+    const bad = citesArranged(40000).filter(({ words }) => /<strong>/.test(new Marked().parse(withoutTags(words))) || /<strong>/.test(markdown(words, { math: true })));
+    assert.deepEqual(bad.slice(0, 5).map((x) => x.parts), [], `seed ${SEED}`);
+});
+
+test("the same arrangements around a cited value, read by GitHub's reader", { skip: NO_GFM }, () => {
+    const all = citesArranged(40000), html = readAsGitHub(all.map((x) => withoutTags(x.words)));
+    assert.deepEqual(all.filter((_, i) => /<strong>/.test(html[i])).slice(0, 5).map((x) => x.parts), [], `seed ${SEED}`);
 });
 
 /** Every string of a session's JSON export. */
@@ -215,6 +236,9 @@ const EDGES = (T) => ({
     "a backtick in a www address": "www.x.example/`" + T + "`",
     "a backtick in an address in angle brackets": "<https://a.example/`>" + T + "`",
     "a backtick in a mail address": "<a`b@c.example>" + T + "`",
+    "a no-break space after a bare address": "https://x.example/\u00a0`" + T + "`",
+    "an em space after a www address": "www.x.example/a\u2003`" + T + "`",
+    "a form feed after a bare address": "https://x.example/\f`" + T + "`",
     "a tag right after a bare address": "https://x.example/" + T,
     "a tag right after a www address": "www.x.example/" + T,
     "a backslash and a tag after a bare address": "https://x.example/\\" + T,
@@ -236,6 +260,11 @@ for (const [edge, said] of Object.entries(EDGES("<b data-evil>"))) test(`a tag o
     assert.ok(jsonStrings(run({ summary: said })).includes(said), "the JSON export holds the words as they were");
 });
 
+test("each of those shapes, read by GitHub's reader, holds no tag", { skip: NO_GFM }, () => {
+    const all = Object.entries(EDGES("<b data-evil>")), html = readAsGitHub(all.map(([, said]) => serializeSession(run({ summary: said })).md));
+    assert.deepEqual(all.filter((_, i) => /<b data-evil>/.test(html[i])).map(([edge]) => edge), []);
+});
+
 test("a reference in one place's words and its definition in another's: the tag between them is text", () => {
     const { md } = serializeSession(step({ thought: "[x][r`f] <b data-evil> `" }, { summary: "[r`f]: /u" }));
     assert.deepEqual(madeBy(parse(md)), []);
@@ -252,6 +281,7 @@ const GLUED = {
     "after an unmatched backtick": `it\`s ${CITED}`,
     "after an unmatched backtick on the line before": `it\`s\nso ${CITED}`,
     "at the start of a line, after an unmatched backtick on the one before": `it\`s\n${CITED}`,
+    "after an unmatched backtick and carriage returns": `it\`s\r\r${CITED}`,
     "after a backslash": `a \\${CITED} ok`,
     "after a backtick": `\`${CITED}`,
     "before a backtick": `${CITED}\` x`,
@@ -260,13 +290,18 @@ const GLUED = {
     "right after a bare address": `https://x.example/${CITED}`,
     "after an address behind an escaped bracket": `\\<https://a.example/>${CITED}`,
     "after an address in what is no link": `a](https://a.example/)${CITED}`,
+    "after a span of two backticks": `\`\`x\`\` is ${CITED}`,
+    "after a price": `costs $5 ${CITED} ok`,
+    "after two dollar signs": `$$ ${CITED} y`,
+    "after an opened inline formula": `\\( ${CITED}`,
+    "after an opened block formula": `\\[ ${CITED}`,
     "after an open fence": `\`\`\`\n${CITED}\n\`\`\`\n${CITED}`,
     "after typeset text holding a backtick": `$\`$ \` ${CITED}`,
     "in a table's cell": `| a | b |\n|---|---|\n| ${CITED} | c |`,
     "in a table whose lines end with a carriage return": `| a | b |\r|---|---|\r| ${CITED} | c |`,
     "in a table's cell after an open code span": `| a | b |\n|---|---|\n| \`x | y\` ${CITED} |`,
 };
-for (const [where, said] of Object.entries(GLUED)) for (const [kind, value, out] of [["a value", V], ["a value with a pipe", `p | ${V} | q`], ["a formula", `x ${V}`, { type: "python-out", latex: true, value: `x ${V}` }]]) test(`a cited result is text: ${kind} ${where}`, () => {
+for (const [where, said] of Object.entries(GLUED)) for (const [kind, value, out] of [["a value", V], ["a value with a pipe", `p | ${V} | q`], ["a value with a backtick", `x \` ${V}`], ["a value with a dollar sign", `a$ ${V}`], ["a value with two dollar signs", `a$$ ${V}`], ["a value that closes an inline formula", `a\\) ${V}`], ["a value that closes a block formula", `a\\] ${V}`], ["a formula", `x ${V}`, { type: "python-out", latex: true, value: `x ${V}` }]]) test(`a cited result is text: ${kind} ${where}`, () => {
     const s = citing(said, value, out), { md } = serializeSession(s);
     assert.ok(md.split("**evil**").length > 1, "control: the value is in the export");
     assert.deepEqual(rawBlocks(md)["Answer · raw (as the model wrote it)"], said, "the answer as it was, beside it");

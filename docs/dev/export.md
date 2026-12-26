@@ -62,7 +62,10 @@ is a code block holding the words byte for byte; it stands beside an answer when
 file changed a byte of it.
 
 A cited value is text. A short one stands in the sentence as a code span where one surely opens there, and otherwise in a
-code block of its own (`spanStands`), in both exports. `tests/export-outside.test.mjs` has a row for each place and shape.
+code block of its own (`spanStands`), in both exports. A value that holds a backtick or a pipe, or a formula's
+mark where the answer has one too, always gets the block. `tests/export-outside.test.mjs` has a row for each place and shape.
+The rows read the Markdown file with `marked` and with GitHub's own reader, cmark-gfm (`npm run fetch-gfm-reader`; the rows
+skip without it, and CI has it), and the print document with the reader that draws it.
 
 Three limits. A heading in an answer is a heading of the file, so an answer can write `## Step 9`. A bare address, a
 `www.` address, an `@name` or a `#number` in a line of text is still made a link by a reader that links those, such as

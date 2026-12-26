@@ -67,9 +67,10 @@ const TAG = /\\?<(?!(?:https?:|mailto:)[^\s<>`]*>)(?=\/?[a-z][a-z0-9:-]*(?:[\s/>
 /** Text with no tag in it. As an entity, since a bare address right before a tag would take a backslash as its own. */
 const noTags = (s: string): string => s.replace(TAG, "&lt;");
 
-/** What ends by itself: a link whose address holds nothing odd, and an address with no backtick up to the next space. A
+/** What ends by itself: a link whose address holds nothing odd, and an address with no backtick up to the next ASCII space,
+ *  the only kind that ends one for every reader. A
  *  bracket that only looks like a link's, or is escaped, leaves the address in it bare, so such a link needs the space too. */
-const WHOLE = /\]\((?![^)]*(?:\/\/|www\.))[^\s()<>"'`\\]*\)|(?:\]\([^\s()<>"'`\\]*\)|https?:\/\/|www\.)[^\s<`]*(?=\s)|(?<!\\)<(?:https?:|mailto:)[^\s<>`]*>/gi;
+const WHOLE = /\]\((?![^)]*(?:\/\/|www\.))[^\s()<>"'`\\]*\)|(?:\]\([^\s()<>"'`\\]*\)|https?:\/\/|www\.)[^\s<`]*(?=[ \t\r\n])|(?<!\\)<(?:https?:|mailto:)[^\s<>`]*>/gi;
 /** What could take a later backtick as its own: a link, an address, something in angle brackets. */
 const TAKES = /\]\(|\]\[|:\/\/|www\.|<[a-z/!?]/i;
 
@@ -162,6 +163,9 @@ export function withoutTags(md: string): string {
     return r.sure || !FENCE_RUN.test(words) ? r.text : r.text.split("\n").map((l) => `> ${l}`).join("\n");
 }
 
+/** What opens or closes a formula, which the print document reads before code. */
+const FORMULA = /\$|\\[()[\]]/;
+
 /**
  * Whether a value written as a code span can stand in the model's words and be one for every reader.
  * @param before the words it would follow, since the last block
@@ -170,11 +174,16 @@ export function withoutTags(md: string): string {
  * @param whole the whole answer, which says whether it holds a table
  */
 export function spanStands(before: string, after: string, value: string, whole: string): boolean {
-    const words = feeds(before), table = hasTable(feeds(whole));
-    if (/[`\\]$/.test(words) || after.startsWith("`") || (table && value.includes("|"))) return false;
-    const last = words.slice(words.lastIndexOf("\n") + 1);
+    const table = hasTable(feeds(whole));
+    // A lone carriage return ends a line for some readers and not for the print document's.
+    if (/[`\\]$|\r(?!\n)/.test(before) || after.startsWith("`")) return false;
+    // A pipe splits a table's cell, and readers part on what is a table; the print document's reader knows spans of one
+    // backtick only; and a formula from outside the value could end inside it.
+    if (/[`|]/.test(value) || before.split(/\n[ \t\r]*\n/).at(-1)!.includes("``")) return false;
+    if (FORMULA.test(value) && FORMULA.test(before + after + whole)) return false;
+    const last = before.slice(before.lastIndexOf("\n") + 1);
     // The value's own line is not blank, whatever stands before it.
-    return !read(`${words}x`, table).open && !TAKES.test(last.replace(WHOLE, ""));
+    return !read(`${before}x`, table).open && !TAKES.test(last.replace(WHOLE, ""));
 }
 
 /**
