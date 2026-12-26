@@ -106,7 +106,7 @@ import { compileView, heldValues, noteViewAsks, unreadErrorsNote, viewCallFor, v
 import { compileViewTool, COMPILE_VIEW_NOT_RUN, COMPILE_VIEW_PAGE_RUN } from "../tools/compile-view-tool";
 import { defineTool } from "../ml/ml-tool-factories";
 import { fetchFieldHint } from "../ml/fetch-field-hint";
-import { fsCallFor, withNoSpace } from "./sw-fs-call";
+import { fsCallFor, withDeletedSaid, withNoSpace } from "./sw-fs-call";
 import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-call";
 import { focusLineFor } from "./sw-focus";
 import { delegateSend, CHANNEL_GONE, refuseIfCrashed } from "./delegate-send";
@@ -513,7 +513,7 @@ export const GATED_TOOL_NAMES: ReadonlySet<string> = GATED_BUILTINS;
  * The keys a page's START_RUN may not set, at the payload's top level and inside its `rebuild` alike: the person's
  * fields and the sender's (`pageStartPayload`). One list for both levels, so a key added here is stripped at each.
  */
-export const PAGE_STRIPPED_KEYS = ["builtBy", "display", "files", "sends", "origin", "pageOrigin", "pageUrl", "inputScrubbed", "shell", "noTabTold", "nsToldAt", "startedBy", "functionSurface", "pageTools", "pageToolsShown", "pageToolsDropped"] as const;
+export const PAGE_STRIPPED_KEYS = ["builtBy", "display", "files", "deletedFiles", "sends", "origin", "pageOrigin", "pageUrl", "inputScrubbed", "shell", "noTabTold", "nsToldAt", "startedBy", "functionSurface", "pageTools", "pageToolsShown", "pageToolsDropped"] as const;
 
 /**
  * A shallow copy of `o` without any of `PAGE_STRIPPED_KEYS`.
@@ -528,7 +528,7 @@ function withoutPersonFields<T extends object>(o: T): T {
 
 /**
  * A page's START_RUN payload as the worker may trust it. A page's payload may ask for MORE gating, never less.
- * - Removed, the worker's to set, at the top level and inside `rebuild` alike (`PAGE_STRIPPED_KEYS`): `builtBy`, `display`, `files` (pointers naming value-store rows), `sends`,
+ * - Removed, the worker's to set, at the top level and inside `rebuild` alike (`PAGE_STRIPPED_KEYS`): `builtBy`, `display`, `files` (pointers naming value-store rows), `deletedFiles`, `sends`,
  *   `inputScrubbed` (a page's claim would spare a stored session's raw user turns the scrub on resume), `shell`,
  *   `noTabTold` (a page's claim would keep the no-tab note from its model), `nsToldAt` (a page's claim would keep a namespace loss from its model), `startedBy` (a page's claim would make its
  *   run read as the person's, `runStartedBy`), `functionSurface` (a page's claim would read as a run the worker assembled with the function surface on), `pageTools` and `pageToolsShown` (a page's claim would stand for what a tab offered a person's run) and `origin` (the PromptOrigin: a page could stamp its prompt as typed on an extension surface). Only the worker's own `hostRun` call
@@ -831,12 +831,13 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     const reachedP = (): StartRunPayload => ({ ...storedP(), stepBase: stepBase + runMaxStep, seqBase: seqBase + runMaxSeq });
     let lastSnap: Parameters<typeof persistRun>[1] | undefined;   // state: plumbing — the snapshot this turn stored last, which a drop of the run's page tools is written onto
     const checkpointRun = (snap: Parameters<typeof persistRun>[1]): ReturnType<typeof persistRun> => persistRun(runId, lastSnap = snap);
-    /** The last snapshot again, without the page tools the run just lost: a worker evicted before the next step does not give them back. */
+    /** The last snapshot again, without the page tools the run just lost: a worker evicted before the next step does not give them back.
+     *  Its files are the turn's as they are NOW: one the person deleted since that snapshot does not come back. */
     const storeDrop = (): void => {
         if (!lastSnap) return;
-        const { pageTools: _gone, ...kept } = lastSnap.p;
+        const { pageTools: _gone, files: _then, deletedFiles: _before, ...kept } = lastSnap.p;
         const dropped = pageToolsDropOf(runId);
-        void checkpointRun({ ...lastSnap, p: { ...kept, ...(dropped ? { pageToolsDropped: dropped } : {}) } });
+        void checkpointRun({ ...lastSnap, p: { ...kept, ...(p.files ? { files: p.files } : {}), ...(p.deletedFiles ? { deletedFiles: p.deletedFiles } : {}), ...(dropped ? { pageToolsDropped: dropped } : {}) } });
     };
     // Privacy mode (gate 6): a covered tab has no URL here, so nothing resolved against it reaches a result or a fetch.
     const tabUrlNow = (): string => pageUrlShown(tabId, p.pageUrl);
@@ -2085,7 +2086,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             const views = (await Promise.all(viewRecords)).filter((v): v is import("../contract").ViewRecord => !!v);
                             // A compile that failed and whose answer the script dropped: said here, or the run embeds a view that was never made.
                             const unread = unreadErrorsNote(viewAnswers, out.result);
-                            const spaced = { ...out, result: withNoSpace(out.result, fsCall?.noSpace()) + (unread ? `\n${unread}` : ""), ...(views.length ? { views } : {}) };
+                            const spaced = { ...out, result: withDeletedSaid(withNoSpace(out.result, fsCall?.noSpace()), fsCall?.deletedSaid() ?? []) + (unread ? `\n${unread}` : ""), ...(views.length ? { views } : {}) };
                             return shWaited >= 1000 ? { ...spaced, result: `${spaced.result}\n(ml.sh waited ${Math.round(shWaited / 1000)} s for the person to approve.)` } : spaced;
                                 },
                             }).catch((e) => { if (isoCell) cellEnded(isoCell, false); throw e; });

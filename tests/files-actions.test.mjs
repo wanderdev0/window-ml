@@ -100,7 +100,7 @@ async function openFolder(path) {
 const select = async (...keys) => { for (const [i, k] of keys.entries()) await click(row(k), i ? { ctrlKey: true, metaKey: /Mac/i.test(navigator.platform) } : {}); };
 /** The items of a row's ⋮ menu, opened; null when the row has no ⋮. */
 async function menuOf(path) {
-    const wrap = row(path).closest(".fp-row-wrap");
+    const wrap = row(path).closest(".fp-row-wrap, .fp-lrow");
     const button = wrap?.querySelector(".fp-more-btn");
     if (!button) return null;
     await click(button);
@@ -140,14 +140,21 @@ test("the offer table: every condition takes something away", () => {
         [{ shared: true }, none],
         [{ path: "agent" }, none],
         [{ path: "attached/3fa91c2" }, none],
-        [{ path: "attached/3fa91c2/in.txt" }, none],
+        [{ path: "attached/3fa91c2/in.txt" }, { rename: false, move: false, remove: true }],
+        [{ path: "attached/3fa91c2/in.txt", hidden: true }, { rename: false, move: false, remove: true }],
+        [{ path: "attached/3fa91c2/in.txt", mount: "disk" }, none],
+        [{ path: "attached/3fa91c2/in.txt", detail: false }, none],
+        [{ path: "attached/3fa91c2/in.txt", manageFiles: false }, none],
+        [{ path: "attached/3fa91c2/in.txt", shared: true }, none],
+        [{ path: "attached" }, none],
+        [{ path: "attached/3fa91c2/in.txt/deeper" }, none],
         [{ path: "" }, none],
         [{ path: "agent/../attached/x" }, none],
     ];
     for (const [over, want] of cases) assert.deepEqual(A.rowActions({ ...base, ...over }), want, JSON.stringify(over));
 });
 
-test("the row menu has the three items where they apply, and none under attached/", async () => {
+test("the row menu has the three items where they apply, and Delete alone of them under attached/", async () => {
     await panel();
     const labels = async (p) => { const m = await menuOf(p); const out = m?.map((b) => b.textContent) ?? null; if (m) await key(document.body, "Escape"); return out; };
     assert.deepEqual(await labels("agent/a.txt"), ["Hide from the model", "Rename…", "Move to…", "Delete…"]);
@@ -155,7 +162,7 @@ test("the row menu has the three items where they apply, and none under attached
     assert.ok(!(await labels("agent/secret.txt")).includes("Rename…"));
     assert.deepEqual(await labels("agent/twin\u00001\u00001795100000000\u00000"), ["Hide from the model"], "a shared name offers none of the three");
     await openFolder("attached");
-    assert.deepEqual(await labels("attached/3fa91c2"), ["Hide from the model"], "attached/");
+    assert.deepEqual(await labels("attached/3fa91c2"), ["Hide from the model", "Delete…"], "an attached file, drawn for its handle folder");
 });
 
 test("a runtime that manages no files offers nothing, by menu or key", async () => {
@@ -186,6 +193,105 @@ test("several rows: the bar and the menu offer what every one offers", async () 
     sameNode($(".fp-selmove"), null, "one is hidden");
     await select("agent/a.txt", "agent/twin\u00001\u00001795100000000\u00000");
     sameNode($(".fp-seldelete"), null, "one is shared");
+});
+
+// --- delete an attached file ---
+
+const ATTACHED = () => [
+    dir("attached", [dir("3fa91c2", [file("in.txt")]), dir("9b20e11", [file("fake.txt", { realName: "quarterly report.txt" })]), dir("c41d7a0", [file("keys.env", { hidden: true })])]),
+    dir("agent", [file("a.txt"), file("b.txt")]),
+];
+const bodyLines = () => $$(".chat-dialog .fdlg-body").map((p) => p.textContent);
+const PLACE = "Its place in the conversation will say it was deleted.", STAYS = "Text from it that is already in the conversation stays there.";
+/** A panel with `attached/` open over `ATTACHED`, in one view. */
+async function attachedPanel(mode = "tree", rt) {
+    await setup({ tree: ATTACHED(), ...(rt ? { rt } : {}) });
+    filesMode.value = mode;
+    root = await mount();
+    await openFolder("attached");
+}
+
+test("an attached file is deleted from its row in every view, by menu and by key, under its own path", async () => {
+    for (const mode of ["tree", "list", "grid"]) {
+        unmountAll();
+        await attachedPanel(mode);
+        const cell = () => row("attached/3fa91c2");
+        await fire(cell(), "contextmenu");
+        assert.deepEqual($$(".fp-menu .chat-menu-item").map((b) => b.textContent), ["Hide from the model", "Delete…"], mode);
+        await click($$(".fp-menu .chat-menu-item").at(-1));
+        await until(() => $(".chat-dialog"));
+        assert.equal($(".chat-dialog h2").textContent, "Delete in.txt?", "the file's name, not the handle folder's");
+        assert.deepEqual(bodyLines(), ["This removes it from the session. It can't be undone.", PLACE, STAYS], mode);
+        await click(button("Cancel"));
+        await frame(); await flush();
+        sameNode(document.activeElement, cell(), "the focus goes back to the row");
+        assert.deepEqual(sent(), []);
+        await select("attached/3fa91c2");
+        await key(cell(), "Delete");
+        await until(() => $(".chat-dialog"));
+        await click(button("Delete"));
+        await until(() => !row("attached/3fa91c2"));
+        sameNode(row("attached/3fa91c2") ?? null, null, "the handle folder goes with the file");
+        assert.deepEqual(sent(), ["delete attached/3fa91c2/in.txt"], mode);
+    }
+});
+
+test("an open handle folder offers no Delete in the tree; the file inside it does", async () => {
+    await attachedPanel();
+    const { requestFileGoTo } = await import("../src/sidebar/transcript/file-goto.ts");
+    requestFileGoTo(KEY, "attached/3fa91c2/in.txt");
+    await until(() => row("attached/3fa91c2/in.txt"));
+    const labels = async (p) => { const m = await menuOf(p); const out = m?.map((b) => b.textContent) ?? []; if (m) await key(document.body, "Escape"); return out; };
+    assert.ok(!(await labels("attached/3fa91c2")).includes("Delete…"), "a folder");
+    assert.ok((await labels("attached/3fa91c2/in.txt")).includes("Delete…"), "its file");
+    assert.ok(!(await labels("attached")).includes("Delete…"), "never attached itself");
+});
+
+test("a mixed selection is one dialog and one command a row, and says how many have a place", async () => {
+    await attachedPanel();
+    await openFolder("agent");
+    for (const [keys, lines] of [
+        [["attached/3fa91c2", "agent/a.txt"], ["This removes them from the session. It can't be undone.", "1 of them has a place in the conversation, which will say it was deleted.", STAYS]],
+        [["attached/3fa91c2", "attached/9b20e11", "agent/a.txt"], ["This removes them from the session. It can't be undone.", "2 of them have a place in the conversation, which will say they were deleted.", "Text from them that is already in the conversation stays there."]],
+        [["attached/3fa91c2", "attached/c41d7a0"], ["This removes them from the session. It can't be undone.", "1 of them is hidden from the model.", "Their places in the conversation will say they were deleted.", "Text from them that is already in the conversation stays there."]],
+        [["agent/a.txt", "agent/b.txt"], ["This removes them from the session. It can't be undone."]],
+    ]) {
+        await select(...keys);
+        sameNode($(".fp-selmove"), keys.every((k) => k.startsWith("agent/")) ? $(".fp-selmove") : null, "no Move with an attached file among them");
+        await click($(".fp-seldelete"));
+        await until(() => $(".chat-dialog"));
+        assert.deepEqual(bodyLines(), lines, keys.join());
+        await click(button("Cancel"));
+    }
+    await select("attached/9b20e11", "agent/a.txt");
+    await click($(".fp-seldelete"));
+    await until(() => $(".chat-dialog"));
+    await click(button("Delete"));
+    await until(() => !$(".chat-dialog"));
+    assert.deepEqual(sent().sort(), ["delete agent/a.txt", "delete attached/9b20e11/fake.txt"], "under the shown name");
+});
+
+test("a hidden attached file has Delete and no Download, and its dialog says it is hidden", async () => {
+    await attachedPanel("tree", reads());
+    await item("attached/c41d7a0", "Delete…");
+    await until(() => $(".chat-dialog"));
+    assert.deepEqual(bodyLines(), ["This removes it from the session. It can't be undone.", "It is hidden from the model.", PLACE, STAYS]);
+});
+
+test("nothing under attached/ offers Delete on a runtime that manages no files, or in a hub client's listing", async () => {
+    await attachedPanel("tree", runtime({ manageFiles: false }));
+    await select("attached/3fa91c2");
+    sameNode($(".fp-seldelete"), null);
+    await key(row("attached/3fa91c2"), "Delete");
+    sameNode($(".chat-dialog"), null);
+    unmountAll();
+    await setup({ tree: ATTACHED() });
+    host.filesDetail = false;
+    root = await mount();
+    await openFolder("attached");
+    await select("attached/3fa91c2");
+    sameNode($(".fp-seldelete"), null);
+    sameNode(await menuOf("attached/3fa91c2"), null);
 });
 
 // --- rename ---
@@ -836,8 +942,13 @@ test("under attached/ a file offers Hide and Download, and a row with only Downl
     root = await mount();
     await openFolder("attached");
     // A one-file handle folder is drawn as its file, under the folder's key.
-    assert.deepEqual(await labelsOf("attached/3fa91c2"), ["Hide from the model", "Download"]);
-    assert.deepEqual(await labelsOf("attached/9b20e11"), ["Download"], "no rule can hold this name, so Download is alone");
+    assert.deepEqual(await labelsOf("attached/3fa91c2"), ["Hide from the model", "Download", "Delete…"]);
+    assert.deepEqual(await labelsOf("attached/9b20e11"), ["Download", "Delete…"], "no rule can hold this name");
+    unmountAll();
+    await setup({ rt: runtime({ readFiles: true, manageFiles: false }), tree: [dir("attached", [dir("9b20e11", [file("a[1].txt")])])] });
+    root = await mount();
+    await openFolder("attached");
+    assert.deepEqual(await labelsOf("attached/9b20e11"), ["Download"], "a row with only Download still has its menu");
 });
 
 test("readFiles and manageFiles are asked apart", async () => {
@@ -867,6 +978,67 @@ test("the bar has Download for exactly one row, and neither the bar nor the menu
     sameNode($(".fp-seldownload"), null);
     await fire(row("agent/b.txt"), "contextmenu");
     assert.ok(!$$(".fp-menu .chat-menu-item").some((b) => b.textContent === "Download"));
+});
+
+// The handle folder is OPEN in `dirs`: only the tree draws it as a folder, every other view still draws its one file.
+const HANDLE = () => [dir("attached", [dir("3fa91c2", [file("in.txt")])])];
+
+test("an open one-file handle folder offers Download of its file outside the tree, and nothing to download in it", async () => {
+    await setup({ rt: reads(), tree: HANDLE() });
+    const { FilesTree } = await import("../src/chat/files-panel.tsx");
+    const tree = new FilesTree(store, KEY);
+    for (const p of ["", "attached", "attached/3fa91c2"]) tree.open(p);
+    await until(() => [...tree.dirs.value.values()].every((d) => !d.loading));
+    const dirs = tree.dirs.value, can = { manage: true, read: true };
+    assert.ok(dirs.has("attached/3fa91c2"), "the handle folder is open");
+    assert.equal(A.drawnRow(dirs, "attached/3fa91c2", false).path, "attached/3fa91c2/in.txt");
+    assert.equal(A.offerAt(dirs, "attached/3fa91c2", can, undefined, false).download, true, "drawn as its file");
+    assert.equal(A.drawnRow(dirs, "attached/3fa91c2", true).path, "attached/3fa91c2");
+    assert.ok(!A.offerAt(dirs, "attached/3fa91c2", can, undefined, true).download, "drawn as a folder");
+});
+
+test("the panel's Download on an open handle folder follows the view: none in the tree, its file in the list", async () => {
+    const { requestFileGoTo } = await import("../src/sidebar/transcript/file-goto.ts");
+    await setup({ rt: reads(), tree: HANDLE() });
+    root = await mount();
+    // Going to the file opens the handle folder; going to the folder itself then puts the views in `attached/`.
+    requestFileGoTo(KEY, "attached/3fa91c2/in.txt");
+    await until(() => row("attached/3fa91c2/in.txt"));
+    assert.ok(row("attached/3fa91c2/in.txt"), "the tree draws the open handle folder as a folder");
+    requestFileGoTo(KEY, "attached/3fa91c2");
+    await frame(); await flush();
+    assert.ok(row("attached/3fa91c2/in.txt"), "and it stays open");
+    assert.deepEqual(await labelsOf("attached/3fa91c2"), ["Hide from the model"], "the tree's menu");
+    await select("attached/3fa91c2");
+    sameNode($(".fp-seldownload"), null, "the tree's bar");
+
+    filesMode.value = "list";
+    await frame(); await flush();
+    sameNode(row("attached/3fa91c2/in.txt"), undefined, "the list draws the folder's one row");
+    assert.ok((await labelsOf("attached/3fa91c2")).includes("Download"), "the list's menu");
+    await item("attached/3fa91c2", "Download");
+    await until(() => saved.length);
+    assert.deepEqual(sentReads().map((c) => c.path), ["attached/3fa91c2/in.txt"]);
+    assert.equal(saved[0].name, "in.txt");
+});
+
+test("the list's selection bar Download on an open one-file handle folder saves its file", async () => {
+    const { requestFileGoTo } = await import("../src/sidebar/transcript/file-goto.ts");
+    await setup({ rt: reads(), tree: HANDLE() });
+    root = await mount();
+    requestFileGoTo(KEY, "attached/3fa91c2/in.txt");
+    await until(() => row("attached/3fa91c2/in.txt"));
+    requestFileGoTo(KEY, "attached/3fa91c2");
+    await frame(); await flush();
+    assert.ok(row("attached/3fa91c2/in.txt"), "the handle folder is open in the tree");
+    filesMode.value = "list";
+    await frame(); await flush();
+    await select("attached/3fa91c2");
+    assert.ok($(".fp-seldownload"), "the bar offers Download");
+    await click($(".fp-seldownload"));
+    await until(() => saved.length);
+    assert.deepEqual(sentReads().map((c) => c.path), ["attached/3fa91c2/in.txt"]);
+    assert.equal(saved[0].name, "in.txt");
 });
 
 // --- download: reading and saving ---
@@ -990,6 +1162,91 @@ test("a read that fails after the panel moved to another session says nothing th
     await frame(); await flush();
     assert.deepEqual(notes(), []);
     assert.equal(saved.length, 0);
+});
+
+test("a Download picked from a menu drawn before the row went or was hidden reads and saves nothing", async () => {
+    const rejected = [], onRejected = (e) => rejected.push(e);
+    const debounce = options.debounceRendering;
+    process.on("unhandledRejection", onRejected);
+    try {
+        for (const [what, change] of [
+            // The control: the same held click on an unchanged listing does save.
+            ["unchanged", (files) => files],
+            ["gone", (files) => files.filter((f) => f.name !== "fail.txt")],
+            ["hidden", (files) => files.map((f) => (f.name === "fail.txt" ? { ...f, hidden: true } : f))],
+        ]) {
+            unmountAll();
+            saved = [];
+            await panel({ rt: reads(), tree: DOWNLOADS() });
+            const pick = (await menuOf("agent/fail.txt")).find((b) => b.textContent === "Download");
+            assert.ok(pick, what);
+            let listed = 0;
+            const listFiles = store.listFiles.bind(store);
+            store.listFiles = async (...a) => { const r = await listFiles(...a); listed++; return r; };
+            // Hold the redraw, so the menu drawn from the old listing is still there to pick from.
+            const held = [];
+            options.debounceRendering = (run) => held.push(run);
+            try {
+                const [agent] = DOWNLOADS();
+                host.setFiles(KEY, [{ ...agent, children: change(agent.children) }]);
+                host.filesChanged(KEY);
+                await until(() => listed >= 2);
+                await flush();
+                assert.ok(listed >= 2, `${what}: the root and agent/ were listed again`);
+                assert.ok(pick.isConnected, `${what}: the menu is still the old one`);
+                await click(pick);
+                await flush(20);
+            } finally {
+                options.debounceRendering = debounce;
+                for (const run of held) run();
+            }
+            await frame(); await flush();
+            if (what === "unchanged") {
+                await until(() => saved.length);
+                assert.deepEqual(saved.map((x) => x.name), ["fail.txt"], what);
+                continue;
+            }
+            assert.deepEqual(sentReads(), [], `${what}: nothing read`);
+            assert.deepEqual(saved, [], `${what}: nothing saved`);
+            assert.deepEqual(notes(), [], `${what}: nothing said`);
+            assert.deepEqual(rejected, [], `${what}: nothing thrown`);
+            // The listing really had changed: redrawn, the row offers no Download.
+            if (what === "gone") sameNode(row("agent/fail.txt"), undefined);
+            else assert.ok(!(await labelsOf("agent/fail.txt")).includes("Download"));
+        }
+    } finally { process.off("unhandledRejection", onRejected); }
+});
+
+test("the same path in two sessions downloads in both at once, and a file downloads again once its first Download has finished", async () => {
+    await panel({ rt: reads(), tree: DOWNLOADS() });
+    const held = holdReads();
+    await item("agent/fail.txt", "Download");
+    render(h(FilesPanel, { store, sessionKey: OTHER, narrow: false }), root);
+    await frame(); await flush();
+    await openFolder("agent");
+    await item("agent/fail.txt", "Download");
+    assert.deepEqual(held.out.map((c) => [c.session.hash, c.path]), [["aaaa0001", "agent/fail.txt"], ["bbbb0002", "agent/fail.txt"]]);
+    held.release();
+    await until(() => saved.length === 2);
+    await frame(); await flush();
+    assert.equal(saved.length, 2, "one file for each session");
+    await item("agent/fail.txt", "Download");
+    await until(() => saved.length === 3);
+    assert.equal(saved.length, 3, "asked for again, saved again");
+});
+
+test("a new Download clears what the failed one before it said", async () => {
+    await panel({ rt: reads(), tree: DOWNLOADS() });
+    refuseReads(READ_SENTENCE.changed);
+    await item("agent/fail.txt", "Download");
+    await until(() => notes().length);
+    assert.deepEqual(notes(), [READ_SENTENCE.unavailable]);
+    delete host.handlers["files.read"];
+    const held = holdReads();
+    await item("agent/other.txt", "Download");
+    assert.deepEqual(notes(), [], "gone as the next one starts");
+    held.release();
+    await until(() => saved.length);
 });
 
 // --- download: the note after a save with secret values replaced ---
@@ -1146,6 +1403,16 @@ test("a deleted session's note is dropped, and a save still being read then adds
     await gone();
     unmountAll();
     root = await mount();
+    assert.deepEqual(notes(), []);
+});
+
+test("deleting the session takes its saved note off a panel that is still showing it", async () => {
+    await panel({ rt: reads(), tree: SECRETS() });
+    await save("agent/keys.json");
+    assert.deepEqual(notes(), [noteFor("keys.json")]);
+    host.deleteSession(KEY);
+    await gone();
+    assert.ok($(".fp"), "the panel is still there");
     assert.deepEqual(notes(), []);
 });
 
@@ -1437,6 +1704,63 @@ test("closing the panel leaves no timer and no visibility listener of the note's
     await flush();
     assert.equal(live.size, 0);
     assert.equal(listening.size, 0);
+});
+
+test("a saved note made not to expire is still there long after the time one leaves at", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    const el = document.body.appendChild(document.createElement("div"));
+    panels.push(el);
+    let dismissed = 0;
+    render(h(A.SavedNote, { name: "out.json", sentence: A.MASKED_SAYS, expires: false, onDismiss: () => dismissed++ }), el);
+    await tick(t, A.SAVED_NOTE_MS);
+    assert.equal(leavingSlots(), 0, "not collapsing");
+    await tick(t, 60_000);
+    assert.deepEqual(notes(), [noteFor("out.json")]);
+    assert.equal(leavingSlots(), 0);
+    assert.equal(dismissed, 0);
+});
+
+test("a second press of the x while the note collapses does not start the collapse again", async (t) => {
+    // jsdom has no Web Animations: stand one in and keep what would shut the card's box.
+    const collapses = [], proto = dom.window.HTMLElement.prototype;
+    // The shutting one ends invisible; the box has no height here, so height cannot tell it from the opening.
+    proto.animate = (frames) => { if (frames.at(-1).opacity === 0) collapses.push(frames); };
+    t.after(() => { delete proto.animate; });
+    await withNote(t);
+    await click($(".fp-note-x"));
+    assert.equal(leavingSlots(), 1);
+    assert.equal(collapses.length, 1);
+    await tick(t, 100);
+    await click($(".fp-note-x"));
+    assert.equal(collapses.length, 1, "it goes on shutting, not from the start");
+    await tick(t, 1_000);
+    assert.deepEqual(notes(), []);
+});
+
+test("told twice at once whether the note is drawn, the panel goes by the later answer", async (t) => {
+    let report;
+    stub(t, globalThis, "IntersectionObserver", class {
+        constructor(cb) { report = async (...seen) => { cb(seen.map((isIntersecting) => ({ isIntersecting }))); await gone(); }; }
+        observe() {}
+        disconnect() {}
+    });
+    await withNote(t);
+    await report(true, false);
+    await tick(t, 60_000);
+    assert.equal(leavingSlots(), 0, "last said not drawn: held");
+    await report(false, true);
+    await tick(t, A.SAVED_NOTE_MS);
+    assert.equal(leavingSlots(), 1, "last said drawn: its time runs");
+});
+
+test("closing a note while the focus is elsewhere leaves the focus where it was", async (t) => {
+    await withNote(t);
+    const elsewhere = document.body.appendChild(document.createElement("input"));
+    elsewhere.focus();
+    sameNode(document.activeElement, elsewhere);
+    await click($(".fp-note-x"));
+    assert.equal(leavingSlots(), 1, "closing");
+    sameNode(document.activeElement, elsewhere);
 });
 
 // --- download: the saved note is announced ---
