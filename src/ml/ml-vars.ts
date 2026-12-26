@@ -17,7 +17,7 @@ export const VAR_JSON_BYTES = 8 * 1024 * 1024;
 /** The most bytes one bytes value may be: what one read can answer, since the wire's cap counts them as base64. */
 export const VAR_BYTES = 768 * 1024;
 /** How deep a value may nest. */
-const VAR_DEPTH = 64;
+export const VAR_DEPTH = 64;
 const PATH_CHARS = 80;
 /** How many characters are copied between two reports to a metered caller. */
 const SPEND_CHARS = 4096;

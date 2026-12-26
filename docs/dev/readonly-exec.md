@@ -861,7 +861,13 @@ A `set` is an effect, and a script that leaves the dialect is run again from the
 - **Halting.** Each call costs `VARS_CALL_STEPS` before it is made, a value is charged as it is copied, parts it shares counted each time, and a
   read is charged its stored size. A `pipe` meets the limits `ml.pipe` has, a pattern that can backtrack for hours included.
 
-Tests: `tests/ml-vars-readonly.test.mjs`.
+- **Python** admits `get`, `set`, `keys` and `delete` on the facade's class (`_ml_table_inside`, `python-runtime.ts`). They run lifted, so
+  `_var` (`ml-facade.ts`) takes each type EXACTLY (a subclass, whose methods would run outside the gate, is refused), and charges the cell's
+  budget as it copies. The buffer is bound to the cell's wire client (`sw-python.ts`), closed before `settleCellVars` keeps or drops it: kept
+  when the cell answered or raised, dropped when it left the dialect, was stopped, or the sandbox gave no result. What `get` answers is not a value the
+  cell owns, as for every `ml` read: copy it before writing to it (`[*rows, 2]`).
+
+Tests: `tests/ml-vars-readonly.test.mjs`, `tests/ml-vars-readonly-python.test.mjs`.
 
 ## The policy realm
 

@@ -17,6 +17,8 @@
 // document, so the facade sends nothing it did not get from the harness. It holds no JsProxy, and no function the cell can reach
 // gets to the transport except through a member call.
 
+import { VAR_BYTES, VAR_DEPTH, VAR_JSON_BYTES } from "../ml/ml-vars";
+
 /** The Python names the facade's install defines in a cell's namespace (for PY_RESERVED_NAMES when it is wired). */
 export const ML_FACADE_NAMES = ["ml", "MlError"] as const;
 
@@ -60,7 +62,13 @@ def _ml_make(_send, _codec):
     # read as a tag (ML_WIRE.md, "What crosses").
     def _tagshaped(d): return len(d) == 1 and str(next(iter(d))).startswith("$")
 
+    class _Wire:
+        """An argument already in wire form."""
+        __slots__ = ("v",)
+        def __init__(self, v): self.v = v
+
     def _out(x):
+        if type(x) is _Wire: return x.v
         if isinstance(x, (bytes, bytearray, memoryview)): return {"$bytes": _b64e(bytes(x)).decode("ascii")}
         if isinstance(x, MlSecret): return {"$secret": x._name}
         if isinstance(x, MlPointer): return x.token
@@ -220,6 +228,87 @@ def _ml_make(_send, _codec):
         def __repr__(self): return "<ml.tasks: wait, cancel, tail>"
     for _k, _f in (("wait", _wait), ("cancel", _cancel), ("tail", _tail)): _f.__name__, _f.__qualname__ = _k, "tasks." + _k
 
+    # What \`ml.vars.set\` keeps, in wire form. Exact types only: read-only code calls this lifted, so no method of an object
+    # the cell made runs here, and nothing is turned into something else: what JSON has no form for is refused by name.
+    def _var(value):
+        if type(value) in (bytes, bytearray):
+            if len(value) > ${VAR_BYTES}: raise ValueError(f"ml.vars.set: the value is {len(value):,} bytes, past the ${VAR_BYTES.toLocaleString("en-US")} one such value may have. Nothing was set. Larger bytes go in a file under /files/agent.")
+            if _charge is not None: _charge(len(value))
+            return {"$bytes": _b64e(bytes(value)).decode("ascii")}
+        n, told, on_path = 0, 0, set()
+        def refused(what, path):
+            at = " has " + what + " at " + (path if len(path) <= 80 else path[:80] + "…") + ", which" if path else " is " + what + ", which"
+            return TypeError("ml.vars.set: the value" + at + " cannot be kept. Use str, int, float, bool, None, lists and dicts with str keys, or bytes alone. Nothing was set.")
+        def copy(v, path, depth):
+            nonlocal n, told
+            t = type(v)
+            n += len(v) + 2 if t is str else 1
+            if n > ${VAR_JSON_BYTES}: raise ValueError("ml.vars.set: the value is past the ${VAR_JSON_BYTES.toLocaleString("en-US")} bytes of JSON one such value may have. Nothing was set.")
+            # Billed as it is copied, before the copy is whole: a value that shares its parts is far larger than it looks.
+            if n - told >= 4096 and _charge is not None:
+                _charge(n - told)
+                told = n
+            if v is None or t is str or t is bool: return v
+            if t is int:
+                if -${Number.MAX_SAFE_INTEGER} <= v <= ${Number.MAX_SAFE_INTEGER}: return v
+                raise refused("an int past 2**53 - 1", path)
+            if t is float:
+                if v - v == 0: return v
+                raise refused("nan" if v != v else "an infinite float", path)
+            if t is MlPointer: return str(v.token)
+            if t not in (list, tuple, dict): raise refused("a " + str(type.__dict__["__name__"].__get__(t))[:40], path)
+            if id(v) in on_path: raise refused("a cycle", path)
+            if depth >= ${VAR_DEPTH}: raise refused("more than ${VAR_DEPTH} levels", path)
+            on_path.add(id(v))
+            if t is dict:
+                out = {}
+                for k, x in v.items():
+                    if type(k) is not str: raise refused("a key that is not a str", path)
+                    n += len(k) + 3
+                    out[k] = copy(x, path + "." + k[:80], depth + 1)
+                if _tagshaped(out): out = {"$": out}
+            else: out = [copy(x, path + "[" + str(i) + "]", depth + 1) for i, x in enumerate(v)]
+            on_path.discard(id(v))
+            return out
+        out = copy(value, "", 0)
+        if _charge is not None: _charge(n - told)
+        return out
+
+    def _var_name(name):
+        if type(name) is not str: raise TypeError("ml.vars: a name is a str")
+        return name
+
+    def _var_get(name, pipe=None):
+        """A value of this run by its name: \`rows = ml.vars.get("rows")\`. \`pipe\` reads part of a large one: \`pipe=".rows[0:20]"\`."""
+        _var_name(name)
+        if type(pipe) is list or type(pipe) is tuple:
+            if not all([type(p) is str for p in pipe]): raise TypeError("ml.vars.get: a pipe is a str or a list of str")
+            pipe = list(pipe)
+        elif pipe is not None and type(pipe) is not str: raise TypeError("ml.vars.get: a pipe is a str or a list of str")
+        return _call_sync("vars.get", (name,), {} if pipe is None else {"pipe": pipe})
+
+    def _var_set(name, value):
+        """Keep a value for this run under a name, for later cells and for exec: \`ml.vars.set("rows", rows)\`."""
+        _var_name(name)
+        wire = _var(value)
+        return _call_sync("vars.set", (name, _Wire(wire)), {})
+
+    def _var_keys():
+        """The names this run has set."""
+        return _call_sync("vars.keys", (), {})
+
+    def _var_delete(name):
+        """Forget a name. One that is not set is no error."""
+        return _call_sync("vars.delete", (_var_name(name),), {})
+
+    class _Vars:
+        """This run's kept values: \`get\`, \`set\`, \`keys\` and \`delete\`, each answering in place. exec reads the same ones."""
+        __slots__ = ()
+        get, set, keys, delete = staticmethod(_var_get), staticmethod(_var_set), staticmethod(_var_keys), staticmethod(_var_delete)
+        def __setattr__(self, k, v): raise AttributeError("ml is read-only")
+        def __repr__(self): return "<ml.vars: get, set, keys, delete>"
+    for _k, _f in (("get", _var_get), ("set", _var_set), ("keys", _var_keys), ("delete", _var_delete)): _f.__name__, _f.__qualname__ = _k, "vars." + _k
+
     class _Member:
         __slots__ = ("_name",)
         def __init__(self, name): object.__setattr__(self, "_name", name)
@@ -274,7 +363,7 @@ def _ml_make(_send, _codec):
 
     class _Ml:
         """window.ml, over the wire. Every member is awaited (\`rows = await ml.dereference("@tool:…", pipe=".rows")\`) but
-        \`ml.table\`, \`ml.fetch\` and \`ml.tasks\`, which answer in place: \`df = ml.table("current")\`, \`r = ml.fetch(url)\`,
+        \`ml.table\`, \`ml.fetch\`, \`ml.tasks\` and \`ml.vars\`, which answer in place: \`df = ml.table("current")\`, \`r = ml.fetch(url)\`,
         \`r = ml.tasks.wait(id)\`."""
         __slots__ = ()
         # \`_table\`, not \`table\`: a class body that assigns a name looks it up in the class and the module only, never in
@@ -282,6 +371,7 @@ def _ml_make(_send, _codec):
         table = staticmethod(_table)
         fetch = staticmethod(_fetch)
         tasks = _Tasks()
+        vars = _Vars()
         if _points is not None: Point, Box = _points.Point, _points.Box
         # \`dynamicTools\` is served here, not set on the class, so \`dir(ml)\` and \`help(ml)\` never list it: the facade
         # cannot tell whether this run has it, and no listing names a member the code cannot call (FUNCTION_SURFACE.md).

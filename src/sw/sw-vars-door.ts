@@ -11,6 +11,7 @@ import { STEP_BUDGET } from "../readonly-exec/limits";
 import type { IsoAnswer } from "./iso-channel";
 import { WireError, argsMeterOf, meterOf, toWire, wireSize } from "./ml-wire-serve";
 import type { PipeLimits } from "../pointers/text-pipe";
+import type { VarsStore } from "../pointers/vars-store";
 import { sessionFakeForms } from "./sw-fake-key";
 import { VarsBuffer, changesSaid, commitVars, dropVars, varsAnswer } from "./sw-ml-vars";
 import { forModel, forPage } from "./sw-scrub";
@@ -38,6 +39,24 @@ export function varsForExec(run: string): ((call: VarsCallName, args: unknown[])
     };
 }
 
+/** This moment's forms of a run, or null when they cannot be read. */
+const formsNow = (run: string): Promise<Awaited<ReturnType<typeof sessionFakeForms>> | null> => sessionFakeForms(run).catch(() => null);
+
+/**
+ * Keep a read-only script's or cell's changes: it ended for good. All of them or none.
+ * @param c the store and the run
+ * @param buffer its buffer, empty afterwards
+ * @param said say what was kept too, for a result that is not the code's own
+ * @returns a sentence for the model, or "" when there is nothing to say
+ */
+export async function keepVars(c: { store: VarsStore; run: string }, buffer: VarsBuffer, said = false): Promise<string> {
+    if (!buffer.changes.size) return "";
+    const what = changesSaid(buffer, await formsNow(c.run));
+    try { await commitVars(c, buffer); }
+    catch (e) { return `These changes to ml.vars were not kept: ${what}. ${(await forModel(e instanceof Error ? e.message : String(e))).text}`; }
+    return said ? `These changes to ml.vars were kept: ${what}.` : "";
+}
+
 /** A read-only script's `ml.vars`, and the end of its buffer. */
 export interface SurveyVars {
     /** Handed to the dialect as `ml.vars` (policy.ts `mlFacade`): one call, its arguments a plain copy in wire form. */
@@ -63,12 +82,11 @@ export function surveyVars(run: string): SurveyVars | undefined {
     if (!store) return undefined;
     const buffer = new VarsBuffer();
     let last: Promise<unknown> = Promise.resolve(), over = false;
-    const formsNow = (): Promise<Awaited<ReturnType<typeof sessionFakeForms>> | null> => sessionFakeForms(run).catch(() => null);
     return {
         host: (call, args, limits) => {
             const answer = last.then(async () => {
                 if (over) throw new WireError("Refused", "ml.vars: the script that made this call has ended. Nothing was read or changed.");
-                try { return await varsAnswer({ store, run, forms: await formsNow(), lang: "js", limits, buffer }, call, args); }
+                try { return await varsAnswer({ store, run, forms: await formsNow(run), lang: "js", limits, buffer }, call, args); }
                 catch (e) {
                     // The dialect's own stops and refusals pass as they are: the script must not catch them.
                     if (!(e instanceof WireError)) throw e;
@@ -81,11 +99,7 @@ export function surveyVars(run: string): SurveyVars | undefined {
         async keep(said = false) {
             await last;
             over = true;
-            if (!buffer.changes.size) return "";
-            const what = changesSaid(buffer, await formsNow());
-            try { await commitVars({ store, run }, buffer); }
-            catch (e) { return `These changes to ml.vars were not kept: ${what}. ${(await forModel(e instanceof Error ? e.message : String(e))).text}`; }
-            return said ? `These changes to ml.vars were kept: ${what}.` : "";
+            return keepVars({ store, run }, buffer, said);
         },
         async drop() {
             over = true;

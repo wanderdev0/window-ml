@@ -366,7 +366,7 @@ export const ML_TABLE_BYTES_PER_STEP = 2;
  * - `_ml_table_charge(chars)`: bills the dialect's budget `ceil(chars / ML_TABLE_BYTES_PER_STEP)` steps, before the decode
  *   it pays for; nothing outside a run. None without the fork core.
  * - `_ml_table_asks`: the exception an inside call raises when its source needs the person (`NotInDialect`).
- * - `_ml_table_inside(ml)`: admits `ml.table` and `ml.tasks.tail` inside (`allow_kind` on this cell's facade class, `allow_call`
+ * - `_ml_table_inside(ml)`: admits `ml.table`, `ml.tasks.tail` and `ml.vars` inside (`allow_kind` on this cell's facade class, `allow_call`
  *   lifted with a check that charges the source string before the call), and `ml.Point`/`ml.Box` with them (ml-points.ts
  *   `admit`). The facade is built anew each cell, so this runs each cell.
  */
@@ -390,12 +390,17 @@ def _ml_table_inside(_ml, _rx=_ml_rx):
     def _check(func, self, args, kwargs, _charge=_ml_table_charge):
         _src = args[0] if args else kwargs.get("src")
         _charge(len(_src) if type(_src) is str else 1)
-    _rx.allow_kind(type(_ml), ["table", "tasks", "Point", "Box"])   # one entry per type: a second allow_kind would replace this one
+    _rx.allow_kind(type(_ml), ["table", "tasks", "vars", "Point", "Box"])   # one entry per type: a second allow_kind would replace this one
     _rx.allow_call(_leaf, True, _check)
     # ml.tasks: \`tail\` alone. \`wait\` and \`cancel\` are on no list, so a cell that names either asks.
     _tasks = type(type(_ml).__dict__["tasks"])
     _rx.allow_kind(_tasks, ["tail"])
     _rx.allow_call(_tasks.__dict__["tail"].__func__, True, None)
+    # ml.vars: all four. What a cell sets waits in the worker until the cell has ended inside the dialect (sw-python.ts), so a
+    # cell that goes to the person has set nothing.
+    _vars = type(type(_ml).__dict__["vars"])
+    _rx.allow_kind(_vars, ["get", "set", "keys", "delete"])
+    for _k in ("get", "set", "keys", "delete"): _rx.allow_call(_vars.__dict__[_k].__func__, True, None)
     sys.modules["_ml_point_types"].admit(_rx)
 
 def _ml_table_frame(_v, _charge=_ml_table_charge, _bio=_ml_bytesio, _sio=_ml_stringio):
