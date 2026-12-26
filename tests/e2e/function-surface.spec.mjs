@@ -308,8 +308,8 @@ test("page tools: exec and python_exec call the page's offered tools, each call 
 
 /** A cell that prints `<name>-START`, sleeps, and prints `<name>-END 42`. */
 const cell = (name, seconds) => ({ tool: "python_exec", args: { expect_ms: 300, code: ["import time", `print("${name}-START", flush=True)`, `time.sleep(${seconds})`, `print("${name}-END", 6 * 7)`].join("\n") } });
-/** A script in the isolated world that prints a line each 200 ms, so it can be detached, tailed and ended. */
-const ticking = (name, ticks) => exec(`for (let i = 0; i < ${ticks}; i++) { console.log("${name} " + i); await new Promise((r) => setTimeout(r, 200)); } return "${name}-END 42"`, { world: "isolated", expect_ms: 300 });
+/** A script in the isolated world that prints a line each 200 ms, so it can be detached, tailed and ended. It ends once the page's root carries `data-end` with its name. */
+const ticking = (name, ticks) => exec(`for (let i = 0; i < ${ticks} && document.documentElement.dataset.end !== "${name}"; i++) { console.log("${name} " + i); await new Promise((r) => setTimeout(r, 200)); } return "${name}-END 42"`, { world: "isolated", expect_ms: 300 });
 const LIST = "ml.current.tasks.rows.map((r) => [r[0], r[2], r[3]])";
 
 test("ml.tasks: a detached Python cell is listed, tailed, waited for and cancelled from exec, and detached scripts from python_exec", async () => {
@@ -324,10 +324,12 @@ test("ml.tasks: a detached Python cell is listed, tailed, waited for and cancell
         const py = (code) => ({ tool: "python_exec", args: { code, expect_ms: 60_000 } });
         /** The cards raised so far, read as each request arrives, so a free step shows as no new card. */
         const cardsAt = [];
+        const endScript = (name) => { void run.page.evaluate((n) => { document.documentElement.dataset.end = n; }, name); };
         const script = [
-            () => ticking("CHARLIE", 100),
+            () => ticking("CHARLIE", 600),
             after(() => py(`r = ml.tasks.tail("${ids[0]}", lines=3)\nreturn [r["id"], r["status"], r["text"]]`)),
-            () => py(`r = ml.tasks.wait("${ids[0]}")\nprint(r["id"], r["status"], "CHARLIE-END 42" in r["text"], sep="|")`),
+            // The tail has answered, so CHARLIE may end: the first cell loads Python, which takes any length of time.
+            () => endScript("CHARLIE") ?? py(`r = ml.tasks.wait("${ids[0]}")\nprint(r["id"], r["status"], "CHARLIE-END 42" in r["text"], sep="|")`),
             () => ticking("DELTA", 600),
             after(() => py(`r = ml.tasks.cancel("${ids[1]}")\nprint(r["id"], r["status"], sep="|")`)),
             () => cell("ALPHA", 20),
