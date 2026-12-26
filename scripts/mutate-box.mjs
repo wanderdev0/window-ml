@@ -74,9 +74,11 @@ function readPatchFile(file) {
 }
 
 /** Everything that is checked here before a request; returns the job's params, the list's hash and the mutants. */
-export async function prepare({ argv, cwd = REPO, ...git }) {
+export async function prepare({ argv, cwd = REPO, from = process.cwd(), ...git }) {
     const { commit, tests, patches, seconds } = parseArgs(argv);
-    if (boxMark(cwd) === "never") throw new Refusal(NEVER_SENT);
+    // `cwd` is the checkout this file is in; the run may be started from another, and a patch may lie in a third.
+    const allowed = (dir) => { if (boxMark(dir) === "never") throw new Refusal(NEVER_SENT); };
+    allowed(cwd); allowed(from);
     const check = boxRefusal({ job: "unit", sha: commit, cwd, ...git });
     if (check.refused) throw new Refusal(check.refused, check.unpushed ? 77 : 2);
     // The table lists file names without their folder; a file in a subfolder of tests/ is not in it.
@@ -94,6 +96,7 @@ export async function prepare({ argv, cwd = REPO, ...git }) {
     for (const file of patches) {
         const patch = readPatchFile(file), name = path.basename(file);
         if (!patch) throw new Refusal(`cannot read the patch ${name}`);
+        allowed(path.dirname(fs.realpathSync(file)));
         const read = readPatch(patch, excluded);
         if (read.refused) throw new Refusal(`${name}: the patch is refused (${read.refused})`);
         const blobs = blobsAt(cwd, commit, read.files.map((f) => f.path));

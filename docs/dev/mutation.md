@@ -32,8 +32,13 @@ It prepares the unpatched tree once and packs it. The control runs first: a fres
 green control opens the mutants. Each patch is then applied to its own fresh copy, built, and run by `node --test`
 directly with the preloads of the unpatched `scripts/test.mjs`, so that file and what it imports may be mutated. A mutant
 that would be killed has its failing files run again without the patch; if they fail there too, the kill does not count.
-The copies are deleted after the job; the scheduler's run history keeps the patches for 3 days, with the run's state and log. The job's
-environment holds no key and never sets `USE_ENV`, `E2E_BACKEND`, `E2E_MODEL`, `E2E_KEY` or `LIVE`.
+The copies are deleted after the job; the scheduler's run history keeps the patches for 3 days, with the run's state and log.
+The job's environment holds no key and never sets `USE_ENV`, `E2E_BACKEND`, `E2E_MODEL`, `E2E_KEY` or `LIVE`.
+
+The job does not use `scripts/run-test-files.mjs`, so name `tests/run-test-files.test.mjs` for a mutant of that file. It
+gives no result at all (`control-no-result`) when one of these texts changes at the commit, so the box's copy is updated
+before such a change merges: in `scripts/test.mjs` the line of `NO_CDN`, the line of `IMPORTS`, and the start of the runner
+up to its `--jobs` argument; in `scripts/run-test-files.mjs` the call `run({ files, concurrency, signal: stop.signal })`.
 
 ## What may be patched
 
@@ -44,8 +49,9 @@ client reads it at the commit, the job reads its own copy, and the two hashes mu
 A patch may not add, delete, rename or copy a file, change a mode, touch a symlink or a binary, or name a path that is
 absolute or has a dot component. Limits: 64 KiB, 16 files and 1000 changed lines per patch, 100 test files and a request of
 120,000 bytes per run. The client refuses all of this before it sends anything, and refuses a patch made from another version
-of a file, the same patch given twice, and any run from a checkout whose `testslot.box` is `never` (exit 2). The job checks
-again on every copy.
+of a file and the same patch given twice (exit 2). It also refuses when `testslot.box` is `never` in the checkout the script
+is in, in the folder the run is started from, or in the folder a patch lies in. The job checks the patches again on every
+copy.
 
 ## Outcomes
 

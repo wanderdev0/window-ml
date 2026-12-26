@@ -224,7 +224,7 @@ function repo() {
         fs.writeFileSync(at, was);
         return file;
     };
-    const deps = { cwd, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => [commit] };
+    const deps = { cwd, from: cwd, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => [commit] };
     return { cwd, commit, make, deps, git };
 }
 
@@ -343,6 +343,22 @@ test("no patch is sent from a checkout whose testslot.box is never", async () =>
         const got = await run(["--commit", r.commit, "--tests", "a.test.mjs", "--patch", good], r, box);
         assert.deepEqual([got.code, got.out], [2, []]);
         assert.match(got.err.join("\n"), /testslot\.box is never in this worktree, so nothing is sent from it to the box/);
+        assert.deepEqual(box.requests, []);
+    } finally { await box.close(); }
+});
+
+test("no patch is sent when the run is started from a marked worktree, or the patch lies in one, through another clone's copy", async () => {
+    // guards: scripts/mutate-box.mjs prepare (from, the patch's folder)
+    const r = repo(), marked = repo(), good = r.make("one.patch", "src/a.ts", "ONE\ntwo\n"), box = await fakeBox();
+    marked.git("config", "testslot.box", "never");
+    const inside = path.join(marked.cwd, "tests", "one.patch"), link = path.join(TMP(), "link.patch");
+    fs.copyFileSync(good, inside); fs.symlinkSync(inside, link);
+    try {
+        for (const [from, patch] of [[marked.cwd, good], [path.join(marked.cwd, "tests"), good], [r.cwd, inside], [r.cwd, link]]) {
+            const got = await run(["--commit", r.commit, "--tests", "a.test.mjs", "--patch", patch], { ...r, deps: { ...r.deps, from } }, box);
+            assert.deepEqual([got.code, got.out], [2, []], `${from} ${patch}`);
+            assert.match(got.err.join("\n"), /testslot\.box is never in this worktree, so nothing is sent from it to the box/);
+        }
         assert.deepEqual(box.requests, []);
     } finally { await box.close(); }
 });
