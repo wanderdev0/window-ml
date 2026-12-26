@@ -425,6 +425,8 @@ session summary's Access tab (`SESSION_SUMMARY.md`); this section is the worker'
   that failed), never "none", and the tab says "Not known." The service splits the page's `runtime:hash` key on the LAST `:` and
   hands the worker the bare hash; the worker never sees a runtime. Only this browser's own pages answer: the extension's chat page
   for its own runtime's sessions, the sidebar and the DevTools panel. The web build and the phone app have no such service.
+- **A failed read of the saved policies is an error, not rows.** `{ op: "session" }` answers one when the worker's read of its
+  store failed: what it holds may lack any saved policy, and rows without them would read as "none".
 - **The change signal is empty.** After any policy change the worker sends `POLICIES_CHANGED` with `runtime.sendMessage`, which
   reaches extension pages and no tab. It names no session and no policy; an open tab reads again and drops an answer a newer read overtook.
 - **`overrides`, `overriddenBy` and `wins` stay on the row and the tab does not draw them** (`SESSION_SUMMARY.md`, "What a row shows").

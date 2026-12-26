@@ -199,6 +199,21 @@ test("an address's session that has not arrived opens nothing and keeps its plac
     assert.deepEqual([title(), summaryFor.value, summaryPolicy.value], [null, null, null], "covered or deleted while open");
 });
 
+// --- the worker could not read what is saved ---
+
+test("a worker whose read of the saved policies failed answers an error, which the tab says is not known", async () => {
+    const saved = [{ id: "g1", scope: "global", consumer: "fetch", effect: "deny", source: "(c) => true", label: "saved", origin: "person", created: 1 }];
+    const ask = (localFails) => loadBackground({ config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai" }, local: { ml_policies_global: saved }, localFails })
+        .send({ type: "POLICIES", payload: { op: "session", hash: "h1" } }, { url: "chrome-extension://test/sidebar.html" });
+    const read = await ask(undefined);
+    assert.ok(read.data.rows.some((r) => r.entry.id === "g1"), "control: read, it is listed");
+    const failed = await ask((key) => Array.isArray(key) && key.includes("ml_policies_global"));
+    assert.deepEqual([failed.data, failed.error], [undefined, "the saved policies could not be read"]);
+    const { readSessionPolicies } = await import("../src/sidebar/session-policies.ts");
+    globalThis.chrome = { runtime: { sendMessage: (_m, answer) => answer(failed) } };
+    try { assert.equal(await readSessionPolicies("h1"), null); } finally { delete globalThis.chrome; }
+});
+
 // --- the worker's signal ---
 
 test("a changed policy is signalled to extension pages with nothing in it, and to no tab", async () => {

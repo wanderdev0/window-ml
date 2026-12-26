@@ -62,7 +62,7 @@ import { answerGate, answerRefusal, type AnswerGate } from "./sw/sw-answer-gate"
 import { toAsker } from "./sw/top-frame";
 import { isExtensionSender, senderFacts, editSiteAccess, pageRefusal, agentRefusal, readSiteLists, selfApprovalFacts, senderSelfApproves, siteLevels, siteSchemaReady, upgradeNotice, dismissUpgradeNotice } from "./sw/sw-site-access";
 import { POLICIES_CHANGED } from "./policies-changed";
-import { policiesReady, onPoliciesChanged, forgetRunPolicies, addGlobalPolicy, editPolicy, removePolicy, policyView, sessionPolicies, removeFromSession, isFilesRule } from "./sw/sw-policies";
+import { policiesReady, onPoliciesChanged, forgetRunPolicies, addGlobalPolicy, editPolicy, removePolicy, policyView, sessionPolicies, removeFromSession, savedPoliciesUnread, isFilesRule } from "./sw/sw-policies";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX } from "./sw/policy-valid";
 import { addManifest, manifestView, removeManifest } from "./sw/sw-manifests";
 import { librariesReady, removeLibrary, storedLibraries } from "./sw/sw-libraries";
@@ -989,6 +989,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                 // One session's effective view (docs/spec/POLICIES.md, "The effective view"): a read, so no change to answer with.
                 const hash = str(p.hash, 100);
                 if (!hash) { sendResponse({ error: "a session hash is needed" }); return; }
+                // Unknown, not "none": rows without the saved ones would read as a session with no policies of its own.
+                if (savedPoliciesUnread()) { sendResponse({ error: "the saved policies could not be read" }); return; }
                 sendResponse({ data: sessionPolicies(hash, shellStatus().host?.platform) });
                 return;
             } else if (p.op === "removeChecked") {

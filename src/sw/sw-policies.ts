@@ -451,6 +451,9 @@ function hideEntries(l: readonly StoredPolicy[], layer: HideEntry["layer"]): Hid
         .map((p) => ({ id: p.id, effect: p.effect as HideEffect, source: p.source, layer }));
 }
 
+/** Whether the one read of the saved policies failed: what is held may lack any of them, so no list of it is complete. */
+export function savedPoliciesUnread(): boolean { return readState === "failed"; }
+
 /**
  * The hiding rules that bind one session's files, session layer first (POLICIES.md, "Hiding files"): what a reader the host
  * does not sandbox applies itself. Undefined until every saved policy is known, and for good after a read that failed, so a
