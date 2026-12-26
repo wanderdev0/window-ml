@@ -8240,6 +8240,23 @@ test("the start page's model is a quiet button whose list ends where the button 
     await page.close();
 });
 
+for (const [name, view] of [["wide", DESKTOP], ["phone", PHONE]]) test(`the start page's lists open below their button and leave the written message in sight, ${name}${name === "phone" ? " @mobile" : ""}`, async () => {
+    const { page, errors } = await open(view, "", null, view === PHONE);
+    await page.locator(".chat-start-box textarea").fill("What is on this page?");
+    for (const pill of [page.locator(".chat-start-tray .tp-pill-tab"), page.getByRole("button", { name: /^Model:/ })]) {
+        await pill.click();
+        await expect(page.locator(".tp-pop")).toBeVisible();
+        const [text, button, list] = [await page.locator(".chat-start-box textarea").boundingBox(), await pill.boundingBox(), await page.locator(".tp-pop").boundingBox()];
+        expect(list.y).toBeGreaterThanOrEqual(button.y + button.height);
+        expect(list.y).toBeGreaterThanOrEqual(text.y + text.height);
+        expect(list.height, "room for a few rows").toBeGreaterThan(150);
+        await page.keyboard.press("Escape");
+        await expect(page.locator(".tp-pop")).toHaveCount(0);
+    }
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("the start page's box is drawn over the tray tucked under it, and the tray adds little around its one row", async () => {
     const { page, errors } = await open(DESKTOP);
     await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeVisible();
