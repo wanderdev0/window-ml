@@ -102,6 +102,7 @@ import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
+import { varsForExec } from "./sw-vars-door";
 import { surveyTail, tasksCall, type TasksCall } from "./sw-ml-tasks";
 import { TaskCallError, type CodeCell } from "./task-waits";
 import { compileView, heldValues, noteViewAsks, unreadErrorsNote, viewCallFor, viewRecordOf, type HeldValues } from "./sw-view-compile";
@@ -2077,6 +2078,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             // ml.fs, for a script that names it: reads of THIS run's session, on a channel of this exec's own
                             // in the offscreen document (sw-fs-call.ts), closed when the exec ends.
                             const fsCall = execNames(js).fs ? fsCallFor(runId) : undefined;
+                            // ml.vars, for a script that names it in a run the worker built: THIS run's values (sw-vars-door.ts).
+                            const vars = execNames(js).vars && p.builtBy === "worker" ? varsForExec(runId) : undefined;
                             // ml.view, for a script that names it: compiles against THIS run's own handles, minted at this step
                             // (sw-view-compile.ts). Its answer carries no value; an error crosses scrubbed, as ml.sh's does.
                             // Each view the cell compiles is recorded on the step (ViewRecord), by this host only.
@@ -2116,9 +2119,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             const out = await runIsolatedExec({
                                 maxChars: (args as { maxChars?: unknown }).maxChars,
                                 ...(cut ? { cut } : {}), ...(cuts ? { cuts } : {}),
-                                tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, stopped: ctl.stopped, documentId: docNow, sh: !!sh, tasks: !!tasks, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
-                                // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.tasks, ml.fs and ml.view.
-                                serve: ctl.guard(noteViewAsks(viewAsks, isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(tasks ? { tasks } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view } : {}), ...(dyn ? { dyn } : {}) }))),
+                                tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, stopped: ctl.stopped, documentId: docNow, sh: !!sh, tasks: !!tasks, fs: !!fsCall, vars: !!vars, view: !!view, dynamicTools: !!dyn,
+                                // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.tasks, ml.fs, ml.vars and ml.view.
+                                serve: ctl.guard(noteViewAsks(viewAsks, isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(tasks ? { tasks } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(vars ? { vars } : {}), ...(view ? { view } : {}), ...(dyn ? { dyn } : {}) }))),
                                 // Made only for a script that names it, as a survey's is (tryReadonly below).
                                 // The person's settings, read now, for a script that names them in a run the worker built.
                                 ...(p.builtBy === "worker" && execNames(js).settings ? { settings: fakedMember("settings", async () => settingEntries(await getConfig()), forms) as () => Promise<Record<string, unknown>> } : {}),

@@ -9,6 +9,7 @@
 
 import { INVISIBLE } from "../agent/security";
 import { b64ToBytes } from "../contract/bytes-b64";
+import { VAR_BYTES, VAR_JSON_BYTES, type VarsCallName } from "../ml/ml-vars";
 import { mlPipe, type PipeLimits } from "../pointers/text-pipe";
 import { ValueMissing, type Tombstone } from "../pointers/value-store";
 import { VARS_NAMES, VARS_RUN_BYTES, VarsFull, type VarKind, type VarName, type VarOp, type VarsStore } from "../pointers/vars-store";
@@ -16,10 +17,6 @@ import { FakedKeysClash, fakeServedText, fakeValue, type FakedForm } from "../se
 import { WIRE_VALUE_CAP, WireError, fromWire } from "./ml-wire-serve";
 import { FORMS_UNREADABLE } from "./worker-readonly-ml";
 
-/** The most bytes one JSON value may be, as UTF-8 JSON. */
-export const VAR_JSON_BYTES = 8 * 1024 * 1024;
-/** The most bytes one bytes value may be: what one read can answer, since {@link WIRE_VALUE_CAP} counts them as base64. */
-export const VAR_BYTES = 768 * 1024;
 /** The most characters a name may have. */
 export const VAR_NAME_CHARS = 128;
 /** The most Arrow tables one buffer may hold stored and uncommitted. */
@@ -30,8 +27,6 @@ const LISTED_NAMES = 20;
 /** A value as a door decoded it. `text` is JSON; a `table` is a row the offscreen document stored, under its own key. */
 export type VarValue = { kind: "json"; text: string } | { kind: "bytes"; bytes: Uint8Array } | { kind: "table"; key: string; bytes: number };
 
-/** The members, as a door names them after `vars.`. */
-export const VARS_CALLS = ["get", "set", "keys", "delete"] as const;
 
 /** Whether wire-form `v` holds a bytes tag. The object directly inside a wrap is data; what it holds is not exempt. */
 function hasBytes(v: unknown): boolean {
@@ -309,6 +304,27 @@ export async function varsDelete(c: VarsCall, name: unknown): Promise<void> {
     else if ((await c.store.list(c.run)).names.some((s) => s.name === n.name)) c.buffer.changes.set(n.name, { op: "delete" });
     else c.buffer.changes.delete(n.name);
     if (key) await c.store.drop(c.run, [key]);
+}
+
+/**
+ * Answer one call by its name, for a door that has it in wire form.
+ * @param c the call
+ * @param name which one
+ * @param args its arguments in WIRE form, a copy: plain data and its tags
+ * @returns the answer, not yet in wire form
+ */
+export async function varsAnswer(c: VarsCall, name: VarsCallName, args: readonly unknown[]): Promise<unknown> {
+    switch (name) {
+        case "get": {
+            const o = args[1];
+            return varsGet(c, args[0], o && typeof o === "object" ? (o as { pipe?: string | string[] | null }).pipe : null);
+        }
+        case "keys": return varsKeys(c);
+        case "delete": return varsDelete(c, args[0]);
+        case "set":
+            if (args.length < 2) throw new WireError("BadRequest", "ml.vars.set takes a name and a value. Nothing was set.");
+            return varsSet(c, args[0], varValueOf(args[1]));
+    }
 }
 
 /**

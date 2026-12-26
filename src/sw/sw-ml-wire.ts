@@ -18,7 +18,7 @@ import { fakeValue, FakedKeysClash, type FakedForm } from "../secret-fake";
 import { pipeStages } from "../pointers/token-pipe";
 import { FILE_PREFIX } from "../pointers/token-prefixes";
 import type { PipeLimits } from "../pointers/text-pipe";
-import { MAX_STRING, PIPE_CHARS_PER_STEP, STEP_BUDGET, TASK_TAIL_STEPS } from "../readonly-exec/limits";
+import { TASK_TAIL_STEPS } from "../readonly-exec/limits";
 import { derefByRun, isWorkerRun, runBuiltWithFunctionSurface, runControllers, sessionTokens, turnByRun } from "./sw-runs";
 import { shPut, shRead, shRun, type ShAnswer, type ShCallContext } from "./sw-shell-call";
 import { forPage } from "./sw-scrub";
@@ -27,11 +27,12 @@ import { fetchMemberFor } from "./sw-ml-fetch";
 import { dynamicMemberFor, DYNAMIC_MEMBER } from "./sw-ml-dynamic";
 import { getConfig } from "./sw-llm";
 import { isOffscreenSender } from "./sw-offscreen";
-import { WIRE_VALUE_CAP, serveWireCall, wirePointer, WireError, wireClient, deliverIfOpen, endWireTask, fakeKeyOf, type WireMember, type WireClient, type WireFrom, type WireArgsMeter, type CallTask } from "./ml-wire-serve";
+import { WIRE_VALUE_CAP, WireError, argsMeterOf, deliverIfOpen, endWireTask, fakeKeyOf, meterOf, serveWireCall, wireClient, wirePointer, type CallTask, type WireClient, type WireFrom, type WireMember } from "./ml-wire-serve";
 import { onTaskEnd, taskCallEnded, taskEndedRefusal } from "./sw-tasks";
 import { TASKS_CALLS, tasksCall, type TasksCall } from "./sw-ml-tasks";
 import { TaskCallError } from "./task-waits";
-import { VARS_CALLS, varValueOf, varsDelete, varsGet, varsKeys, varsSet, type VarsCall } from "./sw-ml-vars";
+import { VARS_CALLS } from "../ml/ml-vars";
+import { varsAnswer, type VarsCall } from "./sw-ml-vars";
 import { varsStore } from "./sw-values";
 import { clientTurnStopped } from "./sw-call-dispatch";
 
@@ -84,7 +85,7 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null, func
     // ml.tasks: a run the worker built, for code whose opener settles what it read (`WireClient.cell`).
     for (const name of client.cell && client.step && isWorkerRun(client.cell.runId) ? TASKS_CALLS : []) out[`tasks.${name}`] = { run: (...a: unknown[]) => tasksMember(client, name, a) };
     const vars = varsCallOf(client, forms);
-    if (vars) for (const name of VARS_CALLS) out[`vars.${name}`] = varsMember(vars, name);
+    if (vars) for (const name of VARS_CALLS) out[`vars.${name}`] = { wireArgs: true, run: (...a: unknown[]) => varsAnswer(vars, name, a) };
     const sh = shContextFor(client, task);
     if (sh) {
         out["sh.run"] = { run: (...a: unknown[]) => shMember(shRun, sh, a), at: (site, ...a) => shMember(shRun, { ...sh, site: { ...site, call: "ml.sh.run" } }, a) };
@@ -104,23 +105,6 @@ function varsCallOf(client: WireClient, forms: readonly FakedForm[] | null): Var
     if (!client.run || !isWorkerRun(client.run) || (client.realm !== "full" && !client.vars)) return undefined;
     const store = varsStore();
     return store ? { store, run: client.run, forms, lang: client.lang ?? "py", limits: meterOf(client), ...(client.realm !== "full" ? { buffer: client.vars } : {}) } : undefined;
-}
-
-/**
- * One `ml.vars` call as a wire member (docs/spec/ONE_EXECUTOR.md, section 4).
- * @param c what it acts on
- * @param name which one
- */
-function varsMember(c: VarsCall, name: typeof VARS_CALLS[number]): WireMember {
-    switch (name) {
-        case "get": return { run: (n: unknown, opts?: unknown) => varsGet(c, n, opts && typeof opts === "object" ? (opts as { pipe?: string | string[] | null }).pipe : null) };
-        case "keys": return { run: () => varsKeys(c) };
-        case "delete": return { run: (n: unknown) => varsDelete(c, n) };
-        case "set": return { wireArgs: true, run: (...a: unknown[]) => {
-            if (a.length < 2) throw new WireError("BadRequest", "ml.vars.set takes a name and a value. Nothing was set.");
-            return varsSet(c, a[0], varValueOf(a[1]));
-        } };
-    }
 }
 
 /** Why read-only code may not make the call: the cell goes to the person whole. `tail` only reads. */
@@ -189,36 +173,6 @@ async function shMember(fn: (c: ShCallContext, a: readonly unknown[]) => Promise
     const r = await fn(ctx, args);
     if ("error" in r) throw new WireError(r.code, r.error, "task" in r ? r.task : undefined);
     return r.ok;
-}
-
-/**
- * The pipe limits that charge a client's budget: what each stage reads and makes, at the dialect's rate, and what its
- * searches can cost (regex-cost.ts). A search or a stage's input past what is left throws `OverBudget` before it runs;
- * a stage's output is charged once made, and held to MAX_STRING, checked before building for the stages that grow
- * by more than a constant factor (`sed`, pretty-printed JSON), as the dialect's pipe is. One cell's calls draw on one
- * budget; without it each is bounded alone and a loop of them is not.
- * @param client the client
- * @returns the limits
- */
-function meterOf(client: WireClient): PipeLimits {
-    const spend = (n: number): void => {
-        if ((client.budget.left -= n) < 0) throw new WireError("OverBudget", `this code's ml calls are over their ${STEP_BUDGET.toLocaleString("en-US")} steps together; read less per call, or read once and work on the value in the cell`);
-    };
-    return {
-        charge: (chars) => spend(Math.ceil(chars / PIPE_CHARS_PER_STEP)), steps: spend, maxChars: MAX_STRING,
-        tooLarge: (msg) => { throw new WireError("OverBudget", `${msg}, too much for one call to build`); },
-    };
-}
-
-/**
- * The client's budget as a call's arguments are charged against it: the same meter and rate as the pipe's, so there is
- * one budget and one price.
- * @param client the client
- * @returns what {@link serveWireCall} charges the arguments' size to
- */
-function argsMeterOf(client: WireClient): WireArgsMeter {
-    const limits = meterOf(client);
-    return { room: () => Math.max(0, client.budget.left) * PIPE_CHARS_PER_STEP, charge: (chars) => limits.charge!(chars) };
 }
 
 /**

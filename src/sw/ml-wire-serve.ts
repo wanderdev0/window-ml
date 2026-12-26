@@ -7,9 +7,10 @@
 
 import type { AskSite, MlWireAnswer, MlWireErrorCode, MlWirePointer, MlWireRequest, WireRealm } from "../contract";
 import { askSiteOf } from "../ask-site";
-import { STEP_BUDGET } from "../readonly-exec/limits";
+import { MAX_STRING, PIPE_CHARS_PER_STEP, STEP_BUDGET } from "../readonly-exec/limits";
 import { bytesToB64 } from "../contract/bytes-b64";
 import type { CodeCell } from "./task-waits";
+import type { PipeLimits } from "../pointers/text-pipe";
 
 /** The largest value a call answers in full, as JSON characters; past it, a pointer read answers its pointer instead.
  *  One megabyte: chrome serialises each message as JSON, and a cell awaiting more than this wants a pipe, not the bytes. */
@@ -478,4 +479,34 @@ export function deliverIfOpen(handle: string, answer: MlWireAnswer, send: (m: { 
     if (wireClient(handle) === undefined) return false;
     send({ type: "ML_ANSWER", client: handle, answer });
     return true;
+}
+
+/**
+ * The pipe limits that charge a client's budget: what each stage reads and makes, at the dialect's rate, and what its
+ * searches can cost (regex-cost.ts). A search or a stage's input past what is left throws `OverBudget` before it runs;
+ * a stage's output is charged once made, and held to MAX_STRING, checked before building for the stages that grow
+ * by more than a constant factor (`sed`, pretty-printed JSON), as the dialect's pipe is. One cell's calls draw on one
+ * budget; without it each is bounded alone and a loop of them is not.
+ * @param client the client
+ * @returns the limits
+ */
+export function meterOf(client: Pick<WireClient, "budget">): PipeLimits {
+    const spend = (n: number): void => {
+        if ((client.budget.left -= n) < 0) throw new WireError("OverBudget", `this code's ml calls are over their ${STEP_BUDGET.toLocaleString("en-US")} steps together; read less per call, or read once and work on the value in the cell`);
+    };
+    return {
+        charge: (chars) => spend(Math.ceil(chars / PIPE_CHARS_PER_STEP)), steps: spend, maxChars: MAX_STRING,
+        tooLarge: (msg) => { throw new WireError("OverBudget", `${msg}, too much for one call to build`); },
+    };
+}
+
+/**
+ * The client's budget as a call's arguments are charged against it: the same meter and rate as the pipe's, so there is
+ * one budget and one price.
+ * @param client the client
+ * @returns what {@link serveWireCall} charges the arguments' size to
+ */
+export function argsMeterOf(client: Pick<WireClient, "budget">): WireArgsMeter {
+    const limits = meterOf(client);
+    return { room: () => Math.max(0, client.budget.left) * PIPE_CHARS_PER_STEP, charge: (chars) => limits.charge!(chars) };
 }
