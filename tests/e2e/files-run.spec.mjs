@@ -130,8 +130,7 @@ test("an attached file is read, linked and opened, then deleted by the person, a
         const errors = [];
         chat.on("pageerror", (e) => errors.push(e.message));
         await chat.goto(`chrome-extension://${ext.extensionId}/chat.html`);
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Agent/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Agent" }).click();
         await chat.getByRole("button", { name: /^Where it runs/ }).click();
         await chat.getByRole("option", { name: /^No tab/ }).click();
         await chat.locator('.chat-start-box input[type="file"]').setInputFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("buy oat milk\ncall the plumber\n") }]);

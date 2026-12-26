@@ -49,8 +49,7 @@ async function onWorkspace(files, body, root) {
         const errors = [];
         chat.on("pageerror", (e) => errors.push(e.message));
         await chat.goto(`chrome-extension://${ext.extensionId}/chat.html`);
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         await chat.locator(".chat-start-box textarea").fill("hi");
         await chat.locator(".chat-start-box textarea").press("Enter");
         await expect(chat.locator(".chat-main .msg.asst:not(.streaming)")).toContainText("hello");
