@@ -11,6 +11,8 @@ import { MANAGE_SENTENCE as S } from "../src/session/files-manage.ts";
 import { fileId } from "../src/pointers/file-pointer.ts";
 import { ValueStore } from "../src/pointers/value-store.ts";
 import { maskName } from "../src/secret-mask.ts";
+import { createFilesSource } from "../src/python/files-source.ts";
+import { RangedReader } from "../src/session/ranged-reader.ts";
 
 const { IDBFactory, IDBKeyRange } = createRequire(import.meta.url)("fake-indexeddb");
 globalThis.IDBKeyRange ??= IDBKeyRange;
@@ -316,3 +318,81 @@ test("from the moment the delete is recorded, a live run's copy in memory lists 
         assert.deepEqual(await done, OK);
     } finally { release(); area.set = set; }
 });
+
+// --- a run filed again after a tab did not take it ---
+
+const offscreen = { url: "chrome-extension://x/offscreen.html" };
+/** The offscreen document's `/files` reader of `hash`, over the worker's own FILES_ATTACHED answer and the value store. */
+function pathReader(hash) {
+    const source = { ...createFilesSource({ store: () => values, send: async (m) => structuredClone(await filesAttached(m, offscreen)) }), secretForms: async () => [] };
+    const ch = new RangedReader({ source, hidden: () => false }).openChannel("files");
+    ch.setSession(hash);
+    return ch;
+}
+/**
+ * `hash` held on tab 1 and a stand-in filed in its place on tab 2, as a resume that is asking a tab does. The earlier
+ * snapshot is as stored with nothing deleted yet: no `deletedFiles`, and each file entry the pointer's fields alone.
+ * `bytes.txt` is held as its bytes' row alone (`doc` names it too), `both.txt` with a stored-value form of its own.
+ */
+async function heldAside(hash) {
+    const whole = (f) => ({ ...f, read: 0, chars: f.bytes, figures: [], scans: [] });
+    const alone = await attach(hash, 1, "bytes.txt");
+    await values.releaseKeys(hash, [alone.doc]);
+    const bytes = whole({ ...alone, doc: alone.data });
+    const both = whole(await attach(hash, 2, "both.txt")), kept = whole(await attach(hash, 3, "kept.txt"));
+    assert.notEqual(both.doc, both.data);
+    hold(hash, [bytes, both, kept]);
+    const before = runs.bgRuns.get(hash);
+    assert.equal("deletedFiles" in before.p, false);
+    const filed = { ...before, p: structuredClone(before.p), tabId: 2 };
+    runs.bgRuns.set(hash, filed);
+    return { gone: [bytes, both], kept, before, filed };
+}
+
+/** The two places a run is filed again: each sets the snapshot aside, runs `meanwhile`, then files it. */
+const WAYS = [
+    ["putBackRun, as a resume's unfile calls it", "aa00aa18", async (hash, held, meanwhile) => {
+        await meanwhile();
+        runs.putBackRun(hash, held.before);
+    }],
+    ["the end of the last of two placements", "aa00aa19", async (hash, { before, filed }, meanwhile) => {
+        const first = runs.beginPlacement(hash, 2), second = runs.beginPlacement(hash, 2);
+        assert.ok(first.others());
+        first.unheld(filed, before);
+        first.end();
+        assert.equal(runs.bgRuns.get(hash), filed, "the other placement still holds it");
+        await meanwhile();
+        second.end();
+    }],
+];
+
+for (const [way, hash, fileAgain] of WAYS) {
+    test(`a file deleted while the snapshot was aside is off the run filed again, and every read says so: ${way}`, T, async () => {
+        const held = await heldAside(hash), { gone, kept, before } = held;
+        await fileAgain(hash, held, async () => {
+            for (const f of gone) assert.deepEqual(await del(hash, f), OK);
+            assert.deepEqual(openFor(hash), [], "each delete landed and closed");
+        });
+        assert.equal(runs.bgRuns.get(hash), before, "the earlier snapshot is the run's again");
+        const ids = gone.map((f) => f.id);
+        assert.deepEqual([before.p.files.map((f) => f.id), before.p.deletedFiles.map((d) => d.id)], [[kept.id], ids]);
+        assert.deepEqual(runs.attachedFilesOf(hash).map((f) => f.id), [kept.id]);
+        assert.deepEqual(runs.deletedFilesOf(hash).map((d) => d.id), ids);
+        assert.deepEqual(await listed(hash), [kept.id]);
+
+        const { files: shelf } = runs.sessionTokens(hash), ch = pathReader(hash);
+        const folders = (await ch.opendir("attached", { limit: 10 })).entries.map((e) => e.name);
+        assert.deepEqual(folders, [kept.id]);
+        const said = /was deleted at \d{4}-\d\d-\d\d \d\d:\d\d UTC by the person; its contents are gone\./;
+        for (const f of gone) {
+            for (const ref of [`@file:${f.id}`, `@file:"${f.name}"`]) {
+                const r = shelf.resolve(ref);
+                assert.equal(r.file, undefined, ref);
+                assert.match(r.error, said, ref);
+            }
+            await assert.rejects(ch.open(`attached/${f.id}/${f.name}`), (e) => e.code === "ENOENT" && said.test(e.message), f.name);
+            assert.deepEqual(await has(f), [false, false], f.name);
+        }
+        assert.equal(shelf.resolve(`@file:${kept.id}`).file.id, kept.id);
+    });
+}

@@ -675,6 +675,11 @@ export const isArriving = (tabId: number, runId: string): boolean => !!arriving.
 interface Placement { tabId: number; over?: true }
 /** A run as this worker holds it. */
 type HeldRun = typeof bgRuns extends Map<string, infer V> ? V : never;
+/** File a run's earlier snapshot again: a file deleted while another one stood in its place is off it too. */
+export function putBackRun(runId: string, before: HeldRun): void {
+    Object.assign(before.p, withDeletes(runId, before.p));
+    bgRuns.set(runId, before);
+}
 /** What a run's snapshot goes back to when no placement took it: the one held before, or nothing. */
 interface Unheld { tabId: number; before?: HeldRun }
 /** The placements being made, by run, and the snapshots filed by one that failed while another was still being made. */
@@ -706,7 +711,7 @@ export function beginPlacement(runId: string, tabId: number): { over: () => bool
             // A turn that started meanwhile has the run now.
             if (runControllers.has(runId) || runInboxes.has(runId) || startingControllers.has(runId)) return;
             for (let snap = bgRuns.get(runId), u = snap && unheld.get(snap); snap && u && snap.tabId === u.tabId; snap = u.before, u = snap && unheld.get(snap)) {
-                if (u.before) bgRuns.set(runId, u.before); else bgRuns.delete(runId);
+                if (u.before) putBackRun(runId, u.before); else bgRuns.delete(runId);
                 untrackRun(u.tabId, runId);
             }
         },
