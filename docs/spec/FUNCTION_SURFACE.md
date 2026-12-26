@@ -317,6 +317,7 @@ new path does not build on this one.
 - **(b) Where the exec runs.** `routeExec` (`src/sw/exec-routing.ts`) has no reason for `ml.dynamicTools`.
   - On an approved page the exec runs in the main world: by default when the build's world is `page`, with `world: "page"`, or when no isolated world exists.
   - On an unapproved page it is forced into an isolated world, which has no `dynamicTools` (`ISOLATED_ML_MEMBERS`), or refused when there is none. The router also refuses `SERVER_TOOL_REQUEST` from an unapproved origin (`pageRefusal`).
+  - Since then, an exec that names `ml.dynamicTools` is routed to an isolated world, and refused with no isolated world, as `ml.sh` is. This applies only with the switch on.
 - **(c) Privacy.** The two forms differ.
   - A top-level server call runs with a covered tab: `needsPage` is false for a remote tool (`src/sw/no-tab.ts`).
   - From code the exec is a page tool, so it is refused on a covered tab, and `SERVER_TOOL_REQUEST` from that tab gets the unapproved-origin refusal (`pageRefusal`, `src/sw/sw-site-access.ts`).

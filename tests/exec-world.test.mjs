@@ -136,6 +136,12 @@ test("with the function surface on, an exec that names ml.dynamicTools is routed
         `Error: world "page" is refused here: it calls tools through ml.dynamicTools, so this exec runs only in an isolated world. Omit world.`);
 });
 
+test("a script that names ml.dynamicTools and a pointer is refused with no isolated world, as ml.dynamicTools alone is", () => {
+    // guards: the pointer's fallback to the page's world never takes a script that also names ml.dynamicTools.
+    const r = routeExec(`return await ml.dynamicTools.s.f({ a: @tool:a1b2c3d })`, true, AVAIL.none, { surface: true });
+    assert.deepEqual([r.where, r.reason], ["refused", "dynamic-tools"]);
+});
+
 test("with the function surface off, or not given, the member decides no route", () => {
     for (const surface of [undefined, false]) for (const world of [undefined, "isolated", "page"]) for (const defaultWorld of ["page", "isolated"]) for (const avail of Object.values(AVAIL))
         assert.deepEqual(routeExec(SCRIPTS["dynamic-tools"], true, avail, { world, defaultWorld, surface }), routeExec(SCRIPTS.plain, true, avail, { world, defaultWorld }));

@@ -7,7 +7,8 @@
 // files behind `ml.fs` (docs/spec/FILE_ATTACHMENTS.md, "`ml.fs`"). Such a script, and
 // every approved exec on a page the person has not approved, runs in a world of its own instead. Everything else runs
 // in the world the call names (`world`), else the default world: the main world, which is full parity with how the
-// page's own scripts see it, unless the build or the stored setting makes it the isolated one.
+// page's own scripts see it, unless the build or the stored setting makes it the isolated one. With the function surface
+// on, a script that names `ml.dynamicTools` is routed as one that names `ml.sh` is.
 
 import { execSource } from "./exec-source";
 import { namedReads } from "../pointers/named-reads";
@@ -151,8 +152,8 @@ const ANY_ISOLATION: Isolation = { userScripts: true, cdp: true };
 /**
  * Whether a read-only survey of a worker-built run's exec may be handed to the page to evaluate, decided on the SCRIPT
  * alone: only one whose route reason is `plain`. The page's mediated interpreter lives in its main world, so a script
- * naming `ml.sh`, `ml.current` or a pointer never goes there, whatever the setting or the browser offers; nor one a
- * reason added later reads off the script. The page's approval is not consulted: on an unapproved page the person's own
+ * naming `ml.sh`, `ml.current` or a pointer never goes there, whatever the setting or the browser offers; nor, with the
+ * function surface on, one naming `ml.dynamicTools`; nor one a reason added later reads off the script. The page's approval is not consulted: on an unapproved page the person's own
  * run keeps its survey (the site, not the script, is what is unapproved), and the exec itself is routed by `routeExec`.
  * @param js the exec's source
  * @param surface whether the function surface is on for the run
