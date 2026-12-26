@@ -171,7 +171,7 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
             // A hidden file's refusal in the reader's words, not "Permission denied": the model acts on the text.
             py.runPython(FILES_OPEN_WORDS);
             const install = py.globals.get("_ml_files_install");
-            const sw = install((p: string | null | undefined) => mount.refusal(p ?? null));
+            const sw = install((p: string | null | undefined, missing?: boolean) => (missing ? mount.deletedSaid(p) : mount.refusal(p ?? null)));
             install.destroy?.();
             py.globals.delete("_ml_files_install");
             filesWords = (on: boolean) => { try { sw(on); } catch { /* the opens stay as they were */ } };

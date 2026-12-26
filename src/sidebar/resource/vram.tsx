@@ -282,8 +282,9 @@ export function VramPanel() {
         const last = resourceHistory.value.at(-1);
         return last ? { ...last, capacity: last.capacity ?? capacity.value } : null;
     })();
-    // Restore the saved view once capacity is known (a layout can only be validated against a real box).
-    useEffect(() => { if (latestSample?.capacity && !layout.value) restoreLayout(latestSample); }, [capacity.value]);
+    // Restore the saved view once capacity is known (a layout can only be validated against a real box) AND a reading
+    // is in, whichever comes second: with the capacity alone, a capacity that came first restored nothing.
+    useEffect(() => { if (latestSample?.capacity && !layout.value) restoreLayout(latestSample); }, [capacity.value, !!latestSample]);
     // Ask what each resident model IS, once per name (see probeCaps).
     useEffect(() => { for (const m of loaded || []) probeCaps(m.model); }, [loaded]);
     useEffect(() => {

@@ -168,6 +168,43 @@ the bookkeeping below. A resume of a held run on the tab it is already on stays 
 6. **The run log records the move** (a `tab` record naming both tab ids and the run), so the person sees where the run
    went and when.
 
+## A message on its way, and a move
+
+A person's message to a settled run waits on reads (its files, the session's record) before its turn is hosted. For
+that time the send HOLDS the run (`holdForSend`, `sw-runs.ts`), so a message is read by the model once or is refused,
+and is never sent to a tab the run has left.
+
+- A move or detach asked while the run is held is refused, as during a starting turn. One queued earlier, by a turn that
+  ended, waits: the turn the message starts makes it at its first step boundary, before its first model call, or the end
+  of the last hold makes it (`makeWaiting`). It meets the checks of a move when it is made, not only when it was asked.
+- A newer move or detach, once accepted, replaces every older one that waits or is still being made: the older one is not
+  made, and nothing is said of it. An older one made before that stays made, and the newer one moves the run on from
+  there. Asking for the tab the run is on keeps it there. A move is never left half made: the run is wholly on one tab or
+  wholly on the other (the rows "a newer move to a third tab, asked …, is the one made" in
+  `tests/send-during-move.test.mjs`).
+- A queued move put back in the queue keeps every field.
+- It waits at most 60 s from the first time it was held back; later messages do not extend that. Then it is dropped,
+  recorded (`tab/move-dropped`, reason `held`) and said on the run's tab. A move the run's own navigate queued has no
+  such limit, since the model was told of it. The clock does not stop while a
+  turn runs, but reaching 60 s then drops nothing: the turn makes the move itself, so a long turn cannot lose it. A turn
+  that ends with the move still queued makes it then; held back again, it waits a new 60 s.
+- The send asks again where the run is before it starts and before it hosts (`stillHere`, `sw-run-start.ts`). A tab the
+  browser replaced under a new id is followed; any other change refuses the message with its reason.
+- The hold and the queue are worker memory. The call that took the hold ends with the worker, so no run comes back held.
+- "Stop all" does not reach a message that is still on its way (#2852).
+
+What the person reads, and when:
+
+| Text | Case |
+| --- | --- |
+| This session changed tabs while your message was being sent, so the message was not sent. Send it again. | the chat page: the run went to another tab, or to none, while the message was on its way |
+| This session changed tabs before it could go on. Press Continue again. | the chat page's Continue, for the same reason |
+| This session was moved to another tab, so this message was not sent. Continue it there, or bring it back here with "Bring a session here". | the HUD on the tab the run left for another one |
+| This session left this tab and has no tab now, so this message was not sent. Continue it on the chat page, or bring it back here with "Bring a session here". | the HUD on the tab the run left for none |
+| Your message was not sent: `<reason>` | the line in the step list of the tab the message was typed on, with the refusal's sentence as the reason |
+| This session was not moved: messages were still being sent to it. Move it again. | the line on the run's tab when a held-back move reached its 60 s |
+| That session is starting: wait for its turn to begin or end, then move it. | a move or detach asked while a message is on its way and no older one waits |
+
 ## `onReplaced` during a live turn (the tab cell's first flow)
 
 A `chrome.tabs.onReplaced` while a turn runs left the turn sending to the removed tab id, since `hostRun` closed over
