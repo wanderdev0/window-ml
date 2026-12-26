@@ -1044,6 +1044,19 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
 .file-pill .el-pill-ic { display: inline-flex; color: var(--fg-faint); }
 .file-pill-info { flex: 0 0 auto; display: inline-flex; color: var(--fg-faint); cursor: help; }
 .file-pill-info:hover, .file-pill-info:focus-visible { color: var(--fg-dim); }
+/* A sent file's chip that opens it: one button for everything but the info icon, its hit area the whole chip
+   (`::before`), the chip drawn as any other. */
+.file-pill.opens { position: relative; }
+.file-pill.opens:hover { background: var(--panel-2-hover); }
+.file-pill-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.file-pill-open::before, .file-pill-open::after { content: ""; position: absolute; inset: -1px; border-radius: 999px; }
+.file-pill-open::before { z-index: 1; }
+.file-pill-open:focus-visible { outline: none; }
+.file-pill-open:focus-visible::before { outline: 2px solid var(--accent); outline-offset: 1px; }
+.file-pill.opens .file-pill-info { position: relative; z-index: 2; }
+/* A finger gets 44px of height around it. A neighbour's extra height lies under each chip's own box (`::before`), so a
+   press on a chip is always that chip's. */
+@media (pointer: coarse) { .file-pill-open::after { top: calc(50% - 22px); bottom: calc(50% - 22px); } }
 .file-pill.refused { border-color: var(--warn); border-radius: 14px; }
 .file-pill.refused .el-pill-txt { color: var(--warn); white-space: normal; }
 /* A file deleted since it was sent: dashed, its name dimmed and cut when long, the line saying when beside it, or under
