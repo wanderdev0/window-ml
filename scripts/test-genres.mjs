@@ -132,6 +132,7 @@ const GENRES = {
             "view-render.test.mjs",
             "view-table.test.mjs",
             "view-tsx-parity.test.mjs",
+            "view-unquoted-jsx.test.mjs",
             "view-value.test.mjs",
         ],
     },

@@ -184,6 +184,20 @@ export interface RunStats {
     genBasis: "eval" | "wall" | "mixed" | null;   // eval = Ollama generation-only; wall = includes network/queue; mixed = some of each
 }
 
+/** prompt/completion token counts from a usage object. The extension NORMALIZES usage to camelCase
+ *  (TokenUsage: promptTokens/completionTokens/totalTokens — see extractUsage), so read that FIRST; fall
+ *  back to the raw OpenAI (prompt_tokens) / Ollama (prompt_eval_count) names for any un-normalized source.
+ *  Non-numbers → 0. (Reading only snake_case was the "generated: 0 tokens" bug — the real field is
+ *  completionTokens.) */
+export function usageTokens(u: unknown): { prompt: number; completion: number } {
+    const o = (u || {}) as Record<string, unknown>;
+    const n = (x: unknown) => (typeof x === "number" && isFinite(x) ? x : 0);
+    return {
+        prompt: n(o.promptTokens) || n(o.prompt_tokens) || n(o.input_tokens) || n(o.prompt_eval_count),
+        completion: n(o.completionTokens) || n(o.completion_tokens) || n(o.output_tokens) || n(o.eval_count),
+    };
+}
+
 /** Fold per-call usage samples into a whole-run summary. Cumulative in/out are SUMS (each call is billed the
  *  full prompt it re-sends). The tok/s denominator prefers Ollama's `evalMs` (generation-only) per call and
  *  falls back to the wall-clock `genMs` (which includes that call's network/queue) — `genBasis` records which,
@@ -209,7 +223,7 @@ export function runStats(usages: readonly (TokenUsage | null | undefined)[]): Ru
 }
 
 /** The tok/s rate as a short display string ("42 tok/s" / "6.3 tok/s"), or null when no timing was captured. */
-export function fmtTokPerSec(s: RunStats): string | null {
+export function fmtTokPerSec(s: Pick<RunStats, "tokPerSec">): string | null {
     if (s.tokPerSec == null) return null;
     return `${s.tokPerSec >= 100 ? Math.round(s.tokPerSec) : s.tokPerSec.toFixed(1)} tok/s`;
 }
