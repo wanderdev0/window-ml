@@ -262,6 +262,7 @@ client, and the saved row is stored. Judged by the worker's own switch at the mo
   indexes the event and drops it, as the router drops a covered tab's. A run a page started before its tab was covered
   still starts; its row names no page, and what it does on the tab meets the cover like any run's. Its
   own start names no page either, in the tab's panels and in the history a new document's card is sent.
+- **A note about a covered tab names no site.**
 - **When the cover ends**, every row is sent again naming its page. A page a covered tab moved to while covered was
   never recorded (above), and a row an older version of the extension rewrote stays with no page.
 - **A restarted worker** lists no row naming a page until its start pass has judged the switch over the rows it

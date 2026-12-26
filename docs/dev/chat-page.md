@@ -1211,6 +1211,17 @@ Guarded by the `// --- a detached task's deck moves in and out smoothly ---` row
 
 The overlay's previous and next walk the previewable files (`canPreview`, no second rule) of the folder that DRAWS the open file, in drawn order: listing order in the tree and the grid, the list's sort in the list. The panel supplies the list (`FilesTree.stepsFor` into `previewSteps`, paths and names only) on each settled listing, each file opened and each change of view or sort; `openFilePreview` and a closing or re-scoped panel drop it, so none is carried to another folder or session. Nothing is read ahead: a held arrow takes no step, a folder with unread pages shows `of 12+` and is not paged, and a sideways scroller in the body keeps Left and Right. Arrows are taken in two phases: with focus in the panel behind (`.fp`, where the row that opened the file keeps it) on CAPTURE, before the panel's own arrow handling; anywhere else on the way up, after whatever handles the key first.
 
+## Opening a sent file from its chip
+
+A sent message's file chip is a button where the file has an `id` (only a file with a pointer has one, so a plain chat's
+files have none), it is not among the deleted, and `services().fileOpener` answers: the chat page's alone, and only
+while a `FilePreviewOverlay` is mounted (`fileViewers`), so the phone app's embed, which draws the transcript without
+one, keeps plain chips, as do the DevTools panel, the overlay and the HUD card. Drawing asks the runtime nothing: a
+press lists `attached/<id>` (`open-attached.ts`) and opens the one file in it. A file gone or hidden since says so in a
+notice. One press is in flight at a time, and its answer is dropped after a later press, a change of session, or another
+file opened meanwhile. No previous or next of its own; with the files panel open the panel supplies its steps as for any
+open file. Closing returns focus to the chip.
+
 ## Not yet
 
 - `CompositeHost.events` attaches to the host that owns a runtime when it subscribes, and does not move if a
