@@ -27,6 +27,8 @@ test("anything else is no table", () => {
         { columns: "x", rows: [[1]] }, { columns: { length: 1, 0: "x" }, rows: [[1]] }, { columns: [1], rows: [[1]] }, { columns: ["x", null], rows: [[1, 2]] },
         { columns: ["x"], rows: "nope" }, { columns: ["x"], rows: { length: 1 } }, { columns: ["x"], rows: ["n"] }, { columns: ["x"], rows: [[1], null] },
         { columns: ["x"], rows: [[1, 2]] }, { columns: ["x"], rows: [[]] },
+        // A hole in the rows or the names: `every` would pass over it.
+        { columns: ["x"], rows: [[1], , [2]] }, { columns: ["x", , "y"], rows: [] },
         ...["lots", null, -1, 1.5, 0, Infinity, NaN, 2 ** 60, [1], {}].map((rowCount) => ({ columns: ["x"], rows: [[9]], rowCount })),
     ]) assert.equal(pythonTable(t), undefined, JSON.stringify(t));
 });
@@ -86,6 +88,12 @@ test("a cut cell is noted, and the preview's own 200 rows are not", () => {
     assert.deepEqual(cuts, [{ field: "rows", what: "cell", from: 1, to: PAGE_TABLE_CAPS.cell }]);
 });
 
+test("a cut column name is noted, once for all of them", () => {
+    const cuts = [], long = "x".repeat(PAGE_TABLE_CAPS.cell + 1);
+    pythonTable({ columns: [long, "ok", long], rows: [[1, 2, 3]] }, (c) => cuts.push(c));
+    assert.deepEqual(cuts, [{ field: "columns", what: "cell", from: 2, to: PAGE_TABLE_CAPS.cell }]);
+});
+
 // --- in a run: what a later cell reads, and where a cut is said ---
 
 test("a later cell reads every column of a wide table through its pointer", async () => {
@@ -108,6 +116,14 @@ test("a cut is a record of the run's execution log, as a page's is", async () =>
         pyAnswer: () => ({ ok: true, value: "text", stdout: "", table: { columns: ["x"], rows: [[1]], rowCount: 200 }, tableCuts: [cut] }) });
     const said = plain((await r.bg.context.__mlRunLog.all()).filter((e) => e.run === r.hash && e.kind === "table-capped"));
     assert.deepEqual(said.map((e) => [e.level, e.subsystem, e.reason, e.detail]), [["warn", "python", "rows", { field: "rows", from: 200, to: 133 }]]);
+});
+
+test("a table with every cut there can be has a record of each, five in all, and a longer list writes no more", async () => {
+    const cuts = [["columns", "columns"], ["columns", "cell"], ["rows", "rows"], ["rows", "cell"], ["rows", "cell-type"]].map(([field, what], i) => ({ field, what, from: i + 2, to: 1 }));
+    const r = await wireRun(async () => {}, { calls: [{ name: "python_exec", args: { code: "df" } }],
+        pyAnswer: () => ({ ok: true, value: "text", stdout: "", table: { columns: ["x"], rows: [[1]], rowCount: 4 }, tableCuts: [...cuts, { field: "rows", what: "rows", from: 9, to: 9 }] }) });
+    const said = plain((await r.bg.context.__mlRunLog.all()).filter((e) => e.run === r.hash && e.kind === "table-capped"));
+    assert.deepEqual(said.map((e) => [e.detail.field, e.reason, e.detail.from]), cuts.map((c) => [c.field, c.what, c.from]));
 });
 
 test("a list of cuts that is not one leaves the cell's result as it is, and records nothing", async () => {

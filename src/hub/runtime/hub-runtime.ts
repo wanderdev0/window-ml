@@ -11,7 +11,7 @@
 //
 // chrome-free, over its inputs, so it is tested against the real hub; `sw-hub.ts` plugs it into the worker.
 import { COMMAND_SCOPE, type Command, type CommandFrom, type CommandResult, type CommandType, type Scope, type SessionIndexUpdate, type SessionStreamMessage, type SessionSummary } from "../../session/session-host";
-import { SessionPublisher, hubPublish } from "./session-publisher";
+import { SessionPublisher, hubPublish, type DroppedFrame } from "./session-publisher";
 import { IndexPublisher, LivePreview } from "./session-relay";
 import { ResultTooLarge, type HubClient, type HubEvent } from "../client";
 import { bytes, type Bytes } from "../hpke";
@@ -147,7 +147,7 @@ export class HubRuntime {
             /** the files being sent in `file.put` chunks. Absent: `file.*` is `unsupported`, and a client sends inline */
             files?: FileChunks;
             /** where a session event that could not be sent is recorded (the execution log, keyed by the session) */
-            runLog?: (run: string, report: { subsystem: string; kind: string; level: "warn"; reason: string }) => void;
+            runLog?: (run: string, report: { subsystem: string; kind: string; level: "warn"; reason: Parameters<DroppedFrame>[1] }) => void;
         },
     ) {}
 
