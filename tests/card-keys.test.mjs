@@ -13,7 +13,7 @@ import { sameNode } from "./same-node.mjs";
 
 const require = createRequire(import.meta.url);
 const { closeSidebarWorlds } = require("./helpers");
-const { actInCard, fire } = require("./sidebar-helpers");
+const { actInCard, fire, untilUnheld } = require("./sidebar-helpers");
 after(closeSidebarWorlds);
 
 const RULE = { effect: "allow", title: "Run matching ml.sh calls without asking", under: [], rows: [{ label: "Program", value: "git", code: true }],
@@ -43,6 +43,33 @@ async function pressAt(u, el, key, init = {}) {
     return ev.defaultPrevented;
 }
 const nameOf = (b) => b.getAttribute("aria-label") || b.textContent.trim().slice(0, 40) || b.className;
+
+// --- what a key needs before it answers ---
+
+for (const [kind, answers] of [["a step that can be kept", [["Enter"], ["Escape"], ["k", { metaKey: true }]]], ["a nested ask", [["Enter"], ["Escape"]]]])
+    for (const [key, init = {}] of answers) {
+        const made = (u) => new u.win.KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true, ...init });
+        test(`${kind}: ${key} made by a script answers nothing after the person has acted, and the person's own does`, T, async () => {
+            const u = await KINDS[kind]();
+            await actInCard(u.win);
+            for (const at of [u.doc.body, u.win]) at.dispatchEvent(made(u));
+            await u.w.flush();
+            assert.equal(approval(u), undefined);
+            fire(u.doc.body, made(u));
+            await until(() => approval(u), "the answer to the person's key");
+        });
+        if (key !== "Escape") test(`${kind}: the person's ${key} answers nothing before they have acted in the card, and does after`, T, async () => {
+            const u = await KINDS[kind]();
+            await until(() => u.$(".card-app .appr-btn"), "the card's buttons");
+            await untilUnheld(u.doc);
+            for (let i = 0; i < 2; i++) fire(u.doc.body, made(u));
+            await u.w.flush();
+            assert.equal(approval(u), undefined);
+            await actInCard(u.win);
+            fire(u.doc.body, made(u));
+            await until(() => approval(u), "the answer after the act");
+        });
+    }
 
 // --- Enter and Space with a control of the card focused ---
 
