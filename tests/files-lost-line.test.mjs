@@ -236,6 +236,7 @@ test("a session with an unfinished file delete is deleted whole when the journal
     const require = (await import("node:module")).createRequire(import.meta.url);
     const { jsonResponse, loadBackground } = require("./helpers");
     const { IDBFactory } = require("fake-indexeddb");
+    const { indexedDbBackend } = await import("../src/session/session-store.ts");
     const SITE_URL = "https://site.example/page";
     for (const writable of [false, true]) {
         const indexedDB = new IDBFactory();
@@ -264,9 +265,10 @@ test("a session with an unfinished file delete is deleted whole when the journal
         const settledIn = () => !first.context.__mlRunStateForTest().controllers.includes(hash) && !first.context.__mlRunStateForTest().starting.includes(hash);
         const before = connect(first);
         assert.ok(await until(async () => settledIn() && (await before.listed()).includes(hash)), "the run settles and is listed");
-        // Pinned, so the session is saved and the next worker lists it; the store writes after a short delay (FLUSH_MS).
+        // Pinned, so the session is saved and the next worker lists it.
         before.port.send({ type: "cmd", id: 1, command: { type: "session.pin", session: { runtime: "local", hash }, pinned: true } });
-        await new Promise((r) => setTimeout(r, 1000));
+        const saved = indexedDbBackend(indexedDB);
+        assert.ok(await until(async () => (await saved.rows()).some((x) => x.hash === hash && x.summary.pinned)), "the pinned session is saved");
 
         // The next worker starts with an open entry for the session, and its own try at finishing it cannot close it.
         const entry = { session: hash, record: { id: `${hash}-1`, name: "a.txt", size: 3, turn: 1, at: 1, by: "person" }, keys: [] };
