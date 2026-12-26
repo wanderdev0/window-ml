@@ -211,7 +211,9 @@ Controls, 2, taken from the existing bench: tasks that use no survey tool.
 
 ### Repeats
 
-10 per cell, flat. For strong models only, if they land near parity: extend to about 30 and apply a 10-point
+10 per cell, in two halves of 5 (PROPOSED 2026-12-26, for Shane to confirm with the run; before that, 10 flat). A model gets
+the second half only when its two arms are at most 15 points apart in right answers over the headline tasks; the rule and its
+reason are in `tests/e2e/bench/specs/function-surface.bench.ts`. For strong models only, if they land near parity: extend to about 30 and apply a 10-point
 non-inferiority margin on success, tasks as blocks.
 
 ### Outputs
