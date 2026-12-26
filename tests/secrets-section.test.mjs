@@ -600,14 +600,14 @@ test("an add refused after the dialog closed is told on the page, with the name 
 });
 
 test("a name refused for being a secret's value, once the dialog is closed, is told without the name anywhere on the page", async (t) => {
-    const { NAME_IS_A_VALUE } = await import("../src/secret-registry.ts");
+    const { NAME_IS_VALUE } = await import("../src/secret-registry.ts");
     const { host, held } = await showHolding(t);
     const logged = [];
     for (const k of ["log", "warn", "error", "info", "debug"]) t.mock.method(console, k, (...a) => { logged.push(a.map(String).join(" ")); });
     await fillDialog(host, "STORED_VALUE_1");
     await click(dlg(), "Add");
     await click(dlg(), "Cancel");
-    await held[0]({ error: NAME_IS_A_VALUE });
+    await held[0]({ error: NAME_IS_VALUE });
     const card = host.querySelector(".secrets-err");
     assert.equal(card.querySelector(".warn-title").textContent, "Problem: this secret was not added");
     assert.equal(card.querySelector(".warn-body").textContent, "The name is the same as a secret's value. Choose a different name.");

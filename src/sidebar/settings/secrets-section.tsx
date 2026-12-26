@@ -5,7 +5,7 @@
 // this page holds no value: the add dialog (add-secret-dialog.tsx) holds the one being entered while it is open.
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { secretAsked } from "./secret-asked";
-import { entryRefusal, NAME_IS_A_VALUE, REGISTRY_MAX_ENTRIES, type UnreadableRegistry, type UnreadableWhy } from "../../secret-registry";
+import { entryRefusal, NAME_IS_VALUE, REGISTRY_MAX_ENTRIES, type UnreadableRegistry, type UnreadableWhy } from "../../secret-registry";
 import { cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
@@ -201,7 +201,7 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
                 </>
             )}
             {adding && !bad?.whole ? <AddSecretDialog key={adding.id} startName={adding.name} refusal={refusalOf} add={add}
-                onLateRefusal={(name, why) => setErr({ text: why, added: why === NAME_IS_A_VALUE ? "" : name })} onClose={() => setAdding(null)} /> : null}
+                onLateRefusal={(name, why) => setErr({ text: why, added: why === NAME_IS_VALUE ? "" : name })} onClose={() => setAdding(null)} /> : null}
         </>
     );
 }
