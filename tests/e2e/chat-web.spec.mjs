@@ -7674,6 +7674,34 @@ test("search: \"Nothing matches\" waits until every device asked has answered", 
     await page.close();
 });
 
+for (const [after, first, down] of [["a query a device could not answer", "gluten", ["lab-box"]], ["a query with no matches", "zzqq", []]]) {
+    test(`search: after ${after}, no draw says anything of the next query before a device answers it`, async () => {
+        const { page, errors, input, notes, empty } = await openSearch({ down, without: ["desk-pc"] });
+        await input.fill(first);
+        await expect(down.length ? notes : empty).toHaveCount(1);
+        await holdAnswers(page, { type: "sessions.search" });
+        // Every draw is read, also one that the next draw replaces at once.
+        await page.evaluate(() => {
+            globalThis.__said = []; globalThis.__draws = 0;
+            const root = document.querySelector(".chat-search"), box = root.querySelector("input");
+            new MutationObserver(() => {
+                if (box.value !== "qqxx") return;
+                globalThis.__draws++;
+                for (const el of root.querySelectorAll(".chat-search-unanswered p, .chat-search-empty:not(.chat-wait)")) globalThis.__said.push(el.textContent);
+            }).observe(root, { childList: true, subtree: true, characterData: true });
+        });
+        await input.fill("qqxx");
+        await expect.poll(() => page.evaluate(() => globalThis.__held.length)).toBe(2);
+        await drawn(page);
+        expect(await page.evaluate(() => globalThis.__draws), "control: the draws were read").toBeGreaterThan(0);
+        expect(await page.evaluate(() => globalThis.__said)).toEqual([]);
+        await page.evaluate(() => globalThis.__release());
+        await expect(empty).toHaveText(down.length ? "No matches on the devices that answered." : "Nothing matches “qqxx”.");
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
 test("search: trying again asks that device alone, and the note goes when it answers", async () => {
     const { page, errors, input, notes, retry, rows } = await openSearch({ down: ["lab-box"], without: ["desk-pc"] });
     await archived(page, "lab-box", "0abc0001", "Gluten on the lab box");
