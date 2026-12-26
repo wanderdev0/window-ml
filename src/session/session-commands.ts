@@ -1131,10 +1131,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 if (!personOf(from) || !deps.panelMounts || typeof c.mount !== "string") return fail("invalid", MOUNT_SENTENCE.unknown);
                 if (!isFilePath(c.path)) return fail("invalid", PREVIEW_SENTENCE.path);
                 if (!isPreviewMax(c.max)) return fail("invalid", PREVIEW_SENTENCE.max);
-                // a workbook in a folder on disk is not read as one, so no file there has a sheet to name
-                if (c.sheet !== undefined) return fail("invalid", PREVIEW_SENTENCE.sheet);
                 let m;
-                try { m = await deps.panelMounts.preview(s.id.hash, c.mount, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX)); }
+                try { m = await deps.panelMounts.preview(s.id.hash, c.mount, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX), ...(c.sheet === undefined ? [] as const : [c.sheet] as const)); }
                 catch { return fail("unavailable", PREVIEW_SENTENCE.unavailable); }
                 if (!m || typeof m !== "object") return fail("unavailable", PREVIEW_SENTENCE.unavailable);
                 return "ok" in m ? ok(m.ok) : fail(m.fail, m.message);

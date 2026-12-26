@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { judgeMount } from "../src/shell/mount-judge.ts";
 import { HostClient } from "../src/shell/host-protocol.ts";
 
-const basis = { dev: 1, ino: 2, size: 3, mtimeNs: 4, sha256: "ab" };
+const basis = { dev: "1", ino: "2", size: 3, mtimeNs: "4", sha256: "ab" };
 
 /** The facts of a tracked, unchanged file in a writable mount; `over` changes some. */
 const facts = (over = {}) => ({
@@ -30,7 +30,7 @@ test("RED TEAM: a rename whose target facts name another mount, or a read-only o
 });
 
 test("RED TEAM: a rename hands back the SOURCE's basis, never one the target (or a cell) supplied", () => {
-    const targetBasis = { dev: 9, ino: 9, size: 9, mtimeNs: 9, sha256: "ff" };
+    const targetBasis = { dev: "9", ino: "9", size: 9, mtimeNs: "9", sha256: "ff" };
     const j = judgeMount("rename", facts(), free({ basis: targetBasis, exists: true, kind: "file" }));
     assert.deepEqual(j.basis, basis);
     assert.notDeepEqual(j.basis, targetBasis);
