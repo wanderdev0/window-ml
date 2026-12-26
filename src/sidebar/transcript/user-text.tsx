@@ -14,6 +14,7 @@ import type { ElementContext } from "../../contract";
 import type { AttachedFileInfo, PromptContext } from "../../contract/contract-run";
 import { fileSentTip, fileSummary } from "../../attached-files";
 import { truncate } from "../format";
+import { visibleControlsLine } from "../../agent/security";
 import { deletedLine, slotDeleted } from "../../session/deleted-slot";
 import type { SessionAttachments } from "../../session/session-host";
 import { useJustArrived } from "./history-paint";
@@ -133,6 +134,15 @@ export function SentAsIs({ names }: { names?: readonly string[] | null }) {
     return <div class="sent-asis" {...cursorTipOn("You chose to send these registered values as they were. The model read them.")}>Sent as is: {list.join(", ")}</div>;
 }
 
+/** A sent message and what went WITH it (images, file chips) as one group, so the reading view can draw them together
+ *  and put the message's time under the last of them (chat.css `.sent-group`). Everywhere else the wrapper has no box
+ *  (`display: contents`), and a message with nothing attached gets no wrapper.
+ *  @group sidebar/transcript
+ *  @gallery none it only groups its children */
+export function SentGroup({ attached, children }: { attached: boolean; children: ComponentChildren }) {
+    return attached ? <div class="sent-group">{children}</div> : <>{children}</>;
+}
+
 /**
  * The images sent with a message, as square TILES under its bubble rather than inside it (the way a messaging app
  * shows photos you sent): each cropped to fill its tile, opened full size on a click. Outside the bubble, the bubble
@@ -224,9 +234,12 @@ export function ElementPill({ ctx, onRemove }: { ctx: ElementContext; onRemove?:
  * @gallery {"summary": "server.log · text, 412 lines", "tip": "Sent to the model in full."}
  * @gallery scanned {"summary": "notes.txt · text, 12 lines", "scan": {"count": 2, "names": ["PLUG_PASSWORD"], "on": false, "onToggle": null}}
  * @gallery scanned-as-is {"summary": "notes.txt · text, 12 lines", "scan": {"count": 1, "names": ["PLUG_PASSWORD"], "on": true, "onToggle": null}, "onRemove": null}
+ * @gallery opens {"summary": "server.log · text, 412 lines", "name": "server.log", "tip": "Sent to the model in full."}
+ * @param onOpen a sent chip that opens its file: everything but the info icon is then one button, "Open <name>"
+ * @param name the file's name, for that button
  * @group sidebar/transcript
  */
-export function FilePill({ summary, tip, refusal, onRemove, scan, deleted }: { summary: string; tip?: string; refusal?: string | null; onRemove?: () => void; /** registered values found in it: a count, with "send as is" (the composer's chip only) */ scan?: FileScanView | null; deleted?: string }) {
+export function FilePill({ summary, tip, refusal, onRemove, scan, deleted, onOpen, name }: { summary: string; tip?: string; refusal?: string | null; onRemove?: () => void; /** registered values found in it: a count, with "send as is" (the composer's chip only) */ scan?: FileScanView | null; deleted?: string; onOpen?: (from: HTMLElement) => void; name?: string }) {
     if (deleted) return (
         <span class="el-pill file-pill deleted">
             {/* The icon and the name are one item, so a long name is cut beside its icon and the line takes the next row. */}
@@ -237,11 +250,14 @@ export function FilePill({ summary, tip, refusal, onRemove, scan, deleted }: { s
             <span class="file-pill-gone">{deleted}</span>
         </span>
     );
+    // A refused file shows its reason INSTEAD of its summary: the reason names the file already.
+    const what = <>
+        <span class="el-pill-ic" aria-hidden="true"><IconFile /></span>
+        <span class="el-pill-txt">{refusal || summary}</span>
+    </>;
     return (
-        <span class={`el-pill file-pill${refusal ? " refused" : ""}`}>
-            <span class="el-pill-ic" aria-hidden="true"><IconFile /></span>
-            {/* A refused file shows its reason INSTEAD of its summary: the reason names the file already. */}
-            <span class="el-pill-txt">{refusal || summary}</span>
+        <span class={`el-pill file-pill${refusal ? " refused" : ""}${onOpen ? " opens" : ""}`}>
+            {onOpen ? <button type="button" class="file-pill-open" aria-label={visibleControlsLine(`Open ${name ?? summary}`)} onClick={(e) => onOpen(e.currentTarget)}>{what}</button> : what}
             {scan && !refusal ? <FileScanButton scan={scan} /> : null}
             {tip ? <span class="file-pill-info" role="img" aria-label={tip} tabIndex={0} {...cursorTipPlain(tip)}><IconInfo /></span> : null}
             {onRemove ? <button type="button" class="el-pill-x" onClick={onRemove} aria-label={`Remove ${summary.split(" · ")[0]}`} {...cursorTipOn("Remove")}>×</button> : null}
@@ -254,7 +270,7 @@ export function FilePill({ summary, tip, refusal, onRemove, scan, deleted }: { s
  *  @group sidebar/transcript
  *  @gallery held beside deleted {"context": [{"kind": "file", "file": {"name": "server.log", "type": "text/plain", "bytes": 4210, "lines": 61, "id": "a000001"}}, {"kind": "file", "file": {"name": "old-readings.csv", "type": "text/csv", "bytes": 900, "lines": 20, "id": "b000001"}}], "attachments": {"held": [], "deleted": [{"id": "b000001", "name": "old-readings.csv", "size": 900, "turn": 1, "at": 1798207380000, "by": "person"}]}}
  *  @gallery held beside deleted, long name {"context": [{"kind": "file", "file": {"name": "server.log", "type": "text/plain", "bytes": 4210, "lines": 61, "id": "a000001"}}, {"kind": "file", "file": {"name": "quarterly-measurements-of-the-north-reactor-coolant-loop-after-the-second-recalibration-final-v7.csv", "type": "text/csv", "bytes": 900, "lines": 12840, "id": "b000001"}}], "attachments": {"held": [], "deleted": [{"id": "b000001", "name": "x", "size": 900, "turn": 1, "at": 1798207380000, "by": "person"}]}} */
-export function SentChips({ context, turn, attachments }: { context: readonly PromptContext[]; /** the message's turn, 1-based, where the caller knows it for certain: a file stored with no id is matched by it */ turn?: number; attachments?: SessionAttachments }) {
+export function SentChips({ context, turn, attachments, open }: { context: readonly PromptContext[]; /** the message's turn, 1-based, where the caller knows it for certain: a file stored with no id is matched by it */ turn?: number; attachments?: SessionAttachments; /** opens an attached file by its id (`SidebarServices.fileOpener`); only a file with an id is offered it */ open?: ((id: string, from: HTMLElement) => void) | null }) {
     const goneLine = (file: AttachedFileInfo): string | undefined => {
         const d = attachments && slotDeleted(file, turn, attachments.held, attachments.deleted, attachments.partial);
         return d ? deletedLine(d) : undefined;
@@ -262,7 +278,8 @@ export function SentChips({ context, turn, attachments }: { context: readonly Pr
     return (
         <div class="sent-ctx">
             {context.map((c, i) => c.kind === "element" ? <ElementPill key={i} ctx={c.element} />
-                : c.kind === "file" ? <FilePill key={i} summary={fileSummary(c.file)} tip={fileSentTip(c.file)} deleted={goneLine(c.file)} /> : null)}
+                : c.kind === "file" ? <FilePill key={i} summary={fileSummary(c.file)} tip={fileSentTip(c.file)} deleted={goneLine(c.file)}
+                    name={c.file.name} onOpen={open && c.file.id !== undefined ? (from) => open(c.file.id!, from) : undefined} /> : null)}
         </div>
     );
 }
@@ -283,7 +300,8 @@ export function SentContext({ context, session, turn }: { context?: readonly Pro
     const hasFile = hasFileContext(context);
     useAttachmentsWatch(session, hasFile);
     if (!context?.length) return null;
-    return <SentChips context={context} turn={turn} attachments={hasFile && session ? services().sessionAttachments?.(session) : undefined} />;
+    return <SentChips context={context} turn={turn} attachments={hasFile && session ? services().sessionAttachments?.(session) : undefined}
+        open={hasFile && session ? services().fileOpener?.(session) : undefined} />;
 }
 
 /** The RENDERED ⇄ RAW switch: a view drawn for a person, or exactly what the model sent or got. One control for a tool

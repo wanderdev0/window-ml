@@ -852,15 +852,15 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .set-section[open] > summary.set-group::before { transform: rotate(90deg); }
 .set-section > summary.set-group:hover { color: var(--fg); }
 .set-field { display: flex; flex-direction: column; gap: 3px; padding-top: 4px; }
-.set-field > span { color: var(--fg-dim); font-size: 0.92em; }
-/* `.secrets-add`: the secrets form's name and value boxes. `.pol-source-input`: the multi-line source box of a policy or a
-   program manifest. Both take the text field skin below. */
+/* A field's label, in a settings field or over a dialog's box (`.chat-dialog-label`). */
+.set-field > span, .chat-dialog-label { color: var(--fg-dim); font-size: 0.92em; }
+/* `.pol-source-input`: the multi-line source box of a policy or a program manifest. It takes the text field skin below. */
 /* THE TEXT FIELD SKIN, one rule for the panel and the chat page's Extension tab (chat.css only sets the two size
    variables on `.chat-settings-body`, bigger for a thumb): a filled rounded box with no visible border until focus,
    the page's own `--panel` fill, a faint placeholder. Every text input and textarea of the settings form wears it:
-   a `.set-field`'s, the permission and policy boxes, the secrets form. A select keeps its own rule below. */
+   a `.set-field`'s, the permission and policy boxes. A select keeps its own rule below. */
 .set-field input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])),
-.set-field textarea, .perm-input, .perm-search, .pol-source-input, .secrets-add input {
+.set-field textarea, .perm-input, .perm-search, .pol-source-input {
     box-sizing: border-box; min-height: var(--field-min, 34px); padding: var(--field-pad, 7px 12px);
     border: 1px solid transparent; border-radius: var(--field-radius, 12px);
     background-color: var(--panel); color: var(--fg); font: inherit;
@@ -869,12 +869,10 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
     width: 100%; font-family: var(--mono); font-size: var(--code-fs, .92em); line-height: 1.5; resize: vertical;
 }
 .set-field textarea { padding: var(--field-pad-area, 8px 12px); }
-.set-field input:focus, .set-field textarea:focus, .perm-input:focus, .perm-search:focus, .pol-source-input:focus,
-/* The secrets form's name and value boxes (.secrets-add) take the same focus ring as every settings text field. */
-.secrets-add input:focus { outline: none; border-color: var(--panel-2-hover); }
+.set-field input:focus, .set-field textarea:focus, .perm-input:focus, .perm-search:focus, .pol-source-input:focus { outline: none; border-color: var(--panel-2-hover); }
 .set-field input::placeholder, .set-field textarea::placeholder, .perm-input::placeholder, .perm-search::placeholder,
-/* The multi-line source box of a policy or a program manifest (.pol-source-input) and the secrets form's boxes: the faint placeholder. */
-.pol-source-input::placeholder, .secrets-add input::placeholder { color: var(--fg-faint); }
+/* The multi-line source box of a policy or a program manifest (.pol-source-input): the faint placeholder. */
+.pol-source-input::placeholder { color: var(--fg-faint); }
 .set-field select {
     background: var(--bg); color: var(--fg); border: 1px solid var(--border);
     border-radius: 5px; padding: 5px 7px; font: inherit; width: 100%;
@@ -1044,6 +1042,19 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
 .file-pill .el-pill-ic { display: inline-flex; color: var(--fg-faint); }
 .file-pill-info { flex: 0 0 auto; display: inline-flex; color: var(--fg-faint); cursor: help; }
 .file-pill-info:hover, .file-pill-info:focus-visible { color: var(--fg-dim); }
+/* A sent file's chip that opens it: one button for everything but the info icon, its hit area the whole chip
+   (`::before`), the chip drawn as any other. */
+.file-pill.opens { position: relative; }
+.file-pill.opens:hover { background: var(--panel-2-hover); }
+.file-pill-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.file-pill-open::before, .file-pill-open::after { content: ""; position: absolute; inset: -1px; border-radius: 999px; }
+.file-pill-open::before { z-index: 1; }
+.file-pill-open:focus-visible { outline: none; }
+.file-pill-open:focus-visible::before { outline: 2px solid var(--accent); outline-offset: 1px; }
+.file-pill.opens .file-pill-info { position: relative; z-index: 2; }
+/* A finger gets 44px of height around it. A neighbour's extra height lies under each chip's own box (`::before`), so a
+   press on a chip is always that chip's. */
+@media (pointer: coarse) { .file-pill-open::after { top: calc(50% - 22px); bottom: calc(50% - 22px); } }
 .file-pill.refused { border-color: var(--warn); border-radius: 14px; }
 .file-pill.refused .el-pill-txt { color: var(--warn); white-space: normal; }
 /* A file deleted since it was sent: dashed, its name dimmed and cut when long, the line saying when beside it, or under
@@ -2604,6 +2615,8 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 @media (prefers-reduced-motion: reduce) { .utext-more svg { transition: none; } }
 /* THE IMAGES YOU SENT, as tiles under your message (`SentImages`): square, cropped to fill, rounded like a phone's
    own photo tiles. A message that is only images keeps its time row and drops the empty bubble. */
+/* A message and its attachments, one group only where the reading view draws it as one (chat.css). */
+.sent-group { display: contents; }
 .sent-tiles { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
 .sent-tiles img { width: 96px; height: 96px; object-fit: cover; border-radius: 12px; border: 1px solid var(--border); cursor: zoom-in; display: block; }
 .msg.user.no-text { background: none; padding-top: 0; padding-bottom: 0; }
@@ -3523,6 +3536,17 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
 .secrets-row .row-actions .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn, .warn-card .test-btn { background: var(--bg); border: 1px solid var(--border); }
 .secrets-row .row-actions .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover, .warn-card .test-btn:hover { background: var(--panel); }
+/* A stored secret's remove x under a finger: 40px to press, a larger mark. The margins give the row back what the box adds. */
+@media (hover: none), (pointer: coarse) {
+    .secrets-row .perm-x { width: 40px; height: 40px; margin: -8px -4px -8px 0; font-size: 15px; }
+}
+/* A stored secret's one-line row: the name's first line is padded to the height of the button box beside it (--btn-box), so
+   the two are level and the name sits in the middle of the row, and a name that wraps keeps its own line spacing. The `code`
+   is a block, so that `1lh` and the line are its own font's. */
+.secrets-row:not(.secrets-bad), .secrets-unnamed { padding-block: 5px; --btn-box: 24px; }
+.secrets-row:not(.secrets-bad) .row-name { padding-block: 0; }
+.secrets-row:not(.secrets-bad) .row-name code { display: block; }
+.secrets-row:not(.secrets-bad) .row-name code, .secrets-unnamed .row-name { padding-block: calc((var(--btn-box) - 1lh) / 2); }
 /* A warning inside a stored entry's row: a tinted card, red or amber, under a short title. */
 .warn-card { --tone: var(--warn); margin: 6px 0 2px; padding: 6px 9px; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
     background: color-mix(in srgb, var(--tone) 10%, transparent); font-size: 0.83em; line-height: 1.4; overflow-wrap: anywhere; }
