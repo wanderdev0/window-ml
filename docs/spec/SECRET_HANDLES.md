@@ -261,6 +261,7 @@ on real captured output in its PR.
       task's result, a notice, a tool's images), and those are masked. The mark is set by worker code alone, is dropped
       from what a sender supplies, and is in no request to a backend, no `ml.current.messages` and no history handed to a
       page. An unmarked turn in the worker's own stored run is one that was sent, and it stays as it was sent.
+    - *A task's result and a notice* are masked when they join the history, before they are drawn in the transcript.
     - *A history supplied with a start* says nothing of who wrote it. A page's is replaced by the worker's own. In an
       extension page's, a user message stays as it is only when its text is a turn the worker holds as sent for that run;
       any other is masked, so with no stored run every earlier one is.

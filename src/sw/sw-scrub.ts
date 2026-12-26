@@ -834,6 +834,17 @@ export function historyCheck(under: RegistryState | null, on: { masked?: (count:
 }
 
 /**
+ * A queued line as it joins a live run's history (the run's `drainInbox`): a task's result and a notice are masked by
+ * registered value; what a person or a page sent is left as its own scrub left it. Synchronous, as the drain is; a
+ * registry that cannot be read is the next send's to hold ({@link historyCheck}).
+ * @param item the queued item
+ * @returns the item to push
+ */
+export function forHistory<T extends { text: string; task?: string; notice?: string }>(item: T): T {
+    return item.task || item.notice ? { ...item, text: scrubRegistry(item.text, registrySubsNow()).text } : item;
+}
+
+/**
  * A session row as it leaves the worker (the session server's index updates and snapshot, the hub's list, `session.list`,
  * the HUD's bring-here list): every registered value in its text as `[REDACTED:<NAME>]`, exempt or not (ruling 61,
  * SECRET_HANDLES.md). Synchronous, since the index is sent from synchronous code;

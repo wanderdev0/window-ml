@@ -19,7 +19,7 @@ globalThis.chrome = {
     storage: { local: { ...area0, get: async (keys) => { if (broken) throw new Error("no storage"); return area0.get(keys); } }, session: area({}), sync: area(sync), onChanged: { addListener: (fn) => listeners.push(fn) } },
     runtime: { getManifest: () => ({ version: "1" }), getURL: (p) => `chrome-extension://x/${p}` },
 };
-const { forPage, historyCheck, REQUEST_HELD, stepHeld, turnHeld, STEP_HELD, TURN_HELD } = await import("../src/sw/sw-scrub.ts");
+const { forHistory, forPage, historyCheck, REQUEST_HELD, stepHeld, turnHeld, STEP_HELD, TURN_HELD } = await import("../src/sw/sw-scrub.ts");
 const { _setRegistryForTest: register, registryStateNow, registryReady, SECRET_REGISTRY_KEY } = await import("../src/sw/sw-secret-registry.ts");
 const { fetchLLM, streamAgentTurn } = await import("../src/sw/sw-llm.ts");
 const { snapshotCurrent } = await import("../src/agent/current-context.ts");
@@ -391,6 +391,16 @@ test("a field name the code reads, a message's or a call's, is never renamed, al
     register([]);
 });
 
+test("every wait hears one change, also when the first stops hearing as it is told", () => {
+    store([]);
+    const heard = [], check = historyCheck(registryStateNow());
+    const first = check.onHeld(() => { heard.push("first"); first(); });
+    const second = check.onHeld(() => { heard.push("second"); second(); });
+    store(BAD);
+    assert.deepEqual(heard, ["first", "second"]);
+    store([]);
+});
+
 test("a wait that ended hears of no later change", () => {
     store([]);
     let heard = 0;
@@ -495,6 +505,15 @@ test("a task's result, a notice and a tool's images carry the mark; what a perso
     const users = seen.filter((m) => m.role === "user");
     assert.deepEqual(users.map((m) => [m.by ?? null, m.images ? "[image]" : m.content]),
         [[null, "typed first"], ["worker", "task done"], ["worker", "two writes were lost"], [null, "typed on the way"], [null, "a plain line"], ["worker", "[image]"]]);
+});
+
+test("a task's result and a notice are masked as they join the history; what a person or a page sent is left as it is", () => {
+    register([SECRET]);
+    const [task, notice, typed, bare] = [{ text: `got ${VALUE}`, task: "t1", value: "v1" }, { text: `lost ${VALUE}`, notice: "files" }, { text: `typed ${VALUE}`, origin: { surface: "hud" } }, { text: `said ${VALUE}` }];
+    assert.deepEqual([task, notice].map(forHistory), [{ text: `got ${MARK}`, task: "t1", value: "v1" }, { text: `lost ${MARK}`, notice: "files" }]);
+    assert.equal(forHistory(typed), typed);
+    assert.equal(forHistory(bare), bare);
+    store([]);
 });
 
 test("the mark a sender supplies decides nothing: a turn the worker holds as sent stays that turn, any other message has only the worker's mark", () => {
