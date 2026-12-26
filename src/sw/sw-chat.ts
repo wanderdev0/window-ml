@@ -152,8 +152,9 @@ interface BgChat {
     scrubbedFrom: number;
     /** tool calls made so far, which a tool call's `step` and `seq` count on from (`StoredSession.toolSeq`) */
     toolSeq: number;
-    /** the registry when this chat began in this worker, null for one read back from storage: its stored messages are
-     *  never rewritten, so every turn after a change masks its copies, and this does not move */
+    /** the registry when this chat began in this worker, null for one read back from storage and for one with a system
+     *  text, which is masked like the rest of the history: the stored messages are never rewritten, so every turn after a
+     *  change masks its copies, and this does not move */
     registryAtStart: RegistryState | null;
 }
 
@@ -244,7 +245,7 @@ export async function startBackgroundChat(opts: {
         files: [],
         scrubbedFrom: 0,
         toolSeq: 0,
-        registryAtStart: d.masking?.now() ?? null,
+        registryAtStart: opts.system ? null : d.masking?.now() ?? null,
     };
     chats.set(hash, chat);
     void turn(chat, opts.text, opts.images, prep, scrub);

@@ -482,6 +482,29 @@ test("a chat begun after a registration sends its replies as they are while the 
     store([]);
 });
 
+test("a chat's system text is masked like its history, from the first request on", T, async () => {
+    register([SECRET]);
+    const events = [], requests = [];
+    chat.configureBackgroundChats({
+        emit: (e) => events.push(e), now: () => 1000,
+        call: async (req, _signal, check) => { check(req.messages); requests.push(structuredClone(req.messages)); return { content: "fine", model: "m1" }; },
+        load: async () => null, save: async () => {}, images: async () => ({ route: "model" }), read: async () => "",
+        scrub: async () => ({ text: (s) => s, again: (s) => s, prior: (s) => s, deep: (v) => v, note: () => "", sentAsIs: () => [], cutsOf: () => [] }),
+        masking: { now: registryStateNow, since: (under) => historyCheck(under, { held: turnHeld }) },
+    });
+    const settled = async (n) => { for (let i = 0; i < 400 && events.filter((e) => e.kind === "chat-result").length < n; i++) await new Promise((r) => setTimeout(r, 5)); assert.equal(events.filter((e) => e.kind === "chat-result").length, n); };
+    const hash = await chat.startBackgroundChat({ text: `mine ${VALUE}`, system: `rules ${VALUE}` });
+    await settled(1);
+    await chat.sendBackgroundChat(hash, "two");
+    await settled(2);
+    for (const [i, sent] of requests.entries()) {
+        assert.deepEqual(sent.slice(0, 2).map((m) => [m.role, m.content]), [["system", `rules ${MARK}`], ["user", `mine ${VALUE}`]], `request ${i + 1}; the person's turn is as its own scrub left it`);
+        assert.deepEqual(events.filter((e) => e.kind === "chat")[i].request.messages, sent);
+    }
+    chat.forgetBackgroundChat(hash);
+    store([]);
+});
+
 // --- the mark on what the worker wrote ---
 
 test("a history stored before the mark existed keeps its user-role messages and has the rest masked", () => {
