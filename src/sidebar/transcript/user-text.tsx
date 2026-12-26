@@ -225,7 +225,7 @@ export function ElementPill({ ctx, onRemove }: { ctx: ElementContext; onRemove?:
  * @gallery {"summary": "server.log · text, 412 lines", "tip": "Sent to the model in full."}
  * @gallery scanned {"summary": "notes.txt · text, 12 lines", "scan": {"count": 2, "names": ["PLUG_PASSWORD"], "on": false, "onToggle": null}}
  * @gallery scanned-as-is {"summary": "notes.txt · text, 12 lines", "scan": {"count": 1, "names": ["PLUG_PASSWORD"], "on": true, "onToggle": null}, "onRemove": null}
- * @gallery opens {"summary": "server.log · text, 412 lines", "name": "server.log", "tip": "Sent to the model in full.", "onRemove": null}
+ * @gallery opens {"summary": "server.log · text, 412 lines", "name": "server.log", "tip": "Sent to the model in full."}
  * @param onOpen a sent chip that opens its file: everything but the info icon is then one button, "Open <name>"
  * @param name the file's name, for that button
  * @group sidebar/transcript
