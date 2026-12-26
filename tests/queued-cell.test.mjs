@@ -255,9 +255,9 @@ const OTHER_STOPS = [
     ["the person's Stop", (r, id) => stopTaskByPerson(r.runId, id), PERSON_STOPPED],
     ["a lost agent level", (r) => cancelLevelLostTasks(r.runId), LEVEL_LOST],
 ];
-/** Stop the running cell of `id` with its sandbox ended, then kept: the row says the names are lost only of the first. */
+/** Stop the running cell of `id` with its sandbox ended, then kept: the row says the names are lost only of the first, and of the second that the earlier ones are kept (this sandbox reports no more). */
 async function assertStopNames(make) {
-    for (const [who, stop, why] of OTHER_STOPS) for (const [how, text] of [["killed", `${why.replace(/\.$/, "")}; this run's names are lost.`], ["interrupted", why]]) {
+    for (const [who, stop, why] of OTHER_STOPS) for (const [how, text] of [["killed", `${why.replace(/\.$/, "")}; this run's names are lost.`], ["interrupted", `${why.replace(/\.$/, "")}; this run's earlier names are kept; those this cell set may not be.`]]) {
         const run = newRun(), id = await make(run), at = `${who}, ${how}`;
         try {
             cancelHow = how;
