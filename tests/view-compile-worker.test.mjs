@@ -492,3 +492,11 @@ test("a refused call is told like a failed one, its own full stop not doubled, a
     assert.equal(unreadErrorsNote([refused], "ok"), "(An ml.view.compile call in this exec did not compile and made no view: ml.view.compile takes a handle. Use return await ml.view.compile(...) to see its answer.)");
     assert.equal(unreadErrorsNote([refused], `Error: ${refused.error}`), "");
 });
+
+test("a failure whose result shows only one of its errors is not told again, and an error holding a line break is counted, never quoted", () => {
+    const two = { errors: [{ line: 1, col: 1, text: "first wrong" }, { line: 2, col: 1, text: "second wrong" }], more: 0 };
+    assert.equal(unreadErrorsNote([two], "it said: second wrong"), "");
+    assert.match(unreadErrorsNote([two], "ok"), /: L1:1 first wrong; L2:1 second wrong\. Use return/, "control: with neither shown, both are");
+    const broken = { errors: [{ line: 0, col: 0, text: "one\nline" }, { line: 0, col: 0, text: "whole" }], more: 0 };
+    assert.match(unreadErrorsNote([broken], "ok"), /^\(An ml\.view\.compile call in this exec did not compile and made no view: whole\. Use return[^\n]*\)$/);
+});

@@ -764,7 +764,9 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   sends only the template and a handle string: the world reads a result object's own `token` data field and nothing
   else. The worker resolves the handle by exact id only (`heldValues`, `sw-view-compile.ts`; never a label or a tool
   alias), fakes the value as a pointer read is faked (ruling 133) before level 2 lists any key, cuts each listed key at
-  `VIEW_MAX_KEY_CHARS`, and passes a thrown error through `forPage`.
+  `VIEW_MAX_KEY_CHARS`, and passes a thrown error through `forPage`. A script that reads only the run makes the same call from
+  the worker's survey with no card (`docs/dev/readonly-exec.md`, "ml.view.compile in the worker's survey"): both routes ask one
+  server (`sw-view-exec.ts`), so these checks are the same ones, and a tab privacy mode covers compiles nothing on either.
 - `ml.tasks` (`docs/spec/ASYNC_CALLS.md` "(b)") has its own reason, `tasks`, and no page-callable surface. Its calls ride
   the isolated exec's channel (`iso-channel.ts`, op `tasks`, on the pointer reads' budget) as an id and one option; the
   run and the waiting cell are the worker's own (`sw-ml-tasks.ts`). An answer crosses faked and an error passes through

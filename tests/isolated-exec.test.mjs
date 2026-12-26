@@ -504,10 +504,10 @@ test("a script ending on an expression returns that value in the CDP world", T, 
 
 // --- ml.view: compiling a view from the run's own code, in its own world ---
 
-test("an exec naming ml.view asks the person, runs isolated, and compiles in the worker against the run's own handles: a handle it does not hold is unknown", T, async () => {
+test("with read-only auto-approval off, an exec naming ml.view asks the person, runs isolated, and compiles in the worker against the run's own handles: a handle it does not hold is unknown", T, async () => {
     const forged = "@tool:a1b2c3d";
-    const { results, log, approvals, toPage } = await isoRun([`return await ml.view.compile("({ data }) => <Text>{data.a}</Text>", "${forged}")`], { us: true, auto: true });
-    assert.equal(approvals.length, 1, "the person was asked: the dialect has no ml.view");
+    const { results, log, approvals, toPage } = await isoRun([`return await ml.view.compile("({ data }) => <Text>{data.a}</Text>", "${forged}")`], { us: true });
+    assert.equal(approvals.length, 1, "the person was asked: read-only auto-approval is off");
     assert.equal(toPage.length, 0, "nothing of it reached the page's world");
     assert.deepEqual(log.map((r) => [r.kind, r.reason]), [["exec-isolated", "view"]]);
     assert.match(results[0], new RegExp(`unknown handle ${forged}`), results[0]);
@@ -524,7 +524,7 @@ test("a view's template written as bare JSX in a form that is not read as a stri
 test("a script whose bare template was read as a string, and which then throws a syntax error of its own, is not told to quote the template", T, async () => {
     const { VIEW_JSX_HINT } = await import("../src/sw/sw-isolated-exec.ts");
     const { TEMPLATE_AS_STRING_NOTE } = await import("../src/sw/exec-source.ts");
-    const { results } = await isoRun([`await ml.view.compile(({ data }) => <Text>{data.a}</Text>, "@tool:a1b2c3d"); return JSON.parse("<");`], { us: true, auto: true });
+    const { results } = await isoRun([`await ml.view.compile(({ data }) => <Text>{data.a}</Text>, "@tool:a1b2c3d"); return JSON.parse("<");`], { us: true });
     assert.match(results[0], /^Error: .*SyntaxError: Unexpected token '<'/, results[0]);
     assert.ok(!results[0].includes(VIEW_JSX_HINT), results[0]);
     assert.ok(results[0].includes(TEMPLATE_AS_STRING_NOTE), results[0]);
