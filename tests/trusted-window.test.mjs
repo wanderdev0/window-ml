@@ -298,6 +298,8 @@ test("once nothing is sent and only a mark is out, the person is told that the t
 });
 
 test("a route that did not answer is written once to the log of the runs the input was sent in, and one that answered or is gone is not", async () => {
+    // A record's text is held back until the registered secrets are read: here they are, and there are none.
+    (await import("../src/sw/sw-secret-registry.ts"))._setRegistryForTest([]);
     const NAMES = ["document", "shell", "sessions-port"];
     for (let down = 0; down < 3; down++) for (const gone of [false, true]) {
         const t = tab(), run = `mark-log-${down}-${gone}`; activeRuns.set(t.tabId, new Set([run]));

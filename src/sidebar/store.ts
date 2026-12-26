@@ -544,6 +544,18 @@ export const openBench = (code?: string): void => {
 // only while its signal still holds that snapshot: a change made during the read wins over the remembered
 // value, and a key nobody touched still restores.
 
+/** The `chrome.storage.local.get` record of every remembered pref, each with its value when nothing is stored: what
+ *  {@link restorePrefs} is given. One copy, for the panel and the chat page. */
+export const prefsRecord = (): Record<string, unknown> => ({
+    [VISION_KEY]: {}, [FONT_KEY]: 1, [WRAP_KEY]: true, [LINES_KEY]: false, [STATS_TOKENS_KEY]: true,
+    [STATS_TPS_KEY]: false, [OUTMAX_KEY]: OUTMAX_DEFAULT, [OUTTS_KEY]: true, [RESWIN_KEY]: 0,
+    [RESWIN_PREF_KEY]: RESWIN_DEFAULT, [VRAMH_KEY]: 0, [LANE_HIDDEN_KEY]: [], [LANE_SCOPE_KEY]: true,
+    [SECTIONS_KEY]: null, [LANEH_KEY]: LANE_H_DEFAULT, [SNAPDOT_KEY]: false, [PREDICT_KEY]: false,
+    [TIMEGRID_KEY]: false, [VRAM_PALETTE_KEY]: "", [FOCUS_KEY]: false, [BENCH_OPEN_KEY]: false,
+    [BENCH_DOCK_KEY]: "drawer", [BENCH_H_KEY]: 280, [BENCH_SPLIT_KEY]: 0,
+    [CODE_THEME_KEY]: DEFAULT_CODE_THEME, [CODE_THEME_VSCODE_KEY]: null, [CODE_THEME_UI_KEY]: true,
+});
+
 /** What the restore's signals held when the stored-prefs read was issued — one field per signal
  *  {@link restorePrefs} writes. A pure read: the restore compares against this rather than tracking writes,
  *  so a change arriving through ANY path (a button, a Settings toggle, a direct chrome write) counts. */
@@ -573,9 +585,19 @@ function ifUntouched<T>(sig: { value: T }, snap: T, v: T): void {
 
 /** Restore the remembered prefs from a `chrome.storage.local.get` record `d` into the signals, skipping any
  *  key the person changed since `prefsSnapshot` was taken. The DOM side effects (applyFont and friends) stay
- *  at the call site: they render whatever value won, so nothing a signal holds goes undrawn either way. */
-export function restorePrefs(d: any, snap: ReturnType<typeof prefsSnapshot>): void {
-    ifUntouched(visionChoices, snap.visionChoices, readVisionChoices(d[VISION_KEY]));
+ *  at the call site: they render whatever value won, so nothing a signal holds goes undrawn either way.
+ * @param on the surface; the chat page keeps its own vision choices, reading view and dock (view-mode.ts), so on
+ *  "chat" those three keep what they hold */
+export function restorePrefs(d: any, snap: ReturnType<typeof prefsSnapshot>, on: "panel" | "chat" = "panel"): void {
+    if (on === "panel") {
+        ifUntouched(visionChoices, snap.visionChoices, readVisionChoices(d[VISION_KEY]));
+        ifUntouched(focusMode, snap.focusMode, !!d[FOCUS_KEY]);
+        // The bench remembers whether it was open, how it was docked and how tall it was — it is a workspace
+        // you leave set up, not a dialog you dismiss.
+        ifUntouched(benchOpen, snap.benchOpen, !!d[BENCH_OPEN_KEY]);
+        ifUntouched(benchDock, snap.benchDock, d[BENCH_DOCK_KEY] === "full" ? "full" : "drawer");
+        if (typeof d[BENCH_H_KEY] === "number" && d[BENCH_H_KEY] > 0) ifUntouched(benchH, snap.benchH, d[BENCH_H_KEY]);
+    }
     if (d[FONT_KEY]) ifUntouched(fontScale, snap.fontScale, d[FONT_KEY]);
     ifUntouched(codeWrap, snap.codeWrap, d[WRAP_KEY] !== false);
     ifUntouched(codeLineNumbers, snap.codeLineNumbers, !!d[LINES_KEY]);
@@ -612,12 +634,6 @@ export function restorePrefs(d: any, snap: ReturnType<typeof prefsSnapshot>): vo
     }
     if (typeof d[VRAMH_KEY] === "number") ifUntouched(vramH, snap.vramH, d[VRAMH_KEY]);
     ifUntouched(showOutTimes, snap.showOutTimes, d[OUTTS_KEY] !== false);
-    ifUntouched(focusMode, snap.focusMode, !!d[FOCUS_KEY]);
-    // The bench remembers whether it was open, how it was docked and how tall it was — it is a workspace
-    // you leave set up, not a dialog you dismiss.
-    ifUntouched(benchOpen, snap.benchOpen, !!d[BENCH_OPEN_KEY]);
-    ifUntouched(benchDock, snap.benchDock, d[BENCH_DOCK_KEY] === "full" ? "full" : "drawer");
-    if (typeof d[BENCH_H_KEY] === "number" && d[BENCH_H_KEY] > 0) ifUntouched(benchH, snap.benchH, d[BENCH_H_KEY]);
     if (typeof d[BENCH_SPLIT_KEY] === "number" && d[BENCH_SPLIT_KEY] > 0) ifUntouched(benchSplit, snap.benchSplit, d[BENCH_SPLIT_KEY]);
     // The sandbox's version is a property of the wheels this build ships, not of this session — so it is
     // remembered rather than re-read, which would cost a Pyodide start on every panel open.

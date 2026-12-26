@@ -146,6 +146,17 @@ test("an ARCHIVED session loses its run policies and the loss is recorded with t
     assert.equal(P.archivedPolicyLoss("h-nothing"), undefined, "a session that had none lost none");
 });
 
+test("the labels of the policies an archive took are read with a registered value as its marker", async () => {
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const value = "hunter2-correct-horse";
+    P.addRunPolicy("h-arch-mask", { consumer: "fetch", effect: "allow", source: "(c) => false", label: `reads ${value}`, origin: "card" });
+    _setRegistryForTest([{ name: "DB_PASS", value }]);
+    try {
+        P.forgetRunPolicies("h-arch-mask", "archived");
+        assert.deepEqual(P.withPolicies({}, "h-arch-mask").policiesRemoved.labels, ["reads [REDACTED:DB_PASS]"]);
+    } finally { _setRegistryForTest([]); P.forgetRunPolicies("h-arch-mask", "deleted"); }
+});
+
 test("an edit changes a policy in place, keeps its id and scope, and refuses an effect that is not allow or deny", () => {
     const g = P.addGlobalPolicy({ consumer: "fetch", effect: "allow", source: "(c) => false", label: "g" });
     const e = P.editPolicy(g.id, { source: '(c) => c.host === "edit.example"', effect: "maybe", label: "edited" });
@@ -599,6 +610,15 @@ test("each phrase reads inside the model's parentheses, and no label or detail c
     assert.equal(P.brokenPhrase("Stopped: the script used its whole step budget (50000 steps) and nothing it computed, printed or added was kept. Bound the loop or narrow the work."), "it ran out of steps");
     assert.equal(P.brokenPhrase("Stopped: the script reached a step that needs more than the 120 steps left of its 50,000-step budget"), "it ran out of steps");
     assert.equal(P.brokenPhrase("Stopped: the script's own functions nested too deep for the read-only dialect (at most 256 calls)"), "it is nested too deep");
+});
+
+test("the field a broken policy's phrase names is shown with a registered value as its marker", async () => {
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const reason = "the call has no field 'hunter2-correct-horse'";
+    assert.equal(P.brokenPhrase(reason), "it reads a field the call does not have ('hunter2-correct-horse')", "control: with nothing registered the field is named");
+    _setRegistryForTest([{ name: "DB_PASS", value: "hunter2-correct-horse" }]);
+    try { assert.equal(P.brokenPhrase(reason), "it reads a field the call does not have ('[REDACTED:DB_PASS]')"); }
+    finally { _setRegistryForTest([]); }
 });
 
 test("a stored reason in an older wording still reads as its phrase: old state meets the new matcher", () => {
