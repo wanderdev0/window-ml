@@ -1072,7 +1072,10 @@ store, and only `installViewPrefs` turns it off; the panel's focus button sets `
   the line was and closes on `--calm-flow-ms` (`.thought-leaving`, chat.css), so the reply under it slides up instead of
   jumping. Under reduced motion it is gone at once. Only within `THOUGHT_HANDOFF_MS` of the line leaving the screen: a
   transcript opened later has nothing to see out.
-- **The phone app is always calm and has no switch for this yet**, so it gets the default.
+- **The phone app is always calm and has its own switch** (the app's Settings → Replies, `mobile/src/show-thinking.ts`;
+  off when absent). The WebView keeps nothing, so the app stores it (AsyncStorage `wml-show-thinking`, not `view.thinking`)
+  and sends it on the theme message (`BridgeTheme.showThinking`), where the page reads anything but `true` as off. An
+  open chat redraws at once.
 
 ### Grouping a run's tool calls
 
