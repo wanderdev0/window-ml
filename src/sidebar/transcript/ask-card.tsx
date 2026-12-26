@@ -198,6 +198,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
  * answered call's ask joins the step's footer of calls (sh-calls.tsx), so its card eases away rather than vanishing: what
  * you just did visibly goes somewhere.
  * @gallery none drawn by AskList, whose examples show its cards
+ * @group approval
  * @param st the step
  * @param hash the run, for answering; absent where the run cannot be answered from here
  * @param live whether the runtime still holds the run's gates
