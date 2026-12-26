@@ -155,6 +155,9 @@ const GENRES = {
             "secret-scan-reference.test.mjs",
             "secret-scrub-crossings.test.mjs",
             "secret-vault.test.mjs",
+            "served-table.test.mjs",
+            "served-text-worlds.test.mjs",
+            "served-text.test.mjs",
         ],
     },
     // `/files` (FILE_ATTACHMENTS.md, "`/files/` read by range, and `ml.fs`"): the ranged reader over the shelf, the
@@ -616,7 +619,9 @@ const GENRES = {
         "send-dedupe.test.mjs",
         "send-during-move-gates.test.mjs",
         "send-during-move.test.mjs",
+        "send-move-replaced.test.mjs",
         "send-refused-composer.test.mjs",
+        "send-stopped.test.mjs",
     ] },
     nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: [
         "handover-offer.test.mjs",

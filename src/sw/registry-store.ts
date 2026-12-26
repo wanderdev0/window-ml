@@ -236,7 +236,7 @@ export async function changeRegistry(o: OpenedRegistry, p: { op?: unknown; name?
     // Replacing the whole of an unknown list would delete it unasked: that is `drop-unreadable`'s, which the person confirms.
     if (o.whole) return { error: "The stored list cannot be read, so nothing can be added to it." };
     const entry = { name: p.name, value: p.value };
-    const why = entryRefusal(o.slots.map((s) => ({ name: s.name ?? "", value: "" })), entry);
+    const why = entryRefusal(o.slots.map((s) => ({ name: s.name ?? "", value: s.entry?.value ?? "" })), entry);
     if (why) return { error: why };
     const bad = unreadOf({ form: o.form, whole: null, slots: rest });
     if (bad && o.form === "old" && at < 0) return { error: repairFirst(bad) };

@@ -191,7 +191,12 @@ and is never sent to a tab the run has left.
 - The send asks again where the run is before it starts and before it hosts (`stillHere`, `sw-run-start.ts`). A tab the
   browser replaced under a new id is followed; any other change refuses the message with its reason.
 - The hold and the queue are worker memory. The call that took the hold ends with the worker, so no run comes back held.
-- "Stop all" does not reach a message that is still on its way (#2852).
+- A Stop takes back the messages on their way. "Stop all" takes back every message whose turn has not started yet, and a
+  Stop on one session takes back that session's. Each is answered as a refused send: "Your message was not sent: you
+  stopped all runs." or "Your message was not sent: you stopped this session." The typed text stays in the composer, the
+  message is in no model request and no export as sent, and the run stays as the Stop left it. A message sent after the
+  Stop is delivered as usual. Continue counts as a message here: "The run was not continued: you stopped …". A move
+  queued behind such a message is still made. A page's cancel of its own run takes back no message.
 
 What the person reads, and when:
 
@@ -286,6 +291,11 @@ loop the page hosts ends with its page, and is unchanged.
   tab is on another origin when it is made, or once its page has taken the run's tools, writes nothing of the run: no grant, no stored
   page, no tab. It is logged (`move-dropped`, reason `other-site`), a page that took the tools is told to let them go,
   and the person is told. One compare (`onAskedSite`, `adopt-run.ts`) serves a settled run, a queued move and a saved session.
+- **Three moves the person may make.** Onto a tab the browser discarded: the worker rebuilds the tab, and the session is
+  placed only if it then shows the site the person asked for. A session the person started, onto a site they denied: a
+  denial says what that site's page may do, and a run the person starts works on any page. A session a page built, moved by
+  the person onto a site they denied: the denial stands, and that site's page can still start nothing and use nothing of
+  `window.ml`.
 - **A session's tools go to one document.** A move or a resume reads the tab's document and its site together, as the
   tab is picked (a move queued behind a running step, as it is made), and every message and script of the placement, the
   card's replay included, names that document (`adoptOnTab`, `placedDocument`). A document that was not the one read gets
