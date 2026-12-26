@@ -164,7 +164,7 @@ const RUN = "laptop:9a8b7c6d";
 
 /** Open a running agent session of our own, with "group all" on (the default). */
 async function liveRun(opts = {}) {
-    const { page, errors } = await open("", null, opts);
+    const { page, errors } = await open("", opts.prefs ?? null, opts);
     await page.evaluate((key) => {
         const [runtime, hash] = key.split(":");
         const now = Date.now();
@@ -276,8 +276,21 @@ test("a call joining an OPEN group slides in from the left; the rows it was open
 
 // --- the group forming, frame by frame: the rows become the row, with nothing popping in or out ---
 
-test("a refold never paints the group open: no rail, no head above the rows, no row taller than the one on screen", async () => {
+test("with finished thinking left out, what follows does not move as the group forms", async () => {
     const { page, errors, call, framesFor } = await liveRun();
+    await call(1);
+    await page.waitForTimeout(1200);
+    const all = await framesFor(700, () => call(2, 100));
+    const at = all.findIndex((f) => f.streak != null);
+    expect(at, "a frame of the lone row first").toBeGreaterThan(0);
+    expect(Math.abs(all[at].below - all[at - 1].below)).toBeLessThan(2);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a refold never paints the group open: no rail, no head above the rows, no row taller than the one on screen", async () => {
+    // With thinking drawn, as the lone row it replaces then holds a thought above its call.
+    const { page, errors, call, framesFor } = await liveRun({ prefs: { "view.thinking": true } });
     await call(1);
     await page.waitForTimeout(1200);
     const all = await framesFor(700, () => call(2, 100));
