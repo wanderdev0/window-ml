@@ -18,8 +18,17 @@ import { faviconSrc, tabHost, tabMatches, tabTree, type TabGroupView, type TabTr
 /** What is picked: a tab by id, a new tab, or no tab at all (a run with no page, TABLESS_RUN.md). */
 export type TabChoice = number | "blank" | "none";
 
-/** What the "No tab" row's tip says a run with no page can and cannot do, as the runtime answers its tools today. */
-export const NO_TAB_TIP = "The run starts with no page. It can run Python, fetch URLs, read this session's files from Python at /files, look at attached files, and start tasks. ml.sh works only from a Python cell, and asks you on every call. It cannot read or act on a page (exec, click, type, look at a tab, ml.fs) until you bring the session to a tab.";
+/**
+ * What "No tab" means: what a run with no page can and cannot do, as the runtime answers its tools. Said in the row's
+ * tip and, once it is the pick, behind the info button beside the picker.
+ *
+ * `canNavigate` (can the run ask to open a page?) is read from the runtime's `capabilities.detachedResume`, a STAND-IN:
+ * that capability (#2197) contains navigate from no tab (#2181), so a runtime with one has both. If navigate from no
+ * tab ever becomes switchable on its own, this clause gets its own capability.
+ * @param canNavigate whether the run can open a page with the person's OK
+ */
+export const noTabTip = (canNavigate: boolean): string => "The run starts with no page. It can run Python and scripts that need no page (some ask you first), fetch URLs, read this session's files from Python at /files, look at attached files, and start tasks. Shell commands (ml.sh) follow the same rules as on a tab. It cannot read or act on a page (click, type, look at a tab) until you bring the session to a tab"
+    + (canNavigate ? " or approve a page it asks to open." : ".");
 
 /** The list as drawn: window headings, loose tabs, and each group with its tabs gathered under it. */
 type Segment =
@@ -53,12 +62,12 @@ function TabIcon({ tab }: { tab: TabView }) {
 }
 
 /**
- * The picker: a pill showing what is chosen, opening a list of "New tab" and every tab. `tabs` null means the list is
+ * The picker: a pill showing what is chosen, opening a list of "New tab" (left out with `noBlank`), "No tab" where offered, and every tab. `tabs` null means the list is
  * still on its way; `onOpen` asks for a fresh one each time it opens, since tabs open and close while the page sits.
  * `groupsHint` is said under the list when some group is only known to be together (no names or colours).
  * Keyboard: arrows move, Enter picks, Escape closes; typing goes to the filter.
  */
-export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, groupsGrant, runtime, withheld = 0, sitesGrant, loading, noTab = false, noTabRow }: {
+export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, groupsGrant, runtime, withheld = 0, sitesGrant, loading, noTab = false, noBlank = false, noTabRow, canNavigate = false }: {
     tabs: readonly TabView[] | null;
     groups?: readonly TabGroupView[];
     value: TabChoice;
@@ -77,11 +86,15 @@ export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, g
      *  choice. The caller decides, because only it knows whether a null list means "not yet" or "never" — a runtime
      *  with no tabs never gets one, and would shimmer for ever. */
     loading?: boolean;
-    /** offer "No tab" after "New tab": the runtime starts runs with no page (`capabilities.detached`) and this is a start */
+    /** offer "No tab": the runtime starts runs with no page (`capabilities.detached`) for a start, or detaches one */
     noTab?: boolean;
+    /** leave out "New tab", so "No tab" is first: a start on a runtime that offers "No tab", whose run can open a page itself */
+    noBlank?: boolean;
     /** the "No tab" row's whole line, as one full-width row with no hint beside it: the page chip's detach-from-tab form, where the
      *  row says what the next turn does ({@link NO_TAB_ROW_DETACH}). Absent, the row reads "No tab" with its hint. */
     noTabRow?: string;
+    /** the runtime's runs with no tab can ask to open a page ({@link noTabTip}) */
+    canNavigate?: boolean;
 }) {
     const [asking, setAsking] = useState<"" | "groups" | "sites">("");
     // A group starts folded as the browser's strip has it, then as it was last left here; typing opens every group,
@@ -91,9 +104,9 @@ export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, g
     const chosen = typeof value !== "number" ? null : tabs?.find((t) => t.tabId === value) ?? null;
     // A filtered list drops the group and window headings of what no longer shows, and keeps the rest in place.
     const treeFor = (q: string): TabTreeItem[] => tabTree((tabs ?? []).filter((t) => tabMatches(t, q)), groups);
-    // What the arrows walk: "New tab", "No tab" where offered, then each tab, in the order drawn.
+    // What the arrows walk: "New tab" unless left out, "No tab" where offered, then each tab, in the order drawn.
     const p = usePickerPop<TabChoice>({
-        picksFor: (q) => ["blank", ...(noTab ? ["none" as const] : []), ...visibleTabs(treeFor(q), (g) => foldedFor(g, q))],
+        picksFor: (q) => [...(noBlank ? [] : ["blank" as const]), ...(noTab ? ["none" as const] : []), ...visibleTabs(treeFor(q), (g) => foldedFor(g, q))],
         value, onPick: onChange, onOpen,
     });
     const items = treeFor(p.q.trim());
@@ -143,13 +156,15 @@ export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, g
             {p.open && p.popProps ? (
                 <div {...p.popProps} class="chat-menu tp-pop" aria-label="Where it runs">
                     <input {...p.filterProps} placeholder="Filter tabs" aria-label="Filter tabs" />
-                    <button type="button" role="option" aria-selected={value === "blank"} {...p.row("blank")}>
-                        <span class="tp-fav tp-new" aria-hidden="true"><IconPlus /></span>
-                        <span class="tp-title">New tab</span>
-                        {value === "blank" ? <span class="tp-check" aria-hidden="true"><IconCheck /></span> : null}
-                    </button>
+                    {noBlank ? null : (
+                        <button type="button" role="option" aria-selected={value === "blank"} {...p.row("blank")}>
+                            <span class="tp-fav tp-new" aria-hidden="true"><IconPlus /></span>
+                            <span class="tp-title">New tab</span>
+                            {value === "blank" ? <span class="tp-check" aria-hidden="true"><IconCheck /></span> : null}
+                        </button>
+                    )}
                     {noTab ? (
-                        <button type="button" role="option" aria-selected={value === "none"} {...p.row("none")} {...cursorTipPlain(NO_TAB_TIP)}>
+                        <button type="button" role="option" aria-selected={value === "none"} {...p.row("none")} {...cursorTipPlain(noTabTip(canNavigate))} aria-description={noTabTip(canNavigate)}>
                             <span class="tp-fav tp-new" aria-hidden="true"><IconTab /></span>
                             <span class="tp-title">{noTabRow ?? "No tab"}</span>
                             {noTabRow ? null : <span class="tp-host">Python, fetch, files</span>}
