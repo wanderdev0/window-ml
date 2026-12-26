@@ -141,6 +141,8 @@ const GENRES = {
         about: "secrets: the registry, the scrub at each crossing, the length-preserving mask, and the secret input",
         files: [
             "code-reads-fakes.test.mjs",
+            "live-history-mask-run.test.mjs",
+            "live-history-mask.test.mjs",
             "registry-encryption.test.mjs",
             "registry-unreadable-run.test.mjs",
             "registry-unreadable.test.mjs",
@@ -709,6 +711,7 @@ const GENRES = {
         "python-read-csv-nomount.test.mjs",
         "python-read-csv-worker.test.mjs",
         "python-run-namespace-py.test.mjs",
+        "python-sleep.test.mjs",
         "python-spend-queue.test.mjs",
         "python-table-charge.test.mjs",
         "python-worker-bridges.test.mjs",

@@ -78,3 +78,22 @@ test("a run queued behind another is not charged for the wait: each script gets 
         expect(results[1], `the second, queued ~8s behind it, is not killed for waiting (${results[1].error})`).toMatchObject({ ok: true, value: "b" });
     } finally { await ext.context.close(); await fake.stop(); }
 });
+
+// A sleep costs the dialect no steps, so the wall-clock cap is what ends one, in one long call or in many short ones
+// (docs/dev/python-sandbox.md, "A sleep is made of slices"). Two tabs, so two sandboxes: the cells sleep side by side.
+test("a cell that sleeps past the cap is ended by it, in one long sleep and in many short ones", async () => {
+    test.skip(!HAS_PYODIDE, "needs dist/pyodide (npm run fetch-pyodide, then build)");
+    test.setTimeout(150000);
+    const site = await startPageServer({});
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { pageApprovalDomains: [new URL(site.url).origin] });
+        const ran = await Promise.all(["import time\ntime.sleep(60)\n'slept'", "import time\nfor i in range(6000):\n    time.sleep(0.01)\n'slept'"].map(async (code) => {
+            const page = await ext.context.newPage();
+            await page.goto(site.url + "/");
+            await waitForMl(page);
+            return page.evaluate((c) => window.ml.pythonExec(c, {}).then((r) => ({ ok: r.ok, error: String(r.error), runMs: r.runMs }), (e) => ({ ok: false, error: String(e?.message ?? e) })), code);
+        }));
+        for (const r of ran) { expect(r.ok, JSON.stringify(r)).toBe(false); expect(r.error).toMatch(/15 ?s/); }
+    } finally { await ext.close(); site.stop?.(); }
+});

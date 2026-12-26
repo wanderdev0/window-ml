@@ -734,7 +734,7 @@ export async function cancelPyCell(cell: string): Promise<CellCancelAnswer> {
     try {
         const r = await chrome.runtime.sendMessage({ type: "PY_CANCEL", cell }) as CellCancelAnswer | undefined;
         if (!r?.how) return { how: "ended" };
-        return { how: r.how, ...(r.why ? { why: r.why } : {}) };
+        return { how: r.how, ...(r.why ? { why: r.why } : {}), ...(r.kept ? { kept: r.kept } : {}) };
     } catch { return { how: "ended" }; }
 }
 
