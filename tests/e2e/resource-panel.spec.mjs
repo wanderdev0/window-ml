@@ -3933,10 +3933,12 @@ test("resource panel: scrubbed back, the header reads the instant the tracks do"
         // …and the figure is that instant's, not the present's: the model was resident then and is not now.
         expect(await headline(), "the reading is from the drawn edge").toMatch(/18\.00 GiB in use/);
 
-        // IT READS AS ONE LINE WITH THE FIGURE. The row is centre-aligned — it holds buttons and selects,
-        // which baseline-aligning would drag around — and centring only yields a shared baseline when the
-        // boxes are the same SIZE. At 1em against the figure's 0.92em it sat visibly off, in what looked like
-        // a different font. Lighter and fainter is what makes it recede; a different size just looked broken.
+        // IT READS WITH THE FIGURE. Where there is room it shares the figure's line; at the default 460 px, with
+        // the scope switch in the row, there is not, and it goes under the figure from the same left edge, with no
+        // header text cut. The row is centre-aligned — it holds buttons and selects, which baseline-aligning would
+        // drag around — and centring only yields a shared baseline when the boxes are the same SIZE. At 1em against
+        // the figure's 0.92em it sat visibly off, in what looked like a different font. Lighter and fainter is what
+        // makes it recede; a different size just looked broken.
         const metrics = await frame.locator(".vram-head").first().evaluate((el) => {
             const at = el.querySelector(".vram-at"), tot = el.querySelector(".vram-total");
             const a = at.getBoundingClientRect(), t = tot.getBoundingClientRect();
@@ -3946,7 +3948,18 @@ test("resource panel: scrubbed back, the header reads the instant the tracks do"
         });
         expect(metrics.size, "the same type as the figure it stamps").toBe(metrics.totalSize);
         expect(metrics.colour, "…but dimmer, which is what makes it recede").not.toBe(metrics.totalColour);
-        expect(metrics.dTop, `not on the same line: ${JSON.stringify(metrics)}`).toBeLessThan(2);
+        const stampPlace = () => frame.locator(".vram-head").first().evaluate((el) => {
+            const a = el.querySelector(".vram-at").getBoundingClientRect(), t = el.querySelector(".vram-total").getBoundingClientRect();
+            return { below: a.top - t.bottom, dLeft: Math.abs(a.left - t.left), dTop: Math.abs(a.top - t.top) };
+        });
+        const narrow = await stampPlace();
+        expect(narrow.below, `not under the figure: ${JSON.stringify(narrow)}`).toBeGreaterThan(-0.5);
+        expect(narrow.dLeft, `not at the figure's left edge: ${JSON.stringify(narrow)}`).toBeLessThan(1);
+        expect(await cutIn(frame.locator("body"), ".vram-head"), "no header text is cut").toEqual([]);
+        const panelWidth = (w) => inShell(page, (roots, px) => { roots.sidebar.getElementById("ml-sb-host").style.width = px; }, w);
+        await panelWidth("600px");
+        await expect.poll(async () => (await stampPlace()).dTop, { message: "on the figure's line where there is room" }).toBeLessThan(2);
+        await panelWidth("460px");
         // …and never broken across two, which a clock cannot survive.
         expect(metrics.lines, "one line").toBe(1);
 
