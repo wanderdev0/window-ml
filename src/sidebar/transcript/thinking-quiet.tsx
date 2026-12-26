@@ -81,9 +81,18 @@ export const thoughtJustLeft = (session: string, step: number, now = Date.now())
  *  that animates nothing (reduced motion) drops it before the first paint.
  *  @group sidebar/transcript
  *  @gallery none leaves as soon as it is drawn; tests/e2e/chat-thinking.spec.mjs is its picture */
-export function ThoughtAway({ joined = false, children }: { /** the rest of its turn is drawn under it, so it takes no turn's gap */ joined?: boolean; children: ComponentChildren }) {
+export function ThoughtAway({ joined = false, onGone, children }: {
+    /** the rest of its turn is drawn under it, so it takes no turn's gap */
+    joined?: boolean;
+    /** the block has folded away, or was taken down before it had: its owner must not draw it again. May be called twice */
+    onGone?: () => void;
+    children: ComponentChildren;
+}) {
     const node = useRef<HTMLDivElement>(null);
     const [gone, setGone] = useState(false);
-    useLayoutEffect(() => afterOwnAnimations(node.current, () => setGone(true)), []);
+    useLayoutEffect(() => {
+        const stop = afterOwnAnimations(node.current, () => { setGone(true); onGone?.(); });
+        return () => { stop(); onGone?.(); };
+    }, []);
     return gone ? null : <div class={`thought-leaving${joined ? " joined" : ""}`} ref={node} aria-hidden="true">{children}</div>;
 }

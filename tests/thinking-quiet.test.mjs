@@ -230,6 +230,153 @@ test("a streaming chat reply keeps its thinking line while it is written", async
     } finally { p.cleanup(); }
 });
 
+// --- a chat reply's finished thinking folds once ---
+
+/** Give every `.thought-leaving` block an animation that runs until `end()`: jsdom has none, so the fold would be over
+ *  before it is drawn. `mounts()` counts the blocks that have been put on the page. */
+function holdFolds() {
+    const proto = dom.window.Element.prototype, ends = [];
+    let mounted = 0, time = 0;
+    proto.getAnimations = function () {
+        if (!this.classList.contains("thought-leaving")) return [];
+        mounted++;
+        const finished = new Promise((r) => ends.push(r));
+        // A time that moves at every read, so the stall check never takes the held fold for a stopped one.
+        return [{ playState: "running", get currentTime() { return ++time; }, effect: { getComputedTiming: () => ({ endTime: 500 }) }, finished }];
+    };
+    return { mounts: () => mounted, end: async () => { for (const e of ends.splice(0)) e(); await ticks(); }, restore: () => { delete proto.getAnimations; } };
+}
+
+/** A chat page whose one reply streamed with thinking and has just settled, its fold held open. */
+async function settledReply() {
+    const p = await page([chatStart(HASH, 0, "which?"), { kind: "chat-stream", id: `${HASH}-0`, ts: Date.now(), save: false, session: { hash: HASH, turn: 0 }, reasoning: "Compare them." }]);
+    assert.equal(p.thoughts(), 1, "the thinking is on screen while the reply is written");
+    await p.send(chatResult(HASH, 0, "The basic fare.", { reasoning: "Compare them." }));
+    return p;
+}
+
+const leaving = (p) => p.root.querySelector(".thought-leaving");
+/** Fold the reply away and bring it back with its own chevron. */
+async function collapseAndExpand(p) {
+    const chevron = () => p.root.querySelector(".msg.asst .who-toggle");
+    chevron().click();
+    await until("the reply collapsed", () => p.root.querySelector(".asst-body.folded"));
+    chevron().click();
+    await until("the reply expanded", () => !p.root.querySelector(".asst-body.folded"));
+    await ticks();
+}
+
+test("a settled chat reply folds its thinking away, and collapsing and expanding it afterwards does not play it again", async () => {
+    installViewPrefs(prefs());
+    const folds = holdFolds();
+    let p;
+    try {
+        p = await settledReply();
+        assert.ok(leaving(p)?.querySelector("details.thinking"), "the thinking is drawn on its way out");
+        assert.equal(folds.mounts(), 1);
+        await folds.end();
+        await until("the block folded away", () => !leaving(p));
+        assert.equal(p.thoughts(), 0);
+        await collapseAndExpand(p);
+        sameNode(leaving(p), null);
+        assert.equal(folds.mounts(), 1, "drawn once");
+        assert.equal(p.thoughts(), 0);
+    } finally { p?.cleanup(); folds.restore(); }
+});
+
+test("a reply collapsed, or Calm view switched off, in the middle of the fold does not play it again", async () => {
+    for (const [name, interrupt] of [
+        ["collapsed and expanded", collapseAndExpand],
+        ["Calm view off and on", async (p) => {
+            setCalm(false);
+            await until("the detailed view draws the thinking", () => p.thoughts() === 1 && !leaving(p));
+            setCalm(true);
+            await until("Calm view leaves it out", () => p.thoughts() === 0 || leaving(p));
+        }],
+    ]) {
+        installViewPrefs(prefs());
+        const folds = holdFolds();
+        let p;
+        try {
+            p = await settledReply();
+            assert.ok(leaving(p), `${name}: the fold is under way`);
+            await interrupt(p);
+            sameNode(leaving(p), null, name);
+            assert.equal(folds.mounts(), 1, `${name}: drawn once`);
+            assert.equal(p.thoughts(), 0, name);
+        } finally { p?.cleanup(); folds.restore(); }
+    }
+});
+
+test("a reply that settles while it is collapsed draws no fold when it is expanded", async () => {
+    installViewPrefs(prefs());
+    const folds = holdFolds();
+    let p;
+    try {
+        p = await page([chatStart(HASH, 0, "which?"), { kind: "chat-stream", id: `${HASH}-0`, ts: Date.now(), save: false, session: { hash: HASH, turn: 0 }, reasoning: "Compare them.", content: "The basic" }]);
+        assert.equal(p.thoughts(), 1, "the thinking is on screen while the reply is written");
+        p.root.querySelector(".msg.asst .who-toggle").click();
+        await until("the reply collapsed", () => p.root.querySelector(".asst-body.folded") && p.thoughts() === 0);
+        await p.send(chatResult(HASH, 0, "The basic fare.", { reasoning: "Compare them." }));
+        p.root.querySelector(".msg.asst .who-toggle").click();
+        await until("the settled reply expanded", () => !p.root.querySelector(".asst-body.folded") && /The basic fare\./.test(p.root.textContent));
+        await ticks();
+        sameNode(leaving(p), null);
+        assert.equal(folds.mounts(), 0, "never drawn");
+        assert.equal(p.thoughts(), 0);
+    } finally { p?.cleanup(); folds.restore(); }
+});
+
+// --- a chat's tool steps, a stored choice, and a run continued past its cap ---
+
+test("a chat's tool step draws no thinking in Calm view, and draws it with the setting on", async () => {
+    installViewPrefs(prefs());
+    const p = await page([
+        chatStart(HASH, 0, "which?"),
+        agentStep(HASH, 1, { turn: `${HASH}-0`, seq: 1, tool: "read_pages", reasoning: "Page three holds the fares.", arguments: { file: "a.pdf", pages: "3" }, result: "the fares" }),
+        chatResult(HASH, 0, "The basic fare."),
+    ]);
+    try {
+        assert.ok(p.root.querySelector(".chat-tools .astep"), "the tool step is drawn");
+        assert.equal(p.thoughts(), 0);
+        setShowThinking(true);
+        await until("the step's thinking", () => p.root.querySelector(".chat-tools .athought"));
+        assert.equal(p.thoughts(), 1);
+    } finally { p.cleanup(); }
+});
+
+test("the choice to show thinking is stored: the next load of the same preferences still draws it", async () => {
+    const stored = prefs();
+    installViewPrefs(stored);
+    assert.equal(showThinking.value, false, "off before anyone chose");
+    setShowThinking(true);
+    showThinking.value = false;   // what a new load holds before it reads this device's preferences
+    installViewPrefs(stored);
+    const p = await page(RUN);
+    try {
+        assert.equal(showThinking.value, true);
+        assert.ok(p.thoughts() > 0, "finished thinking is drawn");
+    } finally { p.cleanup(); }
+});
+
+test("a stretch that ended on a thought at the step cap and was continued leaves that thought out", async () => {
+    installViewPrefs(prefs());
+    const p = await page([
+        agentStart(HASH, "read the fares"),
+        agentStep(HASH, 1, { seq: 1, tool: "exec", arguments: { code: "1" }, result: "ok" }),
+        agentStep(HASH, 2, { reasoning: "Half a thought at the cap." }),
+        agentResult(HASH, "Stopped at the 2-step cap without finishing.", 2, true),
+        agentStep(HASH, 3, { seq: 2, tool: "exec", arguments: { code: "2" }, result: "ok" }),
+        { ...agentResult(HASH, "The basic fare.", 3), ts: Date.now() + 200 },
+    ]);
+    try {
+        assert.ok(p.root.querySelector(".cap-divider"), "the run went past its cap");
+        assert.equal(p.thoughts(), 0);
+        setShowThinking(true);
+        await until("the thought, which the run does hold", () => p.thoughts() === 1);
+    } finally { p.cleanup(); }
+});
+
 // --- the session and the exports keep all of it ---
 
 test("the exports say the same with the thinking left out as with it drawn", async () => {

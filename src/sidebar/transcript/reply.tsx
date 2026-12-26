@@ -157,10 +157,11 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
         return () => clearTimeout(t);
     }, [ghost]);
     // A thinking line that was on screen while the reply was written folds away when it settles, rather than vanishing.
+    // In a reply that settles while collapsed it is not on screen, so there is nothing to fold.
     const wasStreaming = useRef(!!streaming);
     const [thoughtLeaving, setThoughtLeaving] = useState(false);
     if (streaming) wasStreaming.current = true;
-    else if (wasStreaming.current) { wasStreaming.current = false; if (quiet && reasoning) setThoughtLeaving(true); }
+    else if (wasStreaming.current) { wasStreaming.current = false; if (quiet && reasoning && !collapsed) setThoughtLeaving(true); }
     const [closing, setClosing] = useState(false);
     const [opening, setOpening] = useState(false);
     const swapMs = (): number => cssDurationMs(bodyRef.current, "--asst-close-ms");
@@ -222,7 +223,7 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
                     const block = <details class="thinking" open={!!streaming && !content}><summary>thinking</summary><div class="md" dangerouslySetInnerHTML={{ __html: markdown(reasoning, { math: true }) }} /></details>;
                     // With no reply to read, the thinking is all there is, and it stays.
                     if (!quiet || streaming || !content.trim()) return block;
-                    return thoughtLeaving ? <ThoughtAway joined>{block}</ThoughtAway> : null;
+                    return thoughtLeaving ? <ThoughtAway joined onGone={() => setThoughtLeaving(false)}>{block}</ThoughtAway> : null;
                 })()
                 : null}
             {/* The body lives in a wrapper of its own so a surface can ANIMATE the swap between the prose and its

@@ -20,18 +20,18 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await browser?.close(); server?.close(); });
 
 /** A page with this device's view preferences seeded, and a run of our own added to the fake world and opened. */
-async function open(hash, { viewport = DESKTOP, prefs = {}, reducedMotion = "no-preference", events, status = "done" }) {
+async function open(hash, { viewport = DESKTOP, prefs = {}, reducedMotion = "no-preference", events, status = "done", kind = "agent" }) {
     const page = await browser.newPage({ viewport, reducedMotion });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript((p) => { for (const [k, v] of Object.entries(p)) localStorage.setItem("wml-chat:" + k, JSON.stringify(v)); }, prefs);
     await page.goto(server.url);
     await page.locator(".chat").waitFor();
-    await page.evaluate(({ hash, events, status }) => {
+    await page.evaluate(({ hash, events, status, kind }) => {
         const ts = Date.now() - 3_600_000;
         const all = events.map((e, i) => ({ id: hash, ts: ts + i * 1000, save: false, session: { hash, turn: e.step || 0 }, ...e }));
-        globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash }, kind: "agent", status, createdTs: ts, lastTs: ts + 60_000, pendingApprovals: 0, saved: false, task: "Which of the three fares is cheapest?" }, all);
-    }, { hash, events, status });
+        globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash }, kind, status, createdTs: ts, lastTs: ts + 60_000, pendingApprovals: 0, saved: false, task: "Which of the three fares is cheapest?" }, all);
+    }, { hash, events, status, kind });
     await page.locator(`.chat-row[data-session="laptop:${hash}"]`).last().click();
     await page.locator(".chat-transcript .msg.user").waitFor();
     return { page, errors };
@@ -146,5 +146,54 @@ test("under reduced motion nothing folds: the line is gone as the turn settles",
     const frames = await settle(page, "aaaa5555");
     expect(frames.map((f) => f.leaving).filter((h) => h != null && h > 0)).toEqual([]);
     await expect(thoughts(page)).toHaveCount(0);
+    await page.close();
+});
+
+test("a chat reply's thinking folds away once: collapsing, expanding and a Calm view toggle do not play it again", async () => {
+    const hash = "aaaa6666";
+    const ask = {
+        kind: "chat", id: `${hash}-1`, streaming: false,
+        request: { model: "qwen3:32b", extend: null, messages: [{ role: "user", content: "Which of the three fares is cheapest?" }], images: null, toolIds: null, schema: false, think: null, maxTokens: null },
+        config: { system: null, model: "qwen3:32b", think: null, schema: false, toolIds: null, maxTokens: null, save: false },
+    };
+    const { page, errors } = await open(hash, { events: [ask], status: "running", kind: "chat" });
+    const emit = (ev) => page.evaluate(({ hash, ev }) => globalThis.__chatFake.emit(`laptop:${hash}`, { id: `${hash}-1`, ts: Date.now(), save: false, session: { hash, turn: 1 }, ...ev }), { hash, ev });
+    const reasoning = "All three prices are in hand, and the basic one is lowest.";
+    const thinking = page.locator(".chat-transcript details.thinking");
+    const body = page.locator(".chat-transcript .msg.asst .asst-body");
+    const chevron = page.locator(".chat-transcript .msg.asst .who-toggle");
+    await emit({ kind: "chat-stream", reasoning });
+    await expect(thinking).toBeVisible();
+    await emit({ kind: "chat-stream", reasoning, content: ANSWER });
+    await expect(page.locator(".chat-transcript .msg.asst.streaming")).toContainText("standard fare");
+
+    // Every `.thought-leaving` put on the page from here on, however briefly.
+    await page.evaluate(() => {
+        globalThis.__folds = 0;
+        new MutationObserver((records) => {
+            for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1 && (n.matches(".thought-leaving") || n.querySelector(".thought-leaving"))) globalThis.__folds++;
+        }).observe(document.body, { childList: true, subtree: true });
+    });
+    const folds = () => page.evaluate(() => globalThis.__folds);
+    await emit({ kind: "chat-result", content: ANSWER, sources: null, structured: false, model: "qwen3:32b", extend: null, reasoning, usage: null });
+    await expect.poll(folds, { message: "the settled reply folds its thinking away" }).toBeGreaterThan(0);
+    await expect(page.locator(".thought-leaving")).toHaveCount(0);
+    await expect(thinking).toHaveCount(0);
+    await page.evaluate(() => { globalThis.__folds = 0; });
+
+    await chevron.click();
+    await expect(body).toHaveClass(/\bfolded\b/);
+    await chevron.click();
+    await expect(body).not.toHaveClass(/\b(folded|closing|opening)\b/);
+    expect(await folds()).toBe(0);
+    await expect(thinking).toHaveCount(0);
+
+    const calm = page.getByRole("button", { name: "Calm view" }).first();
+    await calm.click();
+    await expect(thinking).toHaveCount(1);
+    await calm.click();
+    await expect(thinking).toHaveCount(0);
+    expect(await folds()).toBe(0);
+    expect(errors).toEqual([]);
     await page.close();
 });
