@@ -17,6 +17,8 @@ export const PART_MARGIN_MS = 10_000;
 
 /** Why a run stays in a worktree marked `never`. */
 export const NEVER_LEAVES = "testslot.box keeps this worktree's runs here";
+/** The refusal of a box job somebody asks for in a worktree marked `never`, whatever the job and however clean the commit. */
+export const NEVER_SENT = "testslot.box is never in this worktree, so nothing is sent from it to the box";
 
 /**
  * The test files or genres a command names, as it names them, or null for every other command: `node scripts/test.mjs

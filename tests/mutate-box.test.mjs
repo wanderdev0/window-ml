@@ -2,7 +2,7 @@
 // job's log. Synthetic patches in a throwaway git repo and a fake box server only; nothing here reaches a real box.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -224,7 +224,7 @@ function repo() {
         fs.writeFileSync(at, was);
         return file;
     };
-    const deps = { cwd, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => [commit] };
+    const deps = { cwd, from: cwd, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => [commit] };
     return { cwd, commit, make, deps, git };
 }
 
@@ -333,6 +333,43 @@ test("refused before any request: bad arguments, files, patches and checkout exi
         assert.match(dirty.err.join("\n"), /dirty/);
         assert.deepEqual(box.requests, [], "nothing was sent");
     } finally { await box.close(); }
+});
+
+test("no patch is sent from a checkout whose testslot.box is never", async () => {
+    // guards: scripts/mutate-box.mjs prepare (boxMark)
+    const r = repo(), good = r.make("one.patch", "src/a.ts", "ONE\ntwo\n"), box = await fakeBox();
+    try {
+        r.git("config", "testslot.box", "never");
+        const got = await run(["--commit", r.commit, "--tests", "a.test.mjs", "--patch", good], { ...r, deps: { ...r.deps, from: path.dirname(good) } }, box);
+        assert.deepEqual([got.code, got.out], [2, []]);
+        assert.match(got.err.join("\n"), /testslot\.box is never in this worktree, so nothing is sent from it to the box/);
+        assert.deepEqual(box.requests, []);
+    } finally { await box.close(); }
+});
+
+test("no patch is sent when the run is started from a marked worktree, or the patch lies in one, through another clone's copy", async () => {
+    // guards: scripts/mutate-box.mjs prepare (from, the patch's folder)
+    const r = repo(), marked = repo(), good = r.make("one.patch", "src/a.ts", "ONE\ntwo\n"), box = await fakeBox();
+    marked.git("config", "testslot.box", "never");
+    const inside = path.join(marked.cwd, "tests", "one.patch"), link = path.join(TMP(), "link.patch");
+    fs.copyFileSync(good, inside); fs.symlinkSync(inside, link);
+    try {
+        for (const [from, patch] of [[marked.cwd, good], [path.join(marked.cwd, "tests"), good], [r.cwd, inside], [r.cwd, link]]) {
+            const got = await run(["--commit", r.commit, "--tests", "a.test.mjs", "--patch", patch], { ...r, deps: { ...r.deps, from } }, box);
+            assert.deepEqual([got.code, got.out], [2, []], `${from} ${patch}`);
+            assert.match(got.err.join("\n"), /testslot\.box is never in this worktree, so nothing is sent from it to the box/);
+        }
+        assert.deepEqual(box.requests, []);
+    } finally { await box.close(); }
+});
+
+test("the script started in a marked worktree refuses, with nothing told to it about where it was started", () => {
+    // guards: scripts/mutate-box.mjs prepare (the default of from). A row that fails still sends nothing: the test name is in no table.
+    const marked = repo(), script = path.join(ROOT, "scripts", "mutate-box.mjs");
+    marked.git("config", "testslot.box", "never");
+    const r = spawnSync(process.execPath, [script, "--commit", marked.commit, "--tests", "no-such-file.test.mjs", "--patch", marked.make("one.patch", "src/a.ts", "ONE\ntwo\n")], { cwd: marked.cwd, encoding: "utf8", timeout: 30_000, env: { ...process.env, HOME: TMP() } });
+    assert.deepEqual([r.status, r.stdout], [2, ""]);
+    assert.match(r.stderr, /testslot\.box is never in this worktree, so nothing is sent from it to the box/);
 });
 
 test("a commit without a well-formed excluded list is refused, exit 2", async () => {
