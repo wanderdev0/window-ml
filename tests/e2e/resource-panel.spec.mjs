@@ -5434,3 +5434,50 @@ test("resource panel: the overlay's header is as high scrubbed back as live, at 
         expect([live[460].head, back[460].head].every((h) => h < 40), `two rows: ${JSON.stringify([live[460], back[460]])}`).toBe(true);
     } finally { await ext.close(); await fake.stop(); }
 });
+
+// --- a legend entry stays inside its own track ---
+// Widths are the browser's alone: jsdom lays nothing out, so a long name that widened its track drew over the next one.
+test("resource panel: no legend entry passes its track's edge; a long name is cut and the figures are whole", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, {
+            chatUrl: `${fake.url}/api/chat/completions`, apiKey: "", apiFormat: "openai",
+            model: "fake-model", debugMode: "overlay",
+        });
+        const NAME = "hf.co/unsloth/Qwen3.8-Flash-Next-Vision-GGUF", MODEL = 39.6 * GiB, RUNNER = MODEL + 1.56 * GiB;
+        const info = box(101972967424 - RUNNER, IDLE);
+        Object.assign(info.compute.supported_gpus[0], { processes_scope: "all", processes: [{ pid: 317, used_memory: RUNNER, name: "llama-server", runner: { model: NAME } }] });
+        fake.setCapacity(info);
+        fake.setResident([resident(NAME, MODEL, 0)]);
+        await seedStacked(ext);
+        const { page, frame } = await openPanel(fake, ext);
+        const entry = frame.locator(".rc-track").first().locator(".rc-key-model");
+        await expect(entry).toContainText("overhead", { timeout: 25000 });
+
+        /** Every legend's boxes against its own track, and the entry's name and figures. */
+        const measure = () => frame.locator(".rc").evaluate((rc) => ({
+            columns: new Set([...rc.querySelectorAll(".rc-track")].map((t) => Math.round(t.getBoundingClientRect().left))).size,
+            over: [...rc.querySelectorAll(".rc-track")].flatMap((track) => {
+                const right = track.getBoundingClientRect().right;
+                return [...track.querySelectorAll(".rc-legend .rc-key, .rc-legend .rc-key > span:not(.tt-pop)")]
+                    .filter((e) => e.getBoundingClientRect().right > right + 0.5).map((e) => e.textContent.slice(0, 60));
+            }),
+            // A track wider than its column is the same overlap, seen from the other side.
+            overlap: [...rc.querySelectorAll(".rc-track")].map((t) => t.getBoundingClientRect())
+                .flatMap((a, i, all) => all.filter((b, j) => j !== i && Math.abs(a.top - b.top) < 2 && a.left < b.left && a.right > b.left)).length,
+            nameCut: [...rc.querySelectorAll(".rc-key-name")].some((e) => e.scrollWidth > e.clientWidth),
+            figuresCut: [...rc.querySelectorAll(".rc-key-bytes, .rc-key-over")].filter((e) => e.scrollWidth > e.clientWidth + 1).length,
+        }));
+        for (const [width, columns] of [[660, 2], [330, 1]]) {
+            await inShell(page, (roots, w) => { roots.sidebar.getElementById("ml-sb-host").style.width = `${w}px`; }, width);
+            await expect.poll(async () => (await measure()).columns, { timeout: 5000 }).toBe(columns);
+            const m = await measure();
+            expect(m.over, `at ${width}px`).toEqual([]);
+            expect(m.overlap, `at ${width}px`).toBe(0);
+            expect(m.figuresCut, `at ${width}px`).toBe(0);
+            expect(m.nameCut, `at ${width}px the name is cut`).toBe(true);
+        }
+        await expect(entry.locator(".rc-key-own .tt-pop")).toContainText(NAME);
+    } finally { await ext.close(); await fake.stop(); }
+});
