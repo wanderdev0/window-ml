@@ -939,6 +939,19 @@ test("header ⋮ on a session: the session's rows, a divider, then the panels; E
     assert.ok(shut(), "a press outside closes it");
 });
 
+test("header ⋮: an Escape before the menu's first frame has passed closes it", async () => {
+    const w = await loadListedSession();
+    await openRun(w);
+    await w.flush();
+    oneDots(w, "Session options and panels").click();
+    // Preact draws the change in a microtask; its passive effects wait for a frame, which has not come yet.
+    await Promise.resolve(); await Promise.resolve();
+    assert.ok(w.shadow.querySelector(".sb-head-menu:not(.leaving)"), "the menu is drawn");
+    w.shadow.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await w.flush();
+    assert.ok(!w.shadow.querySelector(".sb-head-menu:not(.leaving)"), "that Escape closed it");
+});
+
 test("header ⋮: Housekeeping log opens from a session too, and ‹ returns to that session", async () => {
     const w = await loadListedSession();
     await openRun(w);
@@ -1102,6 +1115,26 @@ test("sidebar list: the sessions port is held only while the sidebar is open, an
     await w.open(false);
     assert.deepEqual([w.port.opened, w.port.closed], [1, 1], "closed with the sidebar");
     assert.deepEqual(listed(w), ["task ff000001 (pinned)", "task ff000002"], "and nothing reorders as it slides shut");
+});
+
+test("sidebar list: a session opened and left before the next frame gives its hold on the port back", async () => {
+    const w = await loadPortWorld(["ff000003", "ff000004"]);
+    await w.open(true);
+    // No frame comes, nor the timer Preact runs an effect by when none does, until the row lets them.
+    const late = [], { setTimeout: set, requestAnimationFrame: frame } = w.window;
+    w.window.requestAnimationFrame = (f) => late.push(f);
+    w.window.setTimeout = (f, ms, ...a) => (ms === 35 ? late.push(f) : set.call(w.window, f, ms, ...a));
+    [...w.shadow.querySelectorAll(".view .row")][0].click();
+    await w.flush();
+    assert.ok(w.shadow.querySelector(".head .nav"), "the session is open");
+    assert.ok(late.length, "control: an effect waits for the frame");
+    w.shadow.querySelector(".head .nav").click();
+    await w.flush();
+    assert.equal(listed(w).length, 2, "and left again");
+    Object.assign(w.window, { setTimeout: set, requestAnimationFrame: frame });
+    for (const f of late.splice(0)) f();
+    await w.open(false);
+    assert.deepEqual([w.port.opened, w.port.closed], [1, 1]);
 });
 
 // --- searching every setting, across the tabs --------------------------------------------------------------

@@ -17,7 +17,7 @@
 // The call site is the host's `tryReadonly` (sw-run-host.ts), which hands it the run's `ml.current` and a read-only `ml`
 // with the run's pointers (worker-readonly-ml.ts), and records where each survey went in the execution log.
 
-import { evalReadonly, NeedsPage, NotInDialect, Denied, ResourceStop, STOP_BOUND, newCellMeter, type CellMeter } from "../readonly-exec";
+import { evalReadonly, NeedsPage, NotInDialect, Denied, ResourceStop, STOP_BOUND, newCellMeter, type CellMeter, type SurveyNames } from "../readonly-exec";
 import type { CellNote } from "../agent/cell-facts";
 import { execIn, execSource } from "./exec-source";
 import { formatReadonlyExec } from "../agent/approval";
@@ -61,6 +61,8 @@ export interface WorkerReadonlyDeps {
     /** Where the scrub after the call would cut each clip of the result (sw-scrub.ts `cutSnapshot`): absent, the clips
      *  cut at their caps. */
     cut?: RawCut;
+    /** The names earlier execs left and this one leaves; its `left` is filled when the script was answered. */
+    names?: SurveyNames;
 }
 
 /** The outcome. `answered`: auto-approved, with the result the page path would have produced. `needs-page`: delegate
@@ -141,7 +143,7 @@ export async function evalReadonlyInWorker(args: Record<string, unknown>, deps: 
     const meter = newCellMeter();
     try {
         const ro = await evalReadonly(code, null, deps.ml ?? {}, undefined, { realm: "worker", current,
-            onLog: out ? out.push : undefined, signal: deps.signal, meter, ...(deps.hidden ? { hidden: deps.hidden } : {}), ...(deps.asking ? { asking: deps.asking } : {}), ...(deps.shell ? { shell: true } : {}) });
+            onLog: out ? out.push : undefined, signal: deps.signal, meter, ...(deps.hidden ? { hidden: deps.hidden } : {}), ...(deps.asking ? { asking: deps.asking } : {}), ...(deps.shell ? { shell: true } : {}), ...(deps.names ? { names: deps.names } : {}) });
         out?.settle();
         const { result, render } = formatReadonlyExec(ro.value, ro.logs, ro.prints, ro.dropped, args.maxChars, undefined, deps.cut);
         const { in: renderIn, out: renderOut } = descriptorFor(deps.tool, { result, render, ...(deps.tool ? {} : { renderIn: codeIn }) }, args);

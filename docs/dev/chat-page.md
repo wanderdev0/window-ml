@@ -30,7 +30,7 @@ The spec is [`docs/spec/CHAT_PAGE.md`](../spec/CHAT_PAGE.md) and the contract it
 
 **The sub-line says the device only when there are several, and holds the page pick** (`session-where.tsx`). The device's name ("This browser") is drawn when the store knows two or more runtimes, online or not (an offline second device still makes the first one's name worth reading), in the session header and in the transcript's first line alike. The page pick (`PagePick`, which opens the attach form) lives there and not in the composer: the sub-line holds at most one page element (`pageParts`): where `pagePickState` allows picking (between turns, this device may resume, the runtime can run or detach a tab) the pick is drawn alone, naming the page when there is one; a busy run, or a device that may not resume, shows the page's read-only chip alone. A run with no page has only the pick, or what it says (`page: none`, or that picking waits for the turn to end). The sub-line wraps instead of clipping, or at 390px the pick was cut off behind an ellipsis. The phone app asks the same question through `SessionChrome.pagePick` and is unchanged.
 
-The address is the hash (`route.ts`): `#/s/<runtime:hash>`, `#/search`, `#/attention`, `#/settings[/<tab>[/<anchor>]]`. An
+The address is the hash (`route.ts`): `#/s/<runtime:hash>[/step/<n>]`, `#/search`, `#/attention`, `#/settings[/<tab>[/<anchor>]]`. An
 anchor (`#/settings/extension/backup`) names a block inside a tab; `settingsAnchor` carries it to the settings view,
 which opens the section through its persisted collapsed state and scrolls to the block once. An unknown anchor is
 dropped.
@@ -239,8 +239,14 @@ here costs a missing button or a `forbidden` notice, never access.
 A session's approval cards follow the `approve` scope, never `drive`: the chat host answers
 `services().answersApprovals(session)` and, without the grant, sends no `approval.answer`. The step's gate, a nested
 ask and the detached tasks' deck then keep what was asked and draw one line in place of the answers
-(`sidebar/transcript/answer-scope.tsx`). A new answer control goes inside `AnswerScope`. An offline runtime where the
-grant is held draws as before, and the extension's own surfaces do not define the member.
+(`sidebar/transcript/answer-scope.tsx`). A new answer control goes inside `AnswerScope`, and what it calls asks
+`mayAnswerNow` first: a press that lands after the grant went, before the redraw, marks nothing decided and sends
+nothing. An offline runtime where the grant is held draws as before, and the extension's own surfaces do not define
+the member.
+
+An answer refused AFTER it was sent (`forbidden`, `invalid`, `not-found`, `unsupported`, `conflict`) brings its card back
+with the sentence the page's notice would say, and raises no notice (`answerNotTaken`). `unavailable`, `failed` and
+`aborted` may mean the answer arrived, so the card stays gone and the notice is raised.
 
 ## The web build
 
@@ -614,6 +620,11 @@ roots". What to keep when changing it:
 - **No hiding rule from a root's row.** A rule names a path under `/files/`, so the row's hide and show are off there.
 - **A name from disk goes through `Name`** (visible-text.tsx), and a tip or an accessible name through
   `visibleControlsLine`.
+
+The row a "go to" asked for is marked (`fp-target`) until the person acts in the panel: selecting a row, clearing the
+selection, Escape or a click on empty space (`onAct`, `files-pointer.tsx`). A click on empty space also clears the
+selection. A row left focused by X or Escape draws no ring and no `⋮` until the next key press or the next press on a
+row (`data-quiet`); a pointer on it, and touch, show the `⋮`.
 
 ### The files panel's rename, move, delete and download
 
@@ -1111,6 +1122,7 @@ three, a tail still growing, a revision's header. Two do not, and neither is abo
   about the tool or about it having needed approval.)
 - **prose is never grouped.** What the model SAID is the thing this view exists to show. A turn that said something AND called tools is split (`splitProse`, `step-streak.tsx`): the remark stays where it is and its calls fold with the neighbouring run; a split whose calls folded with nothing is rejoined, so an unfolded turn looks as it always did.
 - **the thinking after a group's last call comes out of it.** With a final answer directly after the group, the thinking turns after its last tool call lift to just before that answer (`splitTrailingThinking`, `step-streak.tsx`), so they open without opening the group; a block under `MOVE_THINKING_MIN_TOKENS` (20) or with no text stays in, thinking between calls stays in, and a run with no final answer (stopped, failed, running) keeps all of it in the group. With finished thinking left out (above) there is usually nothing to lift.
+- **a call the person opened is never grouped, under either rule** (`noteOpenedByPerson`, `step-settle.ts`). Grouping builds a row again, closed, in another place in the tree. So a click on a call's head (or its fold rail) while it stands outside every group leaves it out for good, closed again or not, and the calls on each side group among themselves. A call the page opened itself (an approval card, an ask, a jump) takes no mark; a call opened inside a group stays in that group.
 
 Two consequences worth knowing before changing it. The minimum is counted in CALLS, not turns, which is the only
 counting that answers both halves of the question — one lone step is not a group, while ONE turn whose model call
