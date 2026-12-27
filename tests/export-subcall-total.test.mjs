@@ -159,3 +159,10 @@ test("a tally that started again and is still the smaller one is added to the la
     assert.equal(t.subcallTokens, 1980);
     assert.deepEqual(v(t), [1900, 80, 3]);
 });
+
+// pin: with no list of the calls there is nothing to tell this from one tally that grew (docs/dev/export.md)
+test("a restarted tally that is higher at its first record and lists no calls is read as the earlier one gone on", () => {
+    const step = (seq, ts, subUsage) => ({ kind: "agent-step", id: "r1", ts, save: false, session: { hash: "r1", turn: 1 }, step: seq, seq, tool: "look", arguments: {}, result: "seen", subUsage });
+    const higher = { prompt: 900, completion: 40, calls: 2 };
+    assert.equal(exported([step(1, 1000, spent(700, 30)), step(2, 2000, higher)]).subcallTokens, 940);
+});
