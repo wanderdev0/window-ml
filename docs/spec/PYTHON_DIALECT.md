@@ -190,9 +190,27 @@ what the count surfaced:
 `riskyRegex` pre-check is ported and applied before the call); and a long numpy operation does not visit the eval
 breaker, so the wall-clock kill stays as the backstop behind the budget.
 
-**A scan is charged by the length it reads, before it runs** (Plan A, 2026-12-26). A listed method of a built-in
-container that reads its whole receiver or argument (`find`, `split`, `replace`, `join`, `lower`, `list.index`,
-`set.update`, …) spends steps in proportion to that length. How many characters or items one step pays for is measured
+**A method of a built-in type is admitted unless it does one of three things** (Plan A, 2026-12-26): it reaches past its
+arguments (reads attributes by names held in a string, or looks a name up in a registry), it builds a result nothing bounds
+before it is built, or it writes a value the cell does not own. This holds for `str`, `bytes`, `list`, `tuple`, `dict`, `set`,
+`frozenset`, `range`, `int`, `float`, `complex` and `bool`. The names are `SCAN_METHODS` and `FIXED_METHODS`
+(`src/python/python-dialect-scan.ts`); `tests/python-dialect-methods.test.mjs` reads every public name off the shipped core,
+so a method a later Python adds fails there until someone sorts it.
+
+- Left out: `str.format` and `format_map` (names inside a string); `maketrans` and `translate` (a table whose values may be of
+  any length); what is called on the class (`bytes.fromhex`, `int.from_bytes`, `dict.fromkeys`, `float.fromhex`,
+  `from_number`), since a class gives a cell no attributes; `bytearray`, all of it, since a buffer can be resized under a reader.
+- A method that writes needs a receiver the cell owns, as before.
+- `encode` and `decode` take the encodings the core converts itself (UTF-8, UTF-16, UTF-32, ASCII, Latin-1) and six error
+  names (`strict`, `ignore`, `replace`, `backslashreplace`, `xmlcharrefreplace`, `surrogateescape`). Every other name goes
+  through Python's codec registry, which imports a module by that name and calls what an approved cell registered, so it asks.
+  An error name asks too once its handler is no longer the one Python started with. Both names must be plain `str`.
+
+**A scan is charged by the length it reads, before it runs** (Plan A, 2026-12-26). A method of a built-in
+type that reads its whole receiver or argument (`find`, `split`, `replace`, `join`, `lower`, `list.index`,
+`set.update`, …) spends steps in proportion to that length, and one whose result is as long as an argument says (`center`,
+`zfill`, `int.to_bytes`, …) in proportion to that. `range.index` and `range.count` are charged only for a value that is no
+int, which Python looks for number by number. How many characters or items one step pays for is measured
 per method (`SCAN_ITEMS_PER_STEP`, `src/python/python-dialect-scan.ts`). Only a direct call can be charged, so the same
 method read any other way (`f = s.find`, `s.find(*a)`) asks.
 A file's read is charged too, so (measured 2026-12-27) a cell reads a file and makes the dearest single scan of it up to

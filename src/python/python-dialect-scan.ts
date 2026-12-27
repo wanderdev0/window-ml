@@ -5,18 +5,21 @@
  *  worst measured time per item, rounded down. Measured on the shipped core c582a1f3 in Node on one laptop: 4,000,000
  *  items, the best of 3 runs, the slowest of the inputs tried. The time per item is beside each. */
 export const SCAN_ITEMS_PER_STEP = {
-    /** `find`, `index` of a text: 1.83 ns (a two-character needle that almost matches everywhere). */
+    /** `find`, `index`, `count`, `partition` and their mirrors from the end: 1.86 ns (a two-character needle that almost
+     *  matches everywhere). */
     find: 9,
-    /** `isdigit`: 1.34 ns. */
+    /** `isdigit`: 1.34 ns; `isalpha`, `isprintable` and the like: up to 1.27 ns. */
     isdigit: 13,
-    /** `lower`: 6.95 ns. */
+    /** `isalnum`: 2.61 ns; `istitle`: 2.19 ns. */
+    isalnum: 6,
+    /** `lower`: 6.95 ns; `title`: 6.8 ns; `swapcase`: 6.1 ns. */
     lower: 2,
     /** `upper`: 4.62 ns. */
     upper: 3,
     /** `split` at a separator: 6.41 ns. */
     split: 2,
-    /** `split` at white space: 2.25 ns; `splitlines`: 2.11 ns. */
-    lines: 8,
+    /** `split` and `rsplit` at white space: 2.30 ns; `splitlines`: 2.21 ns. */
+    lines: 7,
     /** `strip` of white space, and a prefix or suffix compared: 0.29 ns. */
     strip: 60,
     /** `strip` of given characters: 2.80 ns, and 0.3 ns more for each character given. */
@@ -32,20 +35,82 @@ export const SCAN_ITEMS_PER_STEP = {
     listCopy: 32,
     /** Characters `join` copies, and those an item's comparison reads: under 1 ns. */
     chars: 16,
+    /** What `removeprefix` and `removesuffix` compare and copy: 0.65 ns. */
+    cut: 27,
+    /** A character of what `center`, `ljust`, `rjust` and `zfill` build: 0.19 ns. */
+    width: 60,
+    /** A character `expandtabs` reads or writes: 4.0 ns. */
+    tabs: 2,
+    /** A byte `hex` reads: 1.15 ns. */
+    hex: 15,
+    /** An item `list.extend` takes from a list or tuple: 0.91 ns. From anything else it is `item`. */
+    extend: 19,
+    /** A character `encode` reads: 1.27 ns. */
+    encode: 14,
+    /** A byte `decode` reads, and a character that UTF-8, ASCII or Latin-1 replaces, drops or escapes in the core: 3.67 ns. */
+    decode: 4,
+    /** A byte of a whole number: 0.47 ns. */
+    digits: 38,
 };
+
+/** Steps for each character or byte where the core may call an error handler for it: 199 ns (`backslashreplace` of UTF-16). */
+export const SCAN_STEPS_PER_HANDLED = 11;
+
+/** Steps for each number a range compares with a value that is no int. */
+export const SCAN_STEPS_PER_NUMBER = 2;
 
 /** Steps `join` is charged for each part (9.80 ns with a wide separator, and the check reads each part's length first). */
 export const SCAN_STEPS_PER_PART = 4;
 
-/** The listed methods that are charged, by built-in type. The other listed ones (`append`, `get`, `items`, `keys`,
- *  `values`, `hex`) take the same time whatever they are called on. */
-export const SCAN_METHODS: Record<"str" | "list" | "tuple" | "dict" | "set", string[]> = {
-    str: ["endswith", "find", "index", "isdigit", "join", "lower", "replace", "split", "splitlines", "startswith", "strip", "upper"],
-    list: ["copy", "index"],
-    tuple: ["index"],
-    dict: ["copy", "update"],
-    set: ["copy", "update"],
+/** The built-in types whose methods a cell may call. `bytearray` is none of them (a buffer another reader can see resized), nor is
+ *  `slice` (a cell can make none as a value). */
+export type MethodType = "str" | "bytes" | "list" | "tuple" | "dict" | "set" | "frozenset" | "range" | "int" | "float" | "complex" | "bool";
+
+const TEXT = ["capitalize", "center", "count", "endswith", "expandtabs", "find", "index", "isalnum", "isalpha", "isascii", "isdigit", "islower",
+    "isspace", "istitle", "isupper", "join", "ljust", "lower", "lstrip", "partition", "removeprefix", "removesuffix", "replace", "rfind", "rindex",
+    "rjust", "rpartition", "rsplit", "rstrip", "split", "splitlines", "startswith", "strip", "swapcase", "title", "upper", "zfill"];
+const SET_READS = ["difference", "intersection", "isdisjoint", "issubset", "issuperset", "symmetric_difference", "union"];
+const NUMBER = ["as_integer_ratio", "conjugate", "imag", "is_integer", "real"];
+const WHOLE = [...NUMBER, "bit_length", "denominator", "numerator"];
+
+/** Items a step pays for in the text methods whose charge is the receiver's length alone. */
+const TEXT_RATES: Record<string, number> = Object.fromEntries((Object.entries({
+    find: ["count", "find", "index", "partition", "rfind", "rindex", "rpartition"],
+    isdigit: ["isalpha", "isascii", "isdecimal", "isdigit", "isidentifier", "isnumeric", "isprintable", "isspace"],
+    isalnum: ["isalnum", "islower", "istitle", "isupper"], lower: ["capitalize", "casefold", "lower", "swapcase", "title"],
+    upper: ["upper"], lines: ["splitlines"], hex: ["hex"],
+}) as [keyof typeof SCAN_ITEMS_PER_STEP, string[]][]).flatMap(([rate, names]) => names.map((n) => [n, SCAN_ITEMS_PER_STEP[rate]])));
+
+/** The methods that are charged, by built-in type: each reads its whole receiver or argument, or builds a result as long
+ *  as an argument says. */
+export const SCAN_METHODS: Record<MethodType, string[]> = {
+    str: [...TEXT, "casefold", "encode", "isdecimal", "isidentifier", "isnumeric", "isprintable"].sort(),
+    bytes: [...TEXT, "decode", "hex"].sort(),
+    list: ["clear", "copy", "count", "extend", "index", "insert", "pop", "remove", "reverse"],
+    tuple: ["count", "index"],
+    dict: ["clear", "copy", "update"],
+    set: [...SET_READS, "clear", "copy", "difference_update", "intersection_update", "symmetric_difference_update", "update"].sort(),
+    frozenset: SET_READS,
+    range: ["count", "index"],
+    int: ["bit_count", "to_bytes"], float: [], complex: [], bool: ["bit_count", "to_bytes"],
 };
+
+/** The other methods and attributes a cell may use: they take the same time whatever they are called on. */
+export const FIXED_METHODS: Record<MethodType, string[]> = {
+    str: [], bytes: [], tuple: [], list: ["append"],
+    dict: ["get", "items", "keys", "pop", "popitem", "setdefault", "values"],
+    set: ["add", "discard", "pop", "remove"],
+    frozenset: ["copy"],
+    range: ["start", "step", "stop"],
+    int: WHOLE, bool: WHOLE, float: [...NUMBER, "hex"], complex: ["conjugate", "imag", "real"],
+};
+
+/** The encodings `str.encode` and `bytes.decode` take, in lower case with `_` as `-`. The core converts each itself. Any other
+ *  name goes through Python's codec registry, which imports a module by that name and calls what an approved cell registered. */
+export const CODECS = ["utf-8", "utf8", "utf-16", "utf16", "utf-32", "utf32", "ascii", "us-ascii", "latin-1", "latin1", "iso-8859-1", "iso8859-1"];
+
+/** The error names the two take. Each is run only while the handler Python started with is still the one registered. */
+export const CODEC_ERRORS = ["strict", "ignore", "replace", "backslashreplace", "xmlcharrefreplace", "surrogateescape"];
 
 /**
  * Python that defines `_ml_scans(_restricted, restricted, kinds)`, called last in `dialectSetup`.
@@ -58,22 +123,27 @@ export const SCAN_METHODS: Record<"str" | "list" | "tuple" | "dict" | "set", str
  */
 export const SCANS_SETUP = /* python */ `
 def _ml_scans(_restricted, restricted, _kinds):
-    import dis, opcode, sys, types
+    import codecs, dis, opcode, sys, types
     _charge, _sized = _restricted.charge, {_t: _t.__len__ for _t in (str, bytes, list, tuple, dict, set, frozenset, range)}
     _size = lambda _x: _sized[type(_x)](_x) if type(_x) in _sized else 0
     _str = str.__len__
     def _pay(_n):
         if _n > 0:
-            _charge(_n)
+            _charge(min(_n, 1 << 60))
     def _arg(_args, _kw, _at, _name, _default=None):
         # The argument at a position (the receiver is 0) or under its keyword. A call Python itself refuses pays little.
         return _args[_at] if len(_args) > _at else (_kw or {}).get(_name, _default)
     def _total(_x):
-        # The characters in a list or tuple of texts, or 0 where one is no text: the method itself then raises.
-        try:
-            return sum(map(_str, _x))
-        except TypeError:
-            return 0
+        # The characters in a list or tuple of texts (or of bytes), or 0 where one is neither: the method itself then raises.
+        for _len in (_str, bytes.__len__):
+            try:
+                return sum(map(_len, _x))
+            except TypeError:
+                pass
+        return 0
+    def _whole(_x):
+        # The number an int argument holds, whatever a subclass of int answers for itself; 0 for anything else, which the method refuses.
+        return int.__add__(_x, 0) if issubclass(type(_x), int) else 0
     def _by(_per):
         def _check(func, self, args, kwargs):
             _pay(_size(args[0]) // _per)
@@ -108,18 +178,73 @@ def _ml_scans(_restricted, restricted, _kinds):
         _x = _arg(args, None, 1, "")
         if type(_x) is dict:    # update reads .keys of anything else, which asks
             _pay(_size(_x) // ${SCAN_ITEMS_PER_STEP.copy})
-    _checks = {
-        str: {"endswith": _affix, "startswith": _affix, "find": _by(${SCAN_ITEMS_PER_STEP.find}), "index": _by(${SCAN_ITEMS_PER_STEP.find}),
-              "isdigit": _by(${SCAN_ITEMS_PER_STEP.isdigit}), "join": _join, "lower": _by(${SCAN_ITEMS_PER_STEP.lower}), "upper": _by(${SCAN_ITEMS_PER_STEP.upper}),
-              "replace": _replace, "split": _split, "splitlines": _by(${SCAN_ITEMS_PER_STEP.lines}), "strip": _strip},
-        list: {"copy": _by(${SCAN_ITEMS_PER_STEP.listCopy}), "index": _index},
-        tuple: {"index": _index},
-        dict: {"copy": _by(${SCAN_ITEMS_PER_STEP.copy}), "update": _dict_update},
-        set: {"copy": _by(${SCAN_ITEMS_PER_STEP.copy}), "update": _set_update},
+    def _width(func, self, args, kwargs):
+        # The result is as long as the width says, and never shorter than the receiver.
+        _pay(max(_size(args[0]), _whole(_arg(args, None, 1, ""))) // ${SCAN_ITEMS_PER_STEP.width})
+    def _tabs(func, self, args, kwargs):
+        _s, _tab = args[0], _whole(_arg(args, kwargs, 1, "tabsize", 8))
+        _pay((_size(_s) + _s.count("\t" if type(_s) is str else b"\t") * max(0, _tab)) // ${SCAN_ITEMS_PER_STEP.tabs})
+    def _both(func, self, args, kwargs):
+        # The set and everything it is compared or merged with.
+        _pay(sum(map(_size, args)) // ${SCAN_ITEMS_PER_STEP.item})
+    def _extend(func, self, args, kwargs):
+        _x = _arg(args, None, 1, "")
+        _pay(_size(_x) // (${SCAN_ITEMS_PER_STEP.extend} if type(_x) in (list, tuple) else ${SCAN_ITEMS_PER_STEP.item}))
+    def _range(func, self, args, kwargs):
+        # A range answers for an int without looking; anything else is compared with each number in it.
+        if type(_arg(args, None, 1, 0)) not in (int, bool):
+            _r = args[0]
+            _pay(max(0, (_r.stop - _r.start + _r.step - (1 if _r.step > 0 else -1)) // _r.step) * ${SCAN_STEPS_PER_NUMBER})
+    def _bits(func, self, args, kwargs):
+        _pay(int.bit_length(args[0]) // 8 // ${SCAN_ITEMS_PER_STEP.digits})
+    def _to_bytes(func, self, args, kwargs):
+        _pay((int.bit_length(args[0]) // 8 + _whole(_arg(args, kwargs, 1, "length", 1))) // ${SCAN_ITEMS_PER_STEP.digits})
+    _codecs, _errors = frozenset(${JSON.stringify(CODECS)}), {_n: codecs.lookup_error(_n) for _n in ${JSON.stringify(CODEC_ERRORS)}}
+    # The encodings whose error handling calls the handler for each fault, whatever its name.
+    _wide = frozenset(_c.replace("-", _s) for _c in _codecs if _c[:5] in ("utf-1", "utf16", "utf-3", "utf32") for _s in "-_")
+    def _codec(func, self, args, kwargs):
+        # Only the encodings the core converts itself, and only the error handlers Python started with. Both names are compared
+        # as plain text, so nothing of the cell's is called to compare them.
+        _what = "not in dialect: ." + func.__name__ + "() with "
+        _enc, _err = _arg(args, kwargs, 1, "encoding", "utf-8"), _arg(args, kwargs, 2, "errors", "strict")
+        if type(_enc) is not str or type(_err) is not str:
+            raise restricted.NotInDialect(_what + "an encoding or errors that is not a plain string")
+        if _enc.lower().replace("_", "-") not in _codecs:
+            raise restricted.NotInDialect(_what + "the encoding " + repr(_enc[:40]))
+        if _err not in _errors or codecs.lookup_error(_err) is not _errors[_err]:
+            raise restricted.NotInDialect(_what + "errors " + repr(_err[:40]))
+        _n = _size(args[0])
+        if _err != "strict" and (_err in ("backslashreplace", "xmlcharrefreplace") or _enc.lower() in _wide):
+            _pay(_n * ${SCAN_STEPS_PER_HANDLED})
+        else:
+            _pay(_n // (${SCAN_ITEMS_PER_STEP.encode} if type(args[0]) is str and _err == "strict" else ${SCAN_ITEMS_PER_STEP.decode}))
+    _own = {"endswith": _affix, "startswith": _affix, "removeprefix": _by(${SCAN_ITEMS_PER_STEP.cut}), "removesuffix": _by(${SCAN_ITEMS_PER_STEP.cut}), "join": _join, "replace": _replace,
+            "split": _split, "rsplit": _split, "strip": _strip, "lstrip": _strip, "rstrip": _strip, "expandtabs": _tabs,
+            "center": _width, "ljust": _width, "rjust": _width, "zfill": _width, "encode": _codec, "decode": _codec}
+    _per = ${JSON.stringify(TEXT_RATES)}
+    _sets = {"clear": _by(${SCAN_ITEMS_PER_STEP.copy}), "copy": _by(${SCAN_ITEMS_PER_STEP.copy}), "update": _set_update}
+    _methods = {
+        str: {}, bytes: {},
+        list: {"clear": _by(${SCAN_ITEMS_PER_STEP.listCopy}), "copy": _by(${SCAN_ITEMS_PER_STEP.listCopy}), "reverse": _by(${SCAN_ITEMS_PER_STEP.listCopy}), "insert": _by(${SCAN_ITEMS_PER_STEP.listCopy}), "pop": _by(${SCAN_ITEMS_PER_STEP.listCopy}),
+               "count": _index, "index": _index, "remove": _index, "extend": _extend},
+        tuple: {"count": _index, "index": _index},
+        dict: {"clear": _by(${SCAN_ITEMS_PER_STEP.copy}), "copy": _by(${SCAN_ITEMS_PER_STEP.copy}), "update": _dict_update},
+        set: _sets, frozenset: {}, range: {"count": _range, "index": _range},
+        int: {"bit_count": _bits, "to_bytes": _to_bytes}, bool: {"bit_count": _bits, "to_bytes": _to_bytes},
     }
+    _listed, _checks = ${JSON.stringify(SCAN_METHODS)}, {}
+    for _t in (str, bytes, list, tuple, dict, set, frozenset, range, int, bool):
+        _checks[_t] = {_n: _methods[_t].get(_n) or _own.get(_n) or (_by(_per[_n]) if _n in _per else _both) for _n in _listed[_t.__name__]}
+    _fixed = ${JSON.stringify(FIXED_METHODS)}
+    for _t in (*_checks, float, complex):
+        _names = {*_kinds.get(_t.__name__, ()), *_fixed[_t.__name__], *_checks.get(_t, ())}
+        if _t in (bytes, range):
+            _names.add("[]")
+        _kinds[_t.__name__] = sorted(_names)
+        _restricted.allow_kind(_t, _kinds[_t.__name__])
     for _t, _names in _checks.items():
         for _n, _f in _names.items():
-            _restricted.allow_call(_t.__dict__[_n], False, _f)
+            _restricted.allow_call(getattr(_t, _n), False, _f)
     _load, _frame = opcode.opmap["LOAD_ATTR"], sys._getframe
     def _called(_names):
         def _rule(obj, name):
