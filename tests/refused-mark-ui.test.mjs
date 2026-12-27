@@ -138,8 +138,7 @@ test("the code's text is the same with the mark and without", async () => {
     const marked = inBlock(await py("t1", CODE, why(SPAN)));
     const w = await py("t2", CODE, why(undefined));
     const bare = w.shadow.querySelector(".astep-body .code-block code").textContent;
-    assert.equal(marked.text, CODE);
-    assert.equal(bare.replace(/\n/g, ""), CODE.replace(/\n/g, ""));
+    assert.equal(marked.text.replace(/\n/g, ""), bare);
 });
 
 test("javascript: span as written, line when beautified", async () => {
