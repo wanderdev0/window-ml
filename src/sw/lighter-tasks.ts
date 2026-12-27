@@ -12,6 +12,12 @@ export const OUTPUT_NOT_KEPT = "its output was not kept: the browser's storage w
 export const WHOLE_AT_POINTER = " The whole result is still at its pointer.";
 /** Added to a row's text in a copy that leaves its image out. */
 export const IMAGE_NOT_KEPT = "Its image was not kept: the browser's storage was full.";
+/** Added to a row's text when its image was stored outside the row and could not be read back. */
+export const IMAGE_GONE = "Its image is no longer kept.";
+/** The sentence about a lost image a row's text ends with, or none. A row never has both. */
+const imageSaid = (text: string): string | undefined => [IMAGE_NOT_KEPT, IMAGE_GONE].find((s) => text.endsWith(` ${s}`));
+/** A row's text with a sentence about its image after it. */
+export const withImageSaid = (text: string | null, said: string): string => (text ? `${text} ${said}` : said);
 
 /** One smaller copy of the table, and the `persist-failed` reason logged when it is the one that was stored. */
 export interface LighterTable { reason: "quota-cells-dropped" | "quota-images-dropped" | "quota-results-dropped"; rows: unknown[] }
@@ -38,11 +44,12 @@ function withoutOutput(r: unknown, text: (row: StoredTask) => boolean): unknown 
     if (!row) return r;
     const { image, cuts, ...rest } = row;
     const said = OUTPUT_NOT_KEPT + (row.value ? WHOLE_AT_POINTER : "");
-    const own = typeof row.text === "string" && row.text.endsWith(` ${IMAGE_NOT_KEPT}`) ? row.text.length - IMAGE_NOT_KEPT.length - 1 : row.text?.length ?? 0;
+    const lost = typeof row.text === "string" ? imageSaid(row.text) : undefined;
+    const own = (row.text?.length ?? 0) - (lost ? lost.length + 1 : 0);
     const drop = own > said.length && text(row);
     if (!drop && !image) return r;
     const kept = drop ? said : row.text;
-    return { ...rest, text: image ? (kept ? `${kept} ${IMAGE_NOT_KEPT}` : IMAGE_NOT_KEPT) : kept, ...(cuts && !drop ? { cuts } : {}) };
+    return { ...rest, text: image ? withImageSaid(kept, IMAGE_NOT_KEPT) : kept, ...(cuts && !drop ? { cuts } : {}) };
 }
 
 /**

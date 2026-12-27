@@ -21,6 +21,7 @@ import { SESSION_CONTRACT_VERSION, type RuntimeId, type SessionId, type SessionK
 import { isResumePython } from "../python/ns-reset";
 import { stepReopens } from "./run-seal";
 import { resetsResultKey, resultKey } from "./result-key";
+import { TASK_CAP } from "./session-title";
 
 /** Where one event came from. */
 export interface IngestSource {
@@ -82,7 +83,6 @@ const WORKER_ONLY_KINDS = new Set(["agent-config", "agent-task-say", "agent-noti
 /** Kinds that describe a SESSION rather than a chat or a run. They never create one: a note about a session this
  *  index does not hold is not a session, and the kind-from-prefix rule below would have to guess what it was. */
 const SESSION_KINDS = new Set(["session-resumed", "agent-note"]);
-const TASK_CAP = 280;
 /** A row whose only change is `lastTs` is reported at most this often: a streaming run would otherwise upsert its row
  *  on every delta, and a list needs recency, not the millisecond. */
 const LAST_TS_REPORT_MS = 5000;

@@ -474,13 +474,13 @@ export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, ver
                 const t0 = Date.now();
                 let pointerMs = 0;
                 // Pointer MACRO: `@tool:abc1234` in code position becomes `ml.dereference("@tool:abc1234")`.
-                // A lexical pass, because that syntax does not parse and a parser cannot find what it rejects
-                // — and one that leaves strings and comments alone, exactly as a C macro does. What runs from
+                // JavaScript's own grammar decides what is code, so a pointer in a string, a comment or a regex
+                // literal is left alone. What runs from
                 // here on is the EXPANDED source; the model's own text stays in `arguments.js` for the raw
                 // view, and the render below shows the expansion so the two are never confused.
                 const { code: js, expansions } = expandPointers(source);
                 // SYNC POINTERS. Every handle the script mentions is known before a line of it runs — that is
-                // what a lexical pass buys — so they are resolved UP FRONT and `ml.dereference` becomes an
+                // what expanding first buys — so they are resolved UP FRONT and `ml.dereference` becomes an
                 // ordinary synchronous read for the duration of this call.
                 //
                 // Which is what makes the macro worth having. A model that writes `@tool:abc.length` on a
