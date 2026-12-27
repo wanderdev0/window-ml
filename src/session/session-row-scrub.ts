@@ -8,8 +8,9 @@
 // kept as they are and scrubbed at each exit, so a value registered later, and a row an older build stored, leave
 // scrubbed too.
 
-import { scrubRegistry, type RegistrySub } from "../secret-registry";
+import { heldCut, scrubRegistry, type RegistrySub } from "../secret-registry";
 import type { SessionSummary } from "./session-host";
+import { TASK_CAP } from "./session-title";
 
 /** The row's identifiers, by path: no person or page wrote them, and a client keys or routes by them. Every other string
  *  in a row is text. */
@@ -17,6 +18,20 @@ export const ROW_IDENTIFIERS: ReadonlySet<string> = new Set([
     "id.runtime", "id.hash", "kind", "status", "model", "startedBy.id", "startedBy.kind",
     "lineage.parent.runtime", "lineage.parent.hash", "lineage.request", "origin", "rawHash",
 ]);   // state: fixed
+
+/**
+ * A row's text that was cut when it was kept (a task at its cap, a title ending in `…`), without an ending that begins a
+ * registered value: a cut never divides one. Read on the kept string, before the mask. Any other text is returned whole.
+ * @param text the text as the row holds it
+ * @param subs the registry's substitutions
+ * @returns the text to mask
+ */
+function cutHeld(text: string, subs: readonly RegistrySub[]): string {
+    const mark = text.endsWith("…") ? "…" : "";
+    if (!mark && text.length !== TASK_CAP) return text;
+    const body = text.slice(0, text.length - mark.length);
+    return body.slice(0, heldCut(body, [], subs)) + mark;
+}
 
 /**
  * A row with every registered value in its text replaced by `[REDACTED:<NAME>]`. Fails closed: with no substitutions to
@@ -41,7 +56,7 @@ export function rowForEgress<T extends SessionSummary>(row: T, subs: readonly Re
  * @returns the text, or undefined when it is withheld
  */
 export function textForEgress(text: string, subs: readonly RegistrySub[] | null): string | undefined {
-    return subs ? scrubRegistry(text, subs).text : undefined;
+    return subs ? scrubRegistry(cutHeld(text, subs), subs).text : undefined;
 }
 
 /**
@@ -79,7 +94,7 @@ function holdsText(value: unknown, subs: readonly RegistrySub[] | null): boolean
 function scrubLeaves(value: unknown, path: string, subs: readonly RegistrySub[] | null, depth: number): unknown {
     if (typeof value === "string") {
         if (ROW_IDENTIFIERS.has(path)) return value;
-        return subs ? scrubRegistry(value, subs).text : undefined;
+        return subs ? scrubRegistry(cutHeld(value, subs), subs).text : undefined;
     }
     if (value == null || typeof value !== "object") return value;
     // Deeper than any row's text goes today, so unread: withheld rather than sent as it is when it holds any text.

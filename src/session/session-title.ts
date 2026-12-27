@@ -5,6 +5,9 @@
 /** The longest title a runtime keeps, whether generated or typed. */
 export const TITLE_MAX = 80;
 
+/** How much of the first request a row keeps as its task. A task this long was cut there, with no mark in the text. */
+export const TASK_CAP = 280;
+
 /** The side call that asks the utility model for a title. */
 export function titleMessages(prompt: string): { role: "system" | "user"; content: string }[] {
     const p = prompt.length > 500 ? `${prompt.slice(0, 499)}…` : prompt;

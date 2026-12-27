@@ -940,6 +940,21 @@ export function historyCheck(under: RegistryState | null, on: { masked?: (count:
 }
 
 /**
+ * A live run's messages as `ml.current` hands them to a script: each registered value masked in every string, whatever was
+ * registered since the last request masked the history ({@link historyCheck}), and in a person's turn too, so nothing a
+ * script cuts or prints from them divides one. Copies; the history the run sends is left as it is. Synchronous, and fails
+ * closed: with a registry that cannot be read there are no messages' texts to hand.
+ * @param messages the snapshot's messages
+ * @returns the messages a script reads, the same array when nothing is registered
+ */
+export function forCurrent(messages: NeutralMessage[]): NeutralMessage[] {
+    const ready = registryIsReady(), subs = ready ? registrySubsNow() : [];
+    if (ready && !subs.length) return messages;
+    const scrub = ready ? (t: string): string => scrubRegistry(t, subs).text : (t: string): string => t && REGISTRY_NOT_READ;
+    return messages.map((m) => maskMessage(m, scrub));
+}
+
+/**
  * A queued line as it joins a live run's history (the run's `drainInbox`): a task's result and a notice are masked by
  * registered value; what a person or a page sent is left as its own scrub left it. Synchronous, as the drain is; a
  * registry that cannot be read is the next send's to hold ({@link historyCheck}).

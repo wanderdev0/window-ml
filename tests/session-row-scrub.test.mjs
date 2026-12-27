@@ -9,6 +9,7 @@ import { rowForEgress, ROW_IDENTIFIERS } from "../src/session/session-row-scrub.
 import { registrySubs } from "../src/secret-registry.ts";
 import { SessionIndex } from "../src/session/session-index.ts";
 import { SessionServer } from "../src/session/session-server.ts";
+import { TASK_CAP, TITLE_MAX, capTitle } from "../src/session/session-title.ts";
 
 const require = createRequire(import.meta.url);
 const { loadBackground, pageKey } = require("./helpers");
@@ -35,6 +36,24 @@ function fullRow() {
         match: { snippet: `«${VALUE}»` },
     };
 }
+
+// --- a text that was cut when it was kept: a cut never divides a value ---
+
+test("ENUMERATED: a task cut at its cap and a title cut with `…` hold no part of a value, wherever the cut fell in it", () => {
+    for (let n = 1; n < VALUE.length; n++) {
+        const task = `${"X".repeat(TASK_CAP - n)}${VALUE} END`.slice(0, TASK_CAP), title = capTitle(`${"X".repeat(TITLE_MAX - 1 - n)}${VALUE} END`);
+        const out = rowForEgress({ ...fullRow(), task, title }, SUBS);
+        assert.equal(out.task, "X".repeat(TASK_CAP - n), `task, ${n} characters of the value kept`);
+        assert.equal(out.title, `${"X".repeat(TITLE_MAX - 1 - n)}…`, `title, ${n} characters of the value kept`);
+    }
+});
+
+test("a text that was not cut keeps an ending that only looks like a value's start, and a whole value inside a cut one is its marker", () => {
+    const short = `${"X".repeat(20)}${VALUE.slice(0, 4)}`;
+    const out = rowForEgress({ ...fullRow(), task: short, title: short }, SUBS);
+    assert.deepEqual([out.task, out.title], [short, short]);
+    assert.equal(rowForEgress({ ...fullRow(), task: `${"X".repeat(TASK_CAP - VALUE.length - 2)}${VALUE}XX` }, SUBS).task, `${"X".repeat(TASK_CAP - VALUE.length - 2)}${MARK}XX`);
+});
 
 // --- the scrub itself: every string but the identifiers, by value, failing closed ---
 

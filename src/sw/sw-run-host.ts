@@ -23,7 +23,7 @@ import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { maskedReason, recordRunLog, runLogForModel } from "./sw-run-log";
 import { registryNeedsRepair, registryReady, registryStateNow, SECRETS_NEED_REPAIR } from "./sw-secret-registry";
-import { cutSnapshot, forHistory, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forCodeError, forRunError, forLive, forPerson, forKeptOutput, forStored, forTurn, historyCheck, redactedNote, REQUEST_HELD, stepHeld, withAsIs } from "./sw-scrub";
+import { cutSnapshot, forCurrent, forHistory, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forCodeError, forRunError, forLive, forPerson, forKeptOutput, forStored, forTurn, historyCheck, redactedNote, REQUEST_HELD, stepHeld, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
 import { execIn, execSource, TEMPLATE_AS_STRING_NOTE } from "./exec-source";
@@ -2573,7 +2573,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 // gets the reads its script names resolved by it (preReadsFor). Dropped in the run's finally.
                 tokenSink: (fn) => { derefByRun.set(runId, fn); },
                 // The live context, for `ml.current` and the state inspector (contextByRun). Per turn, like the resolver.
-                contextSink: (fn) => { contextByRun.set(runId, fn); },
+                contextSink: (fn) => { contextByRun.set(runId, (extra) => { const s = fn(extra); return { ...s, messages: forCurrent(s.messages) }; }); },
                 // A pointer to a stored table: this session holds it until the session is released. The key is read off the
                 // step's render, which a page's answer writes, so only a value this run may hold is claimed (runMayClaim).
                 claimValue: (key) => claimValue(key, runId, runMayClaim(byWorker() ? null : pageValueSession(tabId))),
