@@ -1,7 +1,7 @@
 // redteam-pointer-macro.test.mjs — the red-team pass for the pointer macro's regex-vs-division rule
 // (src/pointers/pointer-macro.ts expandPointers): shapes where the macro and a real JS parser still disagree on
 // whether a `@tool:` pointer is code. The engine is acorn and V8 over the source with the pointer standing as a name
-// of the same length. Eleven rows:
+// of the same length. Fifteen rows:
 //   R1. `for (… of /…/)`: the right of `of` is an expression, so a regex literal there is not expanded;
 //   R2. `for await (…) /…/`: the body after a `for await` head is a statement, so a regex literal there is not expanded;
 //   R3. `extends /…/`: a class's heritage is an expression, so a regex literal there is not expanded;
@@ -14,7 +14,14 @@
 //   R10. an object literal directly inside a template's `${ }` followed by a division (`${ {a:1} / ptr / 2 }`) is code:
 //        the pointer IS expanded;
 //   R11. controls that already agree with acorn (function declaration, class expression, object then division,
-//        parenthesized object in `${ }`, `for…of` block body, bound catch, `else` block).
+//        parenthesized object in `${ }`, `for…of` block body, bound catch, `else` block, keyword keys and methods);
+//   R12. a for-of binding named `async` or `of` is still a binding: the regex literal after `of` is not expanded;
+//   R13. a private method named `if`, `while`, `for` or `with` is called as a value: a pointer divided out of it IS
+//        expanded, and a regex literal after that division is not expanded;
+//   R14. a line break after `break`, `continue`, `break <label>`, `continue <label>` or `debugger` ends the statement:
+//        a regex literal on the next line is not expanded;
+//   R15. a line break after `return` or `yield` ends the statement, so a `{` block, `function` declaration or `class`
+//        declaration on the next line is a statement and a regex literal after it is not expanded.
 // guards: src/pointers/pointer-macro.ts expandPointers
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -198,6 +205,80 @@ test("R10: a pointer divided out of an object literal inside `${ }` is expanded"
     ]) expands(src);
 });
 
+// --- R12: a binding named `async` or `of` is still a binding ---
+
+test("R12: a regex literal after `of` is not expanded when the binding is named `async` or `of`", () => {
+    for (const src of [
+        `for (const async of /${PTR}/) {}`,
+        `for (let async of /${PTR}/) {}`,
+        `for (const of of /${PTR}/) {}`,
+        `for (let of of /${PTR}/) {}`,
+        `for (const async of /${PTR}/.exec(s)) {}`,
+        `for (const of of /${PTR}/.exec(s)) {}`,
+        `async function f(){ for (const async of /${PTR}/) {} }`,
+        `for (const x of y) for (const async of /${PTR}/) {}`,
+        `async function f(){ for await (const async of /${PTR}/) {} }`,
+    ]) untouched(src);
+});
+
+// --- R13: a private method named a head word is called as a value ---
+
+test("R13: a private method named `if`, `while`, `for` or `with` is a value", () => {
+    for (const head of ["if", "while", "for", "with"]) {
+        for (const src of [
+            `class A { #${head}() { return 1; } m() { return this.#${head}() / ${PTR} / 2; } }`,
+            `class A { #${head}() { return 1; } m() { return 1 + this.#${head}() / ${PTR} / 2; } }`,
+            `class A { #${head}() { return 1; } m() { return new this.#${head}() / ${PTR} / 2; } }`,
+            `class A { #${head}() { return 1; } m() { f(this.#${head}() / ${PTR} / 2); } }`,
+            `x = class { #${head}() { return 1; } m() { return this.#${head}() / ${PTR} / 2; } };`,
+            `class A { #${head}() { return 1; } m() { return this.#${head}() / /${PTR}/.source.length; } }`,
+            `class A { #${head}() { return 1; } m() { return this.#${head}() / /${PTR}/.test(s); } }`,
+        ]) {
+            if (src.includes(`/ /${PTR}/`)) untouched(src);
+            else expands(src);
+        }
+    }
+    const inTemplate = "`${ (() => { class A { #if() { return 1; } m() { return this.#if() / " + PTR + " / 2; } } })() }`";
+    expands(inTemplate);
+});
+
+// --- R14: a line break ends break, continue and debugger ---
+
+test("R14: a line break after `break`, `continue` or `debugger` ends the statement", () => {
+    for (const src of [
+        `while (x) { break\n/${PTR}/.test(s); }`,
+        `while (x) { continue\n/${PTR}/.test(s); }`,
+        `lbl: while (x) { break lbl\n/${PTR}/.test(s); }`,
+        `lbl: while (x) { continue lbl\n/${PTR}/.test(s); }`,
+        `debugger\n/${PTR}/.test(s);`,
+        `for (;;) { continue\n/${PTR}/.test(s); }`,
+        `switch (x) { case 1: break\n/${PTR}/.test(s); }`,
+        `{ debugger\n/${PTR}/.test(s); }`,
+        `do { continue\n/${PTR}/.test(s); } while (x);`,
+        `a: { b: { break a\n/${PTR}/.test(s); } }`,
+        `while (x) { break // c\n/${PTR}/.test(s); }`,
+    ]) untouched(src);
+});
+
+// --- R15: a line break ends return and yield ---
+
+test("R15: a line break after `return` or `yield` ends the statement before a block, function or class", () => {
+    for (const src of [
+        `function f(){ return\n{} /${PTR}/.test(s); }`,
+        `function f(){ return\n{}\n/${PTR}/.test(s); }`,
+        `function g(){ return\nfunction f(){}\n/${PTR}/.test(s); }`,
+        `function g(){ return\nfunction* f(){}\n/${PTR}/.test(s); }`,
+        `function g(){ return\nasync function f(){}\n/${PTR}/.test(s); }`,
+        `function g(){ return\nclass A {}\n/${PTR}/.test(s); }`,
+        `function g(){ if (x) return\n{}\n/${PTR}/.test(s); }`,
+        `function* g(){ yield\n{}\n/${PTR}/.test(s); }`,
+        `function* g(){ yield\nfunction f(){}\n/${PTR}/.test(s); }`,
+        `function* g(){ yield\nclass A {}\n/${PTR}/.test(s); }`,
+        `function g(){ return // c\n{}\n/${PTR}/.test(s); }`,
+        `function* g(){ yield // c\n{}\n/${PTR}/.test(s); }`,
+    ]) untouched(src);
+});
+
 // --- R11: controls that already agree ---
 
 test("R11: shapes that already agree with acorn keep agreeing", () => {
@@ -216,6 +297,14 @@ test("R11: shapes that already agree with acorn keep agreeing", () => {
         `#!/usr/bin/env node\n[ /${PTR}/.source ];`,
         `if (x) /${PTR}/.test(s);`,
         `return /${PTR}/.test(s);`,
+        `for (of of /${PTR}/) {}`,
+        `for (const { async } of /${PTR}/) {}`,
+        `for (let [of] of /${PTR}/) {}`,
+        `for (const [async = 1] of /${PTR}/) {}`,
+        `class A { get if() { return 1; } } /${PTR}/.test(s);`,
+        `class A { static if() {} } /${PTR}/.test(s);`,
+        `function f(){ return\n/${PTR}/.test(s); }`,
+        `function* g(){ yield\n/${PTR}/.test(s); }`,
     ]) untouched(src);
     for (const src of [
         `x = class {} / ${PTR} / 2;`,
@@ -226,5 +315,10 @@ test("R11: shapes that already agree with acorn keep agreeing", () => {
         "`${ ({a:1}) / " + PTR + " / 2 }`",
         "`${ a / " + PTR + " }`",
         `x = a++ / ${PTR} / 2;`,
+        `x = { get if() { return 1; } } / ${PTR} / 2;`,
+        `class A { #x = 1; m() { return this.#x / ${PTR} / 2; } }`,
+        `class A { #async() { return 1; } m() { return this.#async() / ${PTR} / 2; } }`,
+        `while (x) { break\nx = a / ${PTR} / 2; }`,
+        `debugger\nx = a / ${PTR} / 2;`,
     ]) expands(src);
 });
