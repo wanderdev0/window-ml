@@ -332,8 +332,10 @@ worker drives with `autoApprovePython` on:
    names read any other way, in the cell, in every function it was left and in a library's functions, and
    `_ml_scan_only` takes those names off the built-in types' lists for that cell. A dynamic rule then admits only
    `LOAD_ATTR` in its method form, so the held read asks and `s.find(x)` elsewhere in the cell still runs. It works by
-   type, so `df.index` is untouched. A newly listed method needs a figure in `SCAN_ITEMS_PER_STEP`, with its
-   measurement, or a place in the test's list of fixed-time ones (`tests/python-dialect-scan.test.mjs` fails until then).
+   type, so `df.index` is untouched. The same file lists every method a cell may call on a built-in type (`SCAN_METHODS`,
+   and `FIXED_METHODS` for those that take a fixed time) and registers them over `whitelist.json`'s lists. A method a later
+   Python adds needs a place in one of the two, with its measured figure in `SCAN_ITEMS_PER_STEP`, or a reason to be left
+   out (`tests/python-dialect-methods.test.mjs` fails until then).
    **The fork's `load_manifests` admits reading each standard-library name but registers no call**, so `decimal.Decimal`,
    `io.StringIO` or `csv.reader` was refused inside although `manifest-stdlib.json` lists it. `_ml_stdlib` registers
    each listed callable from its row (lifted; fresh when the row returns fresh), its kind's listed methods, and a listed

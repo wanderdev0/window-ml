@@ -10,7 +10,7 @@ import { startPackages } from "../src/python/python-env.ts";
 import { wrapUserSetup, wrapUserScript } from "../src/python/python-runtime.ts";
 import { dialectSetup, libraryLoad } from "../src/python/python-dialect-run.ts";
 import { WIRE_VALUE_CAP } from "../src/sw/ml-wire-serve.ts";
-import { SCAN_ITEMS_PER_STEP as PER, SCAN_METHODS, SCAN_STEPS_PER_PART } from "../src/python/python-dialect-scan.ts";
+import { FIXED_METHODS, SCAN_ITEMS_PER_STEP as PER, SCAN_METHODS, SCAN_STEPS_PER_HANDLED, SCAN_STEPS_PER_NUMBER, SCAN_STEPS_PER_PAIR, SCAN_STEPS_PER_PART } from "../src/python/python-dialect-scan.ts";
 
 const PYODIDE_DIR = process.env.PYO || path.resolve(import.meta.dirname, "../dist/pyodide");
 const DATA_DIR = path.resolve(import.meta.dirname, "../notebooks/python-dialect/data");
@@ -47,16 +47,12 @@ const row = (name, fn, timeout = 120000) => test(name, { timeout }, async (t) =>
 
 // --- which methods are charged ---
 
-/** The listed methods that take the same time whatever they are called on. `sort` is not on the kinds' list here: the
- *  core adds it, with a check of its own. */
-const CONSTANT = { str: [], list: ["append"], tuple: [], dict: ["get", "items", "keys", "values"], set: [] };
-
-row("every listed method of a built-in container is charged, or is known to take a fixed time", async () => {
-    for (const [kind, constant] of Object.entries(CONSTANT))
-        assert.deepEqual([...SCAN_METHODS[kind], ...constant].sort(), [...WL.builtin_kinds[kind]].sort(), kind);
+row("every method the core's own list has for a built-in container is still admitted", async () => {
+    for (const kind of ["str", "list", "tuple", "dict", "set"])
+        assert.deepEqual(WL.builtin_kinds[kind].filter((n) => ![...SCAN_METHODS[kind], ...FIXED_METHODS[kind]].includes(n)), [], kind);
 });
 
-/** One direct call of each charged method, with what it answers. */
+/** A direct call of a charged method, with what it answers (tests/python-dialect-methods.test.mjs calls every one). */
 const DIRECT = {
     "str.endswith": ['"aba".endswith("ba")', "true"], "str.find": ['"aba".find("b")', "1"], "str.index": ['"aba".index("b")', "1"],
     "str.isdigit": ['"12".isdigit()', "true"], "str.join": ['",".join(["a", "b"])', '"a,b"'], "str.lower": ['"AB".lower()', '"ab"'],
@@ -69,7 +65,6 @@ const DIRECT = {
 };
 
 row("each charged method still answers as before when it is called directly", async () => {
-    assert.deepEqual(Object.keys(DIRECT).sort(), Object.entries(SCAN_METHODS).flatMap(([k, ns]) => ns.map((n) => `${k}.${n}`)).sort());
     const ns = await space();
     for (const [name, [code, want]] of Object.entries(DIRECT)) {
         const r = await cell(code, ns);
@@ -96,16 +91,79 @@ const PRICED = {
     "replace by a longer text": ['s = "a" * 200000', 's.replace("b", "cc")', 200000 / PER.item],
     "replace by a shorter text": ['s = "a" * 400000', 's.replace("b", "")', 400000 / PER.replace],
     "join of a list": ['x = ["ab"] * 40000', '",".join(x)', 40000 * SCAN_STEPS_PER_PART + 40000 * 3 / PER.chars],
+    "join of a dict's keys": ['x = {"a" * 100000: 1, "b" * 100000: 2}', '",".join(x)', 2 * SCAN_STEPS_PER_PART + 200002 / PER.chars],
+    "join of a set": ['x = {"a" * 100000, "b" * 100000}', '",".join(x)', 2 * SCAN_STEPS_PER_PART + 200002 / PER.chars],
+    "join of a view": ['x = {"a" * 100000: 1, "b" * 100000: 2}', '",".join(x.keys())', 2 * SCAN_STEPS_PER_PART + 200002 / PER.chars],
+    "find of a near miss in a short text": ['s = "a" * 2400\nx = "a" * 600 + "b" + "a" * 599', "s.find(x)", 2400 / PER.find + 1201 * 1200 / PER.compared],
+    "index of a needle under 100 in a text under 30,000": ['s = "a" * 29000\nx = "a" * 98\ns = s + "b" + x + "c"\nx = "b" + x', "s.index(x)", 29100 / PER.find + 29002 * 99 / PER.compared],
+    "find of a needle nearly as long as the text": ['s = "a" * 100000\nx = "a" * 97998 + "ba"', "s.find(x)", 100000 / PER.find + 2001 * 98000 / PER.compared],
+    "find of a needle whose last character is only at the end of the text": ['s = "z" * 598000 + "a" * 400000 + "x" * 2000\nx = "a" * 397990 + "b" + "x" * 2009', "s.find(x)", 1000000 / PER.find + 2000 * 400000 / PER.compared],
+    "find in a part of a text": ['s = "a" * 1000000\nx = "a" * 97998 + "ba"', "s.find(x, 10, 100010)", 1000000 / PER.find + 2001 * 98000 / PER.compared],
+    "split at a long separator": ['s = "a" * 2400\nx = "a" * 600 + "b" + "a" * 599', "s.split(x)", 2400 / PER.split + 1201 * 1200 / PER.compared],
+    "replace of a near miss": ['s = "a" * 2400\nx = "a" * 600 + "b" + "a" * 599', 's.replace(x, "")', 2400 / PER.replace + 1201 * 1200 / PER.compared],
+    "replace that writes a long text": ['s = "a" * 100\nx = "b" * 100000', 's.replace("a", x)', 200 + 100 * 100000 / PER.written],
+    "replace that writes a long text at every gap": ['s = "a" * 99\nx = "b" * 100000', 's.replace("", x)', 99 + 100 * 100000 / PER.written],
+    "replace that writes a long text a few times": ['s = "a" * 100\nx = "b" * 100000', 's.replace("a", x, 10)', 200 + 10 * 100000 / PER.written],
     "join of a text": ['x = "ab" * 20000', '",".join(x)', 40000 * SCAN_STEPS_PER_PART],
     "list.index": ["x = [1] * 200000 + [2]", "x.index(2)", 200000],
     "list.index of a long text": ['a = "a" * 16000\nx = [a + "b"] * 200 + [a + "c"]\ny = a + "c"', "x.index(y)", 200 * 1000],
+    "list.index of long bytes": ['a = b"a" * 16000\nx = [a + b"b"] * 200 + [a + b"c"]\ny = a + b"c"', "x.index(y)", 200 * 1000],
     "tuple.index": ["x = (1,) * 200000 + (2,)", "x.index(2)", 200000],
     "list.copy": ["x = [1] * 3200000", "x.copy()", 3200000 / PER.listCopy],
     "dict.copy": ["x = {i: i for i in range(130000)}", "x.copy()", 130000 / PER.copy],
     "dict.update from a dict": ["x = {i: i for i in range(130000)}\nd = {}", "d.update(x)", 130000 / PER.copy],
     "set.copy": ["x = {i for i in range(130000)}", "x.copy()", 130000 / PER.copy],
+    "set.update from a dict's keys": ["x = {i: i for i in range(100000)}\nd = set([2])", "d.update(x.keys())", 100000 / PER.item],
+    "set.update from a dict's items": ["x = {i: i for i in range(20000)}\nd = set([2])", "d.update(x.items())", 20000 * SCAN_STEPS_PER_PAIR],
     "set.update": ["x = [1] * 100000\nd = set([2])", "d.update(x, x)", 200000 / PER.item],
+    ...Object.fromEntries(Object.entries({
+        "count partition removeprefix": 0, "rfind rpartition": 0, "isalpha isascii isdecimal isidentifier isnumeric isprintable isspace": PER.isdigit,
+        "isalnum islower istitle isupper": PER.isalnum, "capitalize casefold swapcase title": PER.lower, "lstrip rstrip": PER.strip,
+    }).flatMap(([names, per]) => names.split(" ").map((m) => {
+        const needle = /^(count|r?partition|rfind)$/.test(m), rate = needle ? PER.find : m === "removeprefix" ? PER.cut : per;
+        const n = 200000 * Math.min(rate, 20), c = { isnumeric: "1", isdecimal: "1", isspace: " ", isupper: "A" }[m] ?? "a";
+        return [m, [`s = "${c}" * ${n}`, `s.${m}(${needle || m === "removeprefix" ? '"b"' : ""})`, n / rate]];
+    }))),
+    rindex: ['s = "b" + "a" * 900000', 's.rindex("b")', 900000 / PER.find],
+    removesuffix: ['s = "a" * 4000000', 's.removesuffix("b")', 4000000 / PER.cut],
+    "rfind of a near miss": ['s = "a" * 200000\nx = "ab" + "a" * 298', "s.rfind(x)", 200000 / PER.find + 199701 * 300 / PER.compared],
+    "rsplit at a near miss": ['s = "a" * 200000\nx = "ab" + "a" * 298', "s.rsplit(x)", 200000 / PER.split + 199701 * 300 / PER.compared],
+    "rsplit at spaces": ['s = "a" * 800000', "s.rsplit()", 800000 / PER.lines],
+    ...Object.fromEntries(["center", "ljust", "rjust", "zfill"].map((m) => [m, ['s = "1"', `s.${m}(6000000)`, 6000000 / PER.width]])),
+    expandtabs: ['s = "\\t" * 1000', "s.expandtabs(400)", 401000 / PER.tabs],
+    encode: ['s = "a" * 1400000', "s.encode()", 1400000 / PER.encode],
+    decode: ['s = b"a" * 800000', 's.decode("latin-1")', 800000 / PER.decode],
+    "encode with a handler": ['s = "\u20ac" * 20000', 's.encode("ascii", "backslashreplace")', 20000 * SCAN_STEPS_PER_HANDLED],
+    "decode of UTF-16 with a handler": ['s = b"\\xff" * 20001', 's.decode("utf-16", "replace")', 20001 * SCAN_STEPS_PER_HANDLED],
+    hex: ['s = b"a" * 1500000', "s.hex()", 1500000 / PER.hex],
+    "bytes.find": ['s = b"a" * 900000', 's.find(b"b")', 900000 / PER.find],
+    "list.count": ["x = [1] * 200000", "x.count(2)", 200000],
+    "tuple.count": ["x = (1,) * 200000", "x.count(2)", 200000],
+    "list.remove": ["x = [1] * 200000 + [2] * 400", "x.remove(2)", 200000],
+    "list.pop": ["x = [1] * 3200000", "x.pop(0)", 3200000 / PER.listCopy],
+    "list.insert": ["x = [1] * 3200000", "x.insert(0, 1)", 3200000 / PER.listCopy],
+    "list.reverse": ["x = [1] * 3200000", "x.reverse()", 3200000 / PER.listCopy],
+    "list.extend": ["x = [1] * 1900000", "[].extend(x)", 1900000 / PER.extend],
+    "list.extend from a dict's items": ["x = {i: i for i in range(20000)}", "[].extend(x.items())", 20000 * SCAN_STEPS_PER_PAIR],
+    ...Object.fromEntries(["difference", "intersection", "isdisjoint", "issubset", "issuperset", "symmetric_difference", "union", "difference_update", "intersection_update", "symmetric_difference_update"]
+        .map((m) => [`set.${m}`, ["x = {i for i in range(100000)}\ny = x.copy()\nz = [i for i in range(100000)]", `y.${m}(z)`, 100000]])),
+    "frozenset.union": ["x = frozenset(range(100000))", "x.union(x)", 200000],
+    "range.index of a float": ["x = range(100000)", "x.count(-1.5)", 100000 * SCAN_STEPS_PER_NUMBER],
+    bit_count: ["x = 1 << 32000000", "x.bit_count()", 4000000 / PER.digits],
+    to_bytes: ["x = 1", "x.to_bytes(4000000)", 4000000 / PER.digits],
 };
+
+row("every charged name has a priced call", async () => {
+    const calls = Object.values(PRICED).map(([, c]) => c).join("\n");
+    // `clear` leaves nothing for a second call to read; its own row is below.
+    for (const m of new Set(Object.values(SCAN_METHODS).flat())) if (m !== "clear") assert.ok(calls.includes(`.${m}(`), m);
+});
+
+row("clear is charged by what it lets go: a cell that builds and clears pays for both", async () => {
+    const loop = (call) => `for i in range(${Math.ceil(budget * 0.9 / (3200000 / PER.listCopy))}):\n    x = [1] * 3200000\n    ${call}\n1`;
+    assert.deepEqual(await once(loop("len(x)")), { ask: "", err: "", ran: "1" });
+    assert.match((await once(loop("x.copy()\n    x.clear()"))).ask, /budget/);
+});
 
 for (const [name, [setup, call, steps]] of Object.entries(PRICED))
     row(`${name}: calls that read more than the budget pays for ask, and a third of them run`, async () => {
@@ -118,10 +176,9 @@ for (const [name, [setup, call, steps]] of Object.entries(PRICED))
     });
 
 /** The longest text a fetch hands a cell (`WIRE_VALUE_CAP`, one call's answer in full). */
-row("the longest text a fetch answers is read once by every text method in one cell, inside the budget", async () => {
+row("the longest text a fetch answers is read once by the common text methods in one cell, inside the budget", async () => {
     const calls = ['s.find("zz")', 's.index("c")', "s.isdigit()", '",".join(["a", s])', "s.lower()", "s.upper()", 's.replace("a", "xyz")', 's.split(",")',
         "s.split()", "s.splitlines()", "s.strip()", 's.strip("xyz")', "s.startswith(s)", "s.endswith(s)"];
-    for (const m of SCAN_METHODS.str) assert.ok(calls.some((c) => c.includes(`.${m}(`)), m);
     const r = await once([`s = ("ab c," * ${Math.ceil(WIRE_VALUE_CAP / 5)})[:${WIRE_VALUE_CAP}]`, ...calls.map((c) => `x = ${c}`), "del x", "len(s)"].join("\n"));
     assert.deepEqual([r.ask, r.err, r.ran], ["", "", String(WIRE_VALUE_CAP)]);
 });

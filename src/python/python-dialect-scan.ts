@@ -51,16 +51,23 @@ export const SCAN_ITEMS_PER_STEP = {
     decode: 4,
     /** A byte of a whole number: 0.47 ns. */
     digits: 38,
+    /** Characters of new text `replace` writes: 0.082 ns. */
+    written: 220,
+    /** One character of a needle compared at one place of the text: 0.20 ns (30 characters or more, all but one the same). */
+    compared: 90,
 };
 
 /** Steps for each character or byte where the core may call an error handler for it: 199 ns (`backslashreplace` of UTF-16). */
 export const SCAN_STEPS_PER_HANDLED = 11;
 
-/** Steps for each number a range compares with a value that is no int. */
-export const SCAN_STEPS_PER_NUMBER = 2;
+/** Steps for each number a range compares with a value that is no int: 69.33 ns against a float. */
+export const SCAN_STEPS_PER_NUMBER = 4;
 
 /** Steps `join` is charged for each part (9.80 ns with a wide separator, and the check reads each part's length first). */
 export const SCAN_STEPS_PER_PART = 4;
+
+/** Steps for each pair a set takes from `d.items()`: 183 ns, since each is a new tuple and is hashed. */
+export const SCAN_STEPS_PER_PAIR = 11;
 
 /** The built-in types whose methods a cell may call. `bytearray` is none of them (a buffer another reader can see resized), nor is
  *  `slice` (a cell can make none as a value). */
@@ -75,7 +82,6 @@ const WHOLE = [...NUMBER, "bit_length", "denominator", "numerator"];
 
 /** Items a step pays for in the text methods whose charge is the receiver's length alone. */
 const TEXT_RATES: Record<string, number> = Object.fromEntries((Object.entries({
-    find: ["count", "find", "index", "partition", "rfind", "rindex", "rpartition"],
     isdigit: ["isalpha", "isascii", "isdecimal", "isdigit", "isidentifier", "isnumeric", "isprintable", "isspace"],
     isalnum: ["isalnum", "islower", "istitle", "isupper"], lower: ["capitalize", "casefold", "lower", "swapcase", "title"],
     upper: ["upper"], lines: ["splitlines"], hex: ["hex"],
@@ -105,9 +111,12 @@ export const FIXED_METHODS: Record<MethodType, string[]> = {
     int: WHOLE, bool: WHOLE, float: [...NUMBER, "hex"], complex: ["conjugate", "imag", "real"],
 };
 
-/** The encodings `str.encode` and `bytes.decode` take, in lower case with `_` as `-`. The core converts each itself. Any other
- *  name goes through Python's codec registry, which imports a module by that name and calls what an approved cell registered. */
-export const CODECS = ["utf-8", "utf8", "utf-16", "utf16", "utf-32", "utf32", "ascii", "us-ascii", "latin-1", "latin1", "iso-8859-1", "iso8859-1"];
+/** The encodings `str.encode` and `bytes.decode` take, each spelling as a cell must write it. The core converts each itself. Any
+ *  other name goes through Python's codec registry, which imports a module by that name and calls what an approved cell registered. */
+export const CODECS = [
+    "utf-8", "utf8", "utf_8", "UTF-8", "UTF8", "utf-16", "utf16", "utf_16", "UTF-16", "utf-32", "utf32", "utf_32", "UTF-32",
+    "ascii", "ASCII", "us-ascii", "US-ASCII", "latin-1", "latin1", "latin_1", "Latin-1", "iso-8859-1", "iso8859-1", "ISO-8859-1",
+];
 
 /** The error names the two take. Each is run only while the handler Python started with is still the one registered. */
 export const CODEC_ERRORS = ["strict", "ignore", "replace", "backslashreplace", "xmlcharrefreplace", "surrogateescape"];
@@ -124,7 +133,9 @@ export const CODEC_ERRORS = ["strict", "ignore", "replace", "backslashreplace", 
 export const SCANS_SETUP = /* python */ `
 def _ml_scans(_restricted, restricted, _kinds):
     import codecs, dis, opcode, sys, types
-    _charge, _sized = _restricted.charge, {_t: _t.__len__ for _t in (str, bytes, list, tuple, dict, set, frozenset, range)}
+    _views = {}.keys(), {}.values(), {}.items()
+    _pairs = type(_views[2])
+    _charge, _sized = _restricted.charge, {_t: _t.__len__ for _t in (str, bytes, list, tuple, dict, set, frozenset, range, *map(type, _views))}
     _size = lambda _x: _sized[type(_x)](_x) if type(_x) in _sized else 0
     _str = str.__len__
     def _pay(_n):
@@ -144,6 +155,44 @@ def _ml_scans(_restricted, restricted, _kinds):
     def _whole(_x):
         # The number an int argument holds, whatever a subclass of int answers for itself; 0 for anything else, which the method refuses.
         return int.__add__(_x, 0) if issubclass(type(_x), int) else 0
+    def _compared(_s, _x, _from=0, _to=None):
+        # What a search adds where CPython compares the needle at each place of the text (Objects/stringlib/fastsearch.h): in a
+        # short text at every place, in a longer one at those of its last 2,001 places whose last character is the needle's.
+        if type(_x) is not type(_s):
+            return 0
+        _m = _size(_x)
+        if _m < 2:
+            return 0
+        _to = _size(_s) if _to is None else _to
+        _n = _to - _from
+        if _m > _n:
+            return 0
+        if _n < 2500 or (_m < 100 and _n < 30000):
+            return (_n - _m + 1) * _m // ${SCAN_ITEMS_PER_STEP.compared}
+        _last = min(_n - _m + 1, 2001)
+        return _last // ${SCAN_ITEMS_PER_STEP.find} + _s.count(_x[-1:], _to - _last, _to) * _m // ${SCAN_ITEMS_PER_STEP.compared}
+    def _find(func, self, args, kwargs):
+        _s = args[0]
+        _n = _size(_s)
+        if not _n:
+            return
+        if len(args) < 3:
+            _more = _compared(_s, args[1]) if len(args) == 2 else 0
+        elif all(_b is None or type(_b) is int for _b in args[2:4]):
+            _from, _to, _ = slice(*args[2:4], None).indices(_n) if len(args) > 3 else slice(args[2], None).indices(_n)
+            _more = _compared(_s, args[1], _from, _to)
+        else:    # a bound that is no plain number is read after this check: the most any part of the text can take
+            _more = min(_n, 2001) * _size(args[1]) // ${SCAN_ITEMS_PER_STEP.compared}
+        _pay(_n // ${SCAN_ITEMS_PER_STEP.find} + _more)
+    def _backwards(_s, _x):
+        # A search from the end compares the needle at each place, whatever the lengths.
+        _n, _m = _size(_s), _size(_x)
+        return (_n - _m + 1) * _m // ${SCAN_ITEMS_PER_STEP.compared} if 2 <= _m <= _n else 0
+    def _rfind(func, self, args, kwargs):
+        _pay(_size(args[0]) // ${SCAN_ITEMS_PER_STEP.find} + _backwards(args[0], _arg(args, None, 1, "")))
+    def _items(_x):
+        # What taking each item of a container costs a set or a list, in items: a pair of d.items() is a new tuple each time.
+        return _size(_x) * (${SCAN_STEPS_PER_PAIR} if type(_x) is _pairs else 1)
     def _by(_per):
         def _check(func, self, args, kwargs):
             _pay(_size(args[0]) // _per)
@@ -159,21 +208,34 @@ def _ml_scans(_restricted, restricted, _kinds):
         _n, _x = _size(args[0]), _arg(args, None, 1, "")
         _pay(_n // ${SCAN_ITEMS_PER_STEP.strip} if _x is None else _n // ${SCAN_ITEMS_PER_STEP.stripChars} + _n * _size(_x) // ${SCAN_ITEMS_PER_STEP.strip})
     def _split(func, self, args, kwargs):
-        _pay(_size(args[0]) // (${SCAN_ITEMS_PER_STEP.lines} if _arg(args, kwargs, 1, "sep") is None else ${SCAN_ITEMS_PER_STEP.split}))
+        _s, _x = args[0], _arg(args, kwargs, 1, "sep")
+        _pay(_size(_s) // ${SCAN_ITEMS_PER_STEP.lines} if _x is None else _size(_s) // ${SCAN_ITEMS_PER_STEP.split} + _compared(_s, _x))
+    def _rsplit(func, self, args, kwargs):
+        _s, _x = args[0], _arg(args, kwargs, 1, "sep")
+        _pay(_size(_s) // ${SCAN_ITEMS_PER_STEP.lines} if _x is None else _size(_s) // ${SCAN_ITEMS_PER_STEP.split} + _backwards(_s, _x))
     def _replace(func, self, args, kwargs):
-        _old, _new = _size(_arg(args, kwargs, 1, "old")), _size(_arg(args, kwargs, 2, "new"))
-        _pay(_size(args[0]) // (${SCAN_ITEMS_PER_STEP.item} if _new > _old else ${SCAN_ITEMS_PER_STEP.replace}))
+        _s, _x = args[0], _arg(args, kwargs, 1, "old")
+        _n, _old, _new = _size(_s), _size(_x), _size(_arg(args, kwargs, 2, "new"))
+        _read = _n // (${SCAN_ITEMS_PER_STEP.item} if _new > _old else ${SCAN_ITEMS_PER_STEP.replace}) + _compared(_s, _x)
+        _pay(_read)
+        # The new text, at each place the old one is. Where that could outweigh the reading, the places are counted first.
+        _most, _at = _arg(args, kwargs, 3, "count", -1), _n // _old if _old else _n + 1
+        if _at * _new // ${SCAN_ITEMS_PER_STEP.written} > _read:
+            if _old and type(_x) is type(_s):
+                _pay(_read)
+                _at = _s.count(_x)
+            _pay((min(_at, _most) if type(_most) is int and _most >= 0 else _at) * _new // ${SCAN_ITEMS_PER_STEP.written})
     def _join(func, self, args, kwargs):
         _x = _arg(args, None, 1, "")
         _n = _size(_x)
         _pay(_n * ${SCAN_STEPS_PER_PART})
-        if type(_x) in (list, tuple):
+        if type(_x) in _sized and type(_x) not in (str, bytes, range):    # an iterator would be used up by the reading
             _pay((_total(_x) + _n * _size(args[0])) // ${SCAN_ITEMS_PER_STEP.chars})
     def _index(func, self, args, kwargs):
         _x = _arg(args, None, 1, "")
-        _pay(_size(args[0]) * (1 + (_str(_x) // ${SCAN_ITEMS_PER_STEP.chars} if type(_x) is str else 0)))
+        _pay(_size(args[0]) * (1 + (_size(_x) // ${SCAN_ITEMS_PER_STEP.chars} if type(_x) in (str, bytes) else 0)))
     def _set_update(func, self, args, kwargs):
-        _pay(sum(_size(_x) for _x in args[1:]) // ${SCAN_ITEMS_PER_STEP.item})
+        _pay(sum(map(_items, args[1:])) // ${SCAN_ITEMS_PER_STEP.item})
     def _dict_update(func, self, args, kwargs):
         _x = _arg(args, None, 1, "")
         if type(_x) is dict:    # update reads .keys of anything else, which asks
@@ -186,10 +248,10 @@ def _ml_scans(_restricted, restricted, _kinds):
         _pay((_size(_s) + _s.count("\t" if type(_s) is str else b"\t") * max(0, _tab)) // ${SCAN_ITEMS_PER_STEP.tabs})
     def _both(func, self, args, kwargs):
         # The set and everything it is compared or merged with.
-        _pay(sum(map(_size, args)) // ${SCAN_ITEMS_PER_STEP.item})
+        _pay(sum(map(_items, args)) // ${SCAN_ITEMS_PER_STEP.item})
     def _extend(func, self, args, kwargs):
         _x = _arg(args, None, 1, "")
-        _pay(_size(_x) // (${SCAN_ITEMS_PER_STEP.extend} if type(_x) in (list, tuple) else ${SCAN_ITEMS_PER_STEP.item}))
+        _pay(_items(_x) // (${SCAN_ITEMS_PER_STEP.extend} if type(_x) in (list, tuple) else ${SCAN_ITEMS_PER_STEP.item}))
     def _range(func, self, args, kwargs):
         # A range answers for an int without looking; anything else is compared with each number in it.
         if type(_arg(args, None, 1, 0)) not in (int, bool):
@@ -201,7 +263,7 @@ def _ml_scans(_restricted, restricted, _kinds):
         _pay((int.bit_length(args[0]) // 8 + _whole(_arg(args, kwargs, 1, "length", 1))) // ${SCAN_ITEMS_PER_STEP.digits})
     _codecs, _errors = frozenset(${JSON.stringify(CODECS)}), {_n: codecs.lookup_error(_n) for _n in ${JSON.stringify(CODEC_ERRORS)}}
     # The encodings whose error handling calls the handler for each fault, whatever its name.
-    _wide = frozenset(_c.replace("-", _s) for _c in _codecs if _c[:5] in ("utf-1", "utf16", "utf-3", "utf32") for _s in "-_")
+    _wide = frozenset(_c for _c in _codecs if _c[-2:] in ("16", "32"))
     def _codec(func, self, args, kwargs):
         # Only the encodings the core converts itself, and only the error handlers Python started with. Both names are compared
         # as plain text, so nothing of the cell's is called to compare them.
@@ -209,17 +271,17 @@ def _ml_scans(_restricted, restricted, _kinds):
         _enc, _err = _arg(args, kwargs, 1, "encoding", "utf-8"), _arg(args, kwargs, 2, "errors", "strict")
         if type(_enc) is not str or type(_err) is not str:
             raise restricted.NotInDialect(_what + "an encoding or errors that is not a plain string")
-        if _enc.lower().replace("_", "-") not in _codecs:
+        if _enc not in _codecs:
             raise restricted.NotInDialect(_what + "the encoding " + repr(_enc[:40]))
         if _err not in _errors or codecs.lookup_error(_err) is not _errors[_err]:
             raise restricted.NotInDialect(_what + "errors " + repr(_err[:40]))
         _n = _size(args[0])
-        if _err != "strict" and (_err in ("backslashreplace", "xmlcharrefreplace") or _enc.lower() in _wide):
+        if _err != "strict" and (_err in ("backslashreplace", "xmlcharrefreplace") or _enc in _wide):
             _pay(_n * ${SCAN_STEPS_PER_HANDLED})
         else:
             _pay(_n // (${SCAN_ITEMS_PER_STEP.encode} if type(args[0]) is str and _err == "strict" else ${SCAN_ITEMS_PER_STEP.decode}))
     _own = {"endswith": _affix, "startswith": _affix, "removeprefix": _by(${SCAN_ITEMS_PER_STEP.cut}), "removesuffix": _by(${SCAN_ITEMS_PER_STEP.cut}), "join": _join, "replace": _replace,
-            "split": _split, "rsplit": _split, "strip": _strip, "lstrip": _strip, "rstrip": _strip, "expandtabs": _tabs,
+            "split": _split, "rsplit": _rsplit, "find": _find, "index": _find, "count": _find, "partition": _find, "rfind": _rfind, "rindex": _rfind, "rpartition": _rfind, "strip": _strip, "lstrip": _strip, "rstrip": _strip, "expandtabs": _tabs,
             "center": _width, "ljust": _width, "rjust": _width, "zfill": _width, "encode": _codec, "decode": _codec}
     _per = ${JSON.stringify(TEXT_RATES)}
     _sets = {"clear": _by(${SCAN_ITEMS_PER_STEP.copy}), "copy": _by(${SCAN_ITEMS_PER_STEP.copy}), "update": _set_update}

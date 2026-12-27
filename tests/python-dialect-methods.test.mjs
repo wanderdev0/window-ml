@@ -82,7 +82,7 @@ const TEXTS = ["", "a", "abcABC 12", "  a\tb\nc  ", "x-ba-ab-x", "\u00df\u0130\u
 /** The calls to try for each text method; a method not here is called with nothing. */
 const TEXT_ARGS = {
     ...Object.fromEntries(["center", "ljust", "rjust"].map((m) => [m, ["0", "-3", "1", "20", "True", '20, T("*")', '20, T("**")', "2.5", ""]])),
-    zfill: ["0", "-3", "20", "True", ""], expandtabs: ["", "0", "-1", "3", "tabsize=2", "True"],
+    zfill: ["0", "-3", "20", "True", "2.5"], expandtabs: ["", "0", "-1", "3", "tabsize=2", "True"],
     ...Object.fromEntries(["count", "find", "index", "rfind", "rindex"].map((m) => [m, ['T("a")', 'T("")', 'T("ba"), 2', 'T("a"), 1, 4', 'T("zz")', "1.5"]])),
     ...Object.fromEntries(["startswith", "endswith"].map((m) => [m, ['T("a")', '(T("x"), T("a"))', "()", 'T(""), 1', "1"]])),
     ...Object.fromEntries(["partition", "rpartition"].map((m) => [m, ['T("-")', 'T("ba")', 'T("")', "1"]])),
@@ -124,15 +124,41 @@ for (const type of Object.keys(CALLS))
     row(`${type}: every admitted method answers inside as Python does outside, errors included`, async () => {
         const tried = new Set(CALLS[type].map(([, c]) => /^\w+/.exec(c)[0]));
         for (const m of [...SCAN_METHODS[type], ...FIXED_METHODS[type]]) assert.ok(tried.has(m), `${type}.${m} has no call here`);
-        const ns = await space(), out = await space();
-        // Many calls in one cell, each beside what it leaves of its receiver; a call that raises gets a cell of its own.
-        for (const [setup, call] of CALLS[type]) {
-            const code = `${setup}\ny = x.${call}\nrepr([${type === "set" ? "sorted(x)" : "x"}, y])`;
-            const a = await cell(code, ns), b = await cell(code, out, false);
-            assert.equal(a.ask, "", `${setup}; ${call}`);
-            assert.deepEqual([a.err, a.ran], [b.err, b.ran], `${setup}; ${call}`);
+        const ns = await space();
+        // The value of a call, beside what it leaves of its receiver.
+        const shown = (call) => `repr([x.${call}, ${type === "set" ? "sorted(x)" : "x"}])`;
+        const plain = JSON.parse(String(py.runPython(`
+import json
+def _plain(_todo):
+    _out = []
+    for _setup, _shown in _todo:
+        _ns = {}
+        exec(_setup, _ns)
+        try:
+            _out.append([eval(_shown, _ns), ""])
+        except Exception as _e:
+            _out.append(["", f"{type(_e).__name__}: {_e}"])
+    return json.dumps(_out)
+_plain(json.loads(${JSON.stringify(JSON.stringify(CALLS[type].map(([setup, call]) => [setup, shown(call)])))}))`)));
+        // The calls that answer go many to a cell; one that raises gets a cell of its own.
+        const answers = [], raises = [];
+        CALLS[type].forEach(([setup, call], i) => (plain[i][1] ? raises : answers).push({ setup, call, want: plain[i][0], err: plain[i][1] }));
+        for (let i = 0; i < answers.length; i += 40) {
+            const part = answers.slice(i, i + 40);
+            const r = await cell(`out = []\n${part.map((c) => `${c.setup}\nout.append(${shown(c.call)})`).join("\n")}\nout`, ns);
+            assert.deepEqual([r.ask, r.err], ["", ""], part.map((c) => `${c.setup}; ${c.call}`).join("\n"));
+            JSON.parse(r.ran).forEach((v, k) => assert.equal(v, part[k].want, `${part[k].setup}; ${part[k].call}`));
         }
-    }, 400000);
+        for (const { setup, call, err } of raises) {
+            const r = await cell(`${setup}\n${shown(call)}`, ns);
+            assert.deepEqual([r.ask, r.err], ["", err], `${setup}; ${call}`);
+        }
+    });
+
+// pin: Python words this error with the method's own __qualname__, a name no cell may read, so the cell asks instead of showing the error.
+row("a call with too few arguments, where Python's error names the method, asks", async () => {
+    for (const c of ['"a".zfill()', '"a".lower(1)']) assert.match((await cell(c, await space())).ask, /attribute '__qualname__' of method_descriptor/, c);
+});
 
 // --- encodings and error names ---
 
@@ -140,13 +166,19 @@ row("an encoding or errors name outside the list asks and imports nothing; every
     const ns = await space();
     const loaded = () => String(py.runPython('import sys; ",".join(sorted(m for m in sys.modules if m.startswith("encodings")))'));
     const was = loaded();
-    for (const name of [...CODECS, "UTF-8", "utf_8", "Latin_1", "US_ASCII"])
+    for (const name of CODECS)
         assert.deepEqual(await cell(`"ab".encode(${JSON.stringify(name)}).decode(${JSON.stringify(name)})`, ns), { ask: "", err: "", ran: '"ab"' }, name);
-    for (const name of ["zip", "bz2", "hex", "rot13", "base64_codec", "idna", "cp1252", "utf-8-sig", "", "utf-7", "no-such"])
+    // Every other way to write a listed name: its case, and - against _ against nothing.
+    const variants = CODECS.flatMap((c) => [c, c.replace(/[-_]/g, ""), c.replace(/[-_]/g, "_"), c.replace(/_/g, "-"), c.replace(/[-_]/g, " "), `${c} `, `${c}\0`])
+        .flatMap((c) => [c, c.toLowerCase(), c.toUpperCase(), c[0].toUpperCase() + c.slice(1).toLowerCase()]);
+    const others = [...new Set(variants)].filter((c) => !CODECS.includes(c));
+    assert.ok(others.length > 40, `${others.length} other spellings`);
+    for (const name of others) assert.match((await cell(`b"ab".decode(${JSON.stringify(name).replace("\\u0000", "\\x00")})`, ns)).ask, /with the encoding /, JSON.stringify(name));
+    for (const name of ["utf-16-le", "utf-16-be", "zip", "bz2", "hex", "rot13", "base64_codec", "idna", "cp1252", "utf-8-sig", "", "utf-7", "no-such"])
         for (const call of [`"ab".encode("${name}")`, `b"ab".decode("${name}")`]) assert.match((await cell(call, ns)).ask, /with the encoding /, call);
     for (const e of CODEC_ERRORS) assert.equal((await cell(`"ab".encode("utf-8", "${e}")`, ns)).ran !== "", true, e);
     for (const e of ["surrogatepass", "namereplace", "", "no-such"]) assert.match((await cell(`"ab".encode("utf-8", "${e}")`, ns)).ask, /with errors /, e);
-    for (const c of ['"ab".encode(1)', '"ab".encode("utf-8", None)']) assert.match((await cell(c, ns)).ask, /no plain text/, c);
+    for (const c of ['"ab".encode(1)', '"ab".encode("utf-8", None)']) assert.match((await cell(c, ns)).ask, /an encoding or errors that is not a plain string/, c);
     assert.equal(loaded(), was, "a codec module was imported");
 });
 
@@ -169,6 +201,29 @@ codecs.register_error("backslashreplace", _handle)`, ns, false)).err, "");
     assert.match((await cell('b"\\xff".decode("utf-8", "backslashreplace")', ns)).ask, /with errors 'backslashreplace'/);
     assert.equal(String(py.runPython('import builtins, codecs; r = repr(builtins._zz_ran); codecs.unregister; r')), "[]");
     await cell('codecs.register_error("backslashreplace", _zz_was)\ncodecs.unregister(_find)', ns, false);
+});
+
+row("a refused name is quoted at 40 characters at most, with what cannot be seen written out and its quotes unable to end the quoting", async () => {
+    const ns = await space();
+    const said = async (py_) => { const r = await cell(`b"a".decode(${py_})`, ns); assert.match(r.ask, /^not in dialect: \.decode\(\) with the encoding .* \(line 1\)$/, py_); return r.ask.slice(44, -9); };
+    assert.equal(await said('"cp1252"'), "'cp1252'");
+    assert.equal(await said('"x" * 40'), `'${"x".repeat(40)}'`);
+    assert.equal(await said('"x" * 40 + "y"'), `'${"x".repeat(40)}'`);
+    assert.equal(await said('"a\\nb\\x00\\u202ec\\u200bd\\x1b"'), "'a\\nb\\x00\\u202ec\\u200bd\\x1b'");
+    assert.equal(await said('"a\' (line 9)"'), `"a' (line 9)"`);
+    assert.equal(await said('"a\' \\"b"'), `'a\\' "b'`);
+    assert.equal((await cell('"a".encode("utf-8", "surrogatepass")', ns)).ask, "not in dialect: .encode() with errors 'surrogatepass' (line 1)");
+});
+
+// --- a namespace the previous version's cells filled ---
+
+row("UPGRADE: what cells left before these names were admitted still answers: a function that calls one runs and pays, a held method asks", async () => {
+    const ns = await space();
+    // Under the old list `count` and `decode` asked, so only an approved cell could leave these.
+    assert.equal((await cell('def g(s):\n    return s.count("b")\nheld = "abab".count\nraw = b"ab"\nlong = "a" * 900000', ns, false)).err, "");
+    assert.deepEqual(await cell('[g("abab"), raw.decode()]', ns), { ask: "", err: "", ran: '[2, "ab"]' });
+    assert.notEqual((await cell('held("b")', ns)).ask, "");
+    assert.match((await cell("for i in range(400):\n    g(long)\n1", ns)).ask, /budget/);
 });
 
 // --- a value the cell does not own ---
