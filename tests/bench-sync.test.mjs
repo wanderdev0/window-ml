@@ -500,4 +500,5 @@ test("calls and price snapshots go through the store and back once each, a snaps
     assert.deepEqual(Buffer.from(db.prepare("SELECT body FROM snapshots").get().body), body);
     db.close();
     assert.match(String(objects.get("views.sql")), /CREATE OR REPLACE VIEW calls AS[\s\S]*DISTINCT ON \(run, call\)/);
+    assert.match(String(objects.get("views.sql")), /VIEW calls AS[^;]*QUALIFY kind <> 'sub' OR row_number\(\)[^;]*= 1;/, "a delegated call an old log repeats is read once");
 });

@@ -29,6 +29,18 @@ test("a turn's usage is one call for the driver; a tool's delegated calls each n
     assert.deepEqual(eventCalls({ kind: "agent-result", usage: { promptTokens: 1 } }, "x"), []);
 });
 
+test("a delegated call counts once however many later steps repeat it, each step holding the run's tally so far", () => {
+    const s = liveSpend({ bodyOf: (h) => BY_HASH.get(h) ?? null });
+    const rec = (ts) => ({ model: "gemma4:31b", ts, ms: 5, prompt: 5, completion: 1 });
+    const step = (n, calls_) => ({ kind: "agent-step", step: n, seq: n * 2 + 1, tool: "look", subUsage: { calls_ } });
+    assert.equal(s.add(0, step(1, [rec(1)]), "x"), true);
+    assert.equal(s.add(0, step(2, [rec(1)]), "x"), false);
+    assert.equal(s.add(0, step(3, [rec(1), rec(2)]), "x"), true);
+    assert.equal(s.summary().total.calls, 2);
+    s.add(1, step(1, [rec(1)]), "x");
+    assert.equal(s.summary().total.calls, 3, "another run's");
+});
+
 test("the same event seen twice counts once, and the same step in another run counts again", () => {
     const s = liveSpend({ bodyOf: (h) => BY_HASH.get(h) ?? null });
     const ev = turn(1, { promptTokens: 1000, completionTokens: 100 });

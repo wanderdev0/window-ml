@@ -46,6 +46,50 @@ test("the usage is kept as recorded (raw, prices, electricity), less the phase m
     assert.deepEqual([calls[1].model, calls[1].step, JSON.parse(calls[1].usage).promptTokens], ["qwen-vl", 1, 900]);
 });
 
+/** `withSpend` as the extension records it: a step's `subUsage` is the run's tally SO FAR, so each later step repeats the call. */
+const withTally = () => {
+    const s = withSpend();
+    const first = s.steps[1].subUsage;
+    const second = { model: "qwen-vl", ts: Date.parse("2026-10-09T08:46:40Z"), ms: 700, prompt: 900, completion: 40 };
+    for (const [i, st] of s.steps.entries()) if (i > 1) st.subUsage = structuredClone(first);
+    const last = s.steps.at(-1).subUsage;
+    Object.assign(last, { prompt: 1800, completion: 80, calls: 2, calls_: [...last.calls_, second] });
+    return s;
+};
+
+test("a delegated call is one row however many later steps repeat it, on the step that made it; an equal one at another time is its own", () => {
+    const s = withTally();
+    assert.ok(s.steps.length > 3 && s.steps.slice(1).every((x) => x.subUsage.calls_.length), "the fixture repeats the call");
+    const subs = callsOf(s).filter((c) => c.kind === "sub");
+    assert.deepEqual(subs.map((c) => [c.step, c.at]), [[s.steps[1].step, "2026-10-09T08:46:22.500Z"], [s.steps.at(-1).step, "2026-10-09T08:46:40.000Z"]]);
+    assert.deepEqual(callsOf(s).map((c) => c.call), [0, 1, 2, 3, 4], "numbered without gaps");
+});
+
+test("a seeded turn's delegated call is left out of the later steps that repeat it too", () => {
+    const subs = callsOf(withTally(), { seedThrough: 1 }).filter((c) => c.kind === "sub");
+    assert.deepEqual(subs.map((c) => c.at), ["2026-10-09T08:46:40.000Z"]);
+});
+
+test("a log written before the repeats were left out reads each delegated call once, and keeps two runs' apart", async () => {
+    const db = await tmpDb();
+    // The rows as the old callsOf wrote them: one per step that held the call.
+    const old = (run) => {
+        const out = [];
+        for (const st of withTally().steps) {
+            if (st.usage) out.push({ kind: "turn", at: st.at, step: st.step, model: "d", usage: JSON.stringify(st.usage) });
+            for (const c of st.subUsage?.calls_ ?? []) out.push({ kind: "sub", at: new Date(c.ts).toISOString(), step: st.step, model: c.model, usage: JSON.stringify({ promptTokens: c.prompt, completionTokens: c.completion, genMs: c.ms }) });
+        }
+        return out.map((r, call) => ({ run, call, ...r }));
+    };
+    assert.ok(old("a").filter((r) => r.kind === "sub").length > 2);
+    logCalls(db, old("a")); logCalls(db, old("b"));
+    for (const run of ["a", "b"]) {
+        const rows = readCalls(db).filter((r) => r.run === run);
+        assert.equal(rows.filter((r) => r.kind === "sub").length, 2, run);
+        assert.equal(rows.filter((r) => r.kind === "turn").length, 3, run);
+    }
+});
+
 test("a delegated call keeps what it recorded beyond its counts, and its snapshot is collected too", () => {
     const s = withSpend();
     const other = { fetchedAt: "x", sources: { litellm_map: sha("map-body") } };

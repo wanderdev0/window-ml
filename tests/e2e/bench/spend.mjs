@@ -5,7 +5,8 @@
 //
 // Where a run's calls are (run.json, docs/spec/export.schema.json): the driver's calls are `steps[].usage`, one per model
 // turn, on the step that holds the turn's thought; the calls a run made on its own behalf (a delegated look, locate or
-// verify) are `steps[].subUsage.calls_`, which carry counts, and since #554 raw, prices and electricity as well. A step does not name its model. A
+// verify) are `steps[].subUsage.calls_`, which carry counts, and since #554 raw, prices and electricity as well. That list is the
+// run's tally SO FAR, so every later step repeats a call: it is counted once, on the first step that holds it. A step does not name its model. A
 // run's `gen` events do, with the same token counts, but a real run's session keeps few of them (one for a whole run is
 // usual), so a turn's model is the matching event's when there is one, else the driver's: a turn IS the driver's call.
 // Rows logged before that have no model on most turns; `spendReport` reads those as the run's driver.
@@ -62,6 +63,31 @@ export const subcallUsage = (c) => ({ promptTokens: c.prompt, completionTokens: 
     ...(c.raw ? { raw: c.raw } : {}), ...(c.prices ? { prices: c.prices } : {}), ...(c.electricity ? { electricity: c.electricity } : {}) });
 
 /**
+ * What makes two records of a delegated call the same one: its model and when it finished, or its usage when it has no time.
+ * @param {string | null | undefined} model
+ * @param {string | number | null | undefined} at
+ * @param {unknown} usage read only without a time
+ */
+export const subcallKey = (model, at, usage) => `${model ?? ""}@${at ?? JSON.stringify(usage)}`;
+
+/**
+ * Call rows with each delegated call once per run, the first kept. A log written before 2026-12-27 holds a delegated call
+ * once for every step after it as well (`callsOf` added each step's running tally), and its rows say enough to undo that.
+ * Every reader of `calls` rows goes through this or the store's `calls` view, which does the same.
+ * @template {{ run: string, kind: string, model?: string | null, at?: string | null, usage: unknown }} R
+ * @param {R[]} rows in the order they were logged
+ * @returns {R[]}
+ */
+export function onceEach(rows) {
+    const seen = new Set();
+    return rows.filter((r) => {
+        if (r.kind !== "sub") return true;
+        const k = `${r.run}|${subcallKey(r.model, r.at, r.usage)}`;
+        return !seen.has(k) && !!seen.add(k);
+    });
+}
+
+/**
  * The model calls of one exported session (run.json's `session`), oldest first: the driver's turns, each followed by
  * the delegated calls made during its step. Calls with no usage recorded are not calls this can say anything about,
  * so they are left out, and a run with none gives [] ("no per-call data", never zero spend). `driver` is the model the
@@ -71,13 +97,19 @@ export const subcallUsage = (c) => ({ promptTokens: c.prompt, completionTokens: 
 export function callsOf(session, { run = session?.hash, driver = null, seedThrough = -1 } = {}) {
     if (!session || !run) return [];
     const modelOf = modelReader(session);
-    const steps = [...(session.steps ?? [])].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)).filter((s) => !(seedThrough >= 0 && (s.step ?? Infinity) <= seedThrough));
+    const seeded = (s) => seedThrough >= 0 && (s.step ?? Infinity) <= seedThrough;
+    const all = [...(session.steps ?? [])].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)), steps = all.filter((s) => !seeded(s));
+    const keyOf = (c) => subcallKey(c.model, c.ts, subcallUsage(c));
+    const seen = new Set(all.filter(seeded).flatMap((s) => (s.subUsage?.calls_ ?? []).map(keyOf)));   // a later step repeats these too
     const out = [];
     for (const s of steps) {
         if (s.usage) {
             out.push({ run, call: out.length, at: s.at ?? null, kind: "turn", step: s.step ?? null, model: modelOf(s.usage) ?? driver, usage: JSON.stringify(keptUsage(s.usage)) });
         }
         for (const c of s.subUsage?.calls_ ?? []) {
+            const k = keyOf(c);
+            if (seen.has(k)) continue;
+            seen.add(k);
             out.push({ run, call: out.length, at: Number.isFinite(c.ts) ? new Date(c.ts).toISOString() : null, kind: "sub", step: s.step ?? null,
                 model: c.model ?? null, usage: JSON.stringify(subcallUsage(c)) });
         }
@@ -154,8 +186,8 @@ export function logSnapshot(db, { hash, kind, body, at = new Date().toISOString(
     return Number(db.prepare("INSERT OR IGNORE INTO snapshots (hash, kind, at, body) VALUES (?, ?, ?, ?)").run(hash, kind, at, bytes).changes) > 0;
 }
 
-/** Every call row, oldest first, with `usage` parsed. */
-export const readCalls = (db) => db.prepare("SELECT * FROM calls ORDER BY id").all().map((r) => ({ ...r, usage: JSON.parse(r.usage) }));
+/** Every call row, oldest first, with `usage` parsed, each delegated call once ({@link onceEach}). */
+export const readCalls = (db) => onceEach(db.prepare("SELECT * FROM calls ORDER BY id").all().map((r) => ({ ...r, usage: JSON.parse(r.usage) })));
 
 /**
  * Spend per driver model over every logged call, priced on read (cost.mjs), for scores.md and scores.json. `rows` are
