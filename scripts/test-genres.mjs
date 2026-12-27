@@ -385,6 +385,7 @@ const GENRES = {
             "readonly-ml-table.test.mjs",
             "readonly-names.test.mjs",
             "readonly-owned-result.test.mjs",
+            "readonly-reader.test.mjs",
             "readonly-pipe.test.mjs",
             "readonly-sh.test.mjs",
             "readonly-soundness.test.mjs",

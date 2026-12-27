@@ -1,0 +1,205 @@
+// readonly-reader.test.mjs — the read-only dialect reads a script as JavaScript does, or the script asks
+// (src/readonly-exec/read-script.ts). V8 is the judge: hand-written shapes, and generated scripts respaced at their borders.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { dialectAnswer, disagreement, generatedScript, v8Answer } from "./dialect-scripts.mjs";
+
+const { CONVERT, readScript } = await import("../src/readonly-exec/read-script.ts");
+const { evalPolicy, NotInDialect, ResourceStop } = await import("../src/readonly-exec.ts");
+const { EXEC_PARSE, pointerParser, ScriptParser } = await import("../src/pointers/pointer-macro.ts");
+const root = new URL("..", import.meta.url);
+const json = (path) => JSON.parse(fs.readFileSync(new URL(path, root), "utf8"));
+
+/** Each script answers as V8 does or asks; `least` of them have to answer, so the row cannot pass by refusing. */
+async function agree(scripts, least) {
+    let answered = 0;
+    for (const src of scripts) {
+        assert.equal(await disagreement(src), null);
+        if ((await dialectAnswer(src)).asks === undefined) answered++;
+    }
+    assert.ok(answered >= least, `${answered} of ${scripts.length} answered`);
+}
+
+// --- the grammar's whitelist: every node kind acorn can make is converted or refused by name ---
+
+/** Read only as a part of the node that holds it (a pattern, a property, a catch clause), never on its own. */
+const PARTS = ["ArrayPattern", "AssignmentPattern", "CatchClause", "ObjectPattern", "Property", "RestElement", "SpreadElement", "TemplateElement", "VariableDeclarator"];
+/** Outside the dialect: a script holding one asks. */
+const REFUSED = [
+    "ClassBody", "ClassDeclaration", "ClassExpression", "DebuggerStatement", "EmptyStatement", "ExportAllDeclaration", "ExportDefaultDeclaration",
+    "ExportNamedDeclaration", "ExportSpecifier", "ImportAttribute", "ImportDeclaration", "ImportDefaultSpecifier", "ImportExpression",
+    "ImportNamespaceSpecifier", "ImportSpecifier", "MetaProperty", "MethodDefinition", "PrivateIdentifier", "PropertyDefinition",
+    "StaticBlock", "Super", "SwitchCase", "SwitchStatement", "WithStatement", "YieldExpression",
+];
+
+test("every node kind the installed acorn can make is converted, a part of one that is, or refused", () => {
+    const source = fs.readFileSync(new URL("node_modules/acorn/dist/acorn.mjs", root), "utf8");
+    const made = new Set([...source.matchAll(/\bfinishNode(?:At)?\(([^;]*)/g)].flatMap((m) => m[1].match(/"[A-Z][A-Za-z]+"/g) ?? []).map((s) => s.slice(1, -1)));
+    assert.ok(made.size > 60, `${made.size} kinds found`);
+    assert.deepEqual([...made].sort(), [...new Set([...Object.keys(CONVERT), ...PARTS, ...REFUSED])].sort());
+});
+
+test("a script holding a refused kind asks", async () => {
+    const scripts = {
+        ClassDeclaration: "class A {}", ClassExpression: "return (class {})", DebuggerStatement: "debugger", EmptyStatement: ";;", ImportExpression: "return import('x')",
+        LabeledStatement: "l: for (const x of [1]) { }", MetaProperty: "return (function () { return new.target })()", PrivateIdentifier: "class A { #a; b() { return #a in this } }",
+        SequenceExpression: "return (1, 2)", SwitchStatement: "switch (1) { case 1: }", TaggedTemplateExpression: "return String.raw`a`", WithStatement: "with ({}) {}",
+        YieldExpression: "return (function* () { yield 1 })", Super: "return ({ a() { return super.b } })", ExportNamedDeclaration: "export const a = 1", ImportDeclaration: "import a from 'a'",
+    };
+    for (const [kind, src] of Object.entries(scripts)) assert.throws(() => readScript(src), NotInDialect, kind);
+});
+
+test("acorn's version is one exact release, and its options are the pointer macro's", () => {
+    const { version } = json("node_modules/acorn/package.json");
+    assert.equal(json("package.json").dependencies?.acorn ?? json("package.json").devDependencies?.acorn, version);
+    // What the macro accepts and refuses, the reader accepts and refuses.
+    for (const src of ["await 1", "return 1", "const f = async () => { await 1 }", "super.x", "a?.b", "x ??= 1", "import.meta", "await = 1", "const a = 1, a = 2", "yield = 1"]) {
+        let macro = true, reader = true;
+        try { pointerParser().parse(src, EXEC_PARSE); } catch { macro = false; }
+        try { readScript(src); } catch (e) { reader = !/^not JavaScript/.test(e.message); }
+        assert.equal(reader, macro, src);
+    }
+});
+
+// --- V8's answer, or a question ---
+
+test("literals, comments and line ends a hand-written reader gets wrong", () => agree([
+    String.raw`return "\u00e9"`, String.raw`return "\x41"`, "return \"a\\\nb\"", String.raw`return "\0".length + "\b".charCodeAt(0)`, "return `\\u00e9`", "return 0x10", "return 1e3", "return 1_000",
+    "return 0b11", "return .5", "return 010", "return 1.5.toFixed(0)", "return `a\\`b`", "return \"a\nb\"", "return ({ 1e3: 1 })[1000]",
+    "const o = { n: 0 }; // c\ro.n = 5\nreturn o.n", "const o = { n: 0 }; // c\u2028o.n = 5\nreturn o.n", "let b = 1; const a = 2; return a <!--b\n", "let n = 0;\n--> n = 1\nreturn n",
+    "let n = 0; const s = `${ n /* } ${ n = 5 } */ }`; return [n, s]", "return 0 <!-- n().model\n",
+    "let n = 0; const f = function (s) { n = 1; return 3 }\n`x`\nreturn n", "let n = 0; function f() { n = 5 }\n(1); return n", "let a = 1; let b = 1; a\n++b\nreturn a * 10 + b",
+    "if (true) const x = 1; return 2", "const f = () => await 5; return f()", "return [1,,2].length", "return ({ \"a-b\": 1 })[\"a-b\"]", "const a = 1; const a = 2; return a",
+    "const async = 1; return async", "return { a: 1 }.a", "let a = 1, b", "return 1n", "return 3in[1]",
+], 20));
+
+test("a slash divides after a value and starts a regex elsewhere", () => agree([
+    "const o = { in: 64, throw: 4 }; return o.in / 8 / 2", "const o = { in: 64 }; return o?.in / 8 / 2", "const o = { throw: 4 }; return o.throw / 2", "let a = 8; a++ / 2; return a",
+    "const o = { in: 64 }; let r = 0; r = o?.in\n/8/2; return r", "let r = 1; r = async function () { }\n/2/1; return r", "return (8) / 2 / 2", "return [8][0] / 2 / 2", "return /[/]/.test(\"/\")",
+    "if (true) /a/.test(\"a\"); return 1", "return ((x) => { return x })(8) / 2 / 2", "const typeof1 = 8; return typeof1 / 2 / 2", "return typeof /a/", "let r = 0; { r = 1 } /a/.test(\"a\"); return r",
+    "return 1 / /a/.source.length", "return `${8 / 2}/` + 1",
+], 12));
+
+test("a `/` after `?.in` and after an anonymous async function divides: the reader answers, it does not ask", async () => {
+    for (const nl of [" ", "\n", "\r\n", " // c\n"]) for (const src of [
+        `const o = { in: 64 }; return o?.in${nl}/ 8 / 2`, `const o = { in: 64 }; let s = 0; s = o?.in${nl}/ 8 / " / ".length; return s`,
+        `let r = 1; r = async function () { }${nl}/ 2 / 1; return r`, `const f = [async function () { }${nl}/ 2 / 1]; return f`,
+    ]) {
+        assert.equal((await dialectAnswer(src)).asks, undefined, src);
+        assert.equal(await disagreement(src), null);
+    }
+});
+
+test("a pointer the macro left as written is refused in every place a name can stand", () => {
+    const places = ["return P", "P", "P(1)", "f(P)", "P.a", "P[0]", "xs[P]", "o?.[P]", "return `a${P}b`", "return { P: 1 }", "return { [P]: 1 }", "return { a: P }", "return { P }", "return (x = P) => x",
+        "return (P) => 1", "const P = 1", "const [P] = xs", "const { P } = o", "const a = P", "a = P", "P = 1", "P++", "!P", "typeof P", "delete P", "new P()", "await P", "a.P", "for (const x of P) { }",
+        "for (const P of xs) { }", "try { } catch (P) { }", "if (P) { }", "return [...P]", "a / P / 2", "function P() { }"];
+    for (const at of places) for (const ref of ["@tool:abc1234", "@tool:python_exec", '@tool:"a label"']) {
+        const src = at.replace("P", () => ref);
+        assert.throws(() => readScript(src), (e) => e instanceof NotInDialect && /^not JavaScript: unexpected '@' \(line 1\)$/.test(e.message), src);
+        assert.throws(() => ScriptParser.parse(src, EXEC_PARSE), SyntaxError, "the parser the macro and the reader share knows no pointer");
+    }
+    assert.equal(evalPolicy("(c) => c.tool === @tool:abc1234", { tool: "x" }, "deny").broken !== undefined, true, "nor does a policy hold one");
+});
+
+/** Where JavaScript ends a statement at a line break: each keeps its answer with every kind of line end. */
+test("a line break ends a statement where JavaScript ends it", async () => {
+    const scripts = [];
+    for (const nl of ["\n", "\r", "\r\n", "\u2028", "\u2029", "/*\n*/", " // c\n", " // c\r"]) scripts.push(
+        `const f = () => { return${nl}5 }; return f()`, `let a = 1, b = 2; return a`, `let a = 1; let b = 5; a${nl}++b${nl}return [a, b]`, `let a = 1; let b = 5; a${nl}--b${nl}return [a, b]`,
+        `let n = 0; if (false) return${nl}n = 1; return n`, `let n = 0; for (const x of [1, 2]) { if (x > 0) continue${nl}n = 1 } return n`, `let n = 0; while (n < 3) { n++; if (n > 1) break${nl}n = 9 } return n`,
+        `throw${nl}1`, `let a = 1${nl}let b = 2${nl}return a + b`, `let a = 1${nl}+ 2${nl}return a`, `const a = [1, 2]${nl}[0]${nl}return a`, `const a = (x) => x${nl}(5)${nl}return typeof a`, `const a = 1${nl}/* c */ return a`,
+        `const a = async${nl}function f() { return 1 }`, `do { } while (false)${nl}return 4`, `do { } while (false) return 4`, `let x = 3; if (x) { } else${nl}x = 4; return x`, `const f = (x)${nl}=> x; return f(1)`,
+    );
+    await agree(scripts, 70);
+});
+
+test("a script that ends a line in every ordinary way reads the same with and without its semicolons", async () => {
+    const lines = ["const xs = [3, 1, 2]", "let n = 0", "for (const x of xs) n += x", "if (n > 5) n++", "else n--", "const o = { n, big: n > 5 }", "o.n = o.n * 2", "const f = (x) => x + 1", "const re = /a\\/b/g", "n = f(n) / 2", "return [n, o, re.source]"];
+    const want = await v8Answer(lines.join(";\n"));
+    for (const nl of ["\n", ";\n", " // note\n", ";\r\n", "\u2028"]) assert.deepEqual(await dialectAnswer(lines.join(nl)), want);
+});
+
+test("generated scripts, respaced at their token borders", async () => {
+    let answered = 0;
+    for (let seed = 0; seed < 6000; seed++) {
+        const src = generatedScript(seed);
+        assert.equal(await disagreement(src), null, `seed ${seed}`);
+        if ((await dialectAnswer(src)).asks === undefined) answered++;
+    }
+    assert.ok(answered > 1500, `${answered} answered`);
+});
+
+// --- statements the dialect lacks: one refused statement under its condition ---
+
+const LACKING = ["throw f(1)", "throw new Error(f(1))", "switch (f(1)) { case 1: f(1) }", "with (f(1)) f(1)", "debugger", "class A { a = f(1) }", "function* g() { f(1) }", "l: f(1)", "break", "continue", "break l", "yield f(1)"];
+const UNDER = [(s) => `if (false) ${s}`, (s) => `if (true) n = n; else ${s}`, (s) => `for (const x of []) ${s}`, (s) => `while (n > 9) ${s}`, (s) => `if (false) { ${s} }`, (s) => `const g = () => { ${s} }`];
+
+test("a statement the dialect lacks never leaves a second statement outside its condition", async () => {
+    for (const statement of LACKING) for (const under of UNDER) for (const end of [";", "\n"]) {
+        const src = `let n = 0; const f = (x) => { n = n + x; return n }; ${under(statement)}${end}return n`;
+        assert.equal(await disagreement(src), null);
+        const d = await dialectAnswer(src);
+        assert.ok(d.asks !== undefined || d.value === "0", `${src}: ${JSON.stringify(d)}`);
+    }
+});
+
+test("a throw that is not reached stops nothing; one that is asks, and its expression is not run", async () => {
+    assert.deepEqual(await dialectAnswer("const t = [1]; if (!t) throw new Error(\"no\"); return t.length"), { value: "1" });
+    assert.deepEqual(await dialectAnswer("let n = 0; const f = () => { n = 1 }; try { throw f() } catch (e) { return n } return n"), { asks: "'throw' is not available" });
+    assert.deepEqual(await dialectAnswer("const o = { throw: 1 }; return o.throw"), { value: "1" });
+});
+
+// --- what a refusal says ---
+
+test("a text that is not JavaScript is refused with one character of it at most, and the line", () => {
+    for (const [src, text] of [
+        ["const a = 1;\na €", "unexpected '€' (line 2)"], ["return 1 function", "unexpected 'f' (line 1)"], ["return (1", "the script ends too early (line 1)"],
+        ["return \"a", "unterminated string constant (line 1)"], ["const secret = 1;\nconst secret = 2", "a name is declared twice (line 2)"], ["throw\n1", "illegal newline after throw (line 1)"],
+        ["return /secret(/", "a regular expression is not valid (line 1)"], ["a \u200b", "unexpected '\\u{200b}' (line 1)"], ["a \u202e", "unexpected '\\u{202e}' (line 1)"], ["a \u0007", "unexpected '\\u{7}' (line 1)"],
+        ["return 😀", "unexpected '😀' (line 1)"], ["#!x", "unexpected '#' (line 1)"],
+    ]) {
+        let message = "";
+        try { readScript(src); } catch (e) { assert.ok(e instanceof NotInDialect, src); message = e.message; }
+        assert.equal(message, `not JavaScript: ${text}`, src);
+    }
+});
+
+test("a script too deep to read asks, and a loop with no exit is a resource stop", () => {
+    for (const src of ["(".repeat(20000) + "1" + ")".repeat(20000), "[".repeat(20000), "!".repeat(20000) + "1", "1" + "+1".repeat(20000)])
+        assert.throws(() => readScript(src), (e) => e instanceof NotInDialect && e.message === "the script nests too deeply");
+    assert.throws(() => readScript("while (true) { break }"), ResourceStop);
+});
+
+// --- a name and its declaration ---
+
+test("a name read in its own block before its declaration asks; an inner name of the same spelling is its own", async () => {
+    for (const src of ["let v = 0; { const w = v; let v = 2; return w }", "let v = 0; { v = 5; let v = 2 } return v", "let v = 0; { let v = v; return v }", "let v = 0; { if (true) { return v } const v = 1 }",
+        "const f = (x) => { const y = z; const z = x; return y }; return f(1)", "let x = [1]; for (const x of x) return x", "let v = 0; { return { v }; let v = 1 }", "let v = 0; { const [a, v] = [v, 1]; return a }"])
+        assert.match((await dialectAnswer(src)).asks ?? "", /is used before its declaration$/, src);
+    await agree(["let v = 0; { { let v = 1; v++ } let v = 2; return v }", "const g = () => v; const v = 2; return g()", "let v = 1; { const w = v; return w }", "let e = 1; { try { e } catch (v) { return v } let v = 2; return v }",
+        "const xs = [1]; for (const x of xs) { const y = x; return y }", "const f = (v) => { { const w = v; return w } }; const v = 9; return f(1)", "let a = 1; { let b = a; let c = b; return c }"], 7);
+});
+
+// --- a policy written as a declared function ---
+
+test("a policy is const declarations and one declared function, last; no other source with one is, and no script", async () => {
+    const facts = { host: "docs.python.org", url: "https://docs.python.org/" }, on = (src) => evalPolicy(src, facts, "allow");
+    const fn = "function when(c) { return c.host === \"docs.python.org\" }";
+    const kept = json("tests/fixtures/policy-corpus.json").policies.map((p) => p.src).filter((src) => /^const allowedHosts[^\n]*\nfunction when\(c\)/.test(src));
+    assert.equal(kept.length, 1);
+    assert.equal(evalPolicy(kept[0], { ...facts, credentials: false }, "allow").decision, "allow");
+    for (const src of [fn, `const a = 1; ${fn}`, `const a = 1; const [b] = [a]; ${fn}`, `const hosts = ["docs.python.org"]; function when(c) { return hosts.includes(c.host) }`]) assert.equal(on(src).decision, "allow", src);
+    for (const src of [`let a = 1; ${fn}`, `var a = 1; ${fn}`, `1; ${fn}`, `function other(c) { return true } ${fn}`, `${fn} const a = 1`, `${fn} (c) => true`, `if (true) { ${fn} }`]) {
+        assert.equal(on(src).decision, undefined, src);
+        assert.match(on(src).broken, /^not allowed in a policy: /, src);
+    }
+    assert.match((await dialectAnswer(`const a = 1; ${fn}`)).asks, /^'when' is not available$/);
+});
+
+test("a policy whose declared function returns a function is broken", () => {
+    const sources = json("tests/fixtures/policy-corpus.json").policies.map((p) => p.src).filter((src) => src.startsWith("function validateFetch() {"));
+    assert.equal(sources.length, 4);
+    for (const src of sources) assert.deepEqual(evalPolicy(src, { host: "docs.python.org" }, "allow"), { decision: undefined, broken: "returned function, not true or false" });
+});

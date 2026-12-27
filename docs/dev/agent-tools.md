@@ -31,7 +31,7 @@ contract, halting, and how to extend it. The paragraphs below are the older summ
 but the config flag `autoApproveReadonly` (ON by default) lets a **read-only DOM
 survey** (`querySelectorAll → filter → map`, no mutation) run with **no prompt**
 via a mediated mini-interpreter — `readonly-exec.ts` (`evalReadonly`), a
-dependency-free tokenizer + Pratt parser + tree-walker bundled into
+reader (acorn, then a table of allowed node kinds) + tree-walker bundled into
 `injected.js`. It (1) *is* the whitelist — only the modeled dialect runs; (2)
 never compiles a string, so it clears **Trusted Types** (Gmail); (3) is safe by
 **mediation** — reads are denylisted (`constructor`/`ownerDocument`/`window`/…)
