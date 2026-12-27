@@ -5296,8 +5296,9 @@ for (const [figures, held, shown, cardBytes, model] of [
 
 // --- the header keeps its height between live and scrubbed back ---
 
-/** The widths the header is compared at: a phone's, the overlay's default either side, and a desktop's. */
-const HEIGHT_WIDTHS = [360, 380, 390, 410, 430, 445, 460, 480, 520, 600, 1100];
+/** The widths the header is compared at: a phone's to past the overlay's default, and a desktop's. The room held for the
+ *  time decides the height in two bands only, 6 and 8 px wide, so the steps are narrower than either. */
+const HEIGHT_WIDTHS = [...Array.from({ length: 41 }, (_, i) => 340 + 5 * i), 600, 1100];
 
 /** The header's height and the scrub strip's top within the panel, and where the figure, the stamp and the controls
  *  are: `gap` is the space after the figure's last drawn word when the stamp shares its line, `null` otherwise, and
