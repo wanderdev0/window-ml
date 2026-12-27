@@ -43,7 +43,8 @@ export function bindClock(ast: Node): Node {
             if (read.optional || lit?.type !== "Lit" || !isInstant(lit.value)) throw new NotInDialect(NOW_REFUSAL);
             for (const k of Object.keys(b)) delete b[k];
             Object.assign(b, { type: "Clock", obj: read.obj, op, at: lit.value });
-        } else if (readsNow(b)) throw new NotInDialect(NOW_REFUSAL);
+        // `Date.now` is refused as any other read of `Date` is, in its own words.
+        } else if (readsNow(b) && !(b.obj?.type === "Ident" && b.obj.name === "Date")) throw new NotInDialect(NOW_REFUSAL);
         for (const v of Object.values(b)) walk(v);
     };
     walk(ast);

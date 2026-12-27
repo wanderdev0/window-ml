@@ -690,3 +690,26 @@ test("an ask never allows: no combination with a matching ask returns allow, wha
         assert.notEqual(P.judgeCall(run, "fetch", free ? FREE_FETCH : facts(PREC_URL)).decision, "allow", `${eff}, free ${free}`);
     }
 });
+
+// --- a policy that reads the time ---
+
+test("one judgement reads the clock once: two rules that meet at an instant are never both on or both off", (t) => {
+    const T = "2026-06-30T12:00:00Z", ms = Date.parse(T);
+    const run = "policy-now-1", url = "https://a.example/x";
+    P.addRunPolicy(run, { consumer: "fetch", effect: "allow", source: `(c) => c.now < "${T}"`, label: "until noon", origin: "person" });
+    P.addRunPolicy(run, { consumer: "fetch", effect: "deny", source: `(c) => c.now >= "${T}"`, label: "from noon", origin: "person" });
+    let reads = 0;
+    // Each reading of the clock is a second later than the one before, across the instant.
+    t.mock.method(Date, "now", () => ms - 1000 + 1000 * reads++);
+    const before = P.judgeCall(run, "fetch", P.fetchFacts(url));
+    assert.equal(before.decision, "allow");
+    assert.equal(before.now, "2026-06-30T11:59:59Z");
+    const after = P.judgeCall(run, "fetch", P.fetchFacts(url));
+    assert.equal(after.decision, "deny");
+    assert.equal(after.now, T, "the second judgement reads the clock again");
+});
+
+test("a judgement carries its instant only when a policy read the time", () => {
+    P.addRunPolicy("policy-now-2", { consumer: "fetch", effect: "allow", source: `(c) => c.host === "b.example"`, label: "b", origin: "person" });
+    assert.equal("now" in P.judgeCall("policy-now-2", "fetch", P.fetchFacts("https://b.example/")), false);
+});
