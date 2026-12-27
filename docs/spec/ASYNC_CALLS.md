@@ -1934,7 +1934,8 @@ Approve and Deny, the vocabulary of every other ask card, and a third button.
   not say. A fact goes into the closed "Details" only when the visible lines already say it or it is the plain default
   (`foldFacts`, src/sidebar/transcript/fact-fold.ts); a fact with an unknown name, or a value of another type, stays
   visible. The host row stays visible whenever the address could be read as naming another host. Opening Details answers
-  nothing and moves no answer.
+  nothing. It sits above the answers: the transcript is kept at its end and the deck stands on its bottom, so what opens
+  above the answers leaves them in place. In a transcript scrolled up it moves them, and their hold starts.
 - Buttons, their tips through `cursorTipOn`:
   - "Approve": "Run this call. The cell carries on."
   - "Deny": "Refuse this call. The cell gets an error it can handle, and carries on."

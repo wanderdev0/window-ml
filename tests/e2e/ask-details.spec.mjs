@@ -87,3 +87,30 @@ for (const [where, detached] of [["a running step's card", false], ["the card of
         } finally { await page.close(); }
     });
 }
+
+test("in a transcript scrolled up, opening Details moves the answers: they are held, then the person scrolls to them and one press answers", async () => {
+    const { page, card } = await waiting({ width: 1280, height: 800 }, false);
+    try {
+        // Up by a little: the card stays in sight, and the view no longer keeps to its end.
+        await page.mouse.move(640, 200);
+        await page.mouse.wheel(0, -60);
+        await page.waitForFunction(() => { const s = document.querySelector(".chat-transcript"); return s.scrollHeight - s.scrollTop - s.clientHeight > 40; });
+        await page.waitForTimeout(600);   // past the time a scroll is still taken for the person's
+        const after = watch(card, 500);
+        const top = await page.locator(".chat-transcript").evaluate((e) => e.scrollTop);
+        await card.locator(".ask-details .disc-head").click();
+        const { far, held } = await after;
+        expect(await page.locator(".chat-transcript").evaluate((e) => e.scrollTop), "nothing scrolled").toBe(top);
+        if (process.env.DETAILS_SHOTS) console.log("moved", far);
+        expect(far, "the answers moved").toBeGreaterThan(1);
+        expect(held, "the answers were held").toBe(true);
+        await expect(card.locator(".appr-btn.held")).toHaveCount(0);
+        await page.mouse.move(640, 200);
+        await page.mouse.wheel(0, 400);
+        const yes = card.locator(".appr-btn.yes:not(.remember)");
+        await expect(yes).toBeInViewport({ ratio: 1 });
+        await expect(card.locator(".appr-btn.held")).toHaveCount(0);
+        await yes.click();
+        await expect.poll(() => page.evaluate(() => globalThis.__chatFake.commands.filter((c) => c.type === "approval.answer").map((c) => c.decision))).toHaveLength(1);
+    } finally { await page.close(); }
+});
