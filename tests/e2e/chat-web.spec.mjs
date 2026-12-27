@@ -9095,13 +9095,13 @@ test("in the run's own browser the menu's row is Open current tab: tab.focus, a 
 // --- the session menu's groups: thin rules between them ---
 
 /** The menu's children in order, a rule as "-" (the header menu's title line is left out). */
-const drawn = (page, sel) => page.locator(sel).evaluate((m) => [...m.children].filter((c) => c.matches(".chat-menu-item, [role=separator]"))
+const menuDrawn = (page, sel) => page.locator(sel).evaluate((m) => [...m.children].filter((c) => c.matches(".chat-menu-item, [role=separator]"))
     .map((c) => (c.matches("[role=separator]") ? "-" : c.querySelector(".chat-menu-label").firstChild.textContent.trim())));
 
 test("the session menu is in four groups, the rules drawn a pixel tall and passed over by Tab, and none doubled or left at an end", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(WAITING)}`);
     await page.locator(".chat-head-more").first().click();
-    expect(await drawn(page, ".chat-head-menu")).toEqual(["Summary", "Files", "Look at the page", "-", "Pin to the top", "Add to group…", "Rename…", "-", "Export chat…", "Copy session id", "-", "Delete…"]);
+    expect(await menuDrawn(page, ".chat-head-menu")).toEqual(["Summary", "Files", "Look at the page", "-", "Pin to the top", "Add to group…", "Rename…", "-", "Export chat…", "Copy session id", "-", "Delete…"]);
     expect(await page.locator(".chat-head-menu [role=separator]").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))).toEqual([1, 1, 1]);
     // Every stop of the Tab key inside the menu is a row.
     await page.locator(".chat-head-menu .chat-menu-item").first().focus();
@@ -9112,12 +9112,12 @@ test("the session menu is in four groups, the rules drawn a pixel tall and passe
     // The list row's menu has no Files and no Export, and its rules are in the same places.
     await row(page, WAITING).hover();
     await page.locator(".chat-row-more").first().click();
-    expect((await drawn(page, ".chat-row-menu")).filter((x) => x === "-")).toHaveLength(3);
+    expect((await menuDrawn(page, ".chat-row-menu")).filter((x) => x === "-")).toHaveLength(3);
     await page.keyboard.press("Escape");
     // A device that may only watch: no rename, no delete, so the last rule goes with its group.
     await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { grants: [{ scope: "view" }] }));
     await page.locator(".chat-head-more").first().click();
-    const watching = await drawn(page, ".chat-head-menu");
+    const watching = await menuDrawn(page, ".chat-head-menu");
     expect(watching.filter((x) => x === "-")).toHaveLength(2);
     expect(watching[0]).not.toBe("-");
     expect(watching.at(-1)).not.toBe("-");
