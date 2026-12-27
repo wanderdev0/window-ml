@@ -423,6 +423,16 @@ for (const path of ["userScripts", "cdp"]) {
             assert.equal(value(results[2]), left, `${url}: ${results.join("\n---\n")}`);
         }
     });
+
+    test(`a script whose run was covered while it ran, and is no longer when it is cancelled, leaves no name (${path})`, T, async () => {
+        for (const [url, left] of [[SITE_URL, "undefined"], ["https://other.example/x", "object"]]) {
+            const { results } = await cancelled(path, "const got = [1, 2]; await new Promise(() => {})", ["typeof got"], {
+                atDetach: (bg) => { bg.setLocal(heldElsewhere(url)); bg.setLocal(SWITCH_OFF); },
+            });
+            assert.match(results[0], /^Detached: exec detached as task t/);
+            assert.equal(value(results[2]), left, `${url}: ${results.join("\n---\n")}`);
+        }
+    });
 }
 
 test("a cancelled script that goes on and ends later changes the names it left and brings no others", T, async () => {

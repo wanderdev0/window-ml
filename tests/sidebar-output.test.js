@@ -643,10 +643,9 @@ test("a pointer reads the same whether it is copied under a step or revised by o
 });
 
 // --- the toolbar and the revises chip on a call that revises another ---
-// The toolbar is absolutely positioned, so it sits over its nearest positioned ancestor: on a revising call that must be
-// the code (`.code-body`), not the block whose first row is the REVISES header. And the chip's inner `code` must paint
+// The toolbar is in the row above the code: the diff's header on a revising call, the rendered/raw row otherwise. And the chip's inner `code` must paint
 // no ground of its own, because in prose `.md code` gives inline code a grey and the same chip drew differently there.
-test("a revising exec call's toolbar sits over the code, not the revises header", async () => {
+test("a revising exec call's toolbar is in the diff header, not over the code", async () => {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("tb", "retry it"));
     await w.dispatch(agentStep("tb", 1, {
@@ -658,13 +657,13 @@ test("a revising exec call's toolbar sits over the code, not the revises header"
     w.shadow.querySelector(".astep-head").click(); await w.tick();
     const tools = w.shadow.querySelector(".code-tools");
     assert.ok(tools, "the toolbar is drawn");
-    const body = tools.parentElement;
-    assert.ok(body.classList.contains("code-body"), "its box is the code part of the block");
-    assert.ok(!body.querySelector(".r-diff"), "the revises header is outside that box");
-    assert.ok(body.querySelector("pre.code"), "the code is inside it");
+    assert.ok(tools.parentElement.classList.contains("r-diff-tools"), "it is in the diff header's row");
+    const body = w.shadow.querySelector(".code-body");
+    assert.ok(!body.querySelector(".code-tools"), "and not in the code part of the block");
+    assert.ok(body.querySelector("pre.code"), "the code is there");
 });
 
-test("a call that revises nothing keeps its toolbar directly in the block", async () => {
+test("a call that revises nothing keeps its toolbar on the rendered/raw row", async () => {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("tb0", "run it"));
     await w.dispatch(agentStep("tb0", 1, {
@@ -674,7 +673,7 @@ test("a call that revises nothing keeps its toolbar directly in the block", asyn
     w.shadow.querySelector(".row").click(); await w.tick();
     w.shadow.querySelector(".astep-head").click(); await w.tick();
     const tools = w.shadow.querySelector(".code-tools");
-    assert.ok(tools.parentElement.classList.contains("code-block"));
+    assert.ok(tools.parentElement.classList.contains("io-bar"));
     assert.ok(!w.shadow.querySelector(".code-body"), "no extra wrapper without a revision");
 });
 

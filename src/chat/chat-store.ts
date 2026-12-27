@@ -100,6 +100,7 @@ export class ChatStore {
     private readonly _truncated = signal<ReadonlySet<SessionKey>>(new Set());
     private readonly _earlier = signal<ReadonlyMap<SessionKey, EarlierState>>(new Map());
     private readonly _loaded = signal<ReadonlySet<SessionKey>>(new Set());
+    private readonly _backfilled = signal<SessionKey | null>(null);   // state: plumbing
     // state: ui — sessions whose history arrived without forming a session to draw; cleared by an event that forms one
     private readonly _empty = signal<ReadonlySet<SessionKey>>(new Set());
     // state: ui — how long the open session's fresh subscription has heard nothing; cleared by anything it hears
@@ -181,6 +182,8 @@ export class ChatStore {
      * draws the session once.
      */
     get loaded(): ReadonlySignal<ReadonlySet<SessionKey>> { return this._loaded; }
+    /** The open session once its subscription has said `backfilled`: what the runtime holds of it is here. */
+    get backfilled(): ReadonlySignal<SessionKey | null> { return this._backfilled; }
     /**
      * Sessions whose history has finished arriving (`backfilled`) without any of it forming a session the transcript can
      * draw: a run whose first event never reached its runtime's index, so all it holds is a result with no turn to put
@@ -291,6 +294,7 @@ export class ChatStore {
     /** Subscribe to a session's events through its feed, resuming from the feed's position when it has one. */
     private subscribe(key: SessionKey, id: SessionId, f: SessionFeed): void {
         const since = f.position;
+        this._backfilled.value = null;
         // A resume adds to a transcript already held, so there is nothing to wait for. A fresh subscription waits for
         // `backfilled`, with a ceiling: a host that never sends one must not leave the session on "Loading…".
         if (since) this.setLoaded(key, true);
@@ -323,6 +327,8 @@ export class ChatStore {
                     break;
                 }
                 case "reset":
+                    // What follows replaces the history: not all here until the next `backfilled`.
+                    this._backfilled.value = null;
                     this.setEmpty(key, false);
                     // On screen: keep drawing it until the new history is all here ({@link swap}). A second `reset`
                     // drops what the first one sent.
@@ -351,6 +357,7 @@ export class ChatStore {
                         this.setEarlier(key, null);
                     } else if (held) this.swap(key, id.runtime);
                     this.setLoaded(key, true);
+                    this._backfilled.value = key;
                     this.setEmpty(key, !sessionMap.has(key));
                     this.setTruncated(key, act.truncated);
                     const s = this.seen.get(key);
@@ -725,6 +732,7 @@ export class ChatStore {
 
     /** Stop following the open session. What it showed stays reduced, for a quick return. */
     close(): void {
+        this._backfilled.value = null;
         this.eventsOff?.();
         this.eventsOff = null;
         const key = this.openKey.value;

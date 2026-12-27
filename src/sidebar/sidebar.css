@@ -127,22 +127,44 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .vram-grip::after { content: ""; width: 34px; height: 3px; border-radius: 2px; background: var(--panel-2);
                     opacity: .55; transition: width .12s ease, opacity .12s ease; }
 .vram-grip:hover::after { width: 52px; opacity: 1; background: var(--panel-2-hover); }
-/* ONE ROW, always. The header gains and loses controls as you use the panel — the zoom chip appears when you
+/* ONE ROW while it fits. The header gains and loses controls as you use the panel — the zoom chip appears when you
    scrub, the view picker only once capacity is known — and a row that reflows when one arrives shifts every
-   surface below it, including the strip you are mid-drag on. So it never wraps, and the total (the longest
-   item) is what gives up width: its "in use" goes first, whole, and its figure is never cut.
-   The one exception is a panel too narrow to hold the figure and both scope labels (a 360px phone): there it wraps. */
+   surface below it, including the strip you are mid-drag on. So the total (the longest item) gives up width first:
+   its "in use" goes, whole, and its figure is never cut. Only when the figure and the controls still do not fit does
+   the row wrap, so nothing in it is cut at any width or text size. */
 .vram-head { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; min-height: 2.4em; }
-/* Only where the header sits in the panel itself: a dock's tab bar sizes its slot from the content, which a size
-   container would report as nothing. */
-.vram > .vram-headbox { container: vramhead / inline-size; }
-@container vramhead (max-width: 289px) {
-    .vram-head { flex-wrap: wrap; }
-    .vram-head > .rc-scope { flex-shrink: 0; }
-}
+/* The figure and the scrub's time stamp are one reading. In a dock's tab bar the group is not there at all. */
+.vram-reading { display: contents; }
+/* The view picker, "Free VRAM" and the cog. In the panel they wrap as one. */
+.vram-controls { display: contents; }
+/* Where the window chip goes. In the panel its room is held while there is no chip. */
+.vram-zoomslot { display: contents; }
+/* Only where the header sits in the panel itself: a dock's tab bar holds it to one line. The header is laid out the
+   same live and scrubbed back, so nothing below it moves mid-drag: the room of what a scrub adds is always held. The
+   time's is an unseen copy of it, the chip's is its slot, and the reading is as high as two lines in either state.
+   A line is broken by what the reading needs at its narrowest (basis 0, held at min-content), and it then grows back
+   to its words ahead of the spacer. Where the time does not fit after the figure and its "in use" it goes under. */
+.vram > .vram-headbox > .vram-head { flex-wrap: wrap; column-gap: 12px; }
+.vram > .vram-headbox > .vram-head > .sp { margin-inline: -8px; }
+.vram > .vram-headbox .vram-reading { display: flex; flex-wrap: wrap; align-content: center; align-items: center;
+    column-gap: 10px; flex: 1000 1 0px; min-width: min-content; max-width: max-content;
+    min-height: 2.76em; margin-block: -3px; }
+.vram > .vram-headbox .vram-reading:not(:has(> .vram-at))::after { content: "at 00:00:00"; visibility: hidden;
+    font-size: 0.92em; font-variant-numeric: tabular-nums; white-space: nowrap; height: 0; line-height: 0; }
+.vram > .vram-headbox .vram-reading > .vram-total { flex: 0 1 auto; }
+.vram > .vram-headbox .vram-reading > .vram-at { margin-left: 0; }
+.vram > .vram-headbox > .vram-head > .rc-scope { flex-shrink: 0; }
+/* The slot is as wide as the chip's longest label, a range as long as the history ("44m 59s"), and the chip fills it. */
+.vram > .vram-headbox .vram-zoomslot { display: flex; flex: 0 0 auto; width: 5.4em; margin-right: -2px; }
+.vram > .vram-headbox .vram-zoomslot > .vram-zoom { flex: 1; justify-content: center; margin-right: 0; padding-inline: 2px; white-space: nowrap; }
+/* The space between items is the line's gap, which is not drawn at a line's end or start: the switch ends at the
+   panel's edge when the group wraps, and the group starts at the figure's. */
+.vram > .vram-headbox .vram-controls { display: flex; align-items: center; gap: 4px; }
+.vram > .vram-headbox .vram-controls > .rc-preset { margin-left: 0; }
+.vram > .vram-headbox .vram-zoomslot:has(+ .vram-controls) { margin-right: 6px; }
 /* "in use" wraps onto a second line when it does not fit beside the figure, and the box is one line tall, so it is not
    drawn there. It stays in the text a screen reader reads. */
-.vram-head > .vram-total { display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; min-width: min-content;
+.vram-head .vram-total { display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; min-width: min-content;
     overflow: hidden; white-space: nowrap; }
 .vram-unit { white-space: pre; }
 .vram-total { color: var(--fg); font-weight: 600; font-size: 0.92em; font-variant-numeric: tabular-nums; }
@@ -211,13 +233,14 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 /* Tracks TILE rather than stretch. Stacked in a 300px sidebar, side by side once there is room for a second
    readable column — a 1400px-wide, 44px-tall sparkline is a worse chart than two 700px ones, and dragging the
    sidebar out to a full page is exactly when you are looking closely. auto-fit does the deciding, so there is
-   no breakpoint to keep in sync with the panel's real width. */
+   no breakpoint to keep in sync with the panel's real width. A panel narrower than a column takes its own width, so the
+   one column never runs past the panel's edge. */
 /* Tracks on one line SHARE THEIR ROWS: each track is a subgrid of four (header, phase strip, plot, legend), so a
    legend that wraps to two lines on one card (a long model name) grows that row for the whole line instead of
    squeezing that card's plot, and a strip on one card pushes every plot beside it down by the same amount. With
    one `1fr` row per track the plots on a line came out different heights and started at different tops. The
    plot row is the one that takes a dragged panel's extra height. */
-.rc { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--rc-col, 300px), 1fr));
+.rc { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--rc-col, 300px), 100%), 1fr));
       grid-auto-rows: auto auto 1fr auto; gap: 8px; margin: 0 0 2px; flex: 1 1 auto; }
 /* One rule, not two: a second `.rc-track {` later in the file made the first look like it carried the flex
    sizing when it didn't. `position: relative` so a tip escaping the plot is still contained by something sane. */
@@ -966,10 +989,14 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .py-env .test-btn { align-self: auto; margin: 8px 4px; }
 .py-env-ok { color: var(--fg-dim); font: 0.85em var(--mono); }
 .py-env-err { color: var(--err); font-size: 0.85em; }
-.test-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; }
-.test-row { display: flex; align-items: center; gap: 7px; font-size: 0.92em; min-width: 0; position: relative; }
+/* Two roles to a line. Each row takes the grid's own tracks (mark, name of the role, model), so the models of a column
+   start at one x, past its longest role name. The margin widens the gap between the two columns to 16px. */
+.test-grid { display: grid; grid-template-columns: repeat(2, auto max-content minmax(0, 1fr)); gap: 6px 7px; }
+/* One role of the model status card: its pass mark, the role's name and the model's, in the card's columns. */
+.test-row { display: grid; grid-column: span 3; grid-template-columns: subgrid; align-items: center; font-size: 0.92em; min-width: 0; position: relative; }
+.test-row:nth-child(2n) { margin-left: 9px; }
 
-.test-row .role { color: var(--fg-dim); min-width: 62px; flex: 0 0 auto; }
+.test-row .role { color: var(--fg-dim); }
 .test-row .name { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .test-ic { width: 14px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; }
 .test-ic.ok { color: var(--ok); } .test-ic.err { color: var(--err); font-weight: 700; }
@@ -1406,6 +1433,12 @@ html[data-surface="card"] .aturn:has(.astep.open) .aturn-head .step-pill {
 @media (prefers-reduced-motion: reduce) { .steer-dot { animation: none; } }
 /* The tool's name at the head of a step row, in code type. */
 .astep .tool-name { font-weight: 700; color: var(--fg); font-family: var(--mono); flex: 0 0 auto; }
+/* A name wider than its row is cut with an ellipsis, never a sideways scroll; a shorter one is untouched. */
+.astep-head > .tool-name, .astep-head > .tool-name-wrap { min-width: 0; max-width: calc(100% - 5em); }
+.astep-head .tool-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.astep-head > .tool-name-wrap > .tool-name { flex: 0 1 auto; min-width: 0; }   /* the wrap is itself a flex box */
+/* The tip on a cut name: the whole name, however long, on as many lines as it takes. */
+.name-tip { display: flex; flex-direction: column; gap: 3px; max-width: min(260px, 80vw); white-space: normal; overflow-wrap: anywhere; }
 .astep .el-count { color: var(--fg-faint); font-size: 0.8em; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; flex: 0 0 auto; }
 .astep-preview { color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* Brighten the collapsed preview on hover — same affordance as a collapsed
@@ -3584,8 +3617,8 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* A stored entry's chips, together under its name. */
 .row-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
 /* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
-.secrets-row .row-actions .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn, .warn-card .test-btn { background: var(--bg); border: 1px solid var(--border); }
-.secrets-row .row-actions .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover, .warn-card .test-btn:hover { background: var(--panel); }
+.secrets-row .row-actions .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn, .warn-card .test-btn, .req-row .test-btn, .req-confirm .test-btn { background: var(--bg); border: 1px solid var(--border); }
+.secrets-row .row-actions .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover, .warn-card .test-btn:hover, .req-row .test-btn:hover, .req-confirm .test-btn:hover { background: var(--panel); }
 /* A stored secret's remove x under a finger: 40px to press, a larger mark. The margins give the row back what the box adds. */
 @media (hover: none), (pointer: coarse) {
     .secrets-row .perm-x { width: 40px; height: 40px; margin: -8px -4px -8px 0; font-size: 15px; }
@@ -3680,7 +3713,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-add { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 /* The room under such a form. */
 .pol-add { margin-bottom: 10px; }
-.pol-add select { align-self: flex-start; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
+.pol-add select { align-self: flex-start; max-width: 100%; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
 /* One session's run policies, under its hash. */
 .pol-run { margin-top: 8px; }
 /* The one-time notice that the self-approval list moved from hosts to origins, with its Dismiss. */
@@ -4365,11 +4398,14 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
    handed (named `<bundle>__<fn>`), not the bundle. */
 .srv-fn { margin-left: 10px; gap: 6px; }
 .srv-fn code { color: var(--fg); }
+/* A function's name, with its description under it, beside the function's switch. */
+.srv-fn-text { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; overflow-wrap: anywhere; }
 .srv-fn .hint { min-width: 0; overflow-wrap: anywhere; }
 
 /* A fixed slot, so "playing" and "paused" are the same width and the button does not move under the cursor
    at the moment the view leaves or rejoins live. */
-.rc-live-icon { display: inline-block; width: 1em; margin-right: 4px; text-align: center; }
+/* Out of the line's height: ▶ and ⏸ come from different fonts, and the taller one moved the strip on a scrub. */
+.rc-live-icon { display: inline-block; width: 1em; margin-right: 4px; text-align: center; line-height: 0; }
 
 /* The session a block belongs to, in the all-sessions view. Monospace because it is an id you might match
    against the header's hash, not a word. */
@@ -4416,8 +4452,37 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
     opacity: 0.35; transition: opacity 0.15s ease;
 }
 .code-block:hover .code-tools, .code-tools:focus-within { opacity: 1; }
-/* `.code-body`: the code part of a block that REVISES another call (CodeBody), the positioning box for `.code-tools`
-   so the toolbar sits over the code and not over the REVISES header above it. */
+/* A STEP'S TOOLBAR SITS IN A ROW THAT IS ALREADY THERE, so no button lies over code: the rendered | raw row
+   (`.io-bar`), a revising call's diff header, or in the reading view the step's head (`.astep-tools`). */
+.io-bar { display: flex; align-items: center; gap: 6px; }
+.io-bar > .code-tools, .astep-tools > .code-tools, .r-diff-tools > .code-tools { position: static; }
+.io-bar > .code-tools { margin-left: auto; margin-bottom: 4px; }
+.io-body:hover .io-bar > .code-tools, .r-diff:hover .r-diff-tools > .code-tools { opacity: 1; }
+/* THE HEAD AND ITS TOOLBAR SHARE A LINE ONLY WHERE THE TITLE DOES NOT PAY FOR IT. The head never shrinks below its own
+   width (name and title) for the buttons: where they do not fit beside it, they wrap to a row of their own under it. So
+   the title is laid out the same with the step closed and open. */
+/* `clear`: a flex box stands beside a float instead of running under it, and the turn's hidden step pill is one, so
+   without it the step would be a few px narrower open than closed. */
+.astep.tool.tooled { display: flex; flex-wrap: wrap; align-items: center; position: relative; container-type: inline-size; clear: both; }
+.astep.tool.tooled > * { flex: 0 0 100%; min-width: 0; }
+.astep.tool.tooled > .astep-head { flex: 1 0 auto; width: auto; max-width: 100%; order: -2; }
+.astep.tool.tooled > .astep-tools { flex: 0 0 auto; margin-left: auto; order: -1; }
+/* The Tasks dot is pulled up from the line after the head, which here may be the toolbar's: placed from the top instead. */
+.astep.tool.tooled > .dot-btn { position: absolute; top: 0; width: .67em; margin-top: 0; }   /* no `left`: the step's padding places it */
+/* AN EMBED IN AN ANSWER has no row above it: its toolbar is drawn above the block while the pointer or the keyboard is
+   in it, over what precedes, and the code does not move. With no hover it keeps a row of its own. */
+@media (hover: hover) {
+    .tok-body .code-block > .code-tools { top: auto; bottom: 100%; right: 0; opacity: 0; pointer-events: none; }
+    .tok-body .code-block:hover > .code-tools, .tok-body .code-block:focus-within > .code-tools { opacity: 1; pointer-events: auto; }
+}
+@media (hover: none) {
+    /* Nothing hovers, so nothing would ever bring them up from their faded strength. */
+    .code-tools { opacity: 1; }
+    .tok-body .code-block > .code-tools { position: static; justify-content: flex-end; margin-bottom: 4px; }
+    .tok-body .code-block.finding > .code-tools { display: flex; visibility: hidden; }
+}
+/* `.code-body`: the code part of a block that REVISES another call (CodeBody), the positioning box for a rule card's
+   `.code-tools`, so the toolbar sits over the code and not over the REVISES header above it. */
 .code-body { position: relative; }
 /* A command to paste (CopyableCode): one line, so the copy button sits beside it rather than over its end. */
 .copyable-code .code { padding: 3px 28px 3px 7px; }
@@ -4926,6 +4991,8 @@ pre.code.dlines > code.hljs { display: block; }
 .stor-toolrow > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stor-toolbar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
 .stor-toolbar > span { display: block; height: 100%; background: var(--warn); }
+/* A largest session has no bar, so its title takes the bar's column too. */
+.stor-largest .stor-toolrow > :first-child { grid-column: span 2; }
 /* A largest session you can OPEN (when the surface can open one): a button spanning its row, its cells still on the
    list's grid through `subgrid`, so the size column lines up with the plain rows and the button has a box to hover,
    focus and click — a `display: contents` button has none. */
@@ -5466,18 +5533,29 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* `.sum-tabs`: the summary page's tab strip; on a narrow card it scrolls sideways and never wraps. A box that
    scrolls has no minimum height in a flex column, so `flex-shrink: 0` keeps a long page from squashing it. */
 .sum-tabs { display: flex; flex-shrink: 0; overflow-x: auto; gap: 4px; margin: 8px 0 4px; border-bottom: 1px solid var(--border); }
-/* The strip fades at an edge it can still be scrolled toward (`fade-edges.ts` marks it), or a strip that ends between two
+/* The strip, and the Settings sheet's row of tabs, fade at an edge it can still be scrolled toward (`fade-edges.ts` marks it), or a strip that ends between two
    tabs says nothing about the ones past it. A MASK, so it needs no colour of the card behind it, takes no click and
    no height. */
-.sum-tabs.more-left, .sum-tabs.more-right { --fade-l: 0px; --fade-r: 0px;
+.sum-tabs.more-left, .sum-tabs.more-right, .chat-set-tabs.more-left, .chat-set-tabs.more-right { --fade-l: 0px; --fade-r: 0px;
     -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
     mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent); }
-.sum-tabs.more-left { --fade-l: 40px; }
-.sum-tabs.more-right { --fade-r: 40px; }
+.sum-tabs.more-left, .chat-set-tabs.more-left { --fade-l: 40px; }
+.sum-tabs.more-right, .chat-set-tabs.more-right { --fade-r: 40px; }
 /* `.sum-tab`: one tab in the summary page's strip; `.on` marks the open one. */
 .sum-tab { flex: 0 0 auto; white-space: nowrap; padding: 6px 10px; border: none; border-bottom: 2px solid transparent; background: none; color: var(--fg-dim); font: inherit; cursor: pointer; }
 .sum-tab:hover, .sum-tab:focus-visible { color: var(--fg); outline: none; }
 .sum-tab.on { color: var(--fg); border-bottom-color: var(--fg); }
+/* Under a finger the dialog's X, its copy button and its tabs take taps in a 44px area, drawn as they are. The X grows
+   6px every way; the copy button mostly upward, clear of the tabs; a tab upward into the strip's own padding, since the
+   strip scrolls and clips what reaches outside it. */
+@media (pointer: coarse) {
+    .sum-close, .sum-hash .icon-btn, .sum-tab { position: relative; }
+    .sum-close::before, .sum-hash .icon-btn::before, .sum-tab::before { content: ""; position: absolute; }
+    .sum-close::before { inset: -6px; }
+    .sum-hash .icon-btn::before { inset: -14px -10px -6px; }
+    .sum-tabs { margin-top: 1px; padding-top: 7px; }
+    .sum-tab::before { inset: -7px 0 0; }
+}
 /* `.sum-panel`: the open tab's body on the summary page, held at a height so switching tabs does not jump the card. */
 .sum-panel { min-height: 120px; }
 /* `.sum-access`: the summary page's Access tab (session-access.tsx): a session's rules, one `.pol-row` each, one under another. */
@@ -5546,6 +5624,9 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; line-height: 1.5; }
 /* What a background task runs, model-written, cut to one line; whole in its tip and while the row is open. */
 .task-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The summary where it opens its step: the same text, underlined under the pointer. */
+.task-go { max-width: 100%; align-self: flex-start; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+.task-go:hover { text-decoration: underline; text-underline-offset: 2px; }
 /* A task row with its detail open shows the whole of what it runs: a phone has no hover for the tip. */
 .task-open .task-sum { white-space: normal; overflow-wrap: anywhere; }
 /* A background task's second line: its kind, where it stands, and whether it survives the browser closing. */
