@@ -193,7 +193,8 @@ breaker, so the wall-clock kill stays as the backstop behind the budget.
 **A scan is charged by the length it reads, before it runs** (Plan A, 2026-12-26). A listed method of a built-in
 container that reads its whole receiver or argument (`find`, `split`, `replace`, `join`, `lower`, `list.index`,
 `set.update`, …) spends steps in proportion to that length. How many characters or items one step pays for is measured
-per method (`SCAN_ITEMS_PER_STEP`, `src/python/python-dialect-scan.ts`). Only a direct call can be charged, so the same
+per method (`SCAN_ITEMS_PER_STEP`, `src/python/python-dialect-scan.ts`). A search is also charged for the characters of
+the needle CPython compares at each place, and `replace` for the text it writes. Only a direct call can be charged, so the same
 method read any other way (`f = s.find`, `s.find(*a)`) asks.
 A file's read is charged too, so (measured 2026-12-27) a cell reads a file and makes the dearest single scan of it up to
 10 MB, or one `find` up to about 24 MB; past that it asks.

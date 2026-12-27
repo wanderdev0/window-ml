@@ -32,10 +32,17 @@ export const SCAN_ITEMS_PER_STEP = {
     listCopy: 32,
     /** Characters `join` copies, and those an item's comparison reads: under 1 ns. */
     chars: 16,
+    /** Characters of new text `replace` writes: 0.082 ns. */
+    written: 220,
+    /** One character of a needle compared at one place of the text: 0.20 ns (30 characters or more, all but one the same). */
+    compared: 90,
 };
 
 /** Steps `join` is charged for each part (9.80 ns with a wide separator, and the check reads each part's length first). */
 export const SCAN_STEPS_PER_PART = 4;
+
+/** Steps for each pair a set takes from `d.items()`: 183 ns, since each is a new tuple and is hashed. */
+export const SCAN_STEPS_PER_PAIR = 11;
 
 /** The listed methods that are charged, by built-in type. The other listed ones (`append`, `get`, `items`, `keys`,
  *  `values`, `hex`) take the same time whatever they are called on. */
@@ -59,7 +66,9 @@ export const SCAN_METHODS: Record<"str" | "list" | "tuple" | "dict" | "set", str
 export const SCANS_SETUP = /* python */ `
 def _ml_scans(_restricted, restricted, _kinds):
     import dis, opcode, sys, types
-    _charge, _sized = _restricted.charge, {_t: _t.__len__ for _t in (str, bytes, list, tuple, dict, set, frozenset, range)}
+    _views = {}.keys(), {}.values(), {}.items()
+    _pairs = type(_views[2])
+    _charge, _sized = _restricted.charge, {_t: _t.__len__ for _t in (str, bytes, list, tuple, dict, set, frozenset, range, *map(type, _views))}
     _size = lambda _x: _sized[type(_x)](_x) if type(_x) in _sized else 0
     _str = str.__len__
     def _pay(_n):
@@ -69,11 +78,40 @@ def _ml_scans(_restricted, restricted, _kinds):
         # The argument at a position (the receiver is 0) or under its keyword. A call Python itself refuses pays little.
         return _args[_at] if len(_args) > _at else (_kw or {}).get(_name, _default)
     def _total(_x):
-        # The characters in a list or tuple of texts, or 0 where one is no text: the method itself then raises.
+        # The characters in a container of texts, or 0 where one is no text: the method itself then raises.
         try:
             return sum(map(_str, _x))
         except TypeError:
             return 0
+    def _compared(_s, _x, _from=0, _to=None):
+        # What a search adds where CPython compares the needle at each place of the text (Objects/stringlib/fastsearch.h): in a
+        # short text at every place, in a longer one at those of its last 2,001 places whose last character is the needle's.
+        if type(_x) is not type(_s):
+            return 0
+        _m = _size(_x)
+        if _m < 2:
+            return 0
+        _to = _size(_s) if _to is None else _to
+        _n = _to - _from
+        if _m > _n:
+            return 0
+        if _n < 2500 or (_m < 100 and _n < 30000):
+            return (_n - _m + 1) * _m // ${SCAN_ITEMS_PER_STEP.compared}
+        _last = min(_n - _m + 1, 2001)
+        return _last // ${SCAN_ITEMS_PER_STEP.find} + _s.count(_x[-1:], _to - _last, _to) * _m // ${SCAN_ITEMS_PER_STEP.compared}
+    def _find(func, self, args, kwargs):
+        _s = args[0]
+        _n = _size(_s)
+        if not _n:
+            return
+        if len(args) < 3:
+            _more = _compared(_s, args[1]) if len(args) == 2 else 0
+        elif all(_b is None or type(_b) is int for _b in args[2:4]):
+            _from, _to, _ = slice(*args[2:4], None).indices(_n) if len(args) > 3 else slice(args[2], None).indices(_n)
+            _more = _compared(_s, args[1], _from, _to)
+        else:    # a bound that is no plain number is read after this check: the most any part of the text can take
+            _more = min(_n, 2001) * _size(args[1]) // ${SCAN_ITEMS_PER_STEP.compared}
+        _pay(_n // ${SCAN_ITEMS_PER_STEP.find} + _more)
     def _by(_per):
         def _check(func, self, args, kwargs):
             _pay(_size(args[0]) // _per)
@@ -89,27 +127,37 @@ def _ml_scans(_restricted, restricted, _kinds):
         _n, _x = _size(args[0]), _arg(args, None, 1, "")
         _pay(_n // ${SCAN_ITEMS_PER_STEP.strip} if _x is None else _n // ${SCAN_ITEMS_PER_STEP.stripChars} + _n * _size(_x) // ${SCAN_ITEMS_PER_STEP.strip})
     def _split(func, self, args, kwargs):
-        _pay(_size(args[0]) // (${SCAN_ITEMS_PER_STEP.lines} if _arg(args, kwargs, 1, "sep") is None else ${SCAN_ITEMS_PER_STEP.split}))
+        _s, _x = args[0], _arg(args, kwargs, 1, "sep")
+        _pay(_size(_s) // ${SCAN_ITEMS_PER_STEP.lines} if _x is None else _size(_s) // ${SCAN_ITEMS_PER_STEP.split} + _compared(_s, _x))
     def _replace(func, self, args, kwargs):
-        _old, _new = _size(_arg(args, kwargs, 1, "old")), _size(_arg(args, kwargs, 2, "new"))
-        _pay(_size(args[0]) // (${SCAN_ITEMS_PER_STEP.item} if _new > _old else ${SCAN_ITEMS_PER_STEP.replace}))
+        _s, _x = args[0], _arg(args, kwargs, 1, "old")
+        _n, _old, _new = _size(_s), _size(_x), _size(_arg(args, kwargs, 2, "new"))
+        _read = _n // (${SCAN_ITEMS_PER_STEP.item} if _new > _old else ${SCAN_ITEMS_PER_STEP.replace}) + _compared(_s, _x)
+        _pay(_read)
+        # The new text, at each place the old one is. Where that could outweigh the reading, the places are counted first.
+        _most, _at = _arg(args, kwargs, 3, "count", -1), _n // _old if _old else _n + 1
+        if _at * _new // ${SCAN_ITEMS_PER_STEP.written} > _read:
+            if _old and type(_x) is type(_s):
+                _pay(_read)
+                _at = _s.count(_x)
+            _pay((min(_at, _most) if type(_most) is int and _most >= 0 else _at) * _new // ${SCAN_ITEMS_PER_STEP.written})
     def _join(func, self, args, kwargs):
         _x = _arg(args, None, 1, "")
         _n = _size(_x)
         _pay(_n * ${SCAN_STEPS_PER_PART})
-        if type(_x) in (list, tuple):
+        if type(_x) in _sized and type(_x) not in (str, bytes, range):    # an iterator would be used up by the reading
             _pay((_total(_x) + _n * _size(args[0])) // ${SCAN_ITEMS_PER_STEP.chars})
     def _index(func, self, args, kwargs):
         _x = _arg(args, None, 1, "")
-        _pay(_size(args[0]) * (1 + (_str(_x) // ${SCAN_ITEMS_PER_STEP.chars} if type(_x) is str else 0)))
+        _pay(_size(args[0]) * (1 + (_size(_x) // ${SCAN_ITEMS_PER_STEP.chars} if type(_x) in (str, bytes) else 0)))
     def _set_update(func, self, args, kwargs):
-        _pay(sum(_size(_x) for _x in args[1:]) // ${SCAN_ITEMS_PER_STEP.item})
+        _pay(sum(_size(_x) * (${SCAN_STEPS_PER_PAIR} if type(_x) is _pairs else 1) for _x in args[1:]) // ${SCAN_ITEMS_PER_STEP.item})
     def _dict_update(func, self, args, kwargs):
         _x = _arg(args, None, 1, "")
         if type(_x) is dict:    # update reads .keys of anything else, which asks
             _pay(_size(_x) // ${SCAN_ITEMS_PER_STEP.copy})
     _checks = {
-        str: {"endswith": _affix, "startswith": _affix, "find": _by(${SCAN_ITEMS_PER_STEP.find}), "index": _by(${SCAN_ITEMS_PER_STEP.find}),
+        str: {"endswith": _affix, "startswith": _affix, "find": _find, "index": _find,
               "isdigit": _by(${SCAN_ITEMS_PER_STEP.isdigit}), "join": _join, "lower": _by(${SCAN_ITEMS_PER_STEP.lower}), "upper": _by(${SCAN_ITEMS_PER_STEP.upper}),
               "replace": _replace, "split": _split, "splitlines": _by(${SCAN_ITEMS_PER_STEP.lines}), "strip": _strip},
         list: {"copy": _by(${SCAN_ITEMS_PER_STEP.listCopy}), "index": _index},

@@ -10,7 +10,7 @@ import { startPackages } from "../src/python/python-env.ts";
 import { wrapUserSetup, wrapUserScript } from "../src/python/python-runtime.ts";
 import { dialectSetup, libraryLoad } from "../src/python/python-dialect-run.ts";
 import { WIRE_VALUE_CAP } from "../src/sw/ml-wire-serve.ts";
-import { SCAN_ITEMS_PER_STEP as PER, SCAN_METHODS, SCAN_STEPS_PER_PART } from "../src/python/python-dialect-scan.ts";
+import { SCAN_ITEMS_PER_STEP as PER, SCAN_METHODS, SCAN_STEPS_PER_PAIR, SCAN_STEPS_PER_PART } from "../src/python/python-dialect-scan.ts";
 
 const PYODIDE_DIR = process.env.PYO || path.resolve(import.meta.dirname, "../dist/pyodide");
 const DATA_DIR = path.resolve(import.meta.dirname, "../notebooks/python-dialect/data");
@@ -96,14 +96,30 @@ const PRICED = {
     "replace by a longer text": ['s = "a" * 200000', 's.replace("b", "cc")', 200000 / PER.item],
     "replace by a shorter text": ['s = "a" * 400000', 's.replace("b", "")', 400000 / PER.replace],
     "join of a list": ['x = ["ab"] * 40000', '",".join(x)', 40000 * SCAN_STEPS_PER_PART + 40000 * 3 / PER.chars],
+    "join of a dict's keys": ['x = {"a" * 100000: 1, "b" * 100000: 2}', '",".join(x)', 2 * SCAN_STEPS_PER_PART + 200002 / PER.chars],
+    "join of a set": ['x = {"a" * 100000, "b" * 100000}', '",".join(x)', 2 * SCAN_STEPS_PER_PART + 200002 / PER.chars],
+    "join of a view": ['x = {"a" * 100000: 1, "b" * 100000: 2}', '",".join(x.keys())', 2 * SCAN_STEPS_PER_PART + 200002 / PER.chars],
+    "find of a near miss in a short text": ['s = "a" * 2400\nx = "a" * 600 + "b" + "a" * 599', "s.find(x)", 2400 / PER.find + 1201 * 1200 / PER.compared],
+    "index of a needle under 100 in a text under 30,000": ['s = "a" * 29000\nx = "a" * 98\ns = s + "b" + x + "c"\nx = "b" + x', "s.index(x)", 29100 / PER.find + 29002 * 99 / PER.compared],
+    "find of a needle nearly as long as the text": ['s = "a" * 100000\nx = "a" * 97998 + "ba"', "s.find(x)", 100000 / PER.find + 2001 * 98000 / PER.compared],
+    "find of a needle whose last character is only at the end of the text": ['s = "z" * 598000 + "a" * 400000 + "x" * 2000\nx = "a" * 397990 + "b" + "x" * 2009', "s.find(x)", 1000000 / PER.find + 2000 * 400000 / PER.compared],
+    "find in a part of a text": ['s = "a" * 1000000\nx = "a" * 97998 + "ba"', "s.find(x, 10, 100010)", 1000000 / PER.find + 2001 * 98000 / PER.compared],
+    "split at a long separator": ['s = "a" * 2400\nx = "a" * 600 + "b" + "a" * 599', "s.split(x)", 2400 / PER.split + 1201 * 1200 / PER.compared],
+    "replace of a near miss": ['s = "a" * 2400\nx = "a" * 600 + "b" + "a" * 599', 's.replace(x, "")', 2400 / PER.replace + 1201 * 1200 / PER.compared],
+    "replace that writes a long text": ['s = "a" * 100\nx = "b" * 100000', 's.replace("a", x)', 200 + 100 * 100000 / PER.written],
+    "replace that writes a long text at every gap": ['s = "a" * 99\nx = "b" * 100000', 's.replace("", x)', 99 + 100 * 100000 / PER.written],
+    "replace that writes a long text a few times": ['s = "a" * 100\nx = "b" * 100000', 's.replace("a", x, 10)', 200 + 10 * 100000 / PER.written],
     "join of a text": ['x = "ab" * 20000', '",".join(x)', 40000 * SCAN_STEPS_PER_PART],
     "list.index": ["x = [1] * 200000 + [2]", "x.index(2)", 200000],
     "list.index of a long text": ['a = "a" * 16000\nx = [a + "b"] * 200 + [a + "c"]\ny = a + "c"', "x.index(y)", 200 * 1000],
+    "list.index of long bytes": ['a = b"a" * 16000\nx = [a + b"b"] * 200 + [a + b"c"]\ny = a + b"c"', "x.index(y)", 200 * 1000],
     "tuple.index": ["x = (1,) * 200000 + (2,)", "x.index(2)", 200000],
     "list.copy": ["x = [1] * 3200000", "x.copy()", 3200000 / PER.listCopy],
     "dict.copy": ["x = {i: i for i in range(130000)}", "x.copy()", 130000 / PER.copy],
     "dict.update from a dict": ["x = {i: i for i in range(130000)}\nd = {}", "d.update(x)", 130000 / PER.copy],
     "set.copy": ["x = {i for i in range(130000)}", "x.copy()", 130000 / PER.copy],
+    "set.update from a dict's keys": ["x = {i: i for i in range(100000)}\nd = set([2])", "d.update(x.keys())", 100000 / PER.item],
+    "set.update from a dict's items": ["x = {i: i for i in range(20000)}\nd = set([2])", "d.update(x.items())", 20000 * SCAN_STEPS_PER_PAIR],
     "set.update": ["x = [1] * 100000\nd = set([2])", "d.update(x, x)", 200000 / PER.item],
 };
 
