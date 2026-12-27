@@ -162,6 +162,12 @@ export const HOST_CHARS_PER_STEP = 64;
  *  fixed-slice read of a long one (which flattens a string built by `+` first). Measured: `includes` 673 characters a
  *  step, `normalize` 336, `localeCompare` 442, hashing an 8M-character rope about 500. */
 export const HOST_SCAN_CHARS_PER_STEP = 256;
+/**
+ * How many characters of a string PRINTED one step pays for. Several strings in one call are joined, which copies them: 14
+ * million characters took about 0.7 ms (`notebooks/readonly/op-cost.ipynb`); past the output ceiling the line is only counted
+ * (output-clip.ts). A survey that prints far too much is to finish and be told so, not be stopped.
+ */
+export const HOST_PRINT_CHARS_PER_STEP = 16_384;
 
 /** What one `ml.tasks.tail` costs read-only code, whatever it answers: each may ask the process host, which the steps of a
  *  loop around it would not bound. {@link STEP_BUDGET} divided by it is the most one script makes. Its text is bounded, so it needs no charge of its own here. */

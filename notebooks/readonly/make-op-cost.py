@@ -24,7 +24,8 @@ charged s steps, a script that does nothing else runs for 3 t / s seconds before
 T when 3 t / s <= T for every operation; the target is 10 s.
 
 Every operation of `tests/fixtures/dialect-ops.mjs` is called in a loop over a large value (900,000 elements, 7.2 million
-characters, 100,000 keys), its set-up subtracted. *Before* is main at abc5c3ab3, *after* is the branch that set the rates.
+characters, 100,000 keys), its set-up subtracted. *Before* is main at abc5c3ab3 (the four rows that print a
+string: main at da7b9cce0), *after* is the branch that set the rates.
 
 Re-run: `node --import tsx notebooks/readonly/op-cost-bench.mjs [--root <a checkout of main>]`. CPU time, one machine
 (M-series laptop), other work running beside it: read a factor of two as noise.

@@ -4,7 +4,7 @@
 import type { CurrentSnapshot } from "../agent/current-context";
 import { isEmbedding } from "../ml/embedding";   // by brand, as a table is; embedding.ts imports nothing
 import { isTable, isStoredTable, isFrozenTablePart, isEditableTable, READ_ONLY_TABLE } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
-import { NotInDialect, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_HASH_ELEMENTS_PER_STEP, HOST_NAMED_ELEMENTS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
+import { NotInDialect, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_HASH_ELEMENTS_PER_STEP, HOST_NAMED_ELEMENTS_PER_STEP, HOST_PRINT_CHARS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
 import { Node } from "./parser";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
@@ -533,14 +533,14 @@ export class Evaluator {
         // sharing its parts is refused before anything expands it. `Object.assign`'s target is written to, not read.
         // An `ml` member's arguments are walked whatever its name, except the two that read them as data (DATA_MEMBERS);
         // the answer facade's `add` coerces. A one-level reader is charged its arguments' top level (ONE_LEVEL). A
-        // keyed store hashes a string key. A string PRINTED is kept or counted (output-clip.ts), which reads its
-        // characters once, so it is charged as scanned; anything else the console stringifies.
+        // keyed store hashes a string key. A string PRINTED is copied once and kept or counted (output-clip.ts), at a rate
+        // of its own; anything else the console stringifies.
         const printing = kindOf(obj, this.isTokenList) === "console";
         if (member === "ml" && DATA_MEMBERS.has(key)) { /* reads as data, charges its own work */ }
         else if (member !== null) args.forEach((a) => this.expands(a));
         else if (str === null && STORES.has(key)) { if (KEYED.has(key)) this.scans(...args); }
         else if (ONE_LEVEL.has(key) && str === null) args.forEach((a, i) => { if (!(key === "assign" && i === 0)) this.shallow(a, key); });
-        else args.forEach((a) => { if (printing && typeof a === "string") this.scans(a); else this.expands(a); });
+        else args.forEach((a) => { if (printing && typeof a === "string") this.tick(Math.floor(a.length / HOST_PRINT_CHARS_PER_STEP)); else this.expands(a); });
         // `Array.from({ length: n })` walks n indices inside the host, with or without a mapper.
         const src = args[0] as { length?: unknown } | null;
         if (key === "from" && src !== null && typeof src === "object" && !Array.isArray(src)

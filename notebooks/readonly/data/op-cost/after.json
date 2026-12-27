@@ -324,7 +324,7 @@
       "name": "string.repeat",
       "us": 2.688,
       "steps": 112511,
-      "budgetSeconds": 0.0000717
+      "budgetSeconds": 7.17e-05
     },
     {
       "name": "string.normalize",
@@ -460,9 +460,27 @@
     },
     {
       "name": "console.log(string)",
-      "us": 3.094,
-      "steps": 28136,
-      "budgetSeconds": 0.00033
+      "us": 1.442,
+      "steps": 450,
+      "budgetSeconds": 0.00961
+    },
+    {
+      "name": "console.log(joined string)",
+      "us": 1.657,
+      "steps": 452,
+      "budgetSeconds": 0.011
+    },
+    {
+      "name": "console.log(two strings)",
+      "us": 714.9,
+      "steps": 890,
+      "budgetSeconds": 2.41
+    },
+    {
+      "name": "console.log(two joined strings)",
+      "us": 828.6,
+      "steps": 894,
+      "budgetSeconds": 2.78
     },
     {
       "name": "regexp.exec",
@@ -690,7 +708,7 @@
       "name": "Number(string)",
       "us": 3.007,
       "steps": 112510,
-      "budgetSeconds": 0.0000802
+      "budgetSeconds": 8.02e-05
     },
     {
       "name": "string +",
@@ -822,7 +840,7 @@
       "name": "string.padStart",
       "us": 2.523,
       "steps": 112511,
-      "budgetSeconds": 0.0000673
+      "budgetSeconds": 6.73e-05
     },
     {
       "name": "string.charCodeAt",
@@ -942,13 +960,13 @@
       "name": "parseInt",
       "us": 2.036,
       "steps": 112510,
-      "budgetSeconds": 0.0000543
+      "budgetSeconds": 5.43e-05
     },
     {
       "name": "string key",
       "us": 0.8548,
       "steps": 28136,
-      "budgetSeconds": 0.0000911
+      "budgetSeconds": 9.11e-05
     },
     {
       "name": "strings.indexOf",
