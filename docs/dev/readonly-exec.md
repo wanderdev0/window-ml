@@ -854,7 +854,7 @@ that reads only the run and compiles views is answered in the worker with no car
 - **One reader, one server.** Both routes read the call's forms with `viewCallArgs` (`src/view/view-call.ts`; the isolated world embeds its source), by
   own data properties, so the host is handed strings and never an object of the script's. Both then ask the same server (`execViews`,
   `sw-view-exec.ts`, over `isoServer`), so a refusal, a failed compile's `{ errors, more }`, the note for a failure the script dropped and the
-  step's `views` are the approved exec's. A tab privacy mode has covered meanwhile compiles nothing on either.
+  step's `views` are the approved exec's. A run privacy mode has covered meanwhile compiles nothing on either.
 - **Halting.** Each call is counted and charged BEFORE it runs, in the facade (`mlFacade`, `readonly-exec/policy.ts`; the figures are in `limits.ts`): `VIEW_COMPILE_STEPS` (500), `VIEW_STEPS_PER_TEMPLATE_CHAR` (40) for each character of the
   template up to the compile's own cap of 8,000, and the value's size at `HOST_CHARS_PER_STEP`. The size is known without reading the value
   (`boundSize`), because what a view binds is bounded: 12,000 characters of JSON, or 200 rows of a table. A stored text whose byte count alone puts it past that is refused unread.

@@ -1752,9 +1752,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 ? surveyTail({ cell: { runId, key: `survey-${seqBase + call.seq}`, signal: abortCtl.signal }, step: { step: call.step, seq: call.seq }, tokens: sessionTokens(runId) })
                 : undefined;
             // ml.view.compile, for a script that names ml.view: this run's own outputs, minted at this step as an approved exec's are. What it
-            // makes is kept only for an answered survey (below). A tab covered meanwhile compiles nothing, as in the isolated route's channel.
+            // makes is kept only for an answered survey (below). A run covered meanwhile compiles nothing, as in the isolated route's channel.
             const views = typeof args.js === "string" && call && byWorker() && execNames(args.js).view ? stepViews(call.seq) : undefined;
-            const viewGate = async (): Promise<string | null> => !isNoTab(tabId) && await tabCovered(tabId) ? PRIVACY_REFUSAL : null;
+            const viewGate = async (): Promise<string | null> => !isNoTab(tabId) && await runCovered(runId, tabId) ? PRIVACY_REFUSAL : null;
             // The prompt's own condition for naming `ml.sh` (a run the worker built, offered it at its start): a budget trip then names it.
             const shellOffered = byWorker() && !!p.shell;
             // What the survey's members serve reaches it faked (ruling 133), with this run's session's fakes.
