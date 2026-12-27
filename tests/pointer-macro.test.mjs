@@ -128,6 +128,50 @@ test("an object or a block inside ${…} does not end it", () => {
     ]) agrees(s);
 });
 
+/** A repeatable source of scripts: nested statements and expressions, with pointers as code and inside regex literals. */
+const scripts = (seed) => {
+    const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const pick = (a) => a[Math.floor(next() * a.length)];
+    const expr = (d) => {
+        if (d <= 0) return pick(["a", "1", "'s'", "`t`", "this", PTR, `/${PTR}/`, `/[/]${PTR}/g`]);
+        const e = () => expr(d - 1), s = () => stmt(d - 1);
+        return pick([
+            () => `${e()} / ${e()}`, () => `${e()} + ${e()}`, () => `(${e()})`, () => `[${e()}, ${e()}]`, () => `(a ?? ${e()})`,
+            () => `({ k: ${e()}, m() { ${s()} } } / ${PTR})`, () => `(${e()} ? ${e()} : ${e()})`, () => `typeof ${e()}`,
+            () => `(x => ${e()})`, () => `f(x => { ${s()} })`, () => `(function () { ${s()} } / ${e()})`,
+            () => `(async function g() { ${s()} } / ${PTR})`, () => `(class { m() { ${s()} } } / ${PTR})`,
+            () => `(class A extends B { p = {} / ${PTR}; } / ${PTR})`, () => `\`x\${${e()}}y\``, () => `\`\${{ k: ${e()} } / ${PTR}}\``,
+            () => `a.in / ${e()}`, () => `a++ / ${e()}`, () => `a?.b / ${e()}`, () => `(${PTR} in ${e()})`,
+        ])();
+    };
+    const stmt = (d) => {
+        if (d <= 0) return pick(["a;", ";", `${PTR};`, `/${PTR}/.test(a);`]);
+        const e = () => expr(d - 1), s = () => stmt(d - 1), re = `/${PTR}/.test(a);`;
+        return pick([
+            () => `x = ${e()};`, () => `${s()} ${s()}`, () => `{ ${s()} } ${re}`, () => `if (${e()}) { ${s()} } else ${s()}`,
+            () => `for (const { q } of ${e()}) ${s()}`, () => `while (a) { ${s()} } ${re}`, () => `do { ${s()} } while (a);`,
+            () => `function h(z = {}) { ${s()} } ${re}`, () => `class K { m() { ${s()} } get v() { return ${e()}; } } ${re}`,
+            () => `try { ${s()} } catch { ${s()} } ${re}`, () => `try { ${s()} } catch (e) { } finally { ${s()} } ${re}`,
+            () => `switch (a) { case ${e()}: { ${s()} } ${re} default: ${s()} }`, () => `const { r = ${e()} } = ${e()};`,
+            () => `x = a ? { k: 1 } : { k: 2 } / ${PTR};`,
+        ])();
+    };
+    return () => stmt(3);
+};
+
+test("generated scripts: the macro and the parser agree on every pointer", () => {
+    const next = scripts(7);
+    let read = 0;
+    for (let i = 0; i < 3000; i++) {
+        const src = next();
+        let want;
+        try { want = codePlaces(src); } catch { continue; }   // the generator may write what the grammar refuses
+        assert.deepEqual(expandedPlaces(src), want, src);
+        if (src.includes(PTR)) read++;
+    }
+    assert.ok(read > 1500, `only ${read} scripts were read`);
+});
+
 /* ------------------------- the bookkeeping ------------------------- */
 
 test("source with no pointer is returned UNCHANGED and untouched", () => {

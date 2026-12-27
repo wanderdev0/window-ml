@@ -49,55 +49,117 @@ export function pointerEnd(src: string, at: number): number | null {
 }
 
 /** Words after which an expression begins, so a `/` starts a regex literal. */
-const BEFORE_EXPRESSION = new Set(["return", "typeof", "instanceof", "in", "void", "delete", "throw", "new", "case", "do", "else", "await", "yield"]);
+const BEFORE_EXPRESSION = new Set(["return", "typeof", "instanceof", "in", "void", "delete", "throw", "new", "case", "extends", "await", "yield"]);
+/** Words after which a statement or a block begins. */
+const BEFORE_STATEMENT = new Set(["do", "else", "try", "finally", "catch"]);
+/** Words after which a `{` opens a pattern, which closes as an object does. */
+const DECLARES = new Set(["const", "let", "var"]);
 /** Words whose parenthesis is a head, with a statement after it: `if (x) /re/.test(s)`. */
 const HEADS = new Set(["if", "while", "for", "with"]);
 const WORD = /[\p{ID_Continue}$\u200c\u200d]+/uy;
 
+/** An open bracket of the code. */
+interface Frame {
+    kind: "template" | "block" | "object" | "class" | "(" | "[";
+    /** For a brace, whether a value ends where it closes: an object, or the body of a function or class that is an expression. */
+    value?: boolean;
+    /** For a parenthesis, the `if`, `while`, `for` or `with` it is the head of. */
+    head?: string;
+    /** The `?` in it whose `:` has not come. */
+    ternaries: number;
+    /** The `function` or `class` in it whose body has not opened, and whether it is an expression. */
+    pending?: { kind: "function" | "class"; value: boolean } | undefined;
+}
+
 /**
- * What the code before a `/` ends in, which decides whether it starts a regex literal or divides. Fed each token of the
- * code in turn, comments and spacing left out. Where only a parser could tell, it answers division.
+ * What the code before a place ends in, which decides whether a `/` there starts a regex literal or divides. Fed each token
+ * of the code in turn, comments and spacing left out. It knows statements from expressions, and no more of the grammar.
  */
 class Before {
-    /** The last token: a punctuator, a word, or "value" for a literal. Empty at the start. */
-    private last = "";
+    /** The last token: a punctuator, a word, or "value". Where a statement begins it is ";", where an expression does "(". */
+    private last = ";";
     /** Whether the last token ends a value, so a `/` after it divides. */
     private value = false;
-    /** For each open parenthesis, whether it is the head of an `if`, `while`, `for` or `with`. */
-    private readonly heads: boolean[] = [];
+    /** Whether a value stood before the last punctuator. */
+    private wasValue = false;
+    private readonly frames: Frame[] = [{ kind: "block", ternaries: 0 }];
+
+    private get frame(): Frame { return this.frames[this.frames.length - 1]; }
 
     /** Whether a `/` here starts a regex literal. */
-    get regex(): boolean { return !this.value && (this.last === "" || BEFORE_EXPRESSION.has(this.last) || "([{;,=:!&|?+-*%~^<>)}".includes(this.last)); }
+    get regex(): boolean { return !this.value && (BEFORE_EXPRESSION.has(this.last) || BEFORE_STATEMENT.has(this.last) || "([;,=:!&|?+-*/%~^<>".includes(this.last)); }
+
+    /** Whether the brace that closes here is the end of a template's `${`. */
+    get inTemplate(): boolean { return this.frame.kind === "template"; }
 
     /** A string, a template, a regex or an expanded pointer. */
     literal(): void { this.last = "value"; this.value = true; }
 
+    /** A template's `${`: an expression begins. */
+    interpolation(): void { this.frames.push({ kind: "template", ternaries: 0 }); this.begin("("); }
+
+    /** The `}` of a template's `${`: back in the template's text. */
+    endInterpolation(): void { this.frames.pop(); }
+
+    private begin(as: ";" | "("): void { this.last = as; this.value = false; }
+
     word(w: string): void {
         // `a.return / 2` reads a property.
-        const property = this.last === ".";
-        this.last = property ? "value" : w;
-        this.value = property || !BEFORE_EXPRESSION.has(w);
+        if (this.last === ".") return this.literal();
+        // `for await (…)` is a `for` head.
+        if (w === "await" && this.last === "for") return;
+        // One where a statement begins is a declaration; one after a value begins a statement on a new line.
+        if (w === "function" || w === "class") {
+            this.frame.pending = { kind: w, value: !this.value && this.last !== ";" && !BEFORE_STATEMENT.has(this.last) && this.last !== "async" };
+        }
+        const of = w === "of" && this.value && this.frame.head === "for";
+        // `async` is a value by itself; before `function` it leaves the function what it was.
+        if (w === "async" && !this.value && this.last !== ";") { this.last = "async expression"; this.value = false; return; }
+        this.last = of ? "(" : w;
+        this.value = !of && w !== "async" && !BEFORE_EXPRESSION.has(w) && !BEFORE_STATEMENT.has(w);
     }
 
-    /** Whether a `{` here opens a block rather than an object: a statement stands before it, or a head. */
-    get block(): boolean { return ["", ";", ")", "{", "}", "else", "do", "try", "finally"].includes(this.last); }
-
-    /**
-     * One character of punctuation.
-     * @param c the character
-     * @param block for a `}`, whether it closes a block
-     */
-    punctuator(c: string, block = false): void {
+    /** One character of punctuation other than a template's own. */
+    punctuator(c: string): void {
+        const f = this.frame;
+        if (c === "{") return this.open();
+        if (c === "}" || c === ")" || c === "]") {
+            if (this.frames.length > 1) this.frames.pop();
+            if (c === "}" ? f.value : !f.head) return this.literal();
+            return this.begin(";");
+        }
         // `a++ / 2` divides: after a value, `++` and `--` leave one.
-        if ((c === "+" || c === "-") && this.last === c && this.wasValue) { this.literal(); return; }
+        if ((c === "+" || c === "-") && this.last === c && this.wasValue) return this.literal();
+        if (c === "(" || c === "[") {
+            this.frames.push({ kind: c, ternaries: 0, ...(c === "(" && HEADS.has(this.last) ? { head: this.last } : {}) });
+            return this.begin("(");
+        }
         this.wasValue = this.value;
-        if (c === "(") this.heads.push(HEADS.has(this.last));
-        this.value = c === ")" ? !this.heads.pop() : c === "}" ? !block : c === "]";
+        this.value = false;
+        if (c === "?") f.ternaries++;
+        // `??` and `?.` are no ternary.
+        if ((c === "?" || c === ".") && this.last === "?") f.ternaries = Math.max(0, f.ternaries - (c === "?" ? 2 : 1));
+        if (c === ":" && f.ternaries) f.ternaries--;
+        // A label or a `case`: a statement follows.
+        else if (c === ":" && f.kind === "block") return this.begin(";");
+        if (c === ";") f.ternaries = 0;
+        if (";,:=".includes(c)) f.pending = undefined;
         this.last = c;
     }
 
-    /** Whether a value stood before the last punctuator. */
-    private wasValue = false;
+    /** A `{`: a block, an object, or the body of a function or a class. */
+    private open(): void {
+        const f = this.frame, body = this.last !== "extends" ? f.pending : undefined;
+        if (body) {
+            f.pending = undefined;
+            this.frames.push({ kind: body.kind === "class" ? "class" : "block", value: body.value, ternaries: 0 });
+            return this.begin(";");
+        }
+        // After a value: a method's body, a head's block, or a block on a new line. An arrow's body is left a value.
+        const block = (this.value && !DECLARES.has(this.last)) || this.last === ";" || BEFORE_STATEMENT.has(this.last) || (f.kind === "class" && this.last !== "=");
+        this.frames.push({ kind: block || this.last === ">" ? "block" : "object", value: !block, ternaries: 0 });
+        this.begin(block || this.last === ">" ? ";" : "(");
+    }
 }
 
 /**
@@ -127,11 +189,10 @@ export function expandPointers(src: string): ExpandResult {
 
     let out = "";
     const expansions: PointerExpansion[] = [];
-    // What each open brace is: `${` pushes back into code and its own `}` returns to the template, so an object or a
-    // block inside it has to be counted too.
-    const stack: ("template" | "block" | "object")[] = [];
     const before = new Before();
-    let i = 0;
+    // A hashbang line is a comment.
+    let i = src.startsWith("#!") ? (src.indexOf("\n") + 1 || src.length) : 0;
+    out += src.slice(0, i);
     while (i < src.length) {
         const c = src[i];
         // --- comments ---
@@ -175,21 +236,21 @@ export function expandPointers(src: string): ExpandResult {
             for (; j < src.length; j++) {
                 if (src[j] === "\\") { out += src.slice(j, j + 2); j++; continue; }
                 if (src[j] === "`") { out += "`"; j++; before.literal(); break; }
-                if (src[j] === "$" && src[j + 1] === "{") { out += "${"; j += 2; stack.push("template"); before.punctuator("{"); break; }
+                if (src[j] === "$" && src[j + 1] === "{") { out += "${"; j += 2; before.interpolation(); break; }
                 out += src[j];
             }
             i = j;
             continue;
         }
-        if (c === "}" && stack.at(-1) === "template") {
+        if (c === "}" && before.inTemplate) {
             // Back into the template that opened this `${`.
-            stack.pop();
+            before.endInterpolation();
             out += "}";
             let j = i + 1;
             for (; j < src.length; j++) {
                 if (src[j] === "\\") { out += src.slice(j, j + 2); j++; continue; }
                 if (src[j] === "`") { out += "`"; j++; before.literal(); break; }
-                if (src[j] === "$" && src[j + 1] === "{") { out += "${"; j += 2; stack.push("template"); before.punctuator("{"); break; }
+                if (src[j] === "$" && src[j + 1] === "{") { out += "${"; j += 2; before.interpolation(); break; }
                 out += src[j];
             }
             i = j;
@@ -216,8 +277,7 @@ export function expandPointers(src: string): ExpandResult {
             out += word; i += word.length;
             continue;
         }
-        if (c === "{") stack.push(before.block ? "block" : "object");
-        if (!/\s/.test(c)) before.punctuator(c, c === "}" && stack.pop() === "block");
+        if (!/\s/.test(c)) before.punctuator(c);
         out += c; i++;
     }
     return { code: out, expansions };
