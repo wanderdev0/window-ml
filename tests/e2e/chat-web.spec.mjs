@@ -6789,6 +6789,49 @@ test("a detached task's ask on the chat page draws Approve and Deny and no Deny-
     await page.close();
 });
 
+// The arrow is on the line the cell is STOPPED on (`ask.at`), the box on the call. In a long cell the two are far apart, and the
+// card's own code box, not the transcript, brings the arrow into view.
+test("a long detached cell: the whole code opens at the line it is stopped on, follows it, and the transcript does not move", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    const lines = ["import asyncio", "job = ml.sh.run(['make', 'report'])", ...Array.from({ length: 50 }, (_, i) => `rows_${i} = [${i}, ${i + 1}]`), "await asyncio.sleep(5)", "print('still working')", "report = await job"];
+    const at = (line, text) => ({ line, col: lines[line - 1].indexOf(text), endLine: line, endCol: lines[line - 1].indexOf(text) + text.length });
+    const say = (stop) => page.evaluate(([k, code, site, stop]) => {
+        const hash = k.split(":").pop(), now = Date.now();
+        globalThis.__first ??= now;
+        const base = (n, extra) => ({ id: `${hash}-long${n}`, ts: globalThis.__first + n, save: true, session: { hash, turn: 1 }, ...extra });
+        if (globalThis.__first === now) {
+            globalThis.__chatFake.emit(k, base(1, { kind: "agent-step", step: 3, seq: 7, localStep: 2, tool: "python_exec", arguments: { code }, renderIn: { type: "python-in", mode: "script", code }, result: "detached: running as task t1", approval: "sandbox" }));
+            globalThis.__chatFake.emit(k, base(2, { kind: "agent-result", summary: "Started the report.", steps: 3, hitCap: false }));
+        }
+        globalThis.__chatFake.emit(k, base(3, { kind: "agent-task-ask", ask: { id: "a000000000000000000000001", kind: "sh", site, at: stop, state: "pending", raisedAt: globalThis.__first,
+            facts: { argv: ["make", "report"], program: { path: "/usr/bin/make", inRoot: false }, cwd: { path: "/w/proj", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false,
+                effects: "unknown", described: false, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" },
+            task: { id: "t1", step: 3, localStep: 2, seq: 7, detachedAt: globalThis.__first - 60_000 }, expiresAt: globalThis.__first + 300_000 } }));
+    }, [WAITING, lines.join("\n"), at(2, "ml.sh.run(['make', 'report'])"), stop]);
+    await say(at(53, "await asyncio.sleep(5)"));
+    const card = page.locator(".task-ask-deck .task-ask-card"), pre = card.locator("pre.code"), arrow = card.locator(".cline-pause-arrow");
+    await expect(card.locator(".site-box").first(), "the excerpt is round the call").toBeVisible();
+    await expect(arrow, "the stop is outside the excerpt").toHaveCount(0);
+    if (process.env.PAUSE_SHOTS) await card.screenshot({ path: `${process.env.PAUSE_SHOTS}/arrow-1-excerpt.png` });
+    /** Where every scroller round the card stands. */
+    const outside = () => pre.evaluate((el) => { const tops = []; for (let n = el.parentElement; n; n = n.parentElement) if (n.scrollHeight > n.clientHeight + 1) tops.push(n.scrollTop); return tops.concat([...document.querySelectorAll(".chat-transcript")].map((e) => e.getBoundingClientRect().top)); });
+    await card.getByRole("button", { name: "Show the whole cell" }).click();
+    /** The marked line's number, and whether its row is inside the code box. */
+    const marked = () => pre.evaluate((el) => { const row = el.querySelector(".cline-pause-arrow")?.closest(".cline"), r = row?.getBoundingClientRect(), b = el.getBoundingClientRect(); return row ? [row.querySelector(".lno").textContent, r.top >= b.top && r.bottom <= b.bottom] : null; });
+    await expect.poll(marked).toEqual(["53", true]);
+    expect(await pre.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+    if (process.env.PAUSE_SHOTS) await card.screenshot({ path: `${process.env.PAUSE_SHOTS}/arrow-2-whole-cell.png` });
+    const before = await outside();
+    await say(at(55, "await job"));
+    await expect.poll(marked).toEqual(["55", true]);
+    expect(await outside(), "nothing round the code box moves").toEqual(before);
+    await say(null);
+    await expect(arrow, "running: no arrow").toHaveCount(0);
+    await expect(card.locator(".site-box").first()).toBeAttached();
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
 // The deck's count and arrows exist only at two or more cards, drawn in each card's top-right corner out of its flow
 // (CardDeck's DeckHead, ui-kit.tsx, drawn INSIDE each card; sidebar.css `.task-ask-deck-head`): the second card's arrival moves nothing under the pointer.
 
