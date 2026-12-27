@@ -449,6 +449,7 @@ exports record every ask with its facts and its outcome.
 draws nothing else of them: a call that failed the script reads on the step's red dot, and one the script caught leaves
 it green. The opened step holds the lines of those that no longer wait, a detached cell's included, in one fold that
 starts shut; a call's ask (`ml.sh`) is a row of the step's footer of calls instead.
+Whether a step failed is one answer, `stepHasFailed` (format.ts): its result's text, or the error on its Out block.
 
 **Agent runs in the debug sidebar.** `ml.agent` emits its own debug-event kinds
 (not `chat`): `agent` (run start: task + model), `agent-step` (a thought OR a tool

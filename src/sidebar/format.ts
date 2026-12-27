@@ -3,6 +3,7 @@
 // the code-gutter line splitter. Extracted from app.tsx; highlight.js language
 // registration lives here so highlighting is self-contained.
 
+import type { RenderDescriptor } from "../contract";
 import { MIDLINE_FENCE, replaceFences } from "./md-fence";
 import hljs from "highlight.js/lib/core";
 import json from "highlight.js/lib/languages/json";
@@ -395,3 +396,19 @@ export function mdInline(src: string, addr?: (address: string) => string | null,
 /** Did this tool call FAIL, read off the model-facing result text. Biased toward "failed": a false
  *  positive withholds a citation token, a false negative would cite an ERROR as an answer. */
 export const toolFailed = (result?: string): boolean => !!result && /^(Error:|Denied)/.test(result.startsWith(PAGE_WORLD_HEAD + "\n") ? result.slice(PAGE_WORLD_HEAD.length + 1) : result);
+
+/**
+ * Did this STEP fail: the one answer every red dot and failed count reads. The result's text ({@link toolFailed}), or
+ * the error its Out block holds, since a raised Python cell reads `Python error:` (with any note before it) and a script
+ * that logged before it threw opens on `console:`. An error the script caught is on neither, so that step did not fail.
+ * A detached call's own end is the task's to say (step-tasks.ts). Not the test that withholds a citation token, which the
+ * agent loop makes itself.
+ * @param st the step
+ */
+export function stepHasFailed(st: { tool?: string; result?: string; renderOut?: RenderDescriptor }): boolean {
+    const out = st.renderOut;
+    return toolFailed(st.result)
+        || ((out?.type === "python-out" || out?.type === "exec-out") && !!out.error)
+        // A step that arrived without its Out block still says it in the words a Python cell's failure starts with.
+        || (st.tool === "python_exec" && !!st.result?.startsWith("Python error:"));
+}
