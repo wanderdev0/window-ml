@@ -849,8 +849,8 @@ const r = await ml.view.compile({ template, tokens: [handle], name });  // the s
   JavaScript. When every JSX element in the script is the whole body of an arrow function, not `async`, that is the
   template argument, or the `template` property, of a direct `ml.view.compile` call, and the script with each such arrow
   written as a string parses, the worker reads each such arrow as the string of its own source, before anything judges
-  the script. All such calls in a script are rewritten or none is. A pointer that expanded inside a template's range
-  means no rewrite, and a run a page built gets none. What is judged, shown on the card and run is the script with the
+  the script. All such calls in a script are rewritten or none is. A pointer written anywhere in a template's range,
+  a comment or a string there included, means no rewrite, and a run a page built gets none. What is judged, shown on the card and run is the script with the
   strings; the card, the log and the exports also carry the script as written, marked as rewritten. The range is found
   by a parser, never by a pattern, and becomes one JSON-escaped string literal, so nothing in it runs. Blank space after
   the literal keeps what follows on its line and column. The view compiler judges the string as it judges any template:
