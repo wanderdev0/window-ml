@@ -5,10 +5,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { oneShotRequest } from "../src/ml/ml-chat.ts";
 import { hintSession } from "../src/contract/contract-run.ts";
 import { NOT_SHOWING } from "../src/sw/sw-capture.ts";
+import { PRIVACY_REFUSAL } from "../src/sw/sw-privacy.ts";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -150,6 +152,26 @@ test("an answer that is not the shell's shape is refused rather than read as no 
 test("an extension surface covering most of the viewport (the image viewer) is refused with a sentence, not masked into a grey image", async () => {
     const { wv } = world({ cdp: false, onTabMessage: async () => ({ vw: 800, vh: 600, rects: [{ x: 0, y: 0, w: 800, h: 600, kind: "lightbox" }] }) });
     await assert.rejects(wv.workerShot(3), /image viewer is open over the page: close it \(Esc\)/);
+});
+
+test("a shot of a run whose page is held once the capture is taken is refused with the fixed sentence, on both capture paths", async () => {
+    const SALT = "a".repeat(64), PAGE = "https://run.example/report";
+    const holding = (url) => ({ privacyModeSalt: SALT, privacyMode: { all: false, tabs: [77], urls: { 77: createHash("sha256").update(`${SALT}\n${url}`).digest("hex") }, pending: [] } });
+    for (const cdp of [false, true]) for (const [held, refused] of [["https://other.example/x", false], [PAGE, true]]) {
+        let bg, taken = 0;
+        const cover = () => { taken++; bg.setLocal(holding(held)); };
+        const w = world({
+            cdp, onTabMessage: async () => NO_UI,
+            onDebuggerCommand: (m) => { if (m !== "Page.captureScreenshot") return undefined; cover(); return { data: OWN_PNG }; },
+            onCaptureTab: async () => { cover(); return dataUrl(OWN_PNG); },
+        });
+        bg = w.bg;
+        bg.commit(3, { documentId: "doc-3", url: PAGE });
+        w.wv.seedRun("run-1", 3);
+        const got = await w.wv.workerShot(3, { runId: "run-1" }).then((s) => s.dataUrl, (e) => e.message);
+        assert.equal(taken, 1, `cdp=${cdp}: control, the capture was taken`);
+        assert.equal(got, refused ? PRIVACY_REFUSAL : dataUrl(OWN_PNG), `cdp=${cdp}, held ${held}`);
+    }
 });
 
 // --- workerVisionChat: the page's request, sent by the worker, counted into the run ---

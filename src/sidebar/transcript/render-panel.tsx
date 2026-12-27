@@ -1595,8 +1595,9 @@ export function RanFor({ live, ms, since, remote, limit }: { live?: boolean; ms?
     const boot = remote?.bootMs;
     if (boot != null) return (
         <div class="r-ranfor" {...cursorTipPlain(`${fmtDur(boot)} starting the Python sandbox (downloading the runtime and its packages — once per session), then ${fmtDur(remote!.durationMs)} actually running your code. This call paid for the cold start; later ones will not.`)}>
-            ran in {fmtDur(ms)} — <b class="r-ranfor-part">{fmtDur(boot)}</b> cold start,{" "}
-            <b class="r-ranfor-part">{fmtDur(remote!.durationMs)}</b> script
+            {/* One span, so a stylesheet can set something beside the whole sentence (chat.css, the pointer chip). */}
+            <span>ran in {fmtDur(ms)} — <b class="r-ranfor-part">{fmtDur(boot)}</b> cold start,{" "}
+            <b class="r-ranfor-part">{fmtDur(remote!.durationMs)}</b> script</span>
         </div>
     );
     return <div class="r-ranfor">ran in {fmtDur(ms)}</div>;
