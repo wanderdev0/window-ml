@@ -1935,8 +1935,8 @@ Approve and Deny, the vocabulary of every other ask card, and a third button.
   default (`foldFacts`, src/sidebar/transcript/fact-fold.ts); a fact with an unknown name, or a value of another type,
   stays visible. The host row stays visible when the address does not write its host plainly (a user name, a port, a
   non-ASCII or `xn--` name, a trailing dot), when it holds, after its host, a mark a URL parser could take for a host
-  boundary (`@`, a second `//`, a backslash, or an escaped `@`, `/`, `\` or `:`), and when its `scheme://host` is too
-  long to stand on one line at the narrowest width. Opening Details answers nothing. It sits above the answers: the
+  boundary (`@`, a second `//`, a backslash, or an escaped `@`, `/`, `\` or `:`), when its `scheme://host` is too
+  long to stand on one line at the narrowest width, and for every method other than GET. Opening Details answers nothing. It sits above the answers: the
   transcript is kept at its end and the deck stands on its bottom, so what opens above the answers leaves them in
   place. In a transcript scrolled up it moves them, and their hold starts.
 - Buttons, their tips through `cursorTipOn`:
