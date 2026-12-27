@@ -226,6 +226,24 @@ test("HOST: a script that compiles and then leaves the dialect records nothing u
     assert.equal(q(only.steps.map((s) => s.views?.map((v) => v.name))), q([["once"]]), "control: the same script without the write leaves one");
 });
 
+test("HOST: a survey that compiles keeps its names, its view and its note, and the next exec reads what the compile answered", HT, async () => {
+    const BAD = "({ data }) => <Text>{data.missing}</Text>";
+    const r = await over("readonly", [
+        (h) => `const made = await ml.view.compile(${q(TPL)}, "${h}", { name: "kept" }); await ml.view.compile(${q(BAD)}, "${h}"); return made.view;`,
+        () => "made.view",
+        () => "delete made; return 1;",
+        () => "made.view",
+    ]);
+    assert.deepEqual(r.cards.map((c) => c.arguments?.js), ["made.view"], "only the read of the deleted name asks");
+    assert.equal(q(r.steps.map((s) => s.views?.map((v) => v.name) ?? null)), q([["kept"], null, null, null]));
+    const id = r.steps[0].views[0].view;
+    assert.match(id, /^@view:/);
+    assert.ok(valueIn(r.results[0]).startsWith(id), r.results[0]);
+    assert.match(r.results[0], /An ml\.view\.compile call in this exec did not compile/);
+    assert.ok(valueIn(r.results[1]).startsWith(id), r.results[1]);
+    assert.match(r.results[3], /^Error: /, "control: a deleted name is gone");
+});
+
 test("HOST: a script a budget stopped leaves no view, though calls before the stop compiled", HT, async () => {
     const r = await over("readonly", [(h) => `const t = ${q(TPL)}.padEnd(${VIEW_MAX_CHARS}, " "); for (const i of ml.range(100)) await ml.view.compile(t, "${h}"); return 1;`]);
     assert.equal(r.cards.length, 0);
