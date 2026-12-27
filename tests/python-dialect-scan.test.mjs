@@ -146,10 +146,8 @@ for (const [name, [code, method, type]] of Object.entries(ASKS))
         assert.ok(r.ask.startsWith(`not in dialect: attribute '${method}' of ${type}`), JSON.stringify(r));
     });
 
-// pin: Python compiles a call on a name the cell itself imported as a read, then a call, so it asks. The only texts a cell can import are os's and os.path's one-character constants.
-row("a direct call on a text the cell imported by name asks; through its module it runs", async () => {
-    assert.match((await once('from os import sep\nsep.find("/")')).ask, /attribute 'find' of str/);
-    assert.deepEqual(await once('import os\nos.sep.find("/")'), { ask: "", err: "", ran: "0" });
+row("a direct call on a text the cell imported runs, by name and through its module", async () => {
+    for (const code of ['from os import sep\nsep.find("/")', 'import os\nos.sep.find("/")']) assert.deepEqual(await once(code), { ask: "", err: "", ran: "0" }, code);
 });
 
 row("a direct call beside a held read in one cell is refused only where the name is held", async () => {
