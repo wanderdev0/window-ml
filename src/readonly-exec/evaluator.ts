@@ -98,6 +98,12 @@ function oneLevelRate(key: string, v: unknown): number {
     return HOST_COPY_ELEMENTS_PER_STEP;
 }
 
+const TYPED_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const typedName = Object.getOwnPropertyDescriptor(TYPED_PROTO, Symbol.toStringTag)!.get!, typedCount = Object.getOwnPropertyDescriptor(TYPED_PROTO, "length")!.get!;
+/** How many elements a typed array of any kind or realm has, read by the host's own getter, never by a name a page can
+ *  shadow. 0 for anything else, an ArrayBuffer and a DataView included: they have no elements a host call lists. */
+const typedLength = (o: object): number => typedName.call(o) === undefined ? 0 : typedCount.call(o) as number;
+
 /** One-level calls that keep a string argument WHOLE; every other one takes it apart, a character an element. */
 const KEEPS_TEXT = new Set(["of", "concat", "Array", "Object", "WeakSet", "WeakMap"]);
 
@@ -325,11 +331,19 @@ export class Evaluator {
      *  {@link MAX_EXPANDED}: that walk is what `JSON.stringify`, `flat` and every coercion of an array would do, and an
      *  array built by `d = [d, d]` forty times expands to 2^40. A cycle is not followed (stringify throws on it, and
      *  `join` prints it empty). Only arrays and plain objects are entered: anything else is one part. Iterative, so a
-     *  deep value cannot overflow the stack here. */
-    private expanded(v: unknown): { parts: number; named: number; chars: number } {
+     *  deep value cannot overflow the stack here. `elements`: count a typed array's elements too, for a host call that
+     *  is about to write each; without it a typed array is one part (the returned value, {@link checkExpands}). */
+    private expanded(v: unknown, elements = false): { parts: number; named: number; chars: number } {
         let parts = 0, named = 0, chars = 0;
         // Stop as soon as the walk alone would spend what is left of the budget: the refusal is the same either way.
         const cap = Math.min(MAX_EXPANDED, Math.max(0, this.fuel) * EXPANDED_PARTS_PER_STEP);
+        // Over what is LEFT of the budget is a `steps-left` stop; over the size a value may have at all is an `expanded` stop.
+        // Both are a ResourceStop the model reads; neither asks the person.
+        const overCap = (n: number): void => {
+            if (n <= cap) return;
+            if (cap < MAX_EXPANDED) throw new ResourceStop("steps-left", { budget: this.budget, left: this.fuel, shell: this.shell });
+            throw new ResourceStop("expanded");
+        };
         const onPath = new Set<object>();
         // A value, or LEAVE followed by the container being left (popped in that order).
         const stack: unknown[] = [v];
@@ -342,6 +356,7 @@ export class Evaluator {
             if (!(Array.isArray(x) || isWritableTarget(x)) && !coll) {
                 // A String object (a pointer's text) is its characters; anything else is one part, read no further.
                 if (isStringObject(x)) chars += String.prototype.valueOf.call(x).length;
+                else if (elements) { parts += typedLength(x); overCap(parts); }
                 continue;
             }
             if (onPath.has(x)) continue;
@@ -362,12 +377,7 @@ export class Evaluator {
                     : Object.keys(x).map((k) => Object.getOwnPropertyDescriptor(x, k)?.value);
             parts += kids.length;
             if (!Array.isArray(x) && !coll) named += kids.length;
-            // Over what is LEFT of the budget is a `steps-left` stop; over the size a value may have at all is an `expanded` stop.
-            // Both are a ResourceStop the model reads; neither asks the person.
-            if (parts > cap) {
-                if (cap < MAX_EXPANDED) throw new ResourceStop("steps-left", { budget: this.budget, left: this.fuel, shell: this.shell });
-                throw new ResourceStop("expanded");
-            }
+            overCap(parts);
             for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
             if (chars > MAX_EXPANDED_CHARS) throw new ResourceStop("expanded-chars");
         }
@@ -378,7 +388,7 @@ export class Evaluator {
     private expands(v: unknown): void {
         if (typeof v === "string") { this.tick(Math.floor(v.length / HOST_CHARS_PER_STEP)); return; }
         if (v === null || typeof v !== "object") return;
-        const { parts, named, chars } = this.expanded(v);
+        const { parts, named, chars } = this.expanded(v, true);
         // A member read by its NAME costs about twice an element, so an object's are counted again.
         this.tick(Math.floor((parts + named) / EXPANDED_PARTS_PER_STEP) + Math.floor(chars / HOST_CHARS_PER_STEP));
     }
@@ -403,12 +413,12 @@ export class Evaluator {
         else if ((key === "from" || key === "all" || key === "allSettled") && !isTable(v)) n = Math.max(n, Math.min(this.arrayLikeLength(v), MAX_COLLECTION));
         this.tick(Math.floor(n / oneLevelRate(key, v)) + Math.floor(chars / HOST_SCAN_CHARS_PER_STEP));
     }
-    /** How many elements `Array.from`, `Promise.all` and `allSettled` take out of what is not an array, a Set or a Map: a DOM collection's or a token list's
+    /** How many elements `Array.from`, `Promise.all` and `allSettled` take out of what is not an array, a Set or a Map: a DOM collection's, a token list's or a typed array's
      *  `length`, or the script's own `length` property where it is a number or text. 0 for anything else. May be over
      *  {@link MAX_COLLECTION}, which the call site refuses before the host builds anything. */
     private arrayLikeLength(v: object): number {
         const len = isDomCollection(v, this.isTokenList) || this.isTokenList(v) ? (v as ArrayLike<unknown>).length
-            : Object.getOwnPropertyDescriptor(v, "length")?.value;
+            : typedLength(v) || Object.getOwnPropertyDescriptor(v, "length")?.value;
         const n = typeof len === "number" || typeof len === "string" ? Number(len) : 0;
         return n > 0 ? n : 0;
     }

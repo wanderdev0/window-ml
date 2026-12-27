@@ -172,6 +172,69 @@ test("counting the names of an argument reads none of them", async () => {
     assert.equal(ran, 0);
 });
 
+// --- a typed array, in every call that takes one ---
+
+const TYPED = { bytes: new Uint8Array(KIND_N), clamped: new Uint8ClampedArray(KIND_N), shorts: new Int16Array(KIND_N), floats: new Float64Array(KIND_N), bigints: new BigInt64Array(KIND_N) };
+const chargeOf = async (op, v) => {
+    const none = await spend("return 1;", { globals: { v } }), one = await spend(`${op}; return 1;`, { globals: { v } });
+    return { steps: one.steps - none.steps, error: one.error };
+};
+
+test("a host call that walks its argument charges a typed array's elements, at any depth", async () => {
+    const low = [];
+    for (const [kind, v] of Object.entries(TYPED)) for (const op of ["JSON.stringify(v)", "JSON.stringify([v])", "JSON.stringify({ a: { b: [v] } })", "console.log(v)", "Object.fromEntries([['a', v]])", "[v].flat()"]) {
+        const { steps } = await chargeOf(op, v);   // a bigint cannot be stringified: the call throws after it was charged
+        if (steps < KIND_N / 16) low.push(`${op} of ${kind}: ${steps}`);
+    }
+    assert.deepEqual(low, []);
+    // One array held twice is walked twice.
+    const { steps } = await chargeOf("JSON.stringify([v, v])", TYPED.bytes);
+    assert.ok(steps >= 2 * KIND_N / 16, `twice: ${steps}`);
+});
+
+test("a one-level call charges a typed array the elements it takes, and one that takes none one call", async () => {
+    const low = [];
+    for (const [kind, v] of Object.entries(TYPED)) {
+        for (const [op, rate] of [["Object.keys(v)", 8], ["Object.values(v)", 4], ["Object.entries(v)", 4], ["Object.assign({}, v)", 4], ["Object.assign([], v)", 4], ["await Promise.all(v)", 8], ["await Promise.allSettled(v)", 4], ["[...v]", 1], ["({ ...v })", 1], ["Array.of(...v)", 1]]) {
+            const { steps, error } = await chargeOf(op, v);
+            assert.equal(error, null, `${op} of ${kind}: ${error}`);
+            if (steps < KIND_N / rate) low.push(`${op} of ${kind}: ${steps} of ${KIND_N / rate}`);
+        }
+        // Kept whole: nothing of it is read.
+        for (const op of ["Array.of(v)", "[].concat(v)", "new Array(v)", "new Object(v)"]) assert.ok((await chargeOf(op, v)).steps < 10, `${op} of ${kind}`);
+        // Never reaches the host: the script did not build it.
+        for (const op of ["Array.from(v)", "new Set(v)", "new Map(v)", "new WeakSet(v)", "new WeakMap(v)"]) assert.match(String((await chargeOf(op, v)).error?.message), /an iterable the script did not build/, `${op} of ${kind}`);
+    }
+    assert.deepEqual(low, []);
+});
+
+test("an ArrayBuffer and a DataView have no elements a host call lists, and are charged one part", async () => {
+    for (const v of [new ArrayBuffer(KIND_N), new DataView(new ArrayBuffer(KIND_N))])
+        for (const [op, out] of [["JSON.stringify(v)", "{}"], ["Object.keys(v).length", 0], ["Object.entries(v).length", 0], ["JSON.stringify([v])", "[{}]"]]) {
+            const r = await spend(`return ${op};`, { globals: { v } });
+            assert.equal(r.value, out, op);
+            assert.ok(r.steps < 20, `${op}: ${r.steps}`);
+        }
+});
+
+test("a typed array whose own names hide its length is counted by its elements", async () => {
+    const v = Object.defineProperty(new Uint8Array(KIND_N), "length", { value: 1 });
+    const { steps, error } = await spendOn(v, "JSON.stringify(v); return 1;");
+    assert.equal(error, null, String(error));
+    assert.ok(steps >= KIND_N / 16, `${steps} steps`);
+});
+
+test("a script that returns a typed array over the size a host call may walk is still answered", async () => {
+    // pin: a returned value is not charged by the element. It is serialised once, after the script has ended, so no loop
+    // repeats it, and `formatReadonlyExec` cuts the text to OUTPUT_CAP.exec before the model reads it. A host call can be
+    // repeated in a loop, so there the elements are charged and the walk's size limit applies.
+    const v = new Uint8Array(5_000_001);
+    const back = await spend("return v;", { globals: { v } });
+    assert.equal(back.error, null, String(back.error));
+    assert.equal(back.value.length, 5_000_001);
+    assert.equal((await spend("JSON.stringify(v); return 1;", { globals: { v } })).error?.name, "ResourceStop");
+});
+
 // --- a raised charge, attacked ---
 
 const REPRICED = ["Array(900000)", "new Array(900000)", "Object.assign({}, objData)", "Object.entries(objData)", "Promise.allSettled(numsData)", "numsData.entries()", "[1].forEach(() => { const [a, ...b] = numsData; })", "new Set(numsData)", "console.log(text)"];
