@@ -17,8 +17,8 @@ export const PART_MARGIN_MS = 10_000;
 
 /** Folders a new file in no commit may be in when a run is sent by itself; one anywhere else keeps the run here. */
 export const NEW_FILES_UNDER = Object.freeze(["src/", "tests/", "scripts/", "docs/"]);
-/** Test files that do not end inside the box's limit for a part: a run that names one, or a genre with one, stays here. */
-export const TOO_LONG_FOR_PART = Object.freeze(["redteam-python-callers.test.mjs", "redteam-xlsx-preview.test.mjs"]);
+/** Test files that come too near the box's limit for a part, or pass it: a run that names one, or a genre with one, stays here. */
+export const TOO_LONG_FOR_PART = Object.freeze(["redteam-python-callers.test.mjs"]);
 
 /** Why a run stays in a worktree marked `never`. */
 export const NEVER_LEAVES = "testslot.box keeps this worktree's runs here";
@@ -149,7 +149,7 @@ export function partPlan({ names, cwd, table, remoteHeads = defaultRemoteHeads }
     if (named.refused) return { stays: named.refused };
     const only = named.only.split(" "), files = only.flatMap((n) => (n.startsWith("tests/") ? [n.slice(6)] : table.GENRES[n].files ?? []));
     const long = files.find((f) => TOO_LONG_FOR_PART.includes(f));
-    if (long) return { stays: `tests/${long} does not end inside the box's limit for a part` };
+    if (long) return { stays: `tests/${long} may not end inside the box's limit for a part` };
     const head = ask(cwd, ["rev-parse", "HEAD"]).out.trim();
     if (!/^[0-9a-f]{40}$/.test(head)) return { stays: "not a git checkout" };
     const heads = remoteHeads(cwd);

@@ -120,9 +120,9 @@ test("partPlan: each condition that keeps a run here, and a clean pushed commit 
     assert.equal(partPlan({ names: ["a.test.mjs"], cwd: c.main, table: TABLE, remoteHeads: () => assert.fail("the remote was asked") }).stays, NEVER_LEAVES);
 });
 
-test("partPlan: a file that does not end inside the box's limit keeps the run here, named or through its genre", (t) => {
+test("partPlan: a file that may not end inside the box's limit keeps the run here, named or through its genre", (t) => {
     const c = clone(t), long = TOO_LONG_FOR_PART[0], table = { ALL: ["a.test.mjs", ...TOO_LONG_FOR_PART], GENRES: { slow: { files: ["a.test.mjs", long] }, quick: { files: ["a.test.mjs"] } } };
-    for (const f of TOO_LONG_FOR_PART) assert.match(planned(c.main, [c.sha], ["a.test.mjs", f], table).stays, /does not end inside the box's limit/);
+    for (const f of TOO_LONG_FOR_PART) assert.match(planned(c.main, [c.sha], ["a.test.mjs", f], table).stays, /may not end inside the box's limit/);
     assert.ok(planned(c.main, [c.sha], ["slow"], table).stays.includes(long));
     assert.equal(planned(c.main, [c.sha], ["quick"], table).only, "quick");
 });
