@@ -141,5 +141,7 @@ test("a stored policy holding a string escape gives JavaScript's answer, and one
     // Broken: an allow is no opinion, a deny asks.
     assert.equal((await load([rec("pol-oct-allow", "allow", String.raw`(c) => c.host !== "\1"`)], "octal-allow"))("https://a.example/"), undefined);
     assert.equal((await load([rec("pol-oct-deny", "deny", String.raw`(c) => c.host === "\1"`)], "octal-deny"))("https://a.example/"), "ask");
+    assert.equal((await load([rec("pol-half-allow", "allow", String.raw`(c) => c.host !== "\u12"`)], "half-allow"))("https://a.example/"), undefined);
+    assert.equal((await load([rec("pol-half-deny", "deny", String.raw`(c) => c.host === "\u12"`)], "half-deny"))("https://a.example/"), "ask");
     stored = before;
 });
