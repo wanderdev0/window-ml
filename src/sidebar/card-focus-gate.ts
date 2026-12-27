@@ -16,17 +16,20 @@ export interface CardFocusGate {
 /**
  * Whether the card's own ask for the focus is followed. One hold per port, so two calls in one tab do not end each
  * other's. An ask put off is not kept: the app is told that it may ask, and knows whether an approval still waits.
+ * @param onHeld told when the first hold begins and when the last one ends
  * @param mayAsk tells the app, when the last hold ends and an ask was put off under it
  */
-export function cardFocusGate(mayAsk: () => void): CardFocusGate {
+export function cardFocusGate(mayAsk: () => void, onHeld: (held: boolean) => void = () => {}): CardFocusGate {
     const holds = new Set<chrome.runtime.Port>();   // state: ui — the worker's open holds, each gone with its port
     let asked = false;                              // state: ui — an ask was put off since the holds began
     return {
         onConnect(port) {
             if (port.name !== CARD_FOCUS_HOLD || !fromWorker(port.sender)) return;
             holds.add(port);
+            if (holds.size === 1) onHeld(true);
             port.onDisconnect.addListener(() => {
-                holds.delete(port);
+                if (!holds.delete(port)) return;
+                if (!holds.size) onHeld(false);
                 if (holds.size || !asked) return;
                 asked = false;
                 mayAsk();

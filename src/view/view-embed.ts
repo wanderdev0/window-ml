@@ -63,6 +63,17 @@ export function findViewRecord(steps: readonly StepWithViews[], runHash: string,
 }
 
 /**
+ * The gate an answer's reader passes for a view written another way (`view:<name>`, `@tool:<view id>`; answer-tokens.ts):
+ * whether a step of this session recorded the view, and for one written as an output's id, that no step's output has that id.
+ * @param {readonly (StepWithViews & { token?: string })[]} steps The session's steps.
+ * @param {string} runHash The run's hash, as the worker minted with it.
+ * @param {number} [atStep] The step the embedding message arrived at, as {@link findViewRecord} takes it.
+ * @returns {(ref: string, asOutput: boolean) => boolean} The gate.
+ */
+export const ownViews = (steps: readonly (StepWithViews & { token?: string })[], runHash: string, atStep?: number) => (ref: string, asOutput: boolean): boolean =>
+    !(asOutput && steps.some((s) => s.token === ref)) && !!findViewRecord(steps, runHash, ref, atStep);
+
+/**
  * The origin of the output an embed cites, read from the STORED step the record's handle names: the same class rule the
  * compile applies (`viewOriginOf`), so sidebar and chat page draw what the worker compiled. A step with no tool is COMPUTED.
  * @param {{ tool?: string; step: number; localStep?: number; seq?: number } | null | undefined} step The cited step.
