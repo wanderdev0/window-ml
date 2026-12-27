@@ -6,9 +6,10 @@
 // fresh worker.
 
 import { THUMB_QUEUE_MAX, THUMB_TIMEOUT_MS, type PictureKind, type ThumbDrawRequest, type ThumbDrawn } from "./files-thumb-serve";
+import { OVER_CAP } from "./thumb-draw";
 
-/** One message to the image worker asking for a thumbnail; its answer is `{ thumb }` or `{ error }`. */
-export interface ThumbWorkerRequest { thumb: ThumbDrawRequest }
+/** One message to the image worker asking for a picture, under its kind's name; its answer has the same name, or is `{ error }`. */
+export type ThumbWorkerRequest = { thumb: ThumbDrawRequest } | { image: ThumbDrawRequest };
 
 /** What the host needs: send one request to the worker (the bytes transferred) and resolve with its reply; kill it. */
 export interface ThumbHostOptions {
@@ -33,11 +34,12 @@ export function createThumbHost(opts: ThumbHostOptions) {
         const finish = (r: ThumbDrawn) => { if (done) return; done = true; inFlight = false; clearTimeout(timer); resolve(r); };
         const timer = setTimeout(() => { try { opts.kill(); } catch { /* already gone */ } finish({ refused: "timeout" }); }, timeoutMs);
         let sent: Promise<unknown>;
-        try { sent = opts.send({ thumb: req }, [req.bytes]); } catch { finish({ refused: "error" }); return; }
+        try { sent = opts.send(req.kind === "image" ? { image: req } : { thumb: req }, [req.bytes]); } catch { finish({ refused: "error" }); return; }
         sent.then((reply) => {
-            const t = (reply as { thumb?: { image?: unknown; width?: unknown; height?: unknown } } | undefined)?.thumb;
+            type Drawn = { image?: unknown; width?: unknown; height?: unknown };
+            const r = reply as { thumb?: Drawn; image?: Drawn; error?: unknown } | undefined, t = req.kind === "image" ? r?.image : r?.thumb;
             if (t && typeof t.image === "string" && typeof t.width === "number" && typeof t.height === "number") finish({ image: t.image, width: t.width, height: t.height });
-            else finish({ refused: "error" });
+            else finish({ refused: r?.error === OVER_CAP ? "over-cap" : "error" });
         }, () => finish({ refused: "error" }));
     });
 

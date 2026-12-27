@@ -4,7 +4,8 @@
 // the answer (files-thumb-serve.ts). The size is fixed here and no request carries one, so the command cannot be stepped
 // up into a full read. The file's own bytes never leave the runtime.
 
-import { filesPictureServer, isPictureImage, type FilesThumbAnswer, type FilesThumbDeps } from "./files-thumb-serve";
+import { filesPictureServer, isPictureAnswer, type FilesThumbAnswer, type FilesThumbDeps } from "./files-thumb-serve";
+import type { FileThumbnail } from "./session-host";
 
 export { IMAGE_MAX_BYTES, IMAGE_SIDE } from "./files-thumb-serve";
 
@@ -20,5 +21,5 @@ export function filesImageServer(deps: FilesThumbDeps) {
     return { image: filesPictureServer(deps, "image").picture };
 }
 
-/** Is `image` a picture `files.image` may answer: a WebP data URL with clean base64, within `IMAGE_MAX_BYTES`. */
-export const isFileImage = (image: unknown): image is string => isPictureImage(image, "image");
+/** Is `v` an answer `files.image` may give: its picture a clean WebP data URL within `IMAGE_MAX_BYTES` and `IMAGE_SIDE`. */
+export const isFileImage = (v: unknown): v is FileThumbnail => isPictureAnswer(v, "image");

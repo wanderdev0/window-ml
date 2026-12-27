@@ -135,7 +135,7 @@ test("each kind is fitted to its own side, and a small picture is never enlarged
 
 test("while both wait, the worker takes a tile and an image in turn, each in its own order", async () => {
     const sent = [], releases = [];
-    const drawn = createThumbHost({ kill: () => {}, timeoutMs: 60_000, send: (r) => { sent.push(r.thumb.width); return new Promise((res) => releases.push(() => res({ thumb: { image: "I", width: 1, height: 1 } }))); } });
+    const drawn = createThumbHost({ kill: () => {}, timeoutMs: 60_000, send: (r) => { sent.push((r.thumb ?? r.image).width); return new Promise((res) => releases.push(() => res({ [r.thumb ? "thumb" : "image"]: { image: "I", width: 1, height: 1 } }))); } });
     const ask = (width, kind) => drawn.draw({ bytes: new ArrayBuffer(4), width, height: 1, kind });
     const all = [ask(1, "tile"), ask(2, "tile"), ask(3, "tile"), ask(11, "image"), ask(12, "image")];
     for (let i = 0; i < all.length; i++) { await until(() => releases.length === i + 1, `draw ${i + 1} is sent`); releases[i](); }

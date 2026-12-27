@@ -6,6 +6,9 @@
 import { isPictureSide, PICTURE_BOUNDS, THUMB_QUALITIES, type ThumbDrawRequest } from "./files-thumb-serve";
 import { bytesToB64 } from "../contract/bytes-b64";
 
+/** What `drawThumb` throws, and the worker answers, when no quality brings a picture under its bytes. */
+export const OVER_CAP = "over the byte cap at every quality";
+
 /** A decoded picture: its size and a way to free it. */
 export interface DrawBitmap { width: number; height: number; close(): void }
 /** The slice of an OffscreenCanvas the drawing uses. */
@@ -49,6 +52,6 @@ export async function drawThumb(req: ThumbDrawRequest, realm: DrawRealm): Promis
             if (blob.size > maxBytes) continue;
             return { image: `data:image/webp;base64,${bytesToB64(new Uint8Array(await blob.arrayBuffer()))}`, width: bitmap.width, height: bitmap.height };
         }
-        throw new Error("over the byte cap at every quality");
+        throw new Error(OVER_CAP);
     } finally { bitmap.close(); }
 }

@@ -6,23 +6,12 @@
 
 import { ensureOffscreen } from "./sw-offscreen";
 import type { FileThumbnail } from "../session/session-host";
-import { isPictureImage, isPictureSide, thumbRefusal, type FilesThumbAnswer, type PictureKind } from "../session/files-thumb-serve";
+import { isPictureAnswer, thumbRefusal, type FilesThumbAnswer, type PictureKind } from "../session/files-thumb-serve";
 
 /** How the worker reaches the offscreen document; replaced in tests. */
 export interface ThumbRelayDeps { send: (msg: unknown) => Promise<unknown> }
 
 const defaultDeps: ThumbRelayDeps = { send: async (msg) => { await ensureOffscreen(); return chrome.runtime.sendMessage(msg); } };
-
-const FORMATS = new Set(["png", "jpeg", "gif", "webp", "bmp"]);
-const whole = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
-
-/** Is `v` an answer of the server's shape, every field of its type and the picture within its kind's bounds. */
-function isPicture(v: unknown, kind: PictureKind): v is FileThumbnail {
-    const t = v as FileThumbnail;
-    return !!t && typeof t === "object" && isPictureImage(t.image, kind) && isPictureSide(t.width, kind) && isPictureSide(t.height, kind)
-        && !!t.source && whole(t.source.width) && whole(t.source.height) && FORMATS.has(t.source.format)
-        && whole(t.size) && whole(t.mtimeMs);
-}
 
 /**
  * A picture of one file of a session.
@@ -39,7 +28,7 @@ export const imageSessionFile = (hash: string, path: string, deps: ThumbRelayDep
 /** Ask the offscreen document for one kind of picture and check what came back against that kind's bounds. */
 async function relay(kind: PictureKind, hash: string, path: string, deps: ThumbRelayDeps): Promise<FilesThumbAnswer> {
     const r = await deps.send({ type: kind === "image" ? "FILES_IMAGE" : "FILES_THUMB", session: hash, path }) as { ok?: unknown; fail?: unknown; message?: unknown } | undefined;
-    if (r && isPicture(r.ok, kind)) {
+    if (r && isPictureAnswer(r.ok, kind)) {
         const { image, width, height, source, size, mtimeMs } = r.ok;
         return { ok: { image, width, height, source: { width: source.width, height: source.height, format: source.format }, size, mtimeMs } };
     }

@@ -12,7 +12,7 @@ import encode, { init } from "@jsquash/webp/encode.js";
 import { simd } from "wasm-feature-detect";
 import { isOpaque, PNG_DATA_URL, samePixels, WEBP_LOSSLESS } from "./image-compact";
 import { bytesToB64 } from "../contract/bytes-b64";
-import { drawThumb, workerDrawRealm } from "./thumb-draw";
+import { drawThumb, OVER_CAP, workerDrawRealm } from "./thumb-draw";
 import type { ThumbDrawRequest } from "./files-thumb-serve";
 
 let ready: Promise<unknown> | null = null;   // state: plumbing
@@ -61,12 +61,12 @@ let queue: Promise<void> = Promise.resolve();   // state: plumbing
 // worker for compaction and one for thumbnails, so a thumbnail never waits on an encode, and the thumbnail worker never
 // loads libwebp (`load` runs on the first compaction only); thumb-host.ts sends thumbnails one at a time.
 let thumbs: Promise<void> = Promise.resolve();   // state: plumbing
-self.onmessage = (e: MessageEvent<{ id: number; url: string } | { id: number; thumb: ThumbDrawRequest }>) => {
-    if ("thumb" in e.data) {
-        const { id, thumb } = e.data;
+self.onmessage = (e: MessageEvent<{ id: number; url: string } | { id: number; thumb: ThumbDrawRequest } | { id: number; image: ThumbDrawRequest }>) => {
+    if ("thumb" in e.data || "image" in e.data) {
+        const { id } = e.data, name = "thumb" in e.data ? "thumb" : "image", req = "thumb" in e.data ? e.data.thumb : e.data.image;
         thumbs = thumbs.then(async () => {
-            try { (self as unknown as Worker).postMessage({ id, thumb: await drawThumb(thumb, workerDrawRealm()) }); }
-            catch { (self as unknown as Worker).postMessage({ id, error: "not drawn" }); }
+            try { (self as unknown as Worker).postMessage({ id, [name]: await drawThumb(req, workerDrawRealm()) }); }
+            catch (err) { (self as unknown as Worker).postMessage({ id, error: (err as Error)?.message === OVER_CAP ? OVER_CAP : "not drawn" }); }
         });
         return;
     }

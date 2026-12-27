@@ -8,7 +8,7 @@ import { isBinary } from "./cell-edits";
 import { MOUNT_SENTENCE } from "./files-mount-say";
 import { PREVIEW_SENTENCE } from "./files-preview";
 import { PREVIEW_QUEUE_MAX, PREVIEW_READ_TIMEOUT_MS, isZip } from "./files-preview-serve";
-import { THUMB_HEAD_BYTES, THUMB_PIXELS_MAX, THUMB_SENTENCE, THUMB_SOURCE_MAX, isPictureImage, isPictureSide, pictureFit, tooLargeBytes, tooLargePixels, type PictureKind, type ThumbDrawRequest, type ThumbDrawn } from "./files-thumb-serve";
+import { THUMB_HEAD_BYTES, THUMB_PIXELS_MAX, THUMB_SENTENCE, THUMB_SOURCE_MAX, isPictureImage, isPictureSide, pictureFit, undrawnSentence, tooLargeBytes, tooLargePixels, type PictureKind, type ThumbDrawRequest, type ThumbDrawn } from "./files-thumb-serve";
 import { imageHeader } from "./image-header";
 import type { FileListEntry, FilePreview, FileThumbnail, FilesListing, FilesMountRoot, SheetPreview } from "./session-host";
 import { XLSX_BOUNDS, type XlsxReply } from "./xlsx-wire";
@@ -277,9 +277,9 @@ export class PanelMounts {
             try { drawn = await this.deps.draw({ bytes: got === size ? all.buffer : all.buffer.slice(0, got), ...pictureFit(shown.width, shown.height, kind), ...(kind === "tile" ? {} : { kind }) }); }
             catch { refuse("failed", THUMB_SENTENCE.notDrawn); }
             if (!drawn || typeof drawn !== "object") refuse("failed", THUMB_SENTENCE.notDrawn);
-            if ("refused" in drawn!) refuse(drawn.refused === "busy" ? "unavailable" : "failed", drawn.refused === "busy" ? THUMB_SENTENCE.busy : drawn.refused === "timeout" ? THUMB_SENTENCE.tooLong : THUMB_SENTENCE.notDrawn);
+            if ("refused" in drawn!) refuse(drawn.refused === "busy" ? "unavailable" : "failed", drawn.refused === "busy" ? THUMB_SENTENCE.busy : undrawnSentence({ refused: drawn.refused }, kind));
             const d = drawn as { image: string; width: number; height: number };
-            if (!isPictureImage(d.image, kind) || !isPictureSide(d.width, kind) || !isPictureSide(d.height, kind)) refuse("failed", THUMB_SENTENCE.notDrawn);
+            if (!isPictureImage(d.image, kind) || !isPictureSide(d.width, kind) || !isPictureSide(d.height, kind)) refuse("failed", undrawnSentence(d, kind));
             return { ok: { image: d.image, width: d.width, height: d.height, source: { width: shown.width, height: shown.height, format: header!.format }, size, mtimeMs: hostMtimeMs(basis.mtimeNs) } };
         }));
     }

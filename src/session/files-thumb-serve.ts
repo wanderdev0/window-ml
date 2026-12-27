@@ -8,6 +8,7 @@
 import { FILES_CHUNK, type FilesChannel, type FileStat } from "../python/files-reader";
 import type { FileThumbnail } from "./session-host";
 import { imageHeader, type ImageHeader } from "./image-header";
+import { b64ToBytes } from "../contract/bytes-b64";
 import { imageMime } from "../sw/body-read";
 import { isFilePath } from "./mount-path";
 
@@ -49,6 +50,8 @@ export const THUMB_SENTENCE = {
     noRaster: "no thumbnail for this kind of file",
     noSize: "the image's size could not be read",
     notDrawn: "the image could not be drawn",
+    /** `files.image` only: the image was drawn and its file is fine, but no quality fits the answer's bytes. */
+    overCap: "the picture is too large to show at this size",
     tooLong: "the preview took too long",
     busy: "busy drawing previews, try again",
     unavailable: "the session's files could not be read",
@@ -74,7 +77,7 @@ const ALLOWED: Record<ThumbFail, readonly (string | RegExp)[]> = {
     "not-found": [THUMB_SENTENCE.noSuchFile],
     forbidden: [THUMB_SENTENCE.hidden],
     unsupported: [THUMB_SENTENCE.noRaster, THUMB_SENTENCE.noRuntime, THUMB_SENTENCE.mount],
-    failed: [THUMB_SENTENCE.notDrawn, THUMB_SENTENCE.tooLong],
+    failed: [THUMB_SENTENCE.notDrawn, THUMB_SENTENCE.tooLong, THUMB_SENTENCE.overCap],
     unavailable: [THUMB_SENTENCE.unavailable, THUMB_SENTENCE.busy],
 };
 
@@ -112,22 +115,50 @@ export const thumbFit = (w: number, h: number): { width: number; height: number 
 /** Is `n` a side a picture of `kind` may have: a whole number from 1 to the kind's longest. */
 export const isPictureSide = (n: unknown, kind: PictureKind): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= PICTURE_BOUNDS[kind].side;
 
+/** What every drawn picture's data URL starts with. */
+const WEBP_PREFIX = "data:image/webp;base64,";
 /** A WebP data URL with clean base64 and its decoded size: the one shape a drawn picture may take. */
 const WEBP_URL = /^data:image\/webp;base64,([A-Za-z0-9+/]*={0,2})$/;
 
+/** How many bytes a clean WebP data URL holds, or null when `image` is not one. */
+function webpBytes(image: string): number | null {
+    const b64 = WEBP_URL.exec(image)?.[1];
+    if (!b64 || b64.length % 4 !== 0) return null;
+    return (b64.length * 3) / 4 - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
+}
+
 /**
  * Is `image` a picture of `kind` that a command may answer: a WebP data URL with clean base64, within the kind's bytes.
+ * The viewer's picture must also name, in its own header, a size within the side; a tile's header is checked by the page.
  * @param image what the drawing answered
  * @param kind which picture was asked for
  */
 export function isPictureImage(image: unknown, kind: PictureKind): image is string {
     const { maxBytes } = PICTURE_BOUNDS[kind];
     if (typeof image !== "string" || image.length > Math.ceil(maxBytes / 3) * 4 + 64) return false;
-    const m = WEBP_URL.exec(image);
-    if (!m || m[1].length % 4 !== 0) return false;
-    const b64 = m[1];
-    const bytes = (b64.length * 3) / 4 - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
-    return bytes > 0 && bytes <= maxBytes;
+    const bytes = webpBytes(image);
+    if (!bytes || bytes > maxBytes) return false;
+    if (kind === "tile") return true;
+    const head = b64ToBytes(image.slice(WEBP_PREFIX.length, WEBP_PREFIX.length + 64)), h = head && imageHeader(head);
+    return h?.format === "webp" && isPictureSide(h.width, kind) && isPictureSide(h.height, kind);
+}
+
+/** The sentence for a drawing that was not accepted: over the bytes has its own for the viewer's picture, whose file is fine. */
+export const undrawnSentence = (drawn: { image?: unknown } | { refused: "timeout" | "error" | "over-cap" }, kind: PictureKind): string => {
+    if ("refused" in drawn && drawn.refused === "timeout") return THUMB_SENTENCE.tooLong;
+    const over = "refused" in drawn ? drawn.refused === "over-cap" : typeof drawn.image === "string" && (webpBytes(drawn.image) ?? 0) > PICTURE_BOUNDS[kind].maxBytes;
+    return over && kind === "image" ? THUMB_SENTENCE.overCap : THUMB_SENTENCE.notDrawn;
+};
+/** The formats a source may be named as: the five rasters the runtime draws. */
+const FORMATS = new Set<unknown>(["png", "jpeg", "gif", "webp", "bmp"]);
+const whole = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+
+/** Is `v` a whole answer of `kind`: every field of its type, the picture and its sides within the kind's bounds. */
+export function isPictureAnswer(v: unknown, kind: PictureKind): v is FileThumbnail {
+    const t = v as FileThumbnail | null;
+    return !!t && typeof t === "object" && isPictureImage(t.image, kind) && isPictureSide(t.width, kind) && isPictureSide(t.height, kind)
+        && !!t.source && whole(t.source.width) && whole(t.source.height) && FORMATS.has(t.source.format)
+        && whole(t.size) && whole(t.mtimeMs);
 }
 /** {@link isPictureImage} for a tile. */
 export const isThumbImage = (image: unknown): image is string => isPictureImage(image, "tile");
@@ -136,7 +167,7 @@ export const isThumbImage = (image: unknown): image is string => isPictureImage(
  *  when absent), which names the bounds and the queue. */
 export interface ThumbDrawRequest { bytes: ArrayBuffer; width: number; height: number; kind?: PictureKind }
 /** What the drawing answers: the picture, or why there is none. */
-export type ThumbDrawn = { image: string; width: number; height: number } | { refused: "busy" | "timeout" | "error" };
+export type ThumbDrawn = { image: string; width: number; height: number } | { refused: "busy" | "timeout" | "error" | "over-cap" };
 
 /** What the server needs: a fresh channel on the `files` volume, and the image worker's host. */
 export interface FilesThumbDeps {
@@ -255,11 +286,11 @@ export function filesPictureServer(deps: FilesThumbDeps, kind: PictureKind) {
             try { drawn = await deps.draw({ bytes, ...fit, ...(kind === "tile" ? {} : { kind }) }); } catch { return { fail: "failed", message: THUMB_SENTENCE.notDrawn }; }
             if ("refused" in drawn) {
                 if (drawn.refused === "busy") return { fail: "unavailable", message: THUMB_SENTENCE.busy };
-                return { fail: "failed", message: drawn.refused === "timeout" ? THUMB_SENTENCE.tooLong : THUMB_SENTENCE.notDrawn };
+                return { fail: "failed", message: undrawnSentence({ refused: drawn.refused }, kind) };
             }
             // Checked again here, whatever the drawing said: the side, and the image's shape and bytes.
             if (!isPictureImage(drawn.image, kind) || !isPictureSide(drawn.width, kind) || !isPictureSide(drawn.height, kind)) {
-                return { fail: "failed", message: THUMB_SENTENCE.notDrawn };
+                return { fail: "failed", message: undrawnSentence(drawn, kind) };
             }
             return { ok: {
                 image: drawn.image, width: drawn.width, height: drawn.height,
