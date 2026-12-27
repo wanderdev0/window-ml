@@ -184,7 +184,7 @@ With `auto_route` alone, only one command shape may auto-route, and the box rece
 **A full suite that waits here is placed again.** Its own process reads the box queue once a minute and compares two estimated finishes: the wait for a slot plus the run itself, and for the box 20 s of set-up and 7.5 s for half a status poll. The run time is the median of the last five records of that handler (25 min on the laptop and 15 min on the box without a record). The laptop wait counts slots in queue order. A suite that finds a slot free but no room, in memory or workers, is counted to wait at least until the first running job ends, and as long again as it has waited already. The run moves only for a finish more than 2 min earlier; a tie stays on the laptop.
 
 - The box should finish first and is full: the laptop holds the run (`held for the box`), and other runs may start. Every look judges again, so the laptop takes it back as soon as that is better.
-- The box has a free slot: the ticket ends as `boxed`, then the run is sent. If the box does not take it, it gets its old place in the queue back under a new ticket. `wait` on the `boxed` ticket says that the run left for the box and exits 3, neither a pass nor a failure: the process that started the run reports the result.
+- The box has a free slot: the worktree's mark and whether the commit is pushed are read while the ticket is still in the queue. If both allow it, the ticket ends as `boxed`, then the run is sent. If the box does not take it, it gets its old place in the queue back under a new ticket. `wait` on the `boxed` ticket says that the run left for the box and exits 3, neither a pass nor a failure: the process that started the run reports the result.
 - The box refuses the commit, because it is not pushed for example: the run says why (`this run stays on the laptop: …`) and is not offered or held again. Only a pushed commit can go to the box.
 - The box is silent or the switch is off: the hold ends at the next look. A hold that its process does not renew ends after 3 min.
 
@@ -201,6 +201,8 @@ What such a run may send is the worktree's own setting, `testslot.box`:
 | `never` | nothing, clean commits and full suites included; a `run --box` you type and `mutate-box.mjs` are refused too |
 
 Set it with `git config extensions.worktreeConfig true`, then `git config --worktree testslot.box <value>`. `changes` counts only when set that way, for one worktree; `never` counts from the clone's shared config as well, and any other value is read as `never`. **Set `never` where you hold private work**, before you start on it. A named file that is not in the commit keeps the run here, and its name is not sent.
+
+Each decision about a run that could go to the box is one line of `decisions.jsonl` in the queue folder: `went` is `laptop`, `box` or `back` (sent, and returned without a result), `why` is the reason, beside both estimates and whether the box had a free slot. Read it to see why a run stayed here.
 
 Each full suite that waited appends its estimates and the time it took to `placements.jsonl`, and each box run its duration to `box-runs.jsonl`, both in the queue folder; a box run that was stopped, or was over within 2 min, is in neither; neither holds an address or a key.
 
