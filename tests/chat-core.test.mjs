@@ -137,6 +137,23 @@ test("store: a session is `loaded` once its history has arrived, and not before,
     store.dispose();
 });
 
+test("store: a retry forgets that the history had arrived, until the new subscription says so again", async () => {
+    const { fake, store } = world();
+    const key = "laptop:aaaa0001";
+    store.open(key);
+    await flush();
+    assert.equal(store.backfilled.value, key);
+    const events = fake.events.bind(fake), held = [];
+    fake.events = (id, listener, opts) => events(id, (m) => { if (m.type === "backfilled") held.push(() => listener(m)); else listener(m); }, opts);
+    store.retry(key);
+    await flush();
+    assert.equal(store.backfilled.value, null);
+    assert.equal(held.length, 1, "the new one is on its way");
+    held[0]();
+    assert.equal(store.backfilled.value, key);
+    store.dispose();
+});
+
 test("store: a restart that kept history resets the reduced session and rebuilds it from the backfill", async () => {
     const { fake, store } = world();
     store.open("laptop:aaaa0001");
@@ -1646,7 +1663,32 @@ test("routes (summary): the key is ONE segment; an old address whose key holds a
     const { parseRoute, formatRoute } = await import("../src/chat/route.ts");
     assert.deepEqual(parseRoute("#/s/lab%2Fbox%3A1d2e3f40"), { session: "lab/box:1d2e3f40" }, "written encoded, as formatRoute writes it");
     assert.equal(formatRoute({ session: "lab/box:1d2e3f40" }), "#/s/lab%2Fbox%3A1d2e3f40");
-    assert.deepEqual(parseRoute("#/s/laptop%3A3f9a0c21/step/4"), { session: "laptop:3f9a0c21" }, "an unknown part after the key opens the session");
+    assert.deepEqual(parseRoute("#/s/laptop%3A3f9a0c21/nope/4"), { session: "laptop:3f9a0c21" }, "an unknown part after the key opens the session");
+});
+
+test("routes (step): a session's step round-trips by its stored seq; any other form of it is the session", async () => {
+    const { parseRoute, formatRoute } = await import("../src/chat/route.js");
+    const session = "laptop:3f9a0c21", base = "#/s/laptop%3A3f9a0c21";
+    for (const step of [0, 4, 999999]) {
+        assert.equal(formatRoute({ session, step }), `${base}/step/${step}`);
+        assert.deepEqual(parseRoute(`${base}/step/${step}`), { session, step });
+    }
+    for (const n of ["1000000", "1234567", "abc", "4a", "-1", "+4", "04", "4.5", "1e3", "0x4", "%34", "", "4/", "4/x", "/4"])
+        assert.deepEqual(parseRoute(`${base}/step/${n}`), { session }, `step/${n}`);
+    assert.deepEqual(parseRoute(`${base}/step`), { session });
+    assert.deepEqual(parseRoute(`${base}/summary/step/4`), { session, summary: "summary" }, "after `summary` it is an unknown tab");
+    assert.deepEqual(parseRoute(`${base}/summary/tasks/step/4`), { session, summary: "tasks" });
+    for (const step of [1000000, -1, 1.5, NaN]) assert.equal(formatRoute({ session, step }), base, `${step} is not written`);
+    assert.equal(formatRoute({ session, summary: "tasks", step: 4 }), `${base}/summary/tasks`, "never with the summary page");
+    assert.equal(formatRoute({ step: 4 }), "", "nor without a session");
+});
+
+test("routes (step): no link a model writes names a step", async () => {
+    const { parseViewAddress, parseAddress } = await import("../src/link-address.js");
+    for (const a of ["s/laptop:3f9a0c21/step/4", "s/laptop%3A3f9a0c21/step/4", "s/laptop:3f9a0c21/step/0", "s/laptop:3f9a0c21/step/999999"]) {
+        assert.equal(parseViewAddress(a), null, a);
+        assert.equal(parseAddress(a), null, a);
+    }
 });
 
 test("routes (tasks): #/tasks and one status preset round-trip; an unknown status is the page unfiltered", async () => {
