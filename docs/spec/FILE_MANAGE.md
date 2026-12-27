@@ -288,7 +288,15 @@ granted. Time passing re-judges nothing that is already showing; a card still sh
 
 The seventh consumer, `files-edit`, judges a model's change under `attached/`, the one path where a change is refused
 today rather than judged. Run scope only: a global `files-edit` row is dropped on read. It holds for the run it was
-granted in and no other: the row names that run, and a resumed, forked, restored or unarchived run does not inherit it.
+granted in and no other, and the row names that run.
+
+- **What ends it:** `session.resume` (onto a tab or with none, picking the run up on another device included), an
+  unarchive, a restored backup, and removing the row. A fork gets no grant; the session it was forked from keeps its own.
+- **What keeps it:** the person's next message to a run this browser still holds, a move of a live run to another tab
+  ([`MOVE_RUN.md`](MOVE_RUN.md)), and a restart of the extension's worker, which Chrome stops after about 30 idle
+  seconds. After a restart only a rule read back whole holds: one that does not read back, or reads back broken, refuses,
+  and one whose last instant has passed holds no more.
+- Every other run policy survives a resume ([`POLICIES.md`](POLICIES.md), "Scopes"); this consumer is the exception.
 
 **This version grants one operation: delete.** `attached/` has a delete path (the person's, below) and no way to write,
 create, rename or move there. `c.op` keeps the full list, so a rule written now means the same once another operation
