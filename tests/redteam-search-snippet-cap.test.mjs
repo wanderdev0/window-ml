@@ -33,8 +33,9 @@ const carriesPart = (text) => {
     return false;
 };
 
-/** The archived row a search returns for one session whose agent task is `text`. */
-async function searchRow(text) {
+/** The archived row a search returns for one session whose agent task is `text`; `onDb` reads the archive before the
+ *  registry is set. */
+async function searchRow(text, onDb) {
     const db = fresh();
     const hash = "snip0001";
     const summary = { id: { runtime: "local", hash }, kind: "agent", status: "done", task: "t", createdTs: 90, lastTs: 100, pendingApprovals: 0, saved: true };
@@ -43,6 +44,7 @@ async function searchRow(text) {
         { kind: "agent-result", id: hash, ts: 2, session: { hash, turn: 0 }, summary: "done", steps: 1, hitCap: false },
     ];
     writeSession(db, await prepareSession({ summary, events, history: { kind: "agent", messages: [] }, bytes: 1 }), 5000);
+    onDb?.(db);
     _setRegistryForTest([{ name: NAME, value: VALUE }]);
     try {
         const index = new SessionIndex({ runtime: "local", spawn: "w" });
@@ -83,4 +85,61 @@ test("control: a search snippet that holds a registered value whole carries the 
     const snippet = await searchRow(`start ${VALUE} needle end`);
     assert.equal(carriesPart(snippet), false, `the value is in the search snippet: ${JSON.stringify(snippet)}`);
     assert.ok(snippet.includes(MARK), `the value is replaced by its marker: ${JSON.stringify(snippet)}`);
+});
+
+// --- the archive's 8,000-character cap ends inside the value ---
+
+// guards: a search snippet that reaches the end of an event's text kept at the archive's 8,000-character cap carries no part of a value the cap divided.
+test("a search snippet that reaches the end of a text kept at the archive's cap carries no part of a value the cap divided", T, async () => {
+    const CAP = 8000, HEAD = 10;
+    // The indexed text of the first event is its strings joined: the kind, the hash twice, then the task.
+    const before = CAP - HEAD - "agent snip0001 snip0001 ".length - " needle ".length;
+    let pad = "";
+    while (pad.length + 3 <= before) pad += "pa ";
+    pad += "x".repeat(before - pad.length);
+    let indexed = "";
+    const snippet = await searchRow(`${pad} needle ${VALUE}`, (db) => { indexed = String(db.selectObjects("SELECT text FROM event_text ORDER BY pos LIMIT 1")[0].text); });
+    assert.equal(indexed.length, CAP, "positive control: the archive kept the event's text at its cap");
+    assert.ok(indexed.endsWith(VALUE.slice(0, HEAD)), `positive control: the cap divided the registered value, got ${JSON.stringify(indexed.slice(-20))}`);
+    assert.ok(snippet.includes("xx") && snippet.includes("«needle»"), `positive control: the snippet reaches the tail beside the value, got ${JSON.stringify(snippet)}`);
+    assert.equal(carriesPart(snippet), false, `a part of the registered value is in the search snippet: ${JSON.stringify(snippet)}`);
+});
+
+// pin: a short event's snippet that reaches the end of its text stays whole.
+test("control: a short event's snippet that reaches the end of its text stays whole", T, async () => {
+    const snippet = await searchRow("alpha beta needle");
+    assert.ok(snippet.endsWith("«needle»"), `positive control: the snippet keeps its true end, got ${JSON.stringify(snippet)}`);
+    assert.equal(snippet.includes("…"), false, `an uncut snippet carries no cut mark: ${JSON.stringify(snippet)}`);
+});
+
+// --- overlapping forms at the snippet's cut start ---
+
+/** Whether any run of three characters of any of `values` is in `text`. */
+const leavesPart = (text, values) => values.some((v) => {
+    for (let i = 0; i + 3 <= v.length; i++) if (String(text).includes(v.slice(i, i + 3))) return true;
+    return false;
+});
+
+/** The match snippet of a search row with `snippet` as its match, with `entries` registered. */
+function maskedSnippet(snippet, entries) {
+    _setRegistryForTest(entries);
+    try {
+        const row = forRow({ id: { runtime: "local", hash: "snipb001" }, kind: "agent", status: "done", task: "t", createdTs: 1, lastTs: 2, pendingApprovals: 0, match: { snippet } });
+        return row?.match?.snippet;
+    } finally { _setRegistryForTest([]); }
+}
+
+// guards: three registered values overlapping at the snippet's cut start, one starting inside a form that straddles the edge, leave no part of any value at the start.
+test("a search snippet whose cut start is crossed by overlapping registered values leaves no part of any of them", T, () => {
+    const values = ["vvwxyzab", "abcdefgh", "defghijk"];
+    const out = maskedSnippet("…zabcdefghijk QQ", values.map((value, i) => ({ name: `V${i}`, value })));
+    assert.ok(out?.startsWith("…") && out.includes("QQ"), `positive control: the snippet arrives with its cut mark and its text, got ${JSON.stringify(out)}`);
+    assert.equal(leavesPart(out, values), false, `a part of a registered value is left at the start: ${JSON.stringify(out)}`);
+});
+
+// guards: a periodic registered value overlapping itself across the snippet's cut start leaves no part of it at the start.
+test("a search snippet whose cut start divides a periodic registered value leaves no part of it at the start", T, () => {
+    const out = maskedSnippet("…abcdabcdabcdabcd QQ", [{ name: "P", value: "abcdabcdabcd" }]);
+    assert.ok(out?.startsWith("…") && out.includes("QQ"), `positive control: the snippet arrives with its cut mark and its text, got ${JSON.stringify(out)}`);
+    assert.equal(leavesPart(out, ["abcdabcdabcd"]), false, `a part of the registered value is left at the start: ${JSON.stringify(out)}`);
 });
