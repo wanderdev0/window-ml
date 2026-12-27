@@ -602,6 +602,21 @@ test("session.resume of a session an archive took run policies from says so, wit
     assert.ok(!untouched.dropped.some((d) => /archived/.test(d)));
 });
 
+test("session.resume ends the session's files-edit policies before the run is held or adopted, and its divider names them; a message to it does not", async () => {
+    const order = [];
+    const w = world({ endFilesEditGrants: (hash) => { order.push(hash); return hash === "aaaa0031" ? ["delete old CSVs"] : []; },
+        adoptSession: async () => { order.push("adopt"); return "adopted"; }, resumeDetached: async () => { order.push("hold"); return "held"; } });
+    for (const h of ["aaaa0031", "aaaa0032", "aaaa0033"]) endedRun(w, h);
+    await w.run({ type: "session.resume", session: sid("aaaa0031"), target: { kind: "tab", tabId: TAB } });
+    await w.run({ type: "session.resume", session: sid("aaaa0032"), target: { kind: "detached" } });
+    assert.deepEqual(order, ["aaaa0031", "adopt", "aaaa0032", "hold"]);
+    const [ended, none] = w.named("noteResumed").map((c) => c[3].dropped);
+    assert.ok(ended.includes("its policies for deleting attached files, which end when a session is resumed: delete old CSVs"), JSON.stringify(ended));
+    assert.ok(!none.some((d) => /attached files/.test(d)));
+    await w.run({ type: "session.send", session: sid("aaaa0033"), text: "go on" });
+    assert.ok(!order.includes("aaaa0033"));
+});
+
 test("resuming the same session twice is two notes, because it is two resumes", async () => {
     // The index de-duplicates a resume note by its id. A note identified by the SESSION would mean a session that
     // moved page twice showed one divider for both moves, with the second silently dropped.

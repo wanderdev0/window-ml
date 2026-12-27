@@ -223,6 +223,9 @@ export interface CommandDeps {
     runPolicyLabels?(hash: string): string[];
     /** The run policies a session LOST when it was archived, and when (sw-policies.ts), for the note's `dropped`. */
     archivedPolicyLoss?(hash: string): { at: number; labels: string[] } | undefined;
+    /** End the session's grants to delete under attached/, which a resume does not carry (FILE_MANAGE.md, "The `files-edit` consumer").
+     *  @returns their labels, for the note's `dropped` */
+    endFilesEditGrants?(hash: string): string[];
     /**
      * Hand a saved run back to this worker with NO tab (`AgentTarget` `detached`, TABLESS_RUN.md step 4): held as a closed
      * tab leaves a run, its next message a turn with no page. `"held"` when the worker holds it so now, or already did;
@@ -458,14 +461,14 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
 
     /** Hold a run with NO tab, from its history, and say so in its transcript: what `session.resume` with a `detached`
      *  target does, and what `session.send` does first for a run this worker no longer holds. */
-    const holdNoTab = async (id: SessionId, summary: SessionSummary, history: SessionHistory): Promise<CommandResult<any> | null> => {
+    const holdNoTab = async (id: SessionId, summary: SessionSummary, history: SessionHistory, ended: readonly string[] = []): Promise<CommandResult<any> | null> => {
         // The page it was last on is the row's, as the divider says (`noteResume`): the payload's `pageUrl` is the
         // page it STARTED on, and a resume of a saved session onto a tab does not move it.
         const python = await deps.pythonState?.(id.hash, history).catch(() => undefined);
         const held = await deps.resumeDetached!(id.hash, history, summary.page?.url, python);
         if (held === "on-tab") return fail("conflict", "that session is on a tab; bring it to another tab instead");
         if (held !== "held") return fail("failed", "this browser could not hold that session with no tab");
-        noteResume(id.hash, summary, undefined, undefined, python);
+        noteResume(id.hash, summary, undefined, undefined, python, ended);
         return null;
     };
     /** Before a settled run's next turn: hold it again with no tab when its row says it has none and this worker does not
@@ -506,14 +509,16 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
      * @param tabId the tab it is on now; absent for a resume with no tab
      * @param url the page it is on now; absent for a resume with no tab
      * @param python what its Python namespace kept (`deps.pythonState`); absent when the run has none
+     * @param ended the labels of the `files-edit` policies this resume ended
      */
-    const noteResume = (hash: string, summary: SessionSummary, tabId?: number, url?: string, python?: SessionResumedPython): void => {
+    const noteResume = (hash: string, summary: SessionSummary, tabId?: number, url?: string, python?: SessionResumedPython, ended: readonly string[] = []): void => {
         const at = deps.now();
         const kept = deps.runPolicyLabels?.(hash) ?? [];
         // An archive took its run policies (POLICIES.md, "Scopes"): said here, never silent.
         const lost = deps.archivedPolicyLoss?.(hash);
         const fromUrl = (deps.shownRow ? deps.shownRow(summary) : summary).page?.url;
-        const dropped: string[] = [...RESUME_DROPS, ...(lost ? [`its run policies, removed when the session was archived (${new Date(lost.at).toISOString()}): ${lost.labels.join("; ")}`] : [])];
+        const dropped: string[] = [...RESUME_DROPS, ...(lost ? [`its run policies, removed when the session was archived (${new Date(lost.at).toISOString()}): ${lost.labels.join("; ")}`] : []),
+            ...(ended.length ? [`its policies for deleting attached files, which end when a session is resumed: ${ended.join("; ")}`] : [])];
         deps.noteResumed(hash, tabId, {
             // ONE resume, not one session: the index de-duplicates a note by its id, because two surfaces can
             // report the same resume, and a session resumed twice would otherwise show one divider for both.
@@ -743,6 +748,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // meant 50 and sent "50" should hear about it instead of silently getting the run's old cap back.
             if (c.maxSteps != null && (!Number.isInteger(c.maxSteps) || c.maxSteps < 1 || c.maxSteps > MAX_CONTINUE_STEPS))
                 return fail("invalid", `maxSteps must be a whole number of steps, 1 to ${MAX_CONTINUE_STEPS}`);
+            // Here and not where the run is held: a message to a run a stopped worker let go is held the same way, and keeps them.
+            const ended = deps.endFilesEditGrants?.(s.id.hash) ?? [];
             // The budget rides in on the payload the page is handed, so the run comes back already holding it.
             const resumed = c.maxSteps != null && history.payload
                 ? { ...history, payload: { ...history.payload, maxSteps: c.maxSteps } }
@@ -752,7 +759,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // held with no tab, as a closed tab leaves one, and the person's next message is its turn.
             if ((c.target as { kind?: unknown } | undefined)?.kind === "detached") {
                 if (!deps.resumeDetached) return fail("unsupported", "this runtime cannot resume a session with no tab");
-                const refused = await holdNoTab(s.id, summary, resumed);
+                const refused = await holdNoTab(s.id, summary, resumed, ended);
                 if (refused) return refused;
                 if (c.maxSteps != null) {
                     const carried = await viaPage(s.id.hash, "continue", { maxSteps: c.maxSteps });
@@ -784,7 +791,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             }
             // Only once the page holds it: a note about a resume that did not happen would be a lie in the place a
             // reader trusts (the divider and the exports; the model does not read the note).
-            noteResume(s.id.hash, summary, t.tabId, t.url, await deps.pythonState?.(s.id.hash, resumed).catch(() => undefined));
+            noteResume(s.id.hash, summary, t.tabId, t.url, await deps.pythonState?.(s.id.hash, resumed).catch(() => undefined), ended);
             // AND CARRY IT ON, when a budget said to. The page holds the run again by here, so this is the ordinary
             // continue — the same call the button makes, made for you. A refusal after the adopt is reported as
             // itself: the run IS back on a page, which is half of what was asked for and not worth undoing, and a

@@ -47,8 +47,10 @@ export interface FsError {
     message: string;
     /** Which rule an EACCES is: a hidden file, a name two entries share, or a reserved name; `name` on an EINVAL is a new
      *  name with a refused character; `deleted` on an ENOENT is an attached file the person deleted, and `message` is then
-     *  the sentence saying so. For code beside the reader; only `deleted` crosses Python's wire (files-wire.ts). */
-    why?: "hidden" | "shared" | "reserved" | "name" | "deleted";
+     *  the sentence saying so. `files-edit` on an EROFS is a change under `attached/` no
+     *  grant allows, its `message` the sentence saying so. For code beside the reader; only `deleted` and `files-edit` cross
+     *  Python's wire (files-wire.ts). */
+    why?: "hidden" | "shared" | "reserved" | "name" | "deleted" | "files-edit";
 }
 
 /** The error codes the reader answers with; each maps one to one onto an errno in the Python mount. */
@@ -167,6 +169,9 @@ export interface FilesChannel {
     abortTx(txn: Txn): Promise<void>;
     /** The channel's end (a kernel death, the worker gone): every descriptor closes and every open txn aborts. */
     dispose(): void;
+    /** A new call starts on this channel (a Python cell; an exec has a channel of its own): what a refusal says the call
+     *  had already deleted counts from here. */
+    callStart?(): void;
     /** Open a cell's edit scope on this channel: every commit through it while open keeps what it replaces for the
      *  cell's diff (FILE_ATTACHMENTS.md, "A cell's edits as diffs"). Returns the scope's id. */
     cellOpen?(): string;

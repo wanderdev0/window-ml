@@ -149,8 +149,8 @@ export function fileReadSaid(code: string, e: unknown, offersFilesRule = false):
     switch (code) {
         case "EFBIG": return typeof err?.size === "number" && typeof err?.max === "number" ? `the file is ${err.size} bytes, past the ${err.max} a table read takes.` : "the file is past the size a table read takes.";
         case "ENOENT": {
-            // A file the person deleted: the reader's own words from after the path.
-            const gone = / was deleted at \d{4}-\d\d-\d\d \d\d:\d\d UTC by the person; its contents are gone\.$/.exec(String(err?.message ?? ""));
+            // A deleted file: the reader's own words from after the path.
+            const gone = / was deleted at \d{4}-\d\d-\d\d \d\d:\d\d UTC by (?:the person|this run); its contents are gone\.$/.exec(String(err?.message ?? ""));
             return gone && (err as { why?: unknown }).why === "deleted" ? `that file${gone[0]}` : "no such file.";
         }
         case "EISDIR": return "that is a folder, not a file.";

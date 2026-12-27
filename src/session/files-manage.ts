@@ -39,3 +39,11 @@ export function isAttachedFilePath(p: unknown): p is string {
 export function isAgentPath(p: unknown): p is string {
     return isFilePath(p) && p.startsWith("agent/");
 }
+
+/**
+ * The answer to a model's change under `attached/` that is not the delete of one file: no grant gives it (FILE_MANAGE.md,
+ * "The `files-edit` consumer").
+ * @param op what the call asked for, one of a fixed set of words
+ */
+export const attachedOpRefusal = (op: string): { fail: "forbidden"; message: string } =>
+    ({ fail: "forbidden", message: `${op} is not available under attached/; only a delete can be granted there.` });

@@ -789,7 +789,7 @@ export interface SessionAttachments {
     /** at most `ATTACHMENTS_MAX`, the newest attached */
     held: { id: string; name: string; size: number; turn: number }[];
     /** at most `ATTACHMENTS_MAX`, the newest deleted. `by` is one of a fixed set of words, never a name or a device. */
-    deleted: { id: string; name: string; size: number; turn: number; at: number; by: "person" }[];
+    deleted: { id: string; name: string; size: number; turn: number; at: number; by: "person" | "run" }[];
     /** Something was left out (past the bound, or hidden from this client): a client then matches a message by the file's
      *  id alone, never by turn, name and size, since the file it would confuse it with may be the one left out. */
     partial?: true;

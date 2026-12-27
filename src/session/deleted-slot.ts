@@ -31,6 +31,6 @@ export function slotDeleted(file: AttachedFileInfo, turn: number | undefined, he
     return gone.length === 1 && gone[0]!.turn === turn && !held.some(could) ? gone[0] : undefined;
 }
 
-/** What a deleted file's place in the conversation says, in the reader's own time: "Deleted Dec 25, 2026, 3:03 PM by you." */
-export const deletedLine = (d: Pick<DeletedFile, "at">): string =>
-    `Deleted ${new Date(d.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} by you.`;
+/** What a deleted file's place in the conversation says, in the reader's own time: "Deleted Dec 25, 2026, 3:03 PM by you.", or "by this run." */
+export const deletedLine = (d: Pick<DeletedFile, "at" | "by">): string =>
+    `Deleted ${new Date(d.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} by ${d.by === "run" ? "this run" : "you"}.`;

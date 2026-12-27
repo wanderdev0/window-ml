@@ -18,7 +18,7 @@ export const FS_IDLE_MS = 10 * 60 * 1000;
 /** The most exec channels open at once; past it the least recently used closes. */
 export const FS_CHANNELS_MAX = 32;
 
-/** An answer: the reader's data, or its errno code, with ENOSPC's line or a deleted file's sentence beside it. */
+/** An answer: the reader's data, or its errno code, with ENOSPC's line, a deleted file's sentence or an ungranted change's beside it. */
 export type FsServeAnswer = { ok: unknown } | { code: string; hint?: string };
 
 /** The longest line passed to the worker: the reader's, with a path in it, is far shorter. */
@@ -110,6 +110,8 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
                 if (code === "ENOSPC" && typeof msg === "string" && msg.startsWith("ENOSPC: ") && msg.length <= FS_HINT_MAX) return { code, hint: msg };
                 // The sentence for a file the person deleted, by the same way.
                 if (code === "ENOENT" && (e as { why?: unknown }).why === "deleted" && typeof msg === "string" && msg.length <= FS_HINT_MAX) return { code, hint: msg };
+                // The sentence for a change under attached/ no grant allows, by the same way.
+                if (code === "EROFS" && (e as { why?: unknown }).why === "files-edit" && typeof msg === "string" && msg.length <= FS_HINT_MAX) return { code, hint: msg };
                 return { code: typeof code === "string" && /^E[A-Z]+$/.test(code) ? code : "EIO" };
             }
         },

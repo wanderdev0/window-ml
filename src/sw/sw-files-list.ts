@@ -47,7 +47,7 @@ function attachmentsOf(v: unknown): SessionAttachments | undefined {
     const isFile = (f: any): boolean => !!f && typeof f.id === "string" && typeof f.name === "string" && Number.isFinite(f.size) && Number.isSafeInteger(f.turn);
     const file = (f: any) => ({ id: f.id as string, name: f.name as string, size: f.size as number, turn: f.turn as number });
     const held = a.held.filter(isFile).slice(0, ATTACHMENTS_MAX).map(file);
-    const deleted = a.deleted.filter((f) => isFile(f) && Number.isFinite(f.at) && Math.abs(f.at) <= 8.64e15 && f.by === "person").slice(0, ATTACHMENTS_MAX).map((f) => ({ ...file(f), at: f.at as number, by: "person" as const }));
+    const deleted = a.deleted.filter((f) => isFile(f) && Number.isFinite(f.at) && Math.abs(f.at) <= 8.64e15 && (f.by === "person" || f.by === "run")).slice(0, ATTACHMENTS_MAX).map((f) => ({ ...file(f), at: f.at as number, by: f.by as "person" | "run" }));
     if (!deleted.length) return undefined;
     return { held, deleted, ...(a.partial === true || held.length < a.held.length || deleted.length < a.deleted.length ? { partial: true as const } : {}) };
 }

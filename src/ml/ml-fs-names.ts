@@ -91,6 +91,8 @@ export function nameMembers(x: NameCore): Record<string, (...a: any[]) => Promis
 
     /** Queue the removal of the tree at `rel`: its files unlinked and folders removed, deepest first. */
     const removeTree = async (txn: number, rel: string, syscall: string, given: string): Promise<void> => {
+        // Outside agent/ no folder goes, and a file there is removed at its call: the folder is asked first, which refuses.
+        if (!rel.startsWith("agent/")) await ask("rmdir", [rel, txn], syscall, given);
         for (const e of await listAll(rel, given)) {
             const p = `${rel}/${e.name}`;
             if (e.kind === "dir") await removeTree(txn, p, syscall, given);

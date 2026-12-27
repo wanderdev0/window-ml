@@ -183,6 +183,9 @@ const owed = { globals: false, runs: false };   // state: plumbing — drained o
 /** Sessions forgotten before the read: replayed after it, or the merge would bring their saved policies back. */
 const forgottenEarly: [string, "deleted" | "archived"][] = [];   // state: plumbing — drained once by the read below
 
+/** Runs whose `files-edit` rules ended before the read, for the same reason. */
+const grantsEndedEarly: string[] = [];   // state: plumbing — drained once by the read below
+
 /** Whether every saved policy is known. */
 export const policiesLoaded = (): boolean => loaded;
 
@@ -224,6 +227,7 @@ export const policiesReady: Promise<void> = (() => {
             readState = "read";
             loaded = true;   // after the merge, in the same turn: no judgement sees `loaded` with memory unfilled
             for (const [runId, why] of forgottenEarly.splice(0)) forgetRunPolicies(runId, why);
+            for (const runId of grantsEndedEarly.splice(0)) endFilesEditGrants(runId);
             const { globals: g, runs: r } = owed;
             owed.globals = owed.runs = false;
             // Through the saves, not the writes: the merge can hold more sessions than the cap, which `saveRuns` trims.
@@ -347,6 +351,20 @@ export function forgetRunPolicies(runId: string, why: "deleted" | "archived" = "
     byRun.delete(runId);
     if (why === "archived" && list.length) archivedLoss.set(runId, { at: Date.now(), labels: list.map((p) => p.label) });
     saveRuns();
+}
+
+/** End a run's `files-edit` rules, which hold for the run they were granted in alone (FILE_MANAGE.md, "The `files-edit`
+ *  consumer"): the session is resumed or brought back from the archive. Its other rules stay.
+ *  @returns the labels of the rules ended, for the resume divider */
+export function endFilesEditGrants(runId: string): string[] {
+    if (readState === "pending") grantsEndedEarly.push(runId);
+    const list = byRun.get(runId);
+    const ended = list?.filter((p) => p.consumer === "files-edit") ?? [];
+    if (!list || !ended.length) return [];
+    for (const p of ended) brokenWhy.delete(p.id);
+    if (ended.length < list.length) byRun.set(runId, list.filter((p) => p.consumer !== "files-edit")); else byRun.delete(runId);
+    saveRuns();
+    return ended.map((p) => p.label);
 }
 
 /** What an archived session lost, and when, or undefined when it lost nothing. */

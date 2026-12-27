@@ -107,7 +107,7 @@ import { compileView, heldValues, noteViewAsks, unreadErrorsNote, viewCallFor, v
 import { compileViewTool, COMPILE_VIEW_NOT_RUN, COMPILE_VIEW_PAGE_RUN } from "../tools/compile-view-tool";
 import { defineTool } from "../ml/ml-tool-factories";
 import { fetchFieldHint } from "../ml/fetch-field-hint";
-import { fsCallFor, withDeletedSaid, withNoSpace } from "./sw-fs-call";
+import { fsCallFor, withDeletedSaid, withRefusalSaid, withNoSpace } from "./sw-fs-call";
 import { shPut, shRead, shRun, takeInnerCuts, takeShRefusals, takeShSpans } from "./sw-shell-call";
 import { focusLineFor, namesFocus, withFocus } from "./sw-focus";
 import { delegateSend, CHANNEL_GONE, refuseIfCrashed } from "./delegate-send";
@@ -2143,7 +2143,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             const views = (await Promise.all(viewRecords)).filter((v): v is import("../contract").ViewRecord => !!v);
                             // A compile that failed and whose answer the script dropped: said here, or the run embeds a view that was never made.
                             const unread = unreadErrorsNote(viewAnswers, out.result);
-                            const spaced = { ...out, result: withDeletedSaid(withNoSpace(out.result, fsCall?.noSpace()), fsCall?.deletedSaid() ?? []) + (unread ? `\n${unread}` : ""), ...(views.length ? { views } : {}) };
+                            const spaced = { ...out, result: withRefusalSaid(withDeletedSaid(withNoSpace(out.result, fsCall?.noSpace()), fsCall?.deletedSaid() ?? []), fsCall?.refusalSaid()) + (unread ? `\n${unread}` : ""), ...(views.length ? { views } : {}) };
                             return shWaited >= 1000 ? { ...spaced, result: `${spaced.result}\n(ml.sh waited ${Math.round(shWaited / 1000)} s for the person to approve.)` } : spaced;
                                 },
                             }).catch((e) => { if (isoCell) cellEnded(isoCell, false); throw e; });

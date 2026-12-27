@@ -173,6 +173,16 @@ export async function valueHolders(key: string): Promise<string[] | null> {
     return row ? row.sessions : null;
 }
 
+/**
+ * When a value was stored and when anything last read it, from its row alone: asking moves neither.
+ * @param key the value's key
+ * @returns null when there is no such row or the store could not be read
+ */
+export async function valueTimes(key: string): Promise<{ createdAt: number; lastReadAt: number } | null> {
+    const row = (await values()?.rows().catch(() => []))?.find((r) => r.key === key);
+    return row ? { createdAt: row.createdAt, lastReadAt: row.lastReadAt } : null;
+}
+
 /** Named columns of a stored table, every row up to the plan's limit, from the worker's decode of the bytes as stored
  *  (decoded on the first read, `table-decode-cache.ts`), as code reads them: each registered value in a cell replaced
  *  by the session's fake (ruling 133). The decode is cached as stored; the fake is made on each read. The store is asked

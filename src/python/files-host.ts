@@ -60,6 +60,14 @@ export function detachFiles(principal: string): void {
 }
 
 /**
+ * A cell is starting on a served worker, whether or not its edits are kept: what it deletes is counted from here.
+ * @param principal whose worker the cell runs on
+ */
+export function beginCellFiles(principal: string): void {
+    served.get(principal)?.channel.callStart?.();
+}
+
+/**
  * A cell is starting on a served worker: open its edit scope on the worker's channel (FILE_ATTACHMENTS.md, "A cell's
  * edits as diffs"). Undefined when the principal has no `/files`.
  * @param principal whose worker the cell runs on

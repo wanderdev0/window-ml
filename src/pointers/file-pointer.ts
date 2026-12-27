@@ -52,7 +52,7 @@ export interface FilePointer {
     truncated?: string;
 }
 
-/** What is kept of an attached file the person deleted (FILE_MANAGE.md, "A deleted attachment that history still shows"):
+/** What is kept of an attached file that was deleted (FILE_MANAGE.md, "A deleted attachment that history still shows"):
  *  no byte and no hash of it. On the run's payload beside its files, and on the {@link FileShelf}. */
 export interface DeletedFile {
     /** The pointer id it had, which no later file takes ({@link FileShelf.nextNumber}). */
@@ -64,12 +64,12 @@ export interface DeletedFile {
     turn: number;
     /** When it was deleted, epoch ms. */
     at: number;
-    /** Who deleted it. A run cannot until the `files-edit` grant is built. */
-    by: "person";
+    /** Who deleted it: the person, or the session's own run under a `files-edit` grant. */
+    by: "person" | "run";
 }
 
 /** The record a delete of `f` leaves. */
-export const deletedRecord = (f: FilePointer, at: number): DeletedFile => ({ id: f.id, name: f.name, size: f.bytes, turn: f.turn, at, by: "person" });
+export const deletedRecord = (f: FilePointer, at: number, by: DeletedFile["by"] = "person"): DeletedFile => ({ id: f.id, name: f.name, size: f.bytes, turn: f.turn, at, by });
 
 /** The path code opens an attached file at, or undefined when its name cannot be one path segment. */
 export const attachedPath = (f: Pick<FilePointer, "id" | "name">): string | undefined =>
@@ -85,7 +85,7 @@ export function deletedSaid(d: DeletedFile, shown: string | undefined): string {
     const at = new Date(d.at).toISOString();
     const path = shown === undefined ? undefined : attachedPath({ id: d.id, name: shown });
     // Quoted as every other path the model reads in an error: a name can neither start a line nor leave its quote.
-    return `${path ? quotedPath(path) : `${fileRef(d)}${shown === undefined ? "" : ` ${quoteName(shown)}`}`} was deleted at ${at.slice(0, 10)} ${at.slice(11, 16)} UTC by the person; its contents are gone.`;
+    return `${path ? quotedPath(path) : `${fileRef(d)}${shown === undefined ? "" : ` ${quoteName(shown)}`}`} was deleted at ${at.slice(0, 10)} ${at.slice(11, 16)} UTC by ${d.by === "run" ? "this run" : "the person"}; its contents are gone.`;
 }
 
 /** The id of a run's `n`th attached file: a pointer id in its own domain, so it never collides with a tool output's. */
