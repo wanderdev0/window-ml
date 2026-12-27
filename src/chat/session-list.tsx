@@ -12,7 +12,7 @@ import { useRef, useEffect } from "preact/hooks";
 import type { SessionStatus, SessionKey, RuntimeInfo, SessionSummary } from "../session/session-host";
 import { IconChevron, IconHistory, IconPin, IconPlus, IconSearch, IconCompose, IconInbox, IconPencil } from "../sidebar/icons";
 import type { Status } from "../sidebar/store";
-import { Stamp, Dot, cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
+import { Stamp, Dot, PinMark, cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import type { ChatStore } from "./chat-store";
 import { useFadeEdges } from "./fade-edges";
 import { mayCommand, speaksOurContract } from "./grants";
@@ -104,7 +104,7 @@ function IndexRow({ store, s, rt, active, unread, read, showRuntime, showPin, re
                         {/* A PIN TAKEN WHERE IT CANNOT MOVE THE ROW. Pinning from "Needs you" is real — it is stored,
                             and the row drops into Pinned once the gate is answered — but nothing moved at the time,
                             so the press read as a press that did nothing. */}
-                        {showPin && isPinned(s) ? <span class="chat-row-pin" aria-label="Pinned"><IconPin /></span> : null}
+                        {showPin && isPinned(s) ? <PinMark /> : null}
                         {/* OUT OF ITS GROUP, the machine is what the row is missing, so it is said. The page host and the
                             robot that marked an agent run are NOT on the row (Shane, 2026-12-16: down every row they were
                             noise): the hover card names the kind and the tab the session is on now, and the session's

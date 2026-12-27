@@ -1640,6 +1640,39 @@ test("a worker restart does not redraw Settings: Runtimes keeps its scroll and n
     } finally { await ext.context.close(); await fake.stop(); }
 });
 
+test("the display preferences saved on the chat page are there after a reload, and the panel's font size never resizes the page", async () => {
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, {});
+        const { page: chat, errors } = await openChatPage(ext);
+        const url = `chrome-extension://${ext.extensionId}/chat.html#/settings/extension`;
+        const lines = chat.getByRole("switch", { name: "Show line numbers" }), speed = chat.getByRole("switch", { name: /Show generation speed/ });
+        const wrap = chat.locator('select:has(option[value="scroll"])'), font = chat.locator(".stepper .set-val").first();
+        const open = async () => {
+            await chat.goto(url);
+            await chat.reload();
+            await chat.getByRole("tab", { name: "Appearance", exact: true }).or(chat.getByRole("button", { name: "Appearance", exact: true })).first().click();
+            await expect(lines).toBeVisible();
+        };
+        const root = () => chat.evaluate(() => { const r = document.documentElement; return [r.dataset.codewrap, r.dataset.codelines, getComputedStyle(r).getPropertyValue("--fs").trim()]; });
+        await open();
+        expect(await root()).toEqual(["on", "off", "14px"]);
+        await lines.check();
+        await speed.check();
+        await wrap.selectOption("scroll");
+        await chat.getByTitle("Larger").first().click();
+        await expect(font).toHaveText("110%");
+        expect.soft(await root()).toEqual(["off", "on", "14px"]);
+        await open();   // the reload
+        await expect.soft(lines).toBeChecked();
+        await expect.soft(speed).toBeChecked();
+        await expect.soft(wrap).toHaveValue("scroll");
+        await expect.soft(font).toHaveText("110%");
+        expect.soft(await root()).toEqual(["off", "on", "14px"]);
+        expect(errors).toEqual([]);
+    } finally { await ext.context.close(); }
+});
+
 test("the page follows the extension's Theme from the start, and offers to keep following it or choose its own", async () => {
     const ext = await launchExtension();
     try {

@@ -2,7 +2,7 @@
 // (docs/spec/JS_SANDBOX.md, "Where it runs" and "Bounds"). Chrome-free and DOM-free: the dedicated worker calls it, and
 // so do the unit rows under node.
 
-import type { QuickJSContext, QuickJSDeferredPromise, QuickJSHandle, QuickJSWASMModule } from "quickjs-emscripten-core";
+import type { QuickJSContext, QuickJSDeferredPromise, QuickJSHandle, QuickJSRuntime, QuickJSWASMModule } from "quickjs-emscripten-core";
 import { JS_FACADE_SOURCE } from "./js-facade";
 import { JS_BOUND_TEXT, JS_CELL_MS, JS_LOG_CHARS, JS_MEMORY_BYTES, JS_STACK_BYTES } from "./limits";
 
@@ -60,6 +60,7 @@ export async function runCell(mod: QuickJSWASMModule, script: string, opts: Cell
     rt.setMaxStackSize(opts.stackBytes ?? JS_STACK_BYTES);
     rt.setInterruptHandler(() => (interrupted = interrupted || engineMs() >= cellMs));
     const ctx = rt.newContext();
+    ownsEveryJob(rt, ctx);
     const held: QuickJSHandle[] = [];
     const wire: Wire = { open: new Map(), arrived: [], wake: null, deferreds: [] };
     let ended: { ok: true; value: unknown } | { ok: false; stop: CellStop; message: string };
@@ -101,6 +102,18 @@ export async function runCell(mod: QuickJSWASMModule, script: string, opts: Cell
  *  handed in, and the wake of a settle loop waiting for one. `deferreds` are disposed with the cell. */
 type Wire = { open: Map<number, QuickJSDeferredPromise>; arrived: Array<{ seq: number; answer: string }>; wake: (() => void) | null; deferreds: QuickJSDeferredPromise[] };
 let callSeq = 0;   // state: plumbing — the host's own numbering of a worker's calls; the realm's seq rides inside the JSON
+
+/**
+ * Name the cell's context as the one every job ran in. The binding (quickjs-emscripten-core 0.32.0, `executePendingJobs`)
+ * reads the job's context out of a typed array it made before the job; when the wasm memory grew during the job that array
+ * is detached and reads `undefined`, for which the binding makes a second context nobody frees, and the module aborts at
+ * teardown. A cell has one context, so `undefined` is that one.
+ * @param rt the cell's runtime
+ * @param ctx its only context
+ */
+function ownsEveryJob(rt: QuickJSRuntime, ctx: QuickJSContext): void {
+    (rt as unknown as { contextMap: Map<unknown, QuickJSContext> }).contextMap.set(undefined, ctx);
+}
 
 /** Put the facade (js-facade.ts) in the realm, bound to `send`: the realm holds `ml`, `MlError` and `MlPointer`, never
  *  `send` itself. */

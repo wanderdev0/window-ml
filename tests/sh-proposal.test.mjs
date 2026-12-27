@@ -1338,6 +1338,7 @@ test("the question counts the rules one Accept adds: two, the most a call may se
         assert.deepEqual(next.cards[0].renderIn.rules.map((x) => [x.note.startsWith(`${CARD.HELD_RULE}\n`), x.card.under[0] === CARD.HELD_RULE]), [[true, true], [false, false], [false, false]], "and says so on its own card");
         assert.equal((await w.stored())[r.hash].length, 5);
         assert.deepEqual((await w.runLog()).filter((e) => e.subsystem === "policy" && e.kind === "added").map((e) => e.detail.policy), (await w.stored())[r.hash].map((p) => p.id), "one record per rule added, none for a held one");
+        assert.deepEqual((await w.runLog()).filter((e) => e.subsystem === "policy" && e.kind === "added").map((e) => [e.detail.label, "reason" in e]), (await w.stored())[r.hash].map((p) => [p.label, false]), "each names its rule by the label, in detail");
     }
     const no = wkGit({ card: () => false }), refused = await no.run([of(many(2))]);
     assert.equal(refused.cards.length, 1, "control: the card was shown");
