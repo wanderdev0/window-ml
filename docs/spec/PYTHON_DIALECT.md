@@ -190,6 +190,18 @@ what the count surfaced:
 `riskyRegex` pre-check is ported and applied before the call); and a long numpy operation does not visit the eval
 breaker, so the wall-clock kill stays as the backstop behind the budget.
 
+**A scan is charged by the length it reads, before it runs** (Plan A, 2026-12-26). A listed method of a built-in
+container that reads its whole receiver or argument (`find`, `split`, `replace`, `join`, `lower`, `list.index`,
+`set.update`, …) spends steps in proportion to that length. How many characters or items one step pays for is measured
+per method (`SCAN_ITEMS_PER_STEP`, `src/python/python-dialect-scan.ts`). Only a direct call can be charged, so the same
+method read any other way (`f = s.find`, `s.find(*a)`) asks.
+
+Not charged by length, because the gate judges a call before it runs and an operator never reaches it: a built-in or a
+method that goes through an iterator (`",".join(map(str, xs))`, `list(...)`, `sum(...)`), how deep a comparison goes into
+nested containers, and the operators (`in`, `==`, `<`, `+`, `*`, `%`, `|`, `&`, `-`, `^`, a slice, unpacking, an f-string).
+Such a cell still ends: at the 256 MiB cap, or at the 15 s clock. The fork closes this
+with a charge after the call and one in the operators.
+
 **RULED 2026-10-24 (Shane's question: can the regex check live in one place, imported by both?): one DEFINITION
 and one CORPUS, two parsers, no shared code.** The two checks judge two languages: Python's `re` has `{,n}`,
 conditional groups `(?(1)a|b)`, verbose mode and `(?P<n>)`; JavaScript has `\k<n>`, the `v` flag's set operations and
