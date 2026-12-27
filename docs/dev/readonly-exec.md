@@ -849,6 +849,35 @@ the script never goes to the page's leg. The survey and the route read the name 
 Tests: `tests/ml-tasks-readonly.test.mjs`, `tests/ml-tasks-readonly-python.test.mjs`, and the read-only rows of `tests/ml-tasks-wire.test.mjs` and
 `tests/ml-tasks-isolated.test.mjs`.
 
+### ml.view.compile in the worker's survey
+
+`ml.view.compile` checks a template against an output the run already holds and answers the view's id, the shape it needs, an outline and
+errors: kinds, key names and counts, and no value ([PROVENANCE_TEMPLATES.md](../spec/PROVENANCE_TEMPLATES.md), "Where it is reachable"). A script
+that reads only the run and compiles views is answered in the worker with no card.
+
+- **Where it is.** The worker's survey of a run the worker BUILT, for a script that names `ml.view` (`execNames`), as for `ml.sh`. The page's
+  realm never has it, and a script naming it never enters the page (`surveyMayEnterPage`), so one that reads the page too goes to the person. With
+  `autoApproveReadonly` off every script does.
+- **One member.** The facade is a frozen object holding `compile` alone, told by identity (`onView`, `VIEW_READONLY_METHODS`). Detached, called
+  through `call`, `apply` or `bind`, rebound or rewritten it is refused, and read as a value it is the inert `METHOD_REF`.
+- **One reader, one server.** Both routes read the call's forms with `viewCallArgs` (`src/view/view-call.ts`; the isolated world embeds its source), by
+  own data properties, so the host is handed strings and never an object of the script's. Both then ask the same server (`execViews`,
+  `sw-view-exec.ts`, over `isoServer`), so a refusal, a failed compile's `{ errors, more }`, the note for a failure the script dropped and the
+  step's `views` are the approved exec's. A run privacy mode has covered meanwhile compiles nothing on either.
+- **Halting.** Each call is counted and charged BEFORE it runs, in the facade (`mlFacade`, `readonly-exec/policy.ts`; the figures are in `limits.ts`): `VIEW_COMPILE_STEPS` (500), `VIEW_STEPS_PER_TEMPLATE_CHAR` (40) for each character of the
+  template up to the compile's own cap of 8,000, and the value's size at `HOST_CHARS_PER_STEP`. The size is known without reading the value
+  (`boundSize`), because what a view binds is bounded: 12,000 characters of JSON, or 200 rows of a table. A stored text whose byte count alone puts it past that is refused unread.
+  A loop of compiles ends as a budget error, with none of its views kept. At most `VIEW_SURVEY_CALLS` (256) calls, refused ones counted, which
+  is what an approved exec may ask the worker; one more puts the script to the person whole, never a part of its answer.
+- **Nothing is left behind.** The step's `views` are attached only when the survey is ANSWERED, and a view's name is a field of that record,
+  so a script that compiles and then falls out of the dialect, runs out of steps or is stopped leaves no record, takes no name, and its ids
+  resolve to nothing. The approved run after it mints the same ids. The one write a refused survey can make is the `lastReadAt` stamp of a stored value it compiled
+  against, which delays that value's idle or oldest-read eviction, as any refused read can. The compile itself writes nothing to the run log or the housekeeping log.
+- **A call nobody awaited** is finished before the step ends and prints as the sentence saying so, as in an approved exec.
+- **The answer is the worker's**, so a write to it asks.
+
+Tests: `tests/view-compile-readonly.test.mjs`.
+
 ## The policy realm
 
 A policy (`docs/spec/POLICIES.md`) is a function over one gated call's resolved facts that answers whether the person
@@ -1072,6 +1101,29 @@ is the page realm's DOM gap above.
 
 What this dialect adds is using membership as the approval decision: in the dialect, it runs without a prompt; one
 construct outside it, and a person is asked.
+
+## Names from earlier execs, and `delete name`
+
+A survey takes part in the names that last across a run's execs (`docs/spec/ONE_EXECUTOR.md` section 9) through `evalReadonly`'s
+`names` option (`SurveyNames`); without it nothing below exists. Rows: `tests/readonly-names.test.mjs`.
+
+- **A frame of its own.** The names a script uses are bound between the environment's frame and the script's (`Evaluator.bindKept`),
+  each built new from a checked copy (`name-copy.ts`), so a survey never holds a value another script holds. A name the environment
+  has is never bound over.
+- **Two kinds by who made them.** A read-only exec's name is built `owned`: it may be changed in place and assigned, and is compared
+  with its copy at the end. An approved exec's is NOT owned and refuses assignment, so every write to it or to a part of it asks: the
+  copy is not the live value, and an edit here would leave two values under one name.
+- **A copy is all of a value or none of it.** `takeCopy` reads own data properties by descriptor. An accessor, function, class instance,
+  node, symbol key or hidden field anywhere in it means the name has no copy (`"kind"`); so does passing the bound (`"large"`).
+- **A copy may be the page's word.** `checkCopy` rebuilds one field by field: only its eight node shapes, byte arrays by a fixed list of
+  constructors, references inside the table, and no index or `length` as an extra field.
+- **`delete name`** parses with a bare name only; `delete o.k` and `delete rows[0]` are refused by the parser, whatever they are on. The
+  evaluator accepts it only for a name the caller listed and nothing nearer declares. It removes a binding and touches no object, so a
+  loop over the value goes on over the same elements.
+- **Failure.** What a survey leaves is read when it was ANSWERED: with a value, with the script's own error, or out of steps. A refused,
+  deferred or stopped one leaves nothing.
+- **Halting.** Nothing here loops: a copy is bounded in characters before it is walked, and a small copy with shared parts meets
+  `expands` like any value the script built.
 
 ## The rule for extending the dialect
 

@@ -1,6 +1,7 @@
 // evaluator.ts — the read-only exec dialect's mediated evaluator (a generator over the AST) and the two drivers that
 // run it: `runAsync` awaits each yield, `runSync` serves the callbacks a host method invokes synchronously.
 
+import { buildCopy, type NameCopy } from "./name-copy";
 import type { CurrentSnapshot } from "../agent/current-context";
 import { CURRENT_READ_ONLY, currentWriteText } from "../agent/current-read-only";   // imports nothing
 import { isEmbedding } from "../ml/embedding";   // by brand, as a table is; embedding.ts imports nothing
@@ -10,7 +11,7 @@ import { Node } from "./parser";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
+import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
 import { PrintSwap, abridgeRow, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -130,6 +131,9 @@ export const newCellMeter = (): CellMeter => ({ own: 0, lifted: new Map(), wire:
 
 /** The name a host function's row is kept under: the receiver's kind (a namespace's own name for its statics) and the method. */
 const hostName = (obj: unknown, key: string, isTokenList: (o: unknown) => boolean): string => `${(kindOf(obj, isTokenList) ?? "value").replace(/Ctor$/, "")}.${key}`;
+
+/** A name an earlier exec left, as a survey is given it. */
+export interface GivenName { copy: NameCopy; home: boolean; isConst: boolean }
 
 export class Evaluator {
     /** The realm's own bound `getComputedStyle` (set by the entry point; absent in the worker), the one bare callback besides the intrinsics. */
@@ -952,11 +956,37 @@ export class Evaluator {
      *  three refusals are each a different way the page could otherwise be reached: the environment's own names
      *  (`document = …`), a name nothing declared (an implicit global, which in real JS creates one), and a
      *  `const`, where accepting it would make the dialect compute a value real JavaScript would not. */
+    // The names earlier execs left, in a frame between the environment's and the script's own (docs/spec/ONE_EXECUTOR.md
+    // section 9). A read-only exec's are built owned, so they may be changed in place. An approved exec's (`keptHome`) are
+    // built NOT owned and refuse assignment: this is a copy, and an edit here would leave the live value as it was.
+    private keptFrame: any = null;
+    private keptHome = new Set<string>();
+    private keptDeletable = new Set<string>();
+    /** The names the script deleted, for the report. */
+    readonly keptDeleted = new Set<string>();
+    /**
+     * Bind the names earlier execs left.
+     * @param root the environment's frame
+     * @param given each name the script uses: its checked copy, whether an approved exec's, whether a const
+     * @param deletable the names `delete` may drop
+     * @returns the frame the script's own goes over
+     */
+    bindKept(root: any, given: ReadonlyMap<string, GivenName>, deletable: Iterable<string>): any {
+        const frame = this.keptFrame = Object.create(root);
+        this.keptDeletable = new Set(deletable);
+        for (const [name, g] of given) {
+            if (name in root) continue;   // never in front of a name of the environment's
+            frame[name] = buildCopy(g.copy, g.home ? undefined : (o) => { this.owned.add(o); });
+            if (g.home) this.keptHome.add(name); else if (g.isConst) this.markConst(frame, name);
+        }
+        return frame;
+    }
     private writableFrame(scope: any, name: string): any {
         const frame = this.frameOf(scope, name);
         if (!frame) throw new Denied(`'${name}' is not declared in this script — assignment never creates a binding here`, { name });
         if (Object.getPrototypeOf(frame) === null) throw new Denied(`'${name}' belongs to the page's environment and cannot be assigned to`, { name });
         if (this.isConst(frame, name)) throw new NotInDialect(`'${name}' was declared const`);
+        if (frame === this.keptFrame && this.keptHome.has(name)) throw new Denied(`'${name}' is an approved exec's: declare it again, or ask`, { name });
         return frame;
     }
     *eval(node: Node, scope: any): Ev {
@@ -1197,6 +1227,16 @@ export class Evaluator {
                     if (node.op === "+") return +(a as number);
                     return typeof a;
                 }
+                case "DeleteName": {
+                    // Only an earlier exec's name, and only where nothing nearer has the name: the script's own binding is
+                    // the language's to keep. Nothing leaves the evaluator before the script has been answered.
+                    const frame = this.frameOf(scope, node.name);
+                    if (!this.keptDeletable.has(node.name) || (frame && frame !== this.keptFrame))
+                        throw new NotInDialect(`delete ${node.name}: not a name an earlier exec left`, { name: node.name });
+                    if (frame) delete frame[node.name];
+                    this.keptDeleted.add(node.name);
+                    return true;
+                }
                 case "Logical": {
                     const l = yield* this.eval(node.left, scope);
                     if (node.op === "&&") return l ? yield* this.eval(node.right, scope) : l;
@@ -1324,6 +1364,8 @@ export class Evaluator {
             const onSh = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).sh;
             // `ml.tasks` — a task's output, with its OWN allowlist (TASKS_READONLY_METHODS: tail), by identity too.
             const onTasks = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).tasks;
+            // `ml.view` — compiling a view, with its OWN allowlist (VIEW_READONLY_METHODS: compile), by identity too.
+            const onView = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).view;
             // THE CURATED FACADES FIRST, where absence is a REFUSAL rather than a typo. `ml` holds only the
             // read-only API, and `ml.answer` only its four curate methods — the real `window.ml` has
             // `setModel`/`chat`/`pythonExec`, so a missing name here means "the dialect withheld it", which
@@ -1343,6 +1385,8 @@ export class Evaluator {
                 if (!SH_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.sh.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.sh.${key}` });
             } else if (onTasks) {
                 if (!TASKS_READONLY_METHODS.has(key)) throw tasksAsks(key);
+            } else if (onView) {
+                if (!VIEW_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.view.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.view.${key}` });
             } else if (!methodAllowed(obj, key, this.isTokenList)) {
                 // WHICH KIND OF "no" IS THIS? The distinction decides whether a human gets interrupted.
                 //
@@ -1410,10 +1454,10 @@ export class Evaluator {
             const kind = kindOf(obj, this.isTokenList);
             this.convertingArgsAreData(kind, key, args);
             this.regexIsOurs(kind, obj, key, args);
-            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
+            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onView ? "view" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
             // The cell's meter (CELL_FACTS.md): from the preflight to the copy's charge every step is this call's, but a callback's.
-            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
-            if (row !== null && (onMl || onSh || onTasks)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
+            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onView ? `ml.view.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
+            if (row !== null && (onMl || onSh || onTasks || onView)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : onView ? `view.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
             const chargedBefore = this.chargeTo;
             if (row !== null) this.chargeTo = row;
             let out: unknown;

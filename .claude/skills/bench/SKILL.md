@@ -409,7 +409,8 @@ task must get about 2 logits harder to be caught most of the time; more repeats 
 Every model call of a logged run goes into `scores.sqlite`, table `calls`, beside its run: one row per call, in order,
 with the usage the extension recorded for it, verbatim (`usage` JSON: the counts, `raw` the server's own usage block with
 a provider's `cost` when it sends one, `prices` the price snapshot the call ran under, `electricity` the price per kWh
-set then). `kind` is `turn` (the driver's) or `sub` (a delegated look, locate or verify, which records counts only). The
+set then). `kind` is `turn` (the driver's) or `sub` (a delegated look, locate or verify, which records counts only). A log written before 2026-12-27 holds a delegated call again for every later step; to count or
+add up its calls, read them through `readCalls`/`onceEach` (`spend.mjs`) or the store's `calls` view, not with a plain `SELECT`. The
 model is read from the run's `gen` event with the same counts, and is null when none matches. Each price snapshot body a
 call names is kept once in `snapshots`, by its sha256, fetched from the extension's worker (`__mlPriceBody`) at the end
 of the run only when the log lacks it, and refused when it does not hash to its name. Nothing is priced on write: a cost

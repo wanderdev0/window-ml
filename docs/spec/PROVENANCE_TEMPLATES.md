@@ -849,8 +849,8 @@ const r = await ml.view.compile({ template, tokens: [handle], name });  // the s
   JavaScript. When every JSX element in the script is the whole body of an arrow function, not `async`, that is the
   template argument, or the `template` property, of a direct `ml.view.compile` call, and the script with each such arrow
   written as a string parses, the worker reads each such arrow as the string of its own source, before anything judges
-  the script. All such calls in a script are rewritten or none is. A pointer that expanded inside a template's range
-  means no rewrite, and a run a page built gets none. What is judged, shown on the card and run is the script with the
+  the script. All such calls in a script are rewritten or none is. A pointer written anywhere in a template's range,
+  a comment or a string there included, means no rewrite, and a run a page built gets none. What is judged, shown on the card and run is the script with the
   strings; the card, the log and the exports also carry the script as written, marked as rewritten. The range is found
   by a parser, never by a pattern, and becomes one JSON-escaped string literal, so nothing in it runs. Blank space after
   the literal keeps what follows on its line and column. The view compiler judges the string as it judges any template:
@@ -872,8 +872,14 @@ Decided by Shane, 2026-12-03: at first the function is reachable from the run's 
 `ml.fs` are: an approved `exec` of a worker-built run, in its isolated world, and refused elsewhere. `execNames`
 (`exec-routing.ts`) reads a script's names lexically and sends a script naming `ml.sh`, `ml.fs` or `ml.current` to an
 isolated world; `ml.view` joins that list with its own reason in `EXEC_REASONS`. The main world has no `ml.view`, so a
-script the lexical read misses fails there rather than leaking. Not checked: whether it also enters the read-only
-dialect's facade (`ML_READONLY_METHODS`), as `ml.answer` did; recommended not in the first slice.
+script the lexical read misses fails there rather than leaking.
+
+Decided by Shane, 2026-12-24: it is in the read-only dialect too. Compiling is never gated in either form when the script
+reads only the run: `compile_view` asks nobody, and a script that calls `ml.view.compile` and reads nothing of the page is
+answered in the worker's survey with no approval card, for a run the worker built. The answer, the step's record and the
+notes are the ones an approved exec gets. A script that also reads the page, or leaves the dialect, is put to the person
+and leaves no view until it is approved (`docs/dev/readonly-exec.md`, "ml.view.compile in the worker's survey"). A survey
+may make 256 calls, refused ones counted; the 257th puts the whole script to the person.
 
 The page-callable surface is deferred (decided): no `HANDLE_MAP` entry, no page-started message type. A page or
 userscript calling `window.ml.view` stays in [Not in this spec](#not-in-this-spec). A new `ml.*` member requires the

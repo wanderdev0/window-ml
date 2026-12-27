@@ -1532,3 +1532,137 @@ test("by touch: a finger that moves is scrolling, not pressing", async () => {
     await flush();
     assert.equal(barText(), null);
 });
+
+// --- the "go to" mark goes once the person acts in the panel, and an empty-space click clears the selection ---
+
+const fpBody = () => root.querySelector(".fp-body");
+const markedName = () => marked().map((r) => r.querySelector(".fp-name").textContent);
+const CLEAR = "[aria-label='Clear selection']";
+/** `GOTO_TREE` mounted in `mode` with `agent/a/b/c.csv` asked for, marked and focused. */
+async function asked(mode = "list", path = "agent/a/b/c.csv") {
+    const { requestFileGoTo } = await goToSignal();
+    filesMode.value = mode;
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", path);
+    await until(() => marked().length > 0 && document.activeElement === marked()[0]);
+    assert.equal(marked().length, 1, "positive control: the row is marked");
+    sameNode(document.activeElement, marked()[0], "positive control: and focused");
+    return marked()[0];
+}
+const otherRow = () => [...root.querySelectorAll("[data-sel]")].find((r) => r.querySelector(".fp-name").textContent === "twin");
+
+const ACTS = {
+    "a click on the marked row": async (row) => { await mouse(row, "click"); },
+    "a click on another row": async () => { await mouse(otherRow(), "click"); },
+    "a Cmd or Ctrl click": async () => { await mouse(otherRow(), "click", MOD); },
+    "an arrow": async (row) => { await key(row, row === row.parentElement.firstElementChild && root.querySelector(".fp-lrow, .fp-tilewrap") ? "ArrowDown" : "ArrowUp"); },
+    "a long press": async (row) => {
+        await pointer(row, "PointerDown");
+        await until(() => row.closest("[aria-selected='true']"), 1000);
+        await pointer(row, "PointerUp");
+    },
+    "a context menu": async (row) => { await mouse(row, "contextmenu"); },
+    "Escape with nothing selected": async (row) => { await key(row, "Escape"); },
+    "a click on empty space": async () => { await mouse(fpBody(), "click"); },
+};
+for (const mode of ["tree", "list", "grid"]) for (const [what, act] of Object.entries(ACTS)) {
+    test(`the "go to" mark goes on ${what} (${mode})`, async () => {
+        const row = await asked(mode);
+        await act(row);
+        await flush();
+        assert.deepEqual(markedName(), []);
+    });
+}
+
+// The row cleared by Escape keeps the focus, so pressing it again causes no blur: the press itself has to end `data-quiet`.
+for (const mode of ["tree", "list", "grid"]) for (const what of ["a click on the marked row", "a long press", "a context menu"]) {
+    test(`${what.replace("marked", "cleared")} draws the row as any other again (${mode})`, async () => {
+        const row = await asked(mode);
+        await key(row, "Escape");
+        assert.equal(row.hasAttribute("data-quiet"), true, "positive control: quiet once cleared");
+        sameNode(document.activeElement, row, "positive control: and still focused");
+        await ACTS[what](row);
+        await flush();
+        assert.equal(row.hasAttribute("data-quiet"), false);
+    });
+}
+
+for (const [what, clear] of [["X", () => mouse(root.querySelector(CLEAR), "click")], ["Escape", () => key(document.activeElement, "Escape")]]) {
+    for (const mode of ["tree", "list", "grid"]) test(`clearing the selection with ${what} removes the "go to" mark (${mode})`, async () => {
+        const row = await asked(mode);
+        // selected without the click that would end the mark by itself: the state a selection made before the "go to" leaves
+        await selectThenAsk(row);
+        await clear();
+        assert.equal(barText(), null);
+        assert.deepEqual(markedName(), []);
+    });
+}
+/** A row selected first and the file asked for afterwards, so both the selection and the mark are on screen. */
+async function selectThenAsk(row) {
+    const { requestFileGoTo } = await goToSignal();
+    await mouse(row, "click");
+    assert.equal(barText(), "1 selected");
+    requestFileGoTo("aaaa0001", "agent/a/b/c.csv");
+    await until(() => marked().length > 0);
+    assert.equal(marked().length, 1, "positive control: marked again, with the selection still there");
+    assert.equal(barText(), "1 selected");
+}
+
+for (const mode of ["tree", "list", "grid"]) test(`a later "go to" the same file marks it and focuses it again (${mode})`, async () => {
+    const { requestFileGoTo } = await goToSignal();
+    const row = await asked(mode);
+    await mouse(fpBody(), "click");
+    assert.deepEqual(markedName(), []);
+    row.blur();
+    requestFileGoTo("aaaa0001", "agent/a/b/c.csv");
+    await until(() => marked().length > 0 && document.activeElement === marked()[0]);
+    assert.deepEqual(markedName(), ["c.csv"]);
+    sameNode(document.activeElement, marked()[0], "after the mark was cleared");
+    // and while the mark is still there: the same value is asked for again
+    marked()[0].blur();
+    requestFileGoTo("aaaa0001", "agent/a/b/c.csv");
+    await until(() => document.activeElement === marked()[0]);
+    sameNode(document.activeElement, marked()[0], "while the mark was still on screen");
+});
+
+for (const mode of ["tree", "list", "grid"]) test(`a click on empty space in the files area clears the selection (${mode})`, async () => {
+    await listing(mode);
+    const first = () => root.querySelector("[data-sel]");
+    await mouse(first(), "click");
+    assert.equal(barText(), "1 selected");
+    await mouse(fpBody(), "click");
+    assert.equal(barText(), null);
+    assert.deepEqual(selectedNames(), []);
+});
+
+test("what is not a click on empty space keeps the selection", async () => {
+    await listing("list");
+    await mouse(lrow("a.txt"), "click");
+    const keeps = async (what, act) => { await act(); assert.equal(barText(), "1 selected", what); };
+    await keeps("a Shift click on empty space", () => mouse(fpBody(), "click", { shiftKey: true }));
+    await keeps("a Cmd or Ctrl click on empty space", () => mouse(fpBody(), "click", MOD));
+    await keeps("a column header", () => mouse(root.querySelector(".fp-th-size"), "click"));
+    await keeps("a header's sort button", () => mouse(root.querySelector(".fp-th-name button"), "click"));
+    await keeps("a click outside the panel", () => mouse(document.body, "click"));
+    await keeps("a drag that started on a row and ended on empty space", async () => {
+        await pointer(lrow("b.txt"), "PointerDown", { pointerType: "mouse" });
+        await mouse(fpBody(), "click");
+    });
+    await keeps("a press on empty space that moved away", async () => {
+        await pointer(fpBody(), "PointerDown", { pointerType: "mouse" });
+        await mouse(fpBody(), "click", { clientX: 40, clientY: 40 });
+    });
+    await mouse(lrow("a.txt"), "contextmenu");
+    assert.equal(menuText(), "Hide from the model", "positive control: the row's menu is open");
+    await keeps("the click that closes an open menu", async () => {
+        await pointer(fpBody(), "PointerDown", { pointerType: "mouse" });
+        document.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true }));
+        await flush();
+        await mouse(fpBody(), "click");
+    });
+    // and the control: a plain press and click on empty space clears
+    await pointer(fpBody(), "PointerDown", { pointerType: "mouse" });
+    await mouse(fpBody(), "click");
+    assert.equal(barText(), null);
+});

@@ -103,6 +103,16 @@ const GENRES = {
             "archive-section.test.mjs",
         ],
     },
+    // The browser's tabs as the worker sees them: a tab's favicon, whether it is ready or was replaced, and the list of sends to one.
+    tab: {
+        about: "tabs as the worker sees them: favicons, readiness, a tab replaced under its id, and the list of every send by tab id",
+        files: [
+            "tab-favicons.test.mjs",
+            "tab-ready.test.mjs",
+            "tab-replaced.test.mjs",
+            "tab-send-sites.test.mjs",
+        ],
+    },
     // Reading a PDF (docs/dev/pdf.md): the page measurements and the classifier, the reader over pdf.js's legacy build and
     // the synthetic fixtures, the host over a fake worker.
     pdf: {
@@ -120,6 +130,7 @@ const GENRES = {
     view: {
         about: "the view language: what level 1 admits and refuses, level 2 against a value, the reference render against tsc's emit, the TSX type-check, LITERAL text against tsc's emit, the iteration cap, the worker's compile and ml.view from code, and the `| view:` embed that finds, checks and draws a compiled view, and the View component docs sections against the compile",
         files: [
+            "view-compile-readonly.test.mjs",
             "view-compile-worker.test.mjs",
             "view-conformance.test.mjs",
             "view-copy-trust.test.mjs",
@@ -286,6 +297,7 @@ const GENRES = {
             "task-row.test.mjs",
             "task-say.test.mjs",
             "task-starts-turn.test.mjs",
+            "task-table-refused.test.mjs",
             "task-tail-pointer.test.mjs",
             "task-turn.test.mjs",
             "task-waits.test.mjs",
@@ -295,7 +307,7 @@ const GENRES = {
     // The exports of a session (docs/dev/export.md): the Markdown and print documents, the JSON one with its schema.
     export: {
         about: "a session's exports: the Markdown file and the print document, what is text and what is Markdown in them, the JSON export and its schema",
-        files: ["export.test.mjs", "export-outside.test.mjs", "export-json.test.mjs", "export-schema.test.mjs", "export-volatile.test.mjs", "session-notes-export.test.mjs"],
+        files: ["export.test.mjs", "export-outside.test.mjs", "export-json.test.mjs", "export-schema.test.mjs", "export-subcall-total.test.mjs", "export-volatile.test.mjs", "session-notes-export.test.mjs"],
     },
     // Tables (docs/dev/wire-and-fetch.md, docs/plan/repl/ML_TABLE.md): the one table type and its parsers, a table's
     // summary, the `ml.table("…")` literals a cell names, and an `ml.table` answer made ready for the sandbox.
@@ -334,6 +346,19 @@ const GENRES = {
             "survey-hints.test.mjs",
         ],
     },
+    // An approved exec of a run: its route, and the names that last across execs (docs/spec/ONE_EXECUTOR.md section 9).
+    exec: {
+        about: "an approved exec: which world it runs in, the names it leaves for later execs, its label and its trace",
+        files: [
+            "exec-names-host.test.mjs",
+            "exec-names-plan.test.mjs",
+            "exec-names-scope.test.mjs",
+            "exec-names.test.mjs",
+            "exec-page-label.test.mjs",
+            "exec-trace.test.mjs",
+            "exec-world.test.mjs",
+        ],
+    },
     // The read-only exec dialect: the parser and mediated evaluator, and each member a survey may call for free
     // (`ml.pipe`, `ml.jsonPath`, `ml.current`). Four files, so a change to the dialect has its own suite; its rule
     // (adversarial + halting + failure tests on every extension) is in AGENTS.md.
@@ -349,6 +374,7 @@ const GENRES = {
             "readonly-idioms.test.mjs",
             "readonly-jsonpath.test.mjs",
             "readonly-ml-table.test.mjs",
+            "readonly-names.test.mjs",
             "readonly-owned-result.test.mjs",
             "readonly-pipe.test.mjs",
             "readonly-sh.test.mjs",
@@ -786,6 +812,10 @@ const GENRES = {
         "tool-empty-text.test.mjs",
         "tool-exec.test.mjs",
         "tool-protocol.test.mjs",
+    ] },
+    stopped: { about: "a call whose turn was stopped: it does not start, writes nothing after its stop, and gives up what it was given", files: [
+        "stopped-call-fetch.test.mjs", "stopped-call-local-tools.test.mjs", "stopped-call-mark.test.mjs", "stopped-call-turn.test.mjs", "stopped-call-order.test.mjs", "stopped-call-runs.test.mjs", "stopped-call-sheet.test.mjs", "stopped-call-slots.test.mjs", "stopped-call-writes.test.mjs", "stopped-turn-routes.test.mjs",
+        "redteam-stopped-call-state.test.mjs",
     ] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: [
         "page-tool-cut-line.test.mjs",
