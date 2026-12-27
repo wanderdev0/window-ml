@@ -5,10 +5,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { rowForEgress, ROW_IDENTIFIERS } from "../src/session/session-row-scrub.ts";
+import { rowForEgress, snippetForEgress, textForEgress, ROW_IDENTIFIERS } from "../src/session/session-row-scrub.ts";
 import { registrySubs } from "../src/secret-registry.ts";
 import { SessionIndex } from "../src/session/session-index.ts";
 import { SessionServer } from "../src/session/session-server.ts";
+import { TASK_CAP, TITLE_MAX, capTitle } from "../src/session/session-title.ts";
 
 const require = createRequire(import.meta.url);
 const { loadBackground, pageKey } = require("./helpers");
@@ -35,6 +36,74 @@ function fullRow() {
         match: { snippet: `«${VALUE}»` },
     };
 }
+
+// --- a text that was cut when it was kept: a cut never divides a value ---
+
+test("ENUMERATED: a task cut at its cap and a title cut with `…` hold no part of a value, wherever the cut fell in it", () => {
+    for (let n = 1; n < VALUE.length; n++) {
+        const task = `${"X".repeat(TASK_CAP - n)}${VALUE} END`.slice(0, TASK_CAP), title = capTitle(`${"X".repeat(TITLE_MAX - 1 - n)}${VALUE} END`);
+        const out = rowForEgress({ ...fullRow(), task, title }, SUBS);
+        assert.equal(out.task, "X".repeat(TASK_CAP - n), `task, ${n} characters of the value kept`);
+        assert.equal(out.title, `${"X".repeat(TITLE_MAX - 1 - n)}…`, `title, ${n} characters of the value kept`);
+    }
+});
+
+test("a text that was not cut keeps an ending that only looks like a value's start, and a whole value inside a cut one is its marker", () => {
+    const short = `${"X".repeat(20)}${VALUE.slice(0, 4)}`;
+    const out = rowForEgress({ ...fullRow(), task: short, title: short }, SUBS);
+    assert.deepEqual([out.task, out.title], [short, short]);
+    assert.equal(rowForEgress({ ...fullRow(), task: `${"X".repeat(TASK_CAP - VALUE.length - 2)}${VALUE}XX` }, SUBS).task, `${"X".repeat(TASK_CAP - VALUE.length - 2)}${MARK}XX`);
+});
+
+test("one text of a row's is read at its cut as the row's own are", () => {
+    assert.equal(textForEgress(`XX ${VALUE.slice(0, 6)}…`, SUBS), "XX …");
+    assert.equal(textForEgress(`XX ${VALUE.slice(0, 6)}`, SUBS), `XX ${VALUE.slice(0, 6)}`, "not cut");
+});
+
+// --- an archived search's snippet: cut by the database at either end, marked around each word found ---
+
+test("ENUMERATED: a snippet cut at any offset of a value, on either side, holds no part of it and keeps the match marked", () => {
+    for (let n = 1; n < VALUE.length; n++) {
+        assert.equal(snippetForEgress(`…${VALUE.slice(n)} XX «needle» YY`, SUBS), "… XX «needle» YY", `the start, ${n} characters in`);
+        assert.equal(snippetForEgress(`XX «needle» YY ${VALUE.slice(0, n)}…`, SUBS), "XX «needle» YY …", `the end, ${n} characters in`);
+        for (let m = n + 1; m <= VALUE.length; m++) assert.equal(snippetForEgress(`…«${VALUE.slice(n, m)}»…`, SUBS), undefined, `wholly inside, ${n} to ${m}`);
+    }
+});
+
+test("ENUMERATED: a match marked inside a value is the value's marker, wherever the marks stand in it", () => {
+    for (let a = 0; a < VALUE.length; a++) for (let b = a + 1; b <= VALUE.length; b++) {
+        const out = snippetForEgress(`XX ${VALUE.slice(0, a)}«${VALUE.slice(a, b)}»${VALUE.slice(b)} «needle»`, SUBS);
+        assert.equal(out.replace(/[«»]/g, ""), `XX ${MARK} needle`, `marks at ${a} and ${b}`);
+    }
+});
+
+test("a value that holds «» of its own is its marker in a snippet, whose marks are read past", () => {
+    const own = registrySubs([{ name: "API_TOKEN", value: "tok«9f8e»7d6c5b4a" }]);
+    assert.equal(snippetForEgress("XX tok«9f8e»7d6c5b4a «needle»", own), `XX ${MARK} needle`);
+});
+
+test("ENUMERATED: values that overlap at a snippet's cut start leave no part of any, wherever the cut fell", () => {
+    const three = registrySubs([{ name: "A", value: "rstuvwxyzabc" }, { name: "B", value: "zabcdefghijk" }, { name: "C", value: "ijklmnopqrst" }]);
+    const run = "rstuvwxyzabcdefghijklmnopqrst";
+    // The order the values were registered in changes nothing.
+    for (const [order, subs] of [["A B C", three], ["C B A", [...three].reverse()]]) {
+        for (let n = 1; n < 12; n++) assert.equal(snippetForEgress(`…${run.slice(n)} XX «needle»`, subs), "… XX «needle»", `three values as ${order}, ${n} characters in`);
+    }
+    const periodic = registrySubs([{ name: "P", value: "abcdabcdabcd" }]);
+    for (let n = 1; n < 12; n++) assert.equal(snippetForEgress(`…${"abcd".repeat(6).slice(n)} XX «needle»`, periodic), "… XX «needle»", `one periodic value, ${n} characters in`);
+});
+
+test("a snippet whose start is cut inside one value and lies across another is dropped to that one's end", () => {
+    const two = registrySubs([{ name: "A", value: "tok-9f8e7d6c" }, { name: "B", value: "7d6c5b4a3210" }]);
+    assert.equal(snippetForEgress("…f8e7d6c5b4a3210 XX «needle»", two), "… XX «needle»");
+});
+
+test("a snippet with nothing cut, or no value near a cut, is as the archive made it", () => {
+    const start = VALUE.slice(0, 5), end = VALUE.slice(-5);
+    for (const s of [`XX «needle» ${start}`, `${end} «needle»`, "…XX «needle» YY…", "«needle»", "…", ""]) assert.equal(snippetForEgress(s, SUBS), s);
+    assert.equal(snippetForEgress(`…XX ${VALUE} «needle»…`, SUBS), `…XX ${MARK} «needle»…`);
+    assert.equal(snippetForEgress(`…${VALUE.slice(3)} «needle»…`, []), `…${VALUE.slice(3)} «needle»…`, "no value registered");
+});
 
 // --- the scrub itself: every string but the identifiers, by value, failing closed ---
 

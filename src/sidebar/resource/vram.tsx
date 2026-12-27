@@ -525,6 +525,7 @@ export function VramPanel() {
                     attribution is zero while the card is already 92% full — and the header read "0 B in use"
                     directly beside a track saying 88.28 GiB. Measured occupancy is the honest figure there,
                     and it says whose it is not yet known to be. */}
+                <span class="vram-reading">
                 {total > 0 || !boxUsed ? <span class="vram-total">{formatBytes(total)}<span class="vram-unit"> in use</span></span> : (
                     <span class="tt vram-total">{formatBytes(boxUsed)}<span class="vram-unit"> in use</span>
                         <span class="tt-pop wrap" role="tooltip">The box reports this much memory in use, and nothing is attributed to a model yet — which is what a load looks like from outside: Ollama has no runner object until it finishes, so /api/ps cannot name what is holding it.</span>
@@ -538,6 +539,7 @@ export function VramPanel() {
                 {drawnEdge ? <span class="vram-at tt">at {hhmmss(drawnEdge.t)}
                     <span class="tt-pop wrap left" role="tooltip">The panel is showing a stretch of history rather than following live, so this figure is the reading at the right-hand edge of what is drawn — the same instant the tracks below describe. The model rows stay live: their countdowns and controls act on now.</span>
                 </span> : null}
+                </span>
                 <span class="sp" />
                 {/* What the drag selected, and the way out of it. Esc does the same — a zoom you can't leave is
                     a trap, and the panel otherwise keeps showing a stretch that scrolled into the past.
@@ -550,41 +552,43 @@ export function VramPanel() {
                     and the difference between them is what the ✕ restores: a pin drops back to the rolling
                     window, a resize goes back to the width the picker names. The label is formatted by the
                     same `zoomSpan` either way, so the two cannot read as different kinds of thing. */}
-                <WindowChip />
+                <span class="vram-zoomslot"><WindowChip /></span>
                 {/* BEFORE the view picker: what the panel is ABOUT comes before how it is drawn. Not gated on
                     capacity like the picker is — scoping still governs the lane and the model list on a box
                     that answers no /api/info, and hiding the switch there would leave a scoped panel with no
                     way to say so. */}
                 <ScopeSwitch />
-                {capacity.value && latestSample ? (
-                    <>
-                        <select class="rc-preset" aria-label="View" value={presetId.value}
-                            onChange={(e) => choosePreset((e.target as HTMLSelectElement).value, latestSample)}>
-                            {presetsFor(latestSample).map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-                            {/* Only offered once you HAVE edited — picking "Custom" from a preset would mean nothing. */}
-                            {/* Offered whenever a custom layout EXISTS, not only while it is active — otherwise
-                                there is no way back to it after glancing at a preset. */}
-                            {customTracks.value ? <option value="custom">Custom</option> : null}
-                        </select>
-                    </>
-                ) : null}
-                {/* An icon with its name in the tip, like the bench's controls: the word cost more of the row than
-                    anything else in it. Amber on hover, because it empties the whole box. */}
-                {rows.length ? (
-                    <button class="tt hbtn vram-free" aria-label="Free VRAM" onClick={() => evict()}>
-                        <IconEvictAll /><span class="tt-pop wrap" role="tooltip">Free VRAM: unload every model the runtime holds. The next call loads its model again.</span>
-                    </button>
-                ) : null}
-                {/* Last in the row: the picker is what you reach for, the editor is the rarer follow-up. */}
-                {capacity.value && latestSample ? (
-                    /* The real gear icon, not a ⚙ text glyph: the glyph rendered thin and font-sized, so it
-                       came out smaller than everything around it and unreadable at panel scale. Same icon and
-                       the same .hbtn treatment as the header's own settings button. */
-                    <button class={`tt hbtn rc-cog${editorOpen.value ? " on" : ""}`} aria-label="Edit tracks"
-                        onClick={() => (editorOpen.value = !editorOpen.value)}><IconGear />
-                        <span class="tt-pop" role="tooltip">Choose which series each track shows</span>
-                    </button>
-                ) : null}
+                <span class="vram-controls">
+                    {capacity.value && latestSample ? (
+                        <>
+                            <select class="rc-preset" aria-label="View" value={presetId.value}
+                                onChange={(e) => choosePreset((e.target as HTMLSelectElement).value, latestSample)}>
+                                {presetsFor(latestSample).map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                                {/* Only offered once you HAVE edited — picking "Custom" from a preset would mean nothing. */}
+                                {/* Offered whenever a custom layout EXISTS, not only while it is active — otherwise
+                                    there is no way back to it after glancing at a preset. */}
+                                {customTracks.value ? <option value="custom">Custom</option> : null}
+                            </select>
+                        </>
+                    ) : null}
+                    {/* An icon with its name in the tip, like the bench's controls: the word cost more of the row than
+                        anything else in it. Amber on hover, because it empties the whole box. */}
+                    {rows.length ? (
+                        <button class="tt hbtn vram-free" aria-label="Free VRAM" onClick={() => evict()}>
+                            <IconEvictAll /><span class="tt-pop wrap" role="tooltip">Free VRAM: unload every model the runtime holds. The next call loads its model again.</span>
+                        </button>
+                    ) : null}
+                    {/* Last in the row: the picker is what you reach for, the editor is the rarer follow-up. */}
+                    {capacity.value && latestSample ? (
+                        /* The real gear icon, not a ⚙ text glyph: the glyph rendered thin and font-sized, so it
+                           came out smaller than everything around it and unreadable at panel scale. Same icon and
+                           the same .hbtn treatment as the header's own settings button. */
+                        <button class={`tt hbtn rc-cog${editorOpen.value ? " on" : ""}`} aria-label="Edit tracks"
+                            onClick={() => (editorOpen.value = !editorOpen.value)}><IconGear />
+                            <span class="tt-pop" role="tooltip">Choose which series each track shows</span>
+                        </button>
+                    ) : null}
+                </span>
             </div></div></PanelHead>
             {/* Kept MOUNTED so it can animate both ways: unmounting on close would snap it out of existence,
                 and a collapse has nothing to animate if the content is already gone. */}
