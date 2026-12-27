@@ -8813,6 +8813,26 @@ test("a runtime restart that lost the person's answer brings the answers of the 
     await page.close();
 });
 
+// --- an answer the runtime refused after it was sent ---
+
+test("a refused answer brings the gate's card back with the reason said once, and it can be answered again", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    const approve = page.locator(".astep-approve").getByRole("button", { name: "Approve", exact: true });
+    await page.evaluate(() => { globalThis.__chatFake.handlers["approval.answer"] = () => ({ ok: false, error: { code: "forbidden", message: "that grant was revoked" } }); });
+    await pressOpen(approve);
+    const said = "Not allowed from this device: that grant was revoked";
+    await expect(page.locator(".card-cmp-err")).toHaveText(said);
+    await expect(approve).toBeVisible();
+    await expect(page.getByText(said)).toHaveCount(1);
+    await expect(page.locator(".chat-notice")).toHaveCount(0);
+    await page.evaluate(() => { delete globalThis.__chatFake.handlers["approval.answer"]; });
+    await pressOpen(approve);
+    await expect(page.locator(".astep-approve")).toHaveCount(0);
+    expect((await commands(page)).filter((c) => c.type === "approval.answer").length).toBe(2);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- calls folding into a group keep the call the person opened ---
 
 /** A live agent run with no steps yet, on screen; answers with ways to emit its events. */

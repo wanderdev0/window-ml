@@ -25,6 +25,8 @@ export interface WireMember {
      *  puts it on the ask. The site is checked here, and a call with none (or a bad one) uses `run`. */
     at?: (site: AskSite, ...args: unknown[]) => unknown;
     gate?: (args: readonly unknown[]) => Promise<WireGateDecision>;
+    /** Left out of the list of members an unknown call is answered with: a member no text a model reads names yet. */
+    unlisted?: true;
 }
 
 /** What a member returns to answer with a pointer instead of a value: built by {@link wirePointer}. */
@@ -275,7 +277,7 @@ export async function serveWireCall(req: Partial<MlWireRequest> | null | undefin
     if ((req.run ?? null) !== ctx.run) return fail(seq, "Refused", "this client cannot call ml for that run", ctx.scrub);
     const name = req.call;
     if (!Object.prototype.hasOwnProperty.call(ctx.members, name)) {
-        const have = Object.keys(ctx.members);
+        const have = Object.keys(ctx.members).filter((m) => !ctx.members[m].unlisted);
         return fail(seq, "Absent", `ml.${name} is not available here${have.length ? `: this code has ml.${have.join(", ml.")}` : ""}`, ctx.scrub);
     }
     // THE ARGUMENTS' COPY IS WORK THE BUDGET MUST SEE (ML_WIRE.md, "One budget a cell"): charged once, before the copy,
@@ -375,6 +377,9 @@ export interface WireClient {
     /** The opener's record of page tool answers cut before the code received them: written by the call, read by the opener
      *  once the cell has ended. Never read by a decision. */
     cuts?: import("./page-tool-text").AnswerCuts;
+    /** The compiles of the step that started the code (sw-ml-view.ts), set by the opener and never by a message. Absent:
+     *  the client has no `ml.view.compile`. */
+    views?: import("./sw-ml-view").WireViews;
 }
 
 const clients = new Map<string, WireClient>();   // state: plumbing — one in-flight cell each
@@ -401,11 +406,11 @@ export const wireClient = (handle: string): WireClient | undefined => clients.ge
  *   It starts with a whole {@link STEP_BUDGET}.
  * @returns the handle, and `close` to call when the code has finished: later calls on the handle are refused
  */
-export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; lang?: "js"; step?: WireClient["step"]; turn?: AbortSignal; grant?: WireClient["grant"]; tables?: WireClient["tables"]; deadline?: WireClient["deadline"]; cuts?: WireClient["cuts"]; waits?: boolean }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
+export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; lang?: "js"; step?: WireClient["step"]; turn?: AbortSignal; grant?: WireClient["grant"]; tables?: WireClient["tables"]; deadline?: WireClient["deadline"]; cuts?: WireClient["cuts"]; views?: import("../readonly-exec/policy").SurveyViewHost; waits?: boolean }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
     const handle = `mlw-${crypto.randomUUID()}`;
     const calls = new Map<string, number>();
     const ended = c.run && c.waits ? new AbortController() : undefined;
-    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.lang ? { lang: c.lang } : {}), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), ...(c.run && c.turn ? { turn: c.turn } : {}), ...(c.run && c.grant ? { grant: c.grant } : {}), budget: { left: STEP_BUDGET }, calls, ...(c.cuts ? { cuts: c.cuts } : {}), ...(!c.run && c.tables ? { tables: c.tables } : {}), ...(c.deadline ? { deadline: { ...c.deadline } } : {}), ...(ended ? { ended, cell: { runId: c.run!, key: handle, signal: ended.signal } } : {}) });
+    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.lang ? { lang: c.lang } : {}), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), ...(c.run && c.turn ? { turn: c.turn } : {}), ...(c.run && c.grant ? { grant: c.grant } : {}), budget: { left: STEP_BUDGET }, calls, ...(c.cuts ? { cuts: c.cuts } : {}), ...(c.run && c.views ? { views: { host: c.views, calls: 0 } } : {}), ...(!c.run && c.tables ? { tables: c.tables } : {}), ...(c.deadline ? { deadline: { ...c.deadline } } : {}), ...(ended ? { ended, cell: { runId: c.run!, key: handle, signal: ended.signal } } : {}) });
     // A Stop ends the waits of a cell still attached; one that detached is its task's to end, as its other calls are.
     const onStop = () => { if (clients.get(handle)?.task === undefined) ended?.abort(); };
     if (ended) { if (c.turn?.aborted) onStop(); else c.turn?.addEventListener("abort", onStop, { once: true }); }

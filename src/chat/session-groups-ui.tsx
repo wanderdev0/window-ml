@@ -109,7 +109,8 @@ function GroupDialogBody({ n }: { n: NonNullable<typeof naming.value> }) {
     // The next colour the device has not used yet, as the browser does, so two new groups differ at a glance.
     const [color, setColor] = useState<GroupColorName>(() => GROUP_COLOR_NAMES.find((c) => !sessionGroups.value.some((g) => g.color === c)) ?? "blue");
     const field = useRef<HTMLInputElement>(null);
-    useEffect(() => { requestAnimationFrame(() => field.current?.select()); }, []);
+    // A layout effect: a frame later, what the person had typed by then was selected, and the next key replaced it.
+    useLayoutEffect(() => { field.current?.select(); }, []);
     const close = () => { naming.value = null; };
     const go = () => {
         if (n.mode === "new") editGroups((g) => newGroup(g, { id: newGroupId(), name: text, color }, n.key));

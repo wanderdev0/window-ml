@@ -186,9 +186,9 @@ export interface AgentLoopDeps {
      *  changed (ToolRunResult.scrubbed), so the host writes one record for the call however many scrubs cut. */
     forModel?(name: string, result: string, inner?: RedactionCut[], innerScrub?: ToolRunResult["scrubbed"]): Promise<string | { text: string; redactions?: RedactionCut[] }>;
     /** The same crossing for text that cannot wait for it: a live output's view (`live`: a tail that begins a secret
-     *  is held back), and the lines the loop appends after `forModel` (the `@tool:` line, the cut line, the budget
+     *  is held back; `printed` is what the view was cut from, so the mask reads it before the cut), and the lines the loop appends after `forModel` (the `@tool:` line, the cut line, the budget
      *  line). Synchronous: it runs on every delta. Omitted → the text unchanged. */
-    scrubText?(text: string, live: boolean): string;
+    scrubText?(text: string, live: boolean, printed?: PrintedOutput): string;
     /** The same crossing for what the run stores or shows beside the result: the tool's Out render (the sidebar and
      *  both exports draw it) and so a pointer's fuller capture, which a later `@tool:` read hands a script or the
      *  model. Omitted → unchanged. */
@@ -488,11 +488,11 @@ export interface LiveOutput {
     discard(): void;
 }
 
-/** How many characters that left the fan's window it still holds, read only by the mask of a stopped call's output: as
+/** How many characters that left the fan's window it still holds, read only by the mask of a call's output: as
  *  long as the longest form of a registered value. */
 const STREAM_BEFORE = REGISTRY_FORM_MAX;
 
-/** What a call Stop landed on had printed, unmasked, as its live view was cut ({@link AgentLoopDeps.keepOutput}). */
+/** What a call has printed so far, unmasked, as its live view is cut ({@link AgentLoopDeps.scrubText}, {@link AgentLoopDeps.keepOutput}). */
 export interface PrintedOutput {
     /** the first characters, kept whole up to the head's size */
     head: string;
@@ -1224,7 +1224,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // streamOutput } so the reducer patches the pending row additively; the DONE below supersedes it.
             // Its head is the model's cut, for a tool that has one, so the part the model read stays in view.
             const cut = call.name === "exec" || call.name === "python_exec" ? resolveOutputCap(call.name, args.maxChars, args.maxCharsReason).cap : 0;
-            const fan = makeStreamFan(opts.stream, (out, marks) => deps.emit?.({ step, seq: s, streamOutput: deps.scrubText ? deps.scrubText(out, true) : out, streamMarks: marks }), panelHead(cut));
+            const fan = makeStreamFan(opts.stream, (out, marks) => deps.emit?.({ step, seq: s, streamOutput: deps.scrubText ? deps.scrubText(out, true, fan?.printed()?.parts) : out, streamMarks: marks }), panelHead(cut));
             let result: string, approval: Approval | undefined;
             let tr: ToolRunResult | undefined;   // the full result — its render slots ride the DONE emit
             threwWhole = false;

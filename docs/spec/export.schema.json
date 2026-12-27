@@ -926,6 +926,11 @@
           "description": "User only: how `text` was SHOWN, when that is not what the person typed: their words and what they attached (a right-clicked element, whose content `text` has folded in). `text` stays what the model got.",
           "$ref": "#/$defs/PromptDisplay"
         },
+        "omitted": {
+          "description": "User role only: the message was left out on its way over a hub (too large), so `text` is empty in this export, though the session holds it on the computer that ran it.",
+          "type": "boolean",
+          "const": true
+        },
         "task": {
           "description": "User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run inbox carried to the model. No person typed it.",
           "type": "string"
@@ -1373,6 +1378,13 @@
         "askWhy": {
           "description": "Why the call asked when a policy that used to allow it was gone; `detail` is the sentence the model read.",
           "$ref": "#/$defs/AskWhy"
+        },
+        "usesNames": {
+          "description": "The names earlier `exec` calls left that this script used or deleted, each with the step that had last written it before this one ran. Absent when it used none, and in a session from an older build.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UsedName"
+          }
         },
         "reused": {
           "type": "array",
@@ -3032,7 +3044,7 @@
           "$ref": "#/$defs/TokenUsage"
         },
         "subUsage": {
-          "description": "Tokens spent by delegated sub-calls made DURING this step.",
+          "description": "Tokens spent by delegated sub-calls in the run SO FAR, this step's included: a tally, not this step's part. Adding the steps' figures counts a sub-call once for every step after it; `session.totals.subcallTokens` is the total.",
           "$ref": "#/$defs/SubcallUsage"
         }
       },
@@ -3269,6 +3281,27 @@
         "line",
         "detail",
         "cause"
+      ],
+      "additionalProperties": true
+    },
+    "UsedName": {
+      "type": "object",
+      "description": "One name an earlier `exec` of the run left that a script uses.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "step": {
+          "description": "The session-wide number of the step that last wrote it (`AgentStep.seq`); null when it is not known.",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "step"
       ],
       "additionalProperties": true
     },

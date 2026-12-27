@@ -174,3 +174,16 @@ test("a cell that fails still closes its scope and carries the edits it made bef
     assert.deepEqual(r.edits, EDITS);
     assert.equal(calls.close.length, 1);
 });
+
+// --- what of a worker's answer stops at the document ---
+
+test("the names a cell set, which the worker reports, are handed to nobody", async () => {
+    const answer = send({ type: "PY_RUN", code: "a = [1]", hardened: true, tables: null, principal: "run:names", wire: { client: "mlw-names", run: "names" } }, SW);
+    await settle();
+    const w = workers.findLast((x) => x.posts.some((p) => p.code === "a = [1]"));
+    const id = w.posts.findLast((p) => p.id !== undefined).id;
+    w.reply({ id, ok: true, stdout: "out", value: 7, names: { set: ["a"], gone: [] } });
+    const r = await answer;
+    assert.equal(r.value, 7, "positive control: the answer arrived");
+    assert.equal("names" in r, false);
+});

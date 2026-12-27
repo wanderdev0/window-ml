@@ -6,8 +6,8 @@
 // exec's script in the worker goes through `execSource`, so the gate, the grants, the route and the world that runs it
 // hold the same text. The view language does not grow: the string is compiled like any other.
 
-import { Parser, tokTypes, type Options } from "acorn";
-import { expandPointers, type PointerExpansion } from "../pointers/pointer-macro";
+import { Parser, tokTypes } from "acorn";
+import { EXEC_PARSE, expandPointers, pointerParser, type PointerExpansion } from "../pointers/pointer-macro";
 import { VIEW_MAX_CHARS } from "../view/view-node";
 import { jsxElementEnd } from "../view/view-parse";
 import type { RenderDescriptor } from "../contract/contract-render";
@@ -24,19 +24,17 @@ export const TEMPLATE_AS_STRING_NOTE = "(ml.view.compile: the unquoted JSX templ
 /** The most JSX elements read in one script: past it nothing is rewritten. */
 export const MAX_UNQUOTED_TEMPLATES = 20;
 
-/** How an exec's script is parsed: its body runs inside an async function. */
-const EXEC_PARSE: Options = { ecmaVersion: "latest", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true, allowSuperOutsideMethod: true };
-
 type Node = { type: string; start: number; end: number; [k: string]: any };
 
 /** The parts of acorn's parser its published types leave out, as the extension below uses them. */
-interface Insides { type: unknown; value: unknown; start: number; end: number; pos: number; exprAllowed: boolean; input: string; startNode(): Node; finishNode(n: Node, type: string): Node; next(): void; parseExprAtom(...a: unknown[]): Node }
+interface Insides { type: unknown; value: unknown; start: number; end: number; pos: number; exprAllowed: boolean; input: string; startNode(): Node; finishNode(n: Node, type: string): Node; next(): void; parseExprAtom(...a: unknown[]): Node; }
 
-/** Acorn with one addition: where an expression may start and the text is `<`, the view language's own parser reads one
- *  JSX element, which becomes one opaque node. Acorn decides everything else, so a `<` in a string, a comment, a regex or
- *  a comparison is never read as JSX. Each element read, whatever holds it, goes to `seen`. */
+/** Acorn with two additions. Where an expression may start and the text is `<`, the view language's own parser reads one
+ *  JSX element, which becomes one opaque node. A pointer in code is read as one name. Acorn decides everything else, so a
+ *  `<` or a pointer in a string, a comment or a regex is never read as either. Each element read, whatever holds it, goes
+ *  to `seen`. */
 function parseWithJsx(code: string, seen: Node[]): Node {
-    const Jsx = Parser.extend((Base) => class extends (Base as unknown as new (...a: unknown[]) => Insides) {
+    const Jsx = pointerParser().extend((Base) => class extends (Base as unknown as new (...a: unknown[]) => Insides) {
         override parseExprAtom(...a: unknown[]): Node {
             if (this.type !== tokTypes.relational || this.value !== "<") return super.parseExprAtom(...a);
             if (seen.length >= MAX_UNQUOTED_TEMPLATES) throw new SyntaxError("too many JSX elements");
@@ -101,10 +99,12 @@ function placeKeeping(text: string, literal: string): string {
 const parses = (code: string): boolean => { try { Parser.parse(code, EXEC_PARSE); return true; } catch { return false; } };
 
 /**
- * An exec's script as it is judged, shown and run. Pointers are expanded first. A script that parses is not touched
+ * An exec's script as it is judged, shown and run: its pointers are expanded, and a script that then parses is not touched
  * further. One that does not, in a run the worker built, has each unquoted JSX template of a direct `ml.view.compile`
- * call written as the string of its own source: all of them, or none when any JSX stands elsewhere, a pointer expanded
- * inside a template, or the script with the strings still does not parse. Then the script is as it was, with its error.
+ * call written as the string of its own source: all of them, or none when any JSX stands elsewhere, a pointer is
+ * written anywhere in a template, or the script with the strings still does not parse. Then the script is as it was, with its error.
+ * The strings are written before the pointers are expanded: the macro reads JavaScript, and a closing tag's `/` starts a
+ * regex to it.
  * @param js the script as the model wrote it
  * @param byWorker whether the worker built the run: a page's run has no `ml.view`
  * @returns the code, the pointers expanded and the templates written as strings, both by offsets in the code
@@ -113,27 +113,28 @@ export function execSource(js: string, byWorker: boolean): ExecSource {
     const { code, expansions } = expandPointers(js);
     const as = { code, expansions, templates: [] };
     // Cheap and never the decision: a direct call spells this, and what a comment inside it hides is only not rewritten.
-    if (!byWorker || !/\bml\s*\.\s*view\s*\.\s*compile\b/.test(code) || !/=>\s*\(*\s*</.test(code) || parses(code)) return as;
+    if (!byWorker || !/\bml\s*\.\s*view\s*\.\s*compile\b/.test(js) || !/=>\s*\(*\s*</.test(js) || parses(code)) return as;
     let ranges: { start: number; end: number }[] | null;
-    try { const seen: Node[] = []; ranges = templateRanges(parseWithJsx(code, seen), seen); } catch { return as; }
-    if (!ranges?.length || expansions.some((x) => ranges.some((r) => x.start < r.end && x.end > r.start))) return as;
+    try { const seen: Node[] = []; ranges = templateRanges(parseWithJsx(js, seen), seen); } catch { return as; }
+    if (!ranges?.length || ranges.some((r) => js.slice(r.start, r.end).includes("@tool:"))) return as;
     let out = "", at = 0;
-    const templates: StringTemplate[] = [];
-    // Where each place in the code stands after the strings: what a pointer mark before or after a template moves by.
-    const moved: { from: number; by: number }[] = [{ from: 0, by: 0 }];
+    const written: StringTemplate[] = [];
     for (const r of ranges) {
-        const from = code.slice(r.start, r.end), literal = literalOf(from);
-        out += code.slice(at, r.start);
-        const start = out.length;
+        const from = js.slice(r.start, r.end), literal = literalOf(from);
+        out += js.slice(at, r.start);
+        written.push({ start: out.length, end: out.length + literal.length, from });
         out += literal + placeKeeping(from, literal);
-        templates.push({ start, end: start + literal.length, from });
-        moved.push({ from: r.end, by: out.length - r.end });
         at = r.end;
     }
-    out += code.slice(at);
-    if (!parses(out)) return as;
-    const place = (o: number): number => o + moved.filter((m) => m.from <= o).at(-1)!.by;
-    return { code: out, expansions: expansions.map((x) => ({ ...x, start: place(x.start), end: place(x.end) })), templates };
+    const last = expandPointers(out + js.slice(at));
+    if (!parses(last.code)) return as;
+    // Each pointer before a template moved it by what its expansion added. None stands inside one: a string is not expanded.
+    const templates = written.map((t) => {
+        let by = 0;
+        for (const x of last.expansions) if (x.start < t.start + by) by += x.end - x.start - x.from.length;
+        return { ...t, start: t.start + by, end: t.end + by };
+    });
+    return { ...last, templates };
 }
 
 /**
