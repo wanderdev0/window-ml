@@ -20,6 +20,8 @@ const globals = { s: new String(TEXT), t: TEXT };
 /** Microseconds one call took on the measured machine (M-series laptop, CPU time, best of three, 2026-12-27). */
 const COSTS = {
   "Object.assign({}, s)": 98_500,
+  "Promise.all(s)": 120_900,
+  "Promise.allSettled(s)": 300_000,
   "Object.keys(s)": 58_100,
   "Object.values(s)": 85_900,
   "Object.entries(s)": 183_800,
@@ -55,9 +57,12 @@ test("a whole budget of a one-level read of a String object stays under the targ
     assert.deepEqual(dear, []);
 });
 
-test("a loop that reads a String object with Object.assign is stopped by the budget, not run for hours", async () => {
-    // 960,000 own index properties read and written by the host: about 0.1 s of CPU a call on the measured machine.
-    // A budget of 5,000 steps is far above what the loop's own code spends for two calls and far below what two calls owe.
-    const r = await steps("let n = 0; while (n < 2) { n++; Object.assign({}, s); } return n;", 5_000);
-    assert.ok(r.error instanceof ResourceStop, `the loop finished: ${r.error ?? r.steps + " steps"}`);
+test("a loop that reads a String object with Object.assign or Promise.all is stopped by the budget, not run for hours", async () => {
+    // 900,000 own index properties read and written by the host (Object.assign) or iterated into a promise each
+    // (Promise.all): about 0.1 s of CPU a call on the measured machine. A budget of 5,000 steps is far above what the
+    // loop's own code spends for two calls and far below what two calls owe.
+    for (const op of ["Object.assign({}, s)", "await Promise.all(s)"]) {
+        const r = await steps(`let n = 0; while (n < 2) { n++; ${op}; } return n;`, 5_000);
+        assert.ok(r.error instanceof ResourceStop, `${op}: the loop finished: ${r.error ?? r.steps + " steps"}`);
+    }
 });
