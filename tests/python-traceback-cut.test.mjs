@@ -116,6 +116,51 @@ test("a secret across the cut is kept whole or dropped whole, and the masked res
     }
 });
 
+/** The pieces of 6 characters of `value` that `text` still shows. */
+const shownOf = (value, text) => Array.from({ length: value.length - 5 }, (_, i) => value.slice(i, i + 6)).filter((f) => text.includes(f));
+
+test("a secret across the start of the kept end is kept whole or dropped whole, at every offset", () => {
+    const subs = subsFor(SECRET), length = 5000;
+    // Where the plain cut starts its kept end: after the note, up to the text's last character.
+    const plain = cutTraceback("a".repeat(length), undefined, CAP);
+    const from = length - /chars\]\n(a+)$/.exec(plain)[1].length;
+    for (const pieces of [undefined, [[length, OTHER]]]) {
+        for (let d = 1; d < SECRET.length; d++) {
+            const text = `${"a".repeat(from - d)}${SECRET}`.padEnd(length, "b");
+            const out = masked(cutTraceback(text, pieces, CAP, cutOf(subs)), subs);
+            assert.deepStrictEqual(shownOf(SECRET, out), [], `d=${d}`);
+            assert.ok(out.length <= CAP, String(out.length));
+            if (d >= 6 && d <= SECRET.length - 6) assert.notDeepStrictEqual(shownOf(SECRET, masked(cutTraceback(text, pieces, CAP), subs)), [], `d=${d}: control: the plain cut divides it`);
+        }
+    }
+});
+
+test("a secret across the whole left-out middle shows no piece in either kept part", () => {
+    // Its mask is long, so the text is still over the limit once masked though the value covers the middle.
+    const subs = subsFor(SECRET, "N".repeat(400));
+    const mask = masked(SECRET, subs);
+    let both = 0;
+    for (let head = 300; head < 500; head += 7) {
+        for (let end = CAP - mask.length - head + 1; end < 1500; end += 11) {
+            const text = "a".repeat(head) + SECRET + "b".repeat(end);
+            const out = masked(cutTraceback(text, undefined, CAP, cutOf(subs)), subs);
+            assert.deepStrictEqual(shownOf(SECRET, out.replaceAll(mask, "")), [], `head ${head}, end ${end}`);
+            assert.ok(out.length <= CAP, `head ${head}, end ${end}: ${out.length}`);
+            both++;
+        }
+    }
+    assert.ok(both > 100, String(both));
+    // The same with a value longer than the middle, which a cut made without the spans divides at both edges.
+    const wide = Array.from({ length: 1200 }, (_, i) => String.fromCharCode(0x4e00 + i)).join("");
+    const wideSubs = subsFor(wide, "N".repeat(400));
+    const text = "a".repeat(400) + wide + "b".repeat(1300);
+    const out = masked(cutTraceback(text, undefined, CAP, cutOf(wideSubs)), wideSubs);
+    assert.deepStrictEqual(shownOf(wide, out), []);
+    assert.ok(out.length <= CAP, String(out.length));
+    const [first, second] = masked(cutTraceback(text, undefined, CAP), wideSubs).split("chars]\n");
+    assert.ok(shownOf(wide, first).length && shownOf(wide, second).length, "control: the plain cut shows a piece on each side");
+});
+
 test("a secret that crosses a library frame and a cell frame stays with the cell frame, whole", () => {
     const value = "tail-of-library\n  File head of cell";
     const subs = subsFor(value);
