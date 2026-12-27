@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { dialectAnswer, disagreement, generatedScript, v8Answer } from "./dialect-scripts.mjs";
 
 const { CONVERT, readScript } = await import("../src/readonly-exec/read-script.ts");
-const { evalPolicy, NotInDialect, ResourceStop } = await import("../src/readonly-exec.ts");
+const { Denied, evalPolicy, evalReadonly, NotInDialect, ResourceStop } = await import("../src/readonly-exec.ts");
 const { EXEC_PARSE, pointerParser, ScriptParser } = await import("../src/pointers/pointer-macro.ts");
 const root = new URL("..", import.meta.url);
 const json = (path) => JSON.parse(fs.readFileSync(new URL(path, root), "utf8"));
@@ -151,7 +151,46 @@ test("a throw that is not reached stops nothing; one that is asks, and its expre
     assert.deepEqual(await dialectAnswer("const o = { throw: 1 }; return o.throw"), { value: "1" });
 });
 
+test("a throw, break or continue reached after a host read asks with no value and no printed line, and a throw's expression reads and calls nothing", async () => {
+    let reads = 0, late = 0;
+    const page = { get title() { reads++; return "T" }, get cookie() { late++; return "c" }, querySelector() { late++; return null } };
+    const run = (src) => evalReadonly(src, page, {}).then((v) => ({ v }), (e) => ({ e }));
+    assert.equal((await run("return document.title")).v.value, "T", "control: the page is read");
+    for (const [word, src] of [
+        ["throw", "const t = document.title; console.log(t); throw document.querySelector(\"a\")"], ["throw", "const t = document.title; console.log(t); throw document.cookie"],
+        ["throw", "const t = document.title; try { throw document.cookie } catch (e) { return t } finally { console.log(t) } return t"],
+        ["break", "const t = document.title; for (const x of [1, 2]) { console.log(t); break } return t"], ["continue", "const t = document.title; let i = 0; while (i < 2) { i++; continue } return t"],
+    ]) {
+        reads = 0; late = 0;
+        const { v, e } = await run(src);
+        assert.equal(v, undefined, src);
+        assert.ok(e instanceof Denied, `${src}: ${e}`);
+        assert.equal(e.message, `'${word}' is not available`, src);
+        assert.ok(!JSON.stringify({ ...e, stack: undefined }).includes('"T"'), "the refusal carries nothing the script read");
+        assert.deepEqual([reads, late], [1, 0], src);
+    }
+});
+
 // --- what a refusal says ---
+
+test("a construct the dialect lacks is refused by a sentence that names it", () => {
+    const FN = "a function declaration is not supported: write `const f = (…) => …`";
+    for (const [src, text] of [
+        ["function f() {}", FN], ["async function f() {}", FN], ["{ function f() {} }", FN], ["function f() {} function f() {}", FN], ["f(); function f() {}", FN], ["if (1) function f() {}", FN],
+        ["function* g() {}", "a generator function is not supported"], ["class A {}", "`class` is not supported"], ["switch (1) {}", "`switch` is not supported"],
+        ["with ({}) {}", "`with` is not supported"], ["debugger", "`debugger` is not supported"], ["void 0", "`void` is not supported"], ["import('x')", "`import` is not supported"],
+        ["(function (...a) {})", "a rest parameter is not supported; pass an array instead"], ["(...a) => a", "a rest parameter is not supported; pass an array instead"],
+        ["(function (a = 1) {})", "a default parameter value is not supported; read the argument inside the body"], ["(function ([a]) {})", "a destructured parameter is supported only in an arrow function"],
+        ["let a", "a declaration without a value is not supported: write `let x = undefined`"], ["let a = 1, b = 2", "unexpected token ',': declare one name at a time, `const a = 1; const b = 2`"],
+        ["[1, , 2]", "unexpected token ',': an array with an empty place is not supported"], ["try {} catch ({ a }) {}", "`catch` takes a plain name: write `catch (e)`"],
+        ["({ a() {} })", "expected '}': a method, a getter or a setter in an object is not supported; write `name: () => …`"],
+        ...["({ 1e3: 1 })", "({ ['a']: 1 })"].map((src) => [src, "an object key must be a name, a string or plain decimal digits; for a computed key write `o[k] = v` after the object is made"]),
+    ]) assert.throws(() => readScript(src), (e) => { assert.ok(e instanceof NotInDialect, src); assert.equal(e.message, text, src); return true; });
+    // Every text written in the reader is a sentence, not a bare word.
+    const texts = [...fs.readFileSync(new URL("src/readonly-exec/read-script.ts", root), "utf8").matchAll(/new NotInDialect\((?:"((?:[^"\\]|\\.)*)"|`((?:[^`\\]|\\.)*)`)/g)].map((m) => m[1] ?? m[2]);
+    assert.ok(texts.length > 25, String(texts.length));
+    for (const t of texts) assert.ok(t.split(" ").length >= 3, `"${t}" says too little`);
+});
 
 test("a text that is not JavaScript is refused with one character of it at most, and the line", () => {
     for (const [src, text] of [
@@ -172,6 +211,18 @@ test("a script too deep to read asks, and a loop with no exit is a resource stop
     assert.throws(() => readScript("while (true) { break }"), ResourceStop);
 });
 
+test("`-->` before any line end is refused in a script, as in a function's body; after one it is a comment", async () => {
+    for (const before of ["", " ", "\t", "\u00a0", "\ufeff", "/* c */", " /* a */ /* b */ "]) {
+        const src = `${before}--> c\nreturn 1`;
+        assert.ok((await v8Answer(src)).refused, JSON.stringify(src));
+        assert.throws(() => readScript(src), (e) => e instanceof NotInDialect && e.message === "not JavaScript: unexpected '>' (line 1)", JSON.stringify(src));
+    }
+    await agree(["\n--> c\nreturn 1", "/* a\n */ --> c\nreturn 1", "// a\n--> c\nreturn 1", "\u2028--> c\nreturn 1"], 4);
+    const start = performance.now();
+    for (const src of [" ".repeat(1e6), "/*".repeat(5e5), "/**/".repeat(1e5), "/*" + "*".repeat(1e6)]) try { readScript(src) } catch (e) { assert.ok(e instanceof NotInDialect, String(e)) }
+    assert.ok(performance.now() - start < 5000, "the look at the start is linear");
+});
+
 // --- a name and its declaration ---
 
 test("a name read in its own block before its declaration asks; an inner name of the same spelling is its own", async () => {
@@ -180,6 +231,14 @@ test("a name read in its own block before its declaration asks; an inner name of
         assert.match((await dialectAnswer(src)).asks ?? "", /is used before its declaration$/, src);
     await agree(["let v = 0; { { let v = 1; v++ } let v = 2; return v }", "const g = () => v; const v = 2; return g()", "let v = 1; { const w = v; return w }", "let e = 1; { try { e } catch (v) { return v } let v = 2; return v }",
         "const xs = [1]; for (const x of xs) { const y = x; return y }", "const f = (v) => { { const w = v; return w } }; const v = 9; return f(1)", "let a = 1; { let b = a; let c = b; return c }"], 7);
+});
+
+test("a name read by a nested function: called after the declaration it agrees with V8; called before it, the outer name is read", async () => {
+    await agree(["const f = () => g(); const g = () => 1; return f()", "{ const f = () => g(); const g = () => 1; return f() }", "let v = 0; { const g = () => v; let v = 2; return g() }"], 3);
+    // pin: the known difference of docs/dev/readonly-exec.md, "The reader". JavaScript throws here.
+    const src = "let v = 0; { const g = () => v; const r = g(); let v = 2; return r }";
+    assert.deepEqual(await dialectAnswer(src), { value: "0" });
+    assert.match((await v8Answer(src)).threw, /before initialization/);
 });
 
 // --- a compound assignment ---
@@ -204,7 +263,7 @@ test("a policy is const declarations and one declared function, last; no other s
         assert.equal(on(src).decision, undefined, src);
         assert.match(on(src).broken, /^not allowed in a policy: /, src);
     }
-    assert.match((await dialectAnswer(`const a = 1; ${fn}`)).asks, /^'when' is not available$/);
+    assert.match((await dialectAnswer(`const a = 1; ${fn}`)).asks, /^a function declaration is not supported: write /);
 });
 
 test("a policy whose declared function returns a function is broken", () => {

@@ -169,6 +169,7 @@ test("a stored policy the reader refuses is broken: an allow frees nothing, a de
         ["two-statements", "(c) => { let a = 1 let b = 2; return true; }", PARSE],
         ["let-twice", "(c) => { let a = 1; let a = 2; return true; }", PARSE],
         ["leading-zero", "(c) => c.host.length > 00", undefined],
+        ["let-then-function", "let a = 1; function when(c) { return a === 1; }", undefined],
     ];
     for (const [id, source, phrase] of refused) {
         const allow = await load(rec(id, "allow", source));
@@ -182,6 +183,9 @@ test("a stored policy the reader refuses is broken: an allow frees nothing, a de
         if (phrase) assert.ok(why.line.includes(`is broken: ${phrase}.`), `${id}: ${why.line}`);
     }
     // Read as JavaScript reads them, so they judge and are not marked.
+    const declared = await load(rec("declared", "allow", 'const hosts = ["a.example"]; function when(c) { return hosts.includes(c.host); }'));
+    assert.equal(declared.judged.decision, "allow");
+    assert.deepEqual(declared.R.policyView().broken, {});
     const line = await load(rec("step-line", "allow", "(c) => { let a = 1; let b = 2; a\n++b\n return b === 3 && a === 1; }"));
     assert.equal(line.judged.decision, "allow");
     assert.deepEqual(line.R.policyView().broken, {});

@@ -84,7 +84,7 @@ class Reading {
 
     /** A construct the dialect does not have, named by the word or sign it starts with. */
     refuse(n: Js, word = this.word(n.start)): never {
-        throw /^[A-Za-z_$]/.test(word) ? new NotInDialect(`'${word}' is not available`, { name: word }) : new NotInDialect(`unexpected token '${word}'`, { name: word });
+        throw /^[A-Za-z_$]/.test(word) ? new NotInDialect(`\`${word}\` is not supported`, { name: word }) : new NotInDialect(`unexpected token '${word}'`, { name: word });
     }
 
     /** A statement, stamped with the line it starts on: the granularity a reader and a model both want ("line 4"). */
@@ -122,7 +122,7 @@ class Reading {
 
     /** A name the script binds. `undefined` is read as the value everywhere, so it cannot be one. */
     binding(n: Js): string {
-        if (n.type !== "Identifier") throw new NotInDialect("expected name");
+        if (n.type !== "Identifier") throw new NotInDialect("only a plain name can be bound here");
         if (n.name === "undefined") throw new NotInDialect("'undefined' cannot be declared", { name: "undefined" });
         return n.name;
     }
@@ -158,12 +158,13 @@ class Reading {
         const arrow = n.type === "ArrowFunctionExpression";
         const params = n.params.map((p: Js): string | Node => {
             if (p.type === "Identifier") return this.binding(p);
-            if (arrow && p.type === "AssignmentPattern") {
+            if (p.type === "AssignmentPattern") {
                 this.node(p.right);   // first, so a refused construct INSIDE the default is the error reported
                 throw new NotInDialect("a default parameter value is not supported; read the argument inside the body");
             }
             if (arrow && (p.type === "ArrayPattern" || p.type === "ObjectPattern")) return this.pattern(p);
-            throw new NotInDialect("param");
+            if (p.type === "RestElement") throw new NotInDialect("a rest parameter is not supported; pass an array instead");
+            throw new NotInDialect("a destructured parameter is supported only in an arrow function");
         });
         this.fnDepth++;
         const body = n.body.type === "BlockStatement" ? this.node(n.body) : { type: "ExprBody", expr: this.node(n.body) };
@@ -235,8 +236,8 @@ export const CONVERT: Readonly<Record<string, (n: Js, r: Reading) => Node>> = { 
     VariableDeclaration: (n, r) => {
         if (n.kind !== "const" && n.kind !== "let" && n.kind !== "var") r.refuse(n);
         const d = n.declarations[0];
-        if (n.declarations.length > 1) throw new NotInDialect("unexpected token ','", { name: "," });
-        if (!d.init) throw new NotInDialect("expected '='");
+        if (n.declarations.length > 1) throw new NotInDialect("unexpected token ',': declare one name at a time, `const a = 1; const b = 2`", { name: "," });
+        if (!d.init) throw new NotInDialect("a declaration without a value is not supported: write `let x = undefined`");
         const bound = d.id.type === "Identifier" ? { name: r.binding(d.id) } : { pattern: r.pattern(d.id) };
         return { type: "VarDecl", kind: n.kind, ...bound, init: r.node(d.init) };
     },
@@ -249,14 +250,17 @@ export const CONVERT: Readonly<Record<string, (n: Js, r: Reading) => Node>> = { 
         const block = r.node(n.block);
         let param: string | null = null, handler: Node | null = null;
         if (n.handler) {
-            if (n.handler.param) { if (n.handler.param.type !== "Identifier") throw new NotInDialect("catch param"); param = r.binding(n.handler.param); }
+            if (n.handler.param) { if (n.handler.param.type !== "Identifier") throw new NotInDialect("`catch` takes a plain name: write `catch (e)`"); param = r.binding(n.handler.param); }
             handler = r.within(param === null ? [] : [[param, 0]], () => r.node(n.handler.body));
         }
         return { type: "Try", block, param, handler, finalizer: n.finalizer ? r.node(n.finalizer) : null };
     },
     LabeledStatement: () => { throw new NotInDialect("a label is not supported"); },
-    // Not bound, so a call to it finds no such name: refused here, where the name is known.
-    FunctionDeclaration: (n, r) => { throw new NotInDialect(`'${r.binding(n.id)}' is not available`, { name: n.id.name }); },
+    // Refused where it is read, so a call to it is never reached. A policy's own declared function is `readPolicy`'s.
+    FunctionDeclaration: (n) => {
+        if (n.generator) throw new NotInDialect("a generator function is not supported", { name: "function" });
+        throw new NotInDialect("a function declaration is not supported: write `const f = (…) => …`", { name: "function" });
+    },
 
     ParenthesizedExpression: (n, r) => r.node(n.expression),
     ChainExpression: (n, r) => r.node(n.expression),
@@ -273,16 +277,16 @@ export const CONVERT: Readonly<Record<string, (n: Js, r: Reading) => Node>> = { 
     },
     TemplateLiteral: (n, r) => ({ type: "Template", quasis: n.quasis.map((q: Js) => q.value.cooked), exprs: n.expressions.map((e: Js) => r.node(e)) }),
     ArrayExpression: (n, r) => {
-        if (n.elements.includes(null)) throw new NotInDialect("unexpected token ','", { name: "," });
+        if (n.elements.includes(null)) throw new NotInDialect("unexpected token ',': an array with an empty place is not supported", { name: "," });
         return { type: "Array", elements: r.args(n.elements) };
     },
     ObjectExpression: (n, r) => ({ type: "Object", props: n.properties.map((p: Js) => {
         if (p.type === "SpreadElement") return { spread: r.node(p.argument) };
         const k = p.key, key = k.type === "Identifier" ? k.name : k.type === "Literal" && (typeof k.value === "string" || typeof k.value === "number") ? String(k.value) : null;
         // A method, a getter or a setter.
-        if (p.method || p.kind !== "init") throw new NotInDialect("expected '}'");
+        if (p.method || p.kind !== "init") throw new NotInDialect("expected '}': a method, a getter or a setter in an object is not supported; write `name: () => …`");
         // A number is a key only as plain digits: `{ 1e3: x }` names "1000", which nobody reading it sees.
-        if (key === null || p.computed || typeof k.value === "number" && !/^\d+\.?\d*$/.test(k.raw)) throw new NotInDialect("object key");
+        if (key === null || p.computed || typeof k.value === "number" && !/^\d+\.?\d*$/.test(k.raw)) throw new NotInDialect("an object key must be a name, a string or plain decimal digits; for a computed key write `o[k] = v` after the object is made");
         // `{ __proto__: x }` sets the new object's PROTOTYPE to x, so reads through it reach a value the script did not
         // build; reading `__proto__` is denied, so is writing it here, in every spelling.
         if (key === "__proto__") throw new NotInDialect("a `__proto__` key: it sets the object's prototype", { name: "__proto__" });
@@ -353,6 +357,9 @@ function notJavaScript(e: SyntaxError & { pos?: number; loc?: { line: number } }
     return new NotInDialect(`not JavaScript: ${text} (line ${e.loc?.line ?? 1})`);
 }
 
+/** `-->` with only blanks and one-line comments before it: acorn takes it for a comment, as at the start of a program. */
+const ARROW_FIRST = /^(?:[^\S\n\r\u2028\u2029]|\/\*(?:(?!\*\/)[^\n\r\u2028\u2029])*\*\/)*-->/;
+
 /**
  * Read a script as JavaScript and give the dialect's tree of it.
  * @param src the script's source, its pointers already expanded
@@ -360,6 +367,8 @@ function notJavaScript(e: SyntaxError & { pos?: number; loc?: { line: number } }
  * @throws NotInDialect for a source JavaScript refuses and for a construct the dialect does not have
  */
 export function readScript(src: string): Node {
+    // The engine runs the text inside a function's body, where `-->` opens a comment only after a line end.
+    if (ARROW_FIRST.test(src)) throw new NotInDialect("not JavaScript: unexpected '>' (line 1)");
     return read(src, (r, ast) => r.node(ast));
 }
 
