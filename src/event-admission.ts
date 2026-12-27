@@ -39,15 +39,15 @@ export function pageMayWrite(kind: unknown, claim: WorkerClaim, endWithheld = fa
 }
 
 /**
- * An event whose asks carry no `values`: what a page's dump holds, and what a page may add. They are what a cell's
- * variables held, shown to the person beside the call (ask-values.ts); a page reads none and says none.
+ * An event whose asks carry no `values` and no `at`: what a page's dump holds, and what a page may add. They are what a
+ * cell's variables held and where the cell is stopped, shown to the person beside the call; a page reads none and says none.
  * @param ev any event
  * @returns a copy when an ask has some; the event itself is untouched
  */
 export function withoutAskValues<T>(ev: T): T {
     const e = ev as { asks?: unknown; ask?: unknown } | null;
-    const has = (a: unknown): boolean => !!a && typeof a === "object" && "values" in a;
-    const bare = (a: unknown): unknown => { if (!has(a)) return a; const { values: _v, ...r } = a as { values?: unknown }; return r; };
+    const has = (a: unknown): boolean => !!a && typeof a === "object" && ("values" in a || "at" in a);
+    const bare = (a: unknown): unknown => { if (!has(a)) return a; const { values: _v, at: _at, ...r } = a as { values?: unknown; at?: unknown }; return r; };
     if (!e || typeof e !== "object" || !((Array.isArray(e.asks) && e.asks.some(has)) || has(e.ask))) return ev;
     return { ...e, ...(Array.isArray(e.asks) ? { asks: e.asks.map(bare) } : {}), ...("ask" in e ? { ask: bare(e.ask) } : {}) } as T;
 }
