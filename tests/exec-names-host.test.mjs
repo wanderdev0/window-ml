@@ -431,6 +431,52 @@ test("a cancelled script that goes on and ends later changes the names it left a
     assert.equal(value(results[4]), "undefined");
 });
 
+for (const stop of [false, true]) test(`a page-world script ${stop ? "stopped before it was sent leaves the names' record as it was: the next exec is told of the lost name, and of none in the page" : "that is not stopped is told of the lost name, and its own is the page's (control)"}`, T, async () => {
+    let armed = false, held = false, worker, go;
+    const wait = new Promise((r) => { go = r; });
+    const { results } = await runOn("userScripts", [iso("let kept = 1; kept"), plain("let mine = 1; globalThis.hit = mine"), iso("mine")], {
+        ...NONE, ticks: 12000,
+        between: async (i, { bg }) => {
+            if (i !== 1) return;
+            bg.commit(7, { documentId: "doc-2", url: SITE_URL });
+            void bg.send({ type: "RUN_READOPTED", payload: { pageInfo: "" } }, { tab: { id: 7 }, url: SITE_URL, origin: "https://site.example", frameId: 0, documentId: "doc-2" });
+        },
+        onBg: (bg) => {
+            worker = bg;
+            // The approved call's read of its route, before the lines it is told and its send.
+            for (const area of [bg.context.chrome.storage.local, bg.context.chrome.storage.sync, bg.context.chrome.storage.session]) {
+                const get = area.get;
+                area.get = async (...a) => {
+                    if (armed && !held && /at execRoute[^]*withArrival/.test(new Error().stack)) { held = true; await wait; }
+                    return get.apply(area, a);
+                };
+            }
+        },
+        onApproval: (e) => {
+            if (String(e.arguments?.js).includes("mine = 1")) {
+                armed = true;
+                void (async () => {
+                    for (let i = 0; !held && i < 2000; i++) await new Promise((r) => setTimeout(r, 2));
+                    if (stop) {
+                        void worker.send({ type: "CANCEL_RUN", payload: { runId: e.id } }, { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" });
+                        while (worker.context.__mlRunStateForTest().controllers.includes(e.id)) await new Promise((r) => setTimeout(r, 2));
+                    }
+                    go();
+                    if (!stop) return;
+                    await new Promise((r) => setTimeout(r, 100));
+                    await worker.context.__mlUserRunActionForTest(e.id, "send", { text: "go on", surface: "hud" });
+                })();
+            }
+            return true;
+        },
+    });
+    assert.ok(held, "control: the call was held before its send");
+    const told = /The page changed: names from earlier execs are gone \(`kept`\)\./, hint = /`mine` was declared in the page's world/;
+    assert.match(results[2], /mine is not defined/);
+    if (stop) { assert.match(results[2], told); assert.doesNotMatch(results[2], hint); }
+    else { assert.match(results[1], told); assert.doesNotMatch(results[2], told); assert.match(results[2], hint); }
+});
+
 // --- names dropped after the idle time ---
 
 /** Two turns of a run with alarms: `during` runs once the first turn's scripts are done, before the next turn or script. */

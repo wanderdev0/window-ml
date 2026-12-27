@@ -249,8 +249,15 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
      ref }`, where `ref` is `{ kind: "py", cell, capMs }` or `{ kind: "sh" }`; never the executor, a waiter or the ending
      flag. It is
      written after a call detaches, after its end is recorded, when `delivered` flips (the loop drains it, an await
-     answers it) and after a page change's cancel; `endTasks` removes the key; a write that fails (the quota) is caught,
-     memory still holds the table, and it is a `task`/`persist-failed` record. `hydrateTasks(runId)` reads it back when
+     answers it) and after a page change's cancel; `endTasks` removes the key; a write that is refused (the quota)
+     leaves memory's table whole, and a smaller copy is stored in its place, so a later worker reads true statuses. The copies
+     are tried in turn (`lighterTables`, src/sw/lighter-tasks.ts), each unless a later write of the run has begun: without the
+     running cells' code; also without images and without the text of results the model has read; also without the text of
+     those it has not. A row's text then says what was not kept, and its status, times, `delivered`, `result` and `value`
+     never change. The copy that holds is a `task`/`persist-failed` record (`quota-cells-dropped`, `quota-images-dropped`,
+     `quota-results-dropped`), and the next write starts with the whole table again. When none is accepted, the last good
+     copy stays (`persist-failed`/`write`): a running cell is still found through it, and a result read since then may be
+     offered once more. `hydrateTasks(runId)` reads it back when
      memory holds no table, before `openTasks`, `taskAction` and `withTasks`: a row of an unknown `v` is dropped and
      logged; an ended row comes back as it was (a parked result stays parked, a delivered one delivered); a running
      `python_exec` row is attached to its cell again by id (cancel, tail, the kernel lock) unless it is past its own
@@ -1834,7 +1841,7 @@ the model reads changes for it.
   The code is stored only while the task runs, and only when the registry has been read and finds no registered value in
   it; a cell it withholds stays in memory, and its asks show no site at all (the offsets are the raw cell's, the copy a
   card boxes them in may differ in length), nor does an ask raised while the registry is cold. When storage refuses the
-  table with its cells, the write is retried once without them (logged `persist-failed` / `quota-cells-dropped`), and an
+  table with its cells, the copy stored in its place has none (logged `persist-failed` / `quota-cells-dropped`), and an
   ask raised from a table read back after that shows no site. An ask already waiting keeps the `site` its stored record
   holds.
   The card draws the cell's code around the call, two lines either side of the span, through the step's own code block,
