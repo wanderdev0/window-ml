@@ -45,3 +45,7 @@ Each notebook has a generator beside it (`make-<name>.py`, the file to edit) and
 - [marker-legibility.ipynb](marker-legibility.ipynb): ruling 134's painted `[REDACTED:<NAME>]`, read rate by font size
   (6-12 CSS px), DPR 1 and 2, through `look`, on qwen3.8 and gemma4:31b; misreads, the plain-box control, the 1920 x 1080
   confirmation and the decision rule. Result: 12 CSS px. Generator: `make-marker-legibility.py`.
+- [function-surface-cost.ipynb](function-surface-cost.ipynb): what the function-surface sweep (the `functionSurface` switch off
+  and on, six cloud models) would cost, from past runs re-priced at a dated snapshot, and how often recorded runs called
+  `chat_metadata` (5 of 4,988 offered it). No model was run for it. Generator: `make-function-surface-cost.py`; its prices
+  come from `function-surface-cost.mjs`.

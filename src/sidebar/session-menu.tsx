@@ -138,7 +138,8 @@ export function DetailTasksPill({ hash }: { hash: string }) {
 export function HeaderMenu({ session }: { session?: ((close: () => void) => ComponentChildren) | null }) {
     const [open, setOpen] = useState(false);
     const wrap = useRef<HTMLSpanElement>(null);
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!open) return;
         // A pointerdown inside the wrapper is the trigger's own (its onClick toggles) or a row's (which closes).
         const onDown = (e: Event) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };

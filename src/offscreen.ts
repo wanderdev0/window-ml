@@ -214,7 +214,7 @@ async function storeReturnedTable(r: PyResult & { ipc?: ArrayBuffer }, budget: u
 // `bootMs`/`runMs` come from the WORKER, which is the executor — anything measured downstream of it is
 // measuring the message bus as well. See python-worker.ts.
 type PyEnv = { python: string; pyodide: string; packages: { name: string; version?: string }[] };
-type PyResult = { edits?: CellEdits; stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string; repr?: string }[] }; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
+type PyResult = { edits?: CellEdits; names?: import("./python/name-record").NameRecord; stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string; repr?: string }[] }; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
     /** This document's word, never the worker's: the inside try was refused by the outside mark (py-mark.ts). */
     marked?: true;
     /** This document's word, never the worker's: this cell's post set the outside mark. */
@@ -880,7 +880,9 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
     return new Promise((settle) => {
         // Every way the cell ends (its result, a kill, a refused post) closes its edit scope first, so its rows go
         // with it; the edits ride on the result.
-        const resolve = (r: PyResult): void => {
+        // Which names the cell set (`names`, name-record.ts) goes no further than this document: nobody keeps it yet, and no
+        // page, model, step or export may be handed it.
+        const resolve = ({ names: _names, ...r }: PyResult): void => {
             const scope = own.scope;
             if (scope === undefined) { settle(r); return; }
             void endCellEdits(principal, scope).then((e) => settle(e ? { ...r, edits: e } : r), () => settle(r));

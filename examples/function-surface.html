@@ -1,0 +1,119 @@
+<!doctype html>
+<!-- function-surface.html: the fixed page of the function-surface bench (tests/e2e/bench/specs/function-surface.bench.ts).
+     Each block is one task's ground; tests/function-surface-bench.test.mjs recomputes every answer from this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stock room</title>
+<style>
+  body { font: 15px/1.4 system-ui; margin: 24px; max-width: 900px }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px }
+  .card, ._9aF { border: 1px solid #ccc; padding: 8px } h3 { font-size: 15px; margin: 0 }
+  td, th { padding: 2px 12px; text-align: left } label { display: block; margin: 6px 0 }
+</style>
+</head>
+<body>
+<h1>Stock room</h1>
+<section>
+  <h2>Products</h2>
+  <div class="grid">
+    <div class="card"><h3>Cobalt kettle</h3><s class="was">€64.50</s> <span class="now">€59.90</span></div>
+    <div class="card"><h3>Fern lamp</h3><s class="was">€38.00</s> <span class="now">€21.00</span></div>
+    <div class="card"><h3>Slate tray</h3><s class="was">€19.95</s> <span class="now">€18.00</span></div>
+    <div class="card"><h3>Amber stool</h3><s class="was">€120.00</s> <span class="now">€84.00</span></div>
+    <div class="card"><h3>Willow basket</h3><s class="was">€27.40</s> <span class="now">€26.10</span></div>
+    <div class="card"><h3>Granite mortar</h3><s class="was">€45.00</s> <span class="now">€39.50</span></div>
+    <div class="card"><h3>Linen apron</h3><s class="was">€33.25</s> <span class="now">€24.75</span></div>
+    <div class="card"><h3>Maple board</h3><s class="was">€52.00</s> <span class="now">€49.00</span></div>
+    <div class="card"><h3>Copper pan</h3><s class="was">€88.00</s> <span class="now">€61.00</span></div>
+    <div class="card"><h3>Moss rug</h3><s class="was">€140.00</s> <span class="now">€96.50</span></div>
+    <div class="card"><h3>Birch shelf</h3><s class="was">€76.00</s> <span class="now">€71.20</span></div>
+    <div class="card"><h3>Clay jug</h3><s class="was">€24.00</s> <span class="now">€15.30</span></div>
+  </div>
+</section>
+<section>
+  <h2>Orders</h2>
+  <div role="toolbar" aria-label="Orders">
+    <button class="ib" aria-label="Archive"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"><path d="M3 5h18v4H3zM5 9v10h14V9"/></svg></button>
+    <button class="ib" aria-label="Duplicate"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"><path d="M8 8h12v12H8zM4 4h12v3"/></svg></button>
+    <button class="ib" aria-label="Download as CSV"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"><path d="M12 3v12M6 11l6 6 6-6M4 21h16"/></svg></button>
+    <button class="ib" aria-label="Print"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"><path d="M6 9V3h12v6M6 18H3v-8h18v8h-3"/></svg></button>
+    <button class="ib" aria-label="Send by e-mail"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"><path d="M3 5h18v14H3zM3 5l9 8 9-8"/></svg></button>
+  </div>
+  <table id="orders">
+    <tr><th>Order</th><th>Customer</th><th>Status</th><th>Boxes</th></tr>
+    <tr><td>4100</td><td>Ada</td><td>late</td><td>2</td></tr>
+    <tr><td>4101</td><td>Hana</td><td>lost</td><td>7</td></tr>
+    <tr><td>4102</td><td>Emre</td><td>on time</td><td>3</td></tr>
+    <tr><td>4103</td><td>Gus</td><td>on time</td><td>8</td></tr>
+    <tr><td>4104</td><td>Ivo</td><td>lost</td><td>4</td></tr>
+    <tr><td>4105</td><td>Faye</td><td>on time</td><td>9</td></tr>
+    <tr><td>4106</td><td>Chen</td><td>on time</td><td>5</td></tr>
+    <tr><td>4107</td><td>Jin</td><td>late</td><td>10</td></tr>
+    <tr><td>4108</td><td>Gus</td><td>on time</td><td>6</td></tr>
+    <tr><td>4109</td><td>Ivo</td><td>on time</td><td>2</td></tr>
+    <tr><td>4110</td><td>Ada</td><td>late</td><td>7</td></tr>
+    <tr><td>4111</td><td>Hana</td><td>late</td><td>3</td></tr>
+    <tr><td>4112</td><td>Emre</td><td>on time</td><td>8</td></tr>
+    <tr><td>4113</td><td>Bram</td><td>late</td><td>4</td></tr>
+    <tr><td>4114</td><td>Ivo</td><td>late</td><td>9</td></tr>
+    <tr><td>4115</td><td>Ada</td><td>lost</td><td>5</td></tr>
+    <tr><td>4116</td><td>Chen</td><td>late</td><td>10</td></tr>
+    <tr><td>4117</td><td>Jin</td><td>late</td><td>6</td></tr>
+    <tr><td>4118</td><td>Gus</td><td>lost</td><td>2</td></tr>
+    <tr><td>4119</td><td>Dina</td><td>on time</td><td>7</td></tr>
+    <tr><td>4120</td><td>Ada</td><td>late</td><td>3</td></tr>
+    <tr><td>4121</td><td>Chen</td><td>lost</td><td>8</td></tr>
+    <tr><td>4122</td><td>Emre</td><td>on time</td><td>4</td></tr>
+    <tr><td>4123</td><td>Bram</td><td>on time</td><td>9</td></tr>
+    <tr><td>4124</td><td>Ivo</td><td>lost</td><td>5</td></tr>
+    <tr><td>4125</td><td>Faye</td><td>on time</td><td>10</td></tr>
+    <tr><td>4126</td><td>Chen</td><td>on time</td><td>6</td></tr>
+    <tr><td>4127</td><td>Emre</td><td>late</td><td>2</td></tr>
+    <tr><td>4128</td><td>Gus</td><td>on time</td><td>7</td></tr>
+    <tr><td>4129</td><td>Dina</td><td>on time</td><td>3</td></tr>
+    <tr><td>4130</td><td>Ada</td><td>late</td><td>8</td></tr>
+    <tr><td>4131</td><td>Hana</td><td>late</td><td>4</td></tr>
+    <tr><td>4132</td><td>Emre</td><td>on time</td><td>9</td></tr>
+    <tr><td>4133</td><td>Gus</td><td>late</td><td>5</td></tr>
+    <tr><td>4134</td><td>Ivo</td><td>late</td><td>10</td></tr>
+    <tr><td>4135</td><td>Faye</td><td>lost</td><td>6</td></tr>
+    <tr><td>4136</td><td>Chen</td><td>late</td><td>2</td></tr>
+  </table>
+</section>
+<section>
+  <div class="_9aF"><p class="_2k">On call</p>
+      <div class="x1q_z"><i class="k9 _3v"></i><b class="_7Rt">Marit Oost</b></div>
+      <div class="x1q_z"><i class="k9 _3v"></i><b class="_7Rt">Tomas Reyes</b></div>
+      <div class="x1q_z"><i class="k9 _3v"></i><b class="_7Rt">Yuki Arai</b></div>
+      <div class="x1q_z"><i class="k9 _3v"></i><b class="_7Rt">Petra Lind</b></div>
+      <div class="x1q_z"><i class="k9 _3v"></i><b class="_7Rt">Samir Haddad</b></div>
+  </div>
+  <div class="_9aF"><p class="_2k">On leave</p>
+      <div class="x1q_z"><i class="k9 _3v"></i><b class="_7Rt">Nora Falk</b></div>
+      <div class="x1q_z"><i class="k9 _3v"></i><b class="_7Rt">Ollie Webb</b></div>
+  </div>
+</section>
+<section><h2>Delivery</h2><open-widget></open-widget></section>
+<section><h2>Returns</h2><closed-widget></closed-widget></section>
+<form>
+  <h2>Company</h2>
+  <label>Trading name <input name="f1" value="Oost &amp; Lind"></label>
+  <label for="f7">VAT number</label><input id="f7" name="f7">
+  <label>Contact <input name="f3" value="stock@example.test"></label>
+</form>
+<section><h2>Sync log</h2><pre id="log"></pre></section>
+<script>
+  // Set from script, so the values are properties and shadow roots, not text in the served HTML.
+  document.getElementById("f7").value = "NL-4471-B09";
+  const widget = (name, mode, html) => customElements.define(name, class extends HTMLElement {
+    constructor() { super(); this.attachShadow({ mode }).innerHTML = html; }
+  });
+  widget("open-widget", "open", "<p>Tracking number: <b>TRK-58213-Q</b></p>");
+  widget("closed-widget", "closed", "<p>Return code: <b>RMA-90417-K</b></p>");
+  // 1,200 lines, about 60 KB: any tool result that prints it whole is cut.
+  document.getElementById("log").textContent = Array.from({ length: 1200 }, (_, i) =>
+    `${String(i + 1).padStart(4, "0")} synced shelf ${(i * 37) % 113} checksum ${((i * 7919 + 104729) % 1048576).toString(16)}`).join("\n");
+</script>
+</body>
+</html>

@@ -121,8 +121,8 @@ test("ml.view.compile in a script, its template written as bare JSX: it compiles
         (req) => ({ tool: "exec", args: { js: `const v = await ml.view.compile(${LIST}, "@tool:${idIn(resultsIn(req).at(-1))}", { name: "hotels" });\nreturn v;` } }),
         { content: "![Hotels](@view:hotels)" },
     ]);
-    // Today this script raises one exec card. A change that lets it run without asking makes this list empty.
-    expect(r.asked).toEqual(["Agent wants to run the JavaScript on the page."]);
+    // The script only compiles a view, so it runs in the read-only dialect and nobody is asked.
+    expect(r.asked).toEqual([]);
 
     expect(r.results[1]).toMatch(/"view":\s*"@view:[0-9a-z]+"/);
     expect(r.results[1].split(TEMPLATE_AS_STRING_NOTE), "the note, once").toHaveLength(2);

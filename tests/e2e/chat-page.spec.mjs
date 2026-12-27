@@ -783,13 +783,11 @@ test("the execution log is what the machinery did under the open run, which its 
         // this narrow that width is what turns a one-record line into two. It is still in the records.
         await expect(panel.locator(".r-outcell")).not.toContainText("tab=");
 
-        // Escape closes the menu, but the key can land in the frame between the menu appearing and the effect
-        // that listens for it registering — invisible to a hand, reachable by a driver — so press until it takes
-        // rather than once and hope, or with a sleep long enough to hide the question.
-        const dismiss = () => expect.poll(async () => {
+        // The menu listens from the moment it is drawn, so one press closes it.
+        const dismiss = async () => {
             await chat.keyboard.press("Escape");
-            return panel.locator(".runlog-menu .menu").count();
-        }, { timeout: 5000 }).toBe(0);
+            await expect(panel.locator(".runlog-menu .menu")).toHaveCount(0);
+        };
 
         // THE PANEL IS THE LOG. Its controls are in the DOCK'S bar, not in a row above the records — a toolbar
         // and a paragraph were competing for the one width this region does not have.

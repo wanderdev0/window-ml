@@ -15,7 +15,7 @@ import { decidedSteps, sendApproval, askKey, cursorTipOn, cursorTipPlain } from 
 import { services } from "../services";
 import { CopyableCode, PauseBadge, hotAsk, type PauseSite } from "../code-block";
 import { ApprovalRow } from "./approval-row";
-import { AnswerScope } from "./answer-scope";
+import { AnswerScope, mayAnswerNow } from "./answer-scope";
 import { ApprovalSurface, VisibleText } from "../visible-text";
 import { visibleControls } from "../../agent/security";
 import { IconWarn } from "../icons";
@@ -232,11 +232,13 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                             : a.external || !hash || seq == null || typeof a.id !== "string" || !ASK_ID.test(a.id)
                                 ? <span class="appr-dead">Waiting for the run's external approver.</span>
                                 : <AnswerScope session={hash}><ApprovalRow grants={false} arrival={arrival} guard={a.kind === PAGE_ASK_KIND ? pageAskGuard(a.id) : undefined} decide={(ok, _persist, feedback) => {
+                                    if (!mayAnswerNow(hash)) return;
                                     decidedSteps.add(key);
                                     rev.value++;
                                     sendApproval(hash, seq, ok, false, feedback, a.id);
                                 }} always={alwaysOf(a, (program) => {
                                     // Listed first, then approved: the run's next call reads the list as written.
+                                    if (!mayAnswerNow(hash)) return;
                                     const by = made();   // the approval goes after the list is written
                                     decidedSteps.add(key);
                                     rev.value++;

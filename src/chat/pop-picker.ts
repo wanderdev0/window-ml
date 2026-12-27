@@ -78,7 +78,8 @@ export function usePickerPop<V>({ picksFor, value, onPick, onOpen, width: [minW,
     }, [open]);
     // Typing to filter is where a keyboard lands first, so the filter takes focus on open. On a TOUCH screen it does not:
     // focus there raises the on-screen keyboard over half the list before anyone asked to type. Tapping the filter does.
-    useEffect(() => {
+    // A layout effect: a key pressed in the step that draws the list reaches it.
+    useLayoutEffect(() => {
         if (!open) return;
         const touch = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
         (touch ? pop.current : filter.current ?? pop.current)?.focus({ preventScroll: true });

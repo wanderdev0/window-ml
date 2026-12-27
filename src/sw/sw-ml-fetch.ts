@@ -142,6 +142,9 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
         if (!hit) throw new WireError("Asks", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) is not among this run's fetches, and fetching it needs approval`);
         return crossing(ctx, hit);
     }
+    /** Whether the code's task ended, or its turn was stopped. */
+    const ended = (): boolean => (!!ctx.task && taskCallEnded(ctx.runId, ctx.task.id)) || ctx.stopped?.() === true;
+    const refuseEnded = (): void => { if (ended()) throw new WireError("Denied", taskEndedRefusal(`ml.fetch(${JSON.stringify(url.slice(0, 200))})`)); };
     const j = judgeCall(ctx.runId, "fetch", fetchFacts(url, { spelled }));
     if (j.decision === "deny") throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) is refused by a policy${j.by && j.by !== "builtin" ? ` (${saidLabel(j.by.label)})` : ""}`);
     // A URL the person allowed on this call's ask: covered for this one fetch even when an `ask` policy would ask again.
@@ -150,6 +153,7 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
         if (!ctx.step) throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) needs the person's approval, and this code has no step to ask on`);
         const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: "fetch", consumer: "fetch", facts: fetchFacts(url, { spelled }), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
         if (!o.allowed) throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) was ${unapprovedWords(o)}`);
+        refuseEnded();
         grantRunFetch(ctx.runId, url, false);
         askedNow = true;
     }
@@ -158,14 +162,14 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
     // error names it, and the code asks for it by calling ml.fetch on it.
     const covered = (u: string, as?: string): boolean => (askedNow && u === url) || cellFetchCovered(ctx.runId, u, as ?? (u === url ? spelled : undefined));
     // Its task ended, or its turn was stopped, while the call was judged: no request is made.
-    if ((ctx.task && taskCallEnded(ctx.runId, ctx.task.id)) || ctx.stopped?.()) throw new WireError("Denied", taskEndedRefusal(`ml.fetch(${JSON.stringify(url.slice(0, 200))})`));
+    refuseEnded();
     const r = await fetchUrlFor({ url, format }, { untrusted: true, disclose: false, consented: covered, takeCred: () => false, hops: covered, onlyAsked: true });
     if (r.refusedHop) {
         const to = JSON.stringify(r.refusedHop.slice(0, 200));
         throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) redirected to ${to}, which is not covered, so the redirect was not followed. Call ml.fetch(${to}) to ask for it.`);
     }
     if (r.error || !r.data) throw new WireError("Failed", r.error || `the fetch of "${url.slice(0, 200)}" returned nothing`);
-    const data = await settleCellFetch(ctx.runId, r.data, url, format);
+    const data = await settleCellFetch(ctx.runId, r.data, url, format, ended);
     if (!data) throw new WireError("Absent", "ml.fetch is not available here: this run has no worker tools");
     recordRunLog(ctx.runId, { subsystem: "wire", kind: "fetch", reason: "a cell's ml.fetch", detail: { url: data.url, status: data.status, ...(askedNow ? { asked: true } : {}) } });
     return crossing(ctx, data);
