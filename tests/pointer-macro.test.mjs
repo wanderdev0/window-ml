@@ -6,9 +6,10 @@
 // place a model writes a pointer is inside a line it is logging.
 import { test } from "node:test";
 import assert from "node:assert";
+import fs from "node:fs";
 import vm from "node:vm";
 
-const { expandPointers } = await import("../src/pointers/pointer-macro.ts");
+const { expandPointers, pointerParser, EXEC_PARSE } = await import("../src/pointers/pointer-macro.ts");
 const acorn = await import("acorn");
 const { asyncWrapper, evalWrapper } = await import("../src/tools/exec-trace.ts");
 const { isolatedWrapper } = await import("../src/sw/sw-isolated-exec.ts");
@@ -134,7 +135,7 @@ const scripts = (seed) => {
     const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
     const pick = (a) => a[Math.floor(next() * a.length)];
     const expr = (d) => {
-        if (d <= 0) return pick(["a", "1", "'s'", "`t`", "this", PTR, `/${PTR}/`, `/[/]${PTR}/g`]);
+        if (d <= 0) return pick(["a", "1", "'s'", "`t`", "this", PTR, `/${PTR}/`, `/[/]${PTR}/g`, `' / ${PTR} / '`]);
         const e = () => expr(d - 1), s = () => stmt(d - 1);
         return pick([
             () => `${e()} / ${e()}`, () => `${e()} + ${e()}`, () => `(${e()})`, () => `[${e()}, ${e()}]`, () => `(a ?? ${e()})`,
@@ -142,6 +143,8 @@ const scripts = (seed) => {
             () => `(x => ${e()})`, () => `f(x => { ${s()} })`, () => `(function () { ${s()} } / ${e()})`,
             () => `(async function g() { ${s()} } / ${PTR})`, () => `(class { m() { ${s()} } } / ${PTR})`,
             () => `(class A extends B { p = {} / ${PTR}; } / ${PTR})`, () => `\`x\${${e()}}y\``, () => `\`\${{ k: ${e()} } / ${PTR}}\``,
+            () => `(${pick(["async function", "async function*", "function*", "function"])} (${pick(["", "z", "z = {}"])}) { ${s()} }${pick([" ", "\n", " // c\n"])}/ ${e()})`,
+            () => `a?.${pick(["in", "typeof", "return", "of", "function"])}${pick([" ", "\n"])}/ ${e()}`,
             () => `a.in / ${e()}`, () => `a++ / ${e()}`, () => `a?.b / ${e()}`, () => `(${PTR} in ${e()})`,
         ])();
     };
@@ -163,6 +166,17 @@ const scripts = (seed) => {
     };
     return () => stmt(3);
 };
+
+test("acorn itself still misreads the two places the macro's parser corrects, and its version is one exact release", () => {
+    // When this fails after an upgrade, acorn reads them right: take the correction out of `pointerParser`.
+    for (const src of ["x?.in / 1 / 2", "x = async function () { } / 1 / 2"]) {
+        assert.ok(compiles(src), src);
+        assert.throws(() => acorn.parse(src, EXEC_PARSE), SyntaxError, src);
+        assert.doesNotThrow(() => pointerParser().parse(src, EXEC_PARSE), src);
+    }
+    const read = (f) => JSON.parse(fs.readFileSync(new URL(`../${f}`, import.meta.url), "utf8"));
+    assert.equal(read("package.json").dependencies.acorn, read("node_modules/acorn/package.json").version);
+});
 
 test("generated scripts: the macro and V8 agree on every pointer", () => {
     const next = scripts(7);
