@@ -634,7 +634,7 @@ line for what was cut inside. `strippedInside` reaches the chat page, the phone 
 - a step stored before it has none.
 
 Still without a pill: the stored In and Out renders and `ml.sh` spans (`forStored`, each string scrubbed apart), the
-live stream (`forLive`, which scrubs after the stream's clip and holds a tail; the settled step draws the pill), session
+live stream (`forLive`: a call's live output is masked as a whole, then cut, and a tail is held; the settled step draws the pill), session
 rows (`forRow`), the run log (`forPerson`), `ml.current.tasks`' tail column, the mount's stand-ins (rulings 100/101: a
 match that is an occurrence reads as its name's `RDCT…` fake, and one that is not, a form under 8 bytes, a GitHub token
 or a partial overlap, reads `*`; neither carries a marker, so neither draws a pill), and the config's `[API key]`

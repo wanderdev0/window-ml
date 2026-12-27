@@ -329,11 +329,26 @@ test("export menu: Escape closes it without exporting", async () => {
     w.shadow.querySelector(".row").click();
     await w.tick();
     w.shadow.querySelector('[aria-label="Export log"]').click();
-    await w.flush();   // the key listener is registered in an effect (post-rAF)
+    await w.flush();
     assert.ok(w.shadow.querySelector(".menu"));
     w.window.document.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape" }));
     await w.tick();
     assert.ok(!w.shadow.querySelector(".menu"), "Escape dismisses the menu");
+});
+
+test("export menu: an Escape before the menu's first frame has passed closes it", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("expf", "look around", "gemma4:31b"));
+    await w.dispatch(agentResult("expf", "done", 1));
+    w.shadow.querySelector(".row").click();
+    await w.flush();
+    w.shadow.querySelector('[aria-label="Export log"]').click();
+    // Preact draws the change in a microtask; its passive effects wait for a frame, which has not come yet.
+    await Promise.resolve(); await Promise.resolve();
+    assert.ok(w.shadow.querySelector(".menu"), "the menu is drawn");
+    w.window.document.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape" }));
+    await w.flush();
+    assert.ok(!w.shadow.querySelector(".menu"), "that Escape closed it");
 });
 
 test("export → PDF: builds a self-contained printable document routed to the background print tab", async () => {
