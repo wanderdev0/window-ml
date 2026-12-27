@@ -95,6 +95,13 @@ test("a cell stopped while it runs has no names on its step, though its answer c
     assert.deepEqual(r.events.filter((e) => "names" in e), []);
 });
 
+test("a cell tried inside, then approved and stopped while it runs, has no names on its step, the first try's neither", T, async () => {
+    const r = await run([{ code: OUTSIDE }], { stopIn: true, inside: () => ({ ok: false, stdout: "", notInDialect: "import 'os'", names: { ...NAMES, order: 1 } }) });
+    const done = r.events.filter((e) => e.kind === "agent-step" && e.tool === "python_exec" && !e.pending && !e.awaitingApproval);
+    assert.equal(done.at(-1)?.stoppedMidCall, true, "positive control: the call was stopped");
+    assert.deepEqual(r.events.filter((e) => "names" in e), []);
+});
+
 // --- a detached cell ---
 
 test("a detached cell's names come once, by their own event, to its finished step", T, async () => {
