@@ -27,6 +27,7 @@ import { personRead, type KeptRead, type PersonRead } from "./task-person-read";
 import { carryCuts, REGISTRY_NAME, scrubRegistry, shiftCuts, type RedactionCut } from "../secret-registry";
 import { registryIsReady, registrySubsNow } from "./sw-secret-registry";
 import { storeText } from "./sw-values";
+import { lighterTables } from "./lighter-tasks";
 import { capMinutes, clampDetachedMs, PY_LEASE_MAX_MS } from "../python/py-lease";
 import { MAX_TIMER_MS } from "../python/py-reap";
 import { tabNow } from "./top-frame";
@@ -171,8 +172,8 @@ export interface StoredTask {
     v: 1; id: string; tool: string; startedMs: number; leaseMs: number; expectMs: number | null; status: TaskStatus;
     result: string | null; text: string | null; delivered: boolean; endedMs?: number; code: number | null;
     value?: string; chars?: number; image?: string; ref?: TaskRef;
-    /** {@link TaskSpec.cell}: stored only while the task runs; absent on an ended row, on a table storage refused with the cells
-     *  in it, on a row stored before it, and on any but a python_exec cell's. */
+    /** {@link TaskSpec.cell}: stored only while the task runs; absent on an ended row, on a smaller copy stored after a
+     *  refused write, on a row stored before it, and on any but a python_exec cell's. */
     cell?: string;
     /** The stored whole was kept as JSON (TaskOutcome.kind). Absent on a row stored before it: its pointer is text. */
     kind?: "json";
@@ -789,7 +790,7 @@ function announceCounts(runId: string): void {
 
 /**
  * Write the run's table through to session storage, best effort: memory still holds it when the write fails (the quota,
- * an image too large), and the failure is a run-log record. A run with no tasks has no key. The rows are read now and the
+ * an image too large), a smaller copy is stored instead ({@link lighterTables}), and the failure is a run-log record. A run with no tasks has no key. The rows are read now and the
  * writes land in the order they were made.
  * @param runId the run
  */
@@ -814,14 +815,16 @@ function persist(runId: string): void {
     const write = (rs: unknown[]): Promise<void> => { try { return Promise.resolve(chrome.storage.session.set({ [KEY(runId)]: rs })); } catch (e) { return Promise.reject(e); } };
     try {
         if (rows.length) {
-            const bare = (r: unknown): unknown => { if (!r || typeof r !== "object" || !("cell" in r)) return r; const { cell: _cell, ...rest } = r as Record<string, unknown>; return rest; };
-            void write(rows).catch((e: unknown) => {
-                // A refused write with cells in it (the code is the one large field a row holds): once more without them, unless a
-                // later persist has begun, which writes the table as it is then. Memory keeps its cells either way.
-                if (!rows.some((r) => r && typeof r === "object" && "cell" in r)) return failed(e);
+            // A refused write is tried again with a smaller copy of the same rows, unless a later persist has begun, which
+            // writes the table as it is then. When none fits, the last good copy stays: a running cell is found again through it.
+            const smaller = lighterTables(rows);
+            const next = (e: unknown): void => {
+                const t = smaller.shift();
+                if (!t) return failed(e);
                 if (persists.get(runId) !== generation) return;
-                void write(rows.map(bare)).then(() => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "quota-cells-dropped", detail: { rows: rows.length } }), failed);
-            });
+                void write(t.rows).then(() => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: t.reason, detail: { rows: rows.length } }), next);
+            };
+            void write(rows).catch(next);
         } else void Promise.resolve(chrome.storage.session.remove(KEY(runId))).catch(() => { /* nothing stored */ });
     } catch (e) { failed(e); }
 }

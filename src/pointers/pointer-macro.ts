@@ -37,6 +37,17 @@ export interface ExpandResult {
 // a fourth copy of the grammar cannot drift from them: a quoted label, a minted id, or a bare tool name.
 const REF = new RegExp(`@tool:("(?:[^"\\\\]|\\\\.)*"|${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})`, "y");
 
+/**
+ * Where the `@tool:` reference written at an offset ends: for a reader that steps over one as a single name.
+ * @param src the source as the model wrote it
+ * @param at the offset of the `@`
+ * @returns the offset after it, or null when none is written there
+ */
+export function pointerEnd(src: string, at: number): number | null {
+    REF.lastIndex = at;
+    return REF.test(src) ? REF.lastIndex : null;
+}
+
 /** Is `/` at this offset starting a REGEX literal rather than a division? Decided by the previous
  *  significant character, which is the standard heuristic and wrong only for cases that do not arise here
  *  (`a++ /re/`). Getting it wrong would only mean skipping, or not skipping, a region — and a pointer inside

@@ -701,3 +701,15 @@ test("UPGRADE: a session tier 1 saved with a C3 refusal in its history resumes w
     assert.ok(r.results().at(-1)?.includes(SANDBOX_VALUE), `the model reads the cell's value: ${r.results().at(-1)?.slice(0, 120)}`);
     reachedNoTab(r, "upgrade");
 });
+
+// --- names an earlier exec left (docs/spec/ONE_EXECUTOR.md section 9) ---
+
+test("with no tab, read-only execs share their names, and an approved one that uses a name is refused with nothing run", T, async () => {
+    const outside = "class A {}; rows.length";
+    const r = await run({ calls: [exec("const rows = [1, 2]; rows.length"), exec("rows.push(3); rows.length"), exec(outside), exec("class B {}; 'fresh'")], gates: ALWAYS });
+    const said = r.results();
+    assert.deepEqual(said.slice(0, 2), ["2", "3"]);
+    assert.equal(said[2], "Error: `rows` is from an earlier exec, and an approved exec in a run with no tab has no such names. Nothing ran. Declare it again.");
+    assert.equal(r.jsRuns.length, 1, "only the script that uses no name reached the sandbox");
+    assert.match(said[3], new RegExp(SANDBOX_VALUE));
+});
