@@ -93,9 +93,9 @@ export function LibrariesSectionBody({ initial }: { initial?: LibrariesView }) {
     };
     return (
         <>
-            <div class="set-note">A pure-Python module the model proposed and you approved, which a cell inside the read-only Python dialect may <code>import</code>.</div>
+            <div class="set-note">A pure-Python module the model proposed and you approved, which a cell inside the read-only Python dialect may <code>import</code>. <b>Removing one restarts the Python sandboxes that loaded a library</b>: a run's kept Python names in those sandboxes are lost.</div>
             <Disclosure label="Details">
-                <div class="set-note">Its code runs under the same gate as the cell's, so it adds an import, never a permission. Each is the source as you saw it on the card, for every workspace. <b>Removing one restarts the Python sandboxes that loaded a library</b>, since a loaded module stays importable until its sandbox restarts: a run's kept Python names in those sandboxes are lost, and its next cell says so.</div>
+                <div class="set-note">Its code runs under the same gate as the cell's, so it adds an import, never a permission. Each is the source as you saw it on the card, for every workspace. That is because a loaded module stays importable until its sandbox restarts; the run's next cell says so.</div>
             </Disclosure>
             {err ? <div class="set-err lib-err">{err}</div> : null}
             {note ? <div class="set-hint lib-note">{note}</div> : null}

@@ -240,7 +240,7 @@ function ServerToolsSection() {
                 ) : null}
                 {state.status === "done" && state.tools.length ? (
                     <div class="srv-curate">
-                        <div class="set-hint">On: a run started from the Commander bar gets this bundle. Off: it does not.</div>
+                        <div class="set-hint">Always on in Commander, when ticked: a run started from the Commander bar gets this bundle.</div>
                         {matching.length === 0
                             ? <div class="hint">Nothing matches “{srvQuery}”.</div> : null}
                         {matching.map((b) => (
