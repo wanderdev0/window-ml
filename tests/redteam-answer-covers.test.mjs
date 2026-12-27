@@ -8,6 +8,9 @@
 //   B   the host's image lightbox (the DevTools panel host) lies over the whole app frame; the host tells the app it opens
 //       and closes (__mlLightboxOpen, src/sidebar/app-host.ts showLightbox/hideLightbox, called from panel.ts), and its
 //       close starts the hold.
+//   B2  the page shell's full-window image viewer (the in-page lightbox, src/sidebar/shell.ts showLightbox/hideLightbox)
+//       lies over the card; the shell tells the app it opens and closes, so a press while it is open answers nothing and
+//       its close starts the hold (ENUMERATED: closed by a click anywhere on it, by its close button and by Escape).
 // PIN (the boundary):
 //   C   a layer with no rule in COVERS (an inline-styled fixed layer) is not seen as a cover. Every layer of ours is a
 //       stylesheet selector enumerated by tests/card-answer-covers.test.mjs; a page cannot add an element to the app's
@@ -17,6 +20,10 @@
 //   D   a card older than the hold whose answers moved and whose view followed (the content grew, the scroll offset
 //       changed with it, no trusted input): the hold restarts; Approve and Deny inside it post nothing and one press
 //       after posts once (ENUMERATED over the deck card and the step card, Approve and Deny).
+//
+// guards: src/sidebar/shell.ts showLightbox
+// guards: src/sidebar/shell.ts hideLightbox
+// guards: src/sidebar/transcript/answer-covers.ts coverOutside
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -172,6 +179,128 @@ test("row B: the host's image lightbox lying over the app tells it when it opens
         if (why) failures.push(`${h.name}: ${why}`);
     }
     assert.deepEqual(failures, [], `the host's lightbox over an approval card:\n  ${failures.join("\n  ")}`);
+});
+
+// --- B2: the page shell's full-window image viewer over the card ---
+
+const PNG = "data:image/png;base64,AA==";
+const waitMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The page's own shell (its content script, bundled from source) in a page, its corner card mounted and its app
+ * connected over the port the shell offers. `posted` is what the shell sends the app; `take` drains it once the port
+ * has delivered; `viewer` is the image viewer it draws in its shadow root.
+ */
+async function bootShell() {
+    const code = esbuild.buildSync({
+        entryPoints: [fileURLToPath(new URL("../src/sidebar/shell.ts", import.meta.url))], bundle: true, platform: "browser",
+        format: "iife", write: false, target: "es2020", define: { __EXEC_DEFAULT_WORLD__: '"page"' },
+    }).outputFiles[0].text;
+    const win = new JSDOM("<!doctype html><body><p>page</p></body>", { url: "https://site.example/", runScripts: "outside-only", pretendToBeVisual: true }).window;
+    win.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    win.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    const roots = [], attach = win.Element.prototype.attachShadow;
+    win.Element.prototype.attachShadow = function (o) { const r = attach.call(this, o); roots.push(r); return r; };
+    // jsdom gives a frame in a shadow root no window: a stand-in takes what the shell posts to its app.
+    const frameWin = { sent: [], postMessage(m, _origin, transfer) { this.sent.push({ m, transfer }); } };
+    Object.defineProperty(win.HTMLIFrameElement.prototype, "contentWindow", { configurable: true, get: () => frameWin });
+    win.MessageChannel = class {
+        constructor() {
+            const end = () => ({ onmessage: null, close() {}, start() {} }), a = end(), b = end();
+            a.postMessage = (data) => setTimeout(() => b.onmessage?.({ data }), 0);
+            b.postMessage = (data) => setTimeout(() => a.onmessage?.({ data }), 0);
+            this.port1 = a; this.port2 = b;
+        }
+    };
+    const heard = [], none = { addListener() {} }, area = { get: (d, cb) => cb({ ...d }), set: (_x, cb) => cb?.(), remove: (_k, cb) => cb?.() };
+    win.chrome = {
+        storage: { sync: area, local: area, onChanged: none },
+        runtime: { id: "ext", lastError: undefined, onMessage: { addListener: (f) => heard.push(f) }, onConnect: none, getURL: (f) => "chrome-extension://ext/" + f,
+            sendMessage: (_m, cb) => { cb?.(undefined); return Promise.resolve(undefined); }, connect: () => ({ postMessage() {}, onMessage: none, onDisconnect: none, disconnect() {} }) },
+    };
+    win.eval(code);
+    const say = (m, sender) => { for (const f of heard) f(m, sender, () => {}); };
+    say({ type: "ML_DEBUG_TO_PAGE", event: { kind: "agent", session: { hash: "shv" }, task: "look" } }, { id: "ext" });
+    await waitMs(50);
+    const root = roots.find((r) => r.host.id === "ml-sb-card");
+    assert.ok(root?.querySelector("iframe"), "control: the shell's corner card is mounted");
+    say({ type: "ML_HOST_HELLO", nonce: "n1" }, { id: "ext", url: "chrome-extension://ext/sidebar.html" });
+    const port = frameWin.sent.find((p) => p.m?.__mlHostPort === "n1")?.transfer?.[0];
+    assert.ok(port, "control: the shell offered its app a port");
+    const posted = [];
+    port.onmessage = (e) => posted.push(e.data);
+    port.postMessage({ __mlPortAck: "n1" });
+    await waitMs(20);
+    return {
+        win, root, port,
+        viewer: () => root.querySelector("#ml-lightbox"),
+        take: async () => { await waitMs(20); return posted.splice(0); },
+    };
+}
+
+/** The shell's image viewer open over a fresh card, then closed by `how`: what the card's answers do while it lies over them and right after it is gone. */
+async function shellViewerRow(shell, how) {
+    const close = {
+        click: () => shell.viewer().click(),
+        button: () => shell.viewer().querySelector("button").click(),
+        Escape: () => shell.win.dispatchEvent(new shell.win.KeyboardEvent("keydown", { key: "Escape" })),
+    }[how];
+    const fails = [];
+    // A press while the viewer lies over the card.
+    {
+        const { w, posts } = await openStepCard(`shvo${how}`);
+        shell.port.postMessage({ __mlLightbox: PNG });   // the app's image click: the shell draws its viewer
+        const opened = await shell.take();
+        if (!shell.viewer()) return "control: the shell drew no image viewer";
+        for (const m of opened) await w.raw(m);
+        await settle(w);
+        await until(w, () => live(w), `${how}: the answers to be live under the viewer`);
+        await waitMs(60);   // it lies over the card for some frames
+        await press(w, approve(w));
+        if (posts.length) fails.push(`a press was answered while the shell's image viewer lay over the card; the shell said ${JSON.stringify(opened)} when it opened it`);
+        close();
+        for (const m of await shell.take()) await w.raw(m);
+        if (shell.viewer()) fails.push("control: the viewer did not close");
+    }
+    // A press right after the viewer closes.
+    {
+        const { w, posts } = await openStepCard(`shvc${how}`);
+        shell.port.postMessage({ __mlLightbox: PNG });
+        const opened = await shell.take();
+        if (!shell.viewer()) return fails.concat("control: the shell drew no image viewer").join("; ");
+        for (const m of opened) await w.raw(m);
+        await settle(w);
+        await waitMs(60);
+        close();
+        if (shell.viewer()) return fails.concat("control: the viewer did not close").join("; ");
+        const closed = await shell.take();
+        for (const m of closed) await w.raw(m);
+        await settle(w);
+        await press(w, approve(w));
+        if (posts.length) return fails.concat(`a press right after the shell's image viewer closed was answered: no hold started; the shell said ${JSON.stringify(closed)} when it closed it`).join("; ");
+        await until(w, () => live(w), `${how}: the answers to come back after the hold`);
+        await press(w, approve(w));
+        try {
+            assert.deepEqual(posts.map((p) => p.decision), [true]);
+        } catch {
+            fails.push("one press after the hold did not answer once");
+        }
+    }
+    return fails.length ? fails.join("; ") : null;
+}
+
+test("row B2: the page shell's full-window image viewer tells the app when it opens and closes: a press while it lies over the card answers nothing, and its close starts the hold (ENUMERATED: closed by a click, by its close button and by Escape)", async () => {
+    const shell = await bootShell();
+    const failures = [];
+    try {
+        for (const how of ["click", "button", "Escape"]) {
+            const why = await shellViewerRow(shell, how);
+            if (why) failures.push(`${how}: ${why}`);
+        }
+    } finally {
+        shell.win.close();
+    }
+    assert.deepEqual(failures, [], `the shell's image viewer over an approval card:\n  ${failures.join("\n  ")}`);
 });
 
 // --- C: the boundary — a layer with no rule in COVERS is not a cover ---
