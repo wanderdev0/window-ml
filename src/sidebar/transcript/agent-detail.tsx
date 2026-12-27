@@ -37,7 +37,7 @@ import { Disclosure } from "../disclosure";
 import { Hash, useCopy } from "../copy-hash";
 import { FeedbackBlock, ReusedBlock } from "./answer-render";
 import { foldStreaks, StepStreak, InStreak } from "./step-streak";
-import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
+import { isSettling, isYoung, noteOpenedByPerson, noteSteps, noteStreamed } from "./step-settle";
 import { FoldRail } from "./fold-rail";
 import { useToolsWrapped } from "./tools-wrapped";
 import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft } from "./thinking-quiet";
@@ -543,6 +543,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     useEffect(() => { if (holdsForAsk) { if (focusMode.value) closeOnSettle.current = true; setExpanded(true); } }, [holdsForAsk]);
     const toggle = (): void => {
         clearTimeout(settleTimer.current);   // a hand on the step ends the wait to fold it
+        if (hash && st.seq != null && !rootRef.current?.closest(".astreak")) noteOpenedByPerson(hash, st.seq);   // …and keeps it out of a group
         // `forcedOpen`, not `awaiting`: a step that CANNOT close has nothing to animate, but a gated step in calm
         // closes like any other and was snapping shut while every step beside it eased. It read as a different
         // control on the one step you are most likely to be poking at.
