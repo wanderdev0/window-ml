@@ -25,9 +25,9 @@ import { PanelHead } from "../sidebar/panel-head";
 import { fileGoTo, takeFileGoTo } from "../sidebar/transcript/file-goto";
 import type { ChatStore } from "./chat-store";
 import type { PlatformPrefs } from "./platform";
-import { FileRowMenu, FileShowConfirm, fileAction } from "./files-menu";
+import { FileShowConfirm } from "./files-menu";
 import { labelPath, rowLabel, rowOf, IconFolder, truncated, RowNotes, join, canPreview, dragProps, GO_TO_SENTENCE, mountLabel, type RowExtra, type RowExtras } from "./files-rows";
-import { PanelNote, SavedNotes, findRow, inertActs, isTargetFolder, offerAt, useFileActions, type FileActs } from "./files-actions";
+import { PanelNote, SavedNotes, findRow, inertActs, isTargetFolder, offerAt, rowMenu, useFileActions, type FileActs } from "./files-actions";
 import { FileRenameField } from "./files-dialogs";
 import { Name, VisibleText } from "../sidebar/visible-text";
 import { visibleControlsLine } from "../agent/security";
@@ -460,13 +460,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
         })();
     }, [tree]);
     const { acts, dialogs } = useFileActions({ store, sessionKey, tree, mount: loc.mount });
-    const menuFor: RowMenuFor = (e, stored, detail, key) => {
-        const action = loc.mount ? null : fileAction(e, stored, detail);   // a hiding rule names a path under /files/
-        const offer = offerAt(tree.dirs.value, key, acts, loc.mount, mode === "tree");
-        return action || offer.remove || offer.download ? <FileRowMenu store={store} sessionKey={sessionKey} entry={e} label={rowLabel(e)} action={action}
-            onRename={offer.rename ? () => acts.startRename(key) : undefined} onMove={offer.move ? () => acts.move([key]) : undefined} onDelete={offer.remove ? () => acts.remove([key]) : undefined}
-            onDownload={offer.download ? () => acts.download(key, mode === "tree") : undefined} /> : null;
-    };
+    const menuFor: RowMenuFor = (entry, stored, detail, key) => rowMenu({ store, sessionKey, tree, mount: loc.mount, acts, asTree: mode === "tree" }, { entry, stored, detail, key });
     /** Go to a folder: open the way to it, make it the view's folder, and in the tree scroll it into view. */
     const go = async (path: string, live?: () => boolean, typed = false): Promise<string | null> => {
         const r = await tree.reveal(path, live, typed);

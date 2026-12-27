@@ -1,6 +1,6 @@
 // files-tree.ts — the open folders of one session's `/files/` (or one folder on disk), and the `files.list` requests that fill them.
 
-import { signal } from "@preact/signals";
+import { batch, signal } from "@preact/signals";
 import { MOUNT_SENTENCE } from "../session/files-mount-say";
 import { type FileListEntry, type SessionKey, parseSessionKey } from "../session/session-host";
 import type { ChatStore } from "./chat-store";
@@ -145,13 +145,14 @@ export class FilesTree {
     /** List again: the named open directories, or every open one when `dirs` is absent. A directory that is closed is
      *  left alone. It reads back as many pages as were held, so the list does not shrink under the person. */
     relist(dirs?: readonly string[]): void {
-        for (const path of this.dirs.value.keys()) {
+        // One change: a listener must not find one folder loading while another still shows what was listed before.
+        batch(() => { for (const path of this.dirs.value.keys()) {
             if (dirs && !dirs.includes(path)) continue;
             const d = this.dirs.value.get(path)!;
             const pages = Math.max(1, Math.ceil(d.entries.length / Math.max(1, this.pageSize.get(path) ?? d.entries.length)));
             this.set(path, { ...d, loading: true });
             void this.read(path, pages);
-        }
+        } });
     }
 
     private readonly pageSize = new Map<string, number>();
