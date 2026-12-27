@@ -1,4 +1,4 @@
-// card-hold.spec.mjs — an approval card that has just appeared or changed ignores input for its hold: a press inside
+// card-hold.spec.mjs — an approval card that has just appeared, changed or been uncovered ignores input for its hold: a press inside
 // the hold answers nothing (no answer leaves the page, no call runs), and after it one press answers once. On the chat
 // page's web build (the fake host, desktop and phone widths), on the extension's chat page, on the in-page sidebar
 // overlay and on the DevTools panel. Every press is a real pointer, touch or key event the browser marks trusted.
@@ -1062,6 +1062,55 @@ test("row 9: with reduced motion the held buttons run no animation, a trusted pr
         expect(ck, "the press after the hold was trusted and met the live button").toMatchObject({ isTrusted: true, held: false });
         await expect.poll(async () => (await answersFor(page, { ask: ASK1 })).map((a) => [a.seq, a.decision]), "after the hold one press answers once").toEqual([[7, "approve"]]);
         await expect(page.locator(DECK_CARD), "the answered card left the deck").toHaveCount(0, { timeout: 5000 });
+        expect(errors, "no page errors").toEqual([]);
+    } finally { await close(); }
+});
+
+// --- row 10: a double click that closes a dialog over the answers ---
+
+// The same rule where jsdom is enough, one row each:
+// pin: nothing over the card starts no hold: tests/card-answer-covers.test.mjs, "one seen beside the answers is not reported, unless it has moved over them since and was seen there".
+// pin: a dialog closed with Escape: tests/sidebar-answer-covers.test.js, "ENUMERATED: a window over the card closed by its button, by Escape and by a press outside it: the answers are held, then open".
+// pin: the phone's session drawer: tests/card-answer-covers.test.mjs, "ENUMERATED: each cover that lay over an answer, or that no frame showed, is reported once when it goes".
+
+test("row 10: the second press of a double click on a closing dialog's backdrop answers nothing, and one later press answers once", async () => {
+    // guards: src/sidebar/transcript/answer-covers.ts watchCovers
+    const { page, errors, close } = await open(DESKTOP, "", ORDINARY_FOLD);
+    try {
+        await installProbe(page);
+        const key = await seedAgent(page, "c3a00010", 40);
+        await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+        await page.locator(".chat-transcript").waitFor();
+        await awaitingStep(page, key, 2, 10);
+        const yes = yesBtn(stepCard(10));
+        await page.locator(yes).waitFor({ timeout: 10_000 });
+        await waitLive(page, yes);
+        await atBottom(page);
+        await still(page, yes);
+        await page.locator(".chat-head-more").first().click();
+        await page.locator(".chat-head-menu").getByRole("menuitem", { name: /Export chat/ }).click();
+        await page.locator(".chat-dialog-back").waitFor();
+        await still(page, ".chat-dialog-back");
+        await expect(page.locator(".chat-head-menu")).toHaveCount(0);
+        const c = await centerOf(page, yes);
+        expect(c.at, "the backdrop lies over Approve").toContain("chat-dialog-back");
+        await watchHeld(page, yes);
+        await clearPressLog(page);
+        await page.mouse.dblclick(c.x, c.y);
+        const downs = (await pressLog(page)).filter((p) => p.type === "pointerdown");
+        expect(downs.length, "two presses reached the page").toBe(2);
+        expect(downs[0].target, "the first press met the backdrop").toContain("chat-dialog-back");
+        expect(downs[1], "the second press met the held Approve").toMatchObject({ isTrusted: true, target: "step:approve", held: true });
+        await expect(page.locator(".chat-dialog-back")).toHaveCount(0);
+        await waitLive(page, yes);
+        await frames(page, 5);
+        expect(await answersFor(page, { seq: 10 }), "the double click answered nothing").toEqual([]);
+        const log = await heldLog(page);
+        expect(log.filter((x, i) => x.aria === "true" && log[i - 1]?.aria !== "true").length, "the answers were held once").toBe(1);
+        const live = await centerOf(page, yes);
+        expect(live.at, "Approve is under its centre").toBe("step:approve");
+        await page.mouse.click(live.x, live.y);
+        await expect.poll(async () => (await answersFor(page, { seq: 10 })).map((a) => [a.seq, a.decision]), "one later press answers once").toEqual([[10, "approve"]]);
         expect(errors, "no page errors").toEqual([]);
     } finally { await close(); }
 });
