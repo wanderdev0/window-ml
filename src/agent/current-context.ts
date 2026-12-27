@@ -176,9 +176,10 @@ export type CurrentLog = CurrentLogRecord[] & { text: string };
  *  read-only exec, and act on the page in the next. */
 export interface CurrentSnapshot {
     run: CurrentRun;
-    /** The NeutralMessage[] the next model call gets, verbatim: the system prompt first, then every user and assistant
-     *  message, tool call and tool result. A COPY, so nothing a script does reaches the loop's. In an approved `exec` an
-     *  image's data URL is replaced by a stub that says how big it was (`images` keeps its length); a read-only exec reads them in place. */
+    /** The NeutralMessage[] the next model call gets, verbatim but for registered secrets' values, which read
+     *  `[REDACTED:<NAME>]`: the system prompt first, then every user and assistant message, tool call and tool result. A
+     *  COPY, so nothing a script does reaches the loop's. In an approved `exec` an image's data URL is replaced by a stub
+     *  that says how big it was (`images` keeps its length); a read-only exec reads them in place. */
     messages: NeutralMessage[];
     /** Parallel to `messages`: same length, same order. */
     meta: MessageMeta[];
