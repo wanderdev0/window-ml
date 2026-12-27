@@ -38,10 +38,10 @@ test("RED TEAM (files-edit R18): with no attached file a files-edit proposal is 
     const { hash, f } = await probe();
     const when = '(c) => c.op === "delete"';
     for (const spelling of ["files-edit", " files-edit", "files-edit ", "FILES-EDIT", "Files-Edit", "files_edit", "filesedit", "files-edit\u0000", "files-edit\n"]) {
-        const r = propose(allowRule(when), { files: [] });
+        const r = propose({ ...allowRule(when), consumer: spelling }, { files: [] });
         assert.ok("error" in r, `refused: ${JSON.stringify(spelling)} (${JSON.stringify(r)})`);
         if (spelling === "files-edit") assert.equal(r.error, NO_FILE);
-            else assert.equal(r.proposal, undefined, "no other consumer is proposed in its place");
+        else assert.equal(r.proposal, undefined, "no other consumer is proposed in its place");
     }
     // No files field at all reads as none.
     assert.equal(propose(allowRule(when), {}).error, NO_FILE);
@@ -131,7 +131,7 @@ test("RED TEAM (files-edit R21): the card's count is never lower than what the r
         '(c) => c.op === "delete" && !c.referenced',
         '(c) => c.op === "delete" && !(c.referenced || c.size < 0)',
         '(c) => c.op === "delete" && (c.referenced ? true : false)',
-        '(c) => c.lastRead !== null && Date.parse(c.lastRead) < Date.parse("2027-01-01T00:00:00Z")',
+        '(c) => c.op === "delete" && c.lastRead !== null && c.lastRead < "2027-01-01T00:00:00Z"',
         '(c) => c.op === "delete" && c.lastRead === "2020-01-01T00:00:00.000Z"',
     ]) {
         const p = rule(when);
@@ -142,7 +142,7 @@ test("RED TEAM (files-edit R21): the card's count is never lower than what the r
     // A fact that does not move is decided on the file's own at the card.
     assert.equal(breadth(rule('(c) => c.op === "delete" && c.size > 1e9'), files).count, 0);
     assert.equal(breadth(rule('(c) => c.op === "delete" && c.size > 0'), files).count, 1);
-    assert.equal(breadth(rule('(c) => c.op === "write"'), files).count, 0);
+    assert.equal(breadth(rule('(c) => c.op === "delete" && c.size > 1e9 && c.exists === true'), files).count, 0);
 
     // The count is never lower than what the rule then deletes: referenced flips false -> true after the card.
     const r = rule('(c) => c.op === "delete" && c.referenced');

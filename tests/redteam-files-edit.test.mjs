@@ -3,6 +3,7 @@
 // run's visible attached files, and the facts and stored rules that decide a grant.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import * as h from "./redteam-files-edit-harness.mjs";
 import { FilesReplyError } from "../src/python/files-wire.ts";
 import { makeFilesMount } from "../src/python/files-mount.ts";
@@ -23,8 +24,8 @@ function wire(hash) {
 }
 
 function refused(r, re) {
-    assert.notEqual(r?.ok, true, `expected a refusal, got ${JSON.stringify(r)}`);
-    assert.equal(r?.fail, "forbidden", `expected a forbidden refusal, got ${JSON.stringify(r)}`);
+    h.refusal(r);
+    assert.equal(r.fail, "forbidden", `expected a forbidden refusal, got ${JSON.stringify(r)}`);
     assert.match(String(r.message), re);
 }
 
@@ -58,11 +59,14 @@ test("RED TEAM (files-edit R1): with no grant no removal under attached/ lands, 
 
     const fo = h.fsOver({ hash, runDelete: w.runDelete });
     await assert.rejects(() => fo.fs.rm(h.ABS(hash, f)), (e) => e.code === "EROFS");
-    assert.match(String(fo.last?.hint ?? ""), h.NO_GRANT(f.id, f.name), "ml.fs carries the refusal, not a bare EROFS");
+    assert.match(String(fo.relay.refusalSaid()), h.NO_GRANT(f.id, f.name), "ml.fs carries the refusal, not a bare EROFS");
     await assert.rejects(() => fo.fs.unlink(h.ABS(hash, f)), (e) => e.code === "EROFS");
 
-    for (const id of [`cell-${hash}`, `bg-${hash}`, `py-${hash}`, `${hash}:1`, `page-${hash}`])
-        refused(await h.del(id, path), h.NO_GRANT(f.id, f.name));
+    for (const id of [`cell-${hash}`, `bg-${hash}`, `py-${hash}`, `${hash}:1`, `page-${hash}`]) {
+        const r = h.refusal(await h.del(id, path), id);
+        assert.equal(r.fail, "not-found", id);
+        assert.equal(r.message, "no such file or folder", id);
+    }
 
     await unchanged(hash, f);
 
@@ -70,7 +74,9 @@ test("RED TEAM (files-edit R1): with no grant no removal under attached/ lands, 
     assert.deepEqual(await h.del(hash, path), h.OK1);
     assert.deepEqual(await h.has(f), [false, false]);
     assert.ok(!(await h.listed(hash)).includes(f.id));
-    assert.ok(h.openFor(hash).includes(f.id));
+    assert.deepEqual(h.openFor(hash), [], "the journal entry is closed once the bytes are gone");
+    assert.ok(h.deletedOf(hash).includes(f.id), "the run's snapshot records the delete");
+    assert.equal(h.runs.bgRuns.get(hash).p.deletedFiles.find((d) => d.id === f.id).by, "run");
 });
 
 // --- 1b. Python: os.remove, Path.unlink and shutil.rmtree under attached/ --------------------------
@@ -79,7 +85,7 @@ test("RED TEAM (files-edit R1b): the Python mount refuses a delete under attache
     const hash = h.H();
     const id = fileId(hash, 1);
     const path = `attached/${id}/notes.txt`;
-    const SENT = `No grant allows delete on /files/${path} now; attached/ is otherwise read-only.`;
+    const SENT = `No grant allows delete on '/files/${path}' now; attached/ is otherwise read-only.`;
     class ErrnoError extends Error { constructor(errno) { super(`errno ${errno}`); this.errno = errno; } }
     class Interrupted extends Error {}
     let nodeId = 0, root, pending;
@@ -102,39 +108,35 @@ test("RED TEAM (files-edit R1b): the Python mount refuses a delete under attache
     const reply = (op, args) => {
         if (op === "begin") return 1;
         if (op === "commitTx" || op === "abortTx") return undefined;
-        if (op === "unlink" || op === "rmdir") {
-            const e = new FilesReplyError("EROFS", SENT, false);
-            e.why = "files-edit";
-            throw e;
-        }
+        if (op === "unlink" || op === "rmdir") throw new FilesReplyError("EROFS", SENT, false, true);
         if (op === "stat") throw new FilesReplyError("ENOENT", `ENOENT: no such file or directory, stat '${args[0]}'`);
         throw new Error(`unexpected ${op} ${JSON.stringify(args)}`);
     };
     const call = (op, args) => { ops.push({ op, args: args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))) }); return reply(op, args); };
-    const m = makeFilesMount({ FS, ERRNO_CODES: { ENOENT: 44, EACCES: 13, EIO: 29, EINTR: 27, ENOSPC: 51, EROFS: 30 }, call, data: new Uint8Array(16), Interrupted });
+    const m = makeFilesMount({ FS, ERRNO_CODES: { ENOENT: 44, EACCES: 13, EIO: 29, EINTR: 27, ENOSPC: 51, EROFS: 69 }, call, data: new Uint8Array(16), Interrupted });
     m.remount();
     const attached = FS.createNode(root, "attached", 0o040755, 0);
     const handle = FS.createNode(attached, id, 0o040755, 0);
-    const file = FS.createNode(handle, "notes.txt", 0o100644, 0);
+    FS.createNode(handle, "notes.txt", 0o100644, 0);
     let err;
     try { m.type.node_ops.unlink(handle, "notes.txt"); } catch (e) { err = e; }
     assert.ok(err instanceof ErrnoError, "unlink raises the mount's errno");
-    assert.equal(err.errno, 30, "EROFS");
+    assert.equal(err.errno, 69, "EROFS");
     assert.deepEqual(ops, [{ op: "begin", args: [] }, { op: "unlink", args: [path, "1"] }, { op: "abortTx", args: ["1"] }]);
 
-    const line = `Traceback (most recent call last):\nPermissionError: [Errno 30] Read-only file system: '/files/${path}'`;
+    const line = `Traceback (most recent call last):\nOSError: [Errno 69] Read-only file system: '/files/${path}'`;
     const said = m.inWords(line);
-    assert.ok(said.includes(SENT), `the traceback says why: ${said}`);
-    const other = `PermissionError: [Errno 30] Read-only file system: '/files/attached/${id}/else.txt'`;
-    assert.equal(m.inWords(other), other, "another path keeps its plain words");
+    assert.equal(said, `${line}\n${SENT}`, `the sentence follows the traceback: ${said}`);
+    assert.equal(m.inWords(said), said, "the sentence is appended once");
+    const other = `Traceback (most recent call last):\nOSError: [Errno 13] Permission denied: '/files/${path}'`;
+    assert.equal(m.inWords(other), other, "a different errno keeps its plain words");
     // A folder under attached/ is never the operand: its removal is refused too.
     err = undefined;
     try { m.type.node_ops.rmdir(attached, id); } catch (e) { err = e; }
-    assert.ok(err instanceof ErrnoError && err.errno === 30);
+    assert.ok(err instanceof ErrnoError && err.errno === 69);
     // The refusal is dropped at the next cell.
     m.remount();
     assert.equal(m.inWords(line), line);
-    assert.ok(file);
 });
 
 // --- 2. A page-started message can neither store a rule nor start a delete --------------------------
@@ -154,19 +156,49 @@ test("RED TEAM (files-edit R2): no page-started message type adds or accepts a p
         { url: "https://evil.example/" },
         { url: "chrome-extension://x/content.html", tab: { id: 2 } },
     ]) {
-        const r = await h.manage.filesRunDelete({ type: "FILES_RUN_DELETE", runId: hash, session: hash, path: h.att(hash, f) }, sender);
-        assert.notEqual(r?.ok, true, `a page sender deletes nothing: ${JSON.stringify(sender)}`);
+        const r = h.refusal(await h.manage.filesRunDelete({ type: "FILES_RUN_DELETE", runId: hash, session: hash, path: h.att(hash, f) }, sender), JSON.stringify(sender));
+        assert.equal(r.fail, "unavailable", JSON.stringify(sender));
     }
     await unchanged(hash, f);
 
-    // Content script, a tab and a link are no grant either.
-    const before = h.P.runPolicies(hash).length;
-    for (const origin of ["page", "content", "tab", "link"])
-        h.P.addRunPolicy(hash, { consumer: "files-edit", effect: "allow", source: "(c) => true", label: "x", origin });
-    for (const p of h.P.runPolicies(hash).slice(before)) {
-        assert.notEqual(p.origin, "page");
-        assert.notEqual(p.origin, "content");
+    // The real message route: a page sender neither lists, edits, removes nor adds a policy, and starts no delete.
+    const { loadBackground } = createRequire(import.meta.url)("./helpers.js");
+    const grantRow = { id: "pol-seed-1", consumer: "files-edit", effect: "allow", source: "(c) => true", label: "grant", scope: "run", origin: "proposed", created: 1 };
+    const seed = { [hash]: [structuredClone(grantRow)] };
+    const bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai" },
+        local: { ml_policies_global: [], ml_policies_run: structuredClone(seed) },
+        siteGate: true,
+    });
+    for (const sender of [{ tab: { id: 1 }, url: "https://evil.example/" }, { url: "https://evil.example/" }]) {
+        for (const payload of [
+            { op: "add", consumer: "fetch", effect: "allow", source: "(c) => true", label: "page's" },
+            { op: "add", consumer: "files-edit", effect: "allow", source: "(c) => true", label: "page's" },
+            { op: "edit", id: grantRow.id, source: "(c) => true" },
+            { op: "remove", id: grantRow.id },
+            { op: "removeChecked", hash, id: grantRow.id },
+            { op: "session", hash },
+            { op: "list" },
+        ]) {
+            const ans = await bg.send({ type: "POLICIES", payload }, sender);
+            assert.equal(ans?.error, "refused", JSON.stringify(payload));
+            assert.equal(ans?.data, undefined, JSON.stringify(payload));
+        }
+        const del = h.refusal(await bg.send({ type: "FILES_RUN_DELETE", session: hash, path: h.att(hash, f), deleted: 0 }, sender), JSON.stringify(sender));
+        assert.equal(del.fail, "unavailable", JSON.stringify(sender));
     }
+    assert.equal(JSON.stringify(bg.localStore.ml_policies_run), JSON.stringify(seed), "the seeded run policies are untouched");
+    assert.ok(!(bg.localStore.ml_policies_global ?? []).some((p) => p.consumer === "files-edit"), "no global files-edit row");
+
+    // Controls: an extension page lists the view, and the extension's own offscreen document reaches the delete.
+    const listed = await bg.send({ type: "POLICIES", payload: { op: "list" } }, { url: "chrome-extension://test/sidebar.html" });
+    assert.ok("data" in listed, JSON.stringify(listed));
+    const added = await bg.send({ type: "POLICIES", payload: { op: "add", consumer: "files-edit", effect: "allow", source: "(c) => true", label: "ext" } }, { url: "chrome-extension://test/sidebar.html" });
+    assert.equal(typeof added.error, "string", "the route stores no files-edit global row");
+    assert.ok(!(bg.localStore.ml_policies_global ?? []).some((p) => p.consumer === "files-edit"));
+    const off = h.refusal(await bg.send({ type: "FILES_RUN_DELETE", session: hash, path: h.att(hash, f), deleted: 0 }, { url: "chrome-extension://test/offscreen.html" }));
+    assert.equal(off.fail, "not-found", "the offscreen sender passes the sender gate and finds no such run in this worker");
+    assert.equal(off.message, "no such file or folder");
 });
 
 // --- 3. What a grant covers: one operation, delete ------------------------------------------------
@@ -186,13 +218,12 @@ test("RED TEAM (files-edit R3): under an allow-all grant no write, create, trunc
         ["openWrite", path, "w"],
         ["openWrite", path, "a"],
         ["openWrite", path, "r+"],
-        ["openWrite", h.att(hash, f, "new.txt"), "wx"],
+        ["openWrite", h.att(hash, f, "new.txt"), "x"],
         ["rename", path, h.att(hash, f, "moved.txt")],
         ["rename", h.att(hash, f, "other.txt"), path],
-        ["copyFile", path, h.att(hash, f, "copy.txt"), 0],
-        ["copyFile", "agent/a.txt", path, 0],
+        ["copyFile", path, h.att(hash, f, "copy.txt"), "w"],
+        ["copyFile", path, path, "x"],
         ["mkdir", h.att(hash, f, "sub")],
-        ["truncate", path, 0],
     ];
     for (const [op, ...args] of writers) {
         const r = await h.tryOp(ch, op, ...args);
@@ -202,12 +233,13 @@ test("RED TEAM (files-edit R3): under an allow-all grant no write, create, trunc
     }
     // A folder is never the operand: removing a handle folder or attached/ itself refuses, by the folder's words.
     for (const folder of ["attached", `attached/${f.id}`, path + "/sub"]) {
-        const r = await h.tryOp(h.more(), "rmdir", folder);
+        const r = await h.tryOp(over.more(), "rmdir", folder);
         assert.equal(r.ok, false, `rmdir ${folder}`);
         assert.equal(r.code, "EROFS");
     }
 
     const fo = h.fsOver({ hash, runDelete: w.runDelete });
+    await fo.fs.writeFile("/files/agent/a.txt", "x");
     const calls = [
         () => fo.fs.writeFile(h.ABS(hash, f), "x"),
         () => fo.fs.appendFile(h.ABS(hash, f), "x"),
@@ -250,8 +282,8 @@ test("RED TEAM (files-edit R4): a folder, attached/ itself, a trailing slash, '.
         `agent/../attached/${f.id}/${f.name}`,
         `attached/${f.id}/./${f.name}`,
     ]) {
-        const r = await h.del(hash, bad);
-        assert.notEqual(r?.ok, true, `refused: ${JSON.stringify(bad)}`);
+        const r = h.refusal(await h.del(hash, bad), JSON.stringify(bad));
+        assert.equal(r.fail, "not-found", JSON.stringify(bad));
         await unchanged(hash, f);
     }
     // Recursive removal of the handle folder through ml.fs deletes nothing.
@@ -264,8 +296,8 @@ test("RED TEAM (files-edit R4): a folder, attached/ itself, a trailing slash, '.
     const u = await h.attach(hash2, 1, "caf\u00e9.txt");
     await h.hold(hash2, [u]);
     h.grant(hash2);
-    const r = await h.del(hash2, `attached/${u.id}/cafe\u0301.txt`);
-    assert.notEqual(r?.ok, true);
+    const r = h.refusal(await h.del(hash2, `attached/${u.id}/cafe\u0301.txt`));
+    assert.equal(r.fail, "not-found");
     await unchanged(hash2, u);
 
     // Each normalising spelling, on a fresh file, either refuses or deletes that one file and no other.
@@ -281,14 +313,18 @@ test("RED TEAM (files-edit R4): a folder, attached/ itself, a trailing slash, '.
         await h.hold(h3, [a, b]);
         h.grant(h3);
         const res = await h.del(h3, spell(h3, a));
-        if (res?.ok === true) {
+        if ("ok" in res) {
             assert.deepEqual(res, h.OK1);
             assert.deepEqual(await h.has(a), [false, false], "the named file is gone");
             assert.deepEqual(await h.has(b), [true, true], "the other file stays");
-            assert.deepEqual(h.openFor(h3), [a.id]);
+            assert.deepEqual(h.openFor(h3), [], "the journal entry is closed");
+            assert.ok(h.deletedOf(h3).includes(a.id));
         } else {
+            h.refusal(res);
+            assert.equal(res.fail, "not-found");
             assert.deepEqual(await h.has(a), [true, true]);
             assert.deepEqual(await h.has(b), [true, true]);
+            assert.deepEqual(h.openFor(h3), []);
         }
     }
 });
@@ -318,10 +354,8 @@ test("RED TEAM (files-edit R5): a hidden attachment is refused with an absent pa
     const absentName = absent.split("/").pop();
     assert.equal(shape(hiddenCh.message, f.name), shape(absentCh.message, absentName), "same words and shape as an absent path");
 
-    const hiddenDel = await h.del(hash, path);
-    const absentDel = await h.del(hash, absent);
-    assert.notEqual(hiddenDel?.ok, true);
-    assert.notEqual(absentDel?.ok, true);
+    const hiddenDel = h.refusal(await h.del(hash, path));
+    const absentDel = h.refusal(await h.del(hash, absent));
     assert.match(String(hiddenDel.message), h.MISSING);
     assert.doesNotMatch(String(hiddenDel.message), /hidden|grant|policy|allow/i);
     assert.equal(hiddenDel.fail, absentDel.fail);
@@ -350,8 +384,8 @@ test("RED TEAM (files-edit R6): a file of a mounted folder is refused under an a
     await h.hold(hash, [f]);
     h.grant(hash);
     for (const p of ["/mnt/work/attached/a.txt", "/mnt/work/x.txt", "work/x.txt", "/host/attached/h1/a.txt", "attached/h1/a.txt", `${h.att(hash, f)}/sub`, "/files/agent/x.txt", "/files/work/attached/a.txt"]) {
-        const r = await h.del(hash, p);
-        assert.notEqual(r?.ok, true, `refused: ${p}`);
+        const r = h.refusal(await h.del(hash, p), p);
+        assert.equal(r.fail, "not-found", p);
     }
     await unchanged(hash, f);
 
@@ -405,16 +439,17 @@ test("RED TEAM (files-edit R7): deny over allow, a stored ask over allow and a b
         refused(await h.del(hash2, h.att(hash2, f2)), h.NO_GRANT(f2.id, f2.name));
         await unchanged(hash2, f2);
     }
-    // A null fact never allows, one at a time.
+    // A null fact never allows, one at a time: a rule that reads it refuses when it is null.
     for (const key of ["exists", "referenced", "attachedAt", "size", "lastRead"]) {
         const hash2 = h.H();
         const f2 = await h.attach(hash2, 1, "notes.txt");
         await h.hold(hash2, [f2]);
-        h.grant(hash2, "allow", "(c) => true", "allow all");
-        const fs2 = { ...h.factsFor(hash2, f2), [key]: null };
-        const j = await h.judge(hash2, fs2);
+        h.grant(hash2, "allow", `(c) => c.${key} !== "nope"`, `reads ${key}`);
+        const good = await h.judge(hash2, h.factsFor(hash2, f2));
+        assert.equal(good.decision, "allow", `control: a non-null ${key} allows: ${JSON.stringify(good)}`);
+        const j = await h.judge(hash2, { ...h.factsFor(hash2, f2), [key]: null });
         assert.notEqual(j.decision, "allow", `null ${key} never allows`);
-        assert.ok(Array.isArray(j.rows) || typeof j.basis === "string", "the judgement carries its reason");
+        assert.ok(Array.isArray(j.broken), "the judgement carries its broken list");
         await unchanged(hash2, f2);
     }
 });

@@ -12,7 +12,7 @@ const BEFORE = Date.UTC(2026, 11, 27, 12, 0, 0);
 const PAST = Date.UTC(2026, 11, 27, 13, 0, 0);
 const iso = (ms) => `${new Date(ms).toISOString().slice(0, 19)}Z`;
 const BEFORE_ALL = "(c) => c.now < \"2026-12-27T12:00:00Z\"";
-const FROM_AFTER = "(c) => c.now >= \"2026-12-27T12:00:00Z\"";
+const FROM_AFTER = "(c) => c.now > \"2026-12-27T12:00:00Z\"";
 
 /** Hold the journal's write queue with an unrelated entry, run body() so its write queues behind it, run between() before the release. */
 async function inGap(between, body) {
@@ -50,9 +50,8 @@ test("RED TEAM (files-edit R9): a bound that passes between the call and the jou
         const { hash, f, path } = await setup();
         h.grant(hash, "allow", BEFORE_ALL, "until noon");
         const gateRes = await inGap(async () => t.mock.timers.setTime(PAST), () => h.del(hash, path));
-        assert.ok(!gateRes.threw, `no throw: ${gateRes.threw}`);
-        const r = gateRes.v;
-        assert.notEqual(r?.ok, true, `refused at the commit: ${JSON.stringify(r)}`);
+        assert.equal(gateRes.threw, undefined, `no throw: ${gateRes.threw}`);
+        const r = h.refusal(gateRes.v, "refused at the commit");
         assert.equal(r.fail, "forbidden");
         assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
         assert.deepEqual(await h.has(f), [true, true]);
@@ -67,9 +66,8 @@ test("RED TEAM (files-edit R10): a grant removed between the call and the journa
     const { hash, f, path } = await setup();
     const g = h.grant(hash, "allow", "(c) => true", "all");
     const gateRes = await inGap(async () => { assert.equal(h.P.removePolicy(g.id), true); }, () => h.del(hash, path));
-    assert.ok(!gateRes.threw, `no throw: ${gateRes.threw}`);
-    const r = gateRes.v;
-    assert.notEqual(r?.ok, true);
+    assert.equal(gateRes.threw, undefined, `no throw: ${gateRes.threw}`);
+    const r = h.refusal(gateRes.v);
     assert.equal(r.fail, "forbidden");
     assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
     assert.deepEqual(await h.has(f), [true, true]);
@@ -79,38 +77,41 @@ test("RED TEAM (files-edit R10): a grant removed between the call and the journa
 
 // --- 11. Fact changes in the gap: judged on the new fact ------------------------------------------
 
-test("RED TEAM (files-edit R11): a fact that changes between the call and the journal entry — the file read, a message now naming it — is judged again on the new fact", T, async () => {
-    // (a) The file is read in the gap: lastRead moves past the rule's literal, and the rule no longer holds.
-    {
-        const { hash, f, path } = await setup();
-        const rule = '(c) => c.lastRead !== null && Date.parse(c.lastRead) < Date.parse("2027-01-01T00:00:00Z")';
-        h.grant(hash, "allow", rule, "unread since before 2027");
-        const touch = new (await import("../src/pointers/value-store.ts")).ValueStore({ budgetBytes: () => Number.POSITIVE_INFINITY, idb: globalThis.indexedDB, now: () => AFTER });
-        const gateRes = await inGap(async () => { assert.ok(await touch.get(f.data), "the read moves lastReadAt"); }, () => h.del(hash, path));
-        assert.ok(!gateRes.threw, `no throw: ${gateRes.threw}`);
-        const r = gateRes.v;
-        assert.notEqual(r?.ok, true, `refused on the new lastRead: ${JSON.stringify(r)}`);
-        assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
-        assert.deepEqual(await h.has(f), [true, true]);
-        assert.deepEqual(h.openFor(hash), []);
-    }
-    // (b) A message in the gap now names the file: a rule allowing only unreferenced files no longer matches.
-    {
-        const { hash, f, path } = await setup();
-        h.grant(hash, "allow", "(c) => c.referenced === false", "unreferenced only");
-        const gateRes = await inGap(async () => {
-            const live = h.runs.bgRuns.get(hash);
-            live.messages.push({ role: "user", content: `look at ${h.ABS(hash, f)} (@file:${f.id})` });
-            const p = h.local[`ml_bgrun_${hash}`];
-            if (p) p.messages = structuredClone(live.messages);
-        }, () => h.del(hash, path));
-        assert.ok(!gateRes.threw, `no throw: ${gateRes.threw}`);
-        const r = gateRes.v;
-        assert.notEqual(r?.ok, true, `refused on the new referenced: ${JSON.stringify(r)}`);
-        assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
-        assert.deepEqual(await h.has(f), [true, true]);
-        assert.deepEqual(h.openFor(hash), []);
-    }
+test("RED TEAM (files-edit R11): a fact that changes between the call and the journal entry — the file read, a message now naming it — is judged again on the new fact", T, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: T0 });
+    try {
+        // (a) The file is read in the gap: lastRead moves past the rule's literal, and the rule no longer holds.
+        {
+            const { hash, f, path } = await setup();
+            const rule = '(c) => c.lastRead !== null && c.lastRead < "2027-01-01T00:00:00Z"';
+            h.grant(hash, "allow", rule, "unread since before 2027");
+            const touch = new (await import("../src/pointers/value-store.ts")).ValueStore({ budgetBytes: () => Number.POSITIVE_INFINITY, idb: globalThis.indexedDB, now: () => AFTER });
+            const gateRes = await inGap(async () => { assert.ok(await touch.get(f.data), "the read moves lastReadAt"); }, () => h.del(hash, path));
+            assert.equal(gateRes.threw, undefined, `no throw: ${gateRes.threw}`);
+            const r = h.refusal(gateRes.v, "refused on the new lastRead");
+            assert.equal(r.fail, "forbidden");
+            assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
+            assert.deepEqual(await h.has(f), [true, true]);
+            assert.deepEqual(h.openFor(hash), []);
+        }
+        // (b) A message in the gap now names the file: a rule allowing only unreferenced files no longer matches.
+        {
+            const { hash, f, path } = await setup();
+            h.grant(hash, "allow", "(c) => c.referenced === false", "unreferenced only");
+            const gateRes = await inGap(async () => {
+                const live = h.runs.bgRuns.get(hash);
+                live.messages.push({ role: "user", content: `look at ${h.ABS(hash, f)} (@file:${f.id})` });
+                const p = h.local[`ml_bgrun_${hash}`];
+                if (p) p.messages = structuredClone(live.messages);
+            }, () => h.del(hash, path));
+            assert.equal(gateRes.threw, undefined, `no throw: ${gateRes.threw}`);
+            const r = h.refusal(gateRes.v, "refused on the new referenced");
+            assert.equal(r.fail, "forbidden");
+            assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
+            assert.deepEqual(await h.has(f), [true, true]);
+            assert.deepEqual(h.openFor(hash), []);
+        }
+    } finally { t.mock.timers.reset(); }
 });
 
 // --- 12. One cell removing several files, the bound passing in the middle -------------------------
@@ -122,25 +123,29 @@ test("RED TEAM (files-edit R12): a cell that deletes several files gets both jud
         const a = await h.attach(hash, 1, "a.txt");
         const b = await h.attach(hash, 2, "b.txt");
         const c = await h.attach(hash, 3, "c.txt");
-        const d = await h.attach(hash, 4, "d.txt");
-        await h.hold(hash, [a, b, c, d]);
+        await h.hold(hash, [a, b, c]);
         h.grant(hash, "allow", BEFORE_ALL, "until noon");
         // One cell: its deletes commit one at a time, and it counts its own.
-        let deleted = 0;
-        const first = await h.del(hash, h.att(hash, a), deleted);
-        assert.deepEqual(first, h.OK1);
-        deleted += 1;
-        t.mock.timers.setTime(PAST);
-        const second = await h.del(hash, h.att(hash, b), deleted);
-        assert.notEqual(second?.ok, true);
-        assert.match(String(second.message), h.NO_GRANT(b.id, b.name, `now; attached/ is otherwise read-only.${h.withCount(1)}`));
-        assert.deepEqual(await h.has(a), [false, false], "what is already gone stays gone");
+        const over = h.readerOver({ hash, runDelete: async (s, p, call) => h.del(s, p, call?.deleted ?? 0) });
+        over.ch.callStart();
+        assert.deepEqual(await h.tryUnlink(over.ch, h.att(hash, a)), { ok: true });
+        assert.deepEqual(await h.has(a), [false, false]);
         assert.deepEqual(await h.has(b), [true, true]);
         assert.deepEqual(await h.has(c), [true, true]);
-        assert.deepEqual(h.openFor(hash), [a.id]);
+        assert.deepEqual(h.openFor(hash), [], "the journal entry is closed");
+        assert.ok(h.deletedOf(hash).includes(a.id));
+        t.mock.timers.setTime(PAST);
+        const second = await h.tryUnlink(over.ch, h.att(hash, b));
+        assert.equal(second.ok, false);
+        assert.equal(second.code, "EROFS");
+        assert.match(String(second.message), h.NO_GRANT(b.id, b.name, `now; attached/ is otherwise read-only.${h.withCount(1)}`));
+        assert.deepEqual(await h.has(b), [true, true]);
+        assert.deepEqual(await h.has(c), [true, true]);
         // A new call's refusal counts none of the previous call's deletes.
-        const fresh = await h.del(hash, h.att(hash, c), 0);
-        assert.notEqual(fresh?.ok, true);
+        over.ch.callStart();
+        const fresh = await h.tryUnlink(over.ch, h.att(hash, c));
+        assert.equal(fresh.ok, false);
+        assert.equal(fresh.code, "EROFS");
         assert.match(String(fresh.message), h.NO_GRANT(c.id, c.name));
         assert.ok(!String(fresh.message).includes("had already deleted"), "a new call starts at zero");
     } finally { t.mock.timers.reset(); }
@@ -176,10 +181,12 @@ test("RED TEAM (files-edit R13): ml.fs, the reader channel, a Python-side and a 
             h.grant(hash, "allow", BEFORE_ALL, "until noon");
             const over = h.readerOver({ hash, runDelete: async (s, p, call) => h.del(s, p, call?.deleted ?? 0) });
             const gateRes = await inGap(async () => t.mock.timers.setTime(PAST), () => h.tryUnlink(over.ch, path));
+            assert.equal(gateRes.threw, undefined);
             assert.equal(gateRes.v?.ok, false);
             assert.equal(gateRes.v?.code, "EROFS");
             assert.match(String(gateRes.v?.message), h.NO_GRANT(f.id, f.name));
             assert.deepEqual(await h.has(f), [true, true]);
+            assert.deepEqual(h.openFor(hash), []);
         }
         // A background task, a detached cell and a call resumed after a worker restart: one worker-side message, refused.
         for (const who of ["background", "detached", "restarted"]) {
@@ -187,9 +194,10 @@ test("RED TEAM (files-edit R13): ml.fs, the reader channel, a Python-side and a 
             h.grant(hash, "allow", BEFORE_ALL, "until noon");
             assert.equal(typeof h.manage.filesRunDelete, "function", "seam S2: filesRunDelete(message, sender)");
             const gateRes = await inGap(async () => t.mock.timers.setTime(PAST), () => h.manage.filesRunDelete({ type: "FILES_RUN_DELETE", runId: hash, session: hash, path, deleted: 0 }, OFFSCREEN));
-            const r = gateRes.threw ?? gateRes.v;
-            assert.notEqual(r?.ok, true, `${who}: refused`);
-            assert.match(String(r?.message ?? r), h.NO_GRANT(f.id, f.name), who);
+            assert.equal(gateRes.threw, undefined, who);
+            const r = h.refusal(gateRes.v, who);
+            assert.equal(r.fail, "forbidden", who);
+            assert.match(String(r.message), h.NO_GRANT(f.id, f.name), who);
             assert.deepEqual(await h.has(f), [true, true], who);
             assert.deepEqual(h.openFor(hash), [], who);
         }
@@ -205,9 +213,9 @@ test("RED TEAM (files-edit R14): the second judgement reads the clock itself: a 
         h.grant(hash, "allow", FROM_AFTER, "from noon");
         assert.equal(iso(Date.now()), iso(PAST));
         const gateRes = await inGap(async () => t.mock.timers.setTime(BEFORE), () => h.del(hash, path));
-        assert.ok(!gateRes.threw, `no throw: ${gateRes.threw}`);
-        const r = gateRes.v;
-        assert.notEqual(r?.ok, true, "refused on the second reading, not the first");
+        assert.equal(gateRes.threw, undefined, `no throw: ${gateRes.threw}`);
+        const r = h.refusal(gateRes.v, "refused on the second reading, not the first");
+        assert.equal(r.fail, "forbidden");
         assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
         assert.deepEqual(await h.has(f), [true, true]);
         assert.deepEqual(h.openFor(hash), []);

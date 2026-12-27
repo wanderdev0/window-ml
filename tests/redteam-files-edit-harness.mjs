@@ -25,7 +25,7 @@ export const TOKEN = "0123456789abcdef0123456789abcdef";
 export const local = { ml_secret_registry: [], ml_policies_global: [structuredClone(GLOBAL_ROW)] };
 export const session = { ml_sessions_browser_seen: true, ml_browser_token: TOKEN };
 export const fails = { journal: false, secrets: false };
-export const ctl = { journalGates: [], setSeen: null, secretsGate: null, secretsSeen: null };
+export const ctl = { journalGates: [], journalWrites: [], setSeen: null, secretsGate: null, secretsSeen: null };
 const area = (store) => ({
     get: async (keys) => {
         if (keys == null) return structuredClone(store);
@@ -41,6 +41,7 @@ const area = (store) => ({
             const gate = ctl.journalGates.shift();
             if (gate) await gate;
             if (fails.journal) throw new Error("quota");
+            ctl.journalWrites.push(structuredClone(o.ml_file_deletes));
         }
         Object.assign(store, structuredClone(o));
     },
@@ -105,6 +106,8 @@ export const rowKeys = async () => (await values.rows()).map((r) => r.key);
 export const has = async (f) => { const keys = await rowKeys(); return [keys.includes(f.data), keys.includes(f.doc)]; };
 export const textOf = async (key) => (await values.get(key)).blob.text();
 export const openFor = (hash) => (local.ml_file_deletes ?? []).filter((e) => e.session === hash).map((e) => e.record.id);
+/** The ids of the files the run's snapshot records as deleted. */
+export const deletedOf = (hash) => (runs.bgRuns.get(hash)?.p.deletedFiles ?? []).map((d) => d.id);
 export const listed = async (hash) => (await savedOrHeldFiles(hash)).map((f) => f.id);
 
 /** A `files-edit` run row, as `addRunPolicy` stores it. */
@@ -120,8 +123,17 @@ export async function judge(runId, facts) {
     assert.equal(typeof P.judgeFilesEdit, "function", "seam S1: src/sw/sw-policies.ts exports judgeFilesEdit(runId, facts)");
     return P.judgeFilesEdit(runId, facts);
 }
-/** The no-grant refusal's text, matched tolerantly on `<path>`'s prefix. */
-export const NO_GRANT = (id, name, tail = "now; attached/ is otherwise read-only.") => new RegExp(`No grant allows delete on (?:/files/)?attached/${id}/${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ${tail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
+const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The no-grant refusal's text: the quoted `/files/attached/…` path and the sentence. */
+export const NO_GRANT = (id, name, tail = "now; attached/ is otherwise read-only.") => new RegExp(`No grant allows delete on '/files/attached/${esc(id)}/${esc(name)}' ${esc(tail)}`);
+/** Assert that `r` is a refusal (not `ok`), and return it. */
+export function refusal(r, what = "") {
+    assert.ok(r && typeof r === "object", `expected a refusal, got ${JSON.stringify(r)} ${what}`);
+    assert.ok(!("ok" in r), `expected a refusal, got ${JSON.stringify(r)} ${what}`);
+    assert.equal(typeof r.fail, "string", `refusal has a fail code: ${JSON.stringify(r)} ${what}`);
+    assert.equal(typeof r.message, "string", `refusal has a message: ${JSON.stringify(r)} ${what}`);
+    return r;
+}
 export const opRefused = (op) => `${op} is not available under attached/; only a delete can be granted there.`;
 export const withCount = (n) => ` This call had already deleted ${n} attached file${n === 1 ? "" : "s"}.`;
 export const OK1 = { ok: { files: 1, folders: 0, hidden: 0 } };

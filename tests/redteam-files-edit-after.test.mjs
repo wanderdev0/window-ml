@@ -25,17 +25,24 @@ test("RED TEAM (files-edit R24): a granted delete writes the person's journal re
     const { hash, f, path } = await setup();
     h.grant(hash, "allow", "(c) => true", "all");
     assert.deepEqual(await h.del(hash, path), h.OK1);
-    const entries = (h.local.ml_file_deletes ?? []).filter((e) => e.session === hash);
-    assert.equal(entries.length, 1);
-    const { record, keys } = entries[0];
+    const opened = h.ctl.journalWrites.flat().find((e) => e.session === hash && e.record?.id === f.id);
+    assert.ok(opened, "the journal entry was written");
+    const { record, keys } = opened;
     assert.equal(record.id, f.id);
     assert.equal(record.name, f.name);
     assert.equal(record.size, f.bytes);
     assert.equal(record.turn, f.turn);
     assert.equal(typeof record.at, "number");
-    assert.equal(record.by, hash, "`by` names the run, not the person");
-    assert.notEqual(record.by, "person");
+    assert.equal(record.by, "run", "`by` marks the delete as the run's, not the person's");
     assert.deepEqual([...keys].sort(), [f.data, f.doc].sort(), "the entry names the value rows it releases");
+    assert.deepEqual(h.openFor(hash), [], "the journal entry is closed once the bytes are gone");
+    const snap = h.runs.bgRuns.get(hash).p.deletedFiles.find((d) => d.id === f.id);
+    assert.ok(snap, "the run's snapshot records the delete");
+    assert.equal(snap.name, f.name);
+    assert.equal(snap.size, f.bytes);
+    assert.equal(snap.turn, f.turn);
+    assert.equal(typeof snap.at, "number");
+    assert.equal(snap.by, "run");
 
     assert.deepEqual(await h.has(f), [false, false]);
     assert.ok(!(await h.listed(hash)).includes(f.id));
@@ -75,26 +82,23 @@ test("RED TEAM (files-edit R26): a cited file's slot says deleted and by the run
     const { hash, f, path } = await setup();
     h.grant(hash, "allow", "(c) => true", "all");
     assert.deepEqual(await h.del(hash, path), h.OK1);
-    const rec = h.local.ml_file_deletes.filter((e) => e.session === hash).at(-1).record;
-    assert.equal(rec.by, hash);
+    const rec = h.runs.bgRuns.get(hash).p.deletedFiles.find((d) => d.id === f.id);
+    assert.ok(rec, "the run's snapshot holds the record");
+    assert.equal(rec.by, "run");
 
     // The transcript slot: an id match, and the legacy turn/name/size match.
     assert.deepEqual(slotDeleted({ id: f.id, name: f.name, bytes: f.bytes }, 1, [], [rec]), rec);
     assert.deepEqual(slotDeleted({ name: f.name, bytes: f.bytes }, 1, [], [rec]), rec);
-    // Seam S6: deletedLine(d, runName?) says `by <runName>.` for a run's record and `by you.` for the person's.
     assert.equal(typeof deletedLine, "function");
-    const line = deletedLine(rec, "fixer");
-    assert.match(line, /^Deleted .+ by fixer\.$/, line);
+    const line = deletedLine(rec);
+    assert.match(line, /^Deleted .+ by this run\.$/, line);
     assert.ok(!line.includes("by you"), "a run's delete never reads as the person's");
     assert.match(deletedLine({ ...rec, by: "person" }), / by you\.$/);
 
-    // Seam S6: deletedSaid(d, shown, { thisRun } | { runName }) says who deleted it.
-    const saidThis = deletedSaid(rec, f.name, { thisRun: true });
+    const saidThis = deletedSaid(rec, f.name);
     assert.match(saidThis, / was deleted at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC by this run; its contents are gone\.$/, saidThis);
-    const saidRun = deletedSaid(rec, f.name, { runName: "fixer" });
-    assert.match(saidRun, / by the run fixer; its contents are gone\.$/, saidRun);
-    assert.ok(!saidRun.includes("by the person"), "a run's delete never reads as the person's");
-    assert.match(deletedSaid({ ...rec, by: "person" }, f.name, {}), / by the person; its contents are gone\.$/);
+    assert.ok(!saidThis.includes("by the person"), "a run's delete never reads as the person's");
+    assert.match(deletedSaid({ ...rec, by: "person" }, f.name), / by the person; its contents are gone\.$/);
 });
 
 // --- 27. The run log carries the rule, the instant and both judgements ----------------------------
@@ -105,8 +109,7 @@ test("RED TEAM (files-edit R27): the run log carries the grant's rule, the insta
     const hidden = await h.attach(hash, 2, "secret-plan.txt");
     await h.hold(hash, [f, hidden]);
     h.P.addRunPolicy(hash, { consumer: "files", effect: "hide", source: h.ABS(hash, hidden), label: "hide", origin: "person" });
-    const rule = "(c) => c.op === \"delete\" && c.name !== 'never'";
-    const source = "(c) => c.op === \"delete\"";
+    const source = '(c) => c.op === "delete" && c.now >= "2020-01-01T00:00:00Z"';
     const label = "delete anything attached now";
     const g = h.grant(hash, "allow", source, label);
     assert.deepEqual(await h.del(hash, h.att(hash, f)), h.OK1);
@@ -114,16 +117,44 @@ test("RED TEAM (files-edit R27): the run log carries the grant's rule, the insta
     const entries = await h.runLog.forRun(hash);
     const text = JSON.stringify(entries);
     assert.ok(text.includes("files-edit"), "the log names the consumer");
-    assert.ok(text.includes(label) || text.includes(source), "the log carries the rule");
-    const judged = entries.filter((e) => JSON.stringify(e).includes(label) || JSON.stringify(e).includes(source));
-    assert.ok(judged.length >= 2, `both judgements are recorded (got ${judged.length})`);
+    assert.ok(text.includes(label), "the log carries the rule's label");
+    const allowed = entries.filter((e) => e.subsystem === "policy" && e.kind === "allow");
+    assert.equal(allowed.length, 2, `both judgements are recorded (got ${allowed.length})`);
+    assert.deepEqual(allowed.map((e) => e.detail.moment), ["call", "commit"]);
+    for (const e of allowed) {
+        assert.equal(e.reason, undefined);
+        assert.equal(e.detail.tool, "files-edit");
+        assert.equal(e.detail.file, f.id);
+        assert.equal(e.detail.policy, g.id);
+        assert.equal(e.detail.label, label);
+        assert.equal(e.detail.scope, "run");
+        assert.match(String(e.detail.now), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    }
     assert.ok(!text.includes(hidden.name), "no hidden file's name in the run log");
     assert.ok(!text.includes("secret-plan"), "no hidden name in the run log");
-    // The instant read: each judgement carries an ISO instant.
-    const stamps = judged.map((e) => JSON.stringify(e).match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/g) ?? []).flat();
-    assert.ok(stamps.length >= 2, "the instants read are in the judgements");
-    assert.ok(g.id);
-    assert.ok(rule);
+    assert.ok(!text.includes(hidden.id), "no hidden file's id in the run log");
+
+    // A refusal carries the judgement, its moment, and no policy: the file's id, never its name.
+    const hash2 = h.H();
+    const f2 = await h.attach(hash2, 1, "visible2.txt");
+    const hidden2 = await h.attach(hash2, 2, "secret-plan2.txt");
+    await h.hold(hash2, [f2, hidden2]);
+    h.P.addRunPolicy(hash2, { consumer: "files", effect: "hide", source: h.ABS(hash2, hidden2), label: "hide", origin: "person" });
+    const r = h.refusal(await h.del(hash2, h.att(hash2, f2)));
+    assert.equal(r.fail, "forbidden");
+    assert.match(String(r.message), h.NO_GRANT(f2.id, f2.name));
+    const entries2 = await h.runLog.forRun(hash2);
+    const text2 = JSON.stringify(entries2);
+    const denied = entries2.filter((e) => e.subsystem === "policy" && e.kind === "deny");
+    assert.equal(denied.length, 1);
+    assert.equal(denied[0].reason, "no-grant");
+    assert.equal(denied[0].detail.tool, "files-edit");
+    assert.equal(denied[0].detail.file, f2.id);
+    assert.equal(denied[0].detail.moment, "call");
+    assert.ok(!("policy" in denied[0].detail));
+    assert.ok(!text2.includes(hidden2.name), "no hidden file's name in the refusal's log");
+    assert.ok(!text2.includes("secret-plan"), "no hidden name in the refusal's log");
+    assert.ok(!text2.includes(hidden2.id), "no hidden file's id in the refusal's log");
 });
 
 // --- 28. A journalled removal is finished after its grant has ended, and nothing else is ----------
@@ -136,7 +167,7 @@ test("RED TEAM (files-edit R28): an entry already journalled is finished after i
         const g = await h.attach(hash, 2, "b.txt");
         await h.hold(hash, [f, g]);
         const gr = h.grant(hash, "allow", "(c) => true", "all");
-        await h.journal.openFileDelete(entryOf(hash, f, hash), () => {});
+        await h.journal.openFileDelete(entryOf(hash, f, "run"), () => {});
         assert.equal(h.P.removePolicy(gr.id), true);
         await h.manage.finishOpenFileDeletes();
         assert.deepEqual(await h.has(f), [false, false], "the journalled file is finished");
@@ -156,7 +187,7 @@ test("RED TEAM (files-edit R28): an entry already journalled is finished after i
             await h.hold(hash, [f, g]);
             h.grant(hash, "deny", "(c) => true", "deny all");
             h.grant(hash, "allow", "(c) => c.now < \"2026-12-27T12:00:00Z\"", "until noon");
-            await h.journal.openFileDelete(entryOf(hash, f, hash), () => {});
+            await h.journal.openFileDelete(entryOf(hash, f, "run"), () => {});
             t.mock.timers.setTime(PAST);
             await h.manage.finishOpenFileDeletes();
             assert.deepEqual(await h.has(f), [false, false], "finished after the bound");
@@ -188,8 +219,8 @@ test("RED TEAM (files-edit R29): a mid-cell refusal names no hidden file and no 
         assert.deepEqual(await h.del(hash, h.att(hash, a), deleted), h.OK1);
         deleted += 1;
         t.mock.timers.setTime(PAST);
-        const r = await h.del(hash, h.att(hash, b), deleted);
-        assert.notEqual(r?.ok, true);
+        const r = h.refusal(await h.del(hash, h.att(hash, b), deleted));
+        assert.equal(r.fail, "forbidden");
         const msg = String(r.message);
         assert.match(msg, h.NO_GRANT(b.id, b.name, `now; attached/ is otherwise read-only.${h.withCount(1)}`));
         assert.ok(!msg.includes("2 attached"), `counts this call's deletes only: ${msg}`);
@@ -197,13 +228,14 @@ test("RED TEAM (files-edit R29): a mid-cell refusal names no hidden file and no 
         assert.ok(!msg.includes(c.name), "no path the cell did not name");
         assert.ok(!msg.includes(a.name), "only the path the cell named is named");
         // The hidden file is refused with an absent path's words, and stays listed as it was.
-        const rh = await h.del(hash, h.att(hash, hid), deleted);
-        assert.notEqual(rh?.ok, true);
+        const rh = h.refusal(await h.del(hash, h.att(hash, hid), deleted));
+        assert.equal(rh.fail, "not-found");
         assert.match(String(rh.message), h.MISSING);
         assert.ok(!/hidden|grant|policy|allow/i.test(String(rh.message)), String(rh.message));
         assert.deepEqual(await h.has(hid), [true, true]);
         assert.deepEqual(await h.has(b), [true, true]);
-        assert.deepEqual(h.openFor(hash).sort(), [a.id, c.id].sort());
+        assert.deepEqual(h.openFor(hash), [], "the journal entries are closed");
+        assert.deepEqual(h.deletedOf(hash).sort(), [a.id, c.id].sort());
         assert.ok(OFFSCREEN);
     } finally { t.mock.timers.reset(); }
 });

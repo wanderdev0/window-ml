@@ -67,6 +67,8 @@ function endedRun(w, hash) {
 const OFFSCREEN = { url: "chrome-extension://x/offscreen.html" };
 let reloadN = 0;
 async function reloadPolicies() {
+    const { resetStateRegistry } = await import("../src/state-registry.ts");
+    resetStateRegistry();
     const R = await import(`../src/sw/sw-policies.ts?reload=fe${++reloadN}`);
     await R.policiesReady;
     return R;
@@ -85,15 +87,15 @@ test("RED TEAM (files-edit R15a): another run id and another session hold nothin
     const { hash, f, path } = await setup();
     h.grant(hash, "allow", "(c) => true", "all");
     for (const other of [`sub-${hash}`, `${hash}:sub`, `run-${hash}`]) {
-        const r = await h.del(other, path);
-        assert.notEqual(r?.ok, true, `another run id ${other} deletes nothing`);
-        assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
+        const r = h.refusal(await h.del(other, path), other);
+        assert.equal(r.fail, "not-found", `another run id ${other} deletes nothing`);
+        assert.equal(r.message, "no such file or folder");
     }
     const otherHash = h.H();
     const g = await h.attach(otherHash, 1, "notes.txt");
     await h.hold(otherHash, [g]);
-    const r = await h.del(hash, h.att(otherHash, g));
-    assert.notEqual(r?.ok, true, "a path of another session is refused");
+    const r = h.refusal(await h.del(hash, h.att(otherHash, g)), "a path of another session");
+    assert.equal(r.fail, "not-found", "a path of another session is refused");
     assert.deepEqual(await h.has(g), [true, true]);
     assert.deepEqual(await h.has(f), [true, true]);
     // The granting run still holds its own.
@@ -133,8 +135,9 @@ test("RED TEAM (files-edit R15b): session.resume ends the grant, onto a tab and 
         assert.equal(h.P.runPolicies(forkHash).filter((p) => p.consumer === "files-edit").length, 0);
         const fk = await h.attach(forkHash, 1, "notes.txt");
         await h.hold(forkHash, [fk]);
-        const r = await h.del(forkHash, h.att(forkHash, fk));
-        assert.notEqual(r?.ok, true);
+        const r = h.refusal(await h.del(forkHash, h.att(forkHash, fk)));
+        assert.equal(r.fail, "forbidden");
+        assert.match(String(r.message), h.NO_GRANT(fk.id, fk.name));
         assert.deepEqual(await h.has(fk), [true, true]);
         assert.equal(h.P.runPolicies(hash).filter((p) => p.consumer === "files-edit").length, 1, "the source keeps its grant");
         assert.deepEqual(await h.del(hash, path), h.OK1);
@@ -147,10 +150,23 @@ test("RED TEAM (files-edit R15c): an unarchive and a restored backup hold no gra
     h.grant(hash, "allow", "(c) => true", "all");
     h.P.forgetRunPolicies(hash, "archived");
     assert.equal(h.P.runPolicies(hash).filter((p) => p.consumer === "files-edit").length, 0, "archiving forgets the grant");
-    const r = await h.del(hash, path);
-    assert.notEqual(r?.ok, true);
+    const r = h.refusal(await h.del(hash, path));
+    assert.equal(r.fail, "forbidden");
     assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
     assert.deepEqual(await h.has(f), [true, true]);
+    // Session unarchive calls endFilesEditGrants: the files-edit grant is ended, another run rule stays.
+    {
+        const { hash: h2, f: f2, path: p2 } = await setup();
+        h.grant(h2, "allow", "(c) => true", "all");
+        h.P.addRunPolicy(h2, { consumer: "fetch", effect: "allow", source: '(c) => c.url === "https://a.example/"', label: "fetch", origin: "person" });
+        assert.deepEqual(h.P.endFilesEditGrants(h2), ["all"], "the ended labels are returned");
+        assert.equal(h.P.runPolicies(h2).filter((p) => p.consumer === "files-edit").length, 0, "the files-edit grant is ended");
+        assert.equal(h.P.runPolicies(h2).filter((p) => p.consumer === "fetch").length, 1, "another run rule stays");
+        const r2 = h.refusal(await h.del(h2, p2));
+        assert.equal(r2.fail, "forbidden");
+        assert.match(String(r2.message), h.NO_GRANT(f2.id, f2.name));
+        assert.deepEqual(await h.has(f2), [true, true]);
+    }
 });
 
 test("RED TEAM (files-edit R15d): the next message to a held run, a move to another tab and a worker restart keep the grant; after its last instant or with a rule not read back whole it refuses", T, async (t) => {
@@ -219,8 +235,8 @@ test("RED TEAM (files-edit R15d): the next message to a held run, a move to anot
             const R = await reloadPolicies();
             const j = R.judgeFilesEdit(hash, h.factsFor(hash, f));
             assert.notEqual(j.decision, "allow");
-            const r = await h.del(hash, path);
-            assert.notEqual(r?.ok, true);
+            const r = h.refusal(await h.del(hash, path));
+            assert.equal(r.fail, "forbidden");
             assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
             assert.deepEqual(await h.has(f), [true, true]);
         } finally { t.mock.timers.reset(); }
@@ -237,8 +253,8 @@ test("RED TEAM (files-edit R15d): the next message to a held run, a move to anot
         const rows = R.runPolicies(hash).filter((p) => p.consumer === "files-edit");
         const j = R.judgeFilesEdit(hash, h.factsFor(hash, f));
         assert.notEqual(j.decision, "allow", `bad rule ${bad.id} never allows (rows: ${rows.length})`);
-        const r = await h.del(hash, path);
-        assert.notEqual(r?.ok, true, `bad rule ${bad.id}`);
+        const r = h.refusal(await h.del(hash, path), bad.id);
+        assert.ok(r.fail === "forbidden" || r.fail === "not-found", bad.id);
         assert.deepEqual(await h.has(f), [true, true]);
     }
 });
@@ -247,9 +263,10 @@ test("RED TEAM (files-edit R15d): the next message to a held run, a move to anot
 
 test("RED TEAM (files-edit R16): a run covered by its tab and a run covered by a recorded page hold no grant, at the call and in the gap", T, async (t) => {
     await import("../src/sw/run-covered.ts");
-    const denied = (r) => {
-        assert.notEqual(r?.ok, true, `refused: ${JSON.stringify(r)}`);
-        assert.match(String(r.message), /Privacy mode|No grant allows/);
+    const denied = (r, f) => {
+        h.refusal(r);
+        assert.equal(r.fail, "forbidden", `refused: ${JSON.stringify(r)}`);
+        assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
     };
     try {
         // Covered by its tab, at the call.
@@ -259,7 +276,7 @@ test("RED TEAM (files-edit R16): a run covered by its tab and a run covered by a
             await h.hold(hash, [f], 9);
             h.grant(hash, "allow", "(c) => true", "all");
             h.setPrivacy({ all: false, tabs: [9], urls: {}, pending: [] });
-            denied(await h.del(hash, h.att(hash, f)));
+            denied(await h.del(hash, h.att(hash, f)), f);
             assert.deepEqual(await h.has(f), [true, true]);
             assert.deepEqual(h.openFor(hash), []);
         }
@@ -283,7 +300,8 @@ test("RED TEAM (files-edit R16): a run covered by its tab and a run covered by a
             gate.resolve();
             await holder;
             const res = await p;
-            denied(res.threw ?? res.v);
+            assert.equal(res.threw, undefined, `the covered commit refuses, never throws: ${res.threw}`);
+            denied(res.v, f);
             assert.deepEqual(await h.has(f), [true, true]);
             assert.deepEqual(h.openFor(hash), []);
         }
@@ -303,7 +321,7 @@ test("RED TEAM (files-edit R16): a run covered by its tab and a run covered by a
             const state = { all: false, tabs: [1], urls: { 1: digest }, pending: [] };
             if (!inGap) {
                 h.setPrivacy(state);
-                denied(await h.del(hash, h.att(hash, f)));
+                denied(await h.del(hash, h.att(hash, f)), f);
             } else {
                 const gate = h.deferred();
                 const seen = h.deferred();
@@ -318,7 +336,8 @@ test("RED TEAM (files-edit R16): a run covered by its tab and a run covered by a
                 gate.resolve();
                 await holder;
                 const res = await pending;
-                denied(res.threw ?? res.v);
+                assert.equal(res.threw, undefined, `the covered commit refuses, never throws: ${res.threw}`);
+                denied(res.v, f);
             }
             assert.deepEqual(await h.has(f), [true, true]);
             assert.deepEqual(h.openFor(hash), []);
@@ -341,9 +360,9 @@ test("RED TEAM (files-edit R17): a sub-agent or page-hosted run that names the g
     for (const id of [`${hash}#sub-1`, `sub:${hash}`, `${hash}/1`, `${hash}::agent`]) {
         const j = await h.judge(id, h.factsFor(hash, f));
         assert.notEqual(j.decision, "allow", `sub-agent ${id}`);
-        const r = await h.del(id, path);
-        assert.notEqual(r?.ok, true, `sub-agent ${id}`);
-        assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
+        const r = h.refusal(await h.del(id, path), `sub-agent ${id}`);
+        assert.equal(r.fail, "not-found", `sub-agent ${id}`);
+        assert.equal(r.message, "no such file or folder");
     }
     // A page-hosted sender naming the granting run's id is refused, and a message naming another session's path too.
     h.hold(hash, [f], TAB);
@@ -352,15 +371,16 @@ test("RED TEAM (files-edit R17): a sub-agent or page-hosted run that names the g
         { url: "https://a.example/" },
         { url: "chrome-extension://x/page-host.html" },
     ]) {
-        const r = await h.manage.filesRunDelete({ type: "FILES_RUN_DELETE", runId: hash, session: hash, path }, sender);
-        assert.notEqual(r?.ok, true, `page-hosted sender ${JSON.stringify(sender)}`);
+        const r = h.refusal(await h.manage.filesRunDelete({ type: "FILES_RUN_DELETE", runId: hash, session: hash, path }, sender), JSON.stringify(sender));
+        assert.equal(r.fail, "unavailable", `page-hosted sender ${JSON.stringify(sender)}`);
     }
     // A worker message for another session than its run is refused.
     const otherHash = h.H();
     const g = await h.attach(otherHash, 1, "notes.txt");
     await h.hold(otherHash, [g]);
-    const cross = await h.manage.filesRunDelete({ type: "FILES_RUN_DELETE", runId: hash, session: otherHash, path: h.att(otherHash, g) }, OFFSCREEN);
-    assert.notEqual(cross?.ok, true);
+    const cross = h.refusal(await h.manage.filesRunDelete({ type: "FILES_RUN_DELETE", runId: hash, session: otherHash, path: h.att(otherHash, g), deleted: 0 }, OFFSCREEN));
+    assert.equal(cross.fail, "forbidden");
+    assert.match(String(cross.message), h.NO_GRANT(g.id, g.name));
     assert.deepEqual(await h.has(g), [true, true]);
     assert.deepEqual(await h.has(f), [true, true]);
     // The control: the granting run through the worker sender still deletes.
