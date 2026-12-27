@@ -182,6 +182,15 @@ test("a name read in its own block before its declaration asks; an inner name of
         "const xs = [1]; for (const x of xs) { const y = x; return y }", "const f = (v) => { { const w = v; return w } }; const v = 9; return f(1)", "let a = 1; { let b = a; let c = b; return c }"], 7);
 });
 
+// --- a compound assignment ---
+
+test("a compound assignment reads its left side before the right side runs, and evaluates its object and key once", async () => {
+    await agree(["let a = 1; a += a++; return a", "let a = 1; a -= (a = 5); return a", "let total = 1; const step = () => { total = total * 10; return 2 }; total += step(); return total",
+        "let o = { n: 1 }; o.n += (o.n = 5); return o.n", "let xs = [1, 2]; let i = 0; xs[i++] += (xs[0] = 9); return [xs, i]", "let k = 0; const o = { a0: 1 }; o[\"a\" + k++] *= k + 4; return [o, k]",
+        "let log = []; const o = { n: 1 }; const at = (s, v) => { log.push(s); return v }; at(\"obj\", o)[at(\"key\", \"n\")] += at(\"value\", 1); return [log, o]"], 7);
+    for (const op of ["||=", "&&=", "??="]) assert.equal((await dialectAnswer(`let a = 1; a ${op} 2; return a`)).asks, `unexpected token '${op}'`);
+});
+
 // --- a policy written as a declared function ---
 
 test("a policy is const declarations and one declared function, last; no other source with one is, and no script", async () => {

@@ -162,7 +162,8 @@ What each statement JavaScript ends at a line break, and each statement keyword 
   `**` (tighter than `*`, right-associative; an unparenthesised unary operand on its left — `-2 ** 2`, `await x ** 2`
   — is refused, as JavaScript refuses it; a BigInt operand is refused because its cost grows with the exponent inside
   one operation), `&& || ??`, the ternary, `await`, assignment (`=` and `+= -= *= /= %=`) and `++`/`--`, prefix or
-  postfix, whose target is either a member of a container the script built or a bare name the script declared.
+  postfix, whose target is either a member of a container the script built or a bare name the script declared. A compound
+  assignment runs in JavaScript's order: the object and the key once, then the old value, then the right side, then the write.
 - Statements: `const`/`let`/`var` with one declarator (or a shorthand array or object destructuring pattern),
   `if`/`else`, `for (const x of …)` (the loop variable a name or the same shorthand pattern, `for (const [k, v] of
   Object.entries(o))`, bound per iteration through `bindPattern` like a `const`), `try`/`catch`/`finally`, `return`, blocks, expression statements. The value of

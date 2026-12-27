@@ -1200,8 +1200,10 @@ export class Evaluator {
                         // facade on its way to a refusal and report "Cannot convert object to primitive value" — a
                         // runtime error about the wrong thing, where the answer is that the name is not the script's.
                         const frame = this.writableFrame(scope, node.target.name);
+                        // `a += f()` adds to what `a` held BEFORE `f` ran, as in JavaScript.
+                        const before = node.op === "=" ? undefined : frame[node.target.name];
                         const rhs = yield* this.eval(node.value, scope);
-                        const val = node.op === "=" ? rhs : this.applyBinary(node.op, frame[node.target.name], rhs);
+                        const val = node.op === "=" ? rhs : this.applyBinary(node.op, before, rhs);
                         frame[node.target.name] = val;
                         return val;
                     }
@@ -1218,8 +1220,9 @@ export class Evaluator {
                     if (!this.owned.has(obj) || !isWritableTarget(obj))
                         throw new Denied("can only assign to an object or array you built — never a DOM node, a page object, or the environment");
                     this.notIterating(obj, "assign into");
+                    const before = node.op === "=" ? undefined : this.prop(obj, key);
                     const rhs = yield* this.eval(node.value, scope);
-                    const val = node.op === "=" ? rhs : this.applyBinary(node.op, this.prop(obj, key), rhs);
+                    const val = node.op === "=" ? rhs : this.applyBinary(node.op, before, rhs);
                     obj[key] = val;
                     return val;
                 }
