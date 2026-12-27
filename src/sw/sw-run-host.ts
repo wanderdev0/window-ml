@@ -26,7 +26,7 @@ import { registryNeedsRepair, registryReady, registryStateNow, SECRETS_NEED_REPA
 import { cutSnapshot, forHistory, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forCodeError, forRunError, forLive, forPerson, forKeptOutput, forStored, forTurn, historyCheck, redactedNote, REQUEST_HELD, stepHeld, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
-import { execIn, execSource } from "./exec-source";
+import { execIn, execSource, TEMPLATE_AS_STRING_NOTE } from "./exec-source";
 import { namedReads, type PreRead } from "../pointers/named-reads";
 import type { CurrentSnapshot } from "../agent/current-context";
 import type { ToolMeta, ToolRunResult } from "../agent/agent-loop";
@@ -103,7 +103,8 @@ import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColum
 import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
 import { surveyTail, tasksCall, type TasksCall } from "./sw-ml-tasks";
 import { TaskCallError, type CodeCell } from "./task-waits";
-import { compileView, heldValues, noteViewAsks, unreadErrorsNote, viewCallFor, viewRecordOf, type HeldValues } from "./sw-view-compile";
+import { compileView, heldValues, refuseLongValue, viewRecordOf, type HeldValues } from "./sw-view-compile";
+import { execViews, type ExecViews } from "./sw-view-exec";
 import { compileViewTool, COMPILE_VIEW_NOT_RUN, COMPILE_VIEW_PAGE_RUN } from "../tools/compile-view-tool";
 import { defineTool } from "../ml/ml-tool-factories";
 import { fetchFieldHint } from "../ml/fetch-field-hint";
@@ -135,7 +136,7 @@ import { approvalFor, cancelReasons, dropRevoked, gatePageTurn, noteRunEnd, note
 import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
-import { coveredNow, PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
+import { coveredNow, PRIVACY_REFUSAL, PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
 import { runCovered } from "./run-covered";
 import { changeJsNames, jsNameCopies, jsNamesKey, jsNames } from "./sw-js-names";
 import { touchJsNames, usingJsNames } from "./sw-js-idle";
@@ -348,7 +349,7 @@ function wholeDerefFor(runId: string): IsoDeps["deref"] {
  * @returns {HeldValues} What `compileView` reads through.
  */
 function runHeldValues(runId: string, forTool?: boolean): HeldValues {
-    return { ...heldValues(sessionTokens(runId), (key) => readStoredText(key, runId), () => sessionFakeForms(runId), forTool), scrub: scrubForModel };
+    return { ...heldValues(sessionTokens(runId), (key) => readStoredText(key, runId, refuseLongValue), () => sessionFakeForms(runId), forTool), scrub: scrubForModel };
 }
 
 // LIVE tool-output streaming on the BACKGROUND path: the in-flight delegated tool's onStream, keyed by runId.
@@ -1765,6 +1766,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         // The wrapper itself is no-tab.ts `noTabExecOnly`: never a throw for an exec while the run has no tab.
         const noTabExecOnly = (inner: ReadonlyTry): ReadonlyTry => noTabExecOnlyWrap(() => isNoTab(tabId), inner, noTabAnswer,
             (e) => recordRunLog(runId, { level: "warn", subsystem: "routing", kind: "no-tab-exec-threw", key: thrownKey(e), detail: { tool: "exec" } }));
+        /** `ml.view.compile` for the exec at a step of this run, whichever route it takes (sw-view-exec.ts). */
+        const stepViews = (seq: number): ExecViews => execViews({ runHash: runId, seq: seqBase + seq }, runHeldValues(runId), scrubForModel,
+            async (e) => (await forPage({ error: (e as Error)?.message || String(e) })).error);
         /**
          * The run's read-only try of a call (the loop's `tryReadonly`): a python_exec cell inside the dialect, or an exec's
          * survey in the worker, then on the page. Null sends the call on to the gate.
@@ -1851,6 +1855,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const tail = typeof args.js === "string" && call && byWorker() && execNames(args.js).tasks
                 ? surveyTail({ cell: { runId, key: `survey-${seqBase + call.seq}`, signal: abortCtl.signal }, step: { step: call.step, seq: call.seq }, tokens: sessionTokens(runId) })
                 : undefined;
+            // ml.view.compile, for a script that names ml.view: this run's own outputs, minted at this step as an approved exec's are. What it
+            // makes is kept only for an answered survey (below). A run covered meanwhile compiles nothing, as in the isolated route's channel.
+            const views = typeof args.js === "string" && call && byWorker() && execNames(args.js).view ? stepViews(call.seq) : undefined;
+            const viewGate = async (): Promise<string | null> => !isNoTab(tabId) && await runCovered(runId, tabId) ? PRIVACY_REFUSAL : null;
             // The prompt's own condition for naming `ml.sh` (a run the worker built, offered it at its start): a budget trip then names it.
             const shellOffered = byWorker() && !!p.shell;
             // What the survey's members serve reaches it faked (ruling 133), with this run's session's fakes.
@@ -1861,7 +1869,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const w = await guardSurvey(sh, () => evalReadonlyInWorker(args, {
                 ...(snap ? { current: () => current ?? snap({ model: modelNow(), log }) } : {}),
                 // ml.settings: a free read, only in a run the worker built (decided from its record, never the script).
-                ml: { ...workerReadonlyMl(shownUrl(tabId, tabPageUrl.get(tabId) ?? ""), derefByRun.get(runId), runId, surveyForms, byWorker()), ...(sh ? { sh: sh.host } : {}), ...(tail ? { tasks: { tail: fakedMember("tasks.tail", tail, surveyForms) } } : {}) },
+                ml: { ...workerReadonlyMl(shownUrl(tabId, tabPageUrl.get(tabId) ?? ""), derefByRun.get(runId), runId, surveyForms, byWorker()), ...(sh ? { sh: sh.host } : {}), ...(tail ? { tasks: { tail: fakedMember("tasks.tail", tail, surveyForms) } } : {}), ...(views ? { view: views.survey(viewGate) } : {}) },
                 // With no tab no approved exec is given the member either, so nothing is put to the person for it.
                 ...(dynamic && !isNoTab(tabId) ? { asking: new Set(["dynamicTools"]) } : {}),
                 ...(readsCurrent(p) ? {} : { hidden: new Map([["current", noCurrentText(holdsTool)]]) }),
@@ -1879,7 +1887,13 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             if (w.kind !== "needs-page") {
                 recordRunLog(runId, { subsystem: "routing", kind: "readonly-worker", reason: w.kind === "answered" ? "no-page-reads" : "out-of-dialect", detail: { tool: name } });
                 noteCell(call?.seq, w.cell);
-                if (w.kind === "answered") return { result: await withNames(w.result, inWorker?.left), renderIn: w.renderIn, renderOut: w.renderOut };
+                if (w.kind === "answered") {
+                    // As an approved exec's step carries them, and none for a script a budget or a Stop ended.
+                    const made = views && !w.cell?.stopped ? await views.end(w.result) : undefined;
+                    const notes = made ? [...(execSource(args.js as string, true).templates.length ? [TEMPLATE_AS_STRING_NOTE] : []), ...(made.unread ? [made.unread] : [])] : [];
+                    const said = await withNames(w.result, inWorker?.left);
+                    return { result: notes.length ? `${said}\n\n${notes.join("\n")}` : said, renderIn: w.renderIn, renderOut: w.renderOut, ...(made?.views.length && !abortCtl.signal.aborted ? { views: made.views } : {}) };
+                }
                 // Outside the dialect: to the gate, with a tab or without (with none, approved, it runs in the JS sandbox).
                 return null;
             }
@@ -2210,16 +2224,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             const fsCall = execNames(js).fs ? fsCallFor(runId) : undefined;
                             // ml.view, for a script that names it: compiles against THIS run's own handles, minted at this step
                             // (sw-view-compile.ts). Its answer carries no value; an error crosses scrubbed, as ml.sh's does.
-                            // Each view the cell compiles is recorded on the step (ViewRecord), by this host only.
-                            const viewRecords: Promise<import("../contract").ViewRecord | null>[] = [];
-                            // Every ml.view request's answer, a refused one's included, whether or not the script waited for it.
-                            const viewAsks: Promise<IsoAnswer>[] = [];
-                            const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq }, runHeldValues(runId),
-                                (r, t, h, k, name) => { viewRecords.push(viewRecordOf(r, t, h, k, scrubForModel, name)); }) : undefined;
-                            const view = viewCall ? async (template: string, handle: string, name?: string | false): Promise<IsoAnswer> => {
-                                try { return { ok: await viewCall(template, handle, name) }; }
-                                catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error }; }
-                            } : undefined;
+                            // Each view the cell compiles is recorded on the step (ViewRecord), by this host only (sw-view-exec.ts).
+                            const view = execNames(js).view && call ? stepViews(call.seq) : undefined;
                             // What the worker serves the script reaches it faked (ruling 133): its stored columns and settings.
                             const forms = await sessionFakeForms(runId).catch(() => null);
                             // ml.dynamicTools, for a script that names it in a run the worker built with the function surface on, while it
@@ -2261,7 +2267,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 ...(cut ? { cut } : {}), ...(cuts ? { cuts } : {}),
                                 tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, atStop: ctl.atStop, stopped: ctl.stopped, documentId: docNow, sh: !!sh, tasks: !!tasks, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
                                 // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.tasks, ml.fs and ml.view.
-                                serve: ctl.guard(noteViewAsks(viewAsks, isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(tasks ? { tasks } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view } : {}), ...(dyn ? { dyn } : {}) }))),
+                                serve: ctl.guard((view?.noted ?? ((x) => x))(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(tasks ? { tasks } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view: view.serve } : {}), ...(dyn ? { dyn } : {}) }))),
                                 // Made only for a script that names it, as a survey's is (tryReadonly below).
                                 // The person's settings, read now, for a script that names them in a run the worker built.
                                 ...(p.builtBy === "worker" && execNames(js).settings ? { settings: fakedMember("settings", async () => settingEntries(await getConfig()), forms) as () => Promise<Record<string, unknown>> } : {}),
@@ -2269,10 +2275,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             }).finally(() => fsCall?.end());
                             // A reading taken after a wait for the person is not simultaneous with one taken before: say so.
                             // A compile the script did not wait for is still finished here, so its view or its refusal is not lost.
-                            const viewAnswers = (await Promise.all(viewAsks)).map((a) => "error" in a ? { error: a.error } : a.ok as import("../contract").ViewCompileResult);
-                            const views = (await Promise.all(viewRecords)).filter((v): v is import("../contract").ViewRecord => !!v);
-                            // A compile that failed and whose answer the script dropped: said here, or the run embeds a view that was never made.
-                            const unread = unreadErrorsNote(viewAnswers, out.result);
+                            const { views, unread } = view ? await view.end(out.result) : { views: [], unread: "" };
                             const nameLines = [...lost, notKeptLine(left?.full ?? []), out.result.startsWith("Error:") ? pageNameHint(out.result, named.record) : ""].filter(Boolean);
                             if (nameLines.length) out.result = `${out.result}\n\n${nameLines.join("\n")}`;
                             const spaced = { ...out, result: withDeletedSaid(withNoSpace(out.result, fsCall?.noSpace()), fsCall?.deletedSaid() ?? []) + (unread ? `\n${unread}` : ""), ...(views.length ? { views } : {}) };

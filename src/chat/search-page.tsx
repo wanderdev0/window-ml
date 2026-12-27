@@ -73,6 +73,9 @@ export function SearchPage({ store, narrow }: { store: ChatStore; narrow: boolea
     const command = settledQ ? "sessions.search" : "sessions.list";
     const askable = runtimes.filter((rt) => rt.online && (!device || rt.id === device) && mayCommand(rt, command));
     const ids = askable.map((r) => r.id).join(",");
+    // The devices this page cannot ask, named once their silence could be read as an answer: something was typed, or
+    // that device was picked. The recent list says nothing about them, since it is not a claim about any device.
+    const skipped = runtimes.filter((rt) => (device ? rt.id === device : !!q) && !(rt.online && mayCommand(rt, command)));
     // What the cursors were made for. Until the effect below has run for what is on screen, they belong to the request
     // before it, and nothing said about them (a failure, "no matches") is about this one.
     const wanted = `${settledQ}\n${device ?? ""}\n${ids}`;
@@ -174,14 +177,15 @@ export function SearchPage({ store, narrow }: { store: ChatStore; narrow: boolea
                         caveat about what the results are missing could only be read by someone who had scrolled to
                         the end of years of sessions, which is nobody. It is about the list, so it sits where the
                         list starts. */}
-                    <ArchiveFolderNotes store={store} device={device} />
+                    <ArchiveFolderNotes among={askable} />
                     <UnansweredNotes
                         devices={failed.map((rt) => ({ id: rt.id, name: rt.name, asking: !!cursorOf(rt.id)?.loading }))}
                         onRetry={(id) => { const cur = cursorOf(id); if (cur?.failed) askPage(id, cur); }} />
+                    <UnaskedNotes devices={skipped.map((rt) => ({ id: rt.id, name: rt.name, offline: !rt.online }))} />
                     {/* No count of nothing while a device has not been heard from: "0 matches" would speak for it. */}
-                    {q && !all.length && failed.length ? null
+                    {q && !all.length && (failed.length || !askable.length) ? null
                         : <div class="chat-search-label">{q ? `${all.length}${anyMore ? "+" : ""} match${all.length === 1 && !anyMore ? "" : "es"}` : "Recent"}</div>}
-                    {q && !all.length && allIn && (!failed.length || someAnswered)
+                    {q && !all.length && allIn && askable.length && (!failed.length || someAnswered)
                         ? <div class="chat-search-empty">{failed.length
                             ? "No matches on the devices that answered."
                             : <>Nothing{device ? ` on ${rtOf.get(device)?.name ?? "that device"}` : ""} matches “{truncate(query.trim(), 40)}”.</>}</div>
@@ -238,16 +242,37 @@ export function UnansweredNotes({ devices, onRetry }: { devices: { id: RuntimeId
 }
 
 /**
- * A runtime whose archive folder lost its permission, among the ones the device filter is showing: the archive still
- * answers this search (it lives in the browser);
- * only the copy into the folder, the one that survives a wiped profile, is paused until someone clicks in THAT
+ * The devices a search never asked: a line for the offline ones and a line for those whose sessions this device may
+ * not read, each naming all of its devices so the lines never push the results off a phone's screen. Plain text and no
+ * button, since nothing on this page changes either. The names are text.
+ *  @group chat
+ *  @gallery offline {"devices": [{"id": "old-mac", "name": "Old Mac", "offline": true}]}
+ *  @gallery three offline, one not allowed {"devices": [{"id": "lab-box", "name": "Lab box", "offline": true}, {"id": "desk-pc", "name": "Desk PC", "offline": true}, {"id": "old-mac", "name": "Old Mac", "offline": true}, {"id": "attic", "name": "Attic", "offline": false}]}
+ *  @gallery a long name of markup {"devices": [{"id": "x", "name": "<img src=x> aVeryLongNameWithNoPlaceToBreakItAtAllaVeryLongNameWithNoPlaceToBreakItAtAll", "offline": true}]}
+ */
+export function UnaskedNotes({ devices }: { devices: { id: RuntimeId; name: string; offline: boolean }[] }) {
+    const off = devices.filter((d) => d.offline), barred = devices.filter((d) => !d.offline);
+    if (!devices.length) return null;
+    const names = (of: typeof devices) => of.map((d, i) => <>{i === 0 ? "" : i === of.length - 1 ? " and " : ", "}<bdi>{d.name}</bdi></>);
+    return (
+        <div class="chat-search-unasked">
+            {off.length ? <p>{names(off)} {off.length > 1 ? "are offline, so their" : "is offline, so its"} older sessions are missing here.</p> : null}
+            {barred.length ? <p>This device isn't allowed to read the sessions on {names(barred)}, so they are missing here.</p> : null}
+        </div>
+    );
+}
+
+/**
+ * A runtime whose archive folder lost its permission, among the ones this page may ask: the archive still answers this
+ * search (it lives in the browser); only the copy into the folder, the one that survives a wiped profile, is paused until someone clicks in THAT
  * runtime's own Settings. No command can grant it, so this says where, and opens Settings when it is this browser's.
  */
-function ArchiveFolderNotes({ store, device }: { store: ChatStore; device: RuntimeId | null }) {
+function ArchiveFolderNotes({ among }: { among: RuntimeInfo[] }) {
     // ONLY ABOUT WHAT YOU ARE LOOKING AT. These sit under the results, and a note about a machine the filter has
     // excluded is an answer to a question nobody asked — worse, it reads as being about the results above it, so
     // picking Lab box and being told to reconnect Work laptop's folder looks like Lab box is the one at fault.
-    const lapsed = store.runtimes.value.filter((r) => r.capabilities.archive?.folder === "needs-grant" && (!device || r.id === device));
+    // Nor about a device that cannot be asked now: "Search still finds archived sessions" would be false of it.
+    const lapsed = among.filter((r) => r.capabilities.archive?.folder === "needs-grant");
     if (!lapsed.length) return null;
     return (
         <div class="chat-search-foot">

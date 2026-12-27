@@ -120,6 +120,7 @@ const GENRES = {
     view: {
         about: "the view language: what level 1 admits and refuses, level 2 against a value, the reference render against tsc's emit, the TSX type-check, LITERAL text against tsc's emit, the iteration cap, the worker's compile and ml.view from code, and the `| view:` embed that finds, checks and draws a compiled view, and the View component docs sections against the compile",
         files: [
+            "view-compile-readonly.test.mjs",
             "view-compile-worker.test.mjs",
             "view-conformance.test.mjs",
             "view-copy-trust.test.mjs",
