@@ -1267,6 +1267,11 @@ says on which runtime it is fixed. The archive codes wait until the worker has r
 driving this browser over a hub gets the same button. It started as a device-local `ChatExtras.focusTab` stand-in
 and was deleted when the command landed (#183).
 
+**The session menu's page row is by who shows it** (`usePeek`, row-menu.tsx). In the browser that owns the run
+(`store.isLocal`) it is "Open current tab" and sends `tab.focus`; from anywhere else it is "Look at the page", a
+screenshot. A row that cannot be used is one greyed line with its reason as the panel's tooltip, on hover and on
+keyboard focus; with no hover (touch) the reason is a small second line (`MenuItem`).
+
 **The list pane hides** (Gemini's move): the pane stays mounted and slides, so its scroll position survives, the
 grid column animates rather than the body jumping a column's width, and `visibility: hidden` takes it out of the
 tab order while it is off screen. Only on a wide layout — a phone shows one pane at a time either way, so there the

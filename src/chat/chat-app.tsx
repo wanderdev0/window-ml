@@ -16,7 +16,7 @@ import { hiddenFor, onWindowDrained } from "../sidebar/transcript/transcript-win
 import { Composer } from "../sidebar/transcript/composer";
 import { RUN_LOG_ABOUT } from "../log/run-log";
 import { useDismissAt } from "../sidebar/use-dismiss";
-import { IconBack, IconBench, IconBrain, IconCopy, IconCamera, IconClose, IconExport, IconFile, IconLog, IconMore, IconRows, IconSave, IconVram } from "../sidebar/icons";
+import { IconBack, IconBench, IconBrain, IconCopy, IconCamera, IconTab, IconClose, IconExport, IconFile, IconLog, IconMore, IconRows, IconSave, IconVram } from "../sidebar/icons";
 import { ContextMenu, CursorTipLayer, cursorTipOn } from "../sidebar/ui-kit";
 import { SessionsDrawer } from "./sessions-drawer";
 import { Hash } from "../sidebar/copy-hash";
@@ -186,14 +186,14 @@ function ModelTop({ store, rt, model, sessionKey, summary, quiet }: { store: Cha
 }
 
 /** The camera button in a wide header. */
-function PagePeek({ peek }: { peek: { busy: boolean; peek: () => void; why?: string } }) {
+function PagePeek({ peek }: { peek: ReturnType<typeof usePeek> }) {
     // A BUTTON still just goes, where the menu's row stays and says why: there is nothing beside a lone icon to
     // carry a reason, and a dead one in the header is worse than none.
     if (peek.why) return null;
     return (
-        <button class="tt hbtn chat-peek" aria-label="Look at the page" disabled={peek.busy} onClick={peek.peek}>
-            <IconCamera />
-            <span class="tt-pop left" role="tooltip">Look at the page this run is on, as it is now</span>
+        <button class="tt hbtn chat-peek" aria-label={peek.label} disabled={peek.busy} onClick={peek.peek}>
+            {peek.local ? <IconTab /> : <IconCamera />}
+            <span class="tt-pop left" role="tooltip">{peek.local ? "Bring this run's tab to the front" : "Look at the page this run is on, as it is now"}</span>
         </button>
     );
 }

@@ -1818,16 +1818,17 @@ test("the usage chart's hover overlay lies on its plot at a desktop's width", as
     await page.close();
 });
 
-test("a thing that cannot be done stays on the menu and says why, in words, not a tooltip", async () => {
-    // Dropping the row taught nothing and made the menu a different shape every time; a greyed row with a tooltip
-    // would be worse again, since a disabled control is not hoverable and a phone has no hover at all. So the reason
-    // is a second line, and `aria-disabled` keeps the row in the tab order to be read.
+test("a thing that cannot be done stays on the menu and says why: a tooltip with a pointer, a second line without hover", async () => {
+    // Dropping the row taught nothing and made the menu a different shape every time. `aria-disabled` (not `disabled`)
+    // keeps the row hoverable, focusable and read; its reason is the panel's tooltip on a pointer surface and stays a
+    // visible second line under `(hover: none)`. Either way it is the row's description (this is the pointer case).
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CHAT)}`);
     const dots = page.locator(".chat-row-more");
     await dots.nth((await dots.count()) - 1).click();
     const look = page.locator(".chat-row-menu .chat-menu-item", { hasText: "Look at the page" });
     await expect(look).toHaveAttribute("aria-disabled", "true");
     await expect(look.locator(".chat-menu-note")).toHaveText(/not on a tab/);
+    await expect(look.locator(".chat-menu-note")).toHaveClass(/\btip\b/);
     // And it does nothing when pressed, rather than being merely painted grey. FORCED, because Playwright honours
     // `aria-disabled` and will not click it otherwise — which is itself the evidence that the row is properly
     // marked rather than just dimmed. The menu staying open is what says no handler ran.
@@ -8961,6 +8962,40 @@ test("a call the approval card opened, and the person only answered, still folds
     await expect(step, "it is in the group").toHaveCount(0);
     await page.locator(".astreak-head").click();
     await expect(page.locator(".astreak .astep.tool")).toHaveCount(2);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the session menu's page row in the browser that owns the run ---
+
+/** CAPPED put on a tab, between turns, with a title of the page's own words. */
+const onFareTab = (page, over = {}) => page.evaluate(([k, o]) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search results for the cheapest flights from Lisbon to Reykjavik in March", tabId: 9 }, ...o }), [CAPPED, over]);
+
+test("in the run's own browser the menu's row is Open current tab: tab.focus, a refusal said, one greyed line with no tab", async () => {
+    const page = await browser.newPage({ viewport: DESKTOP });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(() => { globalThis.__chatFakeLocal = "laptop"; });
+    await page.goto(server.url + `#/s/${encodeURIComponent(CAPPED)}`);
+    await page.locator(".chat").waitFor();
+    // Tab 9999 is not one the runtime has: what a tab closed since the row was drawn answers.
+    await onFareTab(page, { page: { url: "https://fares.example/search", title: "Fare search", tabId: 9999 } });
+    const openMenu = () => page.locator(".chat-head-more").first().click();
+    await openMenu();
+    await page.getByRole("menuitem", { name: "Open current tab" }).click();
+    await expect.poll(async () => (await commands(page)).filter((c) => c.type === "tab.focus").map((c) => c.tabId)).toEqual([9999]);
+    expect((await commands(page)).some((c) => c.type === "tab.screenshot")).toBe(false);
+    await expect(page.locator(".chat-notice")).toContainText("No longer there: no such tab");
+    await onFareTab(page, { page: { url: "https://fares.example/search" } });
+    await openMenu();
+    const row = page.getByRole("menuitem", { name: "Open current tab" });
+    await expect(row).toHaveAttribute("aria-disabled", "true");
+    await expect(row).toHaveAccessibleDescription("This run is not on a tab.");
+    expect((await row.boundingBox()).height).toBeLessThan(46);
+    // Reached by keyboard, the same tip.
+    await page.keyboard.press("Tab");
+    await row.focus();
+    await expect(page.locator(".cursor-tip")).toHaveText("This run is not on a tab.");
     expect(errors).toEqual([]);
     await page.close();
 });
