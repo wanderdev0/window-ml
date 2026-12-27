@@ -87,20 +87,22 @@ def _ml_make(_send, _codec):
     # compiled, which the runner indented by four spaces; both are undone against the cell's text (the frame's _ml_src).
     try:
         import sys as _sys
-        _gf = _sys._getframe
+        _gf, _exc = _sys._getframe, _sys.exc_info
     except Exception:
         _gf = None
     _CELL, _INDENT = "<python_exec>", 4
 
-    def _site():
-        if _gf is None:
-            return None
+    def _cell_frame():
+        """The first frame outward from here that is the cell's own, or None."""
+        f, n = _gf(1), 0
+        while f is not None and f.f_code.co_filename != _CELL:
+            f, n = f.f_back, n + 1
+            if n > 64: return None
+        return f
+
+    def _span(f, more=False):
+        """The span of the instruction a cell's frame is at, or None; with \`more\`, also its raw position and the lines."""
         try:
-            f, n = _gf(1), 0
-            while f is not None and f.f_code.co_filename != _CELL:
-                f, n = f.f_back, n + 1
-                if n > 64:
-                    return None
             _src = None if f is None else f.f_globals.get("_ml_src")
             if type(_src) is not str:
                 return None
@@ -119,8 +121,18 @@ def _ml_make(_send, _codec):
                 head = lines[ln - 1].encode("utf-8")[:max(0, bc - _INDENT)].decode("utf-8", "ignore")
                 out.append((ln, len(head.encode("utf-16-le")) // 2))
             site = {"line": out[0][0], "col": out[0][1], "endLine": out[1][0], "endCol": out[1][1]}
+            return (site, pos, lines) if more else site
         except Exception:
             return None
+
+    def _site():
+        if _gf is None:
+            return None
+        f = _cell_frame()
+        found = _span(f, True)
+        if found is None:
+            return None
+        site, pos, lines = found
         try:
             part = lines[pos[0] - 1:pos[1]]
             part[-1] = part[-1][:len(lines[pos[1] - 1].encode("utf-8")[:max(0, pos[3] - _INDENT)].decode("utf-8", "ignore"))]
@@ -178,7 +190,72 @@ def _ml_make(_send, _codec):
         return out
 
     _seq = [0]
-    _run_sync, _charge, _frame, _asks, _points = (getattr(_codec, _k, None) for _k in ("run_sync", "charge", "frame", "asks", "points"))
+    _run_sync, _charge, _frame, _asks, _points, _stopped = (getattr(_codec, _k, None) for _k in ("run_sync", "charge", "frame", "asks", "points", "stopped"))
+
+    # WHERE THE CELL IS STOPPED, for the arrow beside its code while a call waits (AskSite: display only, a position and
+    # nothing else of the frame). The runner awaits the cell's coroutine through \`_Drive\`, which passes everything through
+    # and so knows each stop and each resume. The position is read only when a call needs it: at a stop, the innermost
+    # frame of the cell's along \`cr_await\`, read off exact coroutines only, so nothing the cell made is touched.
+    async def _none(): pass
+    _co = _none()
+    _CORO = type(_co)
+    try: _co.send(None)
+    except Exception as _e: _STOP = type(_e)
+    # co: the cell's coroutine; on: it is running; at: the span of an in-place call it stopped in; noted: the last one told.
+    _cell, _open = {"co": None, "on": False, "at": None, "noted": None}, {}
+
+    def _at():
+        """The span the cell is stopped at, or None: it is running, or the position cannot be told."""
+        if _cell["at"] is not None: return _cell["at"]
+        c, f, n = None if _cell["on"] else _cell["co"], None, 0
+        while type(c) is _CORO and c.cr_frame is not None and n < 64:
+            if c.cr_frame.f_code.co_filename == _CELL: f = c.cr_frame
+            c, n = c.cr_await, n + 1
+        return _span(f)
+
+    def _note():
+        """Tell the span when it changed while a call has no answer."""
+        try:
+            at = _at()
+            if at != _cell["noted"]:
+                _cell["noted"] = at
+                _stopped(_dumps(at))
+        except Exception:
+            pass
+
+    class _Drive:
+        __slots__ = ("_c",)
+        def __init__(self, c): self._c = c
+        def __await__(self):
+            c, v, e = self._c, None, None
+            _cell.update(co=c, at=None, noted=None)
+            while True:
+                _cell["on"] = True
+                try:
+                    y = c.send(v) if e is None else c.throw(e)
+                except BaseException as r:
+                    _cell["co"] = None
+                    if type(r) is _STOP: return r.value
+                    raise
+                v = e = None
+                # What arrives here, a cancel or an interrupt inside the note included, is thrown in where the cell waits.
+                try:
+                    _cell["on"] = False
+                    if _open: _note()
+                    v = yield y
+                    _cell["on"] = True
+                    if _open: _note()
+                except BaseException as x:
+                    e = BaseException.with_traceback(x, _exc()[2].tb_next)
+
+    def _tidy():
+        """Take the driver's frames out of the traceback of the error being handled, so its text is the cell's."""
+        if _gf is None: return
+        tb = _exc()[2]
+        while tb is not None and tb.tb_next is not None:
+            if tb.tb_next.tb_frame.f_code is _Drive.__await__.__code__: tb.tb_next = tb.tb_next.tb_next
+            else: tb = tb.tb_next
+    _codec.drive, _codec.tidy = _Drive if _gf is not None and _stopped is not None else (lambda c: c), _tidy
 
     async def _ask(name, args, kwargs, site=None):
         _seq[0] += 1
@@ -186,7 +263,13 @@ def _ml_make(_send, _codec):
         wire_args = [_out(a) for a in args] + ([_out(kwargs)] if kwargs else [])
         req = {"seq": seq, "call": name, "args": wire_args}
         if site is not None: req["site"] = site
-        return seq, await _send(_dumps(req))
+        if _cell["co"] is None or site is None: return seq, await _send(_dumps(req))
+        # A call the cell awaits itself is sent while it still runs: it is about to stop where that await stands.
+        at = _span(_cell_frame()) if _cell["on"] and _cell["at"] is None else _at()
+        site["at"] = _cell["noted"] = at
+        _open[seq] = True
+        try: return seq, await _send(_dumps(req))
+        finally: _open.pop(seq, None)
 
     async def _call(name, args, kwargs, site=None):
         seq, raw = await _ask(name, args, kwargs, site)
@@ -217,7 +300,14 @@ def _ml_make(_send, _codec):
         # One call, waited on in place over JSPI: the cell's stack suspends until the answer, and nothing else runs
         # Python on its namespace meanwhile (docs/plan/repl/ML_TABLE.md, "The requirement of the JSPI route").
         if _run_sync is None: raise MlError("Absent", "ml." + name + " needs a sandbox that can wait in place, which this one cannot")
-        seq, raw = _run_sync(_ask(name, args, kwargs, _site()))
+        site = _site()
+        # The whole stack stops here, which the driver cannot see: the span is this call's own.
+        _cell["at"] = None if site is None else {k: site[k] for k in ("line", "col", "endLine", "endCol")}
+        if _open: _note()
+        try: seq, raw = _run_sync(_ask(name, args, kwargs, site))
+        finally:
+            _cell["at"] = None
+            if _open: _note()
         # The answer's size is charged HERE, on the cell's own stack, before it is decoded: inside run_sync the
         # awaited chain runs on the event loop, where the dialect's budget counts nothing (python-table-charge.test.mjs).
         if _charge is not None: _charge(len(raw))
