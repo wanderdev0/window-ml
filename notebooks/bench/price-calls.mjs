@@ -3,7 +3,7 @@
 //
 //     npx tsx notebooks/bench/price-calls.mjs <in.json> <out.json>
 //
-// <in.json> is { calls: [{ run, call, kind, model, usage }], drivers: { run: model }, snapshots: { hash: base64 body } }, as
+// <in.json> is { calls: [{ run, call, at, kind, model, usage }], drivers: { run: model }, snapshots: { hash: base64 body } }, as
 // the notebook reads them from the store's `calls`, `scores` and `price_snapshots` views. The store keeps each body
 // base64 (a checkout's scores.sqlite keeps the raw bytes), so it is decoded here: priced as text, every call came out
 // "the snapshot has no model list". <out.json> gets one row per call:
@@ -11,11 +11,13 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { priceCalls } from "../../tests/e2e/bench/cost.mjs";
+import { onceEach } from "../../tests/e2e/bench/spend.mjs";
 
 const [inPath, outPath] = process.argv.slice(2);
 const { calls, drivers, snapshots } = JSON.parse(readFileSync(inPath, "utf8"));
 // A turn logged without its model (before callsOf named the driver) was the driver's, as spendReport reads it.
-const rows = calls.map((c) => ({ ...c, usage: typeof c.usage === "string" ? JSON.parse(c.usage) : c.usage,
+// In the order they were made: a delegated call an old log repeats is kept where it first stands.
+const rows = onceEach([...calls].sort((a, b) => a.call - b.call)).map((c) => ({ ...c, usage: typeof c.usage === "string" ? JSON.parse(c.usage) : c.usage,
     model: c.model ?? (c.kind === "turn" ? drivers[c.run] ?? null : null) }));
 const bodies = new Map(Object.entries(snapshots).map(([h, b64]) => [h, new Uint8Array(Buffer.from(b64, "base64"))]));
 const priced = priceCalls(rows, (h) => bodies.get(h) ?? null);

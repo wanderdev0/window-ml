@@ -1,6 +1,7 @@
 // evaluator.ts — the read-only exec dialect's mediated evaluator (a generator over the AST) and the two drivers that
 // run it: `runAsync` awaits each yield, `runSync` serves the callbacks a host method invokes synchronously.
 
+import { buildCopy, type NameCopy } from "./name-copy";
 import type { CurrentSnapshot } from "../agent/current-context";
 import { isEmbedding } from "../ml/embedding";   // by brand, as a table is; embedding.ts imports nothing
 import { isTable, isStoredTable, isFrozenTablePart, isEditableTable, READ_ONLY_TABLE } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
@@ -129,6 +130,9 @@ export const newCellMeter = (): CellMeter => ({ own: 0, lifted: new Map(), wire:
 
 /** The name a host function's row is kept under: the receiver's kind (a namespace's own name for its statics) and the method. */
 const hostName = (obj: unknown, key: string, isTokenList: (o: unknown) => boolean): string => `${(kindOf(obj, isTokenList) ?? "value").replace(/Ctor$/, "")}.${key}`;
+
+/** A name an earlier exec left, as a survey is given it. */
+export interface GivenName { copy: NameCopy; home: boolean; isConst: boolean }
 
 export class Evaluator {
     /** The realm's own bound `getComputedStyle` (set by the entry point; absent in the worker), the one bare callback besides the intrinsics. */
@@ -954,11 +958,37 @@ export class Evaluator {
      *  three refusals are each a different way the page could otherwise be reached: the environment's own names
      *  (`document = …`), a name nothing declared (an implicit global, which in real JS creates one), and a
      *  `const`, where accepting it would make the dialect compute a value real JavaScript would not. */
+    // The names earlier execs left, in a frame between the environment's and the script's own (docs/spec/ONE_EXECUTOR.md
+    // section 9). A read-only exec's are built owned, so they may be changed in place. An approved exec's (`keptHome`) are
+    // built NOT owned and refuse assignment: this is a copy, and an edit here would leave the live value as it was.
+    private keptFrame: any = null;
+    private keptHome = new Set<string>();
+    private keptDeletable = new Set<string>();
+    /** The names the script deleted, for the report. */
+    readonly keptDeleted = new Set<string>();
+    /**
+     * Bind the names earlier execs left.
+     * @param root the environment's frame
+     * @param given each name the script uses: its checked copy, whether an approved exec's, whether a const
+     * @param deletable the names `delete` may drop
+     * @returns the frame the script's own goes over
+     */
+    bindKept(root: any, given: ReadonlyMap<string, GivenName>, deletable: Iterable<string>): any {
+        const frame = this.keptFrame = Object.create(root);
+        this.keptDeletable = new Set(deletable);
+        for (const [name, g] of given) {
+            if (name in root) continue;   // never in front of a name of the environment's
+            frame[name] = buildCopy(g.copy, g.home ? undefined : (o) => { this.owned.add(o); });
+            if (g.home) this.keptHome.add(name); else if (g.isConst) this.markConst(frame, name);
+        }
+        return frame;
+    }
     private writableFrame(scope: any, name: string): any {
         const frame = this.frameOf(scope, name);
         if (!frame) throw new Denied(`'${name}' is not declared in this script — assignment never creates a binding here`, { name });
         if (Object.getPrototypeOf(frame) === null) throw new Denied(`'${name}' belongs to the page's environment and cannot be assigned to`, { name });
         if (this.isConst(frame, name)) throw new NotInDialect(`'${name}' was declared const`);
+        if (frame === this.keptFrame && this.keptHome.has(name)) throw new Denied(`'${name}' is an approved exec's: declare it again, or ask`, { name });
         return frame;
     }
     *eval(node: Node, scope: any): Ev {
@@ -1198,6 +1228,16 @@ export class Evaluator {
                     if (node.op === "-") return -(a as number);
                     if (node.op === "+") return +(a as number);
                     return typeof a;
+                }
+                case "DeleteName": {
+                    // Only an earlier exec's name, and only where nothing nearer has the name: the script's own binding is
+                    // the language's to keep. Nothing leaves the evaluator before the script has been answered.
+                    const frame = this.frameOf(scope, node.name);
+                    if (!this.keptDeletable.has(node.name) || (frame && frame !== this.keptFrame))
+                        throw new NotInDialect(`delete ${node.name}: not a name an earlier exec left`, { name: node.name });
+                    if (frame) delete frame[node.name];
+                    this.keptDeleted.add(node.name);
+                    return true;
                 }
                 case "Logical": {
                     const l = yield* this.eval(node.left, scope);

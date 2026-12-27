@@ -140,7 +140,8 @@ const DIRECT = {
     "src/sw/sw-crash-reload.ts": 1,
     "src/sw/sw-exec-task.ts": 1,       // halting an exec
     "src/sw/sw-fetch.ts": 8,           // a rendered fetch's own tab, which the fetch's abort ends
-    "src/sw/sw-isolated-exec.ts": 7,   // the isolated world's evaluate (checked), its setup, its answers and its cleanup
+    "src/sw/sw-isolated-exec.ts": 8,   // the isolated world's evaluate (checked), its setup, its answers and its cleanup (a cancelled script's names ended)
+    "src/sw/sw-js-idle.ts": 1,         // our own code emptying a run's idle scope in its world: never while a call of the run is attached
     "src/sw/sw-open-chat.ts": 2,
     "src/sw/sw-page-restore.ts": 2,
     "src/sw/sw-presence.ts": 8,

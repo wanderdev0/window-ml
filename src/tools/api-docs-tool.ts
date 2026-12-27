@@ -77,6 +77,8 @@ export interface DocsSource {
     freeSettings?(): boolean;
     /** Whether the run has `ml.current`: true only for a run the worker started for the person (absent: it does not). */
     hasCurrent?(): boolean;
+    /** Whether the run's JavaScript names persist: true only for a run the worker drives (absent: they do not). */
+    jsNames?(): boolean;
 }
 
 /** A page-hosted run's source: the background, through the content-script relay. */
@@ -397,7 +399,7 @@ export function apiDocsTool(define: typeof defineTool, src: DocsSource): MlTool 
         // drill, which shouldn't pay two background round-trips for context it didn't ask for.
         run: async (args: ApiDocsQuery & { diff?: boolean; pipe?: string; tool?: string } = {}, ctx?: ToolContext): Promise<string> => {
             if (args.diff) return dirtyDiffSection();   // explicit: the exact local diff (never in the default view)
-            if (typeof args.tool === "string" && args.tool.trim()) return toolDetailsSection(args.tool.trim(), (n) => ctx?.hasTool ? ctx.hasTool(n) : true);
+            if (typeof args.tool === "string" && args.tool.trim()) return toolDetailsSection(args.tool.trim(), (n) => ctx?.hasTool ? ctx.hasTool(n) : true, src.jsNames?.() ?? false);
             const wantEnv = isDefaultQuery(args) || !!(args.search && args.search.trim());
             const env = wantEnv
                 ? [
