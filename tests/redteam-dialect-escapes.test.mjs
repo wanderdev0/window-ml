@@ -121,7 +121,7 @@ async function sameOrAsks(src, label) {
     const d = await dialect(src);
     if (d.asks) return;
     assert.ok(d.ok, `${label}: must answer as JavaScript does or ask (NotInDialect/Denied), not throw ${d.err?.name}: ${d.err?.message}`);
-    assert.ok(js.ok, `${label}: JavaScript refuses the text (${js.err.name}: ${js.err.message}), so the script must ask; the dialect answered ${JSON.stringify(d.value)}`);
+    if (!js.ok) assert.fail(`${label}: JavaScript refuses the text (${js.err.name}: ${js.err.message}), so the script must ask; the dialect answered ${JSON.stringify(d.value)}`);
     assert.deepEqual(d.value, js.value, `${label}: the dialect's answer must be JavaScript's`);
 }
 
