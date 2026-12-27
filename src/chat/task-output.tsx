@@ -112,8 +112,6 @@ export const PEEK_LINES = 4;
 /** The last {@link PEEK_LINES} lines of `text`, a final newline not counted as a line. */
 const lastLines = (text: string): string => text.replace(/\n$/, "").split("\n").slice(-PEEK_LINES).join("\n");
 
-let panes = 0;   // state: plumbing — numbers each pane's history entry
-
 /**
  * The page-wide pane a phone reads a task's output in: the task's summary, a close button, and the output. Esc, Back and
  * the close button ask `onClose`. It puts one history entry under itself, so Back closes it and not the view beneath,
@@ -124,7 +122,7 @@ function OutputPane({ name, onClose, children }: { name: string; onClose: () => 
     const ask = useRef(onClose);   // state: plumbing — the latest `onClose`, for the listeners added once
     ask.current = onClose;
     useLayoutEffect(() => {
-        const mark = ++panes;
+        const mark = crypto.getRandomValues(new Uint32Array(2)).join("-");   // random: `history.state` outlives a reload, so a count would meet its own old marks
         history.pushState({ mlPane: mark }, "");
         const ours = () => history.state?.mlPane === mark;
         const onPop = () => { if (!ours()) ask.current(); };

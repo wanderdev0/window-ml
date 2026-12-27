@@ -383,6 +383,26 @@ test("phone pane: Back and the close button close it, each returning focus", asy
     } finally { render(null, root()); phone.end(); }
 });
 
+test("phone pane: one Back closes it over the entry a pane left in an earlier load of the page", async () => {
+    const phone = asPhone();
+    const shut = async () => {
+        await act(async () => { pane().querySelector("[aria-label='Close']").click(); });
+        await until(() => !window.history.state?.mlPane, "the entry is taken away");
+    };
+    try {
+        await draw({ kind: "text", text: "a" });
+        await open();
+        const mark = window.history.state.mlPane;
+        await shut();
+        // What a reload with the pane open leaves: its entry, and marks that start again. A counted mark's next value is this one plus one.
+        window.history.pushState({ mlPane: typeof mark === "number" ? mark + 1 : mark }, "");
+        await open();
+        await act(async () => { window.history.back(); });
+        await until(() => !pane(), "Back closes the pane");
+        sameNode(document.activeElement, opener());
+    } finally { render(null, root()); window.history.replaceState(null, ""); phone.end(); }
+});
+
 test("phone pane: live lines keep arriving, a failed read leaves it open, and a turned screen does not close it", async () => {
     const phone = asPhone();
     let answer = running({ text: "one", rev: "r1" });
