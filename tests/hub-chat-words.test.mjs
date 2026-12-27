@@ -64,6 +64,32 @@ test("a message too large to go beside the words and files shown for it gives wa
     assert.deepEqual(out.request.messages, []);
 });
 
+const filesOf = (n) => ({ typed: "sum this up", context: [{ kind: "file", name: "f".repeat(n), chars: 5 }] });
+
+test("kept words and the files sent with them both stay, and the settings go first even when they are smaller", () => {
+    for (const [words, files, config] of [[8_000, 10_000, 5_000], [9_000, 9_000, 3_000]]) {
+        const display = filesOf(files);
+        const out = fitEvent(chat("a5", "w".repeat(words), { display, config: { system: "c".repeat(config) } }), BUDGET);
+        assert.equal(out.request.messages[0]?.content.length, words);
+        assert.deepEqual(out.display, display);
+        assert.deepEqual(out.omitted, ["request", "config"]);
+        assert.ok(jsonBytes(out) <= BUDGET);
+    }
+});
+
+test("words that do not fit beside the files sent with them give way to the files", () => {
+    const display = filesOf(10_000);
+    const out = fitEvent(chat("a6", "w".repeat(12_000), { display, config: { system: "c".repeat(10) } }), BUDGET);
+    assert.deepEqual(out.display, display);
+    assert.deepEqual(out.request.messages, []);
+});
+
+test("only a message the person sent is kept: one after it from a tool is not taken for it", () => {
+    const ev = chat("a7", "what I asked");
+    ev.request.messages.push({ role: "tool", content: "a tool's result" });
+    assert.deepEqual(fitEvent(ev, BUDGET).request.messages, [{ role: "user", content: "what I asked" }]);
+});
+
 test("a page of history carries the same copy as the live stream", async () => {
     const h = "00000a40", id = { runtime: "r", hash: h }, ev = chat(h, "what I asked");
     const index = new SessionIndex({ runtime: "r" });

@@ -904,7 +904,7 @@
           "$ref": "#/$defs/PromptDisplay"
         },
         "omitted": {
-          "description": "User role only: the message was left out on its way over a hub (too large), so `text` is empty here and not in the session. The computer that ran the session holds it.",
+          "description": "User role only: the message was left out on its way over a hub (too large), so `text` is empty in this export, though the session holds it on the computer that ran it.",
           "type": "boolean",
           "const": true
         },

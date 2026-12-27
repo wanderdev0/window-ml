@@ -146,8 +146,9 @@ export function fitEvent(ev: MlDebugEvent, maxBytes: number): MlDebugEvent | nul
     const card = new Set(CARD_FIELDS);
     const size = (k: string): number => jsonBytes(out[k]);
     const droppable = Object.keys(out).filter((k) => !card.has(k) && k !== "omitted" && out[k] !== undefined);
-    // Largest first, the text after everything else; ties by name, so the order never depends on how keys were added.
-    droppable.sort((a, b) => Number(TEXT_FIELDS.has(a)) - Number(TEXT_FIELDS.has(b)) || size(b) - size(a) || (a < b ? -1 : a > b ? 1 : 0));
+    // Largest first, then the files sent with a message (`display`), the text after everything else; ties by name, so the
+    // order never depends on how keys were added.
+    droppable.sort((a, b) => Number(TEXT_FIELDS.has(a)) - Number(TEXT_FIELDS.has(b)) || Number(a === "display") - Number(b === "display") || size(b) - size(a) || (a < b ? -1 : a > b ? 1 : 0));
     for (const k of droppable) {
         if (k in SKELETONS) {
             const words = k === "request" ? requestWithWords(out[k]) : undefined;
