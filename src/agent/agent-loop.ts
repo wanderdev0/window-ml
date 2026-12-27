@@ -262,7 +262,7 @@ function withText(r: ToolRunResult): ToolRunResult {
  *  never reported as zero; `undefined` (a world that did not look) prints nothing. */
 export function capacityLines(cap: Capacity | null | undefined): string[] {
     if (cap === undefined) return [];
-    if (cap === null) return ["devices: not reported (the server has no /api/info — a stock Ollama or a cloud backend)"];
+    if (cap === null) return ["devices: not reported by the server"];
     const L: string[] = [];
     const used = (d: { totalBytes: number; freeBytes: number }) => Math.max(0, d.totalBytes - d.freeBytes);
     for (const d of cap.devices) {
@@ -289,7 +289,7 @@ export interface ChatMeta {
      *  `size_vram / 1e9`, which reads ~7% larger than the panel's figure for the same model. */
     vramBytes?: number | null;
     /** The MACHINE: every device with its total and free memory, and host RAM — parsed `/api/info`. `null` when the
-     *  server does not serve that route (a stock Ollama, a cloud backend): capacity UNKNOWN, never zero. */
+     *  read gave none, whatever the cause: capacity UNKNOWN, never zero. */
     capacity?: Capacity | null;
     local?: boolean | null;
     backend?: string | null;   // "OpenWebUI" / "Ollama" / "OpenAI-compatible" — how the call is routed
