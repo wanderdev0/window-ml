@@ -51,7 +51,7 @@ const said = (a) => JSON.stringify([a?.error ?? null, a?.value?.errors ?? null])
 
 // --- who has the member ---
 
-test("a page-started cell, the bench and a cell of a page-built run have no ml.view.compile, and no Absent list names it", T, async () => {
+test("a page-started cell and the bench have no ml.view.compile and their Absent lists do not name it; the run's own cell's list names it", T, async () => {
     const got = {};
     const wires = {};
     await cellRun(async (compile, { handle, bg, wire, msg }) => {
@@ -76,8 +76,9 @@ test("a page-started cell, the bench and a cell of a page-built run have no ml.v
     }
     assert.equal(got.have.error?.code, "Absent");
     assert.match(got.have.error.message, /ml\.config/, "positive control: an Absent list names the members a client has");
-    const lists = [got.have.error.message, got.pageAns.error.message, got.benchAns.error.message].map((m) => m.replace(/^ml\.(no-such-member|view\.compile) is not available here: /, ""));
-    assert.doesNotMatch(lists.join(" "), /view/i, "an Absent list names ml.view.compile");
+    const listOf = (m) => m.replace(/^ml\.(no-such-member|view\.compile) is not available here: /, "");
+    assert.match(listOf(got.have.error.message), /ml\.view\.compile/, "the run's own cell's Absent list names ml.view.compile");
+    for (const k of ["pageAns", "benchAns"]) assert.doesNotMatch(listOf(got[k].error.message), /view/i, `${k}: an Absent list of a cell with no views names ml.view.compile`);
 });
 
 test("another run's id and a views field in the request give nothing: the run is the client's, the views are the opener's, and a closed client has none", T, async () => {
