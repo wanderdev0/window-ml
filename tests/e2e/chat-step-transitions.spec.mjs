@@ -272,11 +272,12 @@ test("7. the composer's placeholder fades between its two sentences instead of c
 // --- an entrance plays only for what arrives while the chat is open ---
 
 /** Records, from the first frame of the page, every finite animation that starts under the transcript: CSS ones by their
- *  `animationstart`, script ones (`element.animate`) by sampling each frame. Read and cleared as `window.__entered`. */
+ *  `animationstart`, script ones (`element.animate`) by sampling each frame. An answer button's hold is left out: it shows that the card takes
+ *  no press yet, and a card held on opening shows it too. Read and cleared as `window.__entered`. */
 const RECORD_ENTRANCES = () => {
     const seen = window.__entered = [];
     const note = (name, el) => {
-        if (!el?.closest?.(".chat-transcript")) return;
+        if (!el?.closest?.(".chat-transcript") || el.matches(".appr-btn.held")) return;
         const what = `${name} on ${String(el.className?.baseVal ?? el.className)}`;
         if (!seen.includes(what)) seen.push(what);
     };
