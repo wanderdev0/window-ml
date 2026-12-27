@@ -320,3 +320,28 @@ test("phone, 340px: the warning about sites that approve their own actions is dr
         await expect.poll(() => section.locator(".disc-body").evaluate((e) => e.getBoundingClientRect().height)).toBe(0);
     } finally { await ext.close(); }
 });
+
+// --- the visible labels of the add and filter fields ---
+
+test("phone, 390px: each added label is nearer to its own field than to what is above it", async () => {
+    const { ext, page } = await open(TOUCH, { width: 390, height: 844 });
+    try {
+        // The launch grants every site, which hides the fetch section's field, and the list's filter needs a long list.
+        await page.addInitScript(() => { if (globalThis.chrome?.permissions) chrome.permissions.getAll = (done) => done({ origins: [] }); });
+        await page.evaluate(async () => { for (let i = 1; i <= 7; i++) await chrome.runtime.sendMessage({ type: "SITE_ACCESS", payload: { edit: { op: "selfApprove", origin: `https://self-${i}.example`, on: true } } }); });
+        await page.reload();
+        await page.locator(".settings .set-search").waitFor();
+        await page.evaluate(() => document.querySelectorAll("details.set-section").forEach((d) => { d.open = true; }));
+        for (const [section, count] of [["hostaccess", 1], ["whitelist", 2], ["manifests", 2]]) {
+            const labels = page.locator(`[data-section="${section}"] label.perm-label`);
+            await expect(labels, section).toHaveCount(count);
+            const gaps = await labels.evaluateAll((all) => all.map((l) => {
+                l.scrollIntoView({ block: "center" });
+                const own = l.getBoundingClientRect(), field = l.control.getBoundingClientRect();
+                const before = l.previousElementSibling || l.parentElement.previousElementSibling;
+                return { label: l.textContent, below: field.top - own.bottom, above: own.top - before.getBoundingClientRect().bottom };
+            }));
+            for (const g of gaps) expect(g.below, `${g.label}: ${g.below} below, ${g.above} above`).toBeLessThan(g.above);
+        }
+    } finally { await ext.close(); }
+});

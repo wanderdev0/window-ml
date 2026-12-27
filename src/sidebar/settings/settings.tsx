@@ -1144,18 +1144,20 @@ function SelfApprovalList() {
                     {" "}<button class="test-btn" onClick={() => { void askSiteAccess({ dismissUpgradeNotice: true }).then((v) => { if (v) setView(v); }); }}>Dismiss</button>
                   </div>
                 : null}
-            <label class="perm-label" for="selfapprove-add">Add a site</label>
-            <div class="perm-add">
-                <input id="selfapprove-add" class={`perm-input${invalid ? " err" : ""}`} type="text" placeholder="https://example.com" value={domainInput.value}
-                    onInput={(e: any) => (domainInput.value = e.target.value)}
-                    onKeyDown={(e: any) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
-                <button class="test-btn" disabled={!parsed} onClick={add}>Add</button>
+            <div>
+                <label class="perm-label" for="selfapprove-add">Add a site</label>
+                <div class="perm-add">
+                    <input id="selfapprove-add" class={`perm-input${invalid ? " err" : ""}`} type="text" placeholder="https://example.com" value={domainInput.value}
+                        onInput={(e: any) => (domainInput.value = e.target.value)}
+                        onKeyDown={(e: any) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
+                    <button class="test-btn" disabled={!parsed} onClick={add}>Add</button>
+                </div>
             </div>
             {invalid ? <div class="set-err">Enter a site, e.g. <code>https://docs.google.com</code>.</div> : null}
             <UncoveredWhitelist lists={lists} onAdd={(o) => set(o, true)} />
             {entries.length > 6
-                ? <><label class="perm-label" for="selfapprove-filter">Filter the list</label>
-                    <input id="selfapprove-filter" class="perm-search" type="search" value={domainSearch.value} onInput={(e: any) => (domainSearch.value = e.target.value)} /></>
+                ? <div><label class="perm-label" for="selfapprove-filter">Filter the list</label>
+                    <input id="selfapprove-filter" class="perm-search" type="search" value={domainSearch.value} onInput={(e: any) => (domainSearch.value = e.target.value)} /></div>
                 : null}
             {entries.length
                 ? <div class="perm-list">
