@@ -341,14 +341,20 @@ if _ml_send_fn is not None:
         frame = staticmethod(_ml_table_frame)
         asks = _ml_table_asks
         points = _ml_point_types()
+        # Tells where the cell is stopped while a call of it waits (display only); like \`_ml_send\`, dropped here.
+        stopped = staticmethod(globals()["_ml_stopped"]) if "_ml_stopped" in globals() else None
     ml, MlError = _ml_make(_ml_send_fn, _MlCodec)
     _ml_table_inside(ml)
     globals().pop("_ml_make", None)
     globals().pop("_ml_send", None)
+    globals().pop("_ml_stopped", None)
 else:
     globals().pop("_ml_make", None)
 # The module that knows a returned ml.Point, for the wrapper below (_ml_hold_points).
 _ml_pts = _ml_point_types()
+# What the runner awaits the cell through, and what takes its frames out of an error's text (ML_FACADE, \`_Drive\`). Set
+# before every cell, on the module the wrapper holds: no name of the cell's reaches either.
+_ml_pts.drive, _ml_pts.tidy = (_MlCodec.drive, _MlCodec.tidy) if _ml_send_fn is not None else (lambda _c: _c, lambda: None)
 for _k in ("_ml_table_frame", "_ml_table_charge", "_ml_table_asks", "_ml_table_inside", "_ml_run_sync", "_ml_point_types"):
     globals().pop(_k, None)
 `;
@@ -522,7 +528,7 @@ const FULL_CELL = /* python */ `
             if _ml_loop is None:
                 _ret = _ml_asyncio.new_event_loop().run_until_complete(_ml_user_ret)
             else:
-                _ret = await _ml_user_ret
+                _ret = await _ml_pts.drive(_ml_user_ret)
         else:
             _ret = _ml_user_ret
 `;
@@ -598,7 +604,8 @@ with _ml_held, ${cancel === "wrapper" ? "_ml_keep_loop(), " : ""}_ml_redir_out(_
 ${inside ? INSIDE_CELL : FULL_CELL}        if _ret is not None:
             result = _ret
     except BaseException:
-        _err = _ml_fmt_exc()
+${inside ? "" : `        _ml_pts.tidy()
+`}        _err = _ml_fmt_exc()
         result = None
 ${cancel === "wrapper" ? `# THE FULL WORKER'S CANCEL. The readonly worker's is the harness's (lockdown.ts \`_ml_make_cancel\`), run after this script
 # by \`hostRunScript\`, bounded, and out of a cell's reach; this one a cell can rebind, and its spend has no bound.
