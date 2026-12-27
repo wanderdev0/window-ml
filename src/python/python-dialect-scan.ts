@@ -132,7 +132,7 @@ export const CODEC_ERRORS = ["strict", "ignore", "replace", "backslashreplace", 
  */
 export const SCANS_SETUP = /* python */ `
 def _ml_scans(_restricted, restricted, _kinds):
-    import codecs, dis, opcode, sys, types
+    import codecs, dis, opcode, operator, sys, types
     _views = {}.keys(), {}.values(), {}.items()
     _pairs = type(_views[2])
     _charge, _sized = _restricted.charge, {_t: _t.__len__ for _t in (str, bytes, list, tuple, dict, set, frozenset, range, *map(type, _views))}
@@ -152,9 +152,23 @@ def _ml_scans(_restricted, restricted, _kinds):
             except TypeError:
                 pass
         return 0
-    def _whole(_x):
-        # The number an int argument holds, whatever a subclass of int answers for itself; 0 for anything else, which the method refuses.
-        return int.__add__(_x, 0) if issubclass(type(_x), int) else 0
+    # The library classes a size may have: what each answers is read in C and cannot differ between this check and the call.
+    _np = sys.modules.get("numpy")
+    _whole_types = frozenset(() if _np is None else (_np.ndarray, *(_t for _t in _np.sctypeDict.values() if issubclass(_t, _np.integer))))
+    def _whole(func, _x):
+        # The number the method will read from a size argument. CPython takes the number an int subclass holds and never asks
+        # its __index__. A type with no __index__ is 0: the method raises TypeError. Any other type that has one asks.
+        _t = type(_x)
+        if issubclass(_t, int):
+            return int.__add__(_x, 0)
+        if _t in _whole_types:
+            try:
+                return operator.index(_x)
+            except TypeError:
+                return 0
+        if hasattr(_t, "__index__"):
+            raise restricted.NotInDialect("not in dialect: ." + func.__name__ + "() with a size that is not a plain whole number")
+        return 0
     def _compared(_s, _x, _from=0, _to=None):
         # What a search adds where CPython compares the needle at each place of the text (Objects/stringlib/fastsearch.h): in a
         # short text at every place, in a longer one at those of its last 2,001 places whose last character is the needle's.
@@ -242,9 +256,9 @@ def _ml_scans(_restricted, restricted, _kinds):
             _pay(_size(_x) // ${SCAN_ITEMS_PER_STEP.copy})
     def _width(func, self, args, kwargs):
         # The result is as long as the width says, and never shorter than the receiver.
-        _pay(max(_size(args[0]), _whole(_arg(args, None, 1, ""))) // ${SCAN_ITEMS_PER_STEP.width})
+        _pay(max(_size(args[0]), _whole(func, _arg(args, None, 1, ""))) // ${SCAN_ITEMS_PER_STEP.width})
     def _tabs(func, self, args, kwargs):
-        _s, _tab = args[0], _whole(_arg(args, kwargs, 1, "tabsize", 8))
+        _s, _tab = args[0], _whole(func, _arg(args, kwargs, 1, "tabsize", 8))
         _pay((_size(_s) + _s.count("\t" if type(_s) is str else b"\t") * max(0, _tab)) // ${SCAN_ITEMS_PER_STEP.tabs})
     def _both(func, self, args, kwargs):
         # The set and everything it is compared or merged with.
@@ -260,7 +274,7 @@ def _ml_scans(_restricted, restricted, _kinds):
     def _bits(func, self, args, kwargs):
         _pay(int.bit_length(args[0]) // 8 // ${SCAN_ITEMS_PER_STEP.digits})
     def _to_bytes(func, self, args, kwargs):
-        _pay((int.bit_length(args[0]) // 8 + _whole(_arg(args, kwargs, 1, "length", 1))) // ${SCAN_ITEMS_PER_STEP.digits})
+        _pay((int.bit_length(args[0]) // 8 + _whole(func, _arg(args, kwargs, 1, "length", 1))) // ${SCAN_ITEMS_PER_STEP.digits})
     _codecs, _errors = frozenset(${JSON.stringify(CODECS)}), {_n: codecs.lookup_error(_n) for _n in ${JSON.stringify(CODEC_ERRORS)}}
     # The encodings whose error handling calls the handler for each fault, whatever its name.
     _wide = frozenset(_c for _c in _codecs if _c[-2:] in ("16", "32"))

@@ -91,6 +91,7 @@ const PRICED = {
     "replace by a longer text": ['s = "a" * 200000', 's.replace("b", "cc")', 200000 / PER.item],
     "replace by a shorter text": ['s = "a" * 400000', 's.replace("b", "")', 400000 / PER.replace],
     "join of a list": ['x = ["ab"] * 40000', '",".join(x)', 40000 * SCAN_STEPS_PER_PART + 40000 * 3 / PER.chars],
+    "join of a list of long bytes": ['x = [b"a" * 100000, b"b" * 100000]', 'b",".join(x)', 2 * SCAN_STEPS_PER_PART + 200002 / PER.chars],
     "join of a dict's keys": ['x = {"a" * 100000: 1, "b" * 100000: 2}', '",".join(x)', 2 * SCAN_STEPS_PER_PART + 200002 / PER.chars],
     "join of a set": ['x = {"a" * 100000, "b" * 100000}', '",".join(x)', 2 * SCAN_STEPS_PER_PART + 200002 / PER.chars],
     "join of a view": ['x = {"a" * 100000: 1, "b" * 100000: 2}', '",".join(x.keys())', 2 * SCAN_STEPS_PER_PART + 200002 / PER.chars],

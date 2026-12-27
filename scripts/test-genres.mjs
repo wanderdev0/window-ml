@@ -754,6 +754,7 @@ const GENRES = {
         "python-dialect-library-redteam.test.mjs",
         "python-dialect-library.test.mjs",
         "python-dialect-methods.test.mjs",
+        "python-dialect-size-args.test.mjs",
         "python-dialect-out-args.test.mjs",
         "python-dialect-str-kind.test.mjs",
         "python-dialect-vectors-wasm.test.mjs",
