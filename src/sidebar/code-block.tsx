@@ -319,9 +319,7 @@ export const lnoWidth = (last: number): preact.JSX.CSSProperties | undefined =>
  *  reformatting moves line numbers and a stack trace's whole content is a line number.
  *
  *  Everything the panel's setting and tooltip decide comes in as props (`lineNumbers`, `markTip`), so a page with no
- *  panel draws the same block; `Code` is the panel's, with both filled in.
- *  @gallery refused span {"text":"import os\nfor name in names:\n    os.remove(name)","lang":"python","refused":{"line":3,"col":4,"endLine":3,"endCol":13}}
- *  @gallery refused line {"text":"const a = 1;\nwindow.total = a;\nreturn a;","lang":"javascript","refused":{"line":2,"endLine":2}} */
+ *  panel draws the same block; `Code` is the panel's, with both filled in. */
 export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, refused, templates, onMap, slice, links, lineNumbers = false, markTip, visible: visibleIn }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
     const surface = useContext(ApprovalSurface);
     const visible: MarkForm | undefined = visibleIn ?? (surface ? (lang === "json" ? "json" : "prose") : undefined);
