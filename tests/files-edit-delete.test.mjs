@@ -143,10 +143,10 @@ test("a hidden file answers as one that is not there, under a grant for everythi
     assert.deepEqual(await del(r, a), absent);
     assert.deepEqual(await said(r.hash), [], "nothing was judged");
     policies.removePolicy(rule.id);
-    for (const p of [`attached/${a.id}`, "attached", `attached/${a.id}/`, `attached//${a.id}/f1.txt`, `attached/${a.id}/../${a.id}/f1.txt`, `attached/${a.id}/other.txt`, "agent/f1.txt", `/files//${r.path(a)}`])
+    for (const p of [`attached/${a.id}`, "attached", `attached/${a.id}/`, `attached//${a.id}/f1.txt`, `attached/${a.id}/../${a.id}/f1.txt`, `attached/${a.id}/other.txt`, "agent/f1.txt", `/files/${r.path(a)}`])
         assert.deepEqual(await manage.deleteAttachedForRun(r.hash, p, { deleted: 0 }), absent, p);
     assert.deepEqual(held(r), [a.id]);
-    assert.deepEqual(await manage.deleteAttachedForRun(r.hash, `/files/${r.path(a)}`, { deleted: 0 }), OK);
+    assert.deepEqual(await del(r, a), OK);
 });
 
 test("a file is referenced when a message names its id, and never by the call that is running", T, async () => {

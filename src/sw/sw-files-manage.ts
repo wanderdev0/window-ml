@@ -223,13 +223,12 @@ function refuseRunDelete(runId: string, t: RunDeleteTarget, deleted: number, mom
  * consumer"). Every caller's delete ends here. Judged twice: when asked, and in the task that starts the journal's
  * write, over facts and rules read again. After it, the delete is the person's own, step for step.
  * @param runId the run, from the worker's own record of the call
- * @param path `attached/<handle>/<name>`, with or without `/files/` before it
+ * @param path `attached/<handle>/<name>`, as the reader names it: in its one form, with no `/files/`
  * @param call how many attached files the same call has deleted already, which a refusal says
  */
 export async function deleteAttachedForRun(runId: string, path: string, call: { deleted: number }): Promise<{ ok: FilesDeleted } | RunRefusal> {
-    const rel = path.startsWith("/files/") ? path.slice("/files/".length) : path;
-    if (!isAttachedFilePath(rel)) return { fail: "not-found", message: MANAGE_SENTENCE.missing };
-    const [, handle, name] = rel.split("/") as [string, string, string];
+    if (!isAttachedFilePath(path)) return { fail: "not-found", message: MANAGE_SENTENCE.missing };
+    const [, handle, name] = path.split("/") as [string, string, string];
     const key = `${runId}/${handle}`;
     if (deleting.has(key)) return { fail: "not-found", message: MANAGE_SENTENCE.missing };
     deleting.add(key);
