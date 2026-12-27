@@ -5616,6 +5616,8 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-out .code, .task-out .code > code.hljs { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; overflow: visible; font-size: inherit; }
 .task-out .code, .task-out .r-ts-line, :root[data-codewrap] .task-out .code { white-space: pre; word-break: normal; }
 .task-out .code > code.hljs { display: block; min-width: max-content; }
+/* A phone's row shows the output's last lines only, whole lines clipped at the right; the rest is in the pane. */
+.task-out-peek { max-height: none; overflow: hidden; }
 /* The output box when it holds a sentence (reading, absent, could not read) instead of the task's text: wraps, dimmed. */
 .task-out-note { white-space: normal; font-family: inherit; color: var(--fg-dim); max-height: none; background: var(--panel-2); border-radius: 6px; }
 /* A finger: every control of the output is 44px. */

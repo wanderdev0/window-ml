@@ -29,7 +29,8 @@ import {
     rowKey,
 } from "./task-rows";
 import { type TaskFeed, type TaskRow } from "../contract/contract-debug";
-import { useTaskOutput, TaskOutputState, OUTPUT_WORDS, OutputText } from "./task-output";
+import { useLayout } from "./narrow";
+import { useTaskOutput, TaskOutputState, OUTPUT_WORDS, OutputNote, TaskOutput } from "./task-output";
 
 /** How often the list asks the feed again while it is on screen. The async lane's to change; a push feed replaces it. */
 export const TASK_POLL_MS = 2000;
@@ -234,6 +235,7 @@ const TASK_HIDE_OUTPUT = "Hide this task's output";
 function TaskDetail({ row: r, now, skewMs, output }: { row: TaskRow; now: number; skewMs: number; output: TaskOutputState }) {
     const running = r.status === "running";
     const behind = queuedBehind(r);
+    const phone = useLayout() === "phone";
     const field = (label: string, value: ComponentChildren) => <><dt>{label}</dt><dd>{value}</dd></>;
     return (
         <div class="task-detail">
@@ -247,16 +249,12 @@ function TaskDetail({ row: r, now, skewMs, output }: { row: TaskRow; now: number
                 {r.end && r.end.code != null ? field("Exit code", String(r.end.code)) : null}
             </dl>
             {r.waiting ? <span class="task-mark task-waiting">Result not read yet</span> : null}
-            {!behind && output.kind === "text"
-                ? <OutputText text={output.text} marks={output.marks} earlier={output.earlier} follow={running} />
-                : <>
+            {behind
+                ? <>
                     <h4 class="task-detail-h">Output</h4>
-                    {behind ? <p class="task-out task-out-note">{OUTPUT_WORDS.queued}</p>
-                        : output.kind === "absent" && !output.sentence ? null
-                        : <p class="task-out task-out-note">{output.kind === "loading" ? OUTPUT_WORDS.loading
-                            : output.kind === "absent" ? output.sentence
-                            : output.kind === "error" && output.retrying ? OUTPUT_WORDS.errorRetrying : OUTPUT_WORDS.error}</p>}
-                </>}
+                    <p class="task-out task-out-note">{OUTPUT_WORDS.queued}</p>
+                </>
+                : <TaskOutput name={r.summary} output={output} running={running} phone={phone} />}
         </div>
     );
 }

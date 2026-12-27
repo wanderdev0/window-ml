@@ -1,5 +1,5 @@
 // task-output.test.mjs — a task's output box in its open detail (src/chat/task-output.tsx): what each read sends and
-// keeps, when it asks again, the line times, the "not shown" sentence, the find, and finding a reader's line again
+// keeps, when it asks again, the line times, the "not shown" sentence, the find, a phone's pane, and finding a reader's line again
 // (src/chat/keep-place.ts). docs/spec/CHAT_PAGE.md, "The data: TASK_TAIL".
 "use strict";
 import { test, mock } from "node:test";
@@ -10,6 +10,9 @@ const { JSDOM } = await import("jsdom");
 const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://extension.test/" });
 globalThis.window = dom.window; globalThis.document = dom.window.document; globalThis.Node = dom.window.Node;
 globalThis.NodeFilter = dom.window.NodeFilter; globalThis.ShadowRoot = dom.window.ShadowRoot;
+globalThis.history = dom.window.history;
+globalThis.addEventListener = dom.window.addEventListener.bind(dom.window);
+globalThis.removeEventListener = dom.window.removeEventListener.bind(dom.window);
 globalThis.chrome = { storage: { sync: {}, local: {}, session: {} }, runtime: { sendMessage: (_m, cb) => cb?.({ error: "no worker in this test" }) } };
 const nodeRequire = (await import("node:module")).createRequire(import.meta.url);
 const { h, render } = nodeRequire("preact");
@@ -299,6 +302,111 @@ test("line times: an icon button the find's size, with its name, pressed state a
         assert.match(await tip(), /Click to show/);
         assert.notEqual(drawn(), on, "the glyph says it is off too");
     } finally { ST.showOutTimes.value = true; render(null, root()); }
+});
+
+// --- on a phone: the last lines in the row, the rest in a pane ---
+
+/** The window answers as a phone (narrow, a finger) until `set(false)`; `end` takes the mock away. */
+function asPhone() {
+    let on = true;
+    const listeners = new Set();
+    globalThis.matchMedia = (query) => ({ get matches() { return on && !query.includes("reduced-motion"); }, addEventListener: (_n, f) => listeners.add(f), removeEventListener: (_n, f) => listeners.delete(f) });
+    return { set: (v) => act(async () => { on = v; for (const f of [...listeners]) f(); }), end: () => { delete globalThis.matchMedia; } };
+}
+const pane = () => document.querySelector(".chat-overlay-task");
+const opener = () => root().querySelector(".task-out-open");
+const open = async () => { await act(async () => { opener().click(); }); await flush(); };
+/** Wait for jsdom to go back in its history, which it does on a timer of its own. */
+const until = async (ok, what) => {
+    for (let i = 0; i < 100 && !ok(); i++) await act(async () => { await new Promise((done) => setTimeout(done, 5)); });
+    assert.ok(ok(), what);
+};
+const lines = (from, to) => Array.from({ length: to - from }, (_, i) => `line ${from + i}`).join("\n");
+
+test("phone row: the last lines and one button, with no find and no time switch", async () => {
+    const phone = asPhone();
+    try {
+        await draw({ kind: "text", text: `${lines(0, 20)}\n`, marks: [[0, NOW]] });
+        assert.equal(box().textContent, "line 16\nline 17\nline 18\nline 19\n".trimEnd());
+        assert.deepEqual([...root().querySelectorAll(".task-outwrap button")].map((b) => b.getAttribute("aria-label")), ["Open output"]);
+        sameNode(times(), null);
+        sameNode(root().querySelector(".task-out-find"), null);
+        sameNode(root().querySelector(".r-ts"), null, "no time gutter in the row");
+        sameNode(pane(), null);
+        await draw({ kind: "text", text: "", earlier: true });
+        assert.equal(root().querySelector(".task-out-earlier").textContent, "Earlier output is not shown.", "never an empty frame");
+        await draw({ kind: "loading" });
+        sameNode(opener(), null, "nothing to open yet");
+        assert.match(root().textContent, /Reading output/);
+    } finally { render(null, root()); phone.end(); }
+});
+
+test("phone pane: opens with the whole output and its controls; Escape closes it, returns focus and reaches nothing under it", async () => {
+    const phone = asPhone();
+    let outside = 0;
+    const count = (e) => { if (e.key === "Escape") outside++; };
+    document.addEventListener("keydown", count);
+    try {
+        await draw({ kind: "text", text: lines(0, 20), marks: [[0, NOW]] });
+        await open();
+        assert.equal(pane().getAttribute("aria-label"), "Task output");
+        assert.equal(pane().querySelector(".chat-overlay-name").textContent, "x", "the task's summary");
+        assert.ok(pane().querySelector(".task-outbox .task-out").textContent.includes("line 0line 1"), "from the first line");
+        assert.ok(pane().querySelector(".task-out-times") && pane().querySelector(".task-out-find"));
+        assert.equal(document.activeElement.getAttribute("aria-label"), "Close");
+        await act(async () => { pane().querySelector(".task-out-find").click(); }); await flush();
+        await key(pane().querySelector(".r-find-q"), "Escape"); await flush();
+        sameNode(pane().querySelector(".r-find"), null, "Escape in the find closes the find");
+        assert.ok(pane(), "and the pane stays");
+        await key(pane().querySelector(".task-out"), "Escape");
+        sameNode(pane(), null);
+        sameNode(document.activeElement, opener());
+        assert.equal(outside, 0);
+        await until(() => !window.history.state?.mlPane, "the pane's history entry is taken away");
+    } finally { document.removeEventListener("keydown", count); render(null, root()); phone.end(); }
+});
+
+test("phone pane: Back and the close button close it, each returning focus", async () => {
+    const phone = asPhone();
+    try {
+        await draw({ kind: "text", text: "a" });
+        await open();
+        assert.ok(window.history.state.mlPane, "an entry of its own for Back to take");
+        await act(async () => { window.history.back(); });
+        await until(() => !pane(), "Back closes the pane");
+        sameNode(document.activeElement, opener());
+        await open();
+        await act(async () => { pane().querySelector("[aria-label='Close']").click(); });
+        sameNode(pane(), null);
+        sameNode(document.activeElement, opener());
+        await until(() => !window.history.state?.mlPane, "closing by the button takes the entry away");
+    } finally { render(null, root()); phone.end(); }
+});
+
+test("phone pane: live lines keep arriving, a failed read leaves it open, and a turned screen does not close it", async () => {
+    const phone = asPhone();
+    let answer = running({ text: "one", rev: "r1" });
+    const t = await openDetail(() => answer);
+    try {
+        await open();
+        const out = () => pane().querySelector(".task-outbox .task-out");
+        assert.equal(out().textContent, "one");
+        answer = running({ text: "one\ntwo", rev: "r2" });
+        await t.tick(1000);
+        assert.equal(out().textContent, "one\ntwo");
+        assert.equal(box().textContent, "one\ntwo", "and in the row behind");
+        answer = null;
+        await t.tick(1000);
+        assert.match(pane().textContent, /Could not read the output; trying again\./);
+        answer = running({ text: "three", rev: "r3" });
+        await t.tick(1000);
+        assert.equal(out().textContent, "three");
+        await phone.set(false);
+        assert.equal(out().textContent, "three");
+        await act(async () => { pane().querySelector("[aria-label='Close']").click(); });
+        sameNode(pane(), null);
+        assert.ok(root().querySelector(".task-out-find"), "wide now: the box, with its controls, in the row");
+    } finally { t.end(); phone.end(); }
 });
 
 // --- finding a line again in replaced output ---

@@ -1252,6 +1252,13 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-overlay-ctl .hbtn { color: var(--fg); min-width: 34px; min-height: 34px; }
 .chat-overlay-notice { flex: none; padding: 6px 14px; font-size: .88em; color: var(--fg-dim); background: color-mix(in srgb, var(--panel) 80%, transparent); }
 .chat-overlay-body { flex: 0 1 auto; align-self: center; box-sizing: border-box; max-width: min(1100px, calc(100vw - 64px)); min-height: 0; overflow: auto; margin: 16px 32px 24px; padding: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; color: var(--fg); }
+/* A TASK'S OUTPUT PANE on a phone (src/chat/task-output.tsx): over the session summary's dialog (z-index 80) as well as
+   the tasks page, the body filling the window so the output is the one thing that scrolls. */
+.chat-lightbox.chat-overlay-task { z-index: 85; }
+.chat-overlay-task .chat-overlay-body { flex: 1 1 0; align-self: stretch; display: flex; flex-direction: column; max-width: none; margin: 8px 8px calc(8px + env(safe-area-inset-bottom)); overflow: hidden; }
+.chat-overlay-task .task-outwrap, .chat-overlay-task .task-outbox { flex: 0 1 auto; min-height: 0; }
+.chat-overlay-task .task-outbox { display: flex; flex-direction: column; }
+.chat-overlay-task .task-outbox > .task-out { flex: 0 1 auto; min-height: 0; max-height: none; }
 .chat-preview-note { margin: 4px 2px; color: var(--fg-dim); overflow-wrap: anywhere; }
 .chat-preview-lines { margin: 0; white-space: pre; font-family: var(--mono); }
 .chat-preview-rendered { overflow: auto; }

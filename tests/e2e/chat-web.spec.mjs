@@ -4535,12 +4535,18 @@ for (const timed of [false, true]) {
     });
 }
 
-test("task output in the session window: Escape closes the find and leaves the window and the detail", async () => {
+test("task output on a phone: the row has the last lines, the pane has the find; Escape and Back close it and nothing under it", async () => {
     const { page, errors } = await open(PHONE, `#s=${encodeURIComponent(WAITING)}`, null, true);
     await setBackground(page, WAITING, { running: 2, waiting: 0 });
     await page.locator(".tasks-pill").click();
     await page.locator('.sum-tasks .task-row[data-task="t2"] .task-disc').click();
     await expect(page.locator(".task-out")).toContainText("fold 2/5");
+    await expect(page.locator(".task-out-find, .task-out-times")).toHaveCount(0);
+    const opener = page.getByRole("button", { name: "Open output" });
+    expect((await opener.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await opener.click();
+    const pane = page.getByRole("dialog", { name: "Task output" });
+    await expect(pane.getByRole("button", { name: "Close", exact: true })).toBeFocused();
     for (const control of [page.locator(".task-out-find"), page.locator(".task-out-times")]) {
         const r = await control.boundingBox();
         expect(r.height).toBeGreaterThanOrEqual(44);
@@ -4551,6 +4557,15 @@ test("task output in the session window: Escape closes the find and leaves the w
     for (const b of await page.locator(".task-outwrap .r-find button").all()) expect((await b.boundingBox()).height).toBeGreaterThanOrEqual(44);
     await page.keyboard.press("Escape");
     await expect(page.locator(".r-find")).toHaveCount(0);
+    await expect(pane).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(pane).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    await expect(page.locator(".sum-tasks .task-out")).toBeVisible();
+    await opener.click();
+    await expect(pane).toBeVisible();
+    await page.goBack();
+    await expect(pane).toHaveCount(0);
     await expect(page.locator(".sum-tasks .task-out")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.locator(".sum-tasks")).toHaveCount(0);

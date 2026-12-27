@@ -1,14 +1,17 @@
 // task-output.tsx — a task's output in its open detail: the reads that feed it (TASK_TAIL) and the box that draws it. docs/spec/CHAT_PAGE.md, "The data: TASK_TAIL".
 
+import type { ComponentChildren } from "preact";
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { readMarks, type TimeMark } from "../agent/kept-output";
 import { TaskTailText, type TaskRow, type TaskTailAnswer } from "../contract";
-import { IconSearch, IconTimer } from "../sidebar/icons";
+import { Portal } from "../sidebar/dialog";
+import { IconClose, IconExpand, IconSearch, IconTimer } from "../sidebar/icons";
 import { services } from "../sidebar/services";
 import { codeLineNumbers, OUTTS_KEY, showOutTimes } from "../sidebar/store";
 import { revealSideways, TimedOutput, useFind } from "../sidebar/transcript/render-panel";
 import { cursorTip, cursorTipOn } from "../sidebar/ui-kit";
 import { keepMatch, restorePlace, takePlace, type Place } from "./keep-place";
+import { OverlayShell } from "./overlay-shell";
 import { rowKey } from "./task-rows";
 
 /** How often the open detail asks for the task's output again while it is on screen and the task runs. A push feed replaces it. */
@@ -90,6 +93,104 @@ export const OUTPUT_WORDS = { queued: "Nothing of it has run yet.", loading: "Re
 
 /** What the box says above an output that does not reach back to the start. */
 export const EARLIER_WORDS = "Earlier output is not shown.";
+
+/**
+ * The box's place when there is no text to draw: the reading or failed-read words, or the executor's own sentence. Nothing for an empty sentence.
+ * @group chat
+ * @gallery {"output":{"kind":"loading"}}
+ */
+export function OutputNote({ output }: { output: Exclude<TaskOutputState, { kind: "text" }> }) {
+    if (output.kind === "absent" && !output.sentence) return null;
+    return <p class="task-out task-out-note">{output.kind === "loading" ? OUTPUT_WORDS.loading
+        : output.kind === "absent" ? output.sentence
+        : output.retrying ? OUTPUT_WORDS.errorRetrying : OUTPUT_WORDS.error}</p>;
+}
+
+/** How many of the output's last lines a phone's row shows. */
+export const PEEK_LINES = 4;
+
+/** The last {@link PEEK_LINES} lines of `text`, a final newline not counted as a line. */
+const lastLines = (text: string): string => text.replace(/\n$/, "").split("\n").slice(-PEEK_LINES).join("\n");
+
+let panes = 0;   // state: plumbing — numbers each pane's history entry
+
+/**
+ * The page-wide pane a phone reads a task's output in: the task's summary, a close button, and the output. Esc, Back and
+ * the close button ask `onClose`. It puts one history entry under itself, so Back closes it and not the view beneath,
+ * and takes the entry away when closed another way.
+ */
+function OutputPane({ name, onClose, children }: { name: string; onClose: () => void; children: ComponentChildren }) {
+    const closeButton = useRef<HTMLButtonElement>(null);
+    const ask = useRef(onClose);   // state: plumbing — the latest `onClose`, for the listeners added once
+    ask.current = onClose;
+    useLayoutEffect(() => {
+        const mark = ++panes;
+        history.pushState({ mlPane: mark }, "");
+        const ours = () => history.state?.mlPane === mark;
+        const onPop = () => { if (!ours()) ask.current(); };
+        // Capture, and stopped here: a dialog or a sheet under the pane listens for Escape too and would close with it.
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== "Escape") return;
+            // An open find takes its own Escape first (OutputText).
+            if ((e.target as Element).closest?.(".task-outwrap")?.querySelector(".r-find")) return;
+            e.preventDefault(); e.stopPropagation();
+            ask.current();
+        };
+        addEventListener("popstate", onPop);
+        addEventListener("keydown", onKey, true);
+        closeButton.current?.focus();
+        return () => {
+            removeEventListener("popstate", onPop);
+            removeEventListener("keydown", onKey, true);
+            if (ours()) history.back();
+        };
+    }, []);
+    return (
+        <OverlayShell cls="chat-overlay-task" label="Task output" name={name} onClose={onClose}
+            controls={<button ref={closeButton} type="button" class="hbtn" aria-label="Close" {...cursorTipOn("Close (Esc)")} onClick={onClose}><IconClose /></button>}>
+            {children}
+        </OverlayShell>
+    );
+}
+
+/**
+ * A task's output where its detail stands. On a wide or mouse-driven window, the box ({@link OutputText}), or the "Output"
+ * heading over the sentence that stands for it. On a phone, the
+ * last {@link PEEK_LINES} lines and one button that opens the box in a pane over the page, where its find and time switch
+ * are. An open pane stays open if the window stops being a phone's (a rotated screen).
+ * @param name the task's summary, the pane's title; from outside, so a text node only
+ * @param phone the window has the phone layout (narrow.ts `useLayout`)
+ * @group chat
+ * @gallery none draws by the window's layout; `TaskRowView`'s detail variants draw the box
+ */
+export function TaskOutput({ name, output, running, phone }: { name: string; output: TaskOutputState; running: boolean; phone: boolean }) {
+    const [open, setOpen] = useState(false);
+    const opener = useRef<HTMLButtonElement>(null);
+    const box = output.kind === "text"
+        ? <OutputText text={output.text} marks={output.marks} earlier={output.earlier} follow={running} />
+        : null;
+    const note = output.kind === "text" ? null : <OutputNote output={output} />;
+    if (!phone && !open) return box ?? <><h4 class="task-detail-h">Output</h4>{note}</>;
+    const close = () => { cursorTip.value = null; setOpen(false); opener.current?.focus({ preventScroll: true }); };
+    return (
+        <div class="task-outwrap">
+            <div class="task-out-head">
+                <h4 class="task-detail-h">Output</h4>
+                {output.kind === "text" || open ? (
+                    <button ref={opener} type="button" class="tt hbtn task-out-btn task-out-open" aria-label="Open output" aria-haspopup="dialog" aria-expanded={open}
+                        {...cursorTipOn("Open the output")} onClick={() => { cursorTip.value = null; setOpen(true); }}><IconExpand /></button>
+                ) : null}
+            </div>
+            {output.kind !== "text" ? note
+                : <div class="task-outbox">
+                    {output.text
+                        ? <div class="task-out task-out-peek"><TimedOutput text={lastLines(output.text)} visible="prose" /></div>
+                        : output.earlier ? <p class="task-out-earlier">{EARLIER_WORDS}</p> : null}
+                </div>}
+            {open ? <Portal><OutputPane name={name} onClose={close}>{box ?? note}</OutputPane></Portal> : null}
+        </div>
+    );
+}
 
 /**
  * A task's output as typed (an http(s) address a link, a control, direction or invisible character its marker), in a box that follows its newest line while the task runs unless the person scrolled up in it.
