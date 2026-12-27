@@ -74,10 +74,10 @@ export const isolatedMembers = (b: IsolatedBindings): string[] =>
 
 // Live console lines, keyed by the call's nonce: the user-script world posts them through `onUserScriptMessage`, which
 // only a world this extension configured can reach. The nonce is the second check, the tab the first.
-const isoStreams = new Map<string, { tabId: number; push: (text: string, ts?: number) => void }>();   // state: plumbing — one in-flight call each
+const isoStreams = new Map<string, { tabId: number; push: (text: string, ts?: number) => void; onCovered?: () => void }>();   // state: plumbing — one in-flight call each
 
 /** One in-flight user-script exec that may ask the worker for pointer reads: where it runs, and its server. */
-interface IsoCall { tabId: number; documentId: string; worldId: string; serve: (req: unknown) => Promise<IsoAnswer> }
+interface IsoCall { tabId: number; documentId: string; worldId: string; serve: (req: unknown) => Promise<IsoAnswer>; onCovered?: () => void }
 // Keyed by the call's nonce, set for the call and deleted when it ends: a request after that, or under another call's
 // nonce, finds nothing. Only `onUserScriptMessage` reaches it, which the page's world cannot send on.
 const isoCalls = new Map<string, IsoCall>();   // state: plumbing — one in-flight call each
@@ -96,7 +96,7 @@ export function onIsolatedMessage(msg: unknown, sender: chrome.runtime.MessageSe
         const s = isoStreams.get(m.nonce);
         if (!s || sender.tab?.id !== s.tabId || sender.frameId !== 0) return false;
         // Privacy mode: a world on a tab covered while it runs streams nothing more to the run (its result is dropped too).
-        if (coveredNow(s.tabId)) return false;
+        if (coveredNow(s.tabId)) { s.onCovered?.(); return false; }
         s.push(m.text, typeof m.ts === "number" ? m.ts : undefined);
         return false;
     }
@@ -107,14 +107,14 @@ export function onIsolatedMessage(msg: unknown, sender: chrome.runtime.MessageSe
     const world = (sender as { userScriptWorldId?: string }).userScriptWorldId;
     if (!c || sender.tab?.id !== c.tabId || sender.frameId !== 0 || sender.documentId !== c.documentId || (world !== undefined && world !== c.worldId)) return false;
     // Privacy mode: a world on a tab covered while it runs is served nothing more (no pointer, no ml.sh, no ml.fs).
-    void tabCovered(c.tabId).then((covered) => covered ? { error: PRIVACY_REFUSAL } : c.serve(m.req))
+    void tabCovered(c.tabId).then((covered) => { if (!covered) return c.serve(m.req); c.onCovered?.(); return { error: PRIVACY_REFUSAL }; })
         .then(sendResponse, (e) => sendResponse({ error: (e as Error)?.message || String(e) }));
     return true;
 }
 
 /** What a leased call adds (sw-exec-task.ts): the tag its wrapper's sourceURL carries, by which a cancel tells its frames
  *  from the page's, and who is told the CDP world's context once it exists. */
-export interface IsoLeaseHooks { tag?: string; onContext?: (id: number) => void; stopped?: () => boolean }
+export interface IsoLeaseHooks { tag?: string; onContext?: (id: number) => void; stopped?: () => boolean; onCovered?: () => void }
 
 /** The comment that names a call's script `wml-exec-<tag>`, ending its source; none without a tag. */
 const sourceUrlTail = (tag: string | undefined): string => (tag ? `\n//# sourceURL=${execSourceUrl(tag)}` : "");
@@ -347,8 +347,8 @@ export async function runInUserScriptWorld(tabId: number, documentId: string, ru
     const us = chrome.userScripts;
     const worldId = `wml-${runId}`;
     const n = nonce();
-    if (onStream) isoStreams.set(n, { tabId, push: onStream });
-    if (serve) isoCalls.set(n, { tabId, documentId, worldId, serve });
+    if (onStream) isoStreams.set(n, { tabId, push: onStream, onCovered: hooks.onCovered });
+    if (serve) isoCalls.set(n, { tabId, documentId, worldId, serve, onCovered: hooks.onCovered });
     const stream = onStream ? `chrome.runtime.sendMessage({ type: "ISO_EXEC_STREAM", nonce: ${JSON.stringify(n)}, text: __t, ts: __ts })` : "";
     const ask = serve ? `((req) => chrome.runtime.sendMessage({ type: "ISO_EXEC_ASK", nonce: ${JSON.stringify(n)}, req }))` : "";
     const run = async (inner: string): Promise<unknown> => {
@@ -409,7 +409,7 @@ export async function runInCdpWorld(tabId: number, documentId: string, runId: st
         if (!m || m.nonce !== n) return;
         // Privacy mode: nothing more is streamed or served to a world whose tab was covered while it ran (gate 2 is
         // letting go of the debugger, which ends it).
-        if (coveredNow(tabId)) return;
+        if (coveredNow(tabId)) { hooks.onCovered?.(); return; }
         if (typeof m.text === "string" && m.text && onStream) { onStream(m.text, m.ts); return; }
         // A pointer read: answered into the same world, by context id, so nothing else sees it. A late answer (the world
         // gone with its document) fails quietly.
@@ -542,8 +542,8 @@ export async function runIsolatedExec(o: {
     const renderIn = execIn(o.js, true);
     // Privacy mode (PRIVACY_MODE.md, gate 4), judged by the run and not by its tab alone: refused before anything is read
     // for the world or sent to the tab.
-    const refused = async (): Promise<{ result: string; renderIn: RenderDescriptor } | null> =>
-        await runCovered(o.runId, o.tabId) ? { result: privacyRefusal("isolated-exec", { tabId: o.tabId, runId: o.runId }), renderIn } : null;
+    const refused = async (was = false): Promise<{ result: string; renderIn: RenderDescriptor } | null> =>
+        was || await runCovered(o.runId, o.tabId) ? { result: privacyRefusal("isolated-exec", { tabId: o.tabId, runId: o.runId }), renderIn } : null;
     const before = await refused();
     if (before) return before;
     const b: IsolatedBindings = { reads: o.reads, ...(o.sh && o.serve ? { sh: true } : {}), ...(o.tasks && o.serve ? { tasks: true } : {}), ...(o.fs && o.serve ? { fs: true } : {}), ...(o.view && o.serve ? { view: true } : {}), ...(o.dynamicTools && o.serve ? { dynamicTools: true } : {}) };
@@ -557,13 +557,27 @@ export async function runIsolatedExec(o: {
     }
     const { code, templates } = execSource(o.js, true);
     const serve = o.reads.some((r) => r.error === undefined) || b.sh || b.tasks || b.fs || b.view || b.dynamicTools ? o.serve : undefined;
+    // One judgement that found the run covered drops the result, even when the cover has ended by then: the value cannot be
+    // told apart from what was read under cover. Later calls and lines are judged afresh.
+    let wasCovered = false;
+    const covered = async (): Promise<boolean> => {
+        const c = await runCovered(o.runId, o.tabId);
+        if (c) wasCovered = true;
+        return c;
+    };
     // Each call the script makes to the worker is judged by the run too, on both routes.
-    const judged = serve && (async (req: unknown): Promise<IsoAnswer> => await runCovered(o.runId, o.tabId) ? { error: PRIVACY_REFUSAL } : serve(req));
-    const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.stopped ? { stopped: o.stopped } : {}) };
-    const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, judged, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, judged, hooks);
+    const judged = serve && (async (req: unknown): Promise<IsoAnswer> => await covered() ? { error: PRIVACY_REFUSAL } : serve(req));
+    // And each console line, at its delivery: one chain a call, so the lines keep their order and none comes after the result.
+    let lines: Promise<void> = Promise.resolve();
+    const onStream = o.onStream && ((text: string, ts?: number): void => {
+        lines = lines.then(async () => { if (!await covered()) o.onStream!(text, ts); }).catch(() => { /* a sink that throws loses its line */ });
+    });
+    const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.stopped ? { stopped: o.stopped } : {}), onCovered: () => { wasCovered = true; } };
+    const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, onStream, judged, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, onStream, judged, hooks);
+    await lines;
     // A tab covered while the world ran: its result is dropped. The script itself is not stopped (a user-scripts world
     // cannot be, from outside; the CDP world ends when gate 2 lets go of the debugger), but nothing it found reaches the run.
-    const after = await refused();
+    const after = await refused(wasCovered);
     if (after) return after;
     const note = `${templates.length ? `${TEMPLATE_AS_STRING_NOTE}\n` : ""}(Ran in an isolated world because ${WHY[o.reason]}: it shares the page's DOM (clicks and reads work), but the page's own scripts and globals are not visible there; ml has only ${isolatedMembers(b).map((m) => `ml.${m}`).join(", ")}, and ml.queryAll does not cross closed shadow roots. If the page behaved differently, read what you need in a read-only exec and act in the next.)`;
     // A page global's miss, where the call could have run in the page's world: the one line that says how.

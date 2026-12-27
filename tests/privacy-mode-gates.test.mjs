@@ -110,6 +110,7 @@ test("gate 4: ISO_EXEC_ASK and ISO_EXEC_STREAM from a world on a tab covered whi
         const ask = async () => { let got; const keep = onIsolatedMessage({ type: "ISO_EXEC_ASK", nonce, req: { q: 1 } }, sender, (r) => { got = r; }); await flush(); return { keep, got }; };
         seen.before = await ask();
         onIsolatedMessage({ type: "ISO_EXEC_STREAM", nonce, text: "before" }, sender);
+        await flush();   // a line is judged at its delivery: this one is delivered before the switch
         await setSwitch(on([7]));
         seen.after = await ask();
         onIsolatedMessage({ type: "ISO_EXEC_STREAM", nonce, text: "after" }, sender);
