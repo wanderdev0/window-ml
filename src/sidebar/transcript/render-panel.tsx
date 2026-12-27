@@ -657,8 +657,18 @@ function CodeTools({ ctx, lang, src }: { ctx: CodeCtx; lang: string; src: string
     // corner card would either do nothing or replace what they were reading. Explain stays, because
     // understanding the code IS what that card is for.
     const python = lang === "python" && surface.value !== "card" && services().bench;
+    // On a narrow screen the block's first line keeps clear of the toolbar (sidebar.css), which needs its width: it
+    // differs by language, and changes as a button's words do.
+    const bar = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const el = bar.current;
+        if (!el || typeof ResizeObserver === "undefined") return;
+        const seen = new ResizeObserver(() => el.parentElement?.style.setProperty("--code-tools-w", `${el.offsetWidth}px`));
+        seen.observe(el);
+        return () => seen.disconnect();
+    }, []);
     return (
-        <div class="code-tools" data-rev={rv}>
+        <div class="code-tools" data-rev={rv} ref={bar}>
             {flash ? <span class="code-tools-flash">{flash}</span> : null}
             {/* One button, two roles. Before there are notes it ASKS; once they exist there is nothing
                 left to ask, so it becomes the show/hide the notes need. */}

@@ -4360,6 +4360,13 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
     opacity: 0.35; transition: opacity 0.15s ease;
 }
 .code-block:hover .code-tools, .code-tools:focus-within { opacity: 1; }
+/* Narrow, the toolbar would lie over the end of the first line. A float the toolbar's size sits in that corner of the
+   code instead, so the first line wraps short of it and a short line stays one line high. With wrapping off the engine
+   does not move an unwrapped line clear of a float, so there the box is a strip of its own above the code. */
+@media (max-width: 500px) {
+    .code-tools ~ pre.code > code.hljs::before { content: ""; float: right; width: var(--code-tools-w, 0px); height: 1em; }
+    :root[data-codewrap="off"] .code-tools ~ pre.code > code.hljs::before { float: none; display: block; height: 1.45em; }
+}
 /* `.code-body`: the code part of a block that REVISES another call (CodeBody), the positioning box for `.code-tools`
    so the toolbar sits over the code and not over the REVISES header above it. */
 .code-body { position: relative; }
