@@ -287,6 +287,14 @@ test("the JSON export carries the deleted records in deletedFiles, to its schema
     assert.deepEqual(out.session.deletedFiles, [gone("b000001")]);
     const schema = JSON.parse(readFileSync(new URL("../docs/spec/export.schema.json", import.meta.url), "utf8"));
     assert.deepEqual(validateSchema(out, schema), []);
+    // UPGRADE: an export written when the person was the only one who could delete, and one from before the field, still fit.
+    const older = structuredClone(out), oldest = structuredClone(out);
+    older.session.deletedFiles = [{ id: "b000001", name: "b000001.csv", size: 900, turn: 1, at: 1798207380000, by: "person" }];
+    delete oldest.session.deletedFiles;
+    for (const doc of [older, oldest]) assert.deepEqual(validateSchema(doc, schema), []);
+    const both = await exported(lists([gone("b000001"), gone("b000003", { by: "run" })]));
+    assert.deepEqual(both.session.deletedFiles.map((d) => d.by), ["person", "run"]);
+    assert.deepEqual(validateSchema(both, schema), []);
     // A record that does not fit the published type is left out whole; the good one beside it stays.
     const misfits = [null, "x", {}, ...Object.entries({ id: ["", 7, undefined], name: [7, undefined], size: ["900", -1, 1.5, NaN, undefined], turn: [0, -1, 1.5, "1", undefined], at: ["now", NaN, Infinity, 8.64e15 + 1, undefined], by: ["model", undefined] })
         .flatMap(([k, vs]) => vs.map((v) => gone("b000002", { [k]: v })))];

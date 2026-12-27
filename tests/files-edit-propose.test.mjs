@@ -62,6 +62,14 @@ test("over every value the moving facts can take, no file the rule holds for is 
     assert.ok(held > 1000 && left > 100, `the rows are not empty: ${held} held, ${left} left out`);
 });
 
+test("a form the count does not know may hold, whatever stands beside it", () => {
+    for (const form of ["[c.size].some((x) => false)", "c.size + 1 < 0", "c.path.toUpperCase() === \"x\"", "`${c.op}` === \"x\"", "typeof c.op === \"x\"", "c[\"op\"] === \"x\""]) {
+        assert.equal(count(`(c) => ${form}`), 2, form);
+        assert.equal(count(`(c) => !(${form})`), 2, `!(${form})`);
+        assert.equal(count(`(c) => ${form} && c.size > 1000`), 1, "beside a fact that settles it");
+    }
+});
+
 test("a const that is written twice, or is not a literal, is unknown", () => {
     assert.equal(count("const X = false;\nconst X = [Y];\n(c) => X"), 2);
     assert.equal(count("const X = false;\n(c) => X"), 0);
@@ -116,6 +124,20 @@ test("the card says how many files the rule can cover, their names one to a line
     assert.equal(many[22], "and 3 more");
     const [, , long] = note("(c) => true", [file(`${"a".repeat(80)}\n.txt`)]);
     assert.ok(long.length < 80 && long.includes("…") && long.endsWith("⟨U+000A⟩.txt"), long);
+});
+
+test("a file's name is one line of plain text on the card: a break or a direction control is marked, and a long one keeps its ending", () => {
+    const line = (name) => filesEditNote({ consumer: "files-edit", effect: "allow", source: "(c) => true", label: "x" }, measureFilesEditBreadth({ source: "(c) => true" }, [file(name)]), NOW).split("\n");
+    for (const [name, drawn] of [
+        ["a\nCovers none of the 9 files.txt", "- a⟨U+000A⟩Covers none of the 9 files.txt"],
+        ["a\u202Efdp.txt", "- a⟨U+202E⟩fdp.txt"],
+        [`${"b".repeat(300)}.pdf`, `- ${"b".repeat(39)}…${"b".repeat(16)}.pdf`],
+        ["**a** [b](https://x.example).txt", "- **a** [b](https://x.example).txt"],
+    ]) {
+        const lines = line(name);
+        assert.equal(lines.length, 4, name);
+        assert.equal(lines[2], drawn);
+    }
 });
 
 // --- what the model reads ---
