@@ -6,16 +6,15 @@
 // `ml.table("@tool:abc1234")`, because that is where a model puts a reference it means as data.
 // Accommodate what they write.
 //
-// A LEXICAL pass, not an AST one, and that is forced rather than chosen: `@tool:abc` is not valid
-// JavaScript, so a parser cannot find it — a parser can only find syntax it accepts. This is the same
-// reason the C preprocessor runs as a separate pass before the compiler ever sees the file. It also
-// inherits the preprocessor's central rule: a macro does NOT expand inside a string literal. `#define FOO 1`
-// leaves `printf("FOO")` alone, and the single most likely place a model writes a pointer is inside a log
-// line it is printing.
+// JavaScript's own parser finds them. `@tool:abc` is not valid JavaScript, so acorn is given one addition: a pointer
+// where a token may start is read as a name. Whether a `/` starts a regex or divides depends on the whole grammar
+// before it, so nothing short of a parser can say where a regex literal stands. The macro keeps the C preprocessor's
+// central rule: it does NOT expand inside a string literal. `#define FOO 1` leaves `printf("FOO")` alone, and the
+// single most likely place a model writes a pointer is inside a log line it is printing.
 //
-// The AST does get a job — verifying. After expansion the source IS parseable, so a caller can hand the
-// result to acorn and refuse to run something we mangled, which is a check the un-expanded source could
-// never have had.
+// A script the parser refuses does not run. The pointers read before its error are expanded, so the engine meets the
+// same error at the same place; the ones after it are left as written.
+import { Parser, tokTypes, type Options } from "acorn";
 import { TOKEN_HEX_SRC, TOOL_NAME_SRC } from "./token-id";
 import type { RenderDescriptor } from "../contract/contract-render";
 
@@ -48,126 +47,31 @@ export function pointerEnd(src: string, at: number): number | null {
     return REF.test(src) ? REF.lastIndex : null;
 }
 
-/** Words after which an expression begins, so a `/` starts a regex literal. */
-const BEFORE_EXPRESSION = new Set(["return", "typeof", "instanceof", "in", "void", "delete", "throw", "new", "case", "extends", "await", "yield"]);
-/** Words after which a statement or a block begins. */
-const BEFORE_STATEMENT = new Set(["do", "else", "try", "finally", "catch"]);
-/** Words after which a `{` opens a pattern, which closes as an object does. */
-const DECLARES = new Set(["const", "let", "var"]);
-/** Statements a line break ends, with or without a label. */
-const JUMPS = new Set(["break", "continue", "debugger"]);
-/** Words whose parenthesis is a head, with a statement after it: `if (x) /re/.test(s)`. */
-const HEADS = new Set(["if", "while", "for", "with"]);
-const WORD = /[\p{ID_Continue}$\u200c\u200d]+/uy;
-
-/** An open bracket of the code. */
-interface Frame {
-    kind: "template" | "block" | "object" | "(" | "[";
-    /** For a brace, whether a value ends where it closes: an object, or the body of a function or class that is an expression. */
-    value?: boolean;
-    /** For a parenthesis, the `if`, `while`, `for` or `with` it is the head of. */
-    head?: string;
-    /** The `?` in it whose `:` has not come. */
-    ternaries: number;
-    /** The `function` or `class` in it whose body has not opened, and whether it is an expression. */
-    pending?: { value: boolean } | undefined;
-}
+/** What the extension below uses of acorn's parser, which its published types leave out. */
+interface Reader { pos: number; input: string; getTokenFromCode(code: number): unknown; finishToken(type: unknown, value: unknown): unknown; updateContext(prev: unknown): void }
 
 /**
- * What the code before a place ends in, which decides whether a `/` there starts a regex literal or divides. Fed each token
- * of the code in turn, comments and spacing left out. It knows statements from expressions, and no more of the grammar.
+ * Acorn's parser with a pointer in code read as one name. Only the parser knows where a regex literal, a template's text or
+ * a comment stands, so one written in any of those is never seen here.
+ * @param found called with the offsets of each pointer, in the order the parser reaches them
  */
-class Before {
-    /** The last token: a punctuator, a word, or "value". Where a statement begins it is ";", where an expression does "(". */
-    private last = ";";
-    /** Whether the last token ends a value, so a `/` after it divides. */
-    private value = false;
-    /** Whether a value stood before the last punctuator. */
-    private wasValue = false;
-    private readonly frames: Frame[] = [{ kind: "block", ternaries: 0 }];
-
-    private get frame(): Frame { return this.frames[this.frames.length - 1]; }
-
-    /** Whether a `/` here starts a regex literal. */
-    get regex(): boolean { return !this.value && (BEFORE_EXPRESSION.has(this.last) || BEFORE_STATEMENT.has(this.last) || this.last === "=>" || "([;,=:!&|?+-*/%~^<>".includes(this.last)); }
-
-    /** Whether the brace that closes here is the end of a template's `${`. */
-    get inTemplate(): boolean { return this.frame.kind === "template"; }
-
-    /** A string, a template, a regex or an expanded pointer. */
-    literal(): void { this.last = "value"; this.value = true; }
-
-    /** A template's `${`: an expression begins. */
-    interpolation(): void { this.frames.push({ kind: "template", ternaries: 0 }); this.begin("("); }
-
-    /** The `}` of a template's `${`: back in the template's text. */
-    endInterpolation(): void { this.frames.pop(); }
-
-    private begin(as: ";" | "("): void { this.last = as; this.value = false; }
-
-    word(w: string): void {
-        // `a.return / 2` and `a.#if() / 2` read a property, and `const of` names a variable.
-        if (this.last === "." || this.last === "#" || (DECLARES.has(this.last) && w !== "in")) return this.literal();
-        // The label of a `break` or a `continue`: the statement still ends at the line break.
-        if (JUMPS.has(this.last)) return;
-        // `for await (…)` is a `for` head.
-        if (w === "await" && this.last === "for") return;
-        // One where a statement begins is a declaration; one after a value begins a statement on a new line.
-        if (w === "function" || w === "class") {
-            this.frame.pending = { value: !this.value && this.last !== ";" && !BEFORE_STATEMENT.has(this.last) && this.last !== "async" };
+export function pointerParser(found?: (start: number, end: number) => void): typeof Parser {
+    return Parser.extend((Base) => class extends (Base as unknown as new (...a: unknown[]) => Reader) {
+        override getTokenFromCode(c: number): unknown {
+            const end = c === 64 ? pointerEnd(this.input, this.pos) : null;   // "@"
+            if (end === null) return super.getTokenFromCode(c);
+            found?.(this.pos, end);
+            this.pos = end;
+            return this.finishToken(tokTypes.name, "pointer");
         }
-        const of = w === "of" && this.value && this.frame.head === "for";
-        // `async` is a value by itself; before `function` it leaves the function what it was.
-        if (w === "async" && !this.value && this.last !== ";") { this.last = "async expression"; this.value = false; return; }
-        this.last = of ? "(" : w;
-        this.value = !of && w !== "async" && !BEFORE_EXPRESSION.has(w) && !BEFORE_STATEMENT.has(w);
-    }
 
-    /** A line break, which ends a `break`, a `continue`, a `debugger`, a `return` or a `yield` standing before it. */
-    line(): void { if (JUMPS.has(this.last) || this.last === "return" || this.last === "yield") this.begin(";"); }
-
-    /** One character of punctuation other than a template's own. */
-    punctuator(c: string): void {
-        const f = this.frame;
-        if (c === "{") return this.open();
-        if (c === "}" || c === ")" || c === "]") {
-            if (this.frames.length > 1) this.frames.pop();
-            if (c === "}" ? f.value : !f.head) return this.literal();
-            return this.begin(";");
-        }
-        // `a++ / 2` divides: after a value, `++` and `--` leave one.
-        if ((c === "+" || c === "-") && this.last === c && this.wasValue) return this.literal();
-        if (c === "(" || c === "[") {
-            this.frames.push({ kind: c, ternaries: 0, ...(c === "(" && HEADS.has(this.last) ? { head: this.last } : {}) });
-            return this.begin("(");
-        }
-        this.wasValue = this.value;
-        this.value = false;
-        if (c === "?") f.ternaries++;
-        // `??` and `?.` are no ternary.
-        if ((c === "?" || c === ".") && this.last === "?") f.ternaries = Math.max(0, f.ternaries - (c === "?" ? 2 : 1));
-        if (c === ":" && f.ternaries) f.ternaries--;
-        // A label or a `case`: a statement follows.
-        else if (c === ":" && f.kind === "block") return this.begin(";");
-        if (c === ";") f.ternaries = 0;
-        if (";,:=".includes(c)) f.pending = undefined;
-        this.last = c === ">" && this.last === "=" ? "=>" : c;
-    }
-
-    /** A `{`: a block, an object, or the body of a function or a class. */
-    private open(): void {
-        const f = this.frame, body = this.last !== "extends" ? f.pending : undefined;
-        if (body) {
-            f.pending = undefined;
-            this.frames.push({ kind: "block", value: body.value, ternaries: 0 });
-            return this.begin(";");
-        }
-        // After a value: a method's body, a head's block, or a block on a new line. Nothing divides an arrow's body.
-        const block = (this.value && !DECLARES.has(this.last)) || this.last === ";" || this.last === "=>" || BEFORE_STATEMENT.has(this.last);
-        this.frames.push({ kind: block ? "block" : "object", value: !block, ternaries: 0 });
-        this.begin(block ? ";" : "(");
-    }
+        /** Acorn reads the `/` in `x.in / 2` as a division and the one in `x?.in / 2` as a regex: both are properties. */
+        override updateContext(prev: unknown): void { super.updateContext(prev === tokTypes.questionDot ? tokTypes.dot : prev); }
+    } as unknown as typeof Parser);
 }
+
+/** How an exec's script is parsed: its body runs inside an async function. */
+export const EXEC_PARSE: Options = { ecmaVersion: "latest", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true, allowSuperOutsideMethod: true };
 
 /**
  * Expand every `@tool:` reference that appears in CODE position.
@@ -179,7 +83,7 @@ class Before {
  * writes one inside a non-async callback — `list.map(x => @tool:a)` would put `await` in a non-async arrow,
  * a SyntaxError. It does not need to: a pointer expression is NOT a promise at either call site.
  *
- * That is the whole payoff of the pass being lexical. Every handle a script mentions is known before a line
+ * That is the whole payoff of a pass over the source. Every handle a script mentions is known before a line
  * of it runs, so both runners resolve them UP FRONT and `ml.dereference` is an ordinary synchronous read for
  * the duration of the call — the `exec` tool awaits every handle in one `Promise.all` before evaluating
  * (tools.ts), and the read-only dialect's evaluator awaits a host read before the value is used. A model that
@@ -190,106 +94,19 @@ class Before {
  * `await` in front of one still works, and models write it out of habit — it is just not needed.
  */
 export function expandPointers(src: string): ExpandResult {
-    // Nothing to do is the overwhelmingly common case, and it must cost nothing and risk nothing: exec
-    // already works, and a macro pass that rewrote code containing no macros would be pure downside.
-    if (!src.includes("@tool:")) return { code: src, expansions: [] };
-
-    let out = "";
     const expansions: PointerExpansion[] = [];
-    const before = new Before();
-    // A hashbang line is a comment.
-    let i = src.startsWith("#!") ? (src.indexOf("\n") + 1 || src.length) : 0;
-    out += src.slice(0, i);
-    while (i < src.length) {
-        const c = src[i];
-        // --- comments ---
-        if (c === "/" && src[i + 1] === "/") {
-            const nl = src.indexOf("\n", i);
-            const end = nl < 0 ? src.length : nl;
-            out += src.slice(i, end); i = end; continue;
-        }
-        if (c === "/" && src[i + 1] === "*") {
-            const close = src.indexOf("*/", i + 2);
-            const end = close < 0 ? src.length : close + 2;
-            if (src.slice(i, end).includes("\n")) before.line();
-            out += src.slice(i, end); i = end; continue;
-        }
-        // --- regex literal ---
-        if (c === "/" && before.regex) {
-            let j = i + 1, cls = false, closed = false;
-            for (; j < src.length; j++) {
-                const d = src[j];
-                if (d === "\\") { j++; continue; }
-                if (d === "[") cls = true;
-                else if (d === "]") cls = false;
-                else if (d === "/" && !cls) { closed = true; break; }
-                else if (d === "\n") break;
-            }
-            if (closed) { out += src.slice(i, j + 1); i = j + 1; before.literal(); continue; }
-            // Unterminated → it was division after all; fall through and treat as ordinary code.
-        }
-        // --- quoted strings ---
-        if (c === '"' || c === "'") {
-            let j = i + 1;
-            for (; j < src.length; j++) {
-                if (src[j] === "\\") { j++; continue; }
-                if (src[j] === c || src[j] === "\n") break;
-            }
-            out += src.slice(i, Math.min(j + 1, src.length)); i = j + 1; before.literal(); continue;
-        }
-        // --- template literals, which re-enter CODE inside ${ } ---
-        if (c === "`") {
-            let j = i + 1;
-            out += "`";
-            for (; j < src.length; j++) {
-                if (src[j] === "\\") { out += src.slice(j, j + 2); j++; continue; }
-                if (src[j] === "`") { out += "`"; j++; before.literal(); break; }
-                if (src[j] === "$" && src[j + 1] === "{") { out += "${"; j += 2; before.interpolation(); break; }
-                out += src[j];
-            }
-            i = j;
-            continue;
-        }
-        if (c === "}" && before.inTemplate) {
-            // Back into the template that opened this `${`.
-            before.endInterpolation();
-            out += "}";
-            let j = i + 1;
-            for (; j < src.length; j++) {
-                if (src[j] === "\\") { out += src.slice(j, j + 2); j++; continue; }
-                if (src[j] === "`") { out += "`"; j++; before.literal(); break; }
-                if (src[j] === "$" && src[j + 1] === "{") { out += "${"; j += 2; before.interpolation(); break; }
-                out += src[j];
-            }
-            i = j;
-            continue;
-        }
-        // --- the macro itself ---
-        if (c === "@") {
-            REF.lastIndex = i;
-            const m = REF.exec(src);
-            if (m && m.index === i) {
-                const start = out.length;
-                out += `ml.dereference(${JSON.stringify(m[0])})`;
-                expansions.push({ start, end: out.length, from: m[0] });
-                i += m[0].length;
-                before.literal();
-                continue;
-            }
-        }
-        // --- ordinary code, a word at a time ---
-        WORD.lastIndex = i;
-        const word = WORD.exec(src)?.[0];
-        if (word) {
-            before.word(word);
-            out += word; i += word.length;
-            continue;
-        }
-        if (c === "\n") before.line();
-        else if (!/\s/.test(c)) before.punctuator(c);
-        out += c; i++;
+    if (!src.includes("@tool:")) return { code: src, expansions };
+    const at = new Map<number, number>();
+    try { pointerParser((start, end) => { at.set(start, end); }).parse(src, EXEC_PARSE); } catch { /* it does not run either: what was read before the error stands */ }
+    let out = "", from = 0;
+    for (const [start, end] of at) {
+        out += src.slice(from, start);
+        const text = src.slice(start, end), begin = out.length;
+        out += `ml.dereference(${JSON.stringify(text)})`;
+        expansions.push({ start: begin, end: out.length, from: text });
+        from = end;
     }
-    return { code: out, expansions };
+    return { code: out + src.slice(from), expansions };
 }
 
 /** An `exec` step's In, as the panel draws it: what actually RAN, not what was typed, since `@tool:…` is not
