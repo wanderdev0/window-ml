@@ -6,6 +6,7 @@ import { ViewDrawn, ViewFallback } from "./view-drawn";
 import { codeOf } from "./summaries";
 import { drawViewEmbed, findViewRecord, stepOrigin, viewNotInSession, viewPastCap, viewTooLargeToDraw, type EmbedDraw } from "../../view/view-embed";
 import { tableOfRender } from "../../table/table-data";
+import { rasterDataUrl } from "../../raster";
 import type { TableSource } from "../../view/view-table";
 import { VIEW_EMBEDS_PER_ANSWER } from "../../view/view-node";
 import type { ComponentChildren } from "preact";
@@ -86,7 +87,7 @@ const tryPrettyJson = (t: string): string | null => {
 // returns null → the citation falls back to its normal (text) render, never an <img>.
 const dataImageFrom = (t: string): string | null => {
     const s = (t || "").trim();
-    if (/^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/i.test(s)) return s;
+    if (rasterDataUrl(s)) return s;
     const b = s.replace(/\s+/g, "");
     if (/^[A-Za-z0-9+/]+={0,2}$/.test(b) && b.length > 64) return `data:image/png;base64,${b}`;
     return null;

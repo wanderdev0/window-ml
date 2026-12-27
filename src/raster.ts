@@ -7,6 +7,19 @@
 // The PNG BYTES the two encoders produce differ; the decoded pixels do not (tests/e2e/raster.spec.mjs).
 
 import { bytesToB64 } from "./contract/bytes-b64";
+import { PAGE_TABLE_CAPS } from "./table/page-table-caps";
+
+/**
+ * THE check for a picture a transcript or an export may draw from a value: a png, jpeg, gif or webp `data:` URL in clean
+ * base64, no longer than a page's step image may be. Anything else (an http(s) URL, an SVG, another data URL, a
+ * non-string) is null, so nothing is drawn and nothing is fetched.
+ * @param v the value
+ * @returns the URL itself, or null
+ */
+export function rasterDataUrl(v: unknown): string | null {
+    if (typeof v !== "string" || v.length > PAGE_TABLE_CAPS.html) return null;
+    return /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/i.test(v) ? v : null;
+}
 
 /** The drawing calls a helper may make, which a page canvas's 2D context and an OffscreenCanvas's both provide. */
 export type Raster2D = CanvasState & CanvasDrawImage & CanvasImageData & CanvasRect & CanvasText & CanvasTextDrawingStyles

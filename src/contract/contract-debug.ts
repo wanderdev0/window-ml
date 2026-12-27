@@ -599,6 +599,9 @@ export interface DebugAgentTaskSay extends DebugBase {
     kind: "agent-task-say"; text: string; task: string;
     /** How it ended, how long it ran (ms) and its exit code (null when not known), for the calm view's short line. */
     status: "running" | "done" | "failed" | "cancelled" | "orphaned"; ms: number; code: number | null;
+    /** The picture the model was given with `text`, as it was given: a raster `data:image` URL (`rasterDataUrl`,
+     *  raster.ts). Absent when the model was given none, or one that is not a raster data URL. Set by the worker only. */
+    image?: string;
 }
 
 /** The sources of a line the worker says to a run's model (`agent-notice-say`): a closed set. "files": files the run was

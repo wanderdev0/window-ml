@@ -96,6 +96,10 @@ result reaches the model through the run inbox at the next step boundary, or thr
   back and the result is delivered once. `task-waits.ts` holds who waits for whom, so a wait that could never end is refused.
 - **Rendering.** The dev view draws a task's result as a labelled `UserBubble` (speaker `task <id>`); the calm surfaces
   draw `TaskResultLine` (`task-line.tsx`), one quiet line that opens to the exact text the model got.
+- **The picture.** A result that carried an image puts it on the event (`image`), from the inbox item the model was
+  given. `rasterDataUrl` (`raster.ts`) checks it at the worker and again where the reducer reads it, and both views and
+  both exports draw it; the Tasks tab stays text. A result whose row was released, or whose stored image is gone, has
+  none. Over a hub `fit-event.ts` drops it first from an event too large, and the line says so.
 - **A call that must not detach** (the extension's own read in `sw-library-proposal.ts`) passes `lease: false`.
 
 ## Mode 1 on `python_exec`
