@@ -19,6 +19,7 @@ await import("../src/chat/session-list.tsx");   // first, as a page loads it (an
 const { openSessionPolicy, summaryFor, summaryPolicy, summaryTab } = await import("../src/chat/session-summary.tsx");
 const { AskWhyLine } = await import("../src/sidebar/transcript/agent-detail.tsx");
 const { AskList } = await import("../src/sidebar/transcript/ask-card.tsx");
+const { PageAskFacts } = await import("../src/sidebar/transcript/page-ask-card.tsx");
 const { ShCalls } = await import("../src/sidebar/transcript/sh-calls.tsx");
 const { hostServices } = await import("../src/chat/host-services.ts");
 const { installServices } = await import("../src/sidebar/services.ts");
@@ -85,6 +86,29 @@ test("a nested ask's why line, waiting and answered at an arrival, names the pol
     draw(h(AskList, { st: { step: 2, seq: 1, asks: [ask({ kind: "arrival", state: "allowed", facts: { url: "https://x.example/" } })] }, hash: "local:a", live: true }));
     act(() => names()[0].click());
     assert.deepEqual(opened, [["local:a", "p2"], ["local:a", "p2"]]);
+});
+
+test("a page tool's ask names the policy in its why line as a button that opens it", () => {
+    const opened = withOpener();
+    const a = { id: "a0123456789abcdef01234567", kind: "page-tool", state: "pending", raisedAt: 0, facts: { tool: "lookup" }, why: WHY };
+    draw(h(PageAskFacts, { a, session: "local:a" }));
+    const [name] = names();
+    assert.equal(name.textContent, "same");
+    act(() => name.click());
+    assert.deepEqual(opened, [["local:a", "p2"]]);
+});
+
+// --- "Edit policy": what its address carries ---
+
+test("\"Edit policy\" names the policy in its address only for a session this surface has an opener for", () => {
+    const addresses = [];
+    for (const opener of [null, { where: "settings", open() {} }]) {
+        installServices({ stillLive: () => true, policyOpener: () => opener, openAddress: (route) => addresses.push(route) });
+        draw(h(AskWhyLine, { why: WHY, session: "local:a" }));
+        act(() => root.querySelector("button.appr-askwhy-edit").click());
+        act(() => render(null, root));
+    }
+    assert.deepEqual(addresses, [{ tab: "permissions", section: "policies" }, { tab: "permissions", section: "policies", policy: "p2", edit: true }]);
 });
 
 // --- where the click goes on the chat page ---

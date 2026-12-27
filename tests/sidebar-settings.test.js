@@ -1709,3 +1709,22 @@ test("\"Edit policy\" goes to Settings with the editor open, in a listed session
     assert.equal(field(w, "Rule").value, "(c) => c.hostt === 1");
     sameNodeLoose(w.shadow.querySelector(".sum-access"), null);
 });
+
+// --- a policy stored under a run, and the card surface ---
+
+test("a run's policy opened by its name is shown alone, with the run's hash beside it", async () => {
+    const { w, line, click } = await brokenCard(policyView(), "c");
+    await click(line().querySelector("button.policy-name"));
+    assert.deepEqual(shownIds(w), ["c"]);
+    assert.equal(section(w, "Policies").querySelector(".pol-one .perm-host")?.textContent, "abc1234");
+});
+
+test("on the card surface a why line naming a policy draws no button", async () => {
+    const w = await loadSidebarWorld();
+    await w.raw({ __mlSidebarSurface: "card" });
+    await w.dispatch(agentStart("brk4", "read the site"));
+    await w.dispatch(agentStep("brk4", 1, { seq: 0, pending: true, awaitingApproval: true, tool: "fetch_url", arguments: { url: "https://other.example/" }, askWhy: whyOf("b") }));
+    await w.flush();
+    assert.match(w.shadow.querySelector(".appr-askwhy")?.textContent ?? "", /the policy "same"/, "the line is drawn");
+    sameNodeLoose(w.shadow.querySelector("button.policy-name"), null);
+});
