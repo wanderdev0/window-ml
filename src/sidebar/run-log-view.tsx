@@ -14,7 +14,7 @@
 // what is being read, so there is no run picker; the count of other runs holding records is there only so an
 // empty panel can be told from a broken one.
 import { signal } from "@preact/signals";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { OutputCell, TimedOutput } from "./transcript/render-panel";
 import { housekeepingText, subsystemCounts } from "./housekeeping-log";
 import { PanelHead } from "./panel-head";
@@ -174,7 +174,8 @@ function RunLogMenu({ run, records, counts, hidden, setHidden, minLevel, setMinL
 }) {
     const [open, setOpen] = useState(false);
     const wrap = useRef<HTMLSpanElement>(null);
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!open) return;
         const onDown = (e: Event) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
         const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };

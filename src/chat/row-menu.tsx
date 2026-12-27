@@ -122,14 +122,20 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
     const setAt = (v: { top: number; left: number; up: boolean; max?: number } | null) => { openMenu.value = v ? { key, ...v } : (openMenu.value?.key === key ? null : openMenu.value); };
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
+    // Escape is heard from the step that draws the menu. The listeners below wait for the frame after it: a scroll still
+    // queued from before the menu opened would close it at once.
+    useLayoutEffect(() => {
+        if (!at) return;
+        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setAt(null); btn.current?.focus(); } };
+        document.addEventListener("keydown", onKey);
+        return () => document.removeEventListener("keydown", onKey);
+    }, [!!at]);
     useEffect(() => {
         if (!at) return;
         const close = () => setAt(null);
         // Anywhere but this menu and its own button closes it; another row's `⋮` then opens its own.
         const onDown = (e: Event) => { const t = e.target as Node; if (!menu.current?.contains(t) && !btn.current?.contains(t)) close(); };
-        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); btn.current?.focus(); } };
         document.addEventListener("pointerdown", onDown);
-        document.addEventListener("keydown", onKey);
         window.addEventListener("resize", close);
         // The list scrolling under an open menu would leave it pointing at a different row.
         // The menu's own scrolling (a long list of groups) is not the list scrolling away from under it.
@@ -137,7 +143,6 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
         document.addEventListener("scroll", onScroll, true);
         return () => {
             document.removeEventListener("pointerdown", onDown);
-            document.removeEventListener("keydown", onKey);
             window.removeEventListener("resize", close);
             document.removeEventListener("scroll", onScroll, true);
         };
