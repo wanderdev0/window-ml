@@ -11,7 +11,10 @@
 // placed in one of the duties below, so a reason added later fails the last row until somebody says which it is.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runOn } from "./isolated-harness.mjs";
+import { createHash } from "node:crypto";
+import { runOn, SITE_URL } from "./isolated-harness.mjs";
+
+const { PRIVACY_REFUSAL } = await import("../src/sw/sw-privacy.ts");
 
 const T = { timeout: 30000 };
 
@@ -202,11 +205,22 @@ test("RED TEAM: a pointer script with a kept name and no isolated world is refus
 test("RED TEAM: surveyMayEnterPage is false for every script once a kept name is set, and unchanged without one", T, async () => {
     const { surveyMayEnterPage } = await import("../src/sw/exec-routing.ts");
     const scripts = { plain: PLAIN, ...SCRIPT_NAMED };
-    for (const [name, js] of Object.entries(scripts)) {
-        assert.equal(surveyMayEnterPage(js, "kept"), false, `${name}: a kept name let the survey enter the page's world`);
-        assert.equal(surveyMayEnterPage(js), name === "plain", `${name}: without a kept name the survey's page leg changed`);
-        assert.equal(surveyMayEnterPage(js, undefined), name === "plain", `${name}: an undefined kept name must read as absent`);
-    }
+    // `surveyMayEnterPage(js, surface, keptName)`: the function surface is the second argument, the kept name the third.
+    for (const [name, js] of Object.entries(scripts))
+        for (const surface of [false, true]) {
+            assert.equal(surveyMayEnterPage(js, surface, "kept"), false, `${name} surface=${surface}: a kept name let the survey enter the page's world`);
+            // A script naming `ml.dynamicTools` is a member only with the function surface on: with it off the script is plain.
+            const page = name === "plain" || (name === "dynamic-tools" && !surface);
+            assert.equal(surveyMayEnterPage(js, surface), page, `${name} surface=${surface}: without a kept name the survey's page leg changed`);
+            assert.equal(surveyMayEnterPage(js, surface, undefined), page, `${name} surface=${surface}: an undefined kept name must read as absent`);
+        }
+});
+
+test("RED TEAM: with the function surface on a kept name still closes the survey's page leg to every script, ml.dynamicTools included", T, async () => {
+    const { surveyMayEnterPage } = await import("../src/sw/exec-routing.ts");
+    for (const [name, js] of Object.entries({ plain: PLAIN, ...SCRIPT_NAMED }))
+        assert.equal(surveyMayEnterPage(js, true, "kept"), false, `${name}: the function surface on with a kept name let a survey into the page's world`);
+    assert.equal(surveyMayEnterPage(SCRIPT_NAMED["dynamic-tools"], true), false, "the function surface on: a survey naming ml.dynamicTools reached the page without even a kept name");
 });
 
 test("RED TEAM: without a kept name the same scripts route as before", T, async () => {
@@ -219,8 +233,13 @@ test("RED TEAM: without a kept name the same scripts route as before", T, async 
     assert.deepEqual([routeExec(PLAIN, true, none, { world: "isolated" }).where, routeExec(PLAIN, true, none, { world: "isolated" }).reason], ["refused", "requested"], "world: isolated with none offered");
     for (const [name, js] of Object.entries(SCRIPT_NAMED)) {
         if (name === "pointer") continue;
-        const r = routeExec(js, true, any, {});
+        // `ml.dynamicTools` is a member only in a run with the function surface on (#2959): off, the script is plain.
+        const r = routeExec(js, true, any, name === "dynamic-tools" ? { surface: true } : {});
         assert.deepEqual([r.where, r.reason], ["isolated", name], `${name}: with a world offered and no kept name: ${JSON.stringify(r)}`);
+        if (name === "dynamic-tools") {
+            const off = routeExec(js, true, any, {});
+            assert.deepEqual([off.where, off.reason], ["main", "plain"], `dynamic-tools with the function surface off: ${JSON.stringify(off)}`);
+        }
     }
 });
 
@@ -254,3 +273,64 @@ test("RED TEAM: a call's arguments cannot set keptName: with no record a call ca
     assert.match(results[1], /^value: also-page/, `no world with an argument keptName must still route plain: ${results[1]}`);
     assert.deepEqual(log.map((l) => `${l.kind}:${l.reason}`), ["exec-main:requested", "exec-main:plain"], JSON.stringify(log));
 });
+
+// --- privacy mode: a run covered only by a recorded page reads no kept name ---
+
+/** The switch holds the run's page URL (SITE_URL) under tab 77; the run's own tab (7) is not listed. */
+const COVER_SALT = "a".repeat(64);
+const COVER_HASH = (url) => createHash("sha256").update(`${COVER_SALT}\n${url}`).digest("hex");
+const HELD_RUN_PAGE = { privacyModeSalt: COVER_SALT, privacyMode: { all: false, tabs: [77], urls: { 77: COVER_HASH(SITE_URL) }, pending: [] } };
+const PRIVACY_OFF = { all: false, tabs: [], urls: {}, pending: [] };
+/** Count the debugger evaluates in the tab: the CDP route's only way into the page. */
+const countEvals = (bg, counts) => {
+    const send = bg.context.chrome.debugger.sendCommand;
+    bg.context.chrome.debugger.sendCommand = async (t, m, p) => { if (m === "Runtime.evaluate") counts.evals++; return send(t, m, p); };
+};
+
+for (const path of ["userScripts", "cdp"]) {
+    test(`RED TEAM: a run covered only by a recorded page reads no kept name: an isolated exec, a read-only exec answered in the worker, and one that would change it (${path})`, T, async () => {
+        // guards: namesFor (src/sw/sw-run-host.ts) returns no record for a covered run, so the worker's survey is given no
+        // kept name; runIsolatedExec's `before` check and the tool gate (sw-isolated-exec.ts / sw-run-host.ts, runCovered)
+        // refuse before the world runs or the page is asked. The even scripts are the controls: uncovered, the kept name
+        // `rows` is read and is unchanged.
+        const counts = { evals: 0, injected: 0 };
+        const marks = [];
+        const r = await runOn(path, [
+            pageCall("const rows = [1, 2]; rows.length"),   // 0: the worker's read-only survey answers it and keeps `rows`
+            pageCall("rows.length"),                         // 1: covered, a read-only exec naming the kept name
+            pageCall("const kept = rows.length; kept"),      // 2: uncovered control: the name is read
+            pageCall("rows.push(9); rows.length"),           // 3: covered, a read-only exec that would change the name
+            pageCall("rows.length"),                         // 4: uncovered control: unchanged (2)
+            isoCall("rows.length"),                           // 5: covered, an exec asking for the isolated world
+            isoCall("rows.length"),                           // 6: uncovered control
+        ], {
+            fetches: [], ticks: 8000, configExtra: { autoApproveReadonly: true },
+            onExecute: () => { counts.injected++; },
+            onBg: (bg) => { if (path === "cdp") countEvals(bg, counts); },
+            between: (i, { bg }) => {
+                if (i === 0) return;
+                // Covered for the odd scripts (1, 3, 5); off for the even control scripts (2, 4, 6).
+                bg.setLocal(i % 2 === 1 ? HELD_RUN_PAGE : { privacyMode: PRIVACY_OFF });
+                marks[i] = { ...counts };
+            },
+        });
+        const { results, log } = r;
+        assert.equal(plainValue(results[0]), "2", `the survey seed did not keep the name: ${results[0]}`);
+        assert.equal(results[1], PRIVACY_REFUSAL, `covered read-only exec naming the kept name: ${results[1]}`);
+        assert.equal(plainValue(results[2]), "2", `uncovered control after the refused read: ${results[2]}`);
+        assert.equal(results[3], PRIVACY_REFUSAL, `covered read-only exec that would change the kept name: ${results[3]}`);
+        assert.equal(plainValue(results[4]), "2", `the covered write changed the kept name: ${results[4]}`);
+        assert.equal(results[5], PRIVACY_REFUSAL, `covered isolated exec naming the kept name: ${results[5]}`);
+        assert.equal(plainValue(results[6]), "2", `uncovered control after the refused isolated exec: ${results[6]}`);
+        // The covered scripts ran no world and evaluated nothing in the tab: the counts stand still across each of them.
+        const end = { ...counts };
+        for (const [i, next] of [[1, 2], [3, 4], [5, 6]]) {
+            const then = marks[next] ?? end, was = marks[i];
+            assert.equal(then.injected - was.injected, 0, `step ${i}: a user script was injected for a covered script`);
+            assert.equal(then.evals - was.evals, 0, `step ${i}: the debugger evaluated in the tab for a covered script`);
+        }
+        // The survey answered the four uncovered scripts in the worker; the covered scripts' exec routes are the record.
+        assert.equal(log.filter((l) => l.kind === "readonly-worker" && l.reason === "no-page-reads").length, 4, `a covered script was answered by the worker's survey: ${JSON.stringify(log.map((l) => `${l.kind}:${l.reason}`))}`);
+        assert.deepEqual(log.filter((l) => /^exec-/.test(l.kind)).map((l) => `${l.kind}:${l.reason}`), ["exec-main:plain", "exec-main:plain", "exec-isolated:requested"], JSON.stringify(log.map((l) => `${l.kind}:${l.reason}`)));
+    });
+}
