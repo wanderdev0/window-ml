@@ -22,6 +22,14 @@ const T = { timeout: 20000 };
 const local = {}, session = { ml_sessions_browser_seen: true, ml_browser_token: "0123456789abcdef0123456789abcdef" };
 /** `journal`: run just before a journal write is asked of storage, in the write's own task. */
 const at = { journal: null, fail: false };
+/** The worker's listeners for a storage change, and the privacy switch set as a person's press sets it: stored, then told. */
+const changed = [];
+const privacy = async (v) => {
+    const oldValue = local.privacyMode;
+    if (v) local.privacyMode = v; else delete local.privacyMode;
+    for (const fn of changed) fn({ privacyMode: { oldValue, ...(v ? { newValue: v } : {}) } }, "local");
+    await new Promise((r) => setTimeout(r, 0));
+};
 const area = (store) => ({
     get: async (keys) => {
         if (keys == null) return structuredClone(store);
@@ -36,7 +44,7 @@ const area = (store) => ({
     remove: async (keys) => { for (const k of [keys].flat()) delete store[k]; },
 });
 globalThis.chrome = {
-    storage: { local: area(local), session: area(session), sync: area({}), onChanged: { addListener() {} } },
+    storage: { local: area(local), session: area(session), sync: area({}), onChanged: { addListener: (fn) => { changed.push(fn); } } },
     runtime: { getManifest: () => ({ version: "1" }), getURL: (p) => `chrome-extension://x/${p}` },
 };
 
@@ -209,14 +217,14 @@ test("a proposal reads every attached file that is not hidden, with the facts a 
     assert.equal(manage.runHoldsFile("nobody"), false);
 });
 
-test("ml.current lists a files-edit rule only while it can hold, with its end", T, async (t) => {
+test("ml.current lists a files-edit rule by its code whatever the time is, as it lists every rule", T, async (t) => {
     const { hash } = await run(0);
-    const p = rule(hash, '(c) => c.op === "delete" && c.now >= "2027-03-01T10:00:00Z" && c.now < "2027-03-01T11:00:00Z"');
-    const at = (iso) => { t.mock.timers.setTime(Date.parse(iso)); return policies.policiesForModel(hash); };
+    const p = rule(hash, '(c) => c.op === "delete" && c.now < "2027-03-01T11:00:00Z"');
     t.mock.timers.enable({ apis: ["Date"] });
-    assert.deepEqual(at("2027-03-01T09:59:59Z"), []);
-    assert.deepEqual(at("2027-03-01T10:30:00Z"), [{ scope: "run", effect: "allow", label: "the rule", source: p.source, until: "2027-03-01T11:00:00Z" }]);
-    assert.deepEqual(at("2027-03-01T11:00:00Z"), []);
+    for (const iso of ["2027-03-01T10:30:00Z", "2027-03-01T11:00:00Z"]) {
+        t.mock.timers.setTime(Date.parse(iso));
+        assert.deepEqual(policies.policiesForModel(hash), [{ scope: "run", effect: "allow", label: "the rule", source: p.source }], iso);
+    }
     t.mock.timers.reset();
 });
 
@@ -471,7 +479,7 @@ test("ask: a hidden file and a missing one get one answer by the same steps, wit
 
 test("ask: a covered run is refused with the cover's own sentence and no card, under an allow too", T, async () => {
     const w = await asking(1), [a] = w.files;
-    local.privacyMode = { all: true, tabs: [], urls: {}, pending: [] };
+    await privacy({ all: true, tabs: [], urls: {}, pending: [] });
     try {
         for (const allowed of [false, true]) {
             if (allowed) rule(w.hash);
@@ -480,7 +488,7 @@ test("ask: a covered run is refused with the cover's own sentence and no card, u
             assert.ok(r.message.startsWith(PRIVACY_REFUSAL), r.message);
             assert.doesNotMatch(r.message, /attached|f1/);
         }
-    } finally { delete local.privacyMode; }
+    } finally { await privacy(); }
     assert.equal(w.asks().length, 0);
     assert.deepEqual(held(w), [a.id]);
     w.end();

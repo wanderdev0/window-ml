@@ -43,8 +43,8 @@ interface PendingApprovalBase {
 }
 
 /**
- * What one pending approval is about. A card a policy may decide names its `consumer` (`fetch`, `sh`), and then its
- * `facts` (the policy's `c`: plain data the WORKER resolved, never the page's or the model's word) MUST carry
+ * What one pending approval is about. A card a policy may decide names its `consumer` (`fetch`, `sh`, `files-edit`), and
+ * then its `facts` (the policy's `c`: plain data the WORKER resolved, never the page's or the model's word) MUST carry
  * `effects`, which the type enforces (the ruling on #719): a card without them is never judged again
  * (`rejudgePending` leaves it to the person), so building one for a judged consumer is a mistake caught here, not a
  * card that silently misses a policy change. Any other gate names no consumer; its facts, if any, are only shown.
@@ -137,7 +137,8 @@ export function rejudgeApproval(key: string): boolean {
     if (!d) return false;
     // Facts without resolved effects are left to the person: a person's `allow` that never reads `c.effects` would
     // otherwise answer a call whose effects nobody resolved, the case the built-in default sends to a card.
-    if ((d.consumer !== "fetch" && d.consumer !== "sh" && d.consumer !== "setting") || !d.facts || d.facts.effects === undefined) return false;
+    const judged = d.consumer === "fetch" || d.consumer === "sh" || d.consumer === "setting" || d.consumer === "files-edit";
+    if (!judged || !d.facts || d.facts.effects === undefined) return false;
     // A guarded setting always asks the person, in both directions (MODEL_SETTINGS.md): no policy answers its card.
     if (d.consumer === "setting" && d.facts.class !== "ordinary") return false;
     const j = judgeCall(d.runId, d.consumer, d.facts, d.placement);
