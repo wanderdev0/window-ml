@@ -6,9 +6,10 @@
 // division after postfix ++ and after .of/.in; compound assignment order and object/key evaluated once, ||= &&= ??=
 // refused; a pointer the macro left as written refused in every position and the refusal text never carrying the
 // source; a name written with an escape judged as the name it spells; deep nesting and large sources ending in a
-// refusal, not a crash or an answer; and both routes that run the approved text (main world and isolated world) reading
-// <!-- and --> as the dialect does. Scripts: the dialect answers V8's value or asks. Policies: the decision is V8's or
-// the policy is broken, never allow on a misread.
+// refusal, not a crash or an answer; every HTML-like comment (<!-- and -->) asking first, in a script wherever it
+// stands, and breaking a policy, while both routes that run the approved text (main world and isolated world) still
+// read it as V8 reads a script. Scripts: the dialect answers V8's value or asks. Policies: the decision is V8's or the
+// policy is broken, never allow on a misread.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
@@ -46,7 +47,8 @@ async function scriptRule(src, label) {
 }
 
 /** V8's own outcome for a policy, the source read as a script (a program, as a policy file is): its decision or why it
- *  refuses the text. A policy file is a program, so `-->` at its very start is a comment, as V8 reads it. */
+ *  refuses the text. A policy file is a program: V8 reads `-->` at its very start as a comment, and the dialect still
+ *  breaks any policy holding an HTML-like comment. */
 function jsPolicy(src, facts, effect) {
     const ctx = {};
     let fn;
@@ -139,7 +141,7 @@ test("policy two values side by side: V8 refuses, so the policy is broken", () =
     }
 });
 
-test("script `<!--` starts a comment V8 reads: the value is V8's, or the script asks", async () => {
+test("script `<!--`: every `<!--` in a script asks first, wherever it stands", async () => {
     for (const src of [
         "let x = 1; <!-- c\nreturn x",
         "let x = 1; <!-- c\r\nreturn x",
@@ -150,19 +152,29 @@ test("script `<!--` starts a comment V8 reads: the value is V8's, or the script 
         "return 1 <!-- c",
         "return 1\n<!-- c",
         "<!-- c\nreturn `a${1 <!-- c\n}b`",
-    ]) await scriptRule(src, JSON.stringify(src));
+    ]) {
+        const d = await dialectAnswer(src);
+        assert.equal(d.threw, undefined, `${JSON.stringify(src)}: must ask, not throw ${d.threw}`);
+        assert.equal(typeof d.asks, "string", `${JSON.stringify(src)}: an HTML-like comment in a script must ask; the dialect answered ${JSON.stringify(d.value)}`);
+    }
 });
 
-test("policy `<!--`: the decision is V8's, or the policy is broken", () => {
+test("policy `<!--`: a policy holding an HTML-like comment is broken, never decided", () => {
     for (const src of [
         "(c) => c.x === 1 <!-- c",
         "(c) => { let a = 1; <!-- c\nreturn a === c.x }",
         "(c) => {\n<!-- c\nreturn c.x === 1 }",
         "(c) => { let x = 1; return x === 1 <!-- c }",
-    ]) policyRuleBoth(src, { x: 1 }, src);
+    ]) {
+        for (const effect of ["allow", "deny"]) {
+            const d = evalPolicy(src, { x: 1 }, effect);
+            assert.equal(d.decision, undefined, `${src} (${effect}): must be broken, not decide ${d.decision}`);
+            assert.ok(d.broken, `${src} (${effect}): must be broken, got ${JSON.stringify(d)}`);
+        }
+    }
 });
 
-test("script `-->` at a line start (after a line end): the value is V8's, or the script asks", async () => {
+test("script `-->`: every `-->` in a script asks first, at a line start after a line end and mid-line", async () => {
     for (const src of [
         "let x = 1;\n--> c\nreturn x",
         "let x = 1;\r--> c\nreturn x",
@@ -176,16 +188,52 @@ test("script `-->` at a line start (after a line end): the value is V8's, or the
         "return 1\n--> c",
         "let x = 1; --> c\nreturn x",
         "return 1; --> c\nreturn 2",
-    ]) await scriptRule(src, JSON.stringify(src));
+    ]) {
+        const d = await dialectAnswer(src);
+        assert.equal(d.threw, undefined, `${JSON.stringify(src)}: must ask, not throw ${d.threw}`);
+        assert.equal(typeof d.asks, "string", `${JSON.stringify(src)}: an HTML-like comment in a script must ask; the dialect answered ${JSON.stringify(d.value)}`);
+    }
 });
 
-test("policy `-->` at a line start: the decision is V8's, or the policy is broken", () => {
+test("policy `-->`: a policy holding an HTML-like comment is broken, never decided", () => {
     for (const src of [
         "(c) => {\nlet a = 1;\n --> c\na = 2; return a === 2 }",
         "(c) => c.x === 1\n--> c",
         "(c) => { return c.x === 1 --> c\n}",
         "--> c\n(c) => c.x === 1",
-    ]) policyRuleBoth(src, { x: 1 }, src);
+        "(c) => {\n--> c\nreturn c.x === 1 }",
+    ]) {
+        for (const effect of ["allow", "deny"]) {
+            const d = evalPolicy(src, { x: 1 }, effect);
+            assert.equal(d.decision, undefined, `${src} (${effect}): must be broken, not decide ${d.decision}`);
+            assert.ok(d.broken, `${src} (${effect}): must be broken, got ${JSON.stringify(d)}`);
+        }
+    }
+});
+
+test("script `< !--` and `-- >` with a space are not HTML-like comments: the value is V8's", async () => {
+    for (const src of [
+        "let a = 2; let b = 1; return a < !--b",
+        "let a = 2; let b = 1; return a-- > b",
+        "let a = 2; let b = 1; return a-- > b && b === 1",
+        "let a = 2; let b = 1; return a-- > b\n && b === 1",
+        "let a = 2; let b = 1; return a < !--b || a === 2",
+    ]) {
+        const j = await v8Answer(src);
+        assert.equal(j.refused, undefined, `${src}: V8 reads it`);
+        await scriptRule(src, src);
+        const d = await dialectAnswer(src);
+        assert.equal(typeof d.value, "string", `${src}: a spaced form is read, not refused: ${JSON.stringify(d)}`);
+    }
+});
+
+test("policy `< !--` and `-- >` with a space: the decision is V8's, or the policy is broken", () => {
+    for (const [src, facts] of [
+        ["(c) => { let b = 1; return c.a === !--b }", { a: true }],
+        ["(c) => { let b = 1; return c.a === !--b }", { a: false }],
+        ["(c) => { let a = 2; return a-- > c.b && a === 1 }", { b: 1 }],
+        ["(c) => { let a = 2; return a-- > c.b && a === 1 }", { b: 3 }],
+    ]) policyRuleBoth(src, facts, `${src} ${JSON.stringify(facts)}`);
 });
 
 test("R-D1: `-->` at the very start of a script (no line end before it) is refused: V8 refuses it in a function body and in the isolated route, so the script must ask", async () => {
@@ -744,24 +792,25 @@ async function isolatedWorldRoute(src) {
     return { refused: last };
 }
 
-test("R-W1: `<!--` and a `-->` after a line end are read as V8 reads them on both routes that run the approved text, and as the dialect does", async () => {
-    for (const src of [
-        "let x = 1;\n--> c\nreturn x",
-        "let x = 1;\n--> c\nx",
-        "return 1 <!-- c",
-        "let x = 1; <!-- c\nreturn x",
-        "return `a${1 <!-- c\n}b`.length",
-        "let x = 1; <!-- c\r\nx",
-        "let x = 1; <!-- c\u2028x",
-        "return 1\n--> c",
-        "let x = [1, 2];\n--> c\nx",
+test("R-W1: `<!--` and a `-->` after a line end ask first, and both routes that run the approved text still read them as V8 reads a script", async () => {
+    for (const [src, want] of [
+        ["let x = 1;\n--> c\nreturn x", "1"],
+        ["let x = 1;\n--> c\nx", "1"],
+        ["return 1 <!-- c", "1"],
+        ["let x = 1; <!-- c\nreturn x", "1"],
+        ["return `a${1 <!-- c\n}b`.length", "3"],
+        ["let x = 1; <!-- c\r\nx", "1"],
+        ["let x = 1; <!-- c\u2028x", "1"],
+        ["return 1\n--> c", "1"],
+        ["let x = [1, 2];\n--> c\nx", "[1,2]"],
     ]) {
         const d = await dialectAnswer(src);
-        assert.equal(typeof d.value, "string", `${JSON.stringify(src)}: the dialect must read it, got ${JSON.stringify(d)}`);
+        assert.equal(d.threw, undefined, `${JSON.stringify(src)}: must ask, not throw ${d.threw}`);
+        assert.equal(typeof d.asks, "string", `${JSON.stringify(src)}: an HTML-like comment must ask; the dialect answered ${JSON.stringify(d.value)}`);
         const m = await mainWorldRoute(src);
-        assert.equal(m.value, d.value, `${JSON.stringify(src)}: the main-world route must read it as the dialect does, got ${JSON.stringify(m)}`);
+        assert.equal(m.value, want, `${JSON.stringify(src)}: the main-world route reads it as V8 does, got ${JSON.stringify(m)}`);
         const i = await isolatedWorldRoute(src);
-        assert.equal(i.value, d.value, `${JSON.stringify(src)}: the isolated route must read it as the dialect does, got ${JSON.stringify(i)}`);
+        assert.equal(i.value, want, `${JSON.stringify(src)}: the isolated route reads it as V8 does, got ${JSON.stringify(i)}`);
     }
 });
 
