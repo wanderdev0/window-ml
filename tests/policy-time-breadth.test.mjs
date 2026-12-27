@@ -66,7 +66,8 @@ test("a rule that reads the time in another way is counted now only, and the car
     const act = prop(other, { consumer: "act" });
     assert.ok(actBreadthNote(act, measureActBreadth(act, [], ["https://other.example/"], NOW)).includes(UNMEASURED_LINE));
     const sh = (when) => checkProposal({ consumer: "sh", effect: "allow", when: `(c) => c.argv[0] === "git" && ${when}`, label: "x" }, { now: NOW, shell: true }).error;
-    for (const when of ['c.now.slice(0, 10) === "2026-06-30"', `c.now === "${T}"`, 'c.now < "2026-07-01"'])
+    assert.ok(sh('c.now.slice(0, 10) === "2026-06-30"')?.includes("(it computes a value with a method call)"), "the reason any fact gets there");
+    for (const when of [`c.now === "${T}"`, 'c.now < "2026-07-01"', "c.now !== c.argv[1]"])
         assert.ok(sh(when)?.includes("(reads now in a form other than a compare (<, <=, >, >=) with a UTC time written in the code)"), when);
     assert.ok(sh(`c.argv.some((x) => c.now < "${T}")`)?.includes("(compares now inside .some or .every)"));
 });
@@ -138,17 +139,44 @@ test("a setting rule at its limit of later times is measured within the budget, 
     assert.deepEqual(r.measures[0].later, later(3));
 });
 
-test("the setting rule known to cost more than the budget at the limit is refused, not shown in part: eight keys and both compares on every instant", () => {
+test("the setting rule known to cost more than the budget at the limit is counted now only, and says so: eight keys and both compares on every instant", () => {
     const deps = { config: DEFAULT_CONFIG, models: ["a", "b", "c"] };
     const times = later(3).map((t) => `(c.now >= "${t}" && c.now <= "${t}")`).join(" || ");
     const keys = ["functionSurface", "shellEnabled", "shellRoots", "shellPath", "shellSandbox", "pierceClosedShadow", "cdp", "execDefaultWorld"].map((k) => `c.key === "${k}"`).join(" || ");
     const p = prop(`(c) => (${times}) && (${keys})`, { consumer: "setting" });
-    assert.match(measureSettingRows([p], deps, [], undefined, NOW).error, /takes too long to measure over every setting/);
+    const r = measureSettingRows([p], deps, [], undefined, NOW);
+    assert.equal(r.error, undefined);
+    assert.deepEqual([r.measures[0].unmeasured, r.measures[0].later, r.measures[0].exhausted], [true, [], false]);
+    assert.ok(settingBreadthNote(p, r.measures[0]).includes(UNMEASURED_LINE));
     const budget = { left: 1e9 };
-    measureSettingBreadth(p, deps, [], budget, NOW);
+    const whole = measureSettingBreadth(p, deps, [], budget, NOW);
     const steps = 1e9 - budget.left;
+    assert.deepEqual(r.measures[0].keys.map((k) => k.key), whole.keys.map((k) => k.key), "every setting is counted, not those the budget reached");
     // 1,342,660 to 1,360,596 when this was written: some settings' `from` and `to` are drawn at random, so the band is 5% wide each way.
     assert.ok(steps > 1_284_000 && steps < 1_420_000, `the measure's cost changed: ${steps} steps`);
+});
+
+test("at the budget's edge: a step under what a rule's later times cost, it is counted now only; a step over, at every time", () => {
+    // The time is read on every value, so the later time doubles the cost: a budget a little under it holds one time and not two.
+    const deps = { config: DEFAULT_CONFIG, models: null };
+    const p = prop(`(c) => c.now >= "${T}" && c.key === "theme"`, { consumer: "setting" });
+    const cost = () => { const b = { left: 1e9 }; measureSettingBreadth(p, deps, [], b, NOW); return 1e9 - b.left; };
+    const costs = Array.from({ length: 5 }, cost), low = Math.min(...costs) * 0.95, high = Math.max(...costs) * 1.05;
+    const under = measureSettingRows([p], deps, [], Math.floor(low), NOW), over = measureSettingRows([p], deps, [], Math.ceil(high), NOW);
+    assert.deepEqual([over.measures[0].unmeasured, over.measures[0].later], [undefined, [T]]);
+    // Its time alone fits in less, so it is shown with the fixed line: no error, and no count of a part.
+    assert.equal(under.error, undefined);
+    assert.deepEqual([under.measures[0].unmeasured, under.measures[0].later, under.measures[0].exhausted], [true, [], false]);
+    assert.ok(settingBreadthNote(p, under.measures[0]).includes(UNMEASURED_LINE));
+});
+
+test("the rows of one call share the budget for later times, and one it does not reach takes nothing from the others", () => {
+    const deps = { config: DEFAULT_CONFIG, models: ["a", "b", "c"] };
+    const times = later(3).map((t) => `(c.now >= "${t}" && c.now <= "${t}")`).join(" || ");
+    const timed = prop(`(c) => (${times}) && c.key === "theme" && c.to === "dark"`, { consumer: "setting" }), plain = prop('(c) => c.key === "theme"', { consumer: "setting" });
+    const r = measureSettingRows([timed, timed, plain], deps, [], undefined, NOW);
+    assert.equal(r.error, undefined);
+    assert.deepEqual(r.measures.map((b) => [b.later, b.unmeasured]), [[later(3), undefined], [[], true], [[], undefined]]);
 });
 
 // --- the tree ---

@@ -408,7 +408,7 @@ export interface SettingBreadth {
     evaluations: number;
     /** The keys of this run's `change_setting` calls, in order, once each. */
     called: string[];
-    /** The shared step budget ran out before every key was measured: the rule is refused, not shown. */
+    /** The step budget ran out before every key was measured: these counts are never shown (`measureSettingRows`). */
     exhausted: boolean;
     /** As {@link ProposalBreadth.later}. */
     later: string[];
@@ -541,11 +541,12 @@ function guardedValues(key: string, current: unknown): unknown[] {
  * @param called the keys of this run's `change_setting` calls
  * @param budget the steps left, shared by the rows of one call and by every time a rule is measured at
  * @param now the card's time
+ * @param at the times it is measured at, when not the ones its code gives
  * @returns the breadth
  */
 export function measureSettingBreadth(p: PolicyProposal, deps: SettingMeasureDeps, called: readonly string[] = [],
-    budget: { left: number } = { left: SETTING_MEASURE_STEPS }, now: string = policyNow()): SettingBreadth {
-    const { times, ...rest } = timesOf(p.source, now, p.consumer);
+    budget: { left: number } = { left: SETTING_MEASURE_STEPS }, now: string = policyNow(), at: MeasureTimes = timesOf(p.source, now, p.consumer)): SettingBreadth {
+    const { times, ...rest } = at;
     const keys: SettingKeyBreadth[] = [];
     let evaluations = 0;
     const lits = policyLiterals(p.source);
@@ -575,7 +576,7 @@ export function measureSettingBreadth(p: PolicyProposal, deps: SettingMeasureDep
             if (budget.left <= 0) break;
             tried++;
             const facts = settingFacts({ key: key as keyof MlConfig & string, from, to, class: decl.class, widens: settingWidens(key, from, to) });
-            // Each time spends the one budget: a rule with many later times runs out of it sooner, and is refused.
+            // Each time spends the one budget: a rule with many later times runs out of it sooner (`measureSettingRows`).
             let hit = false, broke: string | undefined;
             for (const at of times) {
                 if (budget.left <= 0) break;
@@ -683,6 +684,9 @@ export function settingBreadthNote(p: PolicyProposal, b: SettingBreadth): string
  * Measure every `setting` row of one call against ONE step budget, shared across the rows, and refuse the whole call if
  * any row is refused. The precheck calls this, and the measures it returns are the ones the card shows: they travel with
  * the call, never looked up by the rule's text, so a rule proposed again is measured again over fresh samples.
+ *
+ * Measuring at later times has a budget of its own, of the same size: a rule it does not reach is measured at the card's
+ * time alone and says so, since naming times is no reason to refuse a rule. One call spends at most the two.
  * @param rows the call's accepted rows, in order
  * @param deps the stored config and the server's model ids
  * @param called the keys of this run's `change_setting` calls
@@ -692,12 +696,18 @@ export function settingBreadthNote(p: PolicyProposal, b: SettingBreadth): string
  */
 export function measureSettingRows(rows: readonly PolicyProposal[], deps: SettingMeasureDeps, called: readonly string[] = [],
     steps: number = SETTING_MEASURE_STEPS, now: string = policyNow()): { measures: (SettingBreadth | undefined)[] } | { error: string } {
-    const budget = { left: steps };
+    const budget = { left: steps }, timed = { left: steps };
+    const measure = (p: PolicyProposal): SettingBreadth => {
+        const at = timesOf(p.source, now, p.consumer);
+        if (at.times.length === 1) return measureSettingBreadth(p, deps, called, budget, now, at);
+        const b = timed.left > 0 ? measureSettingBreadth(p, deps, called, timed, now, at) : undefined;
+        return b && !b.exhausted ? b : measureSettingBreadth(p, deps, called, budget, now, { times: [now], later: [], unmeasured: true });
+    };
     const measures: (SettingBreadth | undefined)[] = [];
     for (let i = 0; i < rows.length; i++) {
         const lit = rows[i].consumer === "setting" ? settingLiteralRefusal(rows[i]) : null;
         if (lit) return { error: rows.length > 1 ? lit.replace(/^Error: /, `Error: rule ${i + 1}: `) : lit };
-        const b = rows[i].consumer === "setting" ? measureSettingBreadth(rows[i], deps, called, budget, now) : undefined;
+        const b = rows[i].consumer === "setting" ? measure(rows[i]) : undefined;
         const r = b ? settingRefusal(rows[i], b) : null;
         if (r) return { error: rows.length > 1 ? r.replace(/^Error: /, `Error: rule ${i + 1}: `) : r };
         measures.push(b);

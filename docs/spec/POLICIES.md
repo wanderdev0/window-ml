@@ -722,8 +722,9 @@ function, for display alone; no judgement reads it and nothing is stored about i
   there is a later time, one fixed line says that what the rule covers changes with time and names the instants in local
   time.
 - **Not derived.** The code reads the time in any other way, or it names more later instants than the measure tries: 8,
-  and 3 for `setting`, whose every time costs a walk over every value of every setting out of one step budget. The
-  breadth is then taken at the card's time only, and one fixed line says so: "This rule reads the time in a way this card
+  and 3 for `setting`, whose every time costs a walk over every value of every setting. A `setting` rule that spends the
+  step budget for later times before it is measured whole is not derived either (MODEL_SETTINGS.md, "Size"). The breadth
+  is then taken at the card's time only, and one fixed line says so: "This rule reads the time in a way this card
   does not measure. What it covers was counted now only, and may be more or less later." It is never silent and never a
   refusal: a `setting` allow is refused as covering nothing only when its times are derived and the union over them is
   empty.
