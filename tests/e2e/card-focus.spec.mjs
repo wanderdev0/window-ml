@@ -180,6 +180,26 @@ test("acting in the card moves none of its buttons, so no new hold starts", asyn
     await p.end();
 });
 
+test("the card opens at its height: its parts sliding in do not count as height", async () => {
+    const p = await taken();
+    const { heights, places } = await p.card().evaluate(async () => {
+        // The card's parts slide in again, and the card measures itself meanwhile.
+        const own = () => document.querySelector(".card-app");
+        const heights = [];
+        addEventListener("resize", () => heights.push(innerHeight));
+        for (const e of own().querySelectorAll(".card-body .action > *, .card-foot")) { e.style.animation = "none"; void e.offsetHeight; e.style.animation = ""; }
+        own().querySelector(".card-body").appendChild(document.createElement("i")).remove();   // asks for a new measure
+        const top = () => document.querySelector(".card-foot .appr-btn.yes").closest(".card-foot").offsetTop;
+        const at = new Set([top()]);
+        const end = performance.now() + 900;
+        while (performance.now() < end) { await new Promise((r) => requestAnimationFrame(r)); at.add(top()); }
+        return { heights, places: [...at] };
+    });
+    expect(heights, "the frame's height did not change").toEqual([]);
+    expect(places, "the answers' row stands at one place").toHaveLength(1);
+    await p.end();
+});
+
 test("the card names the shortcut in one line of its header, however long the key's name is", async () => {
     const p = await taken();
     const line = p.card().locator(".card-head .appr-keys");

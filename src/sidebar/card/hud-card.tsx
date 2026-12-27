@@ -355,7 +355,7 @@ export function CardApp() {
     // A start card asks the shell for a solid container while it is up: its occlusion check reads frost as cover.
     useEffect(() => { toHost({ __mlSidebarCardSolid: asking }); }, [asking]);
     // Report our natural CONTENT height so the shell can FIT the card (a cross-origin iframe can't
-    // auto-size). We sum the card's children — head + body(scrollHeight = full content) + foot — NOT
+    // auto-size). We sum the card's children — head + body (its full content) + foot — NOT
     // documentElement.scrollHeight: the app fills the iframe (height:100%), so measuring the container
     // would feed its own clamped height back (an oscillation). The shell caps this to the viewport and
     // the body scrolls. Measured after two frames (fonts/highlighting settle) + on later async growth.
