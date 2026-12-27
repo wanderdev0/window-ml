@@ -144,9 +144,10 @@ test("a hidden file under /files raises PermissionError inside, as on the full p
 
 test("an error the mount rewords keeps its pieces: they cover the new text and the cell's frame stays", T, async () => {
     await ctl("seed", "s1", "attached/h1/worded.csv", CSV);
+    // Opened before the file was hidden: no wrapped `open` sees the refusal, so the worker itself puts the reader's words in.
+    assert.equal(await ok(`import os\nfd = os.open("/files/attached/h1/worded.csv", os.O_RDONLY)\nprint("open")`, "rc1"), "open");
     await ctl("hide", "s1", "attached/h1/worded.csv");
-    // os.open is no wrapped opener, so Python's own words reach the worker, which puts the reader's in their place.
-    const r = await cell(`import os\nos.open("/files/attached/h1/worded.csv", os.O_RDONLY)`, "rc1");
+    const r = await cell(`import os\nos.read(fd, 4)`, "rc1");
     assert.equal(r.ok, false);
     assert.match(r.error, /PermissionError: \[Errno \d+\] /);
     assert.doesNotMatch(r.error, /Permission denied/, "control: the text was reworded");
