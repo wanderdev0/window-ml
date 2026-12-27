@@ -17,15 +17,17 @@ import { tableOf } from "../table/table-data";
 import type { TableLike } from "../table/table-data";
 import type { CurrentSnapshot } from "../agent/current-context";
 import type { StepAsk, TaskStopAnswer } from "../contract";
-import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers, stepsByRun } from "./sw-runs";
+import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers, stepsByRun, type ReleaseReason } from "./sw-runs";
 import { dispatchClock, dispatchedAfter, dropAllDispatches, dropDispatches } from "./sw-call-dispatch";
 import { recordRunLog } from "./sw-run-log";
 import { PrivacyRefused, placementRefusal, placementText } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
-import { forModel, forPage } from "./sw-scrub";
+import { forModel, forRunError } from "./sw-scrub";
+import { personRead, type KeptRead, type PersonRead } from "./task-person-read";
 import { carryCuts, REGISTRY_NAME, scrubRegistry, shiftCuts, type RedactionCut } from "../secret-registry";
 import { registryIsReady, registrySubsNow } from "./sw-secret-registry";
 import { storeText } from "./sw-values";
+import { lighterTables } from "./lighter-tasks";
 import { capMinutes, clampDetachedMs, PY_LEASE_MAX_MS } from "../python/py-lease";
 import { MAX_TIMER_MS } from "../python/py-reap";
 import { tabNow } from "./top-frame";
@@ -91,6 +93,12 @@ export interface TaskExecutor {
      * `"code"` is `ml.tasks.tail`: as much output as asked, and nothing stored, since a tail from code writes nothing.
      */
     tail(lines: number, asked?: boolean | "code"): string | TailAnswer | null | Promise<string | TailAnswer | null>;
+    /**
+     * The output as it is kept, RAW, for the person's detail alone ({@link taskOutputOf}, which masks and cuts it), or null
+     * when it cannot be read. Never what a model reads: that is `tail`. Absent: the person is shown `tail`.
+     * @param hidden how many characters at the start of an output whose front is gone are read but never shown
+     */
+    kept?(hidden: number): KeptRead | null | Promise<KeptRead | null>;
     /** The sentence the model reads where `tail` is null. */
     tailAbsent: string;
     /** Settles once the call ends, however it ends. */
@@ -164,8 +172,8 @@ export interface StoredTask {
     v: 1; id: string; tool: string; startedMs: number; leaseMs: number; expectMs: number | null; status: TaskStatus;
     result: string | null; text: string | null; delivered: boolean; endedMs?: number; code: number | null;
     value?: string; chars?: number; image?: string; ref?: TaskRef;
-    /** {@link TaskSpec.cell}: stored only while the task runs; absent on an ended row, on a table storage refused with the cells
-     *  in it, on a row stored before it, and on any but a python_exec cell's. */
+    /** {@link TaskSpec.cell}: stored only while the task runs; absent on an ended row, on a smaller copy stored after a
+     *  refused write, on a row stored before it, and on any but a python_exec cell's. */
     cell?: string;
     /** The stored whole was kept as JSON (TaskOutcome.kind). Absent on a row stored before it: its pointer is text. */
     kind?: "json";
@@ -416,7 +424,7 @@ async function turnPolicy(): Promise<{ notifyOnly: boolean; max: number }> {
 async function startTurnFor(runId: string, t: Task): Promise<void> {
     const host = turnHost;
     if (!host) return;
-    const why = (reason: string, level: "warn" | undefined = undefined): void => { recordRunLog(runId, { ...(level ? { level } : {}), subsystem: "task", kind: "not-started", reason, detail: { id: t.id } }); };
+    const why = (reason: "page-run" | "busy" | "no-tab" | "own-page" | "notify-only" | "chain-cap" | "empty-inbox" | "start-refused", level: "warn" | undefined = undefined): void => { recordRunLog(runId, { ...(level ? { level } : {}), subsystem: "task", kind: "not-started", reason, detail: { id: t.id } }); };
     // The awaits come first: the settings, the chain count and whether the run's tab is still there.
     const stored0 = bgRuns.get(runId);
     const [policy, used, tab] = await Promise.all([
@@ -624,7 +632,7 @@ export const SUMMARY_MAX = 120;
 export async function summaryText(raw: string): Promise<string> {
     const one = raw.replace(/\s+/g, " ").trim();
     if (!one) return "";
-    const line = await forPage((await forModel(one)).text);
+    const line = await forRunError((await forModel(one)).text);
     return line.length > SUMMARY_MAX ? `${line.slice(0, SUMMARY_MAX - 1)}…` : line;
 }
 
@@ -782,7 +790,7 @@ function announceCounts(runId: string): void {
 
 /**
  * Write the run's table through to session storage, best effort: memory still holds it when the write fails (the quota,
- * an image too large), and the failure is a run-log record. A run with no tasks has no key. The rows are read now and the
+ * an image too large), a smaller copy is stored instead ({@link lighterTables}), and the failure is a run-log record. A run with no tasks has no key. The rows are read now and the
  * writes land in the order they were made.
  * @param runId the run
  */
@@ -801,20 +809,22 @@ function persist(runId: string): void {
     const rows: unknown[] = [...mine.values()].map(rowOf);
     const left = unmerged.get(runId);
     for (const r of left ? left.rows.slice(left.from) : []) if (!mine.has(String((r as { id?: unknown } | null)?.id))) rows.push(r);
-    const failed = (e: unknown) => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "write", detail: { rows: rows.length, error: String((e as Error)?.message || e).slice(0, 120) } });
+    const failed = (e: unknown) => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "write", detail: { rows: rows.length, error: String((e as Error)?.message || e) } });
     const generation = (persists.get(runId) ?? 0) + 1;
     persists.set(runId, generation);
     const write = (rs: unknown[]): Promise<void> => { try { return Promise.resolve(chrome.storage.session.set({ [KEY(runId)]: rs })); } catch (e) { return Promise.reject(e); } };
     try {
         if (rows.length) {
-            const bare = (r: unknown): unknown => { if (!r || typeof r !== "object" || !("cell" in r)) return r; const { cell: _cell, ...rest } = r as Record<string, unknown>; return rest; };
-            void write(rows).catch((e: unknown) => {
-                // A refused write with cells in it (the code is the one large field a row holds): once more without them, unless a
-                // later persist has begun, which writes the table as it is then. Memory keeps its cells either way.
-                if (!rows.some((r) => r && typeof r === "object" && "cell" in r)) return failed(e);
+            // A refused write is tried again with a smaller copy of the same rows, unless a later persist has begun, which
+            // writes the table as it is then. When none fits, the last good copy stays: a running cell is found again through it.
+            const smaller = lighterTables(rows);
+            const next = (e: unknown): void => {
+                const t = smaller.shift();
+                if (!t) return failed(e);
                 if (persists.get(runId) !== generation) return;
-                void write(rows.map(bare)).then(() => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "quota-cells-dropped", detail: { rows: rows.length } }), failed);
-            });
+                void write(t.rows).then(() => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: t.reason, detail: { rows: rows.length } }), next);
+            };
+            void write(rows).catch(next);
         } else void Promise.resolve(chrome.storage.session.remove(KEY(runId))).catch(() => { /* nothing stored */ });
     } catch (e) { failed(e); }
 }
@@ -922,7 +932,7 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
         if (left) left.from = i;   // the rows before this one are merged or dropped: a persist no longer writes them as read
         const row = raw as Partial<StoredTask> | null;
         if (!row || typeof row !== "object" || row.v !== 1 || typeof row.id !== "string" || typeof row.tool !== "string") {
-            recordRunLog(runId, { level: "warn", subsystem: "task", kind: "dropped", reason: "unknown-version", detail: { v: String((row as { v?: unknown } | null)?.v ?? "none").slice(0, 20) } });
+            recordRunLog(runId, { level: "warn", subsystem: "task", kind: "dropped", reason: "unknown-version", detail: { v: String((row as { v?: unknown } | null)?.v ?? "none") } });
             changed = true;
             continue;
         }
@@ -956,7 +966,7 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
             continue;
         }
         changed = true;
-        const orphan = (why: string, text: string) => {
+        const orphan = (why: "worker-restart" | "past-cap", text: string) => {
             mine!.set(r.id, { ...base, status: "orphaned", endedMs: now, text, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended */ }) } });
             recordRunLog(runId, { level: "warn", subsystem: "task", kind: "orphaned", reason: why, ms: now - base.startedMs, detail: { id: r.id, tool: r.tool } });
         };
@@ -1142,7 +1152,7 @@ export function taskDrained(runId: string, id: string, text: string): boolean {
  * @param reason what ended them, for the run log: "session-release" (the default), "archived" or "deleted"
  * @param opts `keepUndelivered`: keep the ended rows no turn has read (the release); archive and delete keep nothing
  */
-export async function endTasks(runId: string, reason = "session-release", opts: { keepUndelivered?: boolean } = {}): Promise<void> {
+export async function endTasks(runId: string, reason: "session-release" | `released:${ReleaseReason}` | "deleted" | "archived" = "session-release", opts: { keepUndelivered?: boolean } = {}): Promise<void> {
     sinks.delete(runId);
     levelLost.delete(runId);
     dropDispatches(runId);
@@ -1268,23 +1278,30 @@ export function taskRowsOf(runId: string): StoredTask[] {
 }
 
 /**
- * One task's output for the person's detail (sw-task-feed.ts TASK_TAIL). READ-ONLY: a running task's small tail (the read
- * `ml.current.tasks` makes: `tail(20)`, never asked, so no stored whole and no pointer) or an ended task's stored text,
- * each as the model reads it (`forModel`). It never marks a result read, claims or delivers one, mints a pointer or a
+ * One task's output for the person's detail (sw-task-feed.ts TASK_TAIL). READ-ONLY: a running task's kept output
+ * (`TaskExecutor.kept`, else the read `ml.current.tasks` makes: `tail(20)`, never asked, so no stored whole and no pointer)
+ * or an ended task's stored text, each masked as the model's is (`forModel`). It never marks a result read, claims or delivers one, mints a pointer or a
  * value, starts a turn, or touches a lifetime, a sweep or an eviction: it reads the table and the executor and writes nothing.
  * @param runId the run, hydrated by the caller
  * @param id the task
- * @returns its status and output, or null when the run holds no such task
+ * @param rev the revision the asker holds of a running task's output
+ * @returns its status and output, `same` when `rev` is still what there is, or null when the run holds no such task
  */
-export async function taskOutputOf(runId: string, id: string): Promise<{ status: TaskStatus; text: string | null; absent?: string } | null> {
+export async function taskOutputOf(runId: string, id: string, rev?: unknown): Promise<({ status: TaskStatus } & (PersonRead | { text: string | null; absent?: string })) | null> {
     const t = tasks.get(runId)?.get(id);
     if (!t) return null;
     const none = (): { status: TaskStatus; text: null; absent?: string } => ({ status: t.status, text: null, ...(t.exec.tailAbsent ? { absent: t.exec.tailAbsent } : {}) });
-    if (t.status !== "running") return t.text ? { status: t.status, text: (await forModel(t.text)).text } : none();
-    const x = await Promise.resolve().then(() => t.exec.tail(20, false));
-    const text = typeof x === "string" ? x : x?.text ?? null;
-    if (text === null) return none();
-    return { status: t.status, text: (await forModel(text)).text };
+    /** The answer while it runs. */
+    const live = async (): Promise<PersonRead | { text: string } | null> => {
+        if (t.exec.kept) return personRead((hidden) => t.exec.kept!(hidden), `${runId}:${id}`, rev);
+        const x = await Promise.resolve().then(() => t.exec.tail(20, false));
+        const text = typeof x === "string" ? x : x?.text ?? null;
+        return text === null ? null : { text: (await forModel(text)).text };
+    };
+    const r = t.status === "running" ? await live() : null;
+    // Asked after the read: a task that ended during it is answered its result, never its new status with old output.
+    if (t.status === "running") return r ? { status: t.status, ...r } : none();
+    return t.text ? { status: t.status, text: (await forModel(t.text)).text } : none();
 }
 
 /**
@@ -1514,7 +1531,7 @@ function stopClaimed(runId: string, t: Task, why: StopWhy = PERSON_STOP): Promis
 }
 
 /** Why a claimed task was stopped: what the model reads when the cancel is confirmed, when it is not, and the run log's reason. */
-interface StopWhy { text: string; unconfirmed: string; reason: string }
+interface StopWhy { text: string; unconfirmed: string; reason: "person" | "level-lost" }
 
 /** The person's Stop from the task list. */
 const PERSON_STOP: StopWhy = { text: PERSON_STOPPED, unconfirmed: PERSON_STOPPED_UNCONFIRMED, reason: "person" };

@@ -6,7 +6,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep } = require("./sidebar-helpers");
+const { agentStart, agentStep, untilUnheld } = require("./sidebar-helpers");
 
 after(closeSidebarWorlds);
 
@@ -66,6 +66,7 @@ test("Approve on an ask posts its id beside the step's seq, and the card goes at
     await open(w);
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await untilUnheld(w.shadow);
     w.shadow.querySelector(".astep-approve.ask .appr-btn.yes").click();
     await w.tick();
     const msg = posted.find((m) => m.__mlSidebarApp === "approval");
@@ -93,6 +94,7 @@ test("a call that asks only because its program reveals other processes offers A
     assert.equal(always.textContent, "Always allow ps");
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await untilUnheld(w.shadow);
     always.click();
     await w.tick();
     await w.tick();
@@ -176,6 +178,28 @@ test("a call that ran without asking is a row under the step: the command, who a
     assert.doesNotMatch(rows[0].textContent, /SCRIPT-TEXT/, "the facts, never the script");
 });
 
+test("a call a policy refused is a denied row under the step: the policy's label is text, and the dot does not say a person refused it", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("refu1", "tidy"));
+    const label = 'No <b class="evil">rm</b> **ever**';
+    await w.dispatch(agentStep("refu1", 1, { seq: 1, approval: "user", tool: "exec", arguments: { js: SCRIPT }, result: "0",
+        asks: [{ id: "a1", kind: "sh", state: "allowed", raisedAt: 0, answeredAt: 2000, facts: { argv: ["git", "push"] } }],
+        shRefused: [{ call: "ml.sh", argv: ["rm", "-rf", "build"], policy: label, id: "p1", scope: "global", at: 1000 }, { call: "ml.sh", argv: ["git", "push"], policy: "No pushes", at: 2001, ask: "a1" }], shRefusedMore: 12 }));
+    await open(w);
+    await openStep(w);
+    const rows = [...w.shadow.querySelectorAll(".shc-entry")];
+    assert.equal(rows.length, 2);
+    assert.ok(rows[0].querySelector(".shc-row").textContent.includes(`refused by the policy "${label}"`), rows[0].textContent);
+    assert.equal(w.shadow.querySelectorAll(".evil").length, 0, "the label makes no markup");
+    assert.match(rows[1].querySelector(".shc-row").textContent, /git.*allowed, then refused by the policy "No pushes"/);
+    for (const r of rows) assert.ok(r.querySelector(".shc-row").classList.contains("denied"));
+    // The second was stored without the policy's id: its name reads the same, as text.
+    assert.equal(rows[1].querySelector(".shc-said").children.length, 0);
+    for (const r of rows) assert.equal(r.querySelector(".shc-row .tt-pop").textContent, "Refused by a policy: the call never ran. In the script, ml.sh.run threw Denied.");
+    assert.match(w.shadow.querySelector(".shcalls").textContent, /14 calls.*14 denied/);
+    assert.match(w.shadow.querySelector(".shcalls").textContent, /and 12 more refused by a policy/);
+});
+
 test("a bash -c call shows its script as lines, the way it was written, not run together on one", async () => {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("script1", "demo"));
@@ -251,6 +275,7 @@ test("red team: an ask drawn with a missing or empty id never posts an answer th
         await open(w);
         const posted = [];
         w.window.postMessage = (d) => posted.push(d);
+        await untilUnheld(w.shadow);
         const yes = w.shadow.querySelector(".astep-approve.ask .appr-btn.yes");
         if (yes) { yes.click(); await w.tick(); }
         for (const m of posted.filter((m) => m.__mlSidebarApp === "approval"))

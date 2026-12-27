@@ -21,7 +21,7 @@ async function until(check, what) {
 }
 
 /** A worker with the page open on tab 7, its approved site, and an extension page reading the session index. */
-function world() {
+function world({ onPresence } = {}) {
     const digests = digestHold();
     const bg = loadBackground({
         digests, siteGate: true,
@@ -29,7 +29,10 @@ function world() {
         local: { ml_site_schema: 2, ml_site_always: [ORIGIN], ml_site_agents: { [ORIGIN]: "always" } },
         openTabs: [{ id: 7, windowId: 3, active: true, url: SITE, title: "Site title" }],
         onFetch: (call) => jsonResponse(call.url.includes("/chat/completions") ? { choices: [{ message: { content: "the real answer" } }] } : {}),
-        onTabMessage: async (_t, m) => (m.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : m.type === "RUN_TOOL_IN_PAGE" && m.payload.finish ? { result: "" } : undefined),
+        onTabMessage: async (_t, m) => {
+            if (m.type === "PRESENCE_CHECK") await onPresence?.();
+            return m.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : m.type === "RUN_TOOL_IN_PAGE" && m.payload.finish ? { result: "" } : undefined;
+        },
     });
     const port = bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
     port.send({ type: "sessions" });
@@ -99,3 +102,34 @@ for (const type of ["ML_DEBUG_EVENT", "ML_SESSION_EVENT"]) for (const overtaken 
         assert.doesNotMatch(JSON.stringify(own), /"(redactions|cuts)"/);
     });
 }
+
+test("a page's events whose run the worker takes while they are held go to that run, within its bounds, and make no session of their own", T, async () => {
+    // guards: src/background.ts indexPageEvent, `const now = workerClaimOf(ev)`
+    const PARENT = "page0002";
+    // The run's start is being judged here, so the worker has no claim on its hash yet. The start names a fork's parent:
+    // its own hash was digested for the START_RUN, so the parent's digest is the one left to hold.
+    const onPresence = async () => {
+        if (w.digests.held()) return;
+        w.digests.next((text) => text === `${ORIGIN}\n${PARENT}`);
+        const send = (event) => void w.bg.send({ type: "ML_SESSION_EVENT", event }, page);
+        send({ ...start, session: { ...start.session, forkOf: PARENT } });
+        send(ev(OWN, "agent-step", { step: 9, seq: 9, tool: "exec", result: "FORGED STEP" }));
+        send(end);
+        await until(w.digests.held, "the digest being held");
+        assert.equal(w.row(OWN), undefined, "precondition: the worker has not taken the run");
+    };
+    const w = world({ onPresence });
+    w.port.send({ type: "events", sub: 1, hash: OWN });
+    const events = () => w.port.messages.filter((m) => m.type === "stream" && m.message.type === "event").map((m) => m.message.event);
+    void w.bg.send({ type: "START_RUN", payload: { runId: OWN, task: "the run's own", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2, surface: "off", autoApprovePython: false, autoApproveReadonly: false } }, page);
+    await until(() => w.row(OWN)?.status === "done", "the run's end");
+    assert.ok(w.digests.held(), "precondition: the worker took the run while the events were held");
+    assert.ok(!events().some((e) => e.summary === end.summary));
+    w.digests.release();
+    await until(() => events().some((e) => e.summary === end.summary), "the page's result in its run");
+    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+    assert.equal(w.row(KEY), undefined, "a second session was made for the run");
+    assert.equal(events().filter((e) => e.kind === "agent").length, 1, "the run has one start");
+    assert.ok(!JSON.stringify(w.port.messages).includes("FORGED"), "a step the run never took got in");
+    assert.equal(w.row(OWN).task, "the run's own");
+});

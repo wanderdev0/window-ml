@@ -16,9 +16,11 @@ import { UI_OUT_CAP } from "../contract/contract-chat";
 import { checkTemplate } from "../view/view-compile";
 import { checkAgainst } from "../view/view-value";
 import { errorLine } from "../view/view-outline";
+import { RENDER_TABLE_ROWS } from "../table/table-data";
 import { bindTable, tableTotals, viewTooWide, VIEW_MAX_COLUMNS, type Totals } from "../view/view-table";
 import { VIEW_MAX_CHARS, VIEW_MAX_ERRORS, type ViewError } from "../view/view-node";
 import type { ViewCompileResult, ViewCompiled, ViewNotCompiled, ViewRecord } from "../contract/contract-view";
+import type { IsoAnswer } from "./iso-channel";
 import { fakeValue, FakedKeysClash, type FakedForm } from "../secret-fake";
 import { type ViewMint, viewId } from "../view/view-id";
 import { VIEW_NAME_NOT_KEPT, viewNameOf } from "../view/view-name";
@@ -54,6 +56,19 @@ async function keptName(written: unknown, name: string | undefined, held: HeldVa
 
 /** Why a compile is withheld when the registered secrets cannot be read. */
 export const VIEW_FORMS_UNREADABLE = "the registered secrets could not be read, so this compile is withheld";
+
+/** Thrown by {@link refuseLongValue}: a stored text whose size alone says it is past what a view binds. */
+class StoredTooLong extends Error {}
+
+/**
+ * The size check of a stored text's read for a compile, made on its byte count BEFORE any of it is read: a UTF-16 unit is at
+ * most three bytes of UTF-8, so a text over `3 × UI_OUT_CAP` bytes is over `UI_OUT_CAP` characters whatever it holds.
+ * @param {number} bytes The stored value's size.
+ * @returns {void} Throws for one that is certainly too long, which {@link resolveHandle} answers with `viewTooLong`.
+ */
+export function refuseLongValue(bytes: number): void {
+    if (bytes > 3 * UI_OUT_CAP) throw new StoredTooLong();
+}
 
 const HANDLE = /^@tool:(\S+)$/;
 
@@ -109,7 +124,7 @@ export async function resolveHandle(handle: string, held: HeldValues): Promise<{
     let text: string;
     if (p.value) {
         try { text = await held.readStored(p.value); }
-        catch { return { error: unknownHandle(handle) }; }
+        catch (e) { return { error: e instanceof StoredTooLong ? viewTooLong(handle) : unknownHandle(handle) }; }
     // Without the notes written to the model alone, as the embed draws it: compile and draw read one text.
     } else text = withoutModelNotes(p.full ?? p.out);
     // Past the panel's copy (UI_OUT_CAP), the embed would have no whole value to draw against.
@@ -119,6 +134,26 @@ export async function resolveHandle(handle: string, held: HeldValues): Promise<{
     // The parser's message quotes the text it stopped at, which is the value: it is not passed on.
     catch { return { error: `${handle} does not hold one whole JSON value (its result was cut, or it is not JSON)` }; }
     return faked(handle, value, held);
+}
+
+/**
+ * How many characters of value a compile over a handle reads at most, known before anything is read: what a read-only survey
+ * is charged (`VIEW_STEPS_PER_TEMPLATE_CHAR`'s neighbour in readonly-exec/policy.ts). A stored whole counts as the longest a view binds.
+ * @param {string} handle The handle as the run wrote it.
+ * @param {HeldValues} held The run's own pointers.
+ * @returns {number} The characters; 0 for a handle the run does not hold or a kind no view binds.
+ */
+export function boundSize(handle: string, held: HeldValues): number {
+    const m = HANDLE.exec(handle);
+    const p = m && isTokenShape(m[1]) ? held.pointer(m[1]) : null;
+    if (!p) return 0;
+    if (p.kind === "table" && p.table) {
+        if (p.table.columns.length > VIEW_MAX_COLUMNS) return 0;
+        let n = 0;
+        for (const r of p.table.rows.slice(0, RENDER_TABLE_ROWS)) for (const c of r) n += typeof c === "string" ? c.length + 1 : 8;
+        return n;
+    }
+    return p.kind !== "json" ? 0 : p.value ? UI_OUT_CAP : Math.min((p.full ?? p.out).length, UI_OUT_CAP);
 }
 
 /** The value as the compile reads it: faked as code reads a pointer (ruling 133), keys and column names included, before
@@ -173,6 +208,48 @@ export function compileAnswerText(r: ViewCompileResult): string {
     if ("view" in r) return `compiled ${r.view} for ${r.handle}\n${r.name ? `name ${r.name}, embed it with ![caption](@view:${r.name})\n` : r.note ? `${r.note}\n` : ""}requires ${r.requires}\ndraws ${r.draws}`;
     const total = r.errors.length + r.more;
     return [`not compiled, ${total} error${total === 1 ? "" : "s"}`, ...r.errors.map(errorLine), ...(r.more ? [`+${r.more} more`] : [])].join("\n");
+}
+
+/** The most text of a compile's errors the note below quotes; an error past it is left out whole, never cut. */
+const UNREAD_ERRORS_CHARS = 600;
+
+/**
+ * The line an exec's result ends with when a compile in it failed or was refused and the result does not say so: a
+ * failed compile returns `{ errors }`, and a refused call that is not awaited rejects unseen, so either script reads as
+ * one that made its view. A failure is not repeated when the result already shows any of its errors, as printed or
+ * inside a JSON string. One parenthesised line, so `withoutModelNotes` takes it off again where a view reads the exec's result
+ * as JSON.
+ * @param {(ViewCompileResult | { error: string })[]} answers What each compile of the exec answered, in order; `{ error }` for a refused call.
+ * @param {string} result The exec's result, as the model gets it.
+ * @returns {string} The note, or "" when every failure is in the result.
+ */
+export function unreadErrorsNote(answers: (ViewCompileResult | { error: string })[], result: string): string {
+    const unread = answers.map((r): ViewCompileResult => "error" in r ? { errors: [{ line: 0, col: 0, text: r.error }], more: 0 } : r).filter((r): r is ViewNotCompiled => !compiled(r) && !r.errors.some(e => result.includes(e.text) || result.includes(JSON.stringify(e.text).slice(1, -1))));
+    if (!unread.length) return "";
+    const lines: string[] = [];
+    let used = 0;
+    for (const line of unread.flatMap(r => r.errors.map(errorLine))) {
+        if (line.includes("\n") || used + line.length > UNREAD_ERRORS_CHARS) continue;
+        lines.push(line);
+        used += line.length;
+    }
+    const n = unread.length;
+    return `(${n === 1 ? "An ml.view.compile call" : `${n} ml.view.compile calls`} in this exec did not compile and made no view${lines.length ? `: ${lines.join("; ").replace(/\.$/, "")}` : ""}. Use return await ml.view.compile(...) to see its answer.)`;
+}
+
+/**
+ * An exec's channel server that also keeps the answer of each `ml.view` request, for {@link unreadErrorsNote}: a
+ * request is kept when it arrives, so one the script did not wait for can still be waited for after it ends.
+ * @param {Promise<IsoAnswer>[]} into Where the answers are kept.
+ * @param {(req: unknown) => Promise<IsoAnswer>} serve The exec's server.
+ * @returns {(req: unknown) => Promise<IsoAnswer>} The same server.
+ */
+export function noteViewAsks(into: Promise<IsoAnswer>[], serve: (req: unknown) => Promise<IsoAnswer>): (req: unknown) => Promise<IsoAnswer> {
+    return (req) => {
+        const a = serve(req);
+        if ((req as { op?: unknown } | null)?.op === "view") into.push(a.catch((e) => ({ error: (e as Error)?.message || String(e) })));
+        return a;
+    };
 }
 
 /** Whether a result compiled. */

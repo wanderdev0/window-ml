@@ -13,6 +13,8 @@ import { taskHost } from "../sidebar/step-tasks";
 import type { ChatStore } from "./chat-store";
 import { mayCommand, resumesOnSend } from "./grants";
 import { claimsVision } from "./sees-images";
+import { fileViewers } from "./file-preview";
+import { openAttached } from "./open-attached";
 import type { ClientPlatform } from "./platform";
 import { CRASH_NOT_RELOADED, crashOffer } from "./crash-offer";
 import { summaryFor, summaryTab } from "./session-summary";
@@ -37,6 +39,9 @@ export interface HostReadings {
     /** The background-task feed of one runtime, where the entry has one (CHAT_PAGE.md, "Background tasks"): the web
      *  build's demo answers from a typed fixture (task-fixture.ts) until the worker's feed lands. */
     tasks?: { runtime: RuntimeId; list: NonNullable<SidebarServices["tasks"]>; cancel: NonNullable<SidebarServices["cancelTask"]>; tail?: NonNullable<SidebarServices["taskTail"]> };
+    /** One of THIS browser's sessions' policies by bare hash, and the signal that any changed: the extension's own chat
+     *  page only. A session on another runtime, and every other build, has none: the Access tab says it is not known. */
+    policies?: { read: (hash: string) => ReturnType<NonNullable<SidebarServices["sessionPolicies"]>>; onChange: NonNullable<SidebarServices["onPoliciesChanged"]> };
     /** The crash line's Reload, on the extension's own chat page: `here` says whether a runtime is THIS browser's worker,
      *  the only one holding the tab, and `send` asks it to reload a session's crashed tab (`RELOAD_CRASHED`). Absent where
      *  no tab here can be reloaded (the web build, the phone): the line, no Reload. */
@@ -56,6 +61,13 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         const rt = store.runtime(id.runtime);
         return rt && rt.online && mayCommand(rt, type, { key, summary: summaryOf(key) }, store.host.self) ? { id, rt } : null;
     };
+    /** Whether this device may answer the session's approvals. Only a MISSING GRANT says no: an offline runtime where it is
+     *  held, and a runtime not listed, read true. Reads the runtimes and index signals, so a render that asks stays subscribed. */
+    const answers = (key: SessionKey): true | { runtime: string } => {
+        const id = idOf(key);
+        const rt = id ? store.runtime(id.runtime) : undefined;
+        return !rt || mayCommand(rt, "approval.answer", { key, summary: summaryOf(key) }, store.host.self) ? true : { runtime: rt.name };
+    };
     // A step's status dot opens the Tasks tab of the page's session information dialog (step-tasks.ts). Only where the
     // entry has a task feed: without one no dot says anything of a task.
     taskHost.value = readings.tasks ? {
@@ -67,6 +79,12 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
     return {
         // The store keeps it from the same root answer as the files count, and re-asks on `files-changed`.
         sessionAttachments: (key) => store.attachments.value.get(key as SessionKey),
+        fileOpener: (key) => {
+            const id = idOf(key as SessionKey);
+            // Both are signals, so a chip drawn before the viewer mounted or the capability appeared draws again.
+            const viewer = fileViewers.value > 0 && !!id && !!store.runtimes.value.find((r) => r.id === id.runtime)?.capabilities.filePreview;
+            return viewer ? (file, from) => void openAttached(store, key as SessionKey, file, from) : null;
+        },
         sideCalls: (key) => {
             const id = idOf(key);
             // Reads the runtimes signal, so a render that asks stays subscribed to the answer changing.
@@ -85,9 +103,10 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
             const r = await store.send(cmd, { quiet: true });
             return r.ok ? { ok: true, content: r.data.content } : { ok: false, error: r.error.message || r.error.code };
         },
+        answersApprovals: (key) => answers(key as SessionKey),
         answerApproval: (key, seq, decision, persist, feedback, ask) => {
             const id = idOf(key);
-            if (id) void store.send({ type: "approval.answer", session: id, seq, decision: decision ? "approve" : "deny", ...(persist ? { persist } : {}), ...(feedback ? { feedback } : {}), ...(ask !== undefined ? { ask } : {}) });
+            if (id && answers(key as SessionKey) === true) void store.send({ type: "approval.answer", session: id, seq, decision: decision ? "approve" : "deny", ...(persist ? { persist } : {}), ...(feedback ? { feedback } : {}), ...(ask !== undefined ? { ask } : {}) });
         },
         // Reads the runtimes signal, so a render that asks stays subscribed to the capability appearing.
         acceptsFiles: (key) => {
@@ -190,6 +209,11 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         cancelTask: readings.tasks?.cancel ?? null,
         taskTail: readings.tasks?.tail ?? null,
         tasksRuntime: readings.tasks?.runtime ?? null,
+        sessionPolicies: async (key) => {
+            const id = idOf(key as SessionKey);
+            return id && readings.policies && store.isLocal?.(id.runtime) ? readings.policies.read(id.hash) : null;
+        },
+        onPoliciesChanged: readings.policies?.onChange ?? null,
         // Only a runtime that is this page's own browser runs this bundle's limits.
         detachClock: (key) => {
             const id = idOf(key as SessionKey);

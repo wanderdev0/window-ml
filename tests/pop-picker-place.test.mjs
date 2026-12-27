@@ -84,3 +84,11 @@ test("placePop: aligned to its end, a button at the right edge gets a list that 
     const at = placePop({ left: 1000, right: 1200, top: 300, bottom: 328, width: 200 }, { width: 1280, height: 800 }, [320, 460], "end");
     assert.equal(at.left + at.width, 1200);
 });
+
+test("placePop: 240 px below is enough to open downward, however much more there is above", () => {
+    const view = { width: 390, height: 844 }, at = (bottom) => placePop({ left: 200, right: 330, top: bottom - 32, bottom, width: 130 }, view, [280, 420]);
+    const room = at(844 - 14 - 240);
+    assert.deepEqual([room.top, room.bottom, room.maxHeight], [844 - 14 - 240 + 6, undefined, 240]);
+    const tight = at(844 - 14 - 239);
+    assert.equal(tight.top, undefined, "one px less opens above, where there is more");
+});

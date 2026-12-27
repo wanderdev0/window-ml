@@ -1,0 +1,9 @@
+{
+    "about": "Names that never leave this machine for the test box: each is matched against every part of a path, case ignored, and `*` stands for any run of characters. scripts/box-patch.mjs refuses them before sending; the box's own check reads this list too.",
+    "names": [
+        ".env", ".env.*", "*.env", ".envrc", ".dev.vars",
+        "*.pem", "*.key", "*.p12", "*.keystore", "id_*", ".ssh",
+        ".netrc", ".npmrc", "credentials.json", "secrets.json", "settings.local.json",
+        "tmp", "scratchpad"
+    ]
+}

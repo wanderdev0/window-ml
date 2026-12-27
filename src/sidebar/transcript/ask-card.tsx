@@ -15,6 +15,7 @@ import { decidedSteps, sendApproval, askKey, cursorTipOn, cursorTipPlain } from 
 import { services } from "../services";
 import { CopyableCode, PauseBadge, hotAsk, type PauseSite } from "../code-block";
 import { ApprovalRow } from "./approval-row";
+import { AnswerScope } from "./answer-scope";
 import { ApprovalSurface, VisibleText } from "../visible-text";
 import { visibleControls } from "../../agent/security";
 import { IconWarn } from "../icons";
@@ -200,7 +201,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                     <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <VisibleText text={String(a.kind)} line />}</span>
                     {a.why ? <div class="appr-note"><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
                     <FactList lines={askLines(a)} />
-                    <div class="ask-leave-row" inert><ApprovalRow grants={false} decide={() => {}} /></div>
+                    <AnswerScope session={hash}><div class="ask-leave-row" inert><ApprovalRow grants={false} decide={() => {}} /></div></AnswerScope>
                 </div>
             ))}
             {asks.map((a) => {
@@ -230,7 +231,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                             // which the worker reads as the step's own gate.
                             : a.external || !hash || seq == null || typeof a.id !== "string" || !ASK_ID.test(a.id)
                                 ? <span class="appr-dead">Waiting for the run's external approver.</span>
-                                : <ApprovalRow grants={false} arrival={arrival} guard={a.kind === PAGE_ASK_KIND ? pageAskGuard(a.id) : undefined} decide={(ok, _persist, feedback) => {
+                                : <AnswerScope session={hash}><ApprovalRow grants={false} arrival={arrival} guard={a.kind === PAGE_ASK_KIND ? pageAskGuard(a.id) : undefined} decide={(ok, _persist, feedback) => {
                                     decidedSteps.add(key);
                                     rev.value++;
                                     sendApproval(hash, seq, ok, false, feedback, a.id);
@@ -240,7 +241,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                                     decidedSteps.add(key);
                                     rev.value++;
                                     void services().revealsAllow?.(program).catch(() => undefined).then(() => sendApproval(hash, seq, true, false, undefined, a.id, undefined, undefined, by));
-                                })} />}
+                                })} /></AnswerScope>}
                     </div>
                 );
             })}

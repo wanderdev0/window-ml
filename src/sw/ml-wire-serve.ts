@@ -180,8 +180,8 @@ function handlesIn(v: unknown, inWrap = false, out: Record<string, unknown>[] = 
 }
 
 /** An error answer, with its text through `scrub` (the server URL, the key and the model filter never cross). */
-async function fail(seq: number, code: MlWireErrorCode, message: string, scrub: (s: string) => Promise<string>, task?: string): Promise<MlWireAnswer> {
-    return { seq, error: { code, message: await scrub(message), ...(task !== undefined ? { task } : {}) } };
+async function fail(seq: number, code: MlWireErrorCode, message: string, scrub: (s: string, code?: MlWireErrorCode) => Promise<string>, task?: string): Promise<MlWireAnswer> {
+    return { seq, error: { code, message: await scrub(message, code), ...(task !== undefined ? { task } : {}) } };
 }
 
 /**
@@ -196,7 +196,7 @@ function namedOnce(name: string, message: string): string {
 
 /** Run a member and turn its result, or its throw, into the answer: its value or pointer through `fake` (ruling 133),
  *  whose throw fails the call, so nothing it could not mask crosses. */
-async function answerOf(seq: number, name: string, member: WireMember, args: unknown[], scrub: (s: string) => Promise<string>, fake: WireServeContext["fake"], site?: AskSite): Promise<MlWireAnswer> {
+async function answerOf(seq: number, name: string, member: WireMember, args: unknown[], scrub: (s: string, code?: MlWireErrorCode) => Promise<string>, fake: WireServeContext["fake"], site?: AskSite): Promise<MlWireAnswer> {
     let result: unknown;
     try {
         result = await (site && member.at ? member.at(site, ...args) : member.run(...args));
@@ -251,8 +251,8 @@ export interface WireServeContext {
     askTimeoutMs?: number;
     /** The client's budget for a call's arguments: charged once per call, before they are copied. Absent: not charged. */
     argsMeter?: WireArgsMeter;
-    /** Scrub an error's text before it crosses (sw-scrub.ts `forPage` in the worker). */
-    scrub: (text: string) => Promise<string>;
+    /** Scrub an error's text before it crosses, by its code (sw-scrub.ts `forCodeError` in the worker). */
+    scrub: (text: string, code?: MlWireErrorCode) => Promise<string>;
     /** Every answer's value or pointer, in wire form, with each registered value replaced by the session's fake
      *  (ruling 133; secret-fake.ts `fakeValue`), the first answer and the one after an `ask` alike. A throw fails the
      *  call with its message. Absent: the answer crosses as the member gave it. */

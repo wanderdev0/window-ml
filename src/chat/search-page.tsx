@@ -43,9 +43,9 @@ export function Snippet({ text }: { text: string }) {
     return <span class="chat-search-snip">{parts.map((p, i) => (i % 2 ? <mark key={i}>{p}</mark> : p))}</span>;
 }
 
-/** One runtime's paging state: where the next page starts (a `lastTs`, exclusive), whether there is one, and whether
- *  it has been asked for. */
-interface Cursor { before?: number; more: boolean; loading: boolean }
+/** One runtime's paging state: where the next page starts (a `lastTs`, exclusive), whether there is one, whether it
+ *  is being asked for, whether it has answered, and whether the last request to it failed. */
+interface Cursor { before?: number; more: boolean; loading: boolean; answered?: boolean; failed?: boolean }
 
 /** The search page. `narrow` gives it a back arrow, since on a phone it is a screen of its own. */
 export function SearchPage({ store, narrow }: { store: ChatStore; narrow: boolean }) {
@@ -72,27 +72,44 @@ export function SearchPage({ store, narrow }: { store: ChatStore; narrow: boolea
     useEffect(() => { const t = setTimeout(() => setSettledQ(q), q ? 250 : 0); return () => clearTimeout(t); }, [q]);
     const command = settledQ ? "sessions.search" : "sessions.list";
     const askable = runtimes.filter((rt) => rt.online && (!device || rt.id === device) && mayCommand(rt, command));
+    const ids = askable.map((r) => r.id).join(",");
+    // The devices this page cannot ask, named once their silence could be read as an answer: something was typed, or
+    // that device was picked. The recent list says nothing about them, since it is not a claim about any device.
+    const skipped = runtimes.filter((rt) => (device ? rt.id === device : !!q) && !(rt.online && mayCommand(rt, command)));
+    // What the cursors were made for. Until the effect below has run for what is on screen, they belong to the request
+    // before it, and nothing said about them (a failure, "no matches") is about this one.
+    const wanted = `${settledQ}\n${device ?? ""}\n${ids}`;
+    const [askedFor, setAskedFor] = useState("");
+    const current = settledQ === q && askedFor === wanted;
+    // The requests on their way, by generation and runtime: two presses before the next draw ask once.
+    const inFlight = useRef(new Set<string>());   // state: plumbing
     useEffect(() => {
         gen.current++;
+        setAskedFor(wanted);
         setFetched(new Map());
         setCursors(new Map(askable.map((rt) => [rt.id, { more: true, loading: false }])));
-    }, [settledQ, device, askable.map((r) => r.id).join(",")]);
+    }, [settledQ, device, ids]);
+    // One page from one runtime, starting where its cursor is: the next page, or the one that failed, asked again.
+    const askPage = (id: RuntimeId, cur: Cursor) => {
+        const g = gen.current, flight = `${g}:${id}`;
+        if (inFlight.current.has(flight)) return;
+        inFlight.current.add(flight);
+        setCursors((m) => new Map(m).set(id, { ...cur, loading: true }));
+        const ask = settledQ
+            ? store.send({ type: "sessions.search", runtime: id, query: settledQ, before: cur.before, limit: PAGE }, { quiet: true })
+            : store.send({ type: "sessions.list", runtime: id, before: cur.before, limit: PAGE }, { quiet: true });
+        void ask.then((r) => {
+            inFlight.current.delete(flight);
+            if (g !== gen.current) return;   // the query changed while this page was on its way
+            // A failure keeps `before`, so asking again carries on from the same page; `more` off keeps scrolling from asking.
+            if (!r.ok) { setCursors((m) => new Map(m).set(id, { ...cur, more: false, loading: false, failed: true })); return; }
+            const rows = r.data.sessions;
+            setFetched((m) => { const n = new Map(m); for (const row of rows) n.set(`${row.id.runtime}:${row.id.hash}`, row); return n; });
+            setCursors((m) => new Map(m).set(id, { before: rows.at(-1)?.lastTs ?? cur.before, more: r.data.more && rows.length > 0, loading: false, answered: true }));
+        });
+    };
     const loadMore = () => {
-        const g = gen.current;
-        for (const [id, cur] of cursors) {
-            if (!cur.more || cur.loading) continue;
-            setCursors((m) => new Map(m).set(id, { ...cur, loading: true }));
-            const ask = settledQ
-                ? store.send({ type: "sessions.search", runtime: id, query: settledQ, before: cur.before, limit: PAGE }, { quiet: true })
-                : store.send({ type: "sessions.list", runtime: id, before: cur.before, limit: PAGE }, { quiet: true });
-            void ask.then((r) => {
-                if (g !== gen.current) return;   // the query changed while this page was on its way
-                if (!r.ok) { setCursors((m) => new Map(m).set(id, { ...cur, more: false, loading: false })); return; }
-                const rows = r.data.sessions;
-                setFetched((m) => { const n = new Map(m); for (const row of rows) n.set(`${row.id.runtime}:${row.id.hash}`, row); return n; });
-                setCursors((m) => new Map(m).set(id, { before: rows.at(-1)?.lastTs ?? cur.before, more: r.data.more && rows.length > 0, loading: false }));
-            });
-        }
+        for (const [id, cur] of cursors) if (cur.more && !cur.loading) askPage(id, cur);
     };
     // The snapshot, filtered here, then whatever the runtimes answered: a fetched row wins, since it knows whether the
     // session is archived and why it matched. Newest first across every runtime.
@@ -102,6 +119,11 @@ export function SearchPage({ store, narrow }: { store: ChatStore; narrow: boolea
     const all = [...merged.values()].sort((a, b) => b.lastTs - a.lastTs);
     const anyMore = [...cursors.values()].some((c) => c.more);
     const loading = [...cursors.values()].some((c) => c.loading);
+    const cursorOf = (id: RuntimeId) => (current ? cursors.get(id) : undefined);
+    const failed = askable.filter((rt) => cursorOf(rt.id)?.failed);
+    // "Nothing matches" speaks for every device asked, so it waits for each to have answered or failed.
+    const allIn = current && askable.every((rt) => cursorOf(rt.id)?.answered || cursorOf(rt.id)?.failed);
+    const someAnswered = askable.some((rt) => cursorOf(rt.id)?.answered && !cursorOf(rt.id)?.failed);
     // Name the runtime only when the results span more than one: otherwise it is the same word on every row.
     const many = new Set(all.map((s) => s.id.runtime)).size > 1;
     useEffect(() => { box.current?.focus(); }, []);
@@ -155,10 +177,18 @@ export function SearchPage({ store, narrow }: { store: ChatStore; narrow: boolea
                         caveat about what the results are missing could only be read by someone who had scrolled to
                         the end of years of sessions, which is nobody. It is about the list, so it sits where the
                         list starts. */}
-                    <ArchiveFolderNotes store={store} device={device} />
-                    <div class="chat-search-label">{q ? `${all.length}${anyMore ? "+" : ""} match${all.length === 1 && !anyMore ? "" : "es"}` : "Recent"}</div>
-                    {q && !all.length && !loading && settledQ === q
-                        ? <div class="chat-search-empty">Nothing{device ? ` on ${rtOf.get(device)?.name ?? "that device"}` : ""} matches “{truncate(query.trim(), 40)}”.</div>
+                    <ArchiveFolderNotes among={askable} />
+                    <UnansweredNotes
+                        devices={failed.map((rt) => ({ id: rt.id, name: rt.name, asking: !!cursorOf(rt.id)?.loading }))}
+                        onRetry={(id) => { const cur = cursorOf(id); if (cur?.failed) askPage(id, cur); }} />
+                    <UnaskedNotes devices={skipped.map((rt) => ({ id: rt.id, name: rt.name, offline: !rt.online }))} />
+                    {/* No count of nothing while a device has not been heard from: "0 matches" would speak for it. */}
+                    {q && !all.length && (failed.length || !askable.length) ? null
+                        : <div class="chat-search-label">{q ? `${all.length}${anyMore ? "+" : ""} match${all.length === 1 && !anyMore ? "" : "es"}` : "Recent"}</div>}
+                    {q && !all.length && allIn && askable.length && (!failed.length || someAnswered)
+                        ? <div class="chat-search-empty">{failed.length
+                            ? "No matches on the devices that answered."
+                            : <>Nothing{device ? ` on ${rtOf.get(device)?.name ?? "that device"}` : ""} matches “{truncate(query.trim(), 40)}”.</>}</div>
                         : null}
                     <ul class="chat-search-list">
                         {all.slice(0, shown).map((s) => {
@@ -189,16 +219,60 @@ export function SearchPage({ store, narrow }: { store: ChatStore; narrow: boolea
 }
 
 /**
- * A runtime whose archive folder lost its permission, among the ones the device filter is showing: the archive still
- * answers this search (it lives in the browser);
- * only the copy into the folder, the one that survives a wiped profile, is paused until someone clicks in THAT
+ * The devices that could not answer a search or a page of the list: one card each, saying whose older sessions are
+ * missing, with a button that asks that device again. The name is text, and the runtime's own error is not shown.
+ *  @group chat
+ *  @gallery one device {"devices": [{"id": "lab-box", "name": "Lab box", "asking": false}]}
+ *  @gallery two, one being asked again {"devices": [{"id": "lab-box", "name": "Lab box", "asking": false}, {"id": "desk-pc", "name": "Desk PC", "asking": true}]}
+ *  @gallery a long name of markup {"devices": [{"id": "x", "name": "<img src=x> aVeryLongNameWithNoPlaceToBreakItAtAllaVeryLongNameWithNoPlaceToBreakItAtAll", "asking": false}]}
+ */
+export function UnansweredNotes({ devices, onRetry }: { devices: { id: RuntimeId; name: string; asking: boolean }[]; onRetry: (id: RuntimeId) => void }) {
+    if (!devices.length) return null;
+    return (
+        <div class="chat-search-foot chat-search-unanswered">
+            {devices.map((d) => (
+                <p key={d.id}>
+                    <bdi>{d.name}</bdi> could not answer, so its older sessions are missing here.{" "}
+                    {/* `aria-disabled` rather than `disabled`, which would throw the keyboard's focus away. */}
+                    <button type="button" class="chat-link chat-search-retry" aria-disabled={d.asking} onClick={() => onRetry(d.id)}>Try again</button>
+                </p>
+            ))}
+        </div>
+    );
+}
+
+/**
+ * The devices a search never asked: a line for the offline ones and a line for those whose sessions this device may
+ * not read, each naming all of its devices so the lines never push the results off a phone's screen. Plain text and no
+ * button, since nothing on this page changes either. The names are text.
+ *  @group chat
+ *  @gallery offline {"devices": [{"id": "old-mac", "name": "Old Mac", "offline": true}]}
+ *  @gallery three offline, one not allowed {"devices": [{"id": "lab-box", "name": "Lab box", "offline": true}, {"id": "desk-pc", "name": "Desk PC", "offline": true}, {"id": "old-mac", "name": "Old Mac", "offline": true}, {"id": "attic", "name": "Attic", "offline": false}]}
+ *  @gallery a long name of markup {"devices": [{"id": "x", "name": "<img src=x> aVeryLongNameWithNoPlaceToBreakItAtAllaVeryLongNameWithNoPlaceToBreakItAtAll", "offline": true}]}
+ */
+export function UnaskedNotes({ devices }: { devices: { id: RuntimeId; name: string; offline: boolean }[] }) {
+    const off = devices.filter((d) => d.offline), barred = devices.filter((d) => !d.offline);
+    if (!devices.length) return null;
+    const names = (of: typeof devices) => of.map((d, i) => <>{i === 0 ? "" : i === of.length - 1 ? " and " : ", "}<bdi>{d.name}</bdi></>);
+    return (
+        <div class="chat-search-unasked">
+            {off.length ? <p>{names(off)} {off.length > 1 ? "are offline, so their" : "is offline, so its"} older sessions are missing here.</p> : null}
+            {barred.length ? <p>This device isn't allowed to read the sessions on {names(barred)}, so they are missing here.</p> : null}
+        </div>
+    );
+}
+
+/**
+ * A runtime whose archive folder lost its permission, among the ones this page may ask: the archive still answers this
+ * search (it lives in the browser); only the copy into the folder, the one that survives a wiped profile, is paused until someone clicks in THAT
  * runtime's own Settings. No command can grant it, so this says where, and opens Settings when it is this browser's.
  */
-function ArchiveFolderNotes({ store, device }: { store: ChatStore; device: RuntimeId | null }) {
+function ArchiveFolderNotes({ among }: { among: RuntimeInfo[] }) {
     // ONLY ABOUT WHAT YOU ARE LOOKING AT. These sit under the results, and a note about a machine the filter has
     // excluded is an answer to a question nobody asked — worse, it reads as being about the results above it, so
     // picking Lab box and being told to reconnect Work laptop's folder looks like Lab box is the one at fault.
-    const lapsed = store.runtimes.value.filter((r) => r.capabilities.archive?.folder === "needs-grant" && (!device || r.id === device));
+    // Nor about a device that cannot be asked now: "Search still finds archived sessions" would be false of it.
+    const lapsed = among.filter((r) => r.capabilities.archive?.folder === "needs-grant");
     if (!lapsed.length) return null;
     return (
         <div class="chat-search-foot">

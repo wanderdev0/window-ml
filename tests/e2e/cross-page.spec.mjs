@@ -8,6 +8,7 @@ import { test, expect } from "./fake-log-fixture.mjs";
 import { createServer } from "node:http";
 import { launchExtension, configureExtension, waitForMl, watchRunEvents, onChannel, inShell, clickInShell, approveOrigin, revokeOrigin, openSidePanel, cardInPage } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
+import { pressOpen } from "./open-answer.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
 
 // Bind an ephemeral port then CLOSE it → a definitely-CONNECTION-REFUSED URL, for the dead-backend tests
@@ -1402,7 +1403,7 @@ test("button #3 (overlay UI): clicking 'Approve + remember' persists the URL —
     await sb.locator(".astep-approve .appr-grant summary").click();
     await expect.poll(async () => (await sb.locator(".astep-approve .grant-url-list code").allTextContents()), { timeout: 5000 }).toContain(raw);
 
-    await remember.click();   // Keep (approve + remember)
+    await pressOpen(remember);   // Keep (approve + remember)
 
     // The run reaches the final answer: turn 2's fetch_url auto-approved off the persisted consent (had button
     // #3 not persisted, turn 2 would have opened a SECOND gate and the run would sit blocked at 2 calls).

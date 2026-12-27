@@ -62,7 +62,7 @@ async function settled(config = {}, more = {}) {
 const EXT = { id: "ext", url: "chrome-extension://ext/sidebar.html", origin: "chrome-extension://ext" };
 const PAGE = { tab: { id: 7, url: SITE_URL } };
 const NOTES = { name: "notes.txt", type: "text/plain", text: "alpha\nbeta" };
-const refused = () => (x) => /was not sent: the run's turn did not start/.test(x);
+const refused = () => (x) => x === "Your message was not sent: you stopped all runs.";
 
 /** Send two messages with the SAME bytes while a turn is starting, and fail that turn's start: both are taken back. */
 async function twoHeldThenRefused() {

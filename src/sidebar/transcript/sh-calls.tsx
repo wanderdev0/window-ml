@@ -30,6 +30,10 @@ function previewOf(e: ShEntry): string {
 /** What the row's warning dot says: what raised it, by name, so it still means something on a call already open or already run. */
 const flagged = (e: ShEntry): string => `Worth a look: ${e.flags.join("; ")}`;
 
+/** What a denied row's dot says: who refused is named only when it was a policy, by kind and never by its label. */
+const deniedTip = (e: ShEntry): string =>
+    `${e.byPolicy ? "Refused by a policy" : "Denied"}: the call never ran. In the script, ${e.program === "ml.sh.put" ? "ml.sh.put" : "ml.sh.run"} threw Denied.`;
+
 /**
  * One call: its row (status, program, the start of what it ran, how it went, how long), opening to the command, the
  * facts and the raw argv.
@@ -43,7 +47,7 @@ export function ShEntryCard({ e, defaultOpen }: { e: ShEntry; defaultOpen?: bool
     const status = e.verdict === "ran" ? "ok" : e.verdict === "denied" ? "err" : "pending";
     const label = (
         <span class={`shc-row ${e.verdict}`}>
-            <Dot status={status} warn={e.warn ? flagged(e) : undefined} hollow={e.verdict === "denied"} tip={e.verdict === "denied" ? "Denied: the call never ran. In the script, ml.sh.run threw Denied." : undefined} />
+            <Dot status={status} warn={e.warn ? flagged(e) : undefined} hollow={e.verdict === "denied"} tip={e.verdict === "denied" ? deniedTip(e) : undefined} />
             <span class="shc-prog">{e.program}</span>
             <span class="shc-prev">{previewOf(e)}</span>
             <span class="shc-said">{e.said}</span>
@@ -76,6 +80,7 @@ export function ShEntryCard({ e, defaultOpen }: { e: ShEntry; defaultOpen?: bool
  * @gallery a long heredoc script {"defaultOpen":true,"openRows":true,"st":{"step":4,"seq":4,"tool":"exec","asks":[{"id":"a01","kind":"sh","state":"allowed","raisedAt":0,"answeredAt":11000,"facts":{"argv":["bash","-c","cat > demo.sh <<'EOF'\n#!/usr/bin/env bash\nset -euo pipefail\necho \"hello from $(basename \"$0\") in $(pwd)\"\ntotal=0\nfor n in $(seq 1 5); do total=$((total + n)); done\necho \"sum 1..5 = $total\"\ndf -h . | tail -1 | awk '{print \"disk free here: \" $4}'\nEOF\nchmod +x demo.sh && ./demo.sh"]},"outcome":{"ran":"host-sandbox","envelope":{"write":"today","exec":"any"},"protectedChanged":[]}}],"shCalls":[{"program":"bash","durationMs":1900}]}}
  * @gallery ran free by a policy {"st":{"step":5,"seq":5,"tool":"exec","shCalls":[{"program":"find","durationMs":40,"unasked":{"by":"policy","policy":"tidy build dir","argv":["find","build","-name","*.o","-delete"],"outcome":{"ran":"host-sandbox","envelope":{"write":"today","exec":"any"},"asked":{"write":"roots","exec":"program-only"},"protectedChanged":null}}}]}}
  * @gallery sandbox weaker than asked {"defaultOpen":true,"openRows":true,"st":{"step":6,"seq":6,"tool":"exec","shCalls":[{"program":"npm","durationMs":9100,"unasked":{"by":"default","argv":["npm","install"],"outcome":{"ran":"host-sandbox","envelope":{"write":"today","exec":"any"},"asked":{"write":"roots","exec":"program-only"},"protectedChanged":[{"root":"/Users/me/src/proj","name":".git/hooks/pre-commit","change":"created"}]}}}]}}
+ * @gallery refused by a policy {"defaultOpen":true,"openRows":true,"st":{"step":10,"seq":10,"tool":"exec","asks":[{"id":"a01","kind":"sh","state":"allowed","raisedAt":0,"answeredAt":2000,"facts":{"argv":["git","push"]}}],"shRefused":[{"call":"ml.sh","argv":["rm","-rf","build"],"policy":"Never delete","at":1000},{"call":"ml.sh","argv":["git","push"],"policy":"No pushes","at":2100,"ask":"a01"},{"call":"ml.sh.put","argv":["ml.sh.put","@file:707b975","inbox/new.pdf"],"policy":"No new files","at":3000}],"shRefusedMore":12}}
  * @gallery an older host reported nothing {"defaultOpen":true,"openRows":true,"st":{"step":7,"seq":7,"tool":"exec","asks":[{"id":"a01","kind":"sh","state":"allowed","raisedAt":0,"answeredAt":2000,"facts":{"argv":["ls","-la"]},"outcome":{"ran":"host-sandbox","envelope":null,"protectedChanged":null}}]}}
  * @gallery the turn ended before an answer {"st":{"step":8,"seq":8,"tool":"exec","asks":[{"id":"a01","kind":"sh","state":"ended","raisedAt":0,"facts":{"argv":["rm","-rf","build"]}},{"id":"a02","kind":"sh","state":"timeout","raisedAt":1000,"answeredAt":61000,"facts":{"argv":["make","clean"]}}]}}
  * @gallery eight calls {"st":{"step":9,"seq":9,"tool":"exec","shCalls":[{"program":"rg","durationMs":31,"unasked":{"by":"default","argv":["rg","-n","TODO","src"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"rg","durationMs":28,"unasked":{"by":"default","argv":["rg","-n","FIXME","src"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"ls","durationMs":9,"unasked":{"by":"default","argv":["ls","-la"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"cat","durationMs":8,"unasked":{"by":"default","argv":["cat","package.json"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"git","durationMs":60,"unasked":{"by":"default","argv":["git","--no-pager","log","--oneline","-n","20"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"git","durationMs":55,"unasked":{"by":"default","argv":["git","--no-pager","diff","--stat"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"wc","durationMs":7,"unasked":{"by":"default","argv":["wc","-l","README.md"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"head","durationMs":6,"unasked":{"by":"default","argv":["head","-n","5","README.md"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}}]}}
@@ -86,7 +91,8 @@ export function ShEntryCard({ e, defaultOpen }: { e: ShEntry; defaultOpen?: bool
  */
 export function ShCalls({ st, defaultOpen, openRows }: { st: AgentStep; defaultOpen?: boolean; openRows?: boolean }) {
     const entries = shEntries(st);
-    const s = shSummary(entries);
+    const more = Number(st.shRefusedMore) || 0;
+    const s = shSummary(entries, more);
     // A call JOINING the footer is the one moment it has something to say: the count ticks, once, and only for a call
     // that arrives while it is on screen (it is seeded with the count it already shows).
     const prev = useRef(s.calls);
@@ -115,6 +121,7 @@ export function ShCalls({ st, defaultOpen, openRows }: { st: AgentStep; defaultO
             <Disclosure label={<span class="shc-head">ml.sh <span class={`shc-n${bumped ? " bumped" : ""}`}>{s.calls === 1 ? "1 call" : `${s.calls} calls`}</span></span>} note={note} defaultOpen={defaultOpen}>
                 <div class="shc-list">
                     {entries.map((e) => <ShEntryCard key={e.key} e={e} defaultOpen={openRows} />)}
+                    {more ? <div class="shc-note">and {more} more refused by a policy</div> : null}
                 </div>
             </Disclosure>
         </div>

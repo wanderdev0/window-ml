@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { JSDOM } from "jsdom";
 import "./stub-css.mjs";
 
 const require = createRequire(import.meta.url);
@@ -46,7 +47,7 @@ export const pageOn = (tabId) => ({ tab: { id: tabId, url: SITE_URL }, url: SITE
 export const sessionOf = (hash) => ({ runtime: "local", hash });
 /**
  * One worker with tab 7 (the run's) and tab 8 open, its chat page's port, and what a row reads of it. `hooks.onPdf(msg)`
- * answers the PDF reader, `hooks.onPageTool(msg)` a delegated tool call, `hooks.onAdopt(tab)` an adopt before its answer, `hooks.onToPage(msg, tab)` the relay to a
+ * answers the PDF reader, `hooks.onRead(call)` a model request that offers no tools (an image being read) before its answer, `hooks.onPageTool(msg)` a delegated tool call, `hooks.onAdopt(tab, msg)` an adopt before its answer, which it may give in place of the page's context, `hooks.onToPage(msg, tab)` the relay to a
  * page-built run's page; `script` holds the tool calls the model makes, one entry a request (an array makes several in one step), else it answers "done".
  */
 export function world(over = {}) {
@@ -67,11 +68,12 @@ export function world(over = {}) {
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             const step = call.body?.tools?.length ? script.shift() : null;
             if (call.body?.tools?.length) await hooks.onModel?.();
+            else await hooks.onRead?.(call);
             const calls = step && [step].flat().map((s) => ({ id: `c${Math.random()}`, type: "function", function: { name: s.name, arguments: JSON.stringify(s.args) } }));
             return jsonResponse({ choices: [{ message: step ? { content: null, tool_calls: calls } : { content: "done" } }] });
         },
         onTabMessage: async (t, msg) => {
-            if (msg.type === "ADOPT_RUN_NOW") { await hooks.onAdopt?.(t); return { pageInfo: "" }; }
+            if (msg.type === "ADOPT_RUN_NOW") return (await hooks.onAdopt?.(t, msg)) ?? { pageInfo: "" };
             if (msg.type === "ML_SESSION_TO_PAGE") return hooks.onToPage?.(msg, t);
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
             if (msg.payload.finish || msg.payload.renderOnly || msg.payload.precheck || msg.payload.readonlyTry) return {};
@@ -271,4 +273,32 @@ export async function answered(w, hash, sending) {
     await until(w.idle(hash));
     await ticks(200);
     return answer;
+}
+
+let ui;   // the reducer and exporters, loaded once
+/** The sidebar's reducer and both exporters, over a DOM. */
+async function exporters() {
+    if (ui) return ui;
+    const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
+    const { window } = dom;
+    Object.assign(globalThis, { window, document: window.document, getComputedStyle: window.getComputedStyle, HTMLElement: window.HTMLElement, Node: window.Node, Event: window.Event });
+    const { onDebug } = await import("../src/sidebar/debug-reducer.ts");
+    const { sessionMap } = await import("../src/sidebar/store.ts");
+    const { serializeSession } = await import("../src/sidebar/export/export.ts");
+    const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
+    return (ui = { onDebug, sessionMap, serializeSession, sessionToJson });
+}
+
+/** What each export holds of a run, from the events the worker sent (a move's replay of them counted once). */
+export async function exported(w, hash) {
+    const { onDebug, sessionMap, serializeSession, sessionToJson } = await exporters();
+    sessionMap.clear();
+    const seen = new Set();
+    for (const { event } of w.events(hash)) {
+        const key = JSON.stringify(event);
+        if (!seen.has(key)) { seen.add(key); onDebug(structuredClone(event)); }
+    }
+    const s = sessionMap.get(hash);
+    assert.ok(s, "the reducer built the session");
+    return { md: serializeSession(s).md, json: sessionToJson(s).session };
 }

@@ -70,7 +70,19 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
     border-bottom: 1px solid var(--border); flex: 0 0 auto;
 }
 .head b { font-size: 1.08em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.head .sp { flex: 1; }
+/* `.panel-head`: the sidebar's own header; the chat page's headers are `.head` too and keep one line. */
+.panel-head { flex-wrap: wrap; row-gap: 6px; }
+/* `.head-controls`: the buttons of the sidebar's header, kept to its right edge. A panel too narrow for the whole row puts
+   them on a second line, as one group; `.head-model` below lets the model's name give way first. */
+.head-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 8px; margin-left: auto; }
+@media (max-width: 460px) { .panel-head, .head-controls { column-gap: 5px; } }
+/* At the narrowest a menu is wider than the room left of its button, so it hangs from the header's right edge instead. */
+@media (max-width: 320px) {
+    .panel-head { position: relative; }
+    .head-controls { column-gap: 3px; }
+    .head-controls .menuwrap { position: static; }
+    .head-controls .menuwrap > [role="menu"] { right: 12px; }
+}
 .nav {
     background: var(--panel-2); color: var(--fg); border: none; border-radius: 5px;
     padding: 1px 9px 3px; font-size: 1.25em; line-height: 1; cursor: pointer;
@@ -852,15 +864,34 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .set-section[open] > summary.set-group::before { transform: rotate(90deg); }
 .set-section > summary.set-group:hover { color: var(--fg); }
 .set-field { display: flex; flex-direction: column; gap: 3px; padding-top: 4px; }
-.set-field > span { color: var(--fg-dim); font-size: 0.92em; }
-/* `.secrets-add`: the secrets form's name and value boxes. `.pol-source-input`: the multi-line source box of a policy or a
-   program manifest. Both take the text field skin below. */
+/* Notices: a stack at the bottom, above the composer's reach but never over the send button for long. */
+/* `left` is the reading column's middle, set by `Notices` from the column itself; 50% is the fallback before it has. */
+.chat-notices { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; z-index: 50; width: min(92vw, 460px); }
+/* A notice RISES into place. It arrives unannounced, over whatever is being read, and at the bottom of the window
+   where nothing else moves — appearing fully formed in one frame reads as a glitch rather than as something new, and
+   the eye has nothing to follow to it. Fourteen pixels and a fade is enough to say "this just came in" without the
+   message being unreadable while it travels. It is not animated OUT, because the only thing that would buy is a
+   prettier departure for something the reader has already finished with. */
+.chat-notice { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3);
+    animation: chat-notice-in .24s cubic-bezier(0, 0, .2, 1) both; }
+@keyframes chat-notice-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .chat-notice { animation: none; } }
+.chat-notice.error { border-color: var(--err); }
+.chat-notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.chat-notice-x { background: none; border: none; color: var(--fg-dim); font-size: 1.2em; cursor: pointer; min-width: 32px; min-height: 32px; }
+/* The pin on a pinned row OUTSIDE a Pinned group (a "Needs you" row, the sidebar's list): being in that group is the mark everywhere else,
+   and up here there is no group to be in — so the press that pinned it would otherwise have shown nothing. */
+.chat-row-pin { display: inline-flex; color: var(--fg-faint); }
+.chat-row-pin svg { width: 12px; height: 12px; }
+/* A field's label, in a settings field or over a dialog's box (`.chat-dialog-label`). */
+.set-field > span, .chat-dialog-label { color: var(--fg-dim); font-size: 0.92em; }
+/* `.pol-source-input`: the multi-line source box of a policy or a program manifest. It takes the text field skin below. */
 /* THE TEXT FIELD SKIN, one rule for the panel and the chat page's Extension tab (chat.css only sets the two size
    variables on `.chat-settings-body`, bigger for a thumb): a filled rounded box with no visible border until focus,
    the page's own `--panel` fill, a faint placeholder. Every text input and textarea of the settings form wears it:
-   a `.set-field`'s, the permission and policy boxes, the secrets form. A select keeps its own rule below. */
+   a `.set-field`'s, the permission and policy boxes. A select keeps its own rule below. */
 .set-field input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])),
-.set-field textarea, .perm-input, .perm-search, .pol-source-input, .secrets-add input {
+.set-field textarea, .perm-input, .perm-search, .pol-source-input {
     box-sizing: border-box; min-height: var(--field-min, 34px); padding: var(--field-pad, 7px 12px);
     border: 1px solid transparent; border-radius: var(--field-radius, 12px);
     background-color: var(--panel); color: var(--fg); font: inherit;
@@ -869,12 +900,10 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
     width: 100%; font-family: var(--mono); font-size: var(--code-fs, .92em); line-height: 1.5; resize: vertical;
 }
 .set-field textarea { padding: var(--field-pad-area, 8px 12px); }
-.set-field input:focus, .set-field textarea:focus, .perm-input:focus, .perm-search:focus, .pol-source-input:focus,
-/* The secrets form's name and value boxes (.secrets-add) take the same focus ring as every settings text field. */
-.secrets-add input:focus { outline: none; border-color: var(--panel-2-hover); }
+.set-field input:focus, .set-field textarea:focus, .perm-input:focus, .perm-search:focus, .pol-source-input:focus { outline: none; border-color: var(--panel-2-hover); }
 .set-field input::placeholder, .set-field textarea::placeholder, .perm-input::placeholder, .perm-search::placeholder,
-/* The multi-line source box of a policy or a program manifest (.pol-source-input) and the secrets form's boxes: the faint placeholder. */
-.pol-source-input::placeholder, .secrets-add input::placeholder { color: var(--fg-faint); }
+/* The multi-line source box of a policy or a program manifest (.pol-source-input): the faint placeholder. */
+.pol-source-input::placeholder { color: var(--fg-faint); }
 .set-field select {
     background: var(--bg); color: var(--fg); border: 1px solid var(--border);
     border-radius: 5px; padding: 5px 7px; font: inherit; width: 100%;
@@ -1044,6 +1073,19 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
 .file-pill .el-pill-ic { display: inline-flex; color: var(--fg-faint); }
 .file-pill-info { flex: 0 0 auto; display: inline-flex; color: var(--fg-faint); cursor: help; }
 .file-pill-info:hover, .file-pill-info:focus-visible { color: var(--fg-dim); }
+/* A sent file's chip that opens it: one button for everything but the info icon, its hit area the whole chip
+   (`::before`), the chip drawn as any other. */
+.file-pill.opens { position: relative; }
+.file-pill.opens:hover { background: var(--panel-2-hover); }
+.file-pill-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.file-pill-open::before, .file-pill-open::after { content: ""; position: absolute; inset: -1px; border-radius: 999px; }
+.file-pill-open::before { z-index: 1; }
+.file-pill-open:focus-visible { outline: none; }
+.file-pill-open:focus-visible::before { outline: 2px solid var(--accent); outline-offset: 1px; }
+.file-pill.opens .file-pill-info { position: relative; z-index: 2; }
+/* A finger gets 44px of height around it. A neighbour's extra height lies under each chip's own box (`::before`), so a
+   press on a chip is always that chip's. */
+@media (pointer: coarse) { .file-pill-open::after { top: calc(50% - 22px); bottom: calc(50% - 22px); } }
 .file-pill.refused { border-color: var(--warn); border-radius: 14px; }
 .file-pill.refused .el-pill-txt { color: var(--warn); white-space: normal; }
 /* A file deleted since it was sent: dashed, its name dimmed and cut when long, the line saying when beside it, or under
@@ -1250,6 +1292,7 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
    editor has rather than the darker page behind it, and the cell's own code surface (`--code-bg`/`--bg`) does not
    paint a darker card over it. Scoped to the bench: the transcript's output cells keep theirs. */
 .bench-outbody .r-outcell.fill > .r-outscroll > .code, .bench-outbody .r-outcell.fill > .r-outscroll > .code > code.hljs { background: transparent; }
+.bench-outbody .r-outcell.fill > .r-outscroll > .code { --code-surface: var(--code-bg, var(--panel)); }   /* what shows through, for the line-number cell */
 /* Room to breathe around the grid: in the log a table is one block among many and its own border does the
    separating, but here it IS the pane, and butting against the edges reads as clipped. */
 .bench-outbody > .r-df { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 5px;
@@ -1512,6 +1555,9 @@ html[data-calm] .astep-approve { gap: .55em; margin: 6px 0; --appr-pad-y: .82em;
 /** What stands in for the approve/deny row on a gate the runtime no longer holds: the request is still worth
  *  reading, the buttons would do nothing. Quiet — this is a fact about the run, not a new thing to act on. */
 .appr-dead { display: block; color: var(--fg-faint); font-size: 0.86em; font-style: italic; padding: 2px 0; }
+/** The line on a card this device may only watch. It is the card's only explanation, so it reads as a task card's
+ *  expiry line does (`.task-ask-expiry`), upright and one step darker than the line above. */
+.appr-dead.appr-watch { color: var(--fg-dim); font-size: 0.84em; font-style: normal; }
 /** Where a run that died without reporting an end stops. Said in the transcript, not only in the list, because a
  *  history and a state cannot be reconciled from each other by someone reading one of them. */
 .arun-cut { color: var(--fg-faint); font-size: 0.88em; font-style: italic; padding: 6px 0 2px; }
@@ -1964,7 +2010,9 @@ details.io[open] > summary .io-preview { display: none; }
 /* Header model reads as "responds next" — hover for the definition. A <span>
    (not <b>) so the `.head b { overflow:hidden }` ellipsis rule can't clip the
    tooltip pop; matches the title's weight/size manually. */
-.head-model { cursor: help; font-weight: 700; font-size: 1.08em; }
+/* The basis is what the row wraps by: a short name keeps its one line, a long one breaks at its hyphens down to 8em before
+   the controls leave the line. */
+.head-model { cursor: help; font-weight: 700; font-size: 1.08em; flex: 1 1 8em; min-width: min-content; max-width: max-content; }
 .time { color: var(--fg-faint); font-size: 0.83em; }
 .hash {
     color: var(--fg-dim); font: 0.83em var(--mono);
@@ -2184,6 +2232,8 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
 .r-outcell { position: relative; }
 /* The line over the raw view of a proposed rule: what the model sent is not the rule put to the person. */
 .io-sent { font-size: .85em; color: var(--fg); margin: 0 0 4px; }
+/* What became of a call the person stopped, under the lines it had printed (StoppedOut). */
+.r-outcell + .stopped-call { margin-top: 4px; }
 /* ONE SURFACE FOR A RAW PAYLOAD, whichever slot it is in and whatever shape it takes. The Out's raw view is a
    `Code` block, which paints its own box; the In's raw view is a tree of arguments, which painted none — so the
    two halves of the same step, both showing exactly what the model sent or received, sat on different surfaces and
@@ -2604,6 +2654,8 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 @media (prefers-reduced-motion: reduce) { .utext-more svg { transition: none; } }
 /* THE IMAGES YOU SENT, as tiles under your message (`SentImages`): square, cropped to fill, rounded like a phone's
    own photo tiles. A message that is only images keeps its time row and drops the empty bubble. */
+/* A message and its attachments, one group only where the reading view draws it as one (chat.css). */
+.sent-group { display: contents; }
 .sent-tiles { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
 .sent-tiles img { width: 96px; height: 96px; object-fit: cover; border-radius: 12px; border: 1px solid var(--border); cursor: zoom-in; display: block; }
 .msg.user.no-text { background: none; padding-top: 0; padding-bottom: 0; }
@@ -2747,7 +2799,8 @@ span.md-link:hover { text-decoration-style: solid; }
    the panel's; with the default they are unset and a block draws on the panel's colours as it always has. */
 .code, .md pre.code {
     margin: 0; white-space: pre-wrap; word-break: break-word;
-    background: var(--code-bg, var(--bg)); border: 1px solid var(--border); border-radius: 5px;
+    --code-surface: var(--code-bg, var(--bg));
+    background: var(--code-surface); border: 1px solid var(--border); border-radius: 5px;
     color: var(--code-fg, var(--fg)); font: 0.92em/1.45 var(--mono);
     /* A wide line (e.g. a giant one-line selector in scroll mode) scrolls inside
        its own box — never widening the panel. */
@@ -2780,11 +2833,20 @@ span.md-link:hover { text-decoration-style: solid; }
 pre.code.numbered code.hljs { display: block; padding-left: 0; }
 /* ONE LINE OF A NUMBERED CODE BLOCK — its line-number gutter cell, then the code. */
 .cline { display: flex; align-items: stretch; }
-:root[data-codewrap="off"] .cline { width: max-content; min-width: 100%; }
+/* WHERE LINES DO NOT WRAP (the file viewer never wraps them), every row is as wide as the longest: a sticky number
+   leaves with its row's right edge, so a short line's went off screen. One grid column does it; a diff has its own
+   rows, and a block with margin notes (`noted`) would be widened by a note, so there each row is as wide as its own. */
+:root[data-codewrap="off"] pre.code.numbered:not(.dlines, .noted) code.hljs, pre.code.numbered.chat-preview-lines code.hljs {
+    display: grid; grid-template-columns: minmax(max-content, 1fr); align-content: start;
+}
+:root[data-codewrap="off"] .noted .cline { width: max-content; min-width: 100%; }
+/* The number cell stays put while the code scrolls sideways UNDER it, so it paints the block's surface, opaque. The
+   dimming is in its colours: `opacity` would let the code through. A tinted row's cell mixes the same tint in. */
 .cline .lno {
-    flex: 0 0 auto; width: 2.2em; padding-right: 8px; margin-right: 8px;
-    text-align: right; color: var(--fg-faint); opacity: 0.75; user-select: none;
-    border-right: 1px solid var(--border); position: sticky; left: 0;
+    flex: 0 0 auto; width: var(--lno-w, 2.2em); padding-right: 8px; margin-right: 8px;
+    text-align: right; color: color-mix(in srgb, var(--fg-faint) 75%, transparent); user-select: none;
+    border-right: 1px solid color-mix(in srgb, var(--border) 75%, transparent); position: sticky; left: 0;
+    background: var(--code-surface, var(--code-bg, var(--bg)));
 }
 .cline .lcode { flex: 1 1 auto; min-width: 0; white-space: inherit; }
 
@@ -3422,6 +3484,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 
 /* Permissions tab: the self-approval domain whitelist + the Sheets grant. */
 .perm-add { display: flex; gap: 6px; margin-top: 8px; }
+.perm-add .test-btn { align-self: center; }
 /* The panel's TEXT BOXES outside a `.set-field`: the Permissions tab's add-a-domain input and its filter, and the
    Settings search above the tabs, so all three read as the same kind of box. */
 .set-search { box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--border);
@@ -3523,6 +3586,17 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
 .secrets-row .row-actions .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn, .warn-card .test-btn { background: var(--bg); border: 1px solid var(--border); }
 .secrets-row .row-actions .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover, .warn-card .test-btn:hover { background: var(--panel); }
+/* A stored secret's remove x under a finger: 40px to press, a larger mark. The margins give the row back what the box adds. */
+@media (hover: none), (pointer: coarse) {
+    .secrets-row .perm-x { width: 40px; height: 40px; margin: -8px -4px -8px 0; font-size: 15px; }
+}
+/* A stored secret's one-line row: the name's first line is padded to the height of the button box beside it (--btn-box), so
+   the two are level and the name sits in the middle of the row, and a name that wraps keeps its own line spacing. The `code`
+   is a block, so that `1lh` and the line are its own font's. */
+.secrets-row:not(.secrets-bad), .secrets-unnamed { padding-block: 5px; --btn-box: 24px; }
+.secrets-row:not(.secrets-bad) .row-name { padding-block: 0; }
+.secrets-row:not(.secrets-bad) .row-name code { display: block; }
+.secrets-row:not(.secrets-bad) .row-name code, .secrets-unnamed .row-name { padding-block: calc((var(--btn-box) - 1lh) / 2); }
 /* A warning inside a stored entry's row: a tinted card, red or amber, under a short title. */
 .warn-card { --tone: var(--warn); margin: 6px 0 2px; padding: 6px 9px; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
     background: color-mix(in srgb, var(--tone) 10%, transparent); font-size: 0.83em; line-height: 1.4; overflow-wrap: anywhere; }
@@ -3556,7 +3630,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* A stored row's source wraps whatever the code-wrap setting says, so nothing a person is judging sits off to the side. */
 .pol-row pre.code { margin-top: 4px; }
 :root[data-codewrap] .pol-row pre.code { white-space: pre-wrap; word-break: break-word; }
-:root[data-codewrap] .pol-row .cline { width: auto; min-width: 0; }
+:root[data-codewrap] .pol-row pre.code.numbered code.hljs { display: block; }
 /* A program manifest's JSON tree on its row, on the code surface, wrapping at any width. */
 .pol-tree { margin-top: 4px; padding: 4px 6px; background: var(--code-bg, var(--bg)); color: var(--code-fg, var(--fg)); border-radius: 5px; overflow-wrap: anywhere; }
 /* Its rows flow as text, so a key stays whole where it fits and a long value runs on under it; the margin is the flex gap. */
@@ -3768,11 +3842,11 @@ html[data-focus] .action-verb { font-weight: 500; }
 .cline.cline-fail { background: color-mix(in srgb, var(--err) 13%, transparent); cursor: help; }
 /* The cursor-following tip. `.rc-tip` for the shared look; it only differs in following the pointer. */
 .cursor-tip { max-width: min(320px, 92vw); white-space: normal; }
-.cline.cline-fail .lno { color: var(--err); font-weight: 600; }
+.cline.cline-fail .lno { color: color-mix(in srgb, var(--err) 75%, transparent); font-weight: 600; background: color-mix(in srgb, var(--err) 13%, var(--code-surface)); }
 /* WHERE A CELL PAUSED, while its approval waits, as a debugger shows it: the awaiting-approval amber (`--warn`, as
    `.card-tab-dot`'s), no colour of its own. A row the paused expression covers is tinted. */
 .cline.cline-paused { background: color-mix(in srgb, var(--warn) 14%, transparent); }
-.cline.cline-paused .lno { color: var(--warn); opacity: 1; font-weight: 600; }
+.cline.cline-paused .lno { color: var(--warn); font-weight: 600; background: color-mix(in srgb, var(--warn) 14%, var(--code-surface)); }
 /* The arrow in the gutter of the line a paused cell is on (an img with its own label), drawn as a shape rather than a glyph so no
    font's metrics place it: centred on the row, whose `.lno` is the positioned ancestor. */
 .cline-pause-arrow { position: absolute; left: 2px; top: 50%; width: 5px; height: 7px; transform: translateY(-50%); background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
@@ -3786,6 +3860,48 @@ html[data-focus] .action-verb { font-weight: 500; }
 .site-box-first.site-box-last { box-shadow: inset 0 0 0 1px var(--warn); border-radius: 3px; }
 /* A paused call's own box, lit while the pointer or focus is on its card. */
 .site-box.is-hot { background: color-mix(in srgb, var(--warn) 55%, transparent); }
+/* The string that stands for an unquoted JSX template the model wrote. It is the control that opens the template's
+   source: nothing at rest, a faint tint while the pointer or focus is anywhere in its code block, and the outline on the
+   pointer, the keyboard or an open preview, on every piece and wrapped line of the one argument. Only paint changes, so
+   no code text moves. `:where` keeps the block's tint weaker than the outline's own fill. */
+.tpl-box { border-radius: 2px; cursor: pointer; }
+:where(.code-block, .action-codeblk):where(:hover, :focus-within) .tpl-box { background: color-mix(in srgb, var(--accent) 13%, transparent); }
+/* Where nothing hovers, a dotted line under it says a tap does something. */
+@media (hover: none) { .tpl-box { text-decoration: underline dotted var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; } }
+.tpl-box.is-hover, .tpl-box.is-focus, .tpl-box.is-open {
+    --tpl-line: 1px; background: color-mix(in srgb, var(--accent) 22%, transparent);
+    box-shadow: inset 0 var(--tpl-line) var(--accent), inset 0 calc(-1 * var(--tpl-line)) var(--accent);
+}
+/* The keyboard's focus is drawn heavier. */
+.tpl-box.is-focus { --tpl-line: 2px; }
+.tpl-box-first:is(.is-hover, .is-focus, .is-open) { box-shadow: inset 0 var(--tpl-line) var(--accent), inset 0 calc(-1 * var(--tpl-line)) var(--accent), inset var(--tpl-line) 0 var(--accent); }
+/* The outline's right edge, on its last piece. */
+.tpl-box-last:is(.is-hover, .is-focus, .is-open) { box-shadow: inset 0 var(--tpl-line) var(--accent), inset 0 calc(-1 * var(--tpl-line)) var(--accent), inset calc(-1 * var(--tpl-line)) 0 var(--accent); }
+.tpl-box-first.tpl-box-last:is(.is-hover, .is-focus, .is-open) { box-shadow: inset 0 0 0 var(--tpl-line) var(--accent); }
+.tpl-box:focus-visible { outline: none; }
+/* The preview of the source as the model wrote it (code-template-preview.tsx): in the top layer where there is one, at
+   the place the component gives it. `inset`/`margin` undo the browser's own popover placement. */
+.tpl-pop {
+    position: fixed; inset: auto; margin: 0; z-index: 2147482000; box-sizing: border-box; padding: 0; overflow: hidden;
+    display: flex; flex-direction: column; width: max-content; min-width: min(240px, calc(100vw - 16px)); max-width: min(560px, calc(100vw - 16px));
+    background: var(--panel); color: var(--fg); border: 1px solid color-mix(in srgb, var(--fg) 20%, var(--panel));
+    border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); text-align: left; font-weight: normal; cursor: auto; white-space: normal;
+}
+.tpl-pop.pinned { border-color: var(--accent); }
+/* What the source under it is. */
+.tpl-pop-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; padding: 6px 10px 4px; font: .85em/1.4 var(--font-ui, system-ui); }
+.tpl-pop-title { font-weight: 600; }
+.tpl-pop-sub { color: var(--fg-dim); }
+/* The scroller: a template runs to 8,000 characters. */
+.tpl-pop-body { min-height: 0; overflow: auto; padding: 0 10px 8px; }
+.tpl-pop-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Its lines wrap rather than scroll sideways, so it reads at 320 px. */
+.tpl-pop .tpl-pop-body pre.code { margin: 0; max-height: none; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; tab-size: 4; }
+.tpl-pop .tpl-pop-body pre.code code { white-space: inherit; }
+/* A template whose literal could not be boxed: its source under the code. */
+.tpl-source { margin-top: 8px; }
+/* What the source under it is, and its number among several. */
+.tpl-label { font-size: .85em; color: var(--fg-dim); margin: 0 0 4px; }
 /* The small number that ties a paused call in the code to its card, drawn on both only when 2+ asks of a cell wait. */
 .pause-badge { display: inline-block; min-width: 1.4em; margin-left: .3em; padding: 0 .35em; border-radius: 999px; background: var(--warn); color: var(--bg, #000); font: 600 .72em/1.5 var(--font-ui, system-ui); text-align: center; vertical-align: baseline; user-select: none; }
 .astep-approve.ask { position: relative; }
@@ -3834,6 +3950,8 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 .task-ask-step-link { color: inherit; text-decoration: underline dotted; }
 /* An answer the deck holds for a moment after its card changed by itself: it looks unavailable, as it is. */
 .appr-btn.held { opacity: 0.45; cursor: default; }
+/* Held for a moment (answer-hold.ts): lighter than an answer that waits for something, and the dimming's own start. */
+.appr-btn.held.hold { opacity: 0.6; }
 /* The deck's foot: one line per card that left without an answer, so its count never changes unexplained. */
 .task-ask-deck-foot { color: var(--fg-dim); font-size: 0.84em; }
 /* The deck's screen-reader announcement of an arrival: read, never seen. */
@@ -3856,9 +3974,17 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
                           100% { background: color-mix(in srgb, var(--err) 13%, transparent); } }
 /* The same flash in the failure colour, for the line a traceback names. */
 .cline-pulse-fail { animation: clinePulseFail 1.4s ease-out forwards; }
+/* The number cell is opaque, so it flashes on its own: the same colours, over the surface. */
+@keyframes lnoPulse { 0% { background: color-mix(in srgb, var(--cite) 40%, var(--code-surface)); } 100% { background: var(--code-surface); } }
+@keyframes lnoPulseFail { 0% { background: color-mix(in srgb, var(--err) 45%, var(--code-surface)); }
+                          100% { background: color-mix(in srgb, var(--err) 13%, var(--code-surface)); } }
+.cline-pulse .lno { animation: lnoPulse 1.4s ease-out forwards; }
+.cline-pulse-fail .lno { animation: lnoPulseFail 1.4s ease-out forwards; }
 @media (prefers-reduced-motion: reduce) {
     .cline-pulse { animation: none; background: color-mix(in srgb, var(--cite) 20%, transparent); }
     .cline-pulse-fail { animation: none; background: color-mix(in srgb, var(--err) 30%, transparent); }
+    .cline-pulse .lno { animation: none; background: color-mix(in srgb, var(--cite) 20%, var(--code-surface)); }
+    .cline-pulse-fail .lno { animation: none; background: color-mix(in srgb, var(--err) 30%, var(--code-surface)); }
 }
 
 /* HOW LONG IT RAN, under the output. Small, grey, italic: it is an annotation on the thing above it, not a
@@ -5354,6 +5480,18 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-tab.on { color: var(--fg); border-bottom-color: var(--fg); }
 /* `.sum-panel`: the open tab's body on the summary page, held at a height so switching tabs does not jump the card. */
 .sum-panel { min-height: 120px; }
+/* `.sum-access`: the summary page's Access tab (session-access.tsx): a session's rules, one `.pol-row` each, one under another. */
+.sum-access, .sum-access-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* `.sum-access-all`: the way from one rule back to all of them, at the left above it. */
+.sum-access .sum-access-all { align-self: flex-start; }
+/* A row is padded the same on both sides, so its code block sits centred in it; the settings page's row is tighter at the right, for buttons this one has not. */
+.sum-access .pol-row { padding: 6px 10px 8px; }
+/* The line under the open built-in fold sits evenly between the fold's head and the first rule. */
+.sum-access .disc .set-hint { margin: 6px 0; }
+/* A rule folded inside the open built-in list keeps a closed chevron: `.disc.open .tri` would turn every one under it. */
+.sum-access .disc:not(.open) > .disc-headrow > .disc-head .tri { transform: none; }
+/* Under a finger the tab's button and folds are 44px tall. */
+@media (hover: none), (pointer: coarse) { .sum-access .disc-head, .sum-access .sum-access-all { min-height: 44px; } }
 /* `.sum-lines`: the summary tab's label/value lines as a two-column grid. */
 .sum-lines { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 6px 0; }
 /* `.sum-line`: one summary-tab line, a `dt` label and its `dd` value, laid into the grid's two columns. */
@@ -5461,8 +5599,9 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* The tasks pill in the composer's tools row: the shared pill's look, restated so a surface without chat.css still draws it. */
 .tasks-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: none; border-radius: 999px; background: var(--panel-2); color: var(--fg-dim); font: inherit; font-size: .88em; cursor: pointer; }
 .tasks-pill:hover { color: var(--fg); }
-/* The detail header's per-session menu (session-menu.tsx): the one menu look, hung under its button like `.menu`. */
-.sb-session-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 20; }
+/* The header's one ⋮ menu (session-menu.tsx): the one menu look, hung under its button like `.menu`. It is the row's
+   last control, so right-aligned it opens inward. */
+.sb-head-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 20; }
 
 /* `.sum-hc`: the body of a session row's hover card (SessionHoverCard): wraps normally, because the row's title it hangs from is a nowrap ellipsis line. */
 .sum-hc { white-space: normal; min-width: 180px; }

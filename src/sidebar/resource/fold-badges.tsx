@@ -83,7 +83,8 @@ export function FoldBadges({ items, label, yieldTip }: { items: readonly FoldIte
     }, []);
     // A fold that empties closes the popover; and the popover closes on a press outside it or on Escape.
     useEffect(() => { if (!folded.size) setOpen(null); }, [folded.size]);
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the popover.
+    useLayoutEffect(() => {
         if (!open) return;
         const doc = box.current?.ownerDocument ?? document;
         const onDown = (e: Event) => {

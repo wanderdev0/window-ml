@@ -1,6 +1,6 @@
 // secret-input.tsx — a text box for a secret (an API key, a passphrase) with an eye that shows or hides what was typed.
 
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import { IconEye, IconEyeOff } from "./icons";
 import { cursorTipOn } from "./ui-kit";
@@ -10,12 +10,13 @@ import { cursorTipOn } from "./ui-kit";
  * an API key or a passphrase uses it, so a mistyped one can be checked before it is saved, the same way on every page.
  * Takes an `<input>`'s own props; `type` is the one it decides. It is not a `label`: the caller's own label wraps it. A value that
  * changes from OUTSIDE (a key the popup saved while this panel was open) hides the text again, whatever the eye was; what the
- * person types here is the input's own report and never does.
+ * person types here is the input's own report and never does. A change of `hides` hides the text too.
  * @group settings
  * @gallery {"value": "sk-example-1234", "placeholder": "API key"}
  */
-export function SecretInput(p: JSX.InputHTMLAttributes<HTMLInputElement>) {
+export function SecretInput({ hides, ...p }: JSX.InputHTMLAttributes<HTMLInputElement> & { hides?: number }) {
     const [shown, setShown] = useState(false);
+    useLayoutEffect(() => { setShown(false); }, [hides]);
     const typed = useRef(p.value);   // state: ui — the last value this input reported, to tell a keystroke from a change made elsewhere
     useEffect(() => { if (p.value !== typed.current) { typed.current = p.value; setShown(false); } }, [p.value]);
     const onInput = (e: JSX.TargetedInputEvent<HTMLInputElement>): void => {

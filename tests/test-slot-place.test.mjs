@@ -153,11 +153,43 @@ test("placeWaiting: judged on every look, both ways, and only the laptop is offe
     assert.deepEqual(on(runs, null, held), { chosen: "laptop", est: { laptop: 1_680_000 } });
 });
 
+test("a full suite that finds a free slot here but no room goes to the box; one that has room stays", () => {
+    // guards: scripts/test-slot.mjs placeWaiting, startNext
+    const dir = tmpDir(), box = { free: true, running: 0, queued: 0, slots: 2 };
+    fs.writeFileSync(path.join(dir, "box-runs.jsonl"), `${JSON.stringify({ durationMs: 23 * MIN })}\n`);
+    const judged = (jobs, avail) => {
+        const { state } = pass(jobs, avail), job = state.jobs.find((j) => j.ticket === "full");
+        return { fits: job.fits, ...placeWaiting({ job, state, box, dir, now: NOW }) };
+    };
+    const at = (min, over = {}) => queued("full", { submittedAt: iso(NOW - min * MIN), ...over });
+    const low = judged([running("r"), at(10)], 4.5);
+    assert.equal(low.fits, false);
+    assert.equal(low.est.laptop, 10 * MIN + 1_500_000, "as long again as it has waited");
+    assert.equal(low.chosen, "box");
+    assert.equal(judged([running("r"), at(0)], 4.5).est.laptop, 180_000 + 1_500_000, "just submitted: until the first running job ends");
+    assert.equal(judged([at(10)], 1).chosen, "box", "nothing of ours runs and the memory is taken all the same");
+    const hold = { until: iso(NOW + MIN) };
+    assert.equal(judged([running("r"), at(10, { hold })], 4.5).chosen, "box", "a held one is judged for room too");
+    const roomy = judged([at(10, { hold })], 8);
+    assert.deepEqual([roomy.fits, roomy.est.laptop], [true, 1_500_000], "with room it waits for nothing");
+    assert.equal(judged([running("r"), queued("first", { submittedAt: iso(NOW - FULL_AGE_MS) }), at(10)], 4.5).chosen, "box", "one the pass never reached does not start either");
+});
+
+test("the wait for room: only while a slot is free, until the FIRST running job ends, and never less than the wait for a slot", () => {
+    // guards: scripts/test-slot.mjs placeWaiting
+    const dir = tmpDir(), SUITE = 1_500_000, USUAL = 180_000;
+    const at = (jobs, waited) => { const job = queued("full", { fits: false, submittedAt: iso(NOW - waited * MIN) }); return placeWaiting({ job, state: { jobs: [...jobs, job] }, box: null, dir, now: NOW }).est.laptop - SUITE; };
+    const older = running("a", { grantedAt: iso(NOW - 2 * MIN) });
+    assert.equal(at([running("a"), running("b"), running("c")], 10), USUAL, "every slot taken: the wait is for a slot, whatever it has waited");
+    assert.equal(at([older, running("b")], 0), USUAL - 2 * MIN, "two runs: the one that ends first");
+    assert.equal(at([older, queued("x", { full: undefined }), queued("y", { full: undefined }), queued("z", { full: undefined })], 0), USUAL, "three jobs ahead of it take the free slots first");
+});
+
 test("a box run that was stopped, or was over too soon to be a suite, is no measurement of one", async () => {
     const dir = tmpDir(), file = path.join(dir, "box-runs.jsonl");
-    for (const flag of ["memoryStopped", "timedOut"]) {
-        const attemptBoxJob = async () => ({ ok: true, exit: 1, summary: "s", label: "l", rawLogPath: null, [flag]: true });
-        const r = await routeToBox({ cmd: ["npm", "test"], cwd: ROOT, env: { TEST_SLOT_DIR: dir }, log: () => {}, out: () => {}, deps: { autoRouteEnabled: () => true, headSha: () => "a".repeat(40), attemptBoxJob } });
+    for (const flag of ["memoryStopped", "timedOut", "noResult"]) {
+        const attemptBoxJob = async () => (flag === "noResult" ? { ok: false, fallback: false, reason: "still running at this script's limit" } : { ok: true, exit: 1, summary: "s", label: "l", rawLogPath: null, [flag]: true });
+        const r = await routeToBox({ cmd: ["npm", "test"], cwd: ROOT, env: { TEST_SLOT_DIR: dir }, log: () => {}, out: () => {}, deps: { autoRouteEnabled: () => true, boxMark: () => "commits", headSha: () => "a".repeat(40), attemptBoxJob } });
         assert.equal(r[flag], true, "routeToBox passes the stop on");
         recordBoxRun(dir, r, 20 * MIN);
     }
@@ -204,7 +236,7 @@ const until = async (what, ok) => { for (let i = 0; i < 500; i++) { if (ok()) re
 const start = (t, dir, deps, log = () => {}) => {
     const ac = new AbortController();
     t.after(() => ac.abort(new Error("the test is over")));
-    const got = acquire({ cmd: fakeNpm(dir), cwd: ROOT, env: { TEST_SLOT_DIR: dir, TEST_SLOT_POLL_MS: "20", PATH: process.env.PATH }, log, out: () => {}, signal: ac.signal, deps: { autoRouteEnabled: () => true, headSha: () => "a".repeat(40), boxReadMs: 30, ...deps } });
+    const got = acquire({ cmd: fakeNpm(dir), cwd: ROOT, env: { TEST_SLOT_DIR: dir, TEST_SLOT_POLL_MS: "20", PATH: process.env.PATH }, log, out: () => {}, signal: ac.signal, deps: { autoRouteEnabled: () => true, boxMark: () => "commits", headSha: () => "a".repeat(40), boxReadMs: 30, ...deps } });
     got.catch(() => { /* a failed row never awaits it */ });
     return { got, ac };
 };

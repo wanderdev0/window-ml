@@ -73,7 +73,7 @@ export interface Turn {
 }
 /** One row of an agent run's transcript as the sidebar keeps it: a thought, or a tool call from its pending start to its
  *  result, with its approval and any nested asks raised while it ran (built from step events by debug-reducer.ts). */
-export interface AgentStep { step: number; localStep?: number; seq?: number; turn?: string; toolMs?: number; approveMs?: number; remoteMs?: RemoteTiming; shCalls?: import("../contract").ShCallSpan[]; redactions?: import("../secret-registry").RedactionCut[]; strippedInside?: Record<string, number>; /** the person's rows of a cell's edits (step-edits.ts); never on a page's step */ edits?: import("../session/step-edits").StepEdits; cell?: import("../agent/cell-facts").CellFacts; ts?: number; pending?: boolean; awaitingApproval?: boolean; thought?: string; reasoning?: string | null; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; streamOutput?: string; streamMarks?: [number, number][]; token?: string; elements?: number; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; argIssues?: string[]; approval?: "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled"; usage?: TokenUsage | null; subUsage?: SubcallUsage; grants?: PersistGrant[]; askWhy?: import("../contract").AskWhy; reused?: ReusedGrant[]; asks?: import("../contract").StepAsk[]; resumeResult?: true; neverStarted?: string[]; /** what a hub left out of this step (fit-event.ts) */ omitted?: string[] | "all"; /** a gate a hub sent as the stub: answered on the computer */ approvalOnComputer?: true; /** the views this step compiled, from the worker's run host only (ViewRecord) */ views?: import("../contract").ViewRecord[]; /** the text a `| view:` embed over this step draws against, where the result's own text is not it (ToolResult.viewCopy) */ viewCopy?: string; /** a JSON whole past the panel's copy, so a view over it is too large to draw (ToolResult.viewCopyChars) */ viewCopyChars?: number; }
+export interface AgentStep { step: number; localStep?: number; seq?: number; turn?: string; toolMs?: number; approveMs?: number; remoteMs?: RemoteTiming; shCalls?: import("../contract").ShCallSpan[]; shRefused?: import("../contract").ShPolicyRefusal[]; shRefusedMore?: number; redactions?: import("../secret-registry").RedactionCut[]; strippedInside?: Record<string, number>; /** the person's rows of a cell's edits (step-edits.ts); never on a page's step */ edits?: import("../session/step-edits").StepEdits; cell?: import("../agent/cell-facts").CellFacts; ts?: number; pending?: boolean; awaitingApproval?: boolean; thought?: string; reasoning?: string | null; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; streamOutput?: string; streamMarks?: [number, number][]; token?: string; elements?: number; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; argIssues?: string[]; approval?: "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled"; usage?: TokenUsage | null; subUsage?: SubcallUsage; grants?: PersistGrant[]; askWhy?: import("../contract").AskWhy; reused?: ReusedGrant[]; asks?: import("../contract").StepAsk[]; resumeResult?: true; /** Stop landed while this call ran: `streamOutput` holds what it had printed (contract-debug.ts) */ stoppedMidCall?: true; neverStarted?: string[]; /** what a hub left out of this step (fit-event.ts) */ omitted?: string[] | "all"; /** a gate a hub sent as the stub: answered on the computer */ approvalOnComputer?: true; /** the views this step compiled, from the worker's run host only (ViewRecord) */ views?: import("../contract").ViewRecord[]; /** the text a `| view:` embed over this step draws against, where the result's own text is not it (ToolResult.viewCopy) */ viewCopy?: string; /** a JSON whole past the panel's copy, so a view over it is too large to draw (ToolResult.viewCopyChars) */ viewCopyChars?: number; }
 
 // The agent's TURN count — the number of distinct `.step` values, NOT `steps.length`.
 // One turn (one LLM call) emits several `AgentStep` events (its thought + one per tool
@@ -170,7 +170,7 @@ export interface Session {
     /** The last agent-result this reducer admitted, by `resultKey`: a second copy of it on an ended session is dropped. */
     lastResultKey?: string;
     /** Quiet lines in the step list the worker wrote (Q17). */
-    notes?: { text: string; ts: number; atStep: number }[];
+    notes?: { text: string; ts: number; atStep: number; atTurn?: number }[];
     answers?: { text: string; ts: number; atStep: number; status: Status; hitCap?: boolean; cancelled?: boolean; error?: string }[];
 }
 
@@ -214,6 +214,10 @@ export const calmEntered = signal(0);
  * import from `src/chat/`; the page's own toggle drives this signal, exactly as calm drives {@link focusMode}.
  */
 export const groupAllTools = signal(false);
+/** Draw thinking blocks in a finished transcript read quietly. On here, so no surface loses them by default; the chat
+ *  page turns it OFF unless its device asked for them (`installViewPrefs`, src/chat/view-mode.tsx). Read it through
+ *  `thinkingQuiet` (transcript/thinking-quiet.tsx), which also asks whether this is the reading view. */
+export const showThinking = signal(true);
 export const showStatsTokens = signal(true);   // DevTools run-stats bar: cumulative in/out tokens (default on)
 export const showStatsTps = signal(false);     // DevTools run-stats bar: generation tok/s (default off)
 export const OUTMAX_DEFAULT = 260;             // px — roughly 14 lines; enough to read, small enough not to bury the page
@@ -540,6 +544,18 @@ export const openBench = (code?: string): void => {
 // only while its signal still holds that snapshot: a change made during the read wins over the remembered
 // value, and a key nobody touched still restores.
 
+/** The `chrome.storage.local.get` record of every remembered pref, each with its value when nothing is stored: what
+ *  {@link restorePrefs} is given. One copy, for the panel and the chat page. */
+export const prefsRecord = (): Record<string, unknown> => ({
+    [VISION_KEY]: {}, [FONT_KEY]: 1, [WRAP_KEY]: true, [LINES_KEY]: false, [STATS_TOKENS_KEY]: true,
+    [STATS_TPS_KEY]: false, [OUTMAX_KEY]: OUTMAX_DEFAULT, [OUTTS_KEY]: true, [RESWIN_KEY]: 0,
+    [RESWIN_PREF_KEY]: RESWIN_DEFAULT, [VRAMH_KEY]: 0, [LANE_HIDDEN_KEY]: [], [LANE_SCOPE_KEY]: true,
+    [SECTIONS_KEY]: null, [LANEH_KEY]: LANE_H_DEFAULT, [SNAPDOT_KEY]: false, [PREDICT_KEY]: false,
+    [TIMEGRID_KEY]: false, [VRAM_PALETTE_KEY]: "", [FOCUS_KEY]: false, [BENCH_OPEN_KEY]: false,
+    [BENCH_DOCK_KEY]: "drawer", [BENCH_H_KEY]: 280, [BENCH_SPLIT_KEY]: 0,
+    [CODE_THEME_KEY]: DEFAULT_CODE_THEME, [CODE_THEME_VSCODE_KEY]: null, [CODE_THEME_UI_KEY]: true,
+});
+
 /** What the restore's signals held when the stored-prefs read was issued — one field per signal
  *  {@link restorePrefs} writes. A pure read: the restore compares against this rather than tracking writes,
  *  so a change arriving through ANY path (a button, a Settings toggle, a direct chrome write) counts. */
@@ -569,9 +585,19 @@ function ifUntouched<T>(sig: { value: T }, snap: T, v: T): void {
 
 /** Restore the remembered prefs from a `chrome.storage.local.get` record `d` into the signals, skipping any
  *  key the person changed since `prefsSnapshot` was taken. The DOM side effects (applyFont and friends) stay
- *  at the call site: they render whatever value won, so nothing a signal holds goes undrawn either way. */
-export function restorePrefs(d: any, snap: ReturnType<typeof prefsSnapshot>): void {
-    ifUntouched(visionChoices, snap.visionChoices, readVisionChoices(d[VISION_KEY]));
+ *  at the call site: they render whatever value won, so nothing a signal holds goes undrawn either way.
+ * @param on the surface; the chat page keeps its own vision choices, reading view and dock (view-mode.ts), so on
+ *  "chat" those three keep what they hold */
+export function restorePrefs(d: any, snap: ReturnType<typeof prefsSnapshot>, on: "panel" | "chat" = "panel"): void {
+    if (on === "panel") {
+        ifUntouched(visionChoices, snap.visionChoices, readVisionChoices(d[VISION_KEY]));
+        ifUntouched(focusMode, snap.focusMode, !!d[FOCUS_KEY]);
+        // The bench remembers whether it was open, how it was docked and how tall it was — it is a workspace
+        // you leave set up, not a dialog you dismiss.
+        ifUntouched(benchOpen, snap.benchOpen, !!d[BENCH_OPEN_KEY]);
+        ifUntouched(benchDock, snap.benchDock, d[BENCH_DOCK_KEY] === "full" ? "full" : "drawer");
+        if (typeof d[BENCH_H_KEY] === "number" && d[BENCH_H_KEY] > 0) ifUntouched(benchH, snap.benchH, d[BENCH_H_KEY]);
+    }
     if (d[FONT_KEY]) ifUntouched(fontScale, snap.fontScale, d[FONT_KEY]);
     ifUntouched(codeWrap, snap.codeWrap, d[WRAP_KEY] !== false);
     ifUntouched(codeLineNumbers, snap.codeLineNumbers, !!d[LINES_KEY]);
@@ -608,12 +634,6 @@ export function restorePrefs(d: any, snap: ReturnType<typeof prefsSnapshot>): vo
     }
     if (typeof d[VRAMH_KEY] === "number") ifUntouched(vramH, snap.vramH, d[VRAMH_KEY]);
     ifUntouched(showOutTimes, snap.showOutTimes, d[OUTTS_KEY] !== false);
-    ifUntouched(focusMode, snap.focusMode, !!d[FOCUS_KEY]);
-    // The bench remembers whether it was open, how it was docked and how tall it was — it is a workspace
-    // you leave set up, not a dialog you dismiss.
-    ifUntouched(benchOpen, snap.benchOpen, !!d[BENCH_OPEN_KEY]);
-    ifUntouched(benchDock, snap.benchDock, d[BENCH_DOCK_KEY] === "full" ? "full" : "drawer");
-    if (typeof d[BENCH_H_KEY] === "number" && d[BENCH_H_KEY] > 0) ifUntouched(benchH, snap.benchH, d[BENCH_H_KEY]);
     if (typeof d[BENCH_SPLIT_KEY] === "number" && d[BENCH_SPLIT_KEY] > 0) ifUntouched(benchSplit, snap.benchSplit, d[BENCH_SPLIT_KEY]);
     // The sandbox's version is a property of the wheels this build ships, not of this session — so it is
     // remembered rather than re-read, which would cost a Pyodide start on every panel open.

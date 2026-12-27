@@ -45,7 +45,7 @@ made and the script holding a handle to it.
   and pure (`text-pipe.ts`), so the host runs the same code, not a reimplementation.
 - **Crossing is explicit and bounded.** Bringing a whole value into the script's realm is `ml.dereference`, with the
   same size rules as any pointer read. Nothing crosses because a variable was touched. RULED 2026-10-28 (for
-  `FILE_ATTACHMENTS.md`): a pointer token of any prefix (`@tool:`, `@file:`, `@pt:`, `@box:`) given as an argv item is refused by the shell
+  `FILE_ATTACHMENTS.md`): a pointer token of any prefix (`@tool:`, `@file:`, `@pt:`, `@box:`, `@view:`) given as an argv item is refused by the shell
   call itself (`describeCall`, one rule), with a sentence saying it is a held value, not a path; a manifest never repeats it.
   BUILT 2026-11-08 in `parseShRun` (`heldValueRefusal`), the check every argv passes before the host sees it, whatever
   its manifest: an item that IS a token is refused; one that only contains a token is the program's text.
@@ -460,6 +460,10 @@ other processes").
 card, so it is drawn as a line under its step, in the sidebar and both exports: the argv the host got, as it is, who
 allowed it (the policy by its label, or the built-in default) and what it reported once it ran, in the card's own words
 (the sandbox applied, the protected names). What ran without asking is never only in the run log.
+
+**A call a policy refused is shown to the person too.** It never ran and raised no card, and a script may catch the
+error, so it is a denied line under its step, in the sidebar and both exports, with the call and the policy's label, and
+a record in the run log that names the policy and not what the call held.
 
 So the manifest blocks only the free tier. A first build where every call asks is useful, and correct, without it.
 

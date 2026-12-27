@@ -103,6 +103,16 @@ const GENRES = {
             "archive-section.test.mjs",
         ],
     },
+    // The browser's tabs as the worker sees them: a tab's favicon, whether it is ready or was replaced, and the list of sends to one.
+    tab: {
+        about: "tabs as the worker sees them: favicons, readiness, a tab replaced under its id, and the list of every send by tab id",
+        files: [
+            "tab-favicons.test.mjs",
+            "tab-ready.test.mjs",
+            "tab-replaced.test.mjs",
+            "tab-send-sites.test.mjs",
+        ],
+    },
     // Reading a PDF (docs/dev/pdf.md): the page measurements and the classifier, the reader over pdf.js's legacy build and
     // the synthetic fixtures, the host over a fake worker.
     pdf: {
@@ -120,6 +130,7 @@ const GENRES = {
     view: {
         about: "the view language: what level 1 admits and refuses, level 2 against a value, the reference render against tsc's emit, the TSX type-check, LITERAL text against tsc's emit, the iteration cap, the worker's compile and ml.view from code, and the `| view:` embed that finds, checks and draws a compiled view, and the View component docs sections against the compile",
         files: [
+            "view-compile-readonly.test.mjs",
             "view-compile-worker.test.mjs",
             "view-conformance.test.mjs",
             "view-copy-trust.test.mjs",
@@ -132,6 +143,7 @@ const GENRES = {
             "view-render.test.mjs",
             "view-table.test.mjs",
             "view-tsx-parity.test.mjs",
+            "view-unquoted-jsx.test.mjs",
             "view-value.test.mjs",
         ],
     },
@@ -154,6 +166,9 @@ const GENRES = {
             "secret-scan-reference.test.mjs",
             "secret-scrub-crossings.test.mjs",
             "secret-vault.test.mjs",
+            "served-table.test.mjs",
+            "served-text-worlds.test.mjs",
+            "served-text.test.mjs",
         ],
     },
     // `/files` (FILE_ATTACHMENTS.md, "`/files/` read by range, and `ml.fs`"): the ranged reader over the shelf, the
@@ -254,6 +269,7 @@ const GENRES = {
             "task-ask-card-lines.test.mjs",
             "task-ask-card.test.js",
             "task-ask-code-cut.test.mjs",
+            "answer-hold.test.mjs",
             "task-ask-deck-rules.test.mjs",
             "task-ask-deck.test.js",
             "task-ask-detached-exec.test.mjs",
@@ -275,20 +291,23 @@ const GENRES = {
             "task-calls-after-end.test.mjs",
             "task-feed.test.mjs",
             "task-from-code.test.mjs",
+            "task-person-read.test.mjs",
             "task-readback-stop.test.mjs",
             "task-readback-unread.test.mjs",
             "task-row.test.mjs",
             "task-say.test.mjs",
             "task-starts-turn.test.mjs",
+            "task-table-refused.test.mjs",
             "task-tail-pointer.test.mjs",
             "task-turn.test.mjs",
             "task-waits.test.mjs",
+            "view-only-answers.test.mjs",
         ],
     },
     // The exports of a session (docs/dev/export.md): the Markdown and print documents, the JSON one with its schema.
     export: {
         about: "a session's exports: the Markdown file and the print document, what is text and what is Markdown in them, the JSON export and its schema",
-        files: ["export.test.mjs", "export-outside.test.mjs", "export-json.test.mjs", "export-schema.test.mjs", "export-volatile.test.mjs"],
+        files: ["export.test.mjs", "export-outside.test.mjs", "export-json.test.mjs", "export-schema.test.mjs", "export-volatile.test.mjs", "session-notes-export.test.mjs"],
     },
     // Tables (docs/dev/wire-and-fetch.md, docs/plan/repl/ML_TABLE.md): the one table type and its parsers, a table's
     // summary, the `ml.table("…")` literals a cell names, and an `ml.table` answer made ready for the sandbox.
@@ -302,6 +321,7 @@ const GENRES = {
             "table-answer.test.mjs",
             "table-data.test.mjs",
             "table-file-names.test.mjs",
+            "table-fit.test.mjs",
             "table-literals.test.mjs",
             "table-summary.test.mjs",
         ],
@@ -429,6 +449,7 @@ const GENRES = {
             "pipe-backtracking.test.mjs",
             "relay.test.js",
             "replay.test.mjs",
+            "start-card-cap.test.mjs",
             "tools-shadow.test.mjs",
             "trusted-input.test.mjs",
             "vision-characterize.test.mjs",
@@ -456,6 +477,8 @@ const GENRES = {
     chat: {
         about: "the chat page (src/chat/): store, hosts, view prefs, and the web bundle's no-chrome check",
         files: [
+            "access-late-session.test.mjs",
+            "access-tab-read.test.mjs",
             "chat-core.test.mjs",
             "chat-layout.test.mjs",
             "chat-open-address.test.mjs",
@@ -467,6 +490,7 @@ const GENRES = {
             "drafts.test.mjs",
             "local-host.test.mjs",
             "native-bridge.test.mjs",
+            "session-access.test.mjs",
             "session-groups.test.mjs",
             "task-rows.test.mjs",
         ],
@@ -525,6 +549,9 @@ const GENRES = {
             "session-commands.test.mjs",
             "session-host.test.mjs",
             "session-index.test.mjs",
+            "session-notes-worker.test.mjs",
+            "session-notes-mask.test.mjs",
+            "session-notes.test.mjs",
             "session-publisher.test.mjs",
             "session-relay.test.mjs",
             "session-storage-stats.test.mjs",
@@ -608,7 +635,9 @@ const GENRES = {
         "send-dedupe.test.mjs",
         "send-during-move-gates.test.mjs",
         "send-during-move.test.mjs",
+        "send-move-replaced.test.mjs",
         "send-refused-composer.test.mjs",
+        "send-stopped.test.mjs",
     ] },
     nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: [
         "handover-offer.test.mjs",
@@ -672,6 +701,7 @@ const GENRES = {
         "python-lease.test.mjs",
         "python-ns-dropped.test.mjs",
         "python-outside-mark.test.mjs",
+        "python-stored-key.test.mjs",
         "python-reap.test.mjs",
         "python-run-namespace.test.mjs",
         "python-start-packages.test.mjs",
@@ -715,6 +745,7 @@ const GENRES = {
         "python-read-csv-inside.test.mjs",
         "python-read-csv-nomount.test.mjs",
         "python-read-csv-worker.test.mjs",
+        "python-returned-table.test.mjs",
         "python-run-namespace-py.test.mjs",
         "python-sleep.test.mjs",
         "python-spend-queue.test.mjs",
@@ -742,6 +773,7 @@ const GENRES = {
         "redteam-python-read-csv.test.mjs",
         "redteam-python-regex-backtrack.test.mjs",
         "redteam-python-sandbox.test.mjs",
+        "redteam-python-table-shape.test.mjs",
         "redteam-python-table.test.mjs",
         "redteam-shared-packages-realm.test.mjs",
         "redteam-shared-packages-window.test.mjs",
@@ -760,8 +792,20 @@ const GENRES = {
         "trusted-window-ui.test.mjs",
         "trusted-window.test.mjs",
     ] },
+    "tool-calls": { about: "one tool by itself: running a call, what its return value reads as, its short and full description, the timing protocol of a remote one", files: [
+        "tool-answer.test.mjs",
+        "tool-details.test.mjs",
+        "tool-empty-text.test.mjs",
+        "tool-exec.test.mjs",
+        "tool-protocol.test.mjs",
+    ] },
+    stopped: { about: "a call whose turn was stopped: it does not start, writes nothing after its stop, and gives up what it was given", files: [
+        "stopped-call-fetch.test.mjs", "stopped-call-local-tools.test.mjs", "stopped-call-mark.test.mjs", "stopped-call-turn.test.mjs", "stopped-call-order.test.mjs", "stopped-call-runs.test.mjs", "stopped-call-sheet.test.mjs", "stopped-call-slots.test.mjs", "stopped-call-writes.test.mjs", "stopped-turn-routes.test.mjs",
+        "redteam-stopped-call-state.test.mjs",
+    ] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: [
         "page-tool-cut-line.test.mjs",
+        "page-tool-equal-routes.test.mjs",
         "page-tool-help-label.test.mjs",
         "page-tool-prompt.test.mjs",
         "page-tool-route.test.mjs",
@@ -771,13 +815,24 @@ const GENRES = {
     // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
     // subject, five files by name prefix.
     runner: {
-        about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
+        about: "the test runner's own tools: the start of the test files, the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
         files: [
             "live-rows.test.mjs",
+            "run-test-files.test.mjs",
             "test-cover.test.mjs",
             "test-index.test.mjs",
             "test-slot.test.mjs",
             "test-times.test.mjs",
+        ],
+    },
+    // The queue's other half: what of it may run on the test box instead of here.
+    "test-box": {
+        about: "sending a test run to the test box: the client, what of a change may go, and which waiting run goes by itself",
+        files: [
+            "box-patch.test.mjs",
+            "test-slot-box.test.mjs",
+            "test-slot-part.test.mjs",
+            "test-slot-place.test.mjs",
         ],
     },
     // What a page may do through window.ml, as the worker decides it: the answer caps, the gate on a page-started message,

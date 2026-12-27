@@ -11,6 +11,11 @@ export default async ({ page, shot }) => {
     await page.waitForSelector(".gl-frame.calm");
     // Past the card's own entrance (it opens from nothing over --calm-reflow-ms): its height is the one it rests at.
     await page.waitForTimeout(700);
+    // And once its answers are open: a card takes a press only after it has stood still for a moment (answer-hold.ts).
+    await page.waitForFunction(() => {
+        const b = [...document.querySelectorAll(".gl-tile.sel .gl-frame .astep-approve.ask button")].find((x) => /approve/i.test(x.textContent));
+        return !!b && !b.classList.contains("held");
+    });
     await shot("waiting");
     const r = await page.evaluate(() => new Promise((resolve) => {
         const q = () => document.querySelector(".gl-tile.sel .gl-frame .astep-approve.ask");

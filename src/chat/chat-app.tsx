@@ -5,6 +5,7 @@
 //
 // Rendered by capability and grant, never by "it is local": a runtime this device may only watch gets no composer, an
 // offline one says when it was last seen, and one speaking an unknown contract version is listed but not opened.
+import { answerWaits } from "../sidebar/transcript/answer-hold";
 import { signal } from "@preact/signals";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RuntimeInfo, SessionId, SessionKey, SessionSummary } from "../session/session-host";
@@ -40,7 +41,7 @@ import { SessionModelPicker } from "./model-picker";
 import { ChatSeesImages } from "./sees-images";
 import { DeleteConfirm, RenameDialog, SessionActions, usePeek } from "./row-menu";
 import { GroupDialog } from "./session-groups-ui";
-import { SessionSummaryDialog, SessionTasksPill, showsTasksPill, summaryFor, summaryTab } from "./session-summary";
+import { SessionSummaryDialog, SessionTasksPill, showsTasksPill, summaryFor, summaryPolicy, summaryTab } from "./session-summary";
 import { TasksPage, tasksPreset } from "./task-list";
 import { GearMenu, Rail, mainView, openSession } from "./nav";
 import { SearchPage } from "./search-page";
@@ -59,6 +60,7 @@ import { FilePreviewOverlay } from "./file-preview";
 import { useLayout, type Layout } from "./narrow";
 import { keepsFollow, pinGlide } from "./pin-glide";
 import { SessionWaiting } from "./session-waiting";
+import { Notices } from "./notices";
 
 /** How long after a gesture a scroll still counts as the reader's own. Covers a phone's momentum coasting. */
 const USER_SCROLL_MS = 1200;
@@ -101,7 +103,7 @@ function useHashRoute(): void {
             tasksPreset.value = main === "tasks" ? r.status ?? null : null;
             // THE SUMMARY PAGE AND ITS TAB are part of the address (`s/<key>/summary/<tab>`): an address that names them
             // opens it, and one that names the session alone closes the summary it had open (a back gesture).
-            if (key && r.summary) { summaryTab.value = r.summary; summaryFor.value = key; }
+            if (key && r.summary) { summaryTab.value = r.summary; summaryPolicy.value = r.policy ? { key, id: r.policy } : null; summaryFor.value = key; }
             else if (key && summaryFor.value === key) { summaryFor.value = null; summaryTab.value = "summary"; }
         };
         read();
@@ -113,6 +115,7 @@ function useHashRoute(): void {
     const main = mainView.value;
     const tab = settingsTab.value;
     const summary = key && summaryFor.value === key ? summaryTab.value : undefined;
+    const policy = summary === "access" && summaryPolicy.value?.key === key ? summaryPolicy.value.id : undefined;
     const preset = main === "tasks" ? tasksPreset.value ?? undefined : undefined;
     // The FIRST run is skipped: it sees the render before `read` above applied the address, so it would write the list's
     // address over the one the page was opened at, then push that one back once the state caught up. That wiped the hash
@@ -122,13 +125,13 @@ function useHashRoute(): void {
         if (first.current) { first.current = false; return; }
         // What to write is decided by `addressWrite` (route.ts), including leaving an address that moved on since it
         // was read to the reader (tests/chat-core.test.mjs pins every case).
-        const w = addressWrite(location.hash, seenHash, { session: key ?? undefined, summary, main: main ?? undefined, tab: main === "settings" ? tab : undefined, status: preset });
+        const w = addressWrite(location.hash, seenHash, { session: key ?? undefined, summary, policy, main: main ?? undefined, tab: main === "settings" ? tab : undefined, status: preset });
         if (!w) return;
         if (w.how === "clear") { history.replaceState(null, "", location.pathname + location.search); pushedEntry = false; }
         else if (w.how === "replace") history.replaceState(null, "", w.hash);
         else { history.pushState(null, "", w.hash); pushedEntry = true; }
         seenHash = location.hash;
-    }, [key, main, tab, summary, preset]);
+    }, [key, main, tab, summary, policy, preset]);
 }
 
 /** What a session's composer draws beside send: a chat's "This model sees images" toggle (sees-images.tsx) and the
@@ -193,7 +196,8 @@ function SessionMenu({ store, s, rt, title, sessionKey, partial, floating }: {
     const [at, setAt] = useState<{ top: number; right: number } | null>(null);
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!at) return;
         const off = (e: Event) => { const t = e.target as Node; if (!menu.current?.contains(t) && !btn.current?.contains(t)) setAt(null); };
         const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setAt(null); };
@@ -346,7 +350,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         if (!el || !inner || typeof ResizeObserver === "undefined") return;
         // A small growth (a streamed line, a message arriving) is followed by a short glide, a large one by a jump
         // (pin-glide.ts says why). The reader scrolling away stops a glide where it is.
-        const pin = pinGlide(el);
+        const pin = pinGlide(el, { still: () => answerWaits(el) });
         glide.current = pin;
         // A GROWTH just after a TAP that does not keep the follow (onScroll, below) leaves the bottom HERE, before the
         // follow moves: a jump lands exactly on the bottom, where onScroll re-sticks, and carried a tapped step's head off
@@ -659,52 +663,6 @@ function Lede({ title, where, rt, summary, id, store, sessionKey, native }: {
     );
 }
 
-/** Command failures and other short news, bottom of the page, each dismissable and gone on its own after a while. */
-function Notices({ store }: { store: ChatStore }) {
-    const list = store.notices.value;
-    useEffect(() => {
-        if (!list.length) return;
-        const oldest = list[0];
-        const t = setTimeout(() => store.dismiss(oldest.id), 6000);
-        return () => clearTimeout(t);
-    }, [list]);
-    // Centred on the column being read, not the window: beside a session list (and a dock) the window's middle is
-    // off to one side of the thread. The column is measured, because the list folds and the dock opens.
-    const [mid, setMid] = useState<number | null>(null);
-    // RE-MEASURED WHEN THE VIEW CHANGES, not only when a notice appears. Going back to the list unmounts the pane
-    // this was centred on, and the measurement outlived it: the notice stayed at a column that was no longer there,
-    // which on a phone put it half off the left of the screen. No pane means the window's own middle.
-    const where = view.value.name === "detail" ? `detail:${view.value.hash}` : view.value.name;
-    useEffect(() => {
-        if (!list.length) return;
-        const main = document.querySelector<HTMLElement>(".chat-main");
-        if (!main) { setMid(null); return; }
-        // And CLAMPED, because a column can be narrower than the notice or sit against an edge; centring on it then
-        // hangs the notice off the screen, which is the one place it cannot be read or dismissed.
-        const place = () => {
-            const r = main.getBoundingClientRect();
-            const half = Math.min(innerWidth * 0.92, 460) / 2;
-            setMid(Math.min(Math.max(r.left + r.width / 2, half + 8), innerWidth - half - 8));
-        };
-        place();
-        const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
-        ro?.observe(main);
-        addEventListener("resize", place);
-        return () => { ro?.disconnect(); removeEventListener("resize", place); };
-    }, [list.length > 0, where]);
-    if (!list.length) return null;
-    return (
-        <div class="chat-notices" role="status" aria-live="polite" style={mid == null ? undefined : `left:${mid}px`}>
-            {list.map((n) => (
-                <div class={`chat-notice ${n.tone}`} key={n.id}>
-                    <span>{n.text}</span>
-                    <button class="chat-notice-x" aria-label="Dismiss" onClick={() => store.dismiss(n.id)}>×</button>
-                </div>
-            ))}
-        </div>
-    );
-}
-
 /** A `data:` / `blob:` image as a Blob, for saving it. Null when it is neither, or the encoding is broken. */
 async function imageBlob(src: string): Promise<Blob | null> {
     try { return await (await fetch(src)).blob(); } catch { return null; }
@@ -806,6 +764,11 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
     const settingsRt = store.runtimes.value.find((r) => r.capabilities.localSettings && extras?.settings?.(r.id) != null);
     const main = mainView.value;
     useEffect(() => { if (key) store.open(key); else store.close(); }, [key]);
+    // An address's summary page waits for its session only while that session is the open view.
+    useEffect(() => {
+        const k = summaryFor.value, v = view.value;
+        if (k && !(v.name === "detail" && v.hash === k) && !store.index.value.has(k)) { summaryFor.value = null; summaryTab.value = "summary"; summaryPolicy.value = null; }
+    }, [key]);
     useEffect(() => { if (key) { setStarting(null); mainView.value = null; } }, [key]);   // opening a session puts the form and the search page away
     // The compose button opens the start page: it closes whatever is open, because the start page IS the empty page.
     // A COMPACT window's session list is a drawer over the open session, closed whatever `listOpen` says, and never written to it:

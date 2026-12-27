@@ -476,7 +476,7 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     if (to === from) return undefined;
     if (isNoTab(to)) return detachLive(runId, from, turn);
     // A person's move that cannot be made is the person's to see (the log); a navigate's is the model's, which was told it went.
-    const drop = (reason: string): { note: string } | undefined => {
+    const drop = (reason: "not-a-page" | "no-rebuild" | "no-adopt" | "stopped"): { note: string } | undefined => {
         recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason, detail: { from, to, ...(nav ? { navigate: true } : {}) } });
         return nav ? { note: navDroppedNote(reason) } : undefined;
     };

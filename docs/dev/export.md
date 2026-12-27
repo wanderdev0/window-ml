@@ -171,6 +171,10 @@ deleted. The export writes a record only when every field of `ExportDeletedFile`
 whole number from 1, `size` a whole number from 0, `at` a time a date can hold, `by` "person"); any other is left out whole,
 never repaired, and with none left the key is absent.
 
+**Schema widening, 2026-12-26 (no version bump).** `askWhy.cause` may be `auto-approval-off`: a `python_exec` cell of a run with auto-approval of Python off, where every cell asks. It was `outside-dialect` before, and `askWhy.bridged` can go with either.
+
+**Schema widening, 2026-12-26 (no version bump).** `session.notes` is new and optional: the lines the worker said about the session (`agent-note`: a write that failed, Python state that was lost, a message that was not sent), each `{ text, at, atStep }`, `atStep` on an agent run only. Absent when there are none. The Markdown/PDF export writes each as a note line: after its step on a run, after the turns that had begun on a chat. The text arrives already masked. `session.notes[].at` is in `VOLATILE_FIELDS`. `tests/session-notes-export.test.mjs`.
+
 **Schema widening, 2026-12-05 (no version bump).** `ExportStep.resumeResult` (`true`) and `ExportStep.neverStarted` (tool names) are new and optional, and both are written only when present. `resumeResult`: the step's `result` is the line the RESUME gave the model in the tool's place, because the run was stopped (a worker eviction, a restart) while the call ran; the call may or may not have taken effect. `neverStarted`: calls of the same model reply that never started and were left out of what the model was sent after the resume, on the `resumeResult` step or on a step of its own (no tool; its `seq` is then the step number). The names come from the model, so every surface draws them as text. The sidebar and the HUD trace draw "No result: the run stopped while this call ran, and the resume told the model so. It may or may not have taken effect." under the Out and "Never started: <names> — not sent to the model after the resume." as a line (a step of its own renders just that line); the Markdown/PDF export writes the same sentence as a note and the names as a block labelled "Never started — not sent to the model after the resume". The result text stays shown as the model saw it. It only accepts more, so `x-schemaVersion` stays 1. `tests/sidebar-session.test.js` (section "a call the run was stopped on"), `tests/export.test.mjs`, `tests/export-json.test.mjs` and `tests/export-schema.test.mjs`, same section name.
 
 **Schema widening, 2026-12-03 (no version bump).** `ExportResume.python` (optional) is the resume divider's Python
@@ -213,6 +217,14 @@ tools the run's page offered it (`ml.offerTools`) and the origin of the document
 them (registered secrets replaced). The offer's id never leaves the worker. Absent when the page offered none and on every
 session stored before it. The Markdown/PDF export writes a collapsed `Offered tools: <count> from <origin>` block with the
 tools as JSON. It only accepts more, so `x-schemaVersion` stays 1. `tests/page-tools-session.test.mjs`.
+
+**Schema widening, 2026-12-26 (no version bump).** `ExportStep.stoppedMidCall` (`true`) is new and optional: the person's
+Stop landed while the call ran and its result was not waited for. `result` is what the model was told, and
+`streamOutput`, with its `streamMarks`, is what the call had printed, which the model was not given. Absent otherwise and
+on every step stored before it. The Markdown/PDF export writes those lines under "Printed before Stop (not given to the
+model)", then a sentence that the result was not waited for, then the model's text in the collapsed raw block. It only
+accepts more, so `x-schemaVersion` stays 1. Where output was skipped because it came too fast, the 6,144 characters after
+the gap are not kept, as in a task's output, and the gap line counts them. `tests/stopped-call-step.test.mjs`.
 
 **A code card's note.** The Markdown/PDF export writes it after the code as a `Note:` block of plain text, never markdown, since it can hold text from outside; a proposal of several rules writes each rule's code with its own note under it. The reason on a `change_setting` card and on a `propose_files_rule` card is written the same way, with the card's other sentences and paths.
 

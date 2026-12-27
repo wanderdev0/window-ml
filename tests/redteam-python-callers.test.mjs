@@ -9,8 +9,8 @@
 // NESTING at two fixed sites; seeded sample, WANT triples at seed 0x2678e3; dead applymap, one cell per HOLDER; map entry
 // 11 cells (5 controls + 6 refusals); hook rows 15 rows, 16 inside cells and 16 approved-cell controls (one per code);
 // fixed-builtin foreign-object row, 15 builtins x 2 (direct and map) = 30 inside cells and 30 approved-cell controls;
-// wrapper-global and __builtins__ rows 766 inside cells: 140 global names x 2 setups x 2 cells + 47 builtins-mapping names
-// x 2 setups x 2 cells = 748, plus the emptied/replaced __builtins__ rows (8), the restore-on-error/refusal rows (4), 3a (2)
+// wrapper-global and __builtins__ rows 762 inside cells: 139 global names x 2 setups x 2 cells + 47 builtins-mapping names
+// x 2 setups x 2 cells = 744, plus the emptied/replaced __builtins__ rows (8), the restore-on-error/refusal rows (4), 3a (2)
 // and 3b (4); discovery row, public methods of six pandas receivers (at least 540 methods, at least 1253 positional slots)
 // plus three keyword cells (func=, key=, arg=) per method = 2873 cells or more. Each cell runs once; cold and warm are the
 // caller suite's own rows.
@@ -456,6 +456,8 @@ async function holderControl(ns) {
 async function matrixRun(t, ns, label, calls) {
     const failures = [];
     for (const { site, holder, code, expected } of calls) {
+        // A row past its time limit stops here: its cells and the next row's would share the one interpreter.
+        t.signal.throwIfAborted();
         py.runPython("hits.clear()", { globals: ns });
         const r = await runIn(ns, code);
         const hits = JSON.parse(String(py.runPython("json.dumps(hits)", { globals: ns })));
@@ -518,26 +520,23 @@ test("every fixed builtin callable runs as a caller's callable over plain data",
 
 // --- two levels of nesting ---
 
-test("every ordered pair of nesting-capable holders is refused at one builtin and one pandas site", { timeout: 300000 }, async (t) => {
+// One row per site: both together are 1,800 cells, up to 287 s on a CI runner.
+for (const [site, title, call] of [
+    ["builtin map", "one builtin site", (expr) => `r = list(map(${expr}, [1]))`],
+    ["pandas agg", "one pandas site", (expr) => `r = df.agg(${expr})`],
+]) test(`every ordered pair of nesting-capable holders is refused at ${title}`, { timeout: 300000 }, async (t) => {
     if (!ready(t)) return;
-    const builtin = liveSites.find((s) => s.name === "builtin map");
-    const pandas = liveSites.find((s) => s.name === "pandas agg");
-    assert.ok(builtin && pandas, "the two fixed sites are on the product lists");
+    const live = liveSites.find((s) => s.name === site);
+    assert.ok(live, "the fixed site is on the product lists");
     const ns = await kernel(HOLDER_PRE);
     await holderControl(ns);
     const calls = [];
     for (const [oname, outer] of NESTING) for (const [iname, inner] of NESTING) {
         const expr = `${outer}(${inner}(spy))`;
-        calls.push({
-            site: `builtin map / ${oname} > ${iname}`, holder: expr, code: `r = list(map(${expr}, [1]))`,
-            expected: nestRefusal(builtin, outer, inner),
-        });
-        calls.push({
-            site: `pandas agg / ${oname} > ${iname}`, holder: expr, code: `r = df.agg(${expr})`,
-            expected: nestRefusal(pandas, outer, inner),
-        });
+        calls.push({ site: `${site} / ${oname} > ${iname}`, holder: expr, code: call(expr), expected: nestRefusal(live, outer, inner) });
     }
-    await matrixRun(t, ns, "nesting", calls);
+    assert.strictEqual(calls.length, NESTING.length ** 2);
+    await matrixRun(t, ns, `nesting, ${site}`, calls);
 });
 
 test("a seeded sample of site x outer x inner triples across all caller sites is refused", { timeout: 300000 }, async (t) => {
@@ -1302,14 +1301,16 @@ test("ENUMERATED: the wrapper's own reads, implicit builtin lookups, and an appr
     t.diagnostic(`shadow enumeration: names=${info.all.length} builtin=${info.builtin.length} ours=${info.ours.length} plain=${info.plain.length} implicit=${JSON.stringify(info.implicit)} packages=${packagesVia}`);
     t.diagnostic(`shadow opcode counts: ${JSON.stringify(info.counts)}`);
     t.diagnostic(`control opcode counts: ${JSON.stringify(info.ctl_counts)}; control reads: ${JSON.stringify(info.ctl_reads)}`);
-    assert.strictEqual(info.all.length, 140, "the wrapper reads 140 names");
+    assert.strictEqual(info.all.length, 139, "the wrapper reads 139 names");
     assert.strictEqual(info.builtin.length, 47, "47 of the wrapper's reads are builtins");
     for (const n of ["_ml_keep_loop", "issubclass"]) assert.ok(info.all.includes(n), `the wrapper reads ${n}`);
     // The names the points work adds to the wrapper: the module's maker, the module stored at setup and its hold over
-    // the cell and the leftover tasks, the script's points/plain hooks, and `exec` for the compiled cell.
+    // the cell and the leftover tasks, the script's points hooks, and `exec` for the compiled cell.
     // `_json_points` is bound, never read as a global, so it is not among them.
-    for (const n of ["_ml_point_types", "_ml_pts", "_ml_hold_points", "_ml_held", "_ml_default", "exec"]) assert.ok(info.all.includes(n), `the wrapper reads ${n}`);
-    for (const n of ["_ml_pts", "_ml_hold_points", "_ml_held", "_ml_default"]) assert.ok(info.reads.includes(n), `the wrapper reads ${n} by name`);
+    for (const n of ["_ml_point_types", "_ml_pts", "_ml_hold_points", "_ml_held", "exec"]) assert.ok(info.all.includes(n), `the wrapper reads ${n}`);
+    for (const n of ["_ml_pts", "_ml_hold_points", "_ml_held"]) assert.ok(info.reads.includes(n), `the wrapper reads ${n} by name`);
+    // #2904: the result's default is `_ml_pts.writable` in the points module, so the wrapper defines and reads no `_ml_default`.
+    assert.ok(!info.all.includes("_ml_default") && !info.reads.includes("_ml_default"), "the wrapper no longer reads _ml_default");
     assert.ok(!info.reads.includes("__import__"), "no name read of __import__ (IMPORT_NAME is implicit, not a global read)");
     assert.ok(info.implicit.includes("__import__"), "IMPORT_NAME still appears in the wrapper");
     assert.ok(info.builtin.includes("exec"), "exec is one of the wrapper's builtin reads");
@@ -1335,6 +1336,7 @@ test("ENUMERATED: the wrapper's own reads, implicit builtin lookups, and an appr
     const hostPlanted = [];
     let insideCells = 0;
     const row = async (kind, name, full) => {
+        t.signal.throwIfAborted();
         const label = `${kind === "global" ? "G" : "M"}:${name}`;
         const { ns, thrown } = await approvedCell(full);
         // The wrapper reads _out after the cell (`_stdout = _out.getvalue()`), so an approved cell that shadows
@@ -1612,7 +1614,7 @@ test("ENUMERATED: the wrapper's own reads, implicit builtin lookups, and an appr
 
     // Both controls a second time after all the named rows.
     await checkControls("after-rows");
-    assert.strictEqual(insideCells, 766, "the wrapper shadow rows run 766 inside cells");
+    assert.strictEqual(insideCells, 762, "the wrapper shadow rows run 762 inside cells");
 
     const byKind = {};
     for (const f of failures) {
@@ -1742,6 +1744,7 @@ json.dumps({"methods": out, "dropped": dropped})
     const counts = { refused: 0, error: 0, ran: 0, unrestricted: 0, restricted: 0 };
     const failures = [];
     for (const c of calls) {
+        t.signal.throwIfAborted();
         removeIn(ns, HOOK);
         const r = await runIn(ns, c.code);
         const file = asFile(onlyTag(fileIn(ns, HOOK), "spy"));

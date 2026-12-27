@@ -4,6 +4,7 @@
 // It lives OUT here rather than in `src/chat/` because it is the one file of the chat page that knows about
 // `chrome`: everything under `src/chat/` must build for a phone, and `scripts/build-web.mjs` fails on a `chrome.*`
 // reference to keep it that way. The same reason `sidebar/services-ext.ts` sits beside the seam it fills.
+import { onPoliciesChanged, readSessionPolicies } from "./sidebar/session-policies";
 import { cancelTask, listTasks, taskTail, THIS_BROWSER_RUNTIME } from "./sidebar/task-feed-client";
 import { installConsoleMl } from "./chat-console";   // first: it sets the page channel's world before anything opens it
 import { useNarrow } from "./chat/narrow";
@@ -25,7 +26,7 @@ import { SESSIONS_PORT } from "./session/session-server";
 import { installServices } from "./sidebar/services";
 import { askReloadCrashed } from "./sidebar/services-ext";
 import { requestFileGoTo } from "./sidebar/transcript/file-goto";
-import { applyCodePrefs, initThemeStyle } from "./sidebar/prefs";
+import { applyCodePrefs, applyTheme, initThemeStyle, keepOwnTextSize } from "./sidebar/prefs";
 import { installMermaid } from "./mermaid/mermaid-client";
 import { installTooltipLayer } from "./sidebar/tooltip-layer";
 import { installViewPrefs } from "./chat/view-mode";
@@ -38,7 +39,7 @@ import { PythonBench } from "./sidebar/vram-bench";
 import type { RuntimeId } from "./session/session-host";
 import { BACKUP_BLOCK_ID, BACKUP_TAB, Settings, searchSettings, showSettingsSection } from "./sidebar/settings/settings";
 import { openChatAddress } from "./chat-open-address";
-import { config, psError, holdScope, RESWIN_KEY } from "./sidebar/store";
+import { config, psError, holdScope, prefsRecord, prefsSnapshot, restorePrefs, RESWIN_KEY } from "./sidebar/store";
 import { panelStorage } from "./sidebar/resource/chart-interaction";
 import { residentNow } from "./sidebar/resource/panel-facts";
 import { residentReader } from "./sidebar/resident-reader";
@@ -191,6 +192,8 @@ installServices(hostServices(store, extensionPlatform, {
     scanTurn: (runtime, texts) => (localRuntimes.has(runtime) ? askScan(texts) : Promise.resolve(null)),
     // The background-task list (CHAT_PAGE.md, "Background tasks"): this browser's worker's task table, and Stop on a click.
     tasks: { runtime: THIS_BROWSER_RUNTIME, list: listTasks, cancel: cancelTask, tail: taskTail },
+    // The Access tab: this browser's worker answers for its own sessions (host-services.ts asks for no other).
+    policies: { read: readSessionPolicies, onChange: onPoliciesChanged },
     // The crash line's Reload: only this browser's worker holds the tab, and it serves the chat page as its tab's top document (sw-crash-reload.ts).
     crashReload: { here: (runtime) => localRuntimes.has(runtime), send: askReloadCrashed },
     // A running cell's limit is never past half of this setting (step-limit.ts).
@@ -202,6 +205,11 @@ installServices(hostServices(store, extensionPlatform, {
 initThemeStyle();
 installMermaid(document);   // ```mermaid fences in model text become diagrams (mermaid-client.ts)
 applyCodePrefs();
+// The display preferences the Settings page here writes (code blocks, run stats, the memory graph), read back as the
+// panel reads them: without it a reload showed the defaults for what was saved.
+keepOwnTextSize();
+const prefsSnap = prefsSnapshot();
+chrome.storage.local.get(prefsRecord(), (d: unknown) => { restorePrefs(d, prefsSnap, "chat"); applyCodePrefs(); applyTheme(); });
 // This page reads its OWN view preference rather than the panel's `focusMode`: the two surfaces share an origin,
 // and a reading choice made in a tab must not quietly reconfigure the DevTools panel beside a page.
 installViewPrefs(extensionPlatform.prefs);
