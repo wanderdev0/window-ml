@@ -202,6 +202,6 @@ test("ml.vars.set refuses by name and place what JSON would change without a wor
     assert.match(await said("x", "const x = {}; x.x = x"), /a cycle at \.x/);
     assert.match(await said("x", "let x = []; for (let i = 0; i < 66; i++) x = [x]"), /more than 64 levels/);
     assert.match(await said("x", "let x = []; for (let i = 0; i < 200; i++) x = [x]"), /levels|call stack/, "far deeper may end at the engine's stack first");
-    assert.match(await said("x", "let x = ['x']; for (let i = 0; i < 40; i++) x = [x, x]"), /RangeError.*past the/, "shared parts are counted as they are copied");
+    assert.match(await said("x", "let x = ['x'.repeat(1e4)]; for (let i = 0; i < 40; i++) x = [x, x]"), /RangeError.*past the/, "shared parts are counted as they are copied");
     assert.deepEqual(t.sent, []);
 });
