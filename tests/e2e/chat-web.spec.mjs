@@ -8077,6 +8077,85 @@ for (const [kind, viewport, touch, min] of [["a mouse", DESKTOP, false, 24], ["t
     });
 }
 
+// --- the search page: a device that was never asked (#2830) ---
+
+const OFFLINE = (name) => `${name} is offline, so its older sessions are missing here.`;
+const NOT_ALLOWED = (name) => `This device isn't allowed to read the sessions on ${name}, so they are missing here.`;
+/** Change what the page knows of one runtime (`online`, `grants`). */
+const setRuntime = (page, id, patch) => page.evaluate(({ id, patch }) => globalThis.__chatFake.setRuntime(id, patch), { id, patch });
+
+test("search: an offline device is named once something is typed, the others' results stay, and the line goes when it is back", async () => {
+    const { page, errors, search, input, rows } = await openSearch({ without: ["lab-box", "desk-pc"] });
+    const lines = search.locator(".chat-search-unasked p");
+    await expect(rows.first()).toBeVisible();
+    await expect(lines, "the recent list claims nothing about a device").toHaveCount(0);
+    await input.fill("gluten");
+    await expect(lines).toHaveText([OFFLINE("Old Mac")]);
+    await expect(rows).toHaveCount(2);
+    await setRuntime(page, "old-mac", { online: true });
+    await expect(lines).toHaveCount(0);
+    await expect.poll(async () => (await searches(page)).some((c) => c.runtime === "old-mac"), { message: "and it is asked" }).toBe(true);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: the only device is offline, and neither \"Nothing matches\" nor \"0 matches\" is drawn", async () => {
+    const { page, errors, search, input, empty, label } = await openSearch({ without: ["laptop", "lab-box", "desk-pc"] });
+    // Asked and answered with nothing first: before the query has settled neither sentence could be drawn at all.
+    await setRuntime(page, "old-mac", { online: true });
+    await input.fill("zzqq");
+    await expect(empty).toBeVisible();
+    await setRuntime(page, "old-mac", { online: false });
+    await expect(search.locator(".chat-search-unasked p")).toHaveText([OFFLINE("Old Mac")]);
+    await drawn(page);
+    expect([await empty.count(), await label.count()]).toEqual([0, 0]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: several offline devices share one line", async () => {
+    const { page, errors, search, input } = await openSearch();
+    const lines = search.locator(".chat-search-unasked p");
+    await setRuntime(page, "lab-box", { online: false });
+    await input.fill("gluten");
+    await expect(lines).toHaveText(["Lab box and Old Mac are offline, so their older sessions are missing here."]);
+    await setRuntime(page, "desk-pc", { online: false });
+    await expect(lines).toHaveText(["Lab box, Desk PC and Old Mac are offline, so their older sessions are missing here."]);
+    // The text starts where the results' own label does.
+    const left = (l) => l.evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().left; });
+    expect(Math.abs(await left(lines.first()) - await left(search.locator(".chat-search-label")))).toBeLessThan(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: the archive folder note, which says search still finds archived sessions, is not drawn for a device that cannot be asked", async () => {
+    const { page, errors, search, input } = await openSearch();
+    const note = search.locator(".chat-search-foot");
+    await input.fill("gluten");
+    await expect(note).toContainText("Search still finds archived sessions.");
+    await setRuntime(page, "laptop", { online: false });
+    await expect(note).toHaveCount(0);
+    await setRuntime(page, "laptop", { online: true });
+    await expect(note).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: a device whose sessions this one may not read is named, and picking a device speaks of that one alone", async () => {
+    const { page, errors, search, input } = await openSearch({ without: ["desk-pc"] });
+    const lines = search.locator(".chat-search-unasked p"), chip = (name) => search.locator(".chat-search-devices").getByRole("button", { name, exact: true });
+    await setRuntime(page, "lab-box", { grants: [] });
+    await input.fill("gluten");
+    await expect.poll(async () => (await lines.allTextContents()).sort()).toEqual([OFFLINE("Old Mac"), NOT_ALLOWED("Lab box")].sort());
+    await chip("Work laptop").click();
+    await expect(lines).toHaveCount(0);
+    await input.fill("");
+    await chip("Old Mac").click();
+    await expect(lines, "picked, it is named with nothing typed").toHaveText([OFFLINE("Old Mac")]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- the start page's layout with long names: nothing wraps and send stays inside the box ---
 
 for (const [width, vp] of [[390, PHONE], [1100, { width: 1100, height: 800 }]]) {

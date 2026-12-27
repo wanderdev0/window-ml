@@ -270,6 +270,12 @@ export interface CellEffects {
     agentOptions?: Record<string, unknown>;
     /** stream the model's turns, overriding the task's `stream` (a `stream: [false, true]` dimension maps here) */
     stream?: boolean;
+    /**
+     * Extension settings for this cell, by their `contract-config.ts` key (an off/on experiment that ships as a real setting:
+     * `{ functionSurface: true }`). Written with the rest of the profile's settings, before any page opens. The backend's
+     * own keys are refused: `backend` sets those.
+     */
+    config?: Record<string, unknown>;
     /** override the backend for this cell (typically just the model) */
     backend?: { model?: string; chatUrl?: string; key?: string };
     /** override the task's tool subset */
