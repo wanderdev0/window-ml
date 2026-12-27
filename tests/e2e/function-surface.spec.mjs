@@ -389,7 +389,8 @@ test("ml.tasks: a read-only Python cell tails a detached task with no card", asy
     let id;
     try {
         run.approveAll();
-        await run.start([ticking("CHARLIE", 100),
+        // Long enough that the task outlives Python's first start on a slow runner; the turn's end cancels it.
+        await run.start([ticking("CHARLIE", 1000),
             (body) => { id = taskId(body); return { tool: "python_exec", args: { code: `return ml.tasks.tail("${id}")["status"]` } }; },
             { content: "Read it." }, { content: "Noted." }]);
         await run.finished(3);
