@@ -113,6 +113,7 @@ test("an answer on the card moves no focus the page's other field has taken sinc
     expect(await activeId(page)).toBe("other");
     // The answer comes from the card with the focus left where it is, as when its press and another run's click meet.
     const card = page.frames().find((f) => f.url().includes("sidebar.html"));
+    await expect(card.locator(".appr-btn.hold")).toHaveCount(0);
     await card.evaluate(() => { document.querySelector(".appr-btn.yes:not(.remember)").click(); });
     await expect.poll(() => fake.calls().length - before, { timeout: 15000 }).toBe(2);
     expect(await activeId(page)).toBe("other");
@@ -131,7 +132,8 @@ for (const by of ["Enter", "a click"])
         await expect(yes).toBeVisible();
         // Chrome's own prompt cannot be pressed from here, so the call is held open and read: what it needs is the press.
         await card.evaluate(() => { chrome.permissions.request = () => { window.__asked = { active: navigator.userActivation.isActive }; return new Promise((r) => { window.__let = () => r(true); }); }; });
-        if (by === "Enter") await page.keyboard.press("Enter"); else await yes.click();
+        await expect(card.locator(".appr-btn.hold")).toHaveCount(0);
+        if (by === "Enter") { await card.locator(".card-head").first().click(); await page.keyboard.press("Enter"); } else await yes.click();
         await expect.poll(() => card.evaluate(() => window.__asked ?? null), { timeout: 5000 }).toEqual({ active: true });
         await expect.poll(() => activeId(page), { timeout: 5000 }).toBe("field");
         expect(fake.calls().length - before, "the answer went out before the prompt was over").toBe(1);

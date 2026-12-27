@@ -4,7 +4,7 @@
 // calls go to the page's `PairingApi` over the bridge, and its sentences are the page's.
 
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Keyboard, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Alert, Keyboard, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
@@ -16,7 +16,7 @@ import { useEmbed } from "../embed";
 import { seen } from "../format";
 import type { Routes } from "../routes";
 import { SIZE, usePalette } from "../theme";
-import { Button, Card, Field } from "../ui";
+import { Button, Card, Field, Toggle } from "../ui";
 import { Bar } from "./AccountScreens";
 import { QrScanner } from "../scanner";
 
@@ -185,8 +185,7 @@ export function PairScreen() {
                                         <Text style={[s.body, { color: p.fg }]}>Can add devices</Text>
                                         <Text style={[s.hint, { color: p.fgFaint }]}>Off keeps a desktop host from growing the account. A browser runtime needs it on to re-sign certificates.</Text>
                                     </View>
-                                    <Switch testID="mayPair" value={mayPair} onValueChange={setMayPair}
-                                        trackColor={{ true: p.accent, false: p.panel2 }} thumbColor="#ffffff" ios_backgroundColor={p.panel2} accessibilityLabel="Can add devices" />
+                                    <Toggle testID="mayPair" value={mayPair} onValueChange={setMayPair} accessibilityLabel="Can add devices" />
                                 </View>
                             </>
                         ) : (<>
@@ -221,8 +220,7 @@ export function PairScreen() {
                                 </View>
                                 {/* `testID` so a flow taps the SWITCH: its accessibility label is the scope's name, which the
                                     Text beside it also carries, and the first match is the label, where a tap does nothing. */}
-                                <Switch testID={`scope-${sc.id}`} value={scopes.includes(sc.id)} onValueChange={(on) => setScopes((x) => on ? [...x, sc.id] : x.filter((y) => y !== sc.id))}
-                                    trackColor={{ true: p.accent, false: p.panel2 }} thumbColor="#ffffff" ios_backgroundColor={p.panel2} accessibilityLabel={sc.label} />
+                                <Toggle testID={`scope-${sc.id}`} value={scopes.includes(sc.id)} onValueChange={(on) => setScopes((x) => on ? [...x, sc.id] : x.filter((y) => y !== sc.id))} accessibilityLabel={sc.label} />
                             </View>
                         ))}
                         </>)}
