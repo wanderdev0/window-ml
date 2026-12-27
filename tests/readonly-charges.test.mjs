@@ -149,9 +149,15 @@ test("a Proxy around a Set is no Set, before and after the Set was asked, and no
     assert.equal(isSet(new Proxy(s, traps)), false);
 });
 
-test("an answer reached with the stack used up is not remembered", () => {
-    const maps = [];
-    const down = () => { const m = new Map(); maps.push(m); try { isMap(m); } catch { /* out of stack */ } down(); };
-    assert.throws(down, RangeError);
-    for (const m of maps) if (!isMap(m)) assert.fail("a real Map was remembered as no Map");
+test("an answer reached with the stack used up is not remembered", async () => {
+    // Where a real stack ends moves with the machine, so the Map test's own accessor throws what an exhausted stack throws.
+    const size = Object.getOwnPropertyDescriptor(Map.prototype, "size");
+    let out = false, policy;
+    Object.defineProperty(Map.prototype, "size", { ...size, get() { if (out) throw new RangeError("Maximum call stack size exceeded"); return size.get.call(this); } });
+    try { policy = await import("../src/readonly-exec/policy.ts?own-map-size"); } finally { Object.defineProperty(Map.prototype, "size", size); }
+    const m = new Map();
+    out = true;
+    assert.equal(policy.isMap(m), false);
+    out = false;
+    assert.equal(policy.isMap(m), true);
 });
