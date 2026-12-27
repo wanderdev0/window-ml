@@ -653,11 +653,44 @@ export function priceFor(footprints, { kind, shape = null, cls: given, files = n
 /** The price of a run of a kind and shape from this queue's footprints file (see `priceFor`). */
 export const priceIn = (kind, shape, dir = slotDir(), cls = undefined, files = null) => priceFor(readFootprints(dir), { kind, shape, cls, files });
 
-/** Every parsable line of the footprints file, oldest first. */
-function readFootprints(dir) {
-    let lines = [];
-    try { lines = fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").split("\n").filter(Boolean); } catch { /* none yet */ }
-    return lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+/** The footprints read so far, per file: what was parsed, up to which byte, and the bytes just before it. */
+// state: cache
+const footprintCache = new Map();
+/** How much of the footprints file is read at once, so a long history never sits in memory as one text. */
+const FOOTPRINT_CHUNK = 64 * 1024;
+const parseLine = (l) => { try { return JSON.parse(l) || null; } catch { return null; } };
+
+/** Every parsable line of the footprints file, oldest first. A waiting run asks for it once per queued job on every
+ *  poll, so what was parsed is kept and only lines added since are read; a file that was replaced, cut or rewritten is
+ *  read again from its start. The caller must not change what it is given. */
+export function readFootprints(dir) {
+    const file = path.join(dir, "footprints.jsonl");
+    let fd;
+    try { fd = fs.openSync(file, "r"); } catch { footprintCache.delete(file); return []; }
+    try {
+        const st = fs.fstatSync(fd), old = footprintCache.get(file);
+        if (old && old.ino === st.ino && old.size === st.size && old.mtimeMs === st.mtimeMs) return old.all;
+        const bytes = (from, to) => { const b = Buffer.alloc(to - from); return b.subarray(0, fs.readSync(fd, b, 0, b.length, from)); };
+        const added = old && old.ino === st.ino && st.size > old.size && bytes(old.at - old.before.length, old.at).equals(old.before);
+        const lines = added ? old.lines : [];
+        let at = added ? old.at : 0, rest = Buffer.alloc(0);
+        for (let pos = at; pos < st.size;) {
+            const got = bytes(pos, Math.min(st.size, pos + FOOTPRINT_CHUNK));
+            if (!got.length) break;
+            pos += got.length;
+            rest = Buffer.concat([rest, got]);
+            const end = rest.lastIndexOf(10) + 1;
+            for (const l of rest.toString("utf8", 0, end).split("\n")) { const f = l && parseLine(l); if (f) lines.push(f); }
+            at += end;
+            rest = Buffer.from(rest.subarray(end));
+        }
+        // A last line with no newline yet is given out but not kept: the next read takes it whole.
+        const last = rest.length ? parseLine(rest.toString("utf8")) : null;
+        const all = last ? [...lines, last] : lines;
+        footprintCache.set(file, { ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, at, before: bytes(Math.max(0, at - 64), at), lines, all });
+        return all;
+    } catch { return []; }
+    finally { fs.closeSync(fd); }
 }
 
 /** The last FOOTPRINTS_USED footprints of a kind. */
