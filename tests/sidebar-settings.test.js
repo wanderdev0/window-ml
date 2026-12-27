@@ -1537,13 +1537,13 @@ test("Settings: a site asking for access is a row above the site lists; its reas
     sameNodeLoose(row.querySelector(".req-says b"), null, "the site's words never become markup");
     assert.equal(row.querySelector(".req-check input").checked, false);
     assert.match(row.querySelector(".req-age").textContent, /^Asked 1 minute ago · expires in 7 days$/);
-    assert.deepEqual(waitButtons(w), ["Allow this session", "Always allow", "Deny"]);
+    assert.deepEqual(waitButtons(w), ["Allow until browser restarts", "Always allow", "Deny"]);
     const plain = await settingsWithRequests([req({ origin: "https://b.example", kind: "access" })]);
     assert.equal(waitingSection(plain.w).querySelector(".set-hint").textContent, "https://b.example asks to use window.ml.");
     sameNodeLoose(waitingSection(plain.w).querySelector(".req-check"), null);
 });
 
-test("Settings: Allow this session, Always allow (with the agents box) and Deny each send that decision for the request's origin, and the section goes", async () => {
+test("Settings: Allow until browser restarts, Always allow (with the agents box) and Deny each send that decision for the request's origin, and the section goes", async () => {
     const r = req({ origin: "https://asker.example", kind: "access", agents: true });
     const click = async (text, tick = false) => {
         const { w, decisions } = await settingsWithRequests([r]);
@@ -1552,7 +1552,7 @@ test("Settings: Allow this session, Always allow (with the agents box) and Deny 
         sameNodeLoose(waitingSection(w), undefined, `${text}: answered, the section empties`);
         return decisions;
     };
-    assert.deepEqual(await click("Allow this session"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "session", agents: false } }]);
+    assert.deepEqual(await click("Allow until browser restarts"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "session", agents: false } }]);
     assert.deepEqual(await click("Always allow", true), [{ origin: "https://asker.example", decision: { kind: "access", answer: "always", agents: true } }]);
     assert.deepEqual(await click("Deny"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "deny" } }]);
 });
