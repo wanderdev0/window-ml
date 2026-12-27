@@ -546,8 +546,10 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   checks it against the sha256 PINNED THERE (never the release's own sums), and lands it where
   `tests/e2e/native-host.mjs` looks; `E2E_WMLHOST` still wins. `--bump <tag>` moves the pin from a release's
   SHA256SUMS, hashing each archive itself and peeling an annotated tag down to its commit; `--bump --check`
-  compares and writes nothing. CI's `hub-host` job fetches it (its host half) and runs the spec as a GATE: a visibility step fails on
-  a missing binary, so an unreachable release is a red job, never a green run of skipped tests.
+  compares and writes nothing. CI's `hub-host` job fetches it (its host half) and runs as a GATE every spec that needs
+  it: those with a `test.skip(!…)` line that names `wmlhost` (`node scripts/host-specs.mjs list`). A missing binary, a
+  skipped test or an empty list is a red job, never a green run of skipped tests. The e2e shards have no host, so such a
+  spec runs nowhere else in CI.
 - **Coverage: `npm run coverage`** — Node's built-in coverage (no dependency), writing
   `coverage/lcov.info` (the **Coverage Gutters** VSCode extension reads it with no configuration) plus a
   table on stdout. `node scripts/coverage-lines.mjs <file>` prints the gaps AS SOURCE, separating **NEVER

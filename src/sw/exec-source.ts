@@ -6,8 +6,8 @@
 // exec's script in the worker goes through `execSource`, so the gate, the grants, the route and the world that runs it
 // hold the same text. The view language does not grow: the string is compiled like any other.
 
-import { Parser, tokTypes, type Options } from "acorn";
-import { expandPointers, pointerEnd, type PointerExpansion } from "../pointers/pointer-macro";
+import { Parser, tokTypes } from "acorn";
+import { EXEC_PARSE, expandPointers, pointerParser, type PointerExpansion } from "../pointers/pointer-macro";
 import { VIEW_MAX_CHARS } from "../view/view-node";
 import { jsxElementEnd } from "../view/view-parse";
 import type { RenderDescriptor } from "../contract/contract-render";
@@ -24,20 +24,17 @@ export const TEMPLATE_AS_STRING_NOTE = "(ml.view.compile: the unquoted JSX templ
 /** The most JSX elements read in one script: past it nothing is rewritten. */
 export const MAX_UNQUOTED_TEMPLATES = 20;
 
-/** How an exec's script is parsed: its body runs inside an async function. */
-const EXEC_PARSE: Options = { ecmaVersion: "latest", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true, allowSuperOutsideMethod: true };
-
 type Node = { type: string; start: number; end: number; [k: string]: any };
 
 /** The parts of acorn's parser its published types leave out, as the extension below uses them. */
-interface Insides { type: unknown; value: unknown; start: number; end: number; pos: number; exprAllowed: boolean; input: string; startNode(): Node; finishNode(n: Node, type: string): Node; next(): void; parseExprAtom(...a: unknown[]): Node; getTokenFromCode(code: number): unknown; finishToken(type: unknown, value: unknown): unknown }
+interface Insides { type: unknown; value: unknown; start: number; end: number; pos: number; exprAllowed: boolean; input: string; startNode(): Node; finishNode(n: Node, type: string): Node; next(): void; parseExprAtom(...a: unknown[]): Node; }
 
 /** Acorn with two additions. Where an expression may start and the text is `<`, the view language's own parser reads one
  *  JSX element, which becomes one opaque node. A pointer in code is read as one name. Acorn decides everything else, so a
  *  `<` or a pointer in a string, a comment or a regex is never read as either. Each element read, whatever holds it, goes
  *  to `seen`. */
 function parseWithJsx(code: string, seen: Node[]): Node {
-    const Jsx = Parser.extend((Base) => class extends (Base as unknown as new (...a: unknown[]) => Insides) {
+    const Jsx = pointerParser().extend((Base) => class extends (Base as unknown as new (...a: unknown[]) => Insides) {
         override parseExprAtom(...a: unknown[]): Node {
             if (this.type !== tokTypes.relational || this.value !== "<") return super.parseExprAtom(...a);
             if (seen.length >= MAX_UNQUOTED_TEMPLATES) throw new SyntaxError("too many JSX elements");
@@ -48,13 +45,6 @@ function parseWithJsx(code: string, seen: Node[]): Node {
             this.next();
             seen.push(n);
             return this.finishNode(n, "ViewJsx");
-        }
-
-        override getTokenFromCode(c: number): unknown {
-            const end = c === 64 ? pointerEnd(this.input, this.pos) : null;   // "@"
-            if (end === null) return super.getTokenFromCode(c);
-            this.pos = end;
-            return this.finishToken(tokTypes.name, "pointer");
         }
     } as unknown as typeof Parser);
     return Jsx.parse(code, EXEC_PARSE) as unknown as Node;

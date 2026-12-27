@@ -33,6 +33,7 @@ import { runStats, fmtTokPerSec } from "../../contract/contract-chat";
 import { fmtDur, timedText } from "../timestamps";
 import { BUILD_INFO } from "../../build-info.gen";
 import { deletedLine, slotDeleted } from "../../session/deleted-slot";
+import { OMITTED_NOTE } from "../../session/fit-event";
 import type { SessionAttachments } from "../../session/session-host";
 
 // A rough token estimate for a string — the ubiquitous ~4-chars/token heuristic (good enough to gauge how much
@@ -776,7 +777,9 @@ function writeChat(s: Session, d: Sink): void {
     workerNotes(0);
     s.turns.forEach((t, i) => {
         d.head(`Turn ${i + 1} · ${fullStamp(t.ts)}`);
-        if (!t.display) d.speech("User", null, personWords(t.user || ""), false, RAW_TYPED);
+        // Not here is not empty: a message a hub left out is said to be missing.
+        if (t.omitted && !t.display) d.note(`User: ${OMITTED_NOTE}`);
+        else if (!t.display) d.speech("User", null, personWords(t.user || ""), false, RAW_TYPED);
         else {
             // Files folded in: the words, the files named, and the text the model got, whole (a `<file>` tag written
             // bare would vanish from a rendered Markdown page).
@@ -784,7 +787,7 @@ function writeChat(s: Session, d: Sink): void {
             // Nothing typed: the line naming what was attached, which is not the person's words.
             if (!t.display.typed) d.note(promptLine(t.user || "", t.display));
             for (const [k, v] of attachedRows(t.display, attachments)) d.note([`${k}: `, ...spansOf(v)]);
-            d.details("User · raw (as the model got it)", () => d.code(t.user || ""));
+            d.details("User · raw (as the model got it)", () => d.code(t.omitted ? OMITTED_NOTE : t.user || ""));
         }
         (t.images || []).forEach((img, j) => d.image(img, `turn-${i + 1}-img-${j + 1}`, `turn ${i + 1} image ${j + 1}`));
         // The turn's tool calls (`read_pages`), raw: the arguments as the model wrote them, the result as it read it.

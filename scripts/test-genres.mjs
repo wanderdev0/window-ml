@@ -369,7 +369,9 @@ const GENRES = {
     readonly: {
         about: "the read-only exec dialect (src/readonly-exec.ts) and the free members a survey calls",
         files: [
+            "current-kept-names.test.mjs",
             "current-page-run.test.mjs",
+            "readonly-charges.test.mjs",
             "readonly-convert.test.mjs",
             "readonly-current.test.mjs",
             "readonly-dates.test.mjs",
@@ -519,6 +521,7 @@ const GENRES = {
     hub: {
         about: "the hub client (src/hub/): HPKE, seals, keyring, pairing, revocation, streams",
         files: [
+            "hub-chat-words.test.mjs",
             "hub-client.test.mjs",
             "hub-connection.test.mjs",
             "hub-host.test.mjs",
