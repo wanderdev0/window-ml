@@ -91,7 +91,7 @@ export function pausedSites(st: AgentStep, hash: string | undefined, live: boole
     // The four numbers only (`askSiteOf`), never the stored object spread: a site read from storage or a hub can carry any
     // other key, `n` and `of` included, and those reach the badge's markup. The number is computed here, never read.
     // The values' tip says where the facts stand: `AskList` draws a step's cards below its code.
-    return waiting.flatMap((a, i) => { const site = askSiteOf(a.site); return site ? [{ ...site, ask: markKey(st, a.id), values: pauseValuesOf(a.values), factsAt: "below" as const, ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []; });
+    return waiting.flatMap((a, i) => { const site = askSiteOf(a.site), values = pauseValuesOf(a.values); return site ? [{ ...site, ask: markKey(st, a.id), ...(values ? { values, factsAt: "below" as const } : {}), ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []; });
 }
 
 /**
