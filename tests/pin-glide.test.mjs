@@ -6,12 +6,12 @@ import assert from "node:assert/strict";
 const { pinGlide, glides, easeOut, GLIDE_MS, keepsFollow } = await import("../src/chat/pin-glide.ts");
 
 /** A scroller of `height` px whose content is `content` px, with a frame clock the test advances by hand. */
-function world({ content = 1000, height = 400, reduced = false } = {}) {
+function world({ content = 1000, height = 400, reduced = false, still = false } = {}) {
     let t = 0, queued = null;
     // A real scroller clamps scrollTop to the end, which a jump relies on.
     let top = content - height;
     const el = { get scrollTop() { return top; }, set scrollTop(v) { top = Math.min(Math.max(0, v), content - height); }, clientHeight: height, get scrollHeight() { return content; }, grow(px) { content += px; } };
-    const pin = pinGlide(el, { now: () => t, raf: (f) => { queued = f; return 1; }, caf: () => { queued = null; }, reduced: () => reduced });
+    const pin = pinGlide(el, { now: () => t, raf: (f) => { queued = f; return 1; }, caf: () => { queued = null; }, reduced: () => reduced, still: () => still });
     const frame = (ms = 16) => { t += ms; const f = queued; queued = null; f?.(t); };
     const gap = () => el.scrollHeight - el.clientHeight - el.scrollTop;
     return { el, pin, frame, gap, pending: () => !!queued };
@@ -30,9 +30,11 @@ test("a small growth is followed by a glide that ends exactly at the bottom", ()
     assert.equal(w.pending(), false, "and then it stops asking for frames");
 });
 
-test("a large growth, or reduced motion, jumps to the bottom at once", () => {
+test("a large growth, reduced motion, or a view that must hold still, jumps to the bottom at once", () => {
     const big = world(); big.el.grow(300); big.pin.follow();
     assert.equal(big.gap(), 0);
+    const waits = world({ still: true }); waits.el.grow(26); waits.pin.follow();
+    assert.equal(waits.gap(), 0);
     const calm = world({ reduced: true }); calm.el.grow(26); calm.pin.follow();
     assert.equal(calm.gap(), 0);
     assert.deepEqual([glides(200, 400), glides(201, 400), glides(0, 400)], [true, false, false]);

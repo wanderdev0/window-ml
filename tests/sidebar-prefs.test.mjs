@@ -7,7 +7,10 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
-import { visionChoices, VISION_KEY, prefsSnapshot, restorePrefs, openBench, benchOpen, benchDock, BENCH_OPEN_KEY, BENCH_DOCK_KEY } from "../src/sidebar/store.ts";
+import {
+    codeWrap, codeLineNumbers, showStatsTps, fontScale, focusMode, FOCUS_KEY, WRAP_KEY, LINES_KEY, STATS_TPS_KEY, FONT_KEY,
+    visionChoices, VISION_KEY, prefsRecord, prefsSnapshot, restorePrefs, openBench, benchOpen, benchDock, BENCH_OPEN_KEY, BENCH_DOCK_KEY,
+} from "../src/sidebar/store.ts";
 import { setComposerVision, COMMANDER_SCOPE } from "../src/sidebar/card/card-state.ts";
 import { visionFor, visionKey } from "../src/vision-choice.ts";
 
@@ -66,6 +69,20 @@ test("a remembered open still lands when nothing changed while the read was in f
     const snap = prefsSnapshot();
     restorePrefs({ [BENCH_OPEN_KEY]: true }, snap);
     assert.equal(benchOpen.value, true);
+});
+
+// --- the chat page reads the same record, and keeps the three keys it stores for itself ---
+test("on the chat page every display preference restores, and its own vision, reading view and bench stay", () => {
+    const own = { [visionKey(COMMANDER_SCOPE, "gpt-x")]: false };
+    visionChoices.value = own; focusMode.value = true; benchOpen.value = true; benchDock.value = "drawer";
+    codeWrap.value = true; codeLineNumbers.value = false; showStatsTps.value = false; fontScale.value = 1;
+    const stored = { [WRAP_KEY]: false, [LINES_KEY]: true, [STATS_TPS_KEY]: true, [FONT_KEY]: 1.3, [BENCH_DOCK_KEY]: "full" };
+    restorePrefs({ ...prefsRecord(), ...stored }, prefsSnapshot(), "chat");
+    assert.deepEqual([codeWrap.value, codeLineNumbers.value, showStatsTps.value, fontScale.value], [false, true, true, 1.3]);
+    assert.deepEqual([visionChoices.value, focusMode.value, benchOpen.value, benchDock.value], [own, true, true, "drawer"]);
+    // The same record in the panel: there those keys are the panel's to restore.
+    restorePrefs({ ...prefsRecord(), ...stored, [FOCUS_KEY]: false }, prefsSnapshot());
+    assert.deepEqual([focusMode.value, benchOpen.value, benchDock.value], [false, false, "full"]);
 });
 
 // --- the app's init is the call site; the pin is what reds if it is ever reverted ---

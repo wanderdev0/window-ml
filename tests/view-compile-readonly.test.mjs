@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { runOn } from "./isolated-harness.mjs";
+import { createHash } from "node:crypto";
+import { runOn, SITE_URL } from "./isolated-harness.mjs";
 import { evalReadonly, NotInDialect, Denied, NeedsPage } from "../src/readonly-exec.ts";
 import { ResourceStop, STEP_BUDGET, VIEW_SURVEY_CALLS, VIEW_STEPS_PER_TEMPLATE_CHAR, VIEW_COMPILE_STEPS } from "../src/readonly-exec/limits.ts";
 import { viewCallArgs } from "../src/view/view-call.ts";
@@ -244,4 +245,15 @@ test("HOST: a script that reads the page too, and any script with the setting of
     const off = await over("userScripts", [(h) => `return await ml.view.compile(${q(TPL)}, "${h}");`], { onApproval: () => false });
     assert.equal(off.cards.length, 1);
     assert.ok([...steps, ...off.steps].every((s) => !s.views));
+});
+
+test("HOST: a run privacy mode covers compiles nothing, on either route", HT, async () => {
+    const salt = "a".repeat(64), hash = (url) => createHash("sha256").update(`${salt}\n${url}`).digest("hex");
+    const js = (h) => `return (await ml.view.compile(${q(TPL)}, "${h}")).view;`;
+    for (const path of ["readonly", "userScripts"]) for (const [held, compiles] of [[SITE_URL, false], ["https://other.example/x", true]]) {
+        const privacyMode = { all: false, tabs: [77], urls: { 77: hash(held) }, pending: [] };
+        const r = await over(path, [js], { between: async (_i, { bg }) => { await bg.setLocal({ privacyModeSalt: salt, privacyMode }); } });
+        assert.equal(r.steps[0].views?.length ?? 0, compiles ? 1 : 0, `${path}, ${held}: ${r.results[0]}`);
+        if (!compiles) assert.match(r.results[0], /Privacy mode is on: the person has paused your access/, path);
+    }
 });

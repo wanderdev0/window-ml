@@ -21,7 +21,7 @@ import type { PipeLimits } from "../pointers/text-pipe";
 import { MAX_STRING, PIPE_CHARS_PER_STEP, STEP_BUDGET, TASK_TAIL_STEPS } from "../readonly-exec/limits";
 import { derefByRun, isWorkerRun, runBuiltWithFunctionSurface, runControllers, sessionTokens, turnByRun } from "./sw-runs";
 import { shPut, shRead, shRun, type ShAnswer, type ShCallContext } from "./sw-shell-call";
-import { forPage } from "./sw-scrub";
+import { forCodeError } from "./sw-scrub";
 import { tableMemberFor } from "./sw-ml-table";
 import { fetchMemberFor } from "./sw-ml-fetch";
 import { viewMemberFor } from "./sw-ml-view";
@@ -31,7 +31,7 @@ import { isOffscreenSender } from "./sw-offscreen";
 import { WIRE_VALUE_CAP, serveWireCall, wirePointer, WireError, wireClient, deliverIfOpen, endWireTask, fakeKeyOf, type WireMember, type WireClient, type WireFrom, type WireArgsMeter, type CallTask } from "./ml-wire-serve";
 import { onTaskEnd, taskCallEnded, taskEndedRefusal } from "./sw-tasks";
 import { TASKS_CALLS, tasksCall, type TasksCall } from "./sw-ml-tasks";
-import { TaskCallError } from "./task-waits";
+import { TaskCallError, type CodeCell } from "./task-waits";
 import { clientTurnStopped } from "./sw-call-dispatch";
 
 export { WIRE_VALUE_CAP };
@@ -83,8 +83,10 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null, func
     // ml.view.compile: a cell whose step handed its client its views (sw-ml-view.ts), in either realm.
     const view = viewMemberFor(client, meterOf(client).steps!);
     if (view) out["view.compile"] = view;
-    // ml.tasks: a run the worker built, for code whose opener settles what it read (`WireClient.cell`).
-    for (const name of client.cell && client.step && isWorkerRun(client.cell.runId) ? TASKS_CALLS : []) out[`tasks.${name}`] = { run: (...a: unknown[]) => tasksMember(client, name, a) };
+    // ml.tasks: a run the worker built, for code whose opener settles what it read (`WireClient.cell`), or for the
+    // read-only try of a cell, which only tails (`triedCell`).
+    const cell = client.step && client.cell ? client.cell : triedCell(client);
+    for (const name of cell && isWorkerRun(cell.runId) ? TASKS_CALLS : []) out[`tasks.${name}`] = { run: (...a: unknown[]) => tasksMember(client, cell!, name, a) };
     const sh = shContextFor(client, task);
     if (sh) {
         out["sh.run"] = { run: (...a: unknown[]) => shMember(shRun, sh, a), at: (site, ...a) => shMember(shRun, { ...sh, site: { ...site, call: "ml.sh.run" } }, a) };
@@ -98,19 +100,33 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null, func
 const TASKS_ASK: Partial<Record<TasksCall, string>> = { wait: "it waits for a task, which needs the person's approval", cancel: "it ends a task, which needs the person's approval" };
 
 /**
+ * The caller a read-only Python cell is while it is tried with no approval: its run's, and it claims nothing, since the
+ * one call it can make is a tail. The try is not leased and has no step, so no wait of its could be settled and no ask
+ * of its could be shown.
+ * @param client the client
+ * @returns the caller, or undefined for approved code, for JavaScript, and for a client no turn of a run opened
+ */
+function triedCell(client: WireClient): CodeCell | undefined {
+    return client.realm === "readonly" && client.lang !== "js" && client.run && client.turn
+        ? { runId: client.run, key: `tried-${client.run}`, signal: client.turn } : undefined;
+}
+
+/**
  * One `ml.tasks` call as a wire member: its answer, or a WireError with the call's own code.
- * @param client the caller's client, which has a cell and a step
+ * @param client the caller's client
+ * @param cell the caller as a waiter on its run's tasks: the client's own, or `triedCell`'s
  * @param call which one
  * @param args the copied arguments
  */
-async function tasksMember(client: WireClient, call: TasksCall, args: unknown[]): Promise<unknown> {
+async function tasksMember(client: WireClient, cell: CodeCell, call: TasksCall, args: unknown[]): Promise<unknown> {
     const asks = client.realm === "full" ? undefined : TASKS_ASK[call];
     if (asks) throw new WireError("Asks", asks);
     // Read-only code's tails are bounded in number, as a survey's are (readonly-exec/policy.ts): each may ask the process host.
     if (client.realm !== "full") meterOf(client).steps!(TASK_TAIL_STEPS);
     hearTaskEnds();
     try {
-        const r = await tasksCall({ cell: client.cell!, step: { ...client.step!.local }, tokens: sessionTokens(client.run!) }, call, args);
+        // Only a wait files anything under the step, and a client without one never gets that far.
+        const r = await tasksCall({ cell, step: { ...(client.step?.local ?? { step: 0, seq: 0 }) }, tokens: sessionTokens(cell.runId) }, call, args);
         // Only a tail's text is charged: a wait's result is already claimed, so refusing it here would lose it to the code.
         if (call === "tail" && typeof r.text === "string") meterOf(client).charge!(r.text.length);
         return r;
@@ -217,8 +233,8 @@ function dereferenceOverWire(deref: RunDeref, run: string, limits: PipeLimits, f
     };
 }
 
-/** Scrub an error's text: every client's output reaches a page or the model (sw-scrub.ts). */
-const scrub = async (text: string): Promise<string> => (await forPage({ error: text })).error;
+/** Scrub an error's text: every client is a cell of the run, whose output reaches the model (sw-scrub.ts). */
+const scrub = async (text: string, code?: string): Promise<string> => (await forCodeError({ error: text }, code)).error;
 
 /**
  * Deliver the final answer to a call that answered `ask` first, if its client is still open.

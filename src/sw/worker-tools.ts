@@ -306,18 +306,25 @@ function originCovers(ctx: RunCtx, url: string, mode: { credentials: boolean; re
 }
 
 /** Name the step seq of the fetch_url call about to run in the worker, for its task and run-log records; `undefined`
- *  clears it. Read once, as the call starts. */
-export function noteRunFetchSeq(runId: string, seq: number | undefined): void {
+ *  clears it, only while it still names `held` when that is given (as {@link pyGrantHeld}). Read once, as the call starts. */
+export function noteRunFetchSeq(runId: string, seq: number | undefined, held?: number): void {
     const ctx = runs.get(runId);
-    if (ctx) ctx.fetchSeq = seq;
+    if (ctx && (held === undefined || ctx.fetchSeq === held)) ctx.fetchSeq = seq;
 }
 
 /** Grant the python_exec call about to run in the worker what its approval covers, and the step it runs in (its `ml`
- *  calls' asks are shown there); `null` ends the call's grant. `bridges`: a person approved the cell with the card's
- *  JavaScript-bridge line showing (bridge-names.ts), so it runs with that refusal lifted. */
-export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; trySeq?: number; turn?: AbortSignal; approved?: boolean; inside?: boolean; bridges?: boolean; approveSheet?: (id: string) => void; views?: PyViews } | null): void {
+ *  calls' asks are shown there); `null` ends the call's grant, asked only while {@link pyGrantHeld}. `bridges`: a person approved the cell with the
+ *  card's JavaScript-bridge line showing (bridge-names.ts), so it runs with that refusal lifted. Returns the grant written. */
+export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; trySeq?: number; turn?: AbortSignal; approved?: boolean; inside?: boolean; bridges?: boolean; approveSheet?: (id: string) => void; views?: PyViews } | null): PyGrant | undefined {
     const ctx = runs.get(runId);
-    if (ctx) ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.trySeq !== undefined ? { trySeq: grant.trySeq } : {}), ...(grant.turn ? { turn: grant.turn } : {}), ...(grant.approved ? { approved: true as const } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}), ...(grant.views ? { views: grant.views } : {}) } : undefined;
+    if (!ctx) return undefined;
+    return ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.trySeq !== undefined ? { trySeq: grant.trySeq } : {}), ...(grant.turn ? { turn: grant.turn } : {}), ...(grant.approved ? { approved: true as const } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}), ...(grant.views ? { views: grant.views } : {}) } : undefined;
+}
+
+/** Whether the run's Python grant is still `grant`, the one this call was given. A stopped turn's call ends whenever its
+ *  tool answers, which can be after the next turn's call was granted: it must not end that one's. */
+export function pyGrantHeld(runId: string, grant: PyGrant | undefined): boolean {
+    return grant !== undefined && runs.get(runId)?.pyCall === grant;
 }
 
 // state: cache — "" once this worker's Python sandbox runs cells inside the dialect, else why it cannot; asked once
@@ -345,38 +352,35 @@ export function pythonDialectReady(runId: string): Promise<string> {
 }
 
 /**
- * Where the fork refused the inside try of the python_exec call now running (its `NotInDialect` text), or undefined
+ * Where the fork refused the inside try of the python_exec call `call` (its `NotInDialect` text), or undefined
  * when the cell ran inside to the end. Read once by the host's read-only try, which then asks the person.
- * @param runId the run
+ * @param call the call's own grant, as `grantRunPython` returned it
  * @returns the refusal, or undefined
  */
-export function takePyRefusal(runId: string): string | undefined {
-    const call = runs.get(runId)?.pyCall;
+export function takePyRefusal(call: PyGrant | undefined): string | undefined {
     const r = call?.refused;
     if (call) delete call.refused;
     return r;
 }
 
 /**
- * What the worker saw of the python_exec cell now running (`PyCellFacts`), for its recorded facts. Read by no decision.
- * @param runId the run
+ * What the worker saw of the python_exec cell `call` granted (`PyCellFacts`), for its recorded facts. Read by no decision.
+ * @param call the call's own grant, as `grantRunPython` returned it
  * @returns the facts, or undefined
  */
-export function takePyFacts(runId: string): PyCellFacts | undefined {
-    const call = runs.get(runId)?.pyCall;
+export function takePyFacts(call: PyGrant | undefined): PyCellFacts | undefined {
     const f = call?.facts;
     if (call) delete call.facts;
     return f;
 }
 
 /**
- * The views the python_exec cell now running made (`ml.view.compile`), for its step: none for a cell that fell out of the
+ * The views the python_exec cell `call` granted made (`ml.view.compile`), for its step: none for a cell that fell out of the
  * dialect, failed to answer, was stopped or detached. Read once by the host.
- * @param runId the run
+ * @param call the call's own grant, as `grantRunPython` returned it
  * @returns the views' records
  */
-export function takePyViews(runId: string): ViewRecord[] {
-    const call = runs.get(runId)?.pyCall;
+export function takePyViews(call: PyGrant | undefined): ViewRecord[] {
     const made = call?.made ?? [];
     if (call) delete call.made;
     return made;
