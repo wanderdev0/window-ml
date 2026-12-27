@@ -303,7 +303,9 @@ test("RED TEAM (ml.tasks.tail k): a refused try's tails leave nothing behind tha
     const pa = call(a, ca, "tasks.wait", tA.id);
     let answered = false;
     void pa.then(() => { answered = true; });
-    while (!answered && getEventListeners(cellSignal, "abort").length === before) await settle(1);
+    let waiting = false;
+    for (let i = 0; i < 1000 && !answered && !(waiting = getEventListeners(cellSignal, "abort").length > before); i++) await settle(1);
+    assert.ok(answered || waiting, "control: the wait is open before the task ends");
     await tA.end({ text: "the answer", result: null });
     const wa = await pa;
     assert.equal(wa.error, undefined, `control: the approved wait is answered: ${JSON.stringify(wa)}`);
