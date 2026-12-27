@@ -31,8 +31,8 @@ import { ensureDebuggerAttached, touchDebugger, holdDebugger, hasDebuggerPermiss
 import { siteDecision } from "./sw-site-access";
 import { ISOLATED_KIT_SOURCE } from "../isolated-kit.gen";
 import { ISO_REFUSED, type IsoAnswer } from "./iso-channel";
-import { coveredNow, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
-import { runCovered } from "./run-covered";
+import { coveredNow, onPrivacyChange, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
+import { runCovered, runCoveredBy } from "./run-covered";
 import { execSourceUrl } from "./sw-exec-task";
 import { TURN_STOPPED } from "./sw-call-dispatch";
 import { EXEC_FS_WRITES } from "./sw-current-mounts";
@@ -531,8 +531,8 @@ export async function runIsolatedExec(o: {
     }
     const { code, templates } = execSource(o.js, true);
     const serve = o.reads.some((r) => r.error === undefined) || b.sh || b.tasks || b.fs || b.view || b.dynamicTools ? o.serve : undefined;
-    // One judgement that found the run covered drops the result, even when the cover has ended by then: the value cannot be
-    // told apart from what was read under cover. Later calls and lines are judged afresh.
+    // A run covered at any moment while its script runs gets no result, even when the cover has ended by then: the value
+    // cannot be told apart from what was read under cover. Later calls and lines are judged afresh.
     let wasCovered = false;
     const covered = async (): Promise<boolean> => {
         const c = await runCovered(o.runId, o.tabId);
@@ -547,7 +547,19 @@ export async function runIsolatedExec(o: {
         lines = lines.then(async () => { if (!await covered()) o.onStream!(text, ts); }).catch(() => { /* a sink that throws loses its line */ });
     });
     const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.stopped ? { stopped: o.stopped } : {}), onCovered: () => { wasCovered = true; } };
-    const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, onStream, judged, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, onStream, judged, hooks);
+    // Every change of the switch meanwhile is judged as well, by its value at that change, and every address the tab takes
+    // (a page changes its own without ending the script): a cover no call and no line falls in counts too.
+    let changes: Promise<unknown> = Promise.resolve();
+    const judge = (j: Promise<boolean>): void => { const done = j.then((c) => { if (c) wasCovered = true; }); changes = changes.then(() => done); };
+    const unwatch = onPrivacyChange((s) => judge(runCoveredBy(s, o.runId, o.tabId)));
+    const onNav = (d: { tabId: number; frameId: number; url: string }): void => { if (d.tabId === o.tabId && d.frameId === 0) judge(runCovered(o.runId, o.tabId, [d.url])); };
+    const nav = globalThis.chrome?.webNavigation;
+    const navs = [nav?.onCommitted, nav?.onHistoryStateUpdated, nav?.onReferenceFragmentUpdated].filter(Boolean) as { addListener(fn: typeof onNav): void; removeListener(fn: typeof onNav): void }[];
+    for (const e of navs) e.addListener(onNav);
+    let r: Awaited<ReturnType<typeof runInCdpWorld>>;
+    try { r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, onStream, judged, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, onStream, judged, hooks); }
+    finally { unwatch(); for (const e of navs) e.removeListener(onNav); }
+    await changes;
     await lines;
     // A tab covered while the world ran: its result is dropped. The script itself is not stopped (a user-scripts world
     // cannot be, from outside; the CDP world ends when gate 2 lets go of the debugger), but nothing it found reaches the run.

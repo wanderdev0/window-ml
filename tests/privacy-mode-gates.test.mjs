@@ -7,7 +7,7 @@ import { IDBFactory } from "fake-indexeddb";
 
 // --- a scripted chrome: storage, tab events and spies on every call a refused gate must never make ---
 let L = {}, S = {}, openTabs = [], calls = {};
-const listeners = { changed: [] };
+const listeners = { changed: [], history: [] };
 const pick = (m, k) => (k == null ? { ...m } : Object.fromEntries((Array.isArray(k) ? k : typeof k === "string" ? [k] : Object.keys(k)).filter((x) => x in m).map((x) => [x, structuredClone(m[x])])));
 const area = (name) => ({
     get: async (k) => pick(name === "local" ? L : S, k),
@@ -25,7 +25,7 @@ globalThis.chrome = {
     debugger: { attach: spy("attach"), detach: spy("detach"), sendCommand: spy("sendCommand"), onDetach: ev(), onEvent: ev() },
     scripting: { executeScript: spy("executeScript", async () => []) },
     userScripts: { configureWorld: spy("configureWorld"), execute: spy("usExecute", async () => [{ result: undefined }]) },
-    webNavigation: { getFrame: spy("getFrame", async () => ({ documentId: "doc-1", url: "https://bank.example/" })) },
+    webNavigation: { onHistoryStateUpdated: { addListener: (f) => listeners.history.push(f), removeListener: (f) => { listeners.history = listeners.history.filter((x) => x !== f); } }, getFrame: spy("getFrame", async () => ({ documentId: "doc-1", url: "https://bank.example/" })) },
     tabs: {
         query: async () => openTabs.map((t) => ({ ...t })),
         get: spy("tabsGet", async (id) => { const t = openTabs.find((x) => x.id === id); if (!t) throw new Error("No tab with id"); return { status: "complete", ...t }; }),
@@ -37,6 +37,7 @@ const realFetch = globalThis.fetch;
 
 const P = await import("../src/sw/sw-privacy.ts");
 const { runIsolatedExec, onIsolatedMessage } = await import("../src/sw/sw-isolated-exec.ts");
+const { bgRuns, tabPageUrl } = await import("../src/sw/sw-runs.ts");
 const { injectRunTools, injectPageScripts, injectForRun } = await import("../src/sw/sw-presence.ts");
 const { restoreContentScripts } = await import("../src/sw/sw-page-restore.ts");
 const { currentEnv } = await import("../src/sw/sw-current-env.ts");
@@ -89,6 +90,58 @@ test("gate 4: runIsolatedExec on an uncovered tab reaches the world (positive co
     await runIsolatedExec(isoCall());
     assert.ok(calls.usExecute.length > 0);
 });
+
+/** Each route with its world made to run `during` and then answer "FOUND". */
+const WORLDS = {
+    userScripts: (during) => { chrome.userScripts.execute = spy("usExecute", async () => { await during(); return [{ result: { __mlWrapped: true, v: "FOUND", logs: [] } }]; }); },
+    cdp: (during) => { chrome.debugger.sendCommand = spy("sendCommand", async (_t, method) => {
+        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
+        if (method === "Page.createIsolatedWorld") return { executionContextId: 11 };
+        if (method !== "Runtime.evaluate") return {};
+        await during();
+        return { result: { value: { __mlWrapped: true, v: "FOUND", logs: [] } } };
+    }); },
+};
+for (const how of Object.keys(WORLDS)) {
+    const run = async (held, over) => {
+        // Both changes in one tick: the first is judged by its own value, not by the switch as it is once it is judged.
+        WORLDS[how](async () => { for (const v of [held, on([])]) { L[KEY] = structuredClone(v); for (const f of listeners.changed) f({ [KEY]: { newValue: v } }, "local"); } await flush(); });
+        return (await runIsolatedExec(isoCall({ how, ...over }))).result;
+    };
+    test(`gate 4: a cover that starts and ends while the exec runs, with no call and no line in it, withholds the result (${how})`, async () => {
+        assert.match(await run(on([])), /FOUND/, "control: the switch changed and covered nothing");
+        assert.match(await run(on([8])), /FOUND/, "control: another tab was covered");
+        assert.equal(await run(on([7])), P.PRIVACY_REFUSAL);
+        assert.equal(await run(ALL), P.PRIVACY_REFUSAL);
+    });
+
+    test(`gate 4: the same by a page the run is recorded at, its tab not covered (${how})`, async () => {
+        L[P.PRIVACY_SALT_KEY] = "a".repeat(64);
+        const PAGE = "https://bank.example/recorded";
+        // The second of the run's pages: judged later than the first, by the same switch.
+        bgRuns.set("r1", { p: { pageUrl: "https://bank.example/first" } }); tabPageUrl.set(7, PAGE);
+        try {
+            const holding = async (url) => ({ all: false, tabs: [77], urls: { 77: await P.urlHash(url) }, pending: [] });
+            assert.match(await run(await holding("https://other.example/")), /FOUND/, "control: another page is held");
+            assert.equal(await run(await holding(PAGE)), P.PRIVACY_REFUSAL);
+        } finally { bgRuns.delete("r1"); tabPageUrl.delete(7); }
+    });
+
+    test(`gate 4: the same by an address the page takes and leaves while the exec runs, the switch unchanged (${how})`, async () => {
+        L[P.PRIVACY_SALT_KEY] = "a".repeat(64);
+        const HELD = "https://bank.example/held", standing = [...listeners.history];
+        const through = async (url, over = {}) => {
+            WORLDS[how](async () => { for (const u of [url, BANK]) for (const f of listeners.history) f({ tabId: 7, frameId: 0, url: u, ...over }); });
+            return (await runIsolatedExec(isoCall({ how }))).result;
+        };
+        await setSwitch({ all: false, tabs: [77], urls: { 77: await P.urlHash(HELD) }, pending: [] });
+        assert.match(await through("https://bank.example/other"), /FOUND/, "control: another address");
+        assert.match(await through(HELD, { frameId: 3 }), /FOUND/, "control: a frame of the page");
+        assert.match(await through(HELD, { tabId: 8 }), /FOUND/, "control: another tab");
+        assert.equal(await through(HELD), P.PRIVACY_REFUSAL);
+        assert.deepEqual(listeners.history, standing, "nothing more listens once the exec has ended");
+    });
+}
 
 /** The nonce of the call, read from the script the worker puts in the world (it is how the world asks back). */
 const nonceOf = (code) => /nonce: "([0-9a-f]{32})"/.exec(code)?.[1];

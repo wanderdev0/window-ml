@@ -117,11 +117,12 @@ export async function sessionCovered(): Promise<boolean> {
  * hashes it) is one the switch holds, bound to a tab or pending. Fails closed: a switch, or a salt, that cannot be read
  * is covered. It never makes or writes a salt: with hashes held and no usable stored salt, the URL is covered.
  * @param url the page's URL as stored
+ * @param by the switch it is judged by; omitted, the switch as it is now
  * @returns true when the model must not read it
  */
-export async function urlCovered(url: string): Promise<boolean> {
+export async function urlCovered(url: string, by?: PrivacyState): Promise<boolean> {
     try {
-        const s = await privacyState();
+        const s = by ?? await privacyState();
         if (s.all) return true;
         const held = new Set([...Object.values(s.urls), ...s.pending]);
         if (!held.size || !url) return false;
