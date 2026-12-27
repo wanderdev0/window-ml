@@ -4,7 +4,9 @@
 // \xXX, \0, the single-letter escapes, the non-escape characters, legacy octal, malformed escapes, line continuation
 // (LF, CR, CRLF, U+2028, U+2029) and a raw line break, each in a script string, in template text, in a policy
 // comparison (allow and deny, === and !==), in includes/startsWith, in an escaped object key and in a policy template;
-// plus regex literals and a RegExp source built from an escaped string.
+// plus regex literals and a RegExp source built from an escaped string; a comment inside a template expression, an
+// unterminated comment, a raw line end in a regex literal (plain, behind a backslash, in a class) and where a line
+// comment ends (LF, CR, CRLF, U+2028, U+2029), each in a script and in a policy.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
@@ -271,5 +273,84 @@ for (const [raw, match, nonmatch] of REGEX_SOURCES) {
         policyRule(src, { s: match }, "deny", `RegExp source ${raw} deny match`);
         policyRule(src, { s: nonmatch }, "allow", `RegExp source ${raw} allow non-match`);
         policyRule(src, { s: nonmatch }, "deny", `RegExp source ${raw} deny non-match`);
+    });
+}
+
+// --- a comment inside a template expression: the value is V8's, or the script asks; a policy never allows on a misread ---
+// guards: src/readonly-exec/tokenizer.ts scanTemplate, findExprEnd, skipTemplateSpan; src/readonly-exec/policy-realm.ts evalPolicy
+
+const TEMPLATE_COMMENTS = [
+    ["1/*}*/", "`a${1/*}*/}b`"],
+    ["1 /* x */", "`a${1 /* x */}b`"],
+    ["1//} then a line end", "`a${1//}\n}b`"],
+    ["nested /**/", "`a${`${1/**/}`}b`"],
+];
+
+for (const [name, tpl] of TEMPLATE_COMMENTS) {
+    test(`script template comment ${name}: the value is V8's, or the script asks`, async () => {
+        await sameOrAsks(`return ${tpl};`, `script template comment ${name}`);
+    });
+    test(`policy template comment ${name}: never allows where JavaScript does not give true, and answers as JavaScript does or is broken`, () => {
+        const src = `(c) => ${tpl} === c.s`;
+        policyRule(src, { s: "a1b" }, "allow", `policy template comment ${name} allow match`);
+        policyRule(src, { s: "a1b" }, "deny", `policy template comment ${name} deny match`);
+        policyRule(src, { s: "other" }, "allow", `policy template comment ${name} allow non-match`);
+    });
+}
+
+// --- an unterminated block comment: JavaScript refuses it, so the script asks and the policy is broken ---
+// guards: src/readonly-exec/tokenizer.ts skipBlockComment, skipLineComment, tokenize; src/readonly-exec/policy-realm.ts evalPolicy
+
+const UNTERMINATED_COMMENTS = ["/*", "/* x *", "/*/"];
+
+for (const cmt of UNTERMINATED_COMMENTS) {
+    test(`script unterminated comment ${JSON.stringify(cmt)}: JavaScript refuses it, so the script asks`, async () => {
+        await sameOrAsks(`return 1; ${cmt}`, `script unterminated comment ${cmt}`);
+    });
+    test(`policy unterminated comment ${JSON.stringify(cmt)}: JavaScript refuses it, so the policy is broken`, () => {
+        policyRule(`(c) => c.s === 1 ${cmt}`, { s: 1 }, "allow", `policy unterminated comment ${cmt} allow`);
+        policyRule(`(c) => c.s === 1 ${cmt}`, { s: 1 }, "deny", `policy unterminated comment ${cmt} deny`);
+    });
+}
+
+// --- a raw line end in a regex literal: JavaScript refuses it, so the script asks and the policy is broken ---
+// guards: src/readonly-exec/tokenizer.ts scanRegex, regexAllowed, tokenize; src/readonly-exec/policy-realm.ts evalPolicy
+
+const LINE_ENDS = [["LF", "\n"], ["CR", "\r"], ["LS", "\u2028"], ["PS", "\u2029"]];
+const RAW_LINE_END_REGEXES = [
+    ["plain", (nl) => `/a${nl}b/`],
+    ["behind a backslash", (nl) => `/a\\${nl}b/`],
+    ["in a class", (nl) => `/[a${nl}]/`],
+];
+
+for (const [kind, make] of RAW_LINE_END_REGEXES) {
+    for (const [nlName, nl] of LINE_ENDS) {
+        const lit = make(nl);
+        test(`script regex with a ${kind} line end ${nlName}: JavaScript refuses it, so the script asks`, async () => {
+            await sameOrAsks(`return ${lit}.source`, `script regex ${kind} ${nlName}`);
+        });
+        test(`policy regex with a ${kind} line end ${nlName}: JavaScript refuses it, so the policy is broken`, () => {
+            const src = `(c) => ${lit}.test(c.s)`;
+            policyRule(src, { s: "a" + nl + "b" }, "allow", `policy regex ${kind} ${nlName} allow`);
+            policyRule(src, { s: "a" + nl + "b" }, "deny", `policy regex ${kind} ${nlName} deny`);
+        });
+    }
+}
+
+// --- where a line comment ends: the value is V8's, or the script asks; a policy never allows on a misread ---
+// guards: src/readonly-exec/tokenizer.ts skipLineComment, tokenize; src/readonly-exec/policy-realm.ts evalPolicy
+
+const LINE_COMMENT_ENDS = [["LF", "\n"], ["CR", "\r"], ["CRLF", "\r\n"], ["LS", "\u2028"], ["PS", "\u2029"]];
+
+for (const [nlName, nl] of LINE_COMMENT_ENDS) {
+    const src = `let a = 1; // x${nl} a = 2; return a;`;
+    test(`script line comment ended by ${nlName}: the value is V8's, or the script asks`, async () => {
+        await sameOrAsks(src, `script line comment ${nlName}`);
+    });
+    test(`policy line comment ended by ${nlName}: never allows where JavaScript does not give true, and answers as JavaScript does or is broken`, () => {
+        const p = `(c) => { let a = 1; // x${nl} a = 2; return c.s === a; }`;
+        policyRule(p, { s: 2 }, "allow", `policy line comment ${nlName} allow match`);
+        policyRule(p, { s: 2 }, "deny", `policy line comment ${nlName} deny match`);
+        policyRule(p, { s: 1 }, "allow", `policy line comment ${nlName} allow non-match`);
     });
 }
