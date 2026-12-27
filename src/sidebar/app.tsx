@@ -6,6 +6,7 @@
 // — the core primitive stays dependency-free.
 import "./input-mark";   // first: a frame that is never hosted answers the worker's mark too
 import { answerWaits } from "./transcript/answer-hold";
+import { coverOutside } from "./transcript/answer-covers";
 import { render } from "preact";
 import { useState, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { ElementContext } from "../contract/contract-run";
@@ -502,6 +503,8 @@ function onMessage(d: any): void {
         setCardCollapsed(h, false);
         // No focus: a start card never takes it (the page's Enter must not land on Allow), and Show needs none.
     }
+    else if (typeof d.__mlCornerMenuOpen === "boolean") coverOutside("menu", d.__mlCornerMenuOpen);
+    else if (typeof d.__mlLightboxOpen === "boolean") coverOutside("viewer", d.__mlLightboxOpen);
     else if (d.__mlSteerRun && typeof d.__mlSteerRun.hash === "string") {
         // Orb right-click → "Steer this run…": open the inline steer box on this run's card. Uncollapse it
         // (a collapsed toast can't hold the input) and ask the shell to focus the frame so typing lands.

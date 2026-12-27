@@ -1973,6 +1973,8 @@ A run's waiting task asks are ONE container at the bottom of the run, not a list
     longer stands where the hold last found it. The person's own scroll (a wheel, a finger and the momentum it leaves, a
     scroll key) is no move, unless the content changed height in the DECK_INPUT_HOLD_MS before it: that scroll may be the
     view following.
+  - An approval card's answers ignore a press for a moment after anything that covered them is gone. What covers them is one
+    list (`src/sidebar/transcript/answer-covers.ts`); they take no press while covered either.
   - A pointer press must begin and end on the same button, both while the answers are open. A keyboard press is on the
     button it belongs to and waits for the same hold.
   - The person's own move (previous, next, the arrow keys, a swipe) starts no hold.

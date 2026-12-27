@@ -1,4 +1,4 @@
-// answer-hold.ts — when an approval card's answers take a press: not for a moment after the card appears or is moved by anything but the person's own move, and only a press that began on the same button.
+// answer-hold.ts — when an approval card's answers take a press: not for a moment after the card appears, is moved by anything but the person's own move, or was covered, and only a press that began on the same button.
 
 // Every answer of every card drawn through ApprovalRow goes through one of these, so no button has a rule of its own. The
 // length is the deck's (DECK_INPUT_HOLD_MS). The place is read AFTER each frame is drawn: what counts is where the person
@@ -6,6 +6,7 @@
 
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { DECK_INPUT_HOLD_MS } from "../../task-ask-deck";
+import { coversAny, watchCovers } from "./answer-covers";
 
 /** How far a button may stand from where it stood when the hold last started, in CSS px: layout rounds by less than this. */
 export const HOLD_TOLERANCE_PX = 1;
@@ -13,13 +14,15 @@ export const HOLD_TOLERANCE_PX = 1;
 /** How long after a wheel, a touch or a key a scroll is still taken for the person's; each scroll frame of theirs renews it. */
 const GESTURE_MS = 150;
 
-/** Where the answers stand: each button's own corner, the scroll offset of everything around the card, and how tall that content is. */
-export interface AnswerPlace { at: ReadonlyMap<unknown, { x: number; y: number }>; scrolled: number; height: number }
+/** Where the answers stand: each button's own corner, the scroll offset of everything around the card, how tall that content is, and whether something of ours lies over a button. */
+export interface AnswerPlace { at: ReadonlyMap<unknown, { x: number; y: number }>; scrolled: number; height: number; covered?: boolean }
 
 /** One card's hold. `own` starts it open: the person moved to this card themselves. */
 export interface AnswerHold {
     /** Read the place once more, after a frame was drawn. */
     sample(place: AnswerPlace, now: number): void;
+    /** What covered the answers is gone, whether or not a frame was drawn while it was there. */
+    uncovered(place: AnswerPlace, now: number): void;
     /** The person scrolls: a wheel, a finger, a key. */
     gesture(now: number): void;
     /** A pointer went down on a button: one that goes down while the answers are held begins nothing. */
@@ -45,6 +48,7 @@ function away(anchor: AnswerPlace["at"], at: AnswerPlace["at"]): boolean {
  * first seen where it now stands: the frame that confirms the move can come late. When the hold ends the
  * place is taken once more: a card's entrance may end a little off where the last start found it. The person's own scroll
  * carries the anchor along, unless the content changed height meanwhile: then the scroll may be the view following it.
+ * While something of ours covers a button the answers take no press, and the hold starts when it is gone, whoever closed it.
  * @param now when the card appeared
  * @param own whether the person moved to this card themselves (the deck's arrows): no hold, and what its arrival still
  * moves without a pause is part of that move
@@ -59,6 +63,7 @@ export function answerHold(now: number, own: boolean, onStart: () => void): Answ
     let settling = own;   // the person's own move, until the card first stands still
     const born = now;
     let press: { button: unknown; starts: number } | undefined;
+    const start = (t: number): void => { since = t; starts++; rested = false; settling = false; onStart(); };
     const take = (at: AnswerPlace["at"]): void => { anchor = new Map(at); off = undefined; };
     /** Once the hold is over, measure from where the card last stood in it. */
     const rest = (t: number): void => {
@@ -70,6 +75,7 @@ export function answerHold(now: number, own: boolean, onStart: () => void): Answ
         sample(place, t) {
             if (!anchor || !last) { take(place.at); last = place; return; }
             rest(t);
+            if (last.covered && !place.covered) { last = place; take(place.at); start(t); return; }
             const ds = place.scrolled - last.scrolled;
             if (place.height !== last.height) grewAt = t;
             if (ds && t < personUntil && t - grewAt >= DECK_INPUT_HOLD_MS) {
@@ -85,17 +91,17 @@ export function answerHold(now: number, own: boolean, onStart: () => void): Answ
             if (!moved) { off = undefined; return; }
             // Seen off its place twice running: once may be a change made after the frame was drawn, which the view has yet to follow.
             if (!off) { off = { at: place.at, t }; return; }
-            since = away(off.at, place.at) ? t : off.t;
+            const from = away(off.at, place.at) ? t : off.t;
             take(place.at);
-            starts++; rested = false;
-            onStart();
+            start(from);
         },
+        uncovered(place, t) { last = place; take(place.at); start(t); },
         gesture(t) { personUntil = t + GESTURE_MS; },
-        down(button, t) { press = t - since < DECK_INPUT_HOLD_MS ? undefined : { button, starts }; },
+        down(button, t) { press = last?.covered || t - since < DECK_INPUT_HOLD_MS ? undefined : { button, starts }; },
         accepts(button, detail, place, t) {
             const p = press;
             press = undefined;
-            if (t - since < DECK_INPUT_HOLD_MS) return false;
+            if (last?.covered || place.covered || t - since < DECK_INPUT_HOLD_MS) return false;
             rest(t);
             if (detail === 0) return true;
             if (!p || p.button !== button || p.starts !== starts) return false;
@@ -115,7 +121,7 @@ function placeOf(row: HTMLElement): AnswerPlace {
     for (let n: Node | null = row.parentNode; n; n = n instanceof ShadowRoot ? n.host : n.parentNode) {
         if (n instanceof HTMLElement) { scrolled += n.scrollTop; height += n.scrollHeight; }
     }
-    return { at, scrolled, height };
+    return { at, scrolled, height, covered: coversAny(row) };
 }
 
 /** The keys that scroll a view. */
@@ -138,6 +144,7 @@ export function useAnswerHold(own: boolean): { row: { current: HTMLDivElement | 
     const [held, setHeld] = useState(!own);
     const restart = useRef<() => void>(() => {});   // state: plumbing — what a start of the hold draws
     const hold = useRef<AnswerHold | null>(null);   // state: ui — this card's hold; a card drawn again starts held
+    const seen = useRef<() => void>(() => {});   // state: plumbing — reads what went since the browser last said
     hold.current ??= answerHold(Date.now(), own, () => restart.current());
     useLayoutEffect(() => {
         const h = hold.current!, el = row.current!;
@@ -158,11 +165,14 @@ export function useAnswerHold(own: boolean): { row: { current: HTMLDivElement | 
         };
         restart.current = start;
         if (h.left(Date.now()) > 0) start();
+        const covers = watchCovers(el, () => h.uncovered(placeOf(el), Date.now()));
+        seen.current = covers.now;
         // After the frame is drawn, not in it: a frame callback runs before the view follows what grew.
         const next = (): void => {
             setTimeout(() => {
                 if (gone) return;
                 h.sample(placeOf(el), Date.now());
+                covers.look();
                 frame = requestAnimationFrame(next);
             }, 0);
         };
@@ -172,6 +182,7 @@ export function useAnswerHold(own: boolean): { row: { current: HTMLDivElement | 
         for (const k of kinds) window.addEventListener(k, by, { capture: true, passive: true });
         return () => {
             gone = true;
+            covers.stop();
             clearTimeout(timer);
             if (frame) cancelAnimationFrame(frame);
             for (const a of shown) a.cancel();
@@ -180,8 +191,8 @@ export function useAnswerHold(own: boolean): { row: { current: HTMLDivElement | 
     }, []);
     return {
         row, held,
-        down: (e) => hold.current!.down(e.currentTarget, Date.now()),
-        ok: (e) => !!row.current && hold.current!.accepts(e.currentTarget, e.detail, placeOf(row.current), Date.now()),
+        down: (e) => { seen.current(); hold.current!.down(e.currentTarget, Date.now()); },
+        ok: (e) => { seen.current(); return !!row.current && hold.current!.accepts(e.currentTarget, e.detail, placeOf(row.current), Date.now()); },
     };
 }
 

@@ -6448,14 +6448,14 @@ test("desktop: right-clicking a group's header opens its menu at the pointer, an
 // The arrow, the tinted row and the box are for an ask the runtime still holds. The card beside the code says "This run ended
 // before anyone answered" when it does not, and the code must not claim the opposite.
 const PAUSE_CODE = "import asyncio\nfor i in range(3):\n    r = await ml.sh.run([\"ls\", \"-la\"])\n    print(r)";
-async function pausedCell(page, key) {
+async function pausedCell(page, key, source = PAUSE_CODE) {
     await page.evaluate(([k, code]) => {
         const hash = k.split(":")[1], now = Date.now();
         globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause`, ts: now, save: true, session: { hash, turn: 0 }, step: 90, seq: 900, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
             renderIn: { type: "python-in", mode: "script", code },
             asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, site: { line: 3, col: 14, endLine: 3, endCol: 38 },
                 facts: { argv: ["ls", "-la"], program: { path: "/bin/ls", inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" } }] });
-    }, [key, PAUSE_CODE]);
+    }, [key, source]);
 }
 test("pause marks: drawn while the run is live and the ask waits", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
@@ -8609,6 +8609,121 @@ test("the start page's No tab tip: a second Enter closes it, a click keeps the t
     await page.close();
 });
 
+// --- THE LINE-NUMBER GUTTER UNDER A SIDEWAYS SCROLL: the number cell covers the code that passes beneath it ---
+/**
+ * Scroll a numbered block sideways as far as `left` says and report what its first rows' number cells look like.
+ * Colours are compared as PAINTED, on a canvas: what the cell's background paints alone, against the code surface under
+ * the row with the row's own tint over it.
+ * @param {import("@playwright/test").Locator} pre the block's `pre.code.numbered`
+ * @param {number | "end"} left
+ */
+const gutterFacts = (pre, left) => pre.evaluate((pre, left) => {
+    const code = pre.querySelector("code");
+    const scroller = [code, pre].find((e) => e.scrollWidth > e.clientWidth && /auto|scroll/.test(getComputedStyle(e).overflowX));
+    if (!scroller) return { scrolled: 0 };
+    // The rows measured must be on screen to be hit at all; scrolling them there may move sideways, so that goes second.
+    code.querySelector(":scope > .cline").scrollIntoView({ block: "center" });
+    scroller.scrollLeft = left === "end" ? scroller.scrollWidth : left;
+    const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+    const paint = (colours) => {
+        ctx.clearRect(0, 0, 1, 1);
+        for (const c of colours) { ctx.fillStyle = "rgba(0,0,0,0)"; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); }
+        return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    const under = [];
+    for (let e = code; e; e = e.parentElement) {
+        const c = getComputedStyle(e).backgroundColor;
+        under.unshift(c);
+        if (paint([c])[3] === 255) break;
+    }
+    const sr = scroller.getBoundingClientRect(), pr = pre.getBoundingClientRect();
+    const rows = [...code.querySelectorAll(":scope > .cline")].slice(0, 6).map((line) => {
+        const cell = line.querySelector(".lno"), r = cell.getBoundingClientRect(), y = r.top + Math.min(r.height, 14) / 2;
+        const text = document.createRange();
+        text.selectNodeContents(cell);
+        const t = text.getBoundingClientRect(), style = getComputedStyle(cell);
+        const hits = (from, to) => {
+            const found = [];
+            for (let x = from; x < to; x += 2) found.push(document.elementFromPoint(x, y));
+            return found;
+        };
+        const want = paint([...under, getComputedStyle(line).backgroundColor]), got = paint([style.backgroundColor]);
+        return {
+            number: cell.textContent,
+            alpha: got[3],
+            off: Math.max(...[0, 1, 2].map((i) => Math.abs(got[i] - want[i]))),
+            opacity: style.opacity,
+            // the cell is what is hit over the whole of itself, and nothing of the code is hit left of it
+            onTop: [...new Set(hits(r.left + 1, r.right - 1).filter((e) => !(e === cell || cell.contains(e))).map((e) => `${e?.tagName}.${e?.className}`))],
+            codeLeftOfCell: hits(pr.left + 1, r.left).some((e) => !!e?.closest(".lcode")),
+            gap: Math.round(r.left - sr.left - scroller.clientLeft),
+            spills: t.left < r.left - 0.5 || t.right > r.right - 0.5,
+            codeAt: Math.round(line.querySelector(".lcode").getBoundingClientRect().left),
+        };
+    });
+    return { scrolled: scroller.scrollLeft, rows };
+}, left);
+/** Assert every row of a scrolled block hides the code under and left of its number. */
+function expectGutter(facts, label) {
+    expect(facts.scrolled, `${label}: scrolled sideways`).toBeGreaterThan(0);
+    for (const row of facts.rows) {
+        const at = `${label}, line ${row.number}`;
+        expect(row.alpha, `${at}: the cell's background is opaque`).toBe(255);
+        expect(row.off, `${at}: the cell is the colour of the row it is in`).toBeLessThanOrEqual(2);
+        expect(row.opacity, `${at}: the cell is not see-through`).toBe("1");
+        expect(row.onTop, `${at}: nothing else is on top of the cell`).toEqual([]);
+        expect(row.codeLeftOfCell, `${at}: no code left of the cell`).toBe(false);
+        expect(row.gap, `${at}: the cell stays at the block's left edge`).toBeLessThanOrEqual(0);
+    }
+}
+
+test("numbered code scrolled sideways shows nothing under or left of the line numbers: the file viewer and the transcript, light and dark", async () => {
+    const long = (i) => `line ${i} ` + "a long line that runs far past the right edge of the block ".repeat(8);
+    // Long and short lines in turn among the measured rows (a short line's number has its own way to scroll off), short
+    // ones after: ten thousand long lines take longer to draw than the row's budget.
+    const text = Array.from({ length: 10005 }, (_, i) => (i < 8 && i % 2 === 0 ? long(i + 1) : `line ${i + 1}`)).join("\n");
+    const tree = [{ name: "agent", children: [{ name: "long.txt", size: text.length, mtimeMs: 1795100000000, preview: { text } }] }];
+    for (const scheme of ["dark", "light"]) {
+        for (const viewport of [DESKTOP, PHONE]) {
+            const label = `${scheme} ${viewport.width}`;
+            const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`);
+            await page.emulateMedia({ colorScheme: scheme });
+            await expect(page.locator("html")).toHaveAttribute("data-theme", scheme);
+            await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, tree]);
+            await openFilesPanel(page);
+            await page.locator(".fp-row", { hasText: "agent" }).locator(".tri").click();
+            await page.locator(".fp-row", { hasText: "long.txt" }).dblclick();
+            const pre = page.locator(".chat-overlay-named .chat-preview-lines");
+            await expect(pre.locator(".lno").first()).toBeVisible();
+            for (const left of [120, "end"]) expectGutter(await gutterFacts(pre, left), `${label} viewer at ${left}`);
+            // Four and five digits stay inside their cells, and every line's code still starts in one column.
+            const wide = await pre.evaluate((el) => [1, 1000, 10000, 10005].map((n) => {
+                const line = el.querySelectorAll(".cline")[n - 1], cell = line.querySelector(".lno"), r = cell.getBoundingClientRect();
+                const range = document.createRange();
+                range.selectNodeContents(cell);
+                const t = range.getBoundingClientRect();
+                return { n, inside: t.left >= r.left - 0.5 && t.right <= r.right - 0.5, codeAt: Math.round(line.querySelector(".lcode").getBoundingClientRect().left) };
+            }));
+            expect(wide.filter((w) => !w.inside), `${label}: numbers spill`).toEqual([]);
+            expect(new Set(wide.map((w) => w.codeAt)).size, `${label}: one code column`).toBe(1);
+            expect(errors).toEqual([]);
+            await page.close();
+        }
+        // A transcript block with wrapping off, its paused line tinted.
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, { ml_debug_codewrap: false });
+        await page.emulateMedia({ colorScheme: scheme });
+        await expect(page.locator("html")).toHaveAttribute("data-theme", scheme);
+        await page.evaluate(() => document.documentElement.setAttribute("data-codewrap", "off"));
+        await pausedCell(page, WAITING, `${PAUSE_CODE}\n${"print('a long line that runs far past the right edge') ; ".repeat(12)}`);
+        const pre = page.locator("pre.code.numbered", { has: page.locator(".cline-paused") });
+        await expect(pre).toBeVisible();
+        // Polled: the step eases open, and until it has its header lies over the first line.
+        for (const left of [120, "end"]) await expect(async () => expectGutter(await gutterFacts(pre, left), `${scheme} transcript at ${left}`)).toPass({ timeout: 5000 });
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 // --- a reset (the runtime rebuilt the session's history) keeps what is on screen ---
 
 /** A finished agent run of `n` tool steps, each with a sentence before it, added through the fake host; answers with its key. */
@@ -8694,6 +8809,158 @@ test("a runtime restart that lost the person's answer brings the answers of the 
     await pressOpen(approve);
     await expect(approve).toHaveCount(0);
     expect((await commands(page)).filter((c) => c.type === "approval.answer").length, "and the second press is sent").toBe(2);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- an answer the runtime refused after it was sent ---
+
+test("a refused answer brings the gate's card back with the reason said once, and it can be answered again", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    const approve = page.locator(".astep-approve").getByRole("button", { name: "Approve", exact: true });
+    await page.evaluate(() => { globalThis.__chatFake.handlers["approval.answer"] = () => ({ ok: false, error: { code: "forbidden", message: "that grant was revoked" } }); });
+    await pressOpen(approve);
+    const said = "Not allowed from this device: that grant was revoked";
+    await expect(page.locator(".card-cmp-err")).toHaveText(said);
+    await expect(approve).toBeVisible();
+    await expect(page.getByText(said)).toHaveCount(1);
+    await expect(page.locator(".chat-notice")).toHaveCount(0);
+    await page.evaluate(() => { delete globalThis.__chatFake.handlers["approval.answer"]; });
+    await pressOpen(approve);
+    await expect(page.locator(".astep-approve")).toHaveCount(0);
+    expect((await commands(page)).filter((c) => c.type === "approval.answer").length).toBe(2);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- calls folding into a group keep the call the person opened ---
+
+/** A live agent run with no steps yet, on screen; answers with ways to emit its events. */
+async function liveRun(page, hash = "f01d0001") {
+    await page.evaluate((hash) => {
+        const now = Date.now();
+        globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash }, kind: "agent", status: "running", createdTs: now, lastTs: now, pendingApprovals: 0, title: "Live", model: "qwen3:32b" },
+            [{ kind: "agent", id: hash, ts: now, save: true, session: { hash, turn: 0 }, task: "Read the fares", model: "qwen3:32b", maxSteps: 12 }]);
+    }, hash);
+    await page.goto(`${server.url}#/s/${encodeURIComponent(`laptop:${hash}`)}`);
+    await page.locator(".chat-transcript").getByText("Read the fares").first().waitFor();
+    const emit = (e) => page.evaluate(([hash, e]) => globalThis.__chatFake.emit(`laptop:${hash}`, { id: hash, ts: Date.now(), save: true, session: { hash, turn: e.step ?? 0 }, ...e }), [hash, e]);
+    const call = (seq, over = {}) => emit({ kind: "agent-step", step: seq, seq, tool: "exec", toolMs: 5, arguments: { js: `fare(${seq})` }, result: `fare ${seq}`, ...over });
+    return { emit, call };
+}
+
+/** Record, every frame, how call `seq` is drawn; `stop()` answers with the changes. */
+async function recordCall(page, seq) {
+    await page.evaluate((seq) => {
+        const sel = `.astep.tool[data-astep-seq="${seq}"]`;
+        document.querySelector(sel).kept = true;
+        const rows = globalThis.__rows = [];
+        let last = "";
+        const look = () => {
+            const n = document.querySelector(sel), g = n?.closest(".astreak");
+            const row = { present: !!n, same: !!n?.kept, open: !!n?.classList.contains("open"), group: g ? g.className : "none", height: n ? Math.round(n.getBoundingClientRect().height) : 0, groups: document.querySelectorAll(".astreak").length };
+            const s = JSON.stringify(row);
+            if (s !== last) { last = s; rows.push({ t: Math.round(performance.now()), ...row }); }
+            if (!globalThis.__rowsDone) requestAnimationFrame(look);
+        };
+        look();
+    }, seq);
+    return { stop: () => page.evaluate(() => { globalThis.__rowsDone = true; return globalThis.__rows; }) };
+}
+
+/** Until no element of the transcript is in a finite animation, two frames running. */
+const stillTranscript = (page) => page.waitForFunction(() => new Promise((done) => {
+    const moving = () => document.querySelector(".chat-transcript").getAnimations({ subtree: true }).some((a) => a.playState === "running" && a.effect.getTiming().iterations !== Infinity);
+    requestAnimationFrame(() => { const a = moving(); requestAnimationFrame(() => done(!a && !moving())); });
+}));
+
+for (const [name, prefs, calls, later, grouped] of [
+    ["group all: the next calls of a live run leave the call the person opened where it is", null, 1, [{}, {}], [2, 3]],
+    ["ordinary fold: a streak that folds leaves out the call the person opened", ORDINARY_FOLD, 4, [{ tool: "fetch_url", arguments: { url: "https://flights.example/" } }], [2, 3, 4]],
+]) {
+    test(name, async () => {
+        const { page, errors } = await open(DESKTOP, "", prefs);
+        const run = await liveRun(page);
+        for (let i = 1; i <= calls; i++) await run.call(i);
+        const step = page.locator('.astep.tool[data-astep-seq="1"]');
+        await step.locator(".astep-head").click();
+        await expect(step).toHaveClass(/\bopen\b/);
+        await stillTranscript(page);
+        const rec = await recordCall(page, 1);
+        for (let i = 0; i < later.length; i++) await run.call(calls + 1 + i, later[i]);
+        await page.locator(".astreak").waitFor();
+        await stillTranscript(page);
+        const rows = await rec.stop();
+        await expect.soft(step, "the opened call is still on screen").toBeVisible({ timeout: 1000 });
+        expect.soft(rows.filter((r) => !(r.present && r.same && r.open && r.height > 0 && r.group === "none")), "the same open node, drawn outside every group, in every frame").toEqual([]);
+        // The calls beside it grouped among themselves.
+        await page.locator(".astreak-head").click();
+        const inside = await page.locator(".astreak .astep.tool").evaluateAll((els) => els.map((e) => Number(e.dataset.astepSeq)));
+        expect.soft(inside, "the group holds the other calls").toEqual(grouped);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("a call opened inside a group stays in that group", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const run = await liveRun(page);
+    await run.call(1);
+    await run.call(2);
+    await page.locator(".astreak-head").click();
+    const step = page.locator('.astreak .astep.tool[data-astep-seq="1"]');
+    await step.locator(".astep-head").click();
+    await expect(step).toHaveClass(/\bopen\b/);
+    await run.call(3);
+    await expect(page.locator('.astep.tool[data-astep-seq="3"]')).toHaveCount(1);
+    await stillTranscript(page);
+    await expect(page.locator(".astreak .astep.tool")).toHaveCount(3);
+    await expect(step).toHaveClass(/\bopen\b/);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a call the person opened and closed again does not jump into a group", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const run = await liveRun(page);
+    await run.call(1);
+    const step = page.locator('.astep.tool[data-astep-seq="1"]');
+    await step.locator(".astep-head").click();
+    await expect(step).toHaveClass(/\bopen\b/);
+    await step.locator(".astep-head").click();
+    await expect(step).not.toHaveClass(/\bopen\b/);
+    await expect(step.locator(".astep-body")).toHaveCount(0);
+    await stillTranscript(page);
+    const top = () => step.evaluate((e) => Math.round(e.getBoundingClientRect().top));
+    const at = await top();
+    await step.evaluate((e) => { e.kept = true; });
+    await run.call(2);
+    await run.call(3);
+    await page.locator(".astreak").waitFor();
+    await stillTranscript(page);
+    await expect.soft(step, "the row is still there").toBeVisible({ timeout: 1000 });
+    if (await step.count()) {
+        expect.soft(await step.evaluate((e) => ({ same: !!e.kept, grouped: !!e.closest(".astreak") }))).toEqual({ same: true, grouped: false });
+        expect.soft(await top(), "where it was").toBe(at);
+    }
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a call the approval card opened, and the person only answered, still folds into a group", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const run = await liveRun(page);
+    await run.call(1, { pending: true, awaitingApproval: true, result: undefined, toolMs: undefined });
+    const step = page.locator('.astep.tool[data-astep-seq="1"]');
+    await expect(step).toHaveClass(/\bopen\b/);
+    await pressOpen(page.locator(".astep-approve .appr-btn.yes:not(.remember)"));
+    await expect.poll(() => commands(page)).toContainEqual({ type: "approval.answer", session: { runtime: "laptop", hash: "f01d0001" }, seq: 1, decision: "approve" });
+    await run.call(1, { approval: "approved" });
+    await run.call(2);
+    await expect(page.locator(".astreak")).toHaveCount(1, { timeout: 10_000 });
+    await expect(step, "it is in the group").toHaveCount(0);
+    await page.locator(".astreak-head").click();
+    await expect(page.locator(".astreak .astep.tool")).toHaveCount(2);
     expect(errors).toEqual([]);
     await page.close();
 });
