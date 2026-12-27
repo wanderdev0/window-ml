@@ -8697,3 +8697,135 @@ test("a runtime restart that lost the person's answer brings the answers of the 
     expect(errors).toEqual([]);
     await page.close();
 });
+
+// --- calls folding into a group keep the call the person opened ---
+
+/** A live agent run with no steps yet, on screen; answers with ways to emit its events. */
+async function liveRun(page, hash = "f01d0001") {
+    await page.evaluate((hash) => {
+        const now = Date.now();
+        globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash }, kind: "agent", status: "running", createdTs: now, lastTs: now, pendingApprovals: 0, title: "Live", model: "qwen3:32b" },
+            [{ kind: "agent", id: hash, ts: now, save: true, session: { hash, turn: 0 }, task: "Read the fares", model: "qwen3:32b", maxSteps: 12 }]);
+    }, hash);
+    await page.goto(`${server.url}#/s/${encodeURIComponent(`laptop:${hash}`)}`);
+    await page.locator(".chat-transcript").getByText("Read the fares").first().waitFor();
+    const emit = (e) => page.evaluate(([hash, e]) => globalThis.__chatFake.emit(`laptop:${hash}`, { id: hash, ts: Date.now(), save: true, session: { hash, turn: e.step ?? 0 }, ...e }), [hash, e]);
+    const call = (seq, over = {}) => emit({ kind: "agent-step", step: seq, seq, tool: "exec", toolMs: 5, arguments: { js: `fare(${seq})` }, result: `fare ${seq}`, ...over });
+    return { emit, call };
+}
+
+/** Record, every frame, how call `seq` is drawn; `stop()` answers with the changes. */
+async function recordCall(page, seq) {
+    await page.evaluate((seq) => {
+        const sel = `.astep.tool[data-astep-seq="${seq}"]`;
+        document.querySelector(sel).kept = true;
+        const rows = globalThis.__rows = [];
+        let last = "";
+        const look = () => {
+            const n = document.querySelector(sel), g = n?.closest(".astreak");
+            const row = { present: !!n, same: !!n?.kept, open: !!n?.classList.contains("open"), group: g ? g.className : "none", height: n ? Math.round(n.getBoundingClientRect().height) : 0, groups: document.querySelectorAll(".astreak").length };
+            const s = JSON.stringify(row);
+            if (s !== last) { last = s; rows.push({ t: Math.round(performance.now()), ...row }); }
+            if (!globalThis.__rowsDone) requestAnimationFrame(look);
+        };
+        look();
+    }, seq);
+    return { stop: () => page.evaluate(() => { globalThis.__rowsDone = true; return globalThis.__rows; }) };
+}
+
+/** Until no element of the transcript is in a finite animation, two frames running. */
+const stillTranscript = (page) => page.waitForFunction(() => new Promise((done) => {
+    const moving = () => document.querySelector(".chat-transcript").getAnimations({ subtree: true }).some((a) => a.playState === "running" && a.effect.getTiming().iterations !== Infinity);
+    requestAnimationFrame(() => { const a = moving(); requestAnimationFrame(() => done(!a && !moving())); });
+}));
+
+for (const [name, prefs, calls, later, grouped] of [
+    ["group all: the next calls of a live run leave the call the person opened where it is", null, 1, [{}, {}], [2, 3]],
+    ["ordinary fold: a streak that folds leaves out the call the person opened", ORDINARY_FOLD, 4, [{ tool: "fetch_url", arguments: { url: "https://flights.example/" } }], [2, 3, 4]],
+]) {
+    test(name, async () => {
+        const { page, errors } = await open(DESKTOP, "", prefs);
+        const run = await liveRun(page);
+        for (let i = 1; i <= calls; i++) await run.call(i);
+        const step = page.locator('.astep.tool[data-astep-seq="1"]');
+        await step.locator(".astep-head").click();
+        await expect(step).toHaveClass(/\bopen\b/);
+        await stillTranscript(page);
+        const rec = await recordCall(page, 1);
+        for (let i = 0; i < later.length; i++) await run.call(calls + 1 + i, later[i]);
+        await page.locator(".astreak").waitFor();
+        await stillTranscript(page);
+        const rows = await rec.stop();
+        await expect.soft(step, "the opened call is still on screen").toBeVisible({ timeout: 1000 });
+        expect.soft(rows.filter((r) => !(r.present && r.same && r.open && r.height > 0 && r.group === "none")), "the same open node, drawn outside every group, in every frame").toEqual([]);
+        // The calls beside it grouped among themselves.
+        await page.locator(".astreak-head").click();
+        const inside = await page.locator(".astreak .astep.tool").evaluateAll((els) => els.map((e) => Number(e.dataset.astepSeq)));
+        expect.soft(inside, "the group holds the other calls").toEqual(grouped);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("a call opened inside a group stays in that group", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const run = await liveRun(page);
+    await run.call(1);
+    await run.call(2);
+    await page.locator(".astreak-head").click();
+    const step = page.locator('.astreak .astep.tool[data-astep-seq="1"]');
+    await step.locator(".astep-head").click();
+    await expect(step).toHaveClass(/\bopen\b/);
+    await run.call(3);
+    await expect(page.locator('.astep.tool[data-astep-seq="3"]')).toHaveCount(1);
+    await stillTranscript(page);
+    await expect(page.locator(".astreak .astep.tool")).toHaveCount(3);
+    await expect(step).toHaveClass(/\bopen\b/);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a call the person opened and closed again does not jump into a group", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const run = await liveRun(page);
+    await run.call(1);
+    const step = page.locator('.astep.tool[data-astep-seq="1"]');
+    await step.locator(".astep-head").click();
+    await expect(step).toHaveClass(/\bopen\b/);
+    await step.locator(".astep-head").click();
+    await expect(step).not.toHaveClass(/\bopen\b/);
+    await expect(step.locator(".astep-body")).toHaveCount(0);
+    await stillTranscript(page);
+    const top = () => step.evaluate((e) => Math.round(e.getBoundingClientRect().top));
+    const at = await top();
+    await step.evaluate((e) => { e.kept = true; });
+    await run.call(2);
+    await run.call(3);
+    await page.locator(".astreak").waitFor();
+    await stillTranscript(page);
+    await expect.soft(step, "the row is still there").toBeVisible({ timeout: 1000 });
+    if (await step.count()) {
+        expect.soft(await step.evaluate((e) => ({ same: !!e.kept, grouped: !!e.closest(".astreak") }))).toEqual({ same: true, grouped: false });
+        expect.soft(await top(), "where it was").toBe(at);
+    }
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a call the approval card opened, and the person only answered, still folds into a group", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const run = await liveRun(page);
+    await run.call(1, { pending: true, awaitingApproval: true, result: undefined, toolMs: undefined });
+    const step = page.locator('.astep.tool[data-astep-seq="1"]');
+    await expect(step).toHaveClass(/\bopen\b/);
+    await pressOpen(page.locator(".astep-approve .appr-btn.yes:not(.remember)"));
+    await expect.poll(() => commands(page)).toContainEqual({ type: "approval.answer", session: { runtime: "laptop", hash: "f01d0001" }, seq: 1, decision: "approve" });
+    await run.call(1, { approval: "approved" });
+    await run.call(2);
+    await expect(page.locator(".astreak")).toHaveCount(1, { timeout: 10_000 });
+    await expect(step, "it is in the group").toHaveCount(0);
+    await page.locator(".astreak-head").click();
+    await expect(page.locator(".astreak .astep.tool")).toHaveCount(2);
+    expect(errors).toEqual([]);
+    await page.close();
+});

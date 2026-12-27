@@ -13,7 +13,7 @@ import { mayBeBridged, pythonAutoOffWhy, pythonCellInDialect, pythonOutsideWhy }
 import { namesJsBridge } from "../python/bridge-names";
 import { evalReadonlyInWorker } from "./sw-readonly";
 import { surveySh, guardSurvey } from "./sw-survey-sh";
-import { endPythonTurn, markPythonBridged, pythonNamespace, pythonRunBridged } from "./sw-python";
+import { type BridgeMark, endPythonTurn, markPythonBridged, pythonNamespace, pythonRunBridged } from "./sw-python";
 import { pyKernelBusy, pyQueueFull } from "./sw-python-task";
 import { MARKED_AGAIN } from "../python/py-mark";
 import { workerReadonlyMl, derefWhole, fakedMember, fakeToken, FORMS_UNREADABLE } from "./worker-readonly-ml";
@@ -45,7 +45,7 @@ import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run
 import { externalSheetIds, clipOut, clipValue, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
 import { sealedRefused } from "../tools/builtin-tools";
-import { misplacedAsk, misplacedRefusal } from "./reply-asks";
+import { misplacedAsk, misplacedRefusal, REPLY_ASKS } from "./reply-asks";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
 import { holdCardFocus } from "./card-focus-hold";   // our card leaves the keyboard alone while a trusted click or type is sent
@@ -87,7 +87,7 @@ import { EXEC_FS_WRITES, namesMounts, withMounts } from "./sw-current-mounts";
 import { ISO_DYN_OFF, isolationAvailable, pageApproved, runIsolatedExec } from "./sw-isolated-exec";
 import { handOverSettled } from "./nav-handover";
 import { fetchTarget } from "./sw-fetch-url";
-import { grantRunFetch, grantRunOrigin, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, pyGrantHeld, noteRunFetchSeq, takePyRefusal, takePyFacts, takePyViews, pythonDialectReady, type PyViews, retabWorkerRun } from "./worker-tools";
+import { grantRunFetch, grantRunOrigin, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, pyGrantHeld, noteRunFetchSeq, takePyRefusal, takePyFacts, pyCellViews, pythonDialectReady, type PyViews, retabWorkerRun } from "./worker-tools";
 import { composeCellFacts, sanitizeCellFacts, type CellNote } from "../agent/cell-facts";
 import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
@@ -1033,7 +1033,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         };
         if (byWorker() && runsInWorker(p, payload.name)) {
             await ensureLocalTools(runId, p, tabId, tabUrl, pyMedia).catch(() => { /* answered below */ });
-            const local = await runLocalTool(payload, onStream);
+            const local = await runLocalTool(payload, onStream, turnStopped);
             if (local) { workerEnvelopes.add(local); return local; }
             // Nowhere else to run: a remote tool has no page side, and a worker builtin sent to the page would put what
             // it reads there and have the page send for it (site access part 5), so neither falls back to the page.
@@ -1044,7 +1044,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             if (payload.name === "look" || payload.name === "locate") return toPage();
             return { result: `Error: "${payload.name}" could not be set up for this run. Try again.` };
         }
-        const local = await runLocalTool(payload, onStream);
+        const local = await runLocalTool(payload, onStream, turnStopped);
         if (local) { workerEnvelopes.add(local); return local; }
         return toPage(documentId);
     };
@@ -1432,6 +1432,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
          */
         const passArrival = async (seq?: number): Promise<{ allowed: boolean; text: string } | undefined> => {
             await arrivalSettled(tabId);
+            if (turnStopped()) return { allowed: false, text: `Error: ${TURN_STOPPED}.` };
             const h = arrivalHold(runId);
             if (!h) {
                 // The person answered an ask no call waited on: the tab is where their answer left it, so the call runs.
@@ -1667,9 +1668,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             let env: Partial<import("../contract").PageToolEnvelope> | null;
             let refused: string | undefined;
             let facts: CellNote | undefined;
-            let made: ReturnType<typeof takePyViews> = [];
+            let made: ReturnType<typeof pyCellViews> = [];
             try { env = await sendTool({ runId, name: "python_exec", args }) as Partial<import("../contract").PageToolEnvelope> | null; }
-            finally { refused = takePyRefusal(pyGrant); facts = pyNote(takePyFacts(pyGrant)); made = takePyViews(pyGrant); if (pyGrantHeld(runId, pyGrant)) grantRunPython(runId, null); }
+            finally { refused = takePyRefusal(pyGrant); facts = pyNote(takePyFacts(pyGrant)); made = pyCellViews(pyGrant); if (pyGrantHeld(runId, pyGrant)) grantRunPython(runId, null); }
             noteCell(seq, facts);
             if (refused !== undefined) {
                 recordRunLog(runId, { subsystem: "routing", kind: "python-outside", reason: "not-in-dialect", detail: { tool: "python_exec", where: refused } });
@@ -2029,6 +2030,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (name === "compile_view") {
                         if (!byWorker()) return { result: COMPILE_VIEW_PAGE_RUN };
                         if (!call) return { result: COMPILE_VIEW_NOT_RUN };
+                        if (turnStopped()) return { result: `Error: ${TURN_STOPPED}.` };
                         const mint = { runHash: runId, seq: seqBase + call.seq, n: 0 };
                         // A tool's name is a handle here, bound to its latest output's id (the record keeps that id, `r.handle`),
                         // and a value past the panel's copy is refused.
@@ -2036,7 +2038,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         // The step's saved record of the view, for the sidebar's `| view:` embed (ViewRecord): written here only.
                         let record: Promise<import("../contract").ViewRecord | null> = Promise.resolve(null);
                         try {
-                            const result = await compileViewTool(defineTool, { compile: async (t, h, name) => { const r = await compileView(t, h, mint, held, name); record = viewRecordOf(r, t, "handle" in r ? r.handle : h, 0, scrubForModel, name); return r; } }).run(args) as string;
+                            const result = await compileViewTool(defineTool, { compile: async (t, h, name) => { const r = await compileView(t, h, mint, held, name); refuseIfStopped(turnStopped); record = viewRecordOf(r, t, "handle" in r ? r.handle : h, 0, scrubForModel, name); return r; } }).run(args) as string;
                             const v = await record;
                             return { result, ...(v ? { views: [v] } : {}) };
                         }
@@ -2166,9 +2168,6 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         // A page's-world exec never detaches: an estimate it was given is said to be ignored.
                         if (execExpectMs((args as { expect_ms?: unknown }).expect_ms) !== null) execNote = execNote ? `${execNote}\n${EXEC_EXPECT_IGNORED_NOTE}` : EXEC_EXPECT_IGNORED_NOTE;
                     }
-                    // Live output: register this call's stream sink under the runId so a PAGE_TOOL_STREAM chunk
-                    // the page posts mid-run reaches the loop's throttled fan. Cleared in the finally below.
-                    if (onStream) delegateStreams.set(runId, onStream);
                     // Reaching here means the call is AUTHORIZED (approved / auto / cached alike). Mint the
                     // choke-point grants for the privileged sub-ops this tool will make, bound to the exact
                     // resources in its args — an untrusted page's FETCH_SHEET / full PYTHON_EXEC checks them.
@@ -2178,7 +2177,6 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // The pointer reads an approved script names, resolved here and sent with it: the page answers only
                     // those, so it cannot read the rest of the run's store while the call is in flight (named-reads.ts).
                     const reads = name === "exec" && typeof (args as { js?: unknown }).js === "string" ? await preReadsFor(runId, (args as { js: string }).js, false, byWorker()) : undefined;
-                    if (reads) execReads.set(runId, reads);
                     // A remote tool's args LEAVE THE MACHINE, so the grant is minted for the exact call the
                     // human saw — never for the tool in general. The identity comes from the tool's declared
                     // `remote` target rather than its name, which is what keeps the approval card and the
@@ -2193,25 +2191,40 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     const pyInWorker = name === "python_exec" && byWorker() && runsInWorker(p, name);
                     // A fetch_url the worker runs is leased (sw-fetch-task.ts): its task and run-log records name this step.
                     const fetchInWorker = name === "fetch_url" && byWorker() && runsInWorker(p, name);
-                    if (fetchInWorker && call) noteRunFetchSeq(runId, seqBase + call.seq);
-                    let pyGrant: ReturnType<typeof grantRunPython>;
+                    let outsideCode: string | null = null, bridges = false, bridgeMark: BridgeMark | undefined;
                     if (pyInWorker) {
                         await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia).catch(() => { /* nothing granted: fails closed */ });
                         const pyCode = String((args as { code?: unknown }).code ?? "");
-                        const outsideCode = pythonCellInDialect(pyCode) ? null : pyCode;
+                        outsideCode = pythonCellInDialect(pyCode) ? null : pyCode;
                         // The JavaScript bridges only for a cell a PERSON approved with the card's line showing (bridge-names.ts).
-                        const bridges = outsideCode !== null && call?.person === true && namesJsBridge(outsideCode);
-                        if (bridges) await markPythonBridged(runId);
-                        pyGrant = grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: outsideCode, turn: abortCtl.signal, ...(call?.person || call?.external ? { approved: true } : {}), ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}), ...pyViews(call?.seq) });
+                        bridges = outsideCode !== null && call?.person === true && namesJsBridge(outsideCode);
+                        if (bridges && !turnStopped()) bridgeMark = await markPythonBridged(runId);
                     }
                     // What this call puts on the TAB for its own sub-ops (tabGrantsForCall, grant-extract.ts): an exec's literal
                     // fetch URLs, a server tool's exact call, and a page-built run's python_exec's outside-the-dialect code and sheets.
                     // Minted only when there is something to mint, so a call with none holds no entry.
                     const minted = tabGrantsForCall({ name, args: args as Record<string, unknown>, builtByWorker: byWorker(), pyInWorker, fetchJudgedAs,
                         ...(remote ? { remoteKey: serverToolKey(remote.toolId, remote.fn, args as Record<string, unknown>) } : {}) });
-                    if (minted.fetchUrls) grantsFor(tabId, callKey).fetchUrls = new Set(minted.fetchUrls);
+                    // Every wait is above. The stop is read once more here, and all the call's state is written in this same
+                    // synchronous step: a call that was stopped writes nothing after its stop.
+                    if (turnStopped()) { const notRun = { result: `Error: ${TURN_STOPPED}.` }; return bridgeMark ? bridgeMark.release().then(() => notRun) : notRun; }
+                    // Live output: register this call's stream sink under the runId so a PAGE_TOOL_STREAM chunk
+                    // the page posts mid-run reaches the loop's throttled fan. Cleared in the finally below.
+                    if (onStream) delegateStreams.set(runId, onStream);
+                    if (reads) execReads.set(runId, reads);
+                    if (fetchInWorker && call) noteRunFetchSeq(runId, seqBase + call.seq);
+                    const pyGrant = pyInWorker ? grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => { if (!turnStopped()) approvedSheets.add(id); }, code: outsideCode, turn: abortCtl.signal, ...(call?.person || call?.external ? { approved: true } : {}), ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}), ...(bridgeMark ? { mark: bridgeMark } : {}), ...pyViews(call?.seq) }) : undefined;
+                    // The tab its grants are put on, kept for their drop: a live move changes the run's tab while the call runs.
+                    const grantTab = tabId;
+                    // What it was given ends with its turn: at the Stop, not once its own wait has ended.
+                    const dropGiven = (): void => {
+                        dropCallGrants(grantTab, callKey);
+                        if (reads && execReads.get(runId) === reads) execReads.delete(runId);
+                    };
+                    abortCtl.signal.addEventListener("abort", dropGiven, { once: true });
+                    if (minted.fetchUrls) grantsFor(grantTab, callKey).fetchUrls = new Set(minted.fetchUrls);
                     if (minted.serverTools.length || minted.sheets.length || minted.pyCode.length) {
-                        const g = grantsFor(tabId, callKey);
+                        const g = grantsFor(grantTab, callKey);
                         for (const k of minted.serverTools) g.serverTools.add(k);
                         for (const id of minted.sheets) g.sheets.add(id);
                         for (const code of minted.pyCode) g.pyCode.add(code);
@@ -2233,6 +2246,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         if (name === "navigate") { const to = navDest(String((args as { url?: unknown }).url ?? "")); namedNav = to ? unfragmented(to.href) : undefined; }
                         /** The destination's pageInfo, unless it came from the document this call left. */
                         const takeInfo = async (): Promise<string | undefined> => {
+                            if (turnStopped()) return undefined;   // left for the call it is for
                             const r = readoptPageInfo.get(tabId); readoptPageInfo.delete(tabId);
                             // The destination's own text, folded into this call's result: held as the call's answer is.
                             if (!r || (sentTo !== undefined && r.doc === sentTo)) return undefined;
@@ -2249,10 +2263,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             // A reply asks for a debugger action only where the call takes one (reply-asks.ts). One that does not is not
                             // used at all, so this comes before anything of it is read.
                             if (misplacedAsk(name, args as Record<string, unknown>, env)) { env = { result: misplacedRefusal(name) }; workerMade = true; }
-                            if (answerShape && env?.answerOps !== undefined) await replayOps(env.answerOps);
+                            if (answerShape && env?.answerOps !== undefined && !turnStopped()) await replayOps(env.answerOps);
                         } catch (e) {
                             if (e instanceof HandedOverMidCall) throw e;
-                            const emsg = (e as Error)?.message || String(e);
+                            const emsg = turnStopped() ? TURN_STOPPED : (e as Error)?.message || String(e);
                             // Privacy mode (gate 1), decided at the send or on the answer: the fixed text ALONE. Wrapped as
                             // "could not reach the page" it would read as a passing fault and invite the retry it forbids.
                             // `delegateSend` already logged the refusal.
@@ -2265,6 +2279,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 // re-adopt beat us); else engage the barrier and wait for it (bounded by the barrier's
                                 // own timeout, then a generic "still loading" note).
                                 let info = await takeInfo();
+                                if (turnStopped()) return { result: `Error: ${TURN_STOPPED}.` };
                                 if (!info) { navBarrier.noteNavigating(tabId, sentTo); await navBarrier.whenReady(tabId); info = await takeInfo(); }
                                 const arrived = await passArrival(call ? seqBase + call.seq : undefined);
                                 if (arrived) info = arrived.text;
@@ -2274,6 +2289,11 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             }
                         }
                         addSub(env?.subUsage);   // this tool's own delegated vision sub-call spend (look/locate)
+                        const answered = (): ToolRunResult => ({ result: (typeof env?.result === "string" ? env.result || (execNote ? EMPTY_TEXT : "") : `Error: the page returned nothing for tool "${name}".`) + (execNote ? `\n\n${execNote}` : ""), renderIn: env?.renderIn, renderOut: env?.renderOut, feedback: env?.feedback, image: env?.image, imageLabel: env?.imageLabel, images: env?.images, remoteMs: env?.remoteMs, ...(env && workerEnvelopes.has(env) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env) && env.edits ? { edits: env.edits } : {}) });
+                        // Past its spend, nothing below is done for a call stopped while it was out. One that answered in the same turn as
+                        // the Stop did finish, and its answer is its step's (agent-loop.ts `orStopped`, which drops a later one); a reply
+                        // that asks for a debugger action has not acted yet, and now does not.
+                        if (turnStopped()) return REPLY_ASKS.some((field) => env?.[field] !== undefined) ? { result: `Error: ${TURN_STOPPED}.` } : answered();
                         // The document a verify of this call is pinned to: the one the call was sent to, else (a navigation was in
                         // flight) the tab's top document once the answer is in. A navigation the action itself caused lands the
                         // verify on a document it does not describe, which the vision host refuses (worker-verify.ts).
@@ -2526,20 +2546,21 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 env = { ...env, result: (env.result || "") + v.content, image: v.image, imageLabel: v.imageLabel, feedback: v.feedback };
                             } else env = { ...env, result: (env.result || "") + VERIFY_WITHHELD };
                         }
-                        const made = pyInWorker ? takePyViews(pyGrant) : [];
+                        const made = pyCellViews(pyGrant);
                         // The page already computed the rendered In/Out slots (descriptorFor) — forward them so
                         // the sidebar shows the rich view. `image` rides along for INLINE VISION (native look):
                         // the loop injects it into the model's next turn (pushToolImages).
-                        return { result: (typeof env?.result === "string" ? env.result || (execNote ? EMPTY_TEXT : "") : `Error: the page returned nothing for tool "${name}".`) + (execNote ? `\n\n${execNote}` : ""), renderIn: env?.renderIn, renderOut: env?.renderOut, feedback: env?.feedback, image: env?.image, imageLabel: env?.imageLabel, images: env?.images, remoteMs: env?.remoteMs, ...(env && workerEnvelopes.has(env) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env) && env.edits ? { edits: env.edits } : {}), ...(made.length ? { views: made } : {}) };
+                        return made.length ? { ...answered(), views: made } : answered();
                     } finally {
-                        dropCallGrants(tabId, callKey);   // grants were for THIS approved call's sub-ops only; another run's call on the tab keeps its own
+                        abortCtl.signal.removeEventListener("abort", dropGiven);
+                        dropGiven();   // grants were for THIS approved call's sub-ops only; another run's call on the tab keeps its own
                         // Each is cleared only while it is still THIS call's: after a Stop the loop does not wait for the call
                         // (agent-loop.ts `orStopped`), so this can run once the next turn's call has set its own.
                         if (pyInWorker) noteCell(call?.seq, pyNote(takePyFacts(pyGrant)));
                         if (pyGrantHeld(runId, pyGrant)) grantRunPython(runId, null);
                         if (fetchInWorker && call) noteRunFetchSeq(runId, undefined, seqBase + call.seq);
-                        if (reads && execReads.get(runId) === reads) execReads.delete(runId);
                         if (onStream && delegateStreams.get(runId) === onStream) delegateStreams.delete(runId);   // the call is done — stop routing live chunks to it
+                        await bridgeMark?.release();   // its cell was never sent: the mark it set goes
                     }
                 }))),
                 // Pre-run In render for a PENDING step (streaming runs): ask the page to compute the tool's

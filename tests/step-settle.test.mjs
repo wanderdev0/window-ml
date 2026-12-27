@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert";
-import { noteSteps, noteStreamed, isSettling, isYoung, STEP_YOUNG_MS, GROUP_AFTER_MS } from "../src/sidebar/transcript/step-settle.ts";
+import { noteSteps, noteStreamed, isSettling, isYoung, noteOpenedByPerson, STEP_YOUNG_MS, GROUP_AFTER_MS } from "../src/sidebar/transcript/step-settle.ts";
 import { foldStreaks } from "../src/sidebar/transcript/step-streak.tsx";
 
 const st = (o) => ({ step: 1, seq: 1, tool: "exec", ...o });
@@ -68,4 +68,68 @@ test("with the 'group everything' preference, a turn whose second call is only j
     assert.ok(later.some((g) => "kind" in g), "past the beat it is a group of two, as before");
     const plain = foldStreaks([turn([a, b])], { live: true, all: true });
     assert.ok(plain.some((g) => "kind" in g), "with no settling rule given it groups as it always did");
+});
+
+// --- a call the person opened by hand is left out of every group ---
+const done = (seq, o = {}) => st({ step: seq, seq, pending: false, result: "ok", ...o });
+const turnsOf = (...seqs) => seqs.map((seq) => ({ step: seq, localStep: seq, tools: [done(seq)] }));
+/** the fold as the transcript asks for it, each group as the list of its calls */
+const shape = (hash, turns, opts) => foldStreaks(turns, { ...opts, settling: (x) => isSettling(hash, x) })
+    .map((g) => ("kind" in g ? g.turns.map((t) => t.tools[0].seq) : g.tools[0].seq));
+const keys = (hash, turns, opts) => foldStreaks(turns, { ...opts, settling: (x) => isSettling(hash, x) })
+    .map((g) => `${"kind" in g ? "k" : "t"}${g.step}`);
+
+test("a call the person opened is never grouped after that, and no redraw is scheduled for it", () => {
+    const hash = run();
+    noteOpenedByPerson(hash, 1);
+    assert.ok(isSettling(hash, done(1), 0));
+    assert.ok(isSettling(hash, done(1), Number.MAX_SAFE_INTEGER), "the mark has no end");
+    assert.equal(noteSteps(hash, [done(1)], 1000), 0, "nothing to draw again for");
+    assert.ok(!isSettling(hash, done(2)), "only that call");
+    assert.ok(!isSettling(run(), done(1)), "only in that run");
+});
+
+test("two calls opened by hand are both left out, not only the last one", () => {
+    const hash = run();
+    noteOpenedByPerson(hash, 1);
+    noteOpenedByPerson(hash, 2);
+    assert.ok(isSettling(hash, done(1)), "the first is still left out");
+    assert.ok(isSettling(hash, done(2)));
+});
+
+test("a call that ran, was opened by hand and settled schedules no redraw", () => {
+    const hash = run(), t0 = 30_000;
+    noteSteps(hash, [st({ pending: true })], t0);                // seen moving, so it has a time to wait from
+    noteOpenedByPerson(hash, 1);
+    assert.equal(noteSteps(hash, [done(1)], t0 + 10), 0);
+    assert.equal(noteSteps(hash, [done(1)], t0 + 5000), 0);
+});
+
+test("group all: the calls before and after an opened one group among themselves, each group under its own first step", () => {
+    const hash = run(), turns = turnsOf(1, 2, 3, 4, 5), opts = { all: true, live: true };
+    noteOpenedByPerson(hash, 3);
+    assert.deepEqual(shape(hash, turns, opts), [[1, 2], 3, [4, 5]]);
+    assert.deepEqual(keys(hash, turns, opts), ["k1", "t3", "k4"]);
+});
+
+test("ordinary fold: the calls before and after an opened one fold among themselves", () => {
+    const hash = run(), turns = turnsOf(1, 2, 3, 4, 5, 6, 7);
+    noteOpenedByPerson(hash, 4);
+    assert.deepEqual(shape(hash, turns, { live: false }), [[1, 2, 3], 4, [5, 6, 7]]);
+    assert.deepEqual(keys(hash, turns, { live: false }), ["k1", "t4", "k5"]);
+});
+
+test("a group that already stands keeps its key when a later call beside it is left out", () => {
+    const hash = run(), opts = { all: true, live: true };
+    assert.deepEqual(keys(hash, turnsOf(1, 2), opts), ["k1"]);
+    noteOpenedByPerson(hash, 3);
+    assert.deepEqual(keys(hash, turnsOf(1, 2, 3, 4), opts), ["k1", "t3", "t4"]);
+});
+
+test("an opened call that shares its turn with a remark stays one box with it", () => {
+    const hash = run();
+    noteOpenedByPerson(hash, 1);
+    const turns = [{ step: 1, localStep: 1, thought: "Looking.", tools: [done(1)] }, ...turnsOf(2)];
+    const out = foldStreaks(turns, { all: true, live: true, settling: (x) => isSettling(hash, x) });
+    assert.deepEqual(out.map((g) => [g.kind ?? "turn", g.step, g.half ?? null]), [["turn", 1, null], ["turn", 2, null]]);
 });
