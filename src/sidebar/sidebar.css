@@ -3917,6 +3917,8 @@ html[data-focus] .action-verb { font-weight: 500; }
 .tpl-label { font-size: .85em; color: var(--fg-dim); margin: 0 0 4px; }
 /* The small number that ties a paused call in the code to its card, drawn on both only when 2+ asks of a cell wait. */
 .pause-badge { display: inline-block; min-width: 1.4em; margin-left: .3em; padding: 0 .35em; border-radius: 999px; background: var(--warn); color: var(--bg, #000); font: 600 .72em/1.5 var(--font-ui, system-ui); text-align: center; vertical-align: baseline; user-select: none; }
+/* A detached cell's call: numbered as the task deck counts, so an outline, the same size. */
+.pause-badge.task { background: transparent; box-shadow: inset 0 0 0 1px var(--warn); color: var(--warn); }
 .astep-approve.ask { position: relative; }
 .astep-approve.ask > .pause-badge { position: absolute; top: 8px; right: 10px; margin: 0; }
 /* A card deck (CardDeck, ui-kit.tsx): one card shown, "i of m" with previous and next above it. The task-ask deck

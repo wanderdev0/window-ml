@@ -1994,6 +1994,9 @@ A run's waiting task asks are ONE container at the bottom of the run, not a list
   panel draw it; the chat page, in the extension or on the web, draws Approve and Deny alone until slice 2c gives
   `approval.answer` a `rest` field.
 - Asks from a step still running stay drawn inside that step (the attached ask card), never in the deck.
+- While a task ask reads `waiting` and has not been answered here, its call is marked in the detaching step's In code
+  (`taskPauseSites`), as an attached ask's is, and the card's hover and focus light it. Its number is the deck's "{i} of
+  {m}" (none for one card, or for an ask with no card), on an outline badge read as "Waiting call of an earlier cell".
 - With the chat page (2c), not here: the touch swipe on the phone, and the calm view's arrival animation in `mobile/`.
 
 Strings (accepted by the coordinator 2026-12-19):

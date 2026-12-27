@@ -284,6 +284,7 @@ const GENRES = {
             "task-ask-drivers.test.mjs",
             "task-ask-ended-rows.test.mjs",
             "task-ask-ends.test.mjs",
+            "task-ask-marks.test.mjs",
             "task-ask-excerpt.test.mjs",
             "task-ask-expires.test.mjs",
             "task-ask-export.test.mjs",
