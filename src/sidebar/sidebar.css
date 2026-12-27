@@ -741,6 +741,15 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .rc-key[role="button"] { cursor: pointer; border-radius: 3px; padding: 0 3px; }
 .rc-key[role="button"]:hover { background: var(--panel-2); }
 .rc-key[role="button"]:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+/* A model's entry in a track's legend: swatch, name and its bytes on that pool, then its runner's overhead, fainter.
+   The NAME is what gives up width on a narrow track (an ellipsis); the figures never do. */
+.rc-key-model { min-width: 0; max-width: 100%; }
+.rc-key-own { display: inline-flex; align-items: center; gap: 3px; min-width: 0; color: var(--fg-dim); cursor: help; }
+.rc-key-own .rc-swatch { flex: none; }
+.rc-key-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-key-bytes, .rc-key-over { flex: none; white-space: nowrap; }
+.rc-key-over { cursor: help; }
+.rc-key-model .tt:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
 .rc-swatch { width: 7px; height: 7px; border-radius: 2px; display: inline-block; }
 .rc-swatch-other { background: var(--fg-faint); opacity: .5; }
 .rc-swatch-free { border: 1px solid var(--border); }

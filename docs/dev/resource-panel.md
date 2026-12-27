@@ -89,7 +89,11 @@ display rather than an obvious bug:
 - **A model keeps its identity for as long as it is DRAWN.** Band colour/name came from the last frame only,
   so an evicted model's whole history turned anonymous grey — in the view whose job is saying what WAS there.
   Identity comes from any frame in the window, and the model list carries GHOST rows for models still drawn
-  but no longer resident, because the rows are the chart's legend and a colour with no row explains nothing.
+  but no longer resident, because a colour with no row and no legend entry explains nothing.
+- **A track's legend names every model in its pool**, largest first, with its bytes ON THAT POOL (a split model reads
+  differently per card) and its runner's overhead in the same entry. A switched-off model has no entry. The legend reads
+  the drawn window's LAST sample, so a model evicted before it is named by its ghost row only. A server that cannot say
+  which card holds a model gets no entry for it. The model list is one row per model for the box, so it cannot say this.
 - **Tracks TILE at width** (auto-fit 300px columns) rather than stretching, and the learned drag floor is
   keyed by width as well as layout — tiling needs less height, and the correction only ever grows.
 - **The keep-alive countdown STOPS while the model is working** (`busy` on `/api/ps`, patched server only).
