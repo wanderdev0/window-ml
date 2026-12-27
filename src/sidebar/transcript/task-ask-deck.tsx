@@ -26,6 +26,7 @@ import {
     type HeldTaskAsk,
 } from "../../task-asks";
 import { DECK_INPUT_HOLD_MS, deckAccepts, deckDue, deckOpen, deckOrder, deckTimeLeft, deckWake, type DeckFront } from "../../task-ask-deck";
+import { useDrawnWithHistory } from "./history-paint";
 
 /** One run's deck, as the panel last drew it. Nothing here outlives a reload that the worker's events cannot rebuild:
  *  with no entry, the deck starts from `deckOrder(asks, undefined)`, and its first card is held like any other. */
@@ -228,6 +229,7 @@ function DeckView({ f, move, calm, leaving, onGone }: { f: DeckFrame; move: (to:
 
 /** The shown card: the deck's head ("i of m" with its arrows, at two or more cards; part of the card, so a copy of the card carries its own count), header, the subline with its link to the detaching step, the facts, time left, expiry, answers. */
 function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { a: HeldTaskAsk; hash: string; now: number; held: boolean; own: boolean; swap: boolean; cardRef: { current: HTMLDivElement | null }; i: number; count: number; move: (to: number) => void }) {
+    const drawn = useDrawnWithHistory(true);   // there when the chat was: no slide-in (chat.css, `.drawn`)
     const seq = taskSeqOf(a)!;
     const open = deckOpen(deckDue(a.expiresAt), now);
     const left = deckTimeLeft(a.expiresAt, now);
@@ -259,7 +261,7 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
         },
     };
     return (
-        <div ref={cardRef} class={`astep-approve ask task-ask-card${swap ? " swap" : ""}`} data-ask-id={a.id}>
+        <div ref={cardRef} class={`astep-approve ask task-ask-card${swap ? " swap" : ""}${drawn ? " drawn" : ""}`} data-ask-id={a.id}>
             {count > 1 ? <DeckHead index={i} count={count} go={(to) => { if (to >= 0 && to < count && to !== i) move(to); }} prevLabel="Previous call waiting" nextLabel="Next call waiting" cls="task-ask-deck" /> : null}
             <span class="appr-ask">{TASK_ASK_HEADER}</span>
             <span class="task-ask-sub">

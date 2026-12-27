@@ -27,6 +27,7 @@ import { serverCardLines } from "../../tools/server-ask";
 import { PAGE_ASK_KIND, pageCardLines } from "../../page-ask";
 import { PageAskFacts, pageAskGuard } from "./page-ask-card";
 import { made } from "../made";
+import { useHistoryPaint } from "./history-paint";
 
 /** What each kind of ask is, said as the card's question. A kind this build does not know is asked about plainly. */
 const ASK_TITLE: Readonly<Record<string, string>> = {
@@ -178,6 +179,10 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
     // component on its props, which stops the parent's cascade reaching it, and that cascade is how an answer given here
     // (`decidedSteps`, a plain Set) takes the card away. Without this the card stayed until the worker's event landed.
     void rev.value;
+    // The cards that were waiting when the chat was drawn: they stand there, without the entrance a new ask plays.
+    const history = useHistoryPaint();
+    const drawn = useRef(new Set<string>());
+    if (history) for (const w of waitingNow) drawn.current.add(w.id);
     // Worked out IN the render that takes the card away, not in an effect after it: an effect put the exit card on screen one
     // frame later, and for that frame there was neither card.
     const now = Date.now();
@@ -210,7 +215,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                 const arrival = a.kind === ARRIVAL_ASK ? "ask" as const : a.kind === ARRIVAL_DENIED ? "deny" as const : undefined;
                 if (!waiting) return isCallAsk(a.kind) ? null : <AskDone key={a.id} a={a} />;
                 return (
-                    <div key={a.id} class="astep-approve ask" {...hotOn(markKey(st, a.id))}>
+                    <div key={a.id} class={`astep-approve ask${drawn.current.has(a.id) ? " drawn" : ""}`} {...hotOn(markKey(st, a.id))}>
                         {live && waitingNow.length > 1 ? <PauseBadge n={waitingNow.indexOf(a) + 1} of={waitingNow.length} /> : null}
                         {arrival
                             // An arrival's card is its line: the page, and the policy that holds the run there.
