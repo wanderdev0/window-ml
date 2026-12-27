@@ -6,6 +6,7 @@
 // — the core primitive stays dependency-free.
 import "./input-mark";   // first: a frame that is never hosted answers the worker's mark too
 import { answerWaits } from "./transcript/answer-hold";
+import { coverOutside } from "./transcript/answer-covers";
 import { render } from "preact";
 import { useState, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { ElementContext } from "../contract/contract-run";
@@ -21,6 +22,8 @@ import {
 } from "./store";
 import { installTooltipLayer } from "./tooltip-layer";
 import { trackPointer, pointerGone } from "./pointer-gone";
+import { holdWhilePressed, type PressHold } from "./press-hold";
+import { ToastSlot } from "./toast";
 import { ContextMenu, CursorTipLayer, highlightPos, answerNotTaken } from "./ui-kit";
 import { Hash } from "./copy-hash";
 import { expireStartAsk, forgetSessionReduced, onDebug, maybeGenerateTitles, titleTried } from "./debug-reducer";
@@ -261,10 +264,18 @@ function App() {
     // the flag once we've actually reached the bottom. A real user gesture (wheel/touch) clears it too,
     // so they can always break away from the follow.
     const pinning = useRef(false);
+    // While a pointer is down in the view the follow does not scroll (press-hold.ts), and a scroll turns the follow off
+    // only if it went UP from where the press found it: stopping a smooth pin short of the bottom is not the reader leaving.
+    const hold = useRef<PressHold | null>(null);
     const onViewScroll = () => {
         const el = viewRef.current;
         if (!el) return;
         const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+        const pressedAt = hold.current?.at() ?? null;
+        if (pressedAt !== null) {
+            if (dist < 40) atBottom.v = true; else if (el.scrollTop < pressedAt) atBottom.v = false;
+            return;
+        }
         if (pinning.current) { if (dist < 4) { pinning.current = false; atBottom.v = true; } return; }
         atBottom.v = dist < 40;
     };
@@ -309,6 +320,16 @@ function App() {
     const detailKey = v.name === "detail" ? v.hash : "";
     // Open/switch a detail → jump straight to the latest and re-stick.
     useEffect(() => { if (detailKey) { pinBottom(false); atBottom.v = true; } }, [detailKey]);
+    // A press holds the follow; the release pins what arrived meanwhile.
+    useEffect(() => {
+        const el = viewRef.current;
+        if (!detailKey || !el) return;
+        const h = hold.current = holdWhilePressed(el, () => {
+            pinning.current = false;
+            if (atBottom.v && el.scrollHeight - el.scrollTop - el.clientHeight >= 1) pinBottom(true);
+        }, (t) => t instanceof Element && !!t.closest(".astep-approve") && answerWaits(el));   // the follow keeps a waiting card in its place
+        return () => { h.off(); hold.current = null; };
+    }, [detailKey]);
     // Re-pin (smoothly) whenever the content's HEIGHT changes while stuck — this is the key: a new
     // event, an approval prompt or its revealed Out, a screenshot finishing loading, or streaming all
     // grow the content AFTER the render commits, which a render-keyed effect would miss (it scrolled to
@@ -316,7 +337,7 @@ function App() {
     useEffect(() => {
         const content = contentRef.current;
         if (!detailKey || !content || typeof ResizeObserver === "undefined") return;
-        const ro = new ResizeObserver(() => { if (atBottom.v) pinBottom(true); });
+        const ro = new ResizeObserver(() => { if (atBottom.v && (hold.current?.at() ?? null) === null) pinBottom(true); });
         ro.observe(content);
         return () => ro.disconnect();
     }, [detailKey]);
@@ -421,6 +442,8 @@ function App() {
             {/* The run-stats readout lives in the composer's own footer, opposite the context gauge — the two
                 are the same kind of fact (what this session has spent, how full it is) and were split across
                 the composer, which made the spend line read as part of the transcript above it. */}
+            {/* Keyed by the view: a note is about something clicked in this one, and goes with it. */}
+            <ToastSlot key={v.name === "detail" ? `detail ${v.hash}` : v.name} />
             {detailSession ? <Composer s={detailSession} tools={<DetailTasksPill hash={detailSession.hash} />} /> : null}
         </div>
     );
@@ -498,6 +521,8 @@ function onMessage(d: any): void {
         setCardCollapsed(h, false);
         // No focus: a start card never takes it (the page's Enter must not land on Allow), and Show needs none.
     }
+    else if (typeof d.__mlCornerMenuOpen === "boolean") coverOutside("menu", d.__mlCornerMenuOpen);
+    else if (typeof d.__mlLightboxOpen === "boolean") coverOutside("viewer", d.__mlLightboxOpen);
     else if (d.__mlSteerRun && typeof d.__mlSteerRun.hash === "string") {
         // Orb right-click → "Steer this run…": open the inline steer box on this run's card. Uncollapse it
         // (a collapsed toast can't hold the input) and ask the shell to focus the frame so typing lands.

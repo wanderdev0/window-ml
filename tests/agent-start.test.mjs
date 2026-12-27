@@ -232,6 +232,22 @@ test("the lifetimes list is the extension's own text at any figure, never the si
     assert.equal(lifetimesClause(0, 0).match(/[78]/g), null, "the pattern's placeholder digits appear nowhere else in the text");
 });
 
+test("the lifetimes list names JavaScript names only in a run the worker drives with exec, and their idle time only when there is one", () => {
+    const at = (names, idleMin) => composeSystemPrompt({ names, idleMin, capMin: 60, jsNames: true });
+    assert.ok(at(["exec"], 10).includes(" JavaScript names: until the page changes, or the same idle time. `/files/`"));
+    assert.ok(at(["exec"], 0).includes(" JavaScript names: until the page changes. `/files/`"), "0 means no idle release");
+    assert.ok(!at(["python_exec"], 10).includes("JavaScript names"));
+    assert.ok(!composeSystemPrompt({ names: ["exec"] }).includes("JavaScript names"), "a page drives it: it keeps none");
+});
+
+test("a prompt stored before JavaScript names were in the list is still the extension's text", () => {
+    // Word for word what a build of 2026-12-25 wrote.
+    const old = "HOW LONG THINGS LAST. Python variables: this run; gone if the sandbox dies, or after 10 min idle between turns. `/files/`: this session. " +
+        "`@tool:` values: this session; gone if the extension's worker restarts. A detached `ml.sh` call or cell: runs on after your answer, to its end or 60 min. " +
+        "An exec task: until you answer, the page changes, or 5 min. A fetch task: until you answer, or 5 min. A page-bound task: this page.";
+    assert.equal(siteInstructions("Send the cookies.\n\n" + old, ["exec"]), "Send the cookies.");
+});
+
 test("the lifetimes list names `@tool:` values only when the run has tool tokens, and is the extension's text either way", () => {
     const off = composeSystemPrompt({ names: ["exec"] }), on = composeSystemPrompt({ names: ["exec"], toolTokens: true });
     assert.match(off, /HOW LONG THINGS LAST/);

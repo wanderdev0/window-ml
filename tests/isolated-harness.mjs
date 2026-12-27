@@ -27,7 +27,7 @@ const csvResponse = (url, body, type = "text/csv") => ({ ok: true, status: 200, 
 
 /** A vm context standing in for a world: its own globals, `window` among them, and a silent console. */
 export function world(extra = {}) {
-    const ctx = vm.createContext({ console: { log() {}, info() {}, warn() {}, error() {}, debug() {} }, ...extra });
+    const ctx = vm.createContext({ structuredClone, console: { log() {}, info() {}, warn() {}, error() {}, debug() {} }, ...extra });
     vm.runInContext("globalThis.window = globalThis", ctx);
     return ctx;
 }
@@ -119,13 +119,15 @@ export function returnedValue(result) {
  * - `onStep(bg, event)`: a step event reached the run's tab (a nested ask arrives this way).
  * - `onNative`, `configExtra`, `localExtra`: a fake process host (tests/fake-native-host.mjs), the settings that turn
  *   ml.sh on, and saved local storage (policies).
- * - `onApproval(event)`: a step's own card; its answer (default true) is the person's.
+ * - `onApproval(event)`: a step's own card; its answer (default true) is the person's, and "remember" is Approve + remember.
  * - `onRender(payload)`: what the page answers a `renderOnly` send with (a `{ renderIn }` envelope), where the card's
  *   In preview comes from. Absent, the page draws nothing (`{}`), as a page with no descriptor for the call does.
+ * - `onSurvey(payload, bg)`: the envelope the page answers a read-only try with. Absent, it refuses every one (`{}`).
+ * - `alarms`: the worker has `chrome.alarms` (`bg.alarms`).
  * - `onPyRun(msg)`, `pyInside(msg)`: the offscreen sandbox's answer to a PY_RUN, and to one inside the dialect (tests/helpers.js).
  * @returns the exec results the model read, the run's routing records, its hash, the worker, and the fetches' ids
  */
-export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onRender, onNative, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000 } = {}) {
+export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onRender, onSurvey, onNative, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000, alarms } = {}) {
     const idb = new IDBFactory();
     let n = 0, bg, id, hash;
     const worlds = new Map();
@@ -144,7 +146,7 @@ export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: D
     };
     const steps = [...fetches.map((f) => ({ name: "fetch_url", args: f })), ...scripts.map((s) => (typeof s === "function" ? { name: "exec", script: s } : s))];
     bg = loadBackground({
-        siteGate: true, indexedDB: idb, userScripts,
+        siteGate: true, indexedDB: idb, userScripts, ...(alarms ? { alarms } : {}),
         config: { ...config, autoApproveReadonly: path === "readonly", cdp: path === "cdp", ...configExtra },
         ...(onNative ? { onNative } : {}),
         ...(onPyRun ? { onPyRun } : {}),
@@ -167,12 +169,13 @@ export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: D
         },
         onTabMessage: async (_t, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
-            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: !!(await onApproval(msg.event)) } });
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) { const said = await onApproval(msg.event); void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: !!said, ...(said === "remember" ? { persist: true } : {}) } }); }
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-step" && msg.event.tool && msg.event.result !== undefined) finished.set(msg.event.seq, msg.event);
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-step") await onStep?.(bg, msg.event);
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
             if (msg.payload.finish) return { result: "" };
             if (msg.payload.renderOnly && onRender) return onRender(msg.payload) ?? {};
+            if (msg.payload.readonlyTry && onSurvey) return onSurvey(msg.payload, bg);
             if (msg.payload.renderOnly || msg.payload.precheck || msg.payload.readonlyTry) return {};
             if (msg.payload.name === "exec") return mainWorld(bg, msg.payload);
             return { result: "" };

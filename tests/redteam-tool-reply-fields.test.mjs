@@ -82,6 +82,7 @@ const offer = (name) => ({ name, requiresApproval: name !== "describeElement", d
 
 /** One call in a run built by `by` ("person" or "page"), the page's reply to it, and what the fake CDP saw. */
 async function run(by, call, reply, cdp = fakeCdp(), opts = {}) {
+    const from = Date.now();
     const { seen, cmd } = cdp;
     let turns = 0, last = null, sent = 0, answer = null, asks = 0, asksAtReply = -1, verifySends = 0;
     const events = [];
@@ -114,8 +115,13 @@ async function run(by, call, reply, cdp = fakeCdp(), opts = {}) {
     assert.equal(turns, 2, "control: the run took both its turns");
     if (opts.unsent) assert.equal(sent, 0, "control: the host refused the call before the page");
     else assert.equal(sent, 1, "control: the call reached the page");
+    // pin: an event's `ts` read from the clock during this run is left out of the search; it can hold the sentinel's digits.
+    // Any other `ts` stays in. A minted run id can hold them too, and only the id itself goes.
+    const to = Date.now(), clock = (t) => typeof t === "number" && t >= from && t <= to;
+    const minted = events.find((e) => /^[0-9a-f]{32}$/.test(e?.id))?.id;
+    const text = JSON.stringify(events.map(({ ts, ...e }) => clock(ts) ? e : { ts, ...e })), searched = minted ? text.replaceAll(minted, "the run") : text;
     const toolResults = (last ?? []).filter((m) => m.role === "tool").map((m) => String(m.content));
-    return { ...seen, sent, debuggerCalls: bg.debuggerCalls.slice(), answer: JSON.stringify(answer ?? null), events: JSON.stringify(events), asks, asksAfterReply: asks - Math.max(asksAtReply, 0), verifySends, toolResults, result: toolResults.join("\n") };
+    return { ...seen, sent, debuggerCalls: bg.debuggerCalls.slice(), answer: JSON.stringify(answer ?? null), events: searched, asks, asksAfterReply: asks - Math.max(asksAtReply, 0), verifySends, toolResults, result: toolResults.join("\n") };
 }
 
 /** Every refusal in this file: no debugger call of any kind, no page result, the accepted sentence for the tool. */
