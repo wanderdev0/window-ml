@@ -1,0 +1,60 @@
+# demo-thinking.yaml — the React Native app's DEMO build (`install --demo`): Settings' "Show thinking in finished
+# replies" shows a finished run's thinking in the transcript, and turning it off takes it out again. The switch is off on
+# a fresh install.
+appId: dev.wander.windowml
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Plot the fare prices"
+    timeout: 60000
+# The finished run, its two calls folded into one row: opened, it shows no thinking.
+- tapOn: "Plot the fare prices"
+- extendedWaitUntil:
+    visible: "2 tool calls.*"
+    timeout: 30000
+- tapOn: "2 tool calls.*"
+- extendedWaitUntil:
+    visible: ".*python_exec.*"
+    timeout: 10000
+- assertNotVisible: ".*[Tt]hinking.*"
+- takeScreenshot: test-results/thinking-off-chat
+- back
+- tapOn: "Settings"
+- scrollUntilVisible:
+    element: "Show thinking in finished replies"
+- assertVisible: "While a reply is being written, its thinking always shows."
+- assertVisible:
+    id: "thinking-switch"
+    checked: false
+- takeScreenshot: test-results/thinking-settings-off
+- tapOn:
+    id: "thinking-switch"
+- assertVisible:
+    id: "thinking-switch"
+    checked: true
+- takeScreenshot: test-results/thinking-settings-on
+- tapOn: "Back"
+- tapOn: "Plot the fare prices"
+- extendedWaitUntil:
+    visible: "2 tool calls.*"
+    timeout: 30000
+# The group comes back folded.
+- tapOn: "2 tool calls.*"
+- extendedWaitUntil:
+    visible: ".*[Tt]hinking.*"
+    timeout: 30000
+- takeScreenshot: test-results/thinking-on-chat
+# Kept across a restart of the app (no clearState).
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Settings"
+    timeout: 60000
+- tapOn: "Settings"
+- scrollUntilVisible:
+    element: "Show thinking in finished replies"
+- assertVisible:
+    id: "thinking-switch"
+    checked: true
+- takeScreenshot: test-results/thinking-settings-after-restart

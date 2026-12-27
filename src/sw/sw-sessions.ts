@@ -66,6 +66,7 @@ import { tabNow, topFrame } from "./top-frame";
 import { browserSession } from "./browser-session";
 import { cancelRelease, releaseRun } from "./sw-release";
 import { endTasks } from "./sw-tasks";
+import { endJsNames } from "./sw-js-idle";
 import { recordHousekeeping, senderOrigin } from "./sw-housekeeping";
 import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
 import { afterTabEvents, pageHashFor, tabOriginOf } from "./page-session-map";
@@ -278,8 +279,8 @@ function archiveToggled(): void {
 
 /** What only background.ts can do, because it owns the runs: set once at startup by `configureSessionCommands`. */
 export type RunDeps = Pick<CommandDeps, "steer" | "cancelRun" | "resolveApproval" | "setRunModel"> & {
-    /** drop a finished run's resumable snapshot and pointer store */
-    forgetRun(hash: string): void;
+    /** drop a finished run's resumable snapshot, its pointer store and its events in the replay rings */
+    forgetRun(hash: string): void | Promise<void>;
     /** start a run the user asked for, assembled in the worker (sw-run-start.ts) */
     startUserRun(tabId: number, req: import("../agent/run-assembly").UserRunRequest, opts?: { sender?: Omit<import("../contract/contract-run").PromptOrigin, "surface"> }): Promise<{ hash: string }>;
     /** a message or Continue for a run the worker built; null when the run is not the worker's (sw-run-start.ts) */
@@ -525,7 +526,7 @@ export function configureSessionCommands(run: RunDeps): void {
         resolveApproval: run.resolveApproval,
         releaseRun: (hash) => releaseRun(hash, "person"),
         forgetStored: async (hash) => {
-            run.forgetRun(hash);
+            await run.forgetRun(hash);
             forgetBackgroundChat(hash);
             await sessionStore?.forget([hash]);
             await forgetFileDeletes(hash).then((keys) => releaseFileKeys(hash, keys)).catch(() => { /* an entry that stays is finished at the next worker start */ });
@@ -876,7 +877,7 @@ export const sessionStore = (() => {
             onEvicted: (e) => {
                 // Deleted, or moved to the archive: its run policies go with it (POLICIES.md, "Scopes"). An archived
                 // session that comes back starts with none. `kept` (the move failed) leaves them.
-                if (e.outcome === "deleted" || e.outcome === "archived") { forgetRunPolicies(e.hash, e.outcome); deletePythonRun(e.hash, e.outcome); void endTasks(e.hash, e.outcome); void forgetFilesLost(e.hash); }   // and its Python namespace, its detached tasks and its discarded writes' line
+                if (e.outcome === "deleted" || e.outcome === "archived") { forgetRunPolicies(e.hash, e.outcome); deletePythonRun(e.hash, e.outcome); void endTasks(e.hash, e.outcome); void forgetFilesLost(e.hash); endJsNames(e.hash); }   // and its Python namespace, its JavaScript names, its detached tasks and its discarded writes' line
                 if (e.outcome === "deleted") void forgetAgentFiles(e.hash);   // the files its runs wrote: an archived session keeps them
                 recordHousekeeping({
                     subsystem: "sessions", kind: e.outcome === "kept" ? "archive-failed" : "evict", reason: e.reason, key: e.hash, bytes: e.bytes,

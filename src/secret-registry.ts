@@ -100,6 +100,17 @@ const MIN_B64 = 8;
 /** An existing marker, which is never matched again. */
 const MARKER = /\[REDACTED:[A-Z0-9_]{1,40}\]/y;
 
+/** A marker with a name, whole or cut short: what a page is shown bare. */
+const NAMED_MARKER = /\[REDACTED:[A-Z0-9_]{0,40}\]?/g;
+
+/**
+ * A text with every marker's name taken out, whichever mask wrote it: `[REDACTED:<NAME>]`, or one a cut left short, reads
+ * `[REDACTED]`.
+ * @param text the masked text
+ * @returns the text with bare markers
+ */
+export const bareMarkers = (text: string): string => text.replace(NAMED_MARKER, "[REDACTED]");
+
 /** The marker's opening, for the byte scan. */
 const MARKER_OPEN = "[REDACTED:";
 
@@ -597,16 +608,17 @@ export function heldTail(text: string, subs: readonly RegistrySub[]): number {
  * @param raw the head's text, decoded, as the program printed it
  * @param secrets the config fields' forms (`secretsOf`)
  * @param subs from `registrySubs`
+ * @param tokens whether to match the GitHub token's shape
  * @returns the cut, in UTF-16 code units of `raw`
  */
-export function heldCut(raw: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[]): number {
+export function heldCut(raw: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens = true): number {
     // A config field's form is held as a registered one is (its case-insensitive forms compared lower-cased).
     const lower = foldCase(raw);
     const config = (m: number): boolean => secrets.some((c) => c.find.length > m && (c.ci ? foldCase(c.find).startsWith(lower.slice(lower.length - m)) : c.find.startsWith(raw.slice(raw.length - m))));
     let configHeld = 0;
     for (let m = Math.min(secrets.reduce((n, c) => Math.max(n, c.find.length), 0) - 1, raw.length); m > 0; m--) if (config(m)) { configHeld = m; break; }
-    let cut = raw.length - Math.max(heldTail(raw, subs), tokenTail(raw), configHeld);
-    const hits = shapeHits(raw, secrets, subs, true);
+    let cut = raw.length - Math.max(heldTail(raw, subs), tokens ? tokenTail(raw) : 0, configHeld);
+    const hits = shapeHits(raw, secrets, subs, tokens);
     // A token that reaches the end may go on past it (its body is greedy up to 255): held whole, it is matched once, in
     // the read, as the whole output matches it.
     for (const h of hits) if (h.rank === 0 && h.end === raw.length) cut = Math.min(cut, h.start);

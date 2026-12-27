@@ -220,6 +220,12 @@ namespace is recreated, which is how a loss is noticed (`benchLost`).
 
 - **The Python namespace** (`python.run-namespace`, offscreen; `python-worker.ts` `runs` holds the dict): lifetime = the RUN, across its turns. **Lost** at session release, archive or delete (`PY_DELETE_RUN`), at the idle reap (30 min in a turn, `pythonIdleMinutes` between turns; told on the next cell and in the transcript), when its worker dies (kill, crash), and when the offscreen document closes. A turn's end does NOT lose it (`PY_END_TURN`); it drops only the shared `full` worker's dict for the run. A `keep` is turn-bound.
 
+- **The names comparison** (`last` in `name-record.ts`, in the Python worker): each kept namespace's names and object ids as its last
+  cell left them, for `unsure`. Lifetime = the namespace; **lost** with it and with the worker, after which the next
+  cell simply compares nothing. It holds numbers, so it keeps no value alive.
+- **A cell's name record** (`names` on the worker's result): made per cell and dropped in the offscreen document
+  (CELL_FACTS.md, "The names a cell set"). Nothing keeps it yet.
+
 The questions for persisting per run are in the spec's "Python state persists per run".
 
 ## A run's tab id: where it comes back, and who reads it
@@ -273,7 +279,8 @@ tab id gets a row here.
 - **Run model, four:** `runModels`, `bgRuns.p.model`, the snapshot's `p.model`, `SessionSummary.model` (keeps the start
   model).
 - **The event stream, five:** `runReplayBuffer`, the DevTools `debugBuffer`, the session index ring, the session store,
-  the hub publication. Each has its own cap and clearing rule.
+  the hub publication. Each has its own cap and clearing rule. A session the person deletes leaves all of them
+  (`forgetReplay`, `forgetInRings`); a page's own events stay readable by that page's `ml.__events()` alone.
 - **Approvals:** the real gates (`pendingApprovals`) against the derived `Indexed.gates` and
   `SessionSummary.pendingApprovals`, which diverge after a worker eviction.
 - **Page:** `tabPageUrl` against `p.pageUrl` against `SessionSummary.page`.

@@ -331,12 +331,13 @@ test("the tools the page runs are shown to the model as the page's own definitio
     const offered = new Map(chats()[0].body.tools.map((t) => [t.function.name, t.function.description]));
     const { ml } = loadDomWorld();
     // The run finishes exec's and fetch_url's descriptions with their details pointer (tool-details.ts), as here.
-    const { withToolDetails } = await import("../src/tools/tool-details.ts");
+    const { withJsNames, withToolDetails } = await import("../src/tools/tool-details.ts");
     const docs = offered.has("agent_api_docs") ? [{ name: "agent_api_docs", description: "" }] : [];
     // …and puts the compose hint on interactives when exec is wired (tools.ts `withComposeNote`).
     const { withComposeNote } = await import("../src/tools/tools.ts");
     const page = withComposeNote(withToolDetails([...ml.domTools, ml.clickTool(), ml.typeTool(), ml.pythonTool(), ml.chatMetaTool(), ml.fetchTool(), ...docs]), offered.has("exec")).slice(0, docs.length ? -1 : undefined);
-    const compared = page.filter((t) => offered.has(t.name) && !WORKER_TOOL_NAMES.has(t.name));
+    // …and says that names persist, which they do only in a run the worker drives (tool-details.ts `withJsNames`).
+    const compared = withJsNames(page).filter((t) => offered.has(t.name) && !WORKER_TOOL_NAMES.has(t.name));
     // …and a run the worker drives offers exec's lease, whose sentence ends exec's description (sw-exec-task.ts `withExecLease`).
     const { EXEC_DETACH_DESC } = await import("../src/sw/sw-exec-task.ts");
     for (const t of compared) assert.equal(offered.get(t.name), t.name === "exec" ? `${t.description} ${EXEC_DETACH_DESC}` : t.description, `${t.name}: the worker shows the model the page's description`);

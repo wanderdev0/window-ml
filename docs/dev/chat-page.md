@@ -165,8 +165,17 @@ runtime must not write into a record by mislabelling); an event from another epo
 rather than a high-water mark, because the contract allows reordering around a reconnect: a lower cursor after a
 higher one is new, not a repeat.
 
-- `reset` adopts the new epoch and the store drops the reduced session: the backfill that follows rebuilds it. Merely
-  appending would double every turn the client already had.
+- `reset` adopts the new epoch and the backfill that follows rebuilds the session; merely appending would double every
+  turn the client already had. For a session ON SCREEN the store does not drop it yet (`ChatStore.holding`): the old
+  transcript stays drawn, what arrives is held, and `backfilled` forgets the one and reduces the other in one signals
+  batch, so views with the same keys stay mounted (an open step, the scroll position) and nothing says "Loading…".
+  An event of the OLD epoch that arrives meanwhile is still dropped as stale: the feed (`session-feed.ts`) decides
+  that before anything is held. Paging is refused while it holds. A `backfilled` that never comes swaps anyway,
+  `LOADED_CEILING_MS` after the last held event or `WAIT_SILENT_MS` after the first. A `backfilled` that holds nothing
+  and is `truncated` keeps what is shown. The swap forgets this surface's answers to what the new history still shows
+  waiting (`forgetUntakenAnswers`): the runtime restarted before it took them, so the buttons come back. Leaving the
+  session mid-rebuild drops both histories and its feed, so the next open starts fresh. A session with nothing on
+  screen is dropped at the `reset`, as before.
 - `backfilled` with `truncated` under a NEW epoch and no `reset` (a runtime that lost the session's history) keeps
   what is shown and adopts the epoch. Keeping the old epoch was the first version, and it dropped every live event
   after the restart as stale.
@@ -179,8 +188,8 @@ transcript alone cannot tell a resume from a full replay.
 **A command given while the port is down.** `LocalHost.send` does not wait out the backoff: when a reconnect only waits
 for its timer, it connects at once and posts the command once, after the re-subscriptions. A command already posted when
 the port dropped is answered `unavailable` and never posted again, since it may have run. When the attempt fails, the
-command is answered `unavailable` and the backoff goes on from its next step. `HubHost.send` has no such step: with no
-connection it answers `unavailable` while its retry timer runs. A subscription waits for the worker with no bound.
+command is answered `unavailable` and the backoff goes on from its next step. `HubHost.send` does the same, and waits,
+because its connection opens asynchronously (docs/dev/hub-client.md). A subscription waits for the worker with no bound.
 
 **Paging back (`store.earlier`, `store.loadEarlier(key)`).** A `backfilled` with `from > 0` makes the session
 pageable: `earlier` holds `{ from, more, truncated, loading, error? }`, and `loadEarlier` asks
@@ -226,6 +235,18 @@ The page never branches on "is it local". A runtime without a `session.send` gra
 saying so; an offline one says when it was last seen; one speaking another contract major is listed with a note and
 its sessions are not shown. Grants are presentation only: the runtime checks every command itself, so a wrong answer
 here costs a missing button or a `forbidden` notice, never access.
+
+A session's approval cards follow the `approve` scope, never `drive`: the chat host answers
+`services().answersApprovals(session)` and, without the grant, sends no `approval.answer`. The step's gate, a nested
+ask and the detached tasks' deck then keep what was asked and draw one line in place of the answers
+(`sidebar/transcript/answer-scope.tsx`). A new answer control goes inside `AnswerScope`, and what it calls asks
+`mayAnswerNow` first: a press that lands after the grant went, before the redraw, marks nothing decided and sends
+nothing. An offline runtime where the grant is held draws as before, and the extension's own surfaces do not define
+the member.
+
+An answer refused AFTER it was sent (`forbidden`, `invalid`, `not-found`, `unsupported`, `conflict`) brings its card back
+with the sentence the page's notice would say, and raises no notice (`answerNotTaken`). `unavailable`, `failed` and
+`aborted` may mean the answer arrived, so the card stays gone and the notice is raised.
 
 ## The web build
 
@@ -599,6 +620,11 @@ roots". What to keep when changing it:
 - **No hiding rule from a root's row.** A rule names a path under `/files/`, so the row's hide and show are off there.
 - **A name from disk goes through `Name`** (visible-text.tsx), and a tip or an accessible name through
   `visibleControlsLine`.
+
+The row a "go to" asked for is marked (`fp-target`) until the person acts in the panel: selecting a row, clearing the
+selection, Escape or a click on empty space (`onAct`, `files-pointer.tsx`). A click on empty space also clears the
+selection. A row left focused by X or Escape draws no ring and no `⋮` until the next key press or the next press on a
+row (`data-quiet`); a pointer on it, and touch, show the `⋮`.
 
 ### The files panel's rename, move, delete and download
 
@@ -1072,7 +1098,10 @@ store, and only `installViewPrefs` turns it off; the panel's focus button sets `
   the line was and closes on `--calm-flow-ms` (`.thought-leaving`, chat.css), so the reply under it slides up instead of
   jumping. Under reduced motion it is gone at once. Only within `THOUGHT_HANDOFF_MS` of the line leaving the screen: a
   transcript opened later has nothing to see out.
-- **The phone app is always calm and has no switch for this yet**, so it gets the default.
+- **The phone app is always calm and has its own switch** (the app's Settings → Replies, `mobile/src/show-thinking.ts`;
+  off when absent). The WebView keeps nothing, so the app stores it (AsyncStorage `wml-show-thinking`, not `view.thinking`)
+  and sends it on the theme message (`BridgeTheme.showThinking`), where the page reads anything but `true` as off. An
+  open chat redraws at once.
 
 ### Grouping a run's tool calls
 
@@ -1093,6 +1122,7 @@ three, a tail still growing, a revision's header. Two do not, and neither is abo
   about the tool or about it having needed approval.)
 - **prose is never grouped.** What the model SAID is the thing this view exists to show. A turn that said something AND called tools is split (`splitProse`, `step-streak.tsx`): the remark stays where it is and its calls fold with the neighbouring run; a split whose calls folded with nothing is rejoined, so an unfolded turn looks as it always did.
 - **the thinking after a group's last call comes out of it.** With a final answer directly after the group, the thinking turns after its last tool call lift to just before that answer (`splitTrailingThinking`, `step-streak.tsx`), so they open without opening the group; a block under `MOVE_THINKING_MIN_TOKENS` (20) or with no text stays in, thinking between calls stays in, and a run with no final answer (stopped, failed, running) keeps all of it in the group. With finished thinking left out (above) there is usually nothing to lift.
+- **a call the person opened is never grouped, under either rule** (`noteOpenedByPerson`, `step-settle.ts`). Grouping builds a row again, closed, in another place in the tree. So a click on a call's head (or its fold rail) while it stands outside every group leaves it out for good, closed again or not, and the calls on each side group among themselves. A call the page opened itself (an approval card, an ask, a jump) takes no mark; a call opened inside a group stays in that group.
 
 Two consequences worth knowing before changing it. The minimum is counted in CALLS, not turns, which is the only
 counting that answers both halves of the question — one lone step is not a group, while ONE turn whose model call
@@ -1250,6 +1280,12 @@ A detached task's ask deck (`task-ask-deck.tsx`, `CardDeck` in `ui-kit.tsx`) mov
 - **In.** The first card opens from nothing (`chat-ask-in`: height, margin and padding from 0, fading), so what is under it settles over the beat. The second ask's count and arrows (`DeckHead`, drawn INSIDE each card at two or more) fade in over the card's corner; they are out of flow, so the card neither moves nor restarts.
 - **A card replacing a card** (answered, or moved to with the arrows) is drawn as a STACK. The new card is in place from the first frame, with no animation (`.swap` only switches the entry one off), so its Approve button never moves. The outgoing card stays on as ONE overlay (`.task-ask-ghost`): `DeckView` copies the old card's DOM before the redraw replaces it (no id, no `data-ask-id`, `inert`, `aria-hidden`, laid over the old place), and it slides out sideways over 200 ms, opaque (the card's own `--panel`, with a ring and a soft shadow) until 60% of the way and fading only after (`task-ask-out`, to the left for an answer or `›`, to the right for `‹`: `task-ask-out-back`). It is taken away when its own animation ends (`afterOwnAnimations`, no timer); a newer swap removes it and starts its own, so ghosts never stack. The count is part of each card, so the copy carries the count it showed ("1 of 3") and slides away with it while the incoming card shows its own; nothing floats above the deck (a counter drawn once by the deck, over the corner, had the outgoing title butting against it). The deck clips while the overlay is there, and a POINTER press on the incoming card's buttons is refused for the overlay's life (the copy is inert and catches no click, so after a move, which has no hold, the press would approve a card not yet seen; a keyboard press is accepted), and its height eases from the old card's to the new one's on a Web Animation with the overlay's duration and easing, so two cards of different height do not make a jump. Reduced motion makes no overlay, and a deck that starts to leave drops it. Fading the new card in from 30% (the first version) still read as a pop; opening it from nothing, as a first card does, collapsed the deck for a frame and clamped the scroller.
 - **Out.** When the last card goes the deck is drawn once more from its last frame (`DeckFrame`, kept in a ref), with `leaving` on the same DOM node (no remount, so no card replays its entry), and folds away on `chat-ask-leave`; its buttons keep their place unseen and it is `inert`. It stays mounted until its own animations end (`afterOwnAnimations`, which also lets go of one that stalls or of a hidden document), so a missed end leaves no ghost. A new ask during the exit draws a normal deck at once. The exit is the calm view's only: elsewhere the deck leaves in the frame the last card does.
+- **The hold.** While an approval card waits, the transcript's follow jumps instead of gliding (`still` of `pinGlide`; the
+  sidebar's `pinBottom` does the same), because a glide moves the card out of its place and back on every streamed line,
+  and each move holds its answers again (`answer-hold.ts`; ASYNC_CALLS.md, "The hold"). The place is read after each frame
+  is drawn, since a frame callback runs before the follow, and the hold starts again once a button is off its place in two
+  frames running. A drift that spans the end of a hold can go 2 px in all before the next one starts, since the place is
+  taken again there. The dimming is one animation of the hold's own length.
 - **A foot line** (a card that stopped waiting without an answer here) opens the way a card does.
 - **Reduced motion** draws none of it; the exit then ends in the frame after the last card goes, the one unavoidable jump.
 

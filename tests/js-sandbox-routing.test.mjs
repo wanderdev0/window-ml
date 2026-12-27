@@ -491,6 +491,7 @@ test("a run cancelled while its cell runs tells the offscreen document JS_END_RU
         assert.ok(await until(() => r.jsRuns.length === 1, 8000), "the cell started");
         r.cancel();
         assert.ok(await until(() => r.jsEnds.some((m) => m.run === r.hash), 8000), "JS_END_RUN was sent on cancel");
+        for (let i = 0; i < 3; i++) await tick();   // past the turn of the Stop, in which an answer still counts (the row below)
         release?.();
         await until(() => !r.live(), 8000);
         for (let i = 0; i < 200; i++) await tick();   // room for a late write of the released value to land
@@ -499,6 +500,26 @@ test("a run cancelled while its cell runs tells the offscreen document JS_END_RU
         release?.();
     }
     readByNobody(SANDBOX_VALUE, r.bodies(), r.port.messages);
+});
+
+test("a cell that answers in the very turn Stop lands finished: its step shows the answer, not a call that was cut, and no request is made after it", T, async () => {
+    let release;
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, wait: false, sandbox: () => new Promise((res) => { release = () => res(ok()); }) });
+    let asked;
+    try {
+        assert.ok(await until(() => r.jsRuns.length === 1, 8000), "the cell started");
+        asked = r.bodies().length;
+        r.cancel();
+        release();
+        await until(() => !r.live(), 8000);
+        for (let i = 0; i < 200; i++) await tick();
+    } finally {
+        r.stop();
+        release?.();
+    }
+    const ends = r.port.messages.map((m) => m.message?.event).filter((e) => e?.tool === "exec" && e.result !== undefined);
+    assert.deepEqual(ends.map((e) => [e.result, e.stoppedMidCall]), [[SANDBOX_VALUE, undefined]]);
+    assert.equal(r.bodies().length, asked, "the model is sent nothing after Stop");
 });
 
 // --- the cell's ml: each served member answers, each absent one fails with the wire's own code ---
@@ -679,4 +700,16 @@ test("UPGRADE: a session tier 1 saved with a C3 refusal in its history resumes w
     assert.equal(r.jsRuns[0].run, t1.hash, "for the resumed run");
     assert.ok(r.results().at(-1)?.includes(SANDBOX_VALUE), `the model reads the cell's value: ${r.results().at(-1)?.slice(0, 120)}`);
     reachedNoTab(r, "upgrade");
+});
+
+// --- names an earlier exec left (docs/spec/ONE_EXECUTOR.md section 9) ---
+
+test("with no tab, read-only execs share their names, and an approved one that uses a name is refused with nothing run", T, async () => {
+    const outside = "class A {}; rows.length";
+    const r = await run({ calls: [exec("const rows = [1, 2]; rows.length"), exec("rows.push(3); rows.length"), exec(outside), exec("class B {}; 'fresh'")], gates: ALWAYS });
+    const said = r.results();
+    assert.deepEqual(said.slice(0, 2), ["2", "3"]);
+    assert.equal(said[2], "Error: `rows` is from an earlier exec, and an approved exec in a run with no tab has no such names. Nothing ran. Declare it again.");
+    assert.equal(r.jsRuns.length, 1, "only the script that uses no name reached the sandbox");
+    assert.match(said[3], new RegExp(SANDBOX_VALUE));
 });

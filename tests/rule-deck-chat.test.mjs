@@ -7,10 +7,10 @@ import { createRequire } from "node:module";
 import "./stub-css.mjs";
 
 const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event });
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, ShadowRoot: dom.window.ShadowRoot, Node: dom.window.Node, Event: dom.window.Event });
 const require = createRequire(import.meta.url);
 const { h, render } = require("preact");
-const { agentStart, agentStep } = require("./sidebar-helpers.js");
+const { agentStart, agentStep, untilUnheld } = require("./sidebar-helpers.js");
 
 const { ChatStore } = await import("../src/chat/chat-store.ts");
 const { sessionMap } = await import("../src/sidebar/store.ts");
@@ -57,6 +57,7 @@ async function phone(renderIn = PROPOSAL, args = { rules: [] }) {
     document.body.appendChild(root);
     render(h(SessionPane, { store, sessionKey: key, narrow: true }), root);
     await ticks();
+    await untilUnheld(root);
     const press = async (sel) => { const el = root.querySelector(sel); assert.ok(el, `no ${sel}: ${root.innerHTML.slice(0, 800)}`); el.click(); await ticks(); };
     const answers = () => host.sent.filter((c) => /approval/.test(c.type));
     return { root, press, answers, cleanup: () => { render(null, root); root.remove(); store.dispose(); } };

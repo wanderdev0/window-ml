@@ -75,3 +75,12 @@ test("Escape in the step that opens the sessions drawer closes it, once", () => 
     escape();
     assert.equal(closed, 1);
 });
+
+test("the sessions drawer drawn closed hears nothing more", () => {
+    let closed = 0;
+    const onClose = () => { closed++; };
+    draw(SessionsDrawer, { open: true, onClose }, h("button", {}, "a session"));
+    draw(SessionsDrawer, { open: false, onClose }, h("button", {}, "a session"));
+    escape();
+    assert.equal(closed, 0);
+});

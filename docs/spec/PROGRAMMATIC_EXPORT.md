@@ -101,7 +101,7 @@ Fields are the `AgentStep` (`sidebar/store.ts:37`) with transient UI state dropp
   "renderOut": { … },
   "feedback":  { … },           // what was fed back to the model, and why
   "usage":    { … },            // TokenUsage for the model call
-  "subUsage": { … },            // delegated sub-calls (look / locate / verify)
+  "subUsage": { … },            // delegated sub-calls (look / locate / verify), the run's tally so far
   "grants": [ … ], "reused": [ … ]
 }
 ```
