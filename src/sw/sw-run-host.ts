@@ -23,7 +23,7 @@ import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { maskedReason, recordRunLog, runLogForModel } from "./sw-run-log";
 import { registryNeedsRepair, registryReady, registryStateNow, SECRETS_NEED_REPAIR } from "./sw-secret-registry";
-import { cutSnapshot, forHistory, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forCodeError, forRunError, forLive, forPerson, forStored, forTurn, historyCheck, redactedNote, REQUEST_HELD, stepHeld, withAsIs } from "./sw-scrub";
+import { cutSnapshot, forHistory, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forCodeError, forRunError, forLive, forPerson, forKeptOutput, forStored, forTurn, historyCheck, redactedNote, REQUEST_HELD, stepHeld, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
 import { execIn, execSource } from "./exec-source";
@@ -912,12 +912,19 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     const offered = (name: string): boolean => p.tools.some((t) => t?.name === name);
     const verifyHere = async (doc: string | null | undefined, req: WorkerVerify, verb: string): Promise<VerifyOutcome> =>
         workerVerify(runId, tabId, doc, req, verb, { ...await visionFacts(), hasTool: offered }, tabUrlNow, { stopped: turnStopped });
+    /** Whether a script names `ml.dynamicTools` in a run that has it: one the worker built with the function surface on,
+     *  while the setting is still on (docs/spec/FUNCTION_SURFACE.md, "The setting"). The one test behind the exec's
+     *  route, what its world binds and the read-only survey. A setting that cannot be read counts as on here: the script
+     *  runs isolated, and each call reads the setting again. */
+    const callsDynamicTools = async (js: unknown): Promise<boolean> => typeof js === "string" && namesDynamicTools(js) && p.builtBy === "worker" && p.functionSurface === true
+        && await getConfig().then((c) => c.functionSurface === true, () => true);
     /** Where an approved exec of this run would go now (exec-routing.ts): the tab's site as the browser reports it, the
      *  isolation it offers, the call's `world`, and the default world (the stored setting, else the build's). */
     const execRoute = async (js: string, world: unknown): Promise<ExecRoute> => {
+        const surface = await callsDynamicTools(js);
         const url = (await tabNow(tabId))?.url || tabPageUrl.get(tabId) || "";
         const cfg = await getConfig();
-        return routeExec(js, await pageApproved(url), await isolationAvailable(!!cfg.cdp), { world, defaultWorld: defaultExecWorld(cfg.execDefaultWorld) });
+        return routeExec(js, await pageApproved(url), await isolationAvailable(!!cfg.cdp), { world, defaultWorld: defaultExecWorld(cfg.execDefaultWorld), surface });
     };
     // The envelopes the worker made itself, by running the tool here (runLocalTool). Only these may name a stored text
     // body (`textValue`): a page's answer is deserialized, so it can never be one of them, and a copy made on the way
@@ -1227,10 +1234,11 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         // the ask rides the event every surface already renders (sw-asks.ts). A turn's own; gone with it.
         const lastStepEv = new Map<number, Record<string, unknown>>();   // state: plumbing — one turn's step events, for re-emitting a step with its asks
         const emitStep = (ev: Record<string, unknown>, liveAsks?: StepAsk[]): void => {
-            // Once the run is aborted (CANCEL_RUN), stop fanning steps: an in-flight tool's DONE resolves
-            // AFTER the abort (the page tool round-trip isn't cancellable), and a straggler landing after the
-            // page's cancelled result would wrongly re-show "running" in the panel. Drop it at the source.
-            if (abortCtl.signal.aborted) return;
+            // Once the run is aborted (CANCEL_RUN) only one thing more is said of a step: how the call that was already
+            // shown as running, or as waiting for its answer, ended. Without it the turn's result settles that row with no
+            // result, which reads as a call that succeeded and printed nothing. It re-opens nothing (`stepReopens`,
+            // run-seal.ts). A call that never started, a live delta and a second end are dropped.
+            if (abortCtl.signal.aborted && (ev.tool == null || ev.pending || !lastStepEv.get(ev.seq as number)?.pending)) return;
             // Offset this turn's step/seq past the handle's prior turns so the sidebar's turn groups stay
             // distinct (the background twin of the page loop's control.stepBase/seqBase). Track the raw max
             // so the page can advance its bases for the next turn (returned in the response below).
@@ -1714,7 +1722,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // Nor one policy isolates for what the SCRIPT names (`ml.sh`, `ml.current`, a pointer), on any setting.
             // A page-built run keeps its page leg for any script: its approved exec is never routed and runs in the
             // page's world too (`js` above, in the tool call), so the survey answers where the exec would.
-            const scriptLegOk = !byWorker() || typeof args.js !== "string" || surveyMayEnterPage(args.js);
+            const dynamic = await callsDynamicTools(args.js);
+            const scriptLegOk = !byWorker() || typeof args.js !== "string" || surveyMayEnterPage(args.js, dynamic);
             let pageLegOk = !worldAsked || world === "page";
             if (pageLegOk && !worldAsked && byWorker() && typeof args.js === "string" && defaultExecWorld((await getConfig()).execDefaultWorld) === "isolated") {
                 const r = await execRoute(args.js, undefined);
@@ -1757,6 +1766,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 ...(snap ? { current: () => current ?? snap({ model: modelNow(), log }) } : {}),
                 // ml.settings: a free read, only in a run the worker built (decided from its record, never the script).
                 ml: { ...workerReadonlyMl(shownUrl(tabId, tabPageUrl.get(tabId) ?? ""), derefByRun.get(runId), runId, surveyForms, byWorker()), ...(sh ? { sh: sh.host } : {}), ...(tail ? { tasks: { tail: fakedMember("tasks.tail", tail, surveyForms) } } : {}) },
+                // With no tab no approved exec is given the member either, so nothing is put to the person for it.
+                ...(dynamic && !isNoTab(tabId) ? { asking: new Set(["dynamicTools"]) } : {}),
                 ...(readsCurrent(p) ? {} : { hidden: new Map([["current", noCurrentText(holdsTool)]]) }),
                 live,
                 signal: abortCtl.signal,
@@ -1978,6 +1989,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 },
                 scrubText: (text, live) => live ? forLive(text) : forPerson(text),
                 scrubStored: forStored,
+                // Judged when the step is written: a tab covered while the call ran keeps none of its lines (PRIVACY_MODE.md).
+                keepOutput: async (printed) => await runCovered(runId, isNoTab(tabId) ? null : tabId) ? undefined : forKeptOutput(printed),
                 // A call routed for the page-built run it was, whose run is handed to the worker before it is sent (a revoke while
                 // it was being built, nav-handover.ts), is built again as the worker's run: never sent to the page as it was.
                 // A page the run is held on (nav-arrival.ts) runs nothing of it: the call is answered by the hold, or waits for
@@ -2095,7 +2108,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             // is still on (docs/spec/FUNCTION_SURFACE.md, "The setting"):
                             // the run's own server tools, each call asked of the person inside THIS step (sw-ml-dynamic.ts). Its
                             // answer crosses faked, its error scrubbed, as ml.sh's does.
-                            const dynOn = namesDynamicTools(js) && !!call && p.builtBy === "worker" && p.functionSurface === true && await getConfig().then((c) => c.functionSurface === true, () => false);
+                            const dynOn = !!call && await callsDynamicTools(js);
                             const cuts = dynOn ? answerCuts() : undefined;
                             const dyn = dynOn && call ? async (a: readonly unknown[]): Promise<IsoAnswer> => {
                                 const at = taskNow();

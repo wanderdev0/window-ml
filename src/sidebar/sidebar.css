@@ -2231,6 +2231,8 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
 .r-outcell { position: relative; }
 /* The line over the raw view of a proposed rule: what the model sent is not the rule put to the person. */
 .io-sent { font-size: .85em; color: var(--fg); margin: 0 0 4px; }
+/* What became of a call the person stopped, under the lines it had printed (StoppedOut). */
+.r-outcell + .stopped-call { margin-top: 4px; }
 /* ONE SURFACE FOR A RAW PAYLOAD, whichever slot it is in and whatever shape it takes. The Out's raw view is a
    `Code` block, which paints its own box; the In's raw view is a tree of arguments, which painted none — so the
    two halves of the same step, both showing exactly what the model sent or received, sat on different surfaces and
