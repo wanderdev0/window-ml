@@ -13,7 +13,7 @@ globalThis.indexedDB = new IDBFactory();
 const T = { timeout: 20000 };
 const EXT = "ext-id";
 const sent = [], answers = new Map(), session = {};
-let sync = {}, local = {}, cancelHow = "interrupted", onSend = null, onLocal = null, namespace = { held: true }, tailAnswer = { running: true, text: "" };
+let sync = {}, local = {}, cancelHow = "interrupted", onSend = null, onLocal = null, onDocument = null, namespace = { held: true }, tailAnswer = { running: true, text: "" };
 globalThis.chrome = {
     runtime: {
         id: EXT, lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://${EXT}/${p}`,
@@ -28,7 +28,7 @@ globalThis.chrome = {
             return { ok: true, stdout: "" };
         },
     },
-    offscreen: { hasDocument: async () => true },
+    offscreen: { hasDocument: async () => { await onDocument?.(); return true; } },
     storage: {
         local: { get: async (k) => { await onLocal?.(k); return Object.fromEntries([k].flat().filter((x) => x in local).map((x) => [x, local[x]])); }, set: async () => {}, remove: async () => {} },
         sync: { get: async (d) => ({ ...(d ?? {}), chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", ...sync }), set: async () => {} },
@@ -44,6 +44,7 @@ const { pythonStarted, markPythonBridged, pythonRunBridged, deletePythonRun, evi
 const { taskAction, endTasks, openTasks, taskRowsOf } = await import("../src/sw/sw-tasks.ts");
 const { buildWorkerTools, grantRunPython } = await import("../src/sw/worker-tools.ts");
 const { runControllers, runInboxes, workerRunsStarting } = await import("../src/sw/sw-runs.ts");
+const { forgetOffscreen } = await import("../src/sw/sw-offscreen.ts");
 const { PY_LEASE_MS } = await import("../src/python/py-lease.ts");
 
 const OFFSCREEN = { id: EXT, url: `chrome-extension://${EXT}/offscreen.html` };
@@ -252,4 +253,20 @@ test("a cell stopped while it waits attached for the kernel leaves no mark", T, 
         assert.equal(run.sent("waits()").length, 0, "control: it was never sent");
         assert.deepEqual(await marked(run.runId), [false, false]);
     } finally { await run.done(); }
+});
+
+test("a cell stopped as the sandbox's document is looked up, before it is sent, leaves no mark", T, async () => {
+    const run = newRun();
+    let looked = 0;
+    try {
+        const mark = await markPythonBridged(run.runId);
+        forgetOffscreen();   // looked up once, then remembered
+        onDocument = () => { looked++; run.ctl.abort(); };
+        assert.match(await run.call("starts()", {}, { bridges: true, mark }), /turn was stopped/);
+        await mark.release();
+        await flush();
+        assert.ok(looked > 0, "control: the stop came in that wait");
+        assert.equal(run.sent("starts()").length, 0, "control: it was never sent");
+        assert.deepEqual(await marked(run.runId), [false, false]);
+    } finally { onDocument = null; await run.done(); }
 });

@@ -32,7 +32,7 @@ const { fetchCall } = await import("../src/sw/sw-ml-fetch.ts");
 const { hostAsks } = await import("../src/sw/sw-asks.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 const { runControllers, turnByRun, workerRunsStarting } = await import("../src/sw/sw-runs.ts");
-const { buildWorkerTools, dropWorkerTools, grantRunFetch, runFetchConsented, settleCellFetch, workerFetchCached } = await import("../src/sw/worker-tools.ts");
+const { buildWorkerTools, dropWorkerTools, grantRunFetch, runFetchConsented, workerFetchCached } = await import("../src/sw/worker-tools.ts");
 await (await import("../src/sw/sw-policies.ts")).policiesReady;
 
 const until = async (f, ms = 3000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await new Promise((r) => setTimeout(r, 5)); } };
@@ -63,10 +63,11 @@ for (const stop of [false, true]) test(`fetch_url ${stop ? "stopped while its pa
 
 for (const stop of [false, true]) test(`a cell's ml.fetch ${stop ? "stopped in the same wait leaves nothing there either" : "is kept there (control)"}`, async (t) => {
     const { runId, url } = newRun(t);
-    let stopped = false;
-    onConvert = async () => { stopped = stop; };
-    const data = { url, status: 200, ok: true, type: "html", contentType: "text/html", text: "<h1>Rows</h1>", typeByHeader: "html", typeByContent: "html", typeByExtension: null };
-    assert.ok(await settleCellFetch(runId, data, url, "markdown", () => stopped));
+    grantRunFetch(runId, url, false);
+    let stopped = false, converted = 0;
+    onConvert = async () => { converted++; stopped = stop; };
+    await fetchCall({ runId, realm: "full", step: { seq: 4 }, charge() {}, stopped: () => stopped }, [url, { format: "markdown" }]).catch(() => {});
+    assert.equal(converted, 1, "control: the page was fetched and read");
     assert.equal(workerFetchCached(runId, url) !== undefined, !stop);
 });
 
