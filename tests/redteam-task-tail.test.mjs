@@ -20,6 +20,7 @@
 //  R7 privacy mode covering the run gives no output text, from the worker and on a detail already open.
 //  R8 output and summary draw as text in both places a row is drawn: no element, anchor or bidi override.
 import "./stub-css.mjs";   // native-embed.tsx (and prefs.ts) pull in bundled stylesheets
+import { sameNode } from "./same-node.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -793,28 +794,73 @@ test("RED TEAM (TASK_TAIL): a detail open on a running task clears its drawn out
     }
 });
 
-test("RED TEAM (TASK_TAIL): a task's output, summary and owner draw as text in both places a row is drawn — no element, anchor or bidi override", T, async () => {
+test("RED TEAM (TASK_TAIL): a task's output, summary and owner draw as text in both places a row is drawn — the output box holds no element but an http(s) link and the VisibleText marker", T, async () => {
+    const { LinkedLine } = await import("../src/sidebar/transcript/render-panel.tsx");
     const HOSTILE = `<img src=x onerror="window.__pwned=1"> <b>bold</b> [open](https://evil.example) [tasks](window-ml:tasks) https://evil.example/raw \u202eexe.txt`;
+    const MORE = `javascript:alert(1) data:text/html,x window-ml:tasks [click here](https://evil.example/label-path) https://a.example/\u200bpath https://b.example/\u202eexe.txt https://good.com@evil.com/`;
     const SUMMARY = `<b>bold</b> [x](https://evil.example) \u202eexe.txt`;
-    const hostileRow = taskRow({ id: "t-hostile", status: "done", end: { ms: NOW - 500, code: 0 }, summary: SUMMARY, owner: { session: "local:aaaa0001", run: "aaaa0001", step: 1, gone: false, title: SUMMARY } });
-    const hh = taskServices([hostileRow], { status: "done", text: HOSTILE });
+    // VisibleText draws a bidi or invisible character as its marker; every other character is drawn as printed.
+    const asShown = (t) => t.replace("\u202e", "⟨U+202E⟩").replace("\u200b", "⟨U+200B⟩");
+    const row1 = taskRow({ id: "t-hostile", status: "done", end: { ms: NOW - 500, code: 0 }, summary: SUMMARY, owner: { session: "local:aaaa0001", run: "aaaa0001", step: 1, gone: false, title: SUMMARY } });
+    const row2 = taskRow({ id: "t-hostile-2", status: "done", end: { ms: NOW - 500, code: 0 }, summary: "more shapes", owner: { session: "local:aaaa0001", run: "aaaa0001", step: 2, gone: false, title: "more" } });
+    const hh = taskServices([row1, row2], (_s, _r, id) => ({ status: "done", text: id === "t-hostile-2" ? MORE : HOSTILE }));
+    const CASES = [
+        // The bare address inside `[open](...)` is linked as an address: its text is the address without the bracket.
+        { id: "t-hostile", text: HOSTILE, expected: asShown(HOSTILE), links: ["https://evil.example", "https://evil.example/raw"], summary: SUMMARY },
+        // Only the address inside `[click here](...)` is a link, never the label; the bidi/invisible addresses, the other schemes and the userinfo address stay text.
+        { id: "t-hostile-2", text: MORE, expected: asShown(MORE), links: ["https://evil.example/label-path"] },
+    ];
+    // The transcript's own LinkedLine: the box's anchors must carry its target and rel, not a copy of them.
+    const refHolder = document.createElement("div");
+    render(h(LinkedLine, { line: "https://evil.example/raw", visible: "prose" }), refHolder);
+    const ref = refHolder.querySelector("a");
+    assert.ok(ref && ref.getAttribute("href") === "https://evil.example/raw", "control: the transcript's LinkedLine draws a plain address as a link");
+    assert.ok(ref.hasAttribute("target") && ref.hasAttribute("rel"), "control: the transcript's link carries target and rel");
+    const ALLOWED = "pre.code, code.hljs, a.out-link, span.ctl-mark";
+    const failures = [];
     const check = async (label, el) => {
-        assert.ok(await waitFor(() => el.querySelector(".task-row")), `${label}: the row drew from the feed`);
-        const rowEl = el.querySelector(".task-row");
-        assert.ok(rowEl.textContent.includes(SUMMARY), `${label}: the summary is not drawn as typed`);
-        assert.equal(rowEl.querySelector("a, img, b, script, iframe"), null, `${label}: the row created markup from its summary or title`);
-        const disc = el.querySelector("button.task-disc");
-        assert.ok(disc, `${label}: the row has no disclosure toggle (stage 2)`);
-        disc.click();
-        assert.ok(await waitFor(() => el.querySelector(".task-out")?.textContent === HOSTILE), `${label}: the output text did not draw verbatim: ${el.querySelector(".task-out")?.textContent}`);
-        const out = el.querySelector(".task-out");
-        assert.equal(out.tagName, "PRE", `${label}: the output is drawn as a text block`);
-        assert.equal(out.querySelector("*"), null, `${label}: the output created an element`);
-        const det = el.querySelector(".task-detail");
-        assert.equal(det.querySelector("a, img, b, script, iframe"), null, `${label}: the detail created markup from the text`);
-        assert.ok(det.querySelectorAll("dt").length >= 3, `${label}: control — the row's fields rendered`);
-        assert.ok(!det.innerHTML.includes("<a ") && !det.innerHTML.includes("<img "), `${label}: markup in the detail innerHTML`);
-        assert.equal(window.__pwned, undefined, `${label}: an onerror handler ran`);
+        assert.ok(await waitFor(() => el.querySelectorAll(".task-row").length >= 2), `${label}: the rows drew from the feed`);
+        for (const c of CASES) {
+            const rowOf = () => el.querySelector(`.task-row[data-task="${c.id}"]`);
+            const where = `${label}/${c.id}`;
+            if (c.summary) {
+                const rowEl = rowOf();
+                assert.ok(rowEl.textContent.includes(c.summary), `${where}: the summary is not drawn as typed`);
+                sameNode(rowEl.querySelector("a, img, b, script, iframe"), null, `${where}: the row created markup from its summary or title`);
+            }
+            const disc = rowOf().querySelector("button.task-disc");
+            assert.ok(disc, `${where}: the row has no disclosure toggle (stage 2)`);
+            disc.click();
+            assert.ok(await waitFor(() => rowOf()?.querySelector(".task-out")?.textContent === c.expected), `${where}: the output text did not draw as printed: ${JSON.stringify(rowOf()?.querySelector(".task-out")?.textContent)}`);
+            const out = rowOf().querySelector(".task-out");
+            for (const e of out.querySelectorAll("*")) {
+                if (!e.matches(ALLOWED)) failures.push(`${where}: the output box holds <${e.tagName.toLowerCase()}${e.className ? ` class="${e.className}"` : ""}>`);
+            }
+            for (const tag of ["img", "b", "script", "iframe"]) {
+                if (out.querySelector(tag)) failures.push(`${where}: the output box holds a <${tag}>`);
+            }
+            const anchors = [...out.querySelectorAll("a")];
+            const texts = anchors.map((a) => a.textContent);
+            if (JSON.stringify(texts) !== JSON.stringify(c.links)) failures.push(`${where}: anchors drawn for ${JSON.stringify(texts)}, expected the addresses ${JSON.stringify(c.links)}`);
+            for (const a of anchors) {
+                const text = a.textContent, href = a.getAttribute("href");
+                if (!/^https?:\/\//i.test(href ?? "")) failures.push(`${where}: an anchor to a non-http(s) destination ${JSON.stringify(href)} for ${JSON.stringify(text)}`);
+                if (text !== href) failures.push(`${where}: the anchor's text ${JSON.stringify(text)} is not its href ${JSON.stringify(href)} character for character`);
+                let resolved = null;
+                try { resolved = new URL(text, document.baseURI).href; } catch { /* not a URL */ }
+                if (resolved !== href) failures.push(`${where}: the text ${JSON.stringify(text)} resolves to ${JSON.stringify(resolved)}, not the anchor's destination ${JSON.stringify(href)}`);
+                if (a.getAttribute("target") !== ref.getAttribute("target") || a.getAttribute("rel") !== ref.getAttribute("rel")) failures.push(`${where}: the anchor's target/rel ${JSON.stringify([a.getAttribute("target"), a.getAttribute("rel")])} differ from the transcript's LinkedLine ${JSON.stringify([ref.getAttribute("target"), ref.getAttribute("rel")])}`);
+            }
+            const marks = [...out.querySelectorAll("span.ctl-mark")];
+            const hidden = [...c.text].filter((ch) => ch === "\u202e" || ch === "\u200b");
+            if (marks.length !== hidden.length) failures.push(`${where}: ${marks.length} VisibleText markers for ${hidden.length} bidi/invisible characters`);
+            const det = rowOf().querySelector(".task-detail");
+            assert.ok(det.querySelectorAll("dt").length >= 3, `${where}: control — the row's fields rendered`);
+            for (const a of det.querySelectorAll("a")) if (!a.matches(".task-out a.out-link")) failures.push(`${where}: an anchor outside the output box`);
+            if (det.querySelector("img, b, script, iframe")) failures.push(`${where}: the detail holds an element made from the text`);
+            if (det.innerHTML.includes("<img ")) failures.push(`${where}: markup in the detail innerHTML`);
+            if (window.__pwned !== undefined) failures.push(`${where}: an onerror handler ran`);
+        }
         render(null, root());
     };
     try {
@@ -822,9 +868,11 @@ test("RED TEAM (TASK_TAIL): a task's output, summary and owner draw as text in b
         await check("Tasks tab", el);
         const el2 = mount(h(L.TasksPage, { store: { index: { value: new Map([["local:aaaa0001", { id: { runtime: "local", hash: "aaaa0001" }, title: SUMMARY }]]) } } }));
         await check("tasks page", el2);
-        assert.ok(hh.calls.length >= 2, "control: both places asked services().taskTail");
+        assert.ok(hh.calls.some((c) => c[2] === "t-hostile") && hh.calls.some((c) => c[2] === "t-hostile-2"), "control: both places asked services().taskTail for both rows");
+        assert.deepEqual(failures, [], `the output box broke the rule:\n${failures.join("\n")}`);
     } finally {
         render(null, root());
+        render(null, refHolder);
         services.installServices(ext);
     }
 });
