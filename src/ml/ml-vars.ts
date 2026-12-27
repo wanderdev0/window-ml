@@ -13,6 +13,8 @@ import type { TableLike } from "../table/table-data";
 export const VARS_CALLS = ["get", "set", "keys", "delete"] as const;
 /** One of the members. */
 export type VarsCallName = typeof VARS_CALLS[number];
+/** The {@link VARS_CALLS} that change a name; the others only read. */
+export const VARS_CHANGES: readonly VarsCallName[] = ["set", "delete"];
 
 /** The most bytes one JSON value may be, as UTF-8 JSON. */
 export const VAR_JSON_BYTES = 8 * 1024 * 1024;

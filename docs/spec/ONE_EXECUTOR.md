@@ -178,6 +178,7 @@ names do (section 9 below), and `ml.vars` is for crossing between the two execut
   included. It is dropped when the script goes to the person, is stopped, or its sandbox gives no result. If the worker
   restarts under a running cell the buffer is lost, and the cell's next `ml.vars` call, or its result, names what was
   not kept.
+- **Privacy mode.** An exec that was covered at any moment stores no variable after it.
 - **Secrets.** What `get` and `keys` answer is faked as every value served to code is. A name's identity is the form
   shown to code: a name registered as a secret after the `set` is still reachable by the form `keys()` gives; and the
   escaped name in the refused-name sentence is shown as the escape, never the raw character. A script that passes a

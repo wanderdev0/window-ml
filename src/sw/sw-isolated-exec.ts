@@ -38,6 +38,7 @@ import { execSourceUrl } from "./sw-exec-task";
 import { TURN_STOPPED } from "./sw-call-dispatch";
 import { EXEC_FS_WRITES } from "./sw-current-mounts";
 import { PAGE_BUNDLE } from "./page-tool-text";
+import { VARS_CHANGES } from "../ml/ml-vars";
 
 /** What the worker binds in the isolated world: the pointer reads the script names, `ml.current` (or why not), and
  *  whether `ml.sh` is there (the script names it and the worker bound it to the step; its calls ride the channel). */
@@ -532,6 +533,12 @@ function watchAddress(tabId: number, onUrl: (url: string) => void): () => void {
     return () => { addressWatchers.delete(watcher); };
 }
 
+/** Does this call, as the script's world sent it, set or delete a variable (`ml.vars`)? */
+const changesVars = (req: unknown): boolean => {
+    const q = req as { op?: unknown; call?: unknown } | null | undefined;
+    return q?.op === "vars" && (VARS_CHANGES as readonly unknown[]).includes(q.call);
+};
+
 /**
  * Run an approved exec of a worker-built run in an isolated world, and shape what it returns as the page's exec does.
  * @param o the call: its tab, the document its route was decided for (it runs there or nowhere), its run, the approved source, the mechanism and why, the pointer reads it names, and
@@ -604,8 +611,6 @@ export async function runIsolatedExec(o: {
         if (c) wasCovered = true;
         return c;
     };
-    // Each call the script makes to the worker is judged by the run too, on both routes.
-    const judged = serve && (async (req: unknown): Promise<IsoAnswer> => await covered() ? { error: PRIVACY_REFUSAL } : serve(req));
     // And each console line, at its delivery: one chain a call, so the lines keep their order and none comes after the result.
     let lines: Promise<void> = Promise.resolve();
     const onStream = o.onStream && ((text: string, ts?: number): void => {
@@ -617,15 +622,19 @@ export async function runIsolatedExec(o: {
     const judge = (j: Promise<boolean>): void => { const done = j.then((c) => { if (c) wasCovered = true; }); changes = changes.then(() => done); };
     const unwatch = onPrivacyChange((s) => judge(runCoveredBy(s, o.runId, o.tabId)));
     const unwatchNav = watchAddress(o.tabId, (url) => judge(runCovered(o.runId, o.tabId, [url])));
+    // An exec that was covered at any moment leaves no name and stores no variable after it.
+    const keepsNames = async (): Promise<boolean> => { await covered(); await changes; return !wasCovered; };
     // A stop's end of the names, judged by the run before the world is asked and before what it answered is kept. Names a
     // covered moment touched are not kept, as the result is not.
     const endAtStop = async (end: () => Promise<NamesReport | undefined>): Promise<void> => {
         if (await covered()) return;
         const left = await end();
-        await covered();
-        await changes;
-        if (left && !wasCovered) await o.onNames?.(left);
+        if (left && await keepsNames()) await o.onNames?.(left);
     };
+    // Each call the script makes to the worker is judged by the run too, on both routes; one that changes a variable, by
+    // what decides its names.
+    const judged = serve && (async (req: unknown): Promise<IsoAnswer> =>
+        (changesVars(req) ? !await keepsNames() : await covered()) ? { error: PRIVACY_REFUSAL } : serve(req));
     const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.stopped ? { stopped: o.stopped } : {}), onCovered: () => { wasCovered = true; },
         // Undefined when the script had ended them itself: its own result brings them.
         ...(o.atStop ? { onNamesEnd: (end) => o.atStop!(() => endAtStop(end)) } : {}) };
