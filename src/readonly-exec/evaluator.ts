@@ -4,7 +4,7 @@
 import type { CurrentSnapshot } from "../agent/current-context";
 import { isEmbedding } from "../ml/embedding";   // by brand, as a table is; embedding.ts imports nothing
 import { isTable, isStoredTable, isFrozenTablePart, isEditableTable, READ_ONLY_TABLE } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
-import { NotInDialect, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
+import { NotInDialect, NOW_REFUSAL, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
 import { Node } from "./parser";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
@@ -665,6 +665,17 @@ export class Evaluator {
      *  not count, so a policy that never named the fact has no say over a call that sends one (docs/spec/POLICIES.md, "A
      *  call that sends the person's credential"). */
     credentialRead = false;
+    /** The instant a policy's `c.now` stands for, in {@link policyNow}'s form, which `evalPolicy` gives; undefined when the
+     *  caller gave none, and a compare with it is then refused. Never a field of `c`. */
+    now: string | undefined;
+    /** Whether this evaluation compared `now`, so its verdict holds for that instant only. */
+    nowRead = false;
+    /** Answer a policy's compare of the instant with a literal; both are in one form, so the text order is the time's. */
+    private clockHolds(root: unknown, node: Node): boolean {
+        if (this.now === undefined || root === undefined || root !== this.factsRoot) throw new NotInDialect(NOW_REFUSAL);
+        this.nowRead = true;
+        return this.applyBinary(node.op, this.now, node.at) as boolean;
+    }
     /** Strict facades, to whether one holds a `null` field anywhere beneath it (they are frozen, so it is fixed). */
     private nullBeneath = new WeakMap<object, boolean>();
     /** Note a `null` field a builtin or a constructor takes out of the call wholesale (`JSON.stringify(c)`,
@@ -1209,6 +1220,8 @@ export class Evaluator {
                     const l: any = yield* this.eval(node.left, scope), r: any = yield* this.eval(node.right, scope);
                     return this.applyBinary(node.op, l, r);
                 }
+                // `c.now < "<instant>"` in a policy: policy-time.ts writes this node when a policy is parsed, no parser does.
+                case "Clock": return this.clockHolds(yield* this.eval(node.obj, scope), node);
                 case "Cond": return (yield* this.eval(node.cond, scope)) ? yield* this.eval(node.cons, scope) : yield* this.eval(node.alt, scope);
                 // The chain result is CONSUMED here (not another chain link) → unwrap a short-circuit to undefined.
                 case "Member": { const v = yield* this.readMember(node, scope); return v === SHORT ? undefined : v; }
