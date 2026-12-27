@@ -8,6 +8,7 @@
 // the shape; this file probes what a cell must not get from the member and what a refused try must not leave.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { createRequire } from "node:module";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 
@@ -297,8 +298,12 @@ test("RED TEAM (ml.tasks.tail j): bad arguments read the survey's codes and mess
 test("RED TEAM (ml.tasks.tail k): a refused try's tails leave nothing behind that changes what the approved run's wait gets", async () => {
     // control: the approved cell, waiting from the start
     const a = run(), tA = task(a), ca = open(a);
+    // The task ends once the wait is open, which the cell's own signal shows: an end before it goes to the inbox first.
+    const cellSignal = wireCell(ca.handle).signal, before = getEventListeners(cellSignal, "abort").length;
     const pa = call(a, ca, "tasks.wait", tA.id);
-    await settle();
+    let answered = false;
+    void pa.then(() => { answered = true; });
+    while (!answered && getEventListeners(cellSignal, "abort").length === before) await settle(1);
     await tA.end({ text: "the answer", result: null });
     const wa = await pa;
     assert.equal(wa.error, undefined, `control: the approved wait is answered: ${JSON.stringify(wa)}`);
