@@ -1635,6 +1635,53 @@ html[data-calm] .appr-note svg { color: inherit; }
 .astep-approve .ask-facts dd, .astep-ask-done .ask-facts dd { margin: 0; color: var(--fg); font-family: var(--mono); overflow-wrap: anywhere; }
 .astep-approve .ask-facts dd.said { font-family: inherit; }
 .astep-approve .ask-facts .warn dd, .astep-ask-done .ask-facts .warn dd { color: var(--notice); }
+/* THE CALL ITSELF, a fetch's method and address: the card's subject, on a ground of its own. The ground reaches past the
+   text into the card's padding, so the address keeps the width its host rule was measured at (`PLAIN_ORIGIN_MAX`). */
+.astep-approve .ask-call { column-gap: 0; }
+.astep-approve .ask-call > div:first-child > :is(dt, dd) { background: color-mix(in srgb, var(--fg) 7%, transparent); padding-block: 6px; margin-bottom: 2px; }
+.astep-approve .ask-call > div:first-child > dt { margin-left: -6px; padding: 6px 10px 6px 6px; border-radius: 6px 0 0 6px; color: var(--fg); font-family: var(--mono); font-weight: 700; align-items: flex-start; }
+.astep-approve .ask-call > div:first-child > dd { margin-right: -6px; padding-right: 6px; border-radius: 0 6px 6px 0; }
+.astep-approve .ask-call > div:not(:first-child) > dt { padding-right: 10px; }
+/* A fact that is an object or an array, as the panel's JSON tree at the list's own size. */
+.astep-approve .ask-facts dd.tree .jt-row, .astep-ask-done .ask-facts dd.tree .jt-row { font-size: 1em; }
+/* A tree takes the card's whole width, under its name: beside it, a key breaks letter by letter at 246 px. How many
+   entries a closed node holds is in its preview's braces already, so the count after it is left out here. */
+.astep-approve .ask-facts dd.tree, .astep-ask-done .ask-facts dd.tree { grid-column: 1 / -1; padding-inline-start: 4px; min-width: 0; }
+.astep-approve .ask-facts dd.tree .jt-hidden, .astep-ask-done .ask-facts dd.tree .jt-hidden { display: none; }
+/* The fold's header starts where the card's text does. */
+.astep-approve .ask-details .disc-head { margin-left: -3px; font-size: 0.82em; color: var(--fg-dim); }
+/* A card's title is the lead-in to its call, not its subject. */
+.astep-approve.ask > .appr-ask { font-size: 0.84em; color: var(--fg-dim); }
+.astep-approve.task-ask-card > .appr-ask { color: var(--fg); font-weight: 600; }
+/* Read by a screen reader, not drawn. */
+.appr-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The time an ask has left (time-left.tsx). Its width is held, so neither the words nor the ring moves a button. */
+.appr-time { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; color: var(--fg-dim); font-size: 0.8em; font-variant-numeric: tabular-nums; white-space: nowrap; border-radius: 4px; }
+.appr-time:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+.appr-time .task-ask-left { min-width: 10ch; color: inherit; font-size: 1em; }
+/* The countdown ring of a waiting ask's time left: a track circle and the arc that empties over it. */
+.appr-ring { width: 14px; height: 14px; flex: none; transform: rotate(-90deg); fill: none; stroke-width: 2; }
+/* The countdown ring's full circle, faint, under the arc. */
+.appr-ring-track { stroke: color-mix(in srgb, currentColor 22%, transparent); }
+/* The countdown ring's arc: the share of the wait still ahead. */
+.appr-ring-arc { stroke: currentColor; }
+.appr-time.near { color: var(--fg); }
+.appr-time.near .appr-ring-arc { stroke: var(--warn); }
+.appr-time.near .appr-ring-track { stroke: color-mix(in srgb, var(--warn) 28%, transparent); }
+.appr-time-line { display: flex; justify-content: flex-end; }
+/* Where the row cannot hold the words and both answers, the time takes a line of its own above them, so the answers
+   stay together on one. The widths are the row's: 320 with a mouse's buttons, 360 with a finger's. */
+.astep-approve .appr-row:has(> .appr-time) { container-type: inline-size; }
+@container (max-width: 319px) {
+    .appr-row > .appr-time { order: -1; flex: 1 0 100%; }
+    .appr-row > .appr-info { margin-inline-end: auto; }
+    .appr-row > .sp { display: none; }
+}
+@media (pointer: coarse) { @container (max-width: 359px) {
+    .appr-row > .appr-time { order: -1; flex: 1 0 100%; }
+    .appr-row > .appr-info { margin-inline-end: auto; }
+    .appr-row > .sp { display: none; }
+} }
 /* A step's answered ml.sh calls (sh-calls.tsx): a footer that says how many and how they went, opening to a row per call,
    each opening to the command and every fact. Both levels are the panel's one Disclosure. */
 .shcalls { margin: 6px 0 4px; font-size: 0.86em; }

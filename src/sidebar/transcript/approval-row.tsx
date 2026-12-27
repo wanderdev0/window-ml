@@ -4,6 +4,7 @@
 
 import { VisibleText } from "../visible-text";
 import { useState, useRef } from "preact/hooks";
+import type { ComponentChildren } from "preact";
 import { Dialog } from "../dialog";
 import { IconInfo, IconChevron } from "../icons";
 import { cursorTipOn } from "../ui-kit";
@@ -80,12 +81,16 @@ export function approvalMechanics({ grants, arrival, always, filesRule, tool, re
  * to something you read once. A dialog costs nothing until it is asked for and nothing after it is dismissed. The
  * control is deliberately not a warning colour: nothing is wrong, there is simply more to know.
  */
-export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, filesRule, rest, tips, held: heldBy, own = false, wait, guard, tool, render }: { grants: boolean; decide: (ok: boolean, persist?: boolean, feedback?: string) => void; arrival?: "ask" | "deny"; dismissOnly?: boolean;
+export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, filesRule, rest, tips, held: heldBy, own = false, wait, guard, tool, render, clock, also }: { grants: boolean; decide: (ok: boolean, persist?: boolean, feedback?: string) => void; arrival?: "ask" | "deny"; dismissOnly?: boolean;
     /** The program a third answer, "Always allow", lists in `shellRevealsAllow` before approving; absent draws no such answer. */
     always?: { program: string; allow: () => void };
     /** A hiding rule's card (`filesRuleAnswers`): Approve reads "This session", and "Always" (approve with `persist`) is
      *  drawn only where the card offers it. */
     filesRule?: { always: boolean };
+    /** Drawn beside the info control, at the far end from the answers: how long the ask still has ({@link TimeLeft}). */
+    clock?: ComponentChildren;
+    /** One more sentence for the info control's tip and dialog, the touch screen's way to what a tip says. */
+    also?: string;
     /** The call's tool name, for a tool whose answers have their own words ({@link approvalWords}). */
     tool?: string;
     /** The call as the worker drew it, for how many rules one answer takes. */
@@ -107,6 +112,7 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
     const [saying, setSaying] = useState(false);
     const note = useRef<HTMLTextAreaElement>(null);
     const lines = approvalMechanics({ grants, arrival, ...(always ? { always: always.program } : {}), ...(filesRule ? { filesRule } : {}), ...(tool ? { tool } : {}), ...(render ? { render } : {}) });
+    if (also) lines.push(also);
     const list = <ul class="appr-why-list">{lines.map((l) => <li key={l}>{l}</li>)}</ul>;
     const hold = useAnswerHold(own);
     const held = heldBy || hold.held;
@@ -127,6 +133,7 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
             <div class="appr-row" ref={hold.row}>
                 <button class="appr-info" aria-label="What these choices do" aria-haspopup="dialog" aria-expanded={why}
                     {...cursorTipOn(list)} onClick={() => setWhy(true)}><IconInfo /></button>
+                {clock}
                 <span class="sp" />
                 {/* DENY SPLITS, the way Continue does: the plain press is the common answer and stays one click, and
                     the chevron is where the rarer, wordier one lives. A bare refusal tells the model nothing, so it

@@ -5,6 +5,7 @@
 // the chat page, the phone). The card shows the call's resolved FACTS, never the script that computed them: approving a
 // script is not approving every call it can build (docs/spec/SHELL.md, "Approval").
 
+import { JsonNode, jtOpenSet } from "./json-tree";
 import type { AgentStep } from "../store";
 import { rev, focusMode, notTaken } from "../store";
 import { ARRIVAL_ASK, ARRIVAL_DENIED, type AskSite, type StepAsk } from "../../contract";
@@ -116,12 +117,35 @@ export function askLines(a: StepAsk): ShCardLine[] {
     return Object.entries(a.facts ?? {}).map(([label, v]) => ({ label, value: typeof v === "string" ? v : JSON.stringify(v) }));
 }
 
+/** How many rows of a folded fact's tree start open (`jtOpenSet`). */
+const TREE_ROWS = 8;
+
+/** The object or array a line's text is the JSON of, so it can be drawn as a tree; undefined for any other line. */
+function treeOf(l: ShCardLine, facts: Readonly<Record<string, unknown>> | undefined): object | undefined {
+    const v = facts && Object.hasOwn(facts, l.label) ? facts[l.label] : undefined;
+    return v && typeof v === "object" && Object.keys(v).length && JSON.stringify(v) === l.value ? v : undefined;
+}
+
+/** The class of a fetch's list whose first line is the call itself (its method and address), drawn as the card's subject. */
+export const callCls = (a: StepAsk, lines: ShCardLine[]): string =>
+    a.kind === "fetch" && typeof a.facts?.method === "string" && lines[0]?.label === a.facts.method ? "ask-call" : "ask-facts";
+
+/** The facts an ask's card keeps in sight, as its list. */
+export function ShownFacts({ a }: { a: StepAsk }) {
+    const lines = shownLines(a);
+    return <FactList lines={lines} cls={callCls(a, lines)} trees={a.facts} />;
+}
+
 /** An ask's lines as the card's definition list. The COMMAND line is not a fact: it is drawn above them as the code it is
  *  (a script as the lines it was written in, with a copy button), and a line with a `tip` explains itself on hover.
  *  @param lines the lines
  *  @param cls the list's class, so a surface can size it its own way
  *  @param skipCommand leave the command out, where the caller has drawn it already */
-export function FactList({ lines, cls = "ask-facts", skipCommand }: { lines: ShCardLine[]; cls?: string; skipCommand?: boolean }) {
+export function FactList({ lines, cls = "ask-facts", skipCommand, trees, folded }: { lines: ShCardLine[]; cls?: string; skipCommand?: boolean;
+    /** The facts the lines were made of: a line that is the JSON of an object or array among them is drawn as a tree. */
+    trees?: Readonly<Record<string, unknown>>;
+    /** The list is inside a fold: a tree may start with its deeper parts closed. Outside one, a tree draws every member. */
+    folded?: boolean }) {
     return (
         <ApprovalSurface.Provider value={true}>
             {skipCommand ? null : lines.filter((l) => l.command).map((l, i) => (
@@ -131,12 +155,14 @@ export function FactList({ lines, cls = "ask-facts", skipCommand }: { lines: ShC
                 </div>
             ))}
             <dl class={`ask-facts ${cls}`}>
-                {lines.filter((l) => !l.command).map((l, i) => (
+                {lines.filter((l) => !l.command).map((l, i) => { const tree = treeOf(l, trees); return (
                     <div key={i} class={l.warn ? "warn" : undefined}>
                         <dt>{l.warn ? <IconWarn /> : null}<VisibleText text={l.label} line /></dt>
-                        <dd class={[l.tip && "has-tip", l.said && "said"].filter(Boolean).join(" ") || undefined} {...(l.tip ? { tabIndex: 0, ...cursorTipPlain(visibleControls(l.tip)) } : {})}><VisibleText text={l.value} /></dd>
+                        <dd class={[l.tip && "has-tip", l.said && "said", tree && "tree"].filter(Boolean).join(" ") || undefined} {...(l.tip ? { tabIndex: 0, ...cursorTipPlain(visibleControls(l.tip)) } : {})}>
+                            {tree ? <JsonNode v={tree} inert {...(folded ? { opened: jtOpenSet(tree, TREE_ROWS) } : { allOpen: true })} /> : <VisibleText text={l.value} />}
+                        </dd>
                     </div>
-                ))}
+                ); })}
             </dl>
         </ApprovalSurface.Provider>
     );
@@ -155,7 +181,7 @@ export const shownLines = (a: StepAsk): ShCardLine[] => a.kind === "fetch" ? fol
  */
 export function AskDetails({ a }: { a: StepAsk }) {
     const { folded } = foldFacts(a.kind, a.facts);
-    return folded.length ? <div class="ask-details"><Disclosure label="Details"><FactList lines={folded} /></Disclosure></div> : null;
+    return folded.length ? <div class="ask-details"><Disclosure label="Details"><FactList lines={folded} trees={a.facts} folded /></Disclosure></div> : null;
 }
 
 /** The handlers that light a card's own box in the code while the pointer or focus is on the card. */
@@ -218,7 +244,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                 <div key={`leave-${a.id}`} class="astep-approve ask leaving" aria-hidden="true">
                     <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <VisibleText text={String(a.kind)} line />}</span>
                     {a.why ? <div class="appr-note"><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
-                    <FactList lines={shownLines(a)} />
+                    <ShownFacts a={a} />
                     <AnswerScope session={hash}><div class="ask-leave-row" inert><ApprovalRow grants={false} decide={() => {}} /></div></AnswerScope>
                 </div>
             ))}
@@ -240,7 +266,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                                     ? <PageAskFacts a={a} />
                                     : <>
                                         {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
-                                        <FactList lines={shownLines(a)} />
+                                        <ShownFacts a={a} />
                                         <AskDetails a={a} />
                                     </>}
                             </>}

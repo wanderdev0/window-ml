@@ -1,0 +1,44 @@
+// ask-design.gallery.tsx — the gallery's entry for a fetch's approval card, a running step's and a detached cell's, with its time left set from now.
+
+import { render } from "preact";
+import { AskList } from "../sidebar/transcript/ask-card";
+import { TaskAskDeck, type TimeAt } from "../sidebar/transcript/task-ask-deck";
+import type { GalleryEntry } from "./gallery-entry";
+
+/** A plain GET as the worker sends it. */
+const FACTS = { kind: "fetch", url: "https://example.com/a?b=c", host: "example.com", method: "GET", credentials: false, rendered: false, interactive: false, effects: [{ op: "read", res: { kind: "net", host: "example.com" } }] };
+
+/** What a variant sets: which card, the seconds left of a five minute wait, facts laid over the plain ones, and where the time stands. */
+interface Props { card: "step" | "cell"; left?: number; facts?: Record<string, unknown>; timeAt?: TimeAt }
+
+let draws = 0;   // state: plumbing — numbers each draw of the gallery entry
+
+/** Draw one card. Each draw has a run id of its own, so no hold or clock carries over between variants. */
+function draw(el: HTMLElement, p: Props): void {
+    const n = ++draws, hash = `ask-design-${n}`, now = Date.now(), expiresAt = now + (p.left ?? 290) * 1000;
+    const id = `a${String(n).padStart(24, "0")}`;
+    const ask = { id, kind: "fetch", state: "pending", raisedAt: expiresAt - 300_000, facts: { ...FACTS, ...p.facts } };
+    render(p.card === "cell"
+        ? <TaskAskDeck key={n} hash={hash} live timeAt={p.timeAt} asks={[{ ...ask, state: "pending", expiresAt, task: { id: "t1", step: 3, localStep: 2, seq: 7, detachedAt: now - 60_000 } }]} />
+        : <AskList key={n} hash={hash} live st={{ step: 3, seq: 3, tool: "exec", pending: true, asks: [ask] } as never} />, el);
+}
+
+/** The gallery's fetch approval card, in each state its design is looked at. */
+export const gallery: GalleryEntry[] = [{
+    id: "fetch-ask-card",
+    title: "A fetch's approval card",
+    summary: "A running step's fetch ask and a detached cell's, with the time left",
+    groups: ["approval"],
+    props: { card: "step" },
+    variants: {
+        "running step": { card: "step" },
+        "detached cell": { card: "cell" },
+        "detached cell, last minute": { card: "cell", left: 42 },
+        "detached cell, time above the answers": { card: "cell", timeAt: "line" },
+        "facts in sight": { card: "step", facts: { method: "POST", headers: { "x-team": "a\u200bb", accept: "application/json" }, effects: [{ op: "write", res: { kind: "net", host: "example.com" } }] } },
+    },
+    mount(el, props) {
+        draw(el as HTMLElement, props as unknown as Props);
+        return { update: (p) => draw(el as HTMLElement, p as unknown as Props), destroy: () => render(null, el as HTMLElement) };
+    },
+}];

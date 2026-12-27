@@ -17,7 +17,8 @@ import { VisibleText } from "../visible-text";
 import { visibleControls } from "../../agent/security";
 import { services } from "../services";
 import { afterOwnAnimations } from "../after-animations";
-import { AskDetails, FactList, shownLines } from "./ask-card";
+import { AskDetails, ShownFacts } from "./ask-card";
+import { TimeLeft } from "./time-left";
 import { AnswerScope } from "./answer-scope";
 import { IconWarn } from "../icons";
 import { scrollToStepSeq } from "./step-scroll";
@@ -26,6 +27,9 @@ import {
     type HeldTaskAsk,
 } from "../../task-asks";
 import { DECK_INPUT_HOLD_MS, deckAccepts, deckDue, deckOpen, deckOrder, deckTimeLeft, deckWake, type DeckFront } from "../../task-ask-deck";
+
+/** Where a card draws its time left. */
+export type TimeAt = "row" | "line";
 
 /** One run's deck, as the panel last drew it. Nothing here outlives a reload that the worker's events cannot rebuild:
  *  with no entry, the deck starts from `deckOrder(asks, undefined)`, and its first card is held like any other. */
@@ -77,7 +81,9 @@ const frontOf = (st: DeckState): DeckFront => ({ askId: st.shownAsk ?? "", chang
  * @param hash the run
  * @param live whether the run is live on this surface
  */
-export function TaskAskDeck({ asks, hash, live }: { asks: readonly HeldTaskAsk[]; hash: string; live: boolean }) {
+export function TaskAskDeck({ asks, hash, live, timeAt = "row" }: { asks: readonly HeldTaskAsk[]; hash: string; live: boolean;
+    /** Where the time left stands: on the answers' row, or (a layout kept for the gallery) on a line above it. */
+    timeAt?: TimeAt }) {
     void rev.value;   // an answer here (`decidedSteps`), a move, a timer: all redraw through `rev`
     // The deck's last draw, and (in the calm view) that draw held on screen while the deck folds away after its last card goes.
     const last = useRef<DeckFrame | null>(null);   // state: ui — the last frame drawn, for the exit
@@ -108,7 +114,7 @@ export function TaskAskDeck({ asks, hash, live }: { asks: readonly HeldTaskAsk[]
         last.current = null;
         if (calm && prev && prev.hash === hash && !exit.current) exit.current = prev;
         const f = exit.current;
-        return f ? <DeckView f={f} move={() => {}} calm={calm} leaving onGone={gone} /> : null;
+        return f ? <DeckView f={f} move={() => {}} calm={calm} timeAt={timeAt} leaving onGone={gone} /> : null;
     }
     exit.current = null;
     if (!st) st = { changedAt: -Infinity, byPerson: false, waiting: new Map(), foot: [], live: "" };
@@ -150,7 +156,7 @@ export function TaskAskDeck({ asks, hash, live }: { asks: readonly HeldTaskAsk[]
 
     const f: DeckFrame = { hash, shown, i, count: order.length, foot: [...st.foot], live: st.live, now, held, changedAt: st.changedAt, swap: st.swapAsk === shown.id, byPerson: st.byPerson };
     last.current = f;
-    return <DeckView f={f} move={move} calm={calm} />;
+    return <DeckView f={f} move={move} calm={calm} timeAt={timeAt} />;
 }
 
 /** What the last draw of the deck showed, for telling a card that REPLACED another from one that was only redrawn. */
@@ -178,7 +184,7 @@ function outgoingCopy(card: HTMLElement, back: boolean): HTMLElement {
  * removed when its own animation ends ({@link afterOwnAnimations}). At most one is mounted: a newer swap replaces it. The deck's height eases from what it was
  * to what it is over the same beat. Reduced motion draws none of it.
  */
-function DeckView({ f, move, calm, leaving, onGone }: { f: DeckFrame; move: (to: number) => void; calm: boolean; leaving?: boolean; onGone?: () => void }) {
+function DeckView({ f, move, calm, timeAt, leaving, onGone }: { f: DeckFrame; move: (to: number) => void; calm: boolean; timeAt: TimeAt; leaving?: boolean; onGone?: () => void }) {
     const cardEl = useRef<HTMLDivElement | null>(null);   // state: plumbing — the shown card's element, copied when it is replaced
     const prev = useRef<Shown | null>(null);   // state: plumbing — what the last draw showed
     const pending = useRef<{ copy: HTMLElement; from: number } | null>(null);   // state: plumbing — the copy and the deck's height taken in this draw, placed after the commit
@@ -218,7 +224,7 @@ function DeckView({ f, move, calm, leaving, onGone }: { f: DeckFrame; move: (to:
     return (
         <CardDeck cls="task-ask-deck" index={f.i} count={f.count} onMove={move} label="Calls from earlier cells waiting for you"
             prevLabel="Previous call waiting" nextLabel="Next call waiting" headIn leaving={leaving} onGone={onGone}>
-            <DeckCard key={f.shown.id} a={f.shown} hash={f.hash} now={f.now} held={f.held} own={f.byPerson} swap={f.swap} cardRef={cardEl} i={f.i} count={f.count} move={move} />
+            <DeckCard key={f.shown.id} a={f.shown} hash={f.hash} now={f.now} held={f.held} own={f.byPerson} swap={f.swap} cardRef={cardEl} i={f.i} count={f.count} move={move} timeAt={timeAt} />
             {f.foot.length ? <div class="task-ask-deck-foot">{f.foot.map((x) => <div key={x.id}>{x.text}</div>)}</div> : null}
             <span class="task-ask-deck-live" aria-live="polite">{f.live}</span>
             {leaving ? null : <DeckClock hash={f.hash} shown={f.shown} held={f.held} changedAt={f.changedAt} drawnAt={f.now} />}
@@ -226,8 +232,8 @@ function DeckView({ f, move, calm, leaving, onGone }: { f: DeckFrame; move: (to:
     );
 }
 
-/** The shown card: the deck's head ("i of m" with its arrows, at two or more cards; part of the card, so a copy of the card carries its own count), header, the subline with its link to the detaching step, the facts, time left, expiry, answers. */
-function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { a: HeldTaskAsk; hash: string; now: number; held: boolean; own: boolean; swap: boolean; cardRef: { current: HTMLDivElement | null }; i: number; count: number; move: (to: number) => void }) {
+/** The shown card: the deck's head ("i of m" with its arrows, at two or more cards; part of the card, so a copy of the card carries its own count), header, the subline with its link to the detaching step, the facts, and the answers with the time left beside them. */
+function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move, timeAt }: { timeAt: TimeAt; a: HeldTaskAsk; hash: string; now: number; held: boolean; own: boolean; swap: boolean; cardRef: { current: HTMLDivElement | null }; i: number; count: number; move: (to: number) => void }) {
     const seq = taskSeqOf(a)!;
     const open = deckOpen(deckDue(a.expiresAt), now);
     const left = deckTimeLeft(a.expiresAt, now);
@@ -235,6 +241,10 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
     const sub = taskAskSubline(a, now);
     const stepText = `step ${a.task.localStep}`;
     const at = sub.indexOf(stepText);
+    // The subline's second sentence says what the header says: kept for a screen reader, not drawn.
+    const cut = sub.indexOf(". It kept running"), seen = cut < 0 ? sub : sub.slice(0, cut + 1), more = cut < 0 ? "" : sub.slice(cut + 1);
+    const expiryId = `task-ask-expiry-${a.id}`;
+    const clock = open && left ? <TimeLeft key={a.id} raisedAt={a.raisedAt} expiresAt={a.expiresAt} now={now} left={left} sentence={expiry ?? undefined} describedBy={expiry ? expiryId : undefined} /> : null;
     const reveal = (e: MouseEvent): void => {
         e.preventDefault();
         const st = sessionMap.get(hash)?.steps?.find((s) => s.step === a.task.step);
@@ -262,17 +272,19 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
             {count > 1 ? <DeckHead index={i} count={count} go={(to) => { if (to >= 0 && to < count && to !== i) move(to); }} prevLabel="Previous call waiting" nextLabel="Next call waiting" cls="task-ask-deck" /> : null}
             <span class="appr-ask">{TASK_ASK_HEADER}</span>
             <span class="task-ask-sub">
-                {at < 0 ? sub : <>{sub.slice(0, at)}<a href="#" class="task-ask-step-link" onClick={reveal}>{stepText}</a>{sub.slice(at + stepText.length)}</>}
+                {at < 0 ? seen : <>{seen.slice(0, at)}<a href="#" class="task-ask-step-link" onClick={reveal}>{stepText}</a>{seen.slice(at + stepText.length)}</>}
+                {more ? <span class="appr-unseen">{more}</span> : null}
             </span>
             {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
-            <FactList lines={shownLines(a)} />
+            <ShownFacts a={a} />
             <AskDetails key={`details-${a.id}`} a={a} />
             <CellExcerpt key={a.id} a={a} hash={hash} />
-            {open && left ? <span class="task-ask-left">{left}</span> : null}
-            {expiry ? <span class="task-ask-expiry">{expiry}</span> : null}
+            {/* With the clock drawn the sentence is its tip and description; with no answers left it is the card's own line. */}
+            {expiry ? <span id={expiryId} class={`task-ask-expiry${clock ? " appr-unseen" : ""}`}>{expiry}</span> : null}
+            {timeAt === "line" && clock ? <div class="appr-time-line">{clock}</div> : null}
             <AnswerScope session={hash}>
             {open
-                ? <ApprovalRow grants={false} tips={TASK_ASK_TIPS} held={held} own={own} guard={guard}
+                ? <ApprovalRow grants={false} clock={timeAt === "row" ? clock : undefined} also={expiry ?? undefined} tips={TASK_ASK_TIPS} held={held} own={own} guard={guard}
                     decide={(ok, _persist, feedback) => answer(ok, feedback)}
                     rest={services().answersRest?.(hash) === true
                         ? { label: `Deny the rest of step ${a.task.localStep}'s cell`, answer: () => answer(false, undefined, true) }
