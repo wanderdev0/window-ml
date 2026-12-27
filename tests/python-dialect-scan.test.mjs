@@ -126,6 +126,16 @@ row("the longest text a fetch answers is read once by every text method in one c
     assert.deepEqual([r.ask, r.err, r.ran], ["", "", String(WIRE_VALUE_CAP)]);
 });
 
+row("a file of 9.9 MB is read and scanned at the dearest rate, one of 24 MB read and searched once; past 10 MB and 26 MB they ask", async () => {
+    const at = "/tmp/ml-scan-file.txt";
+    for (const [mb, call, runs] of [[9.9, 's.replace("b", "cc")', true], [10.1, 's.replace("b", "cc")', false], [24, 's.find("b")', true], [26, 's.find("b")', false]]) {
+        py.runPython(`open(${JSON.stringify(at)}, "w").write("a" * ${mb * 1e6 | 0}) and None`);
+        const r = await once(`from pathlib import Path\ns = Path(${JSON.stringify(at)}).read_text()\nx = ${call}\ndel x, s\n1`);
+        assert.deepEqual([r.err, r.ask === "", /budget/.test(r.ask)], ["", runs, !runs], `${mb} MB, ${call}: ${r.ask}`);
+    }
+    py.runPython(`import os; os.remove(${JSON.stringify(at)})`);
+});
+
 // --- a read that is not a direct call ---
 
 const ASKS = {

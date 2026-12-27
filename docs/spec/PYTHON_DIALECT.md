@@ -195,6 +195,8 @@ container that reads its whole receiver or argument (`find`, `split`, `replace`,
 `set.update`, …) spends steps in proportion to that length. How many characters or items one step pays for is measured
 per method (`SCAN_ITEMS_PER_STEP`, `src/python/python-dialect-scan.ts`). Only a direct call can be charged, so the same
 method read any other way (`f = s.find`, `s.find(*a)`) asks.
+A file's read is charged too, so (measured 2026-12-27) a cell reads a file and makes the dearest single scan of it up to
+10 MB, or one `find` up to about 24 MB; past that it asks.
 
 Not charged by length, because the gate judges a call before it runs and an operator never reaches it: a built-in or a
 method that goes through an iterator (`",".join(map(str, xs))`, `list(...)`, `sum(...)`), how deep a comparison goes into
