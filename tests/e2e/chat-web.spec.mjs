@@ -8733,3 +8733,32 @@ test("a runtime restart that lost the person's answer brings the answers of the 
     expect(errors).toEqual([]);
     await page.close();
 });
+
+// --- the line under the composer at a narrow width ---
+
+test("a narrow composer draws no keyboard hint and keeps its counts on one line, and a wide one keeps the hint whole", async () => {
+    const hash = "f0110413", key = `laptop:${hash}`;
+    for (const vp of [PHONE, { width: 761, height: 800 }, { width: 1100, height: 800 }]) {
+        // A mouse throughout: a touch screen's phone layout drops the hint by itself.
+        const { page, errors } = await open(vp);
+        await page.evaluate(([k, h]) => globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash: h }, kind: "chat", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Long count" }), [key, hash]);
+        const emit = (e) => page.evaluate(([k, h, ev]) => globalThis.__chatFake.emit(k, { id: `${h}-0`, ts: Date.now(), save: true, session: { hash: h, turn: 0 }, ...ev }), [key, hash, e]);
+        await emit({ kind: "chat", streaming: false, request: { model: "a-cloud-model", extend: null, messages: [{ role: "user", content: "hello" }], images: null, toolIds: null, schema: false, think: null, maxTokens: null }, config: { system: null, model: "a-cloud-model", think: null, schema: false, toolIds: null, maxTokens: null, save: true } });
+        await emit({ kind: "chat-result", model: "a-cloud-model", content: "hi", extend: null, reasoning: null, sources: null, structured: false, usage: { promptTokens: 1180000, completionTokens: 30000, totalTokens: 1210000 } });
+        await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+        const foot = page.locator(".composer-foot");
+        await expect(foot.locator(".usage-total")).toContainText("tok");
+        // The counts one line high: a count broken in two makes its group twice this.
+        const tall = () => foot.locator(".run-stats, .usage-gauge").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)).filter((h) => h > 24));
+        const at = `${vp.width}px`;
+        await expect(foot.locator(".run-stats, .usage-gauge")).toHaveCount(2);
+        await expect.poll(tall, { message: at }).toEqual([]);
+        const hint = foot.locator(".chint");
+        if (vp.width === 1100) {
+            await expect(hint).toBeVisible();
+            expect(await hint.evaluate((e) => e.scrollWidth - e.clientWidth), `${at}: the whole hint`).toBeLessThanOrEqual(0);
+        } else await expect(hint, at).toBeHidden();
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});

@@ -1429,6 +1429,13 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    keyboard is advice about a keyboard that is not there. */
 .chat.phone .chint { display: none; }
 
+/* A narrow composer under a mouse (a compact window, or a narrow column beside the list): the hint would be cut and the
+   counts squeezed onto two lines, so it goes there too. 540px is what the whole hint takes beside long counts and a
+   spend figure. Every count stays on one line at any width. */
+.chat .composer-foot { container: composer-foot / inline-size; }
+.chat .composer-foot :is(.rstat, .usage-total, .usage-pct) { white-space: nowrap; }
+@container composer-foot (max-width: 539px) { .chat .composer-foot .chint { display: none; } }
+
 /* THE RULE ABOUT WHAT HIDES. Anything you go LOOKING for stays put; only what belongs to a thing you are reading
    arrives with the pointer. A message's time and copy are the second kind (above); the composer's counters are the
    first, quiet but there. */
