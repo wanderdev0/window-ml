@@ -24,6 +24,7 @@ import type { ElementContext } from "../contract/contract-run";
 import type { DebugMode } from "../contract/contract-config";
 import { eventSession, pageMayWrite, withoutPageCuts, type WorkerClaim } from "../event-admission";
 import { cardFocusGate } from "./card-focus-gate";
+import { personField, watchPersonField } from "./person-field";
 import { answerShotRects, pageShotGate, clickHideGate, sheetText, fromWorker, HOST_STYLE, type ShotRoots } from "./shell-shot";
 import { setHostHidden } from "../dom/host-hide";
 import { topLayerKeeper, browserTopLayerDoc, browserClock } from "./shell-top-layer";
@@ -916,7 +917,10 @@ const shot = pageShotGate(pageShotSurface);
 /** The worker's hide around each trusted click (sw-cdp.ts `cdpClick`), one bounded hold per click. */
 const clickShot = clickHideGate(heldBy);
 /** The worker's hold on the card's own ask for the focus, while it sends a trusted click or type. */
-const cardFocus = cardFocusGate(() => toApp({ __mlCardFocusFree: true }));
+const cardFocus = cardFocusGate(() => toApp({ __mlCardFocusFree: true }), (held) => toApp({ __mlCardInputHeld: held }));
+/** Whether the page's focus is in a field the person is using: the card's own ask leaves it there. */
+const personAt = personField(() => document.activeElement, () => cardFocus.held());
+watchPersonField(personAt);
 chrome.runtime.onConnect?.addListener((port) => cardFocus.onConnect(port));
 
 function onWindowMessage(e: ChannelMessage): void {
@@ -1268,7 +1272,7 @@ function fromApp(d: any): void {
     // extension frame — so the keyboard gate stays unforgeable.
     // "approval" is the card's own ask, put off while the worker types or clicks; `true` is a person's press (Steer).
     if (d.__mlSidebarCardFocus && frame) {
-        if (d.__mlSidebarCardFocus === "approval" && cardFocus.putOff()) return;
+        if (d.__mlSidebarCardFocus === "approval" && (cardFocus.putOff() || (!cardHasFocus() && personAt.theirs()))) return;
         // REMEMBER the page element that has the focus, so that the approval's end can hand it back; the bare body/root
         // is nothing to hand back to. A card that already has the focus keeps what it took it from.
         if (!cardHasFocus()) {
@@ -1276,7 +1280,8 @@ function fromApp(d: any): void {
             cardBorrowedFocus = active && active !== document.body && active !== document.documentElement
                 && !(typeof active.closest === "function" && active.closest("#ml-sb-card"))
                 ? { el: active, person: d.__mlSidebarCardFocus !== "approval" } : null;
-        }
+        } else if (keyedFrom && d.__mlSidebarCardFocus !== "approval") cardBorrowedFocus ??= { el: keyedFrom, person: true };
+        keyedFrom = null;
         if (cardBorrowedFocus && typeof d.of === "string") cardBorrowedFocus.of = d.of;
         try { frame.focus(); } catch { /* ignore */ }
         return;
@@ -1603,6 +1608,8 @@ function showStartAsk(runId: string): void {
     if (cardReady && frame) toApp({ __mlShowRun: { hash: runId } });
     else showRunPending = runId;   // flushed on the app's ready
 }
+// state: ui — the page's element the command shortcut took the focus from, until the app says whether it is at an approval
+let keyedFrom: HTMLElement | null = null;
 function openComposer(ctx: ElementContext | null = null): void {
     if (!hudActive()) return;
     // A Commander run always has python_exec, so start Pyodide while the person is still typing (see the
@@ -1611,7 +1618,10 @@ function openComposer(ctx: ElementContext | null = null): void {
     try { chrome.runtime.sendMessage({ type: "USER_PYTHON_PREWARM", payload: { trigger: "commander" } }).catch(() => { /* no worker */ }); } catch { /* context gone */ }
     if (!cardHost) mountCard();
     if (cardReady && frame) {
-        toApp({ __mlSidebarComposer: "open" });
+        // The shortcut goes to an approval that waits on the card, if one does (`cardKeyTaken`), else to the command bar.
+        const at = document.activeElement;
+        keyedFrom = !ctx && !cardHasFocus() && at instanceof HTMLElement && at !== document.body && at !== document.documentElement ? at : null;
+        toApp({ __mlSidebarComposer: ctx ? "open" : "key" });
         if (ctx) toApp({ __mlComposerElement: ctx });
         try { frame.focus(); } catch { /* ignore */ }
     } else { composerPendingOpen = true; composerPendingCtx = ctx; }   // flushed on the app's `ready`
