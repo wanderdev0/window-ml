@@ -412,10 +412,10 @@ test("the room of the rendered/raw switch is held on a file that has none, so pr
     await openStepping("m.txt");
     const ctl = () => dialog().querySelector(".chat-overlay-ctl");
     assert.equal(ctl().firstElementChild.getAttribute("aria-hidden"), "true");
-    assert.equal(ctl().children.length, 2);
+    assert.equal(ctl().children.length, 3);
     await click(nextBtn());
     await until(() => ctl().querySelector(".chat-preview-seg"));
-    assert.equal(ctl().children.length, 2, "the switch takes the same place");
+    assert.equal(ctl().children.length, 3, "the switch takes the same place");
     sameNode(ctl().querySelector(".chat-preview-segroom"), null);
 });
 
