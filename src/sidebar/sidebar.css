@@ -966,10 +966,14 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .py-env .test-btn { align-self: auto; margin: 8px 4px; }
 .py-env-ok { color: var(--fg-dim); font: 0.85em var(--mono); }
 .py-env-err { color: var(--err); font-size: 0.85em; }
-.test-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; }
-.test-row { display: flex; align-items: center; gap: 7px; font-size: 0.92em; min-width: 0; position: relative; }
+/* Two roles to a line. Each row takes the grid's own tracks (mark, name of the role, model), so the models of a column
+   start at one x, past its longest role name. The margin widens the gap between the two columns to 16px. */
+.test-grid { display: grid; grid-template-columns: repeat(2, auto max-content minmax(0, 1fr)); gap: 6px 7px; }
+/* One role of the model status card: its pass mark, the role's name and the model's, in the card's columns. */
+.test-row { display: grid; grid-column: span 3; grid-template-columns: subgrid; align-items: center; font-size: 0.92em; min-width: 0; position: relative; }
+.test-row:nth-child(2n) { margin-left: 9px; }
 
-.test-row .role { color: var(--fg-dim); min-width: 62px; flex: 0 0 auto; }
+.test-row .role { color: var(--fg-dim); }
 .test-row .name { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .test-ic { width: 14px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; }
 .test-ic.ok { color: var(--ok); } .test-ic.err { color: var(--err); font-weight: 700; }
