@@ -104,7 +104,7 @@ import { pageWorld } from "./page-world";
          * store). The binding is what scopes it, not a permission check.
          *
          * ```js
-         *   const rows = JSON.parse(await ml.dereference("@tool:a1b2c3", { pipe: ".rows" }));
+         *   const rows = JSON.parse(await ml.dereference("@tool:a1b2c3f", { pipe: ".rows" }));
          *   rows.filter(r => r[2] > 100).length
          * ```
          *

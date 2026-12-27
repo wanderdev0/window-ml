@@ -1,7 +1,7 @@
 // delegate-send.ts — the one way the worker sends a message into a run's tab and waits for the page's answer: held while the tab navigates, watched while it waits.
 
 import type { HousekeepingReport } from "../log/housekeeping";
-import { type TabState, watchWhileWaiting, PageUnreachable, PING_TIMEOUT_MS } from "./page-reachable";
+import { type TabState, watchWhileWaiting, PageUnreachable, PING_TIMEOUT_MS, type PageUnreachableState } from "./page-reachable";
 import { noteRunMechanic, navBarrier } from "./sw-runs";
 import { READOPT_TIMEOUT_MS } from "./nav-barrier";
 import { isNoTab } from "./no-tab";
@@ -107,6 +107,9 @@ export const delegateSend = (tabId: number, msg: unknown, documentId: DocumentPi
     });
 };
 
+/** What a send's record in the run's log adds to its kind. */
+type PageNote = Partial<Omit<HousekeepingReport, "reason">> & { reason?: "navigating" | "gone" | PageUnreachableState };
+
 const sendWatched = async (tabId: number, msg: unknown, documentId: DocumentPin, beforeSend: (() => void | Promise<void>) | undefined, stopped: StopCheck | null): Promise<any> => {
     // A run with no tab (no-tab.ts): its page tools are answered before they get here, and anything else has no page.
     if (isNoTab(tabId)) throw new Error("the run has no tab");
@@ -114,7 +117,7 @@ const sendWatched = async (tabId: number, msg: unknown, documentId: DocumentPin,
     // the wait was the browser rather than the tool — a navigation being committed, a discarded tab rebuilt, a
     // page that stopped answering. Those are the lines someone asking "where did the time go" comes for.
     const detail = sendDetail(tabId, msg);
-    const note = (kind: string, extra: Partial<HousekeepingReport> = {}): void =>
+    const note = (kind: string, extra: PageNote = {}): void =>
         noteRunMechanic(tabId, { ...extra, subsystem: "page", kind, detail: { ...detail, ...extra.detail } });
     // A tool call that waited out the barrier with no re-adopt goes to a page that never registered the run, which
     // answers "no active agent run … (it may have ended)": wrong about the run, and paid for with a 15 s wait per send
@@ -126,7 +129,7 @@ const sendWatched = async (tabId: number, msg: unknown, documentId: DocumentPin,
     const ready = await navBarrier.whenReady(tabId);
     const waited = Date.now() - held;
     if (waited >= BARRIER_NOTE_MS) note("held", { reason: "navigating", ms: waited });
-    const unadopted = (answer: unknown, wasReady: boolean, extra: Partial<HousekeepingReport> = {}): unknown => {
+    const unadopted = (answer: unknown, wasReady: boolean, extra: PageNote = {}): unknown => {
         if (wasReady || (answer as { noRun?: unknown } | undefined)?.noRun !== true) return answer;
         note("unreachable", { ...extra, level: "error", reason: "unadopted" });
         throw new PageUnreachable("unadopted", READOPT_TIMEOUT_MS);

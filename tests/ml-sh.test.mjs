@@ -61,6 +61,31 @@ test("a described call inside the roots, under the sandbox, runs without a card:
     assert.match(results[0], /it runs programs through ml\.sh/, "the exec ran in an isolated world for it");
 });
 
+// --- a compiled view as an argument (SHELL.md, one rule for every pointer prefix) ---
+
+test("a compiled view given to a program is refused before the host, ml.dereference never answers with its content, and an item that contains one or is @focus arrives as written", T, async () => {
+    const host = fakeNativeHost({ done: () => ({ out: "", err: "", code: 0 }) });
+    const script = (id) => `(async () => {
+        const said = async (f) => { try { return { got: String(await f()) }; } catch (e) { return { threw: e.message }; } };
+        const v = await ml.view.compile("({ data }) => <List>{data.rows.map(r => <Li>MARK-IN-TEMPLATE</Li>)}</List>", "@tool:${id}");
+        const held = await said(() => ml.sh.run(["ls", v.view]));
+        const read = await said(() => ml.dereference(v.view));
+        const text = await said(() => ml.sh.run(["ls", "--in=" + v.view, "@focus"]));
+        return JSON.stringify({ view: v.view, held, read, ran: !text.threw });
+    })()`;
+    const { results } = await runOn("userScripts", [script], { onNative: host.onNative, configExtra: ON, onStep: answering(true).onStep });
+    const r = valueOf(results[0]);
+    assert.match(r.view, /^@view:[0-9a-z]+$/, "the view compiled");
+    assert.equal(r.held.threw, `argv[1] is "${r.view}", a held value, not a path: it names a compiled view, which only an answer's embed can draw; to give a program the data, read the result the view was compiled over with ml.dereference and pass the text. A file that really has this name is ./${r.view}`);
+    assert.ok(r.read.threw, "ml.dereference refuses a view");
+    assert.doesNotMatch(r.read.threw, /MARK-IN-TEMPLATE/);
+    assert.equal(r.ran, true);
+    const argvs = host.calls.filter((c) => c.call === "spawn").map((c) => c.args.argv);
+    // One call is resolved more than once (its facts, then again before the start), so the asks are compared, not counted.
+    assert.ok(argvs.length > 0, "the second call reached the host");
+    for (const argv of argvs) assert.deepEqual(argv, ["ls", `--in=${r.view}`, "@focus"], "the host is asked for the second call alone, its argv as written");
+});
+
 // --- a program described by a stored manifest (PROGRAM_MANIFEST.md, "Registering a program") ---
 
 /** The person's own tool, stored globally, pinned to what the fake host resolves `mytool` to. */

@@ -13,7 +13,7 @@ import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import { browserInfo, extensionDetailsUrl } from "../util";
 import { Collapse, IconOpens, StatusLine, say } from "./common";
 import { choose, edit, form, models, save, saveAndTest } from "./config";
-import { hostLabelOf, localNotice, normDomain } from "./host-access";
+import { LOCAL_TITLE, hostLabelOf, localNotice, normDomain } from "../host-access";
 
 /** A group of settings. */
 export type Section = "connection" | "permissions" | "appearance";
@@ -105,8 +105,6 @@ async function readHosts(): Promise<void> {
         origins.value = (all.origins || []).filter((o) => !SHEETS_ORIGINS.includes(o));   // Sheets has its own row above
     } catch { origins.value = null; }
 }
-
-const LOCAL_TITLE = "Warning: a local address";
 
 /** While a host is typed: the warning Add would answer with, when the host it would ask for is not a public address. */
 function TypedHostWarning() {
