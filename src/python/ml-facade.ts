@@ -169,10 +169,9 @@ def _ml_make(_send, _codec):
             name = m.group()
             if name in seen or len(out) == _NAMES or len(name) > 64: continue
             seen.add(name)
-            try:
-                v = near[name] if name in near else far[name]
-            except KeyError:
-                continue
+            ns = near if name in near else far
+            if name not in ns: continue
+            v = ns[name]
             if type(v) in _SKIP: continue
             # Cut by UTF-16 units, as the worker counts.
             out.append({"name": name, "text": _u16(_text(v))[:_SENT * 2].decode("utf-16-le", "ignore")})
