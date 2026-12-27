@@ -3628,9 +3628,20 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
 .secrets-row .row-actions .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn, .warn-card .test-btn, .req-row .test-btn, .req-confirm .test-btn { background: var(--bg); border: 1px solid var(--border); }
 .secrets-row .row-actions .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover, .warn-card .test-btn:hover, .req-row .test-btn:hover, .req-confirm .test-btn:hover { background: var(--panel); }
-/* A stored secret's remove x under a finger: 40px to press, a larger mark. The margins give the row back what the box adds. */
+/* A remove x under a finger: 40px to press, a larger mark. The margins give the row back what the box adds. */
 @media (hover: none), (pointer: coarse) {
-    .secrets-row .perm-x { width: 40px; height: 40px; margin: -8px -4px -8px 0; font-size: 15px; }
+    .perm-x { flex: none; width: 40px; height: 40px; margin: -8px -4px -8px 0; font-size: 15px; }
+    /* A site's x stays level with its address's first line, and clear of the dropdown under it. */
+    .perm-top .perm-x { margin-block: -4px; }
+    .perm-top:where(:not(.chat-settings-body *)) { margin-bottom: 4px; }
+    /* A chip is drawn close: the button stays the 18px circle the hover fill and focus ring are drawn on, and its 40px
+       press area (`::before`) lies over the end of the text, which does nothing when pressed, and into the space around
+       the chip. 32px chips with 8px between lines and 6px between chips keep two areas from crossing. The chat page sizes
+       its own chips. */
+    .perm-list:has(> .perm-chip > .perm-x) { row-gap: 8px; }
+    .perm-chip:has(> .perm-x):where(:not(.chat-settings-body *)) { padding-block: 6px; }
+    .perm-chip > .perm-x:where(:not(.chat-settings-body *)) { position: relative; width: 18px; height: 18px; margin: 0; }
+    .perm-chip > .perm-x:where(:not(.chat-settings-body *))::before { content: ""; position: absolute; inset: -11px; }
 }
 /* A stored secret's one-line row: the name's first line is padded to the height of the button box beside it (--btn-box), so
    the two are level and the name sits in the middle of the row, and a name that wraps keeps its own line spacing. The `code`
