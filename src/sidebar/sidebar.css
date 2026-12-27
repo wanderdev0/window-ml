@@ -1633,6 +1633,7 @@ html[data-calm] .appr-note svg { color: inherit; }
 .astep-approve .ask-facts dt, .astep-ask-done .ask-facts dt { color: var(--fg-dim); display: flex; align-items: center; gap: 4px; }
 .astep-approve .ask-facts dt svg, .astep-ask-done .ask-facts dt svg { width: 12px; height: 12px; color: var(--notice); }
 .astep-approve .ask-facts dd, .astep-ask-done .ask-facts dd { margin: 0; color: var(--fg); font-family: var(--mono); overflow-wrap: anywhere; }
+.astep-approve .ask-facts dd.said { font-family: inherit; }
 .astep-approve .ask-facts .warn dd, .astep-ask-done .ask-facts .warn dd { color: var(--notice); }
 /* A step's answered ml.sh calls (sh-calls.tsx): a footer that says how many and how they went, opening to a row per call,
    each opening to the command and every fact. Both levels are the panel's one Disclosure. */

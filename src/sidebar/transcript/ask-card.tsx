@@ -134,7 +134,7 @@ export function FactList({ lines, cls = "ask-facts", skipCommand }: { lines: ShC
                 {lines.filter((l) => !l.command).map((l, i) => (
                     <div key={i} class={l.warn ? "warn" : undefined}>
                         <dt>{l.warn ? <IconWarn /> : null}<VisibleText text={l.label} line /></dt>
-                        <dd class={l.tip ? "has-tip" : undefined} {...(l.tip ? { tabIndex: 0, ...cursorTipPlain(visibleControls(l.tip)) } : {})}><VisibleText text={l.value} /></dd>
+                        <dd class={[l.tip && "has-tip", l.said && "said"].filter(Boolean).join(" ") || undefined} {...(l.tip ? { tabIndex: 0, ...cursorTipPlain(visibleControls(l.tip)) } : {})}><VisibleText text={l.value} /></dd>
                     </div>
                 ))}
             </dl>

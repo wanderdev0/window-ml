@@ -673,6 +673,8 @@ export interface ShCardLine {
     tip?: string;
     /** The line is the COMMAND: drawn as code, not as a fact. `script` is the body of a `<shell> -c <script>` call, with its newlines. */
     command?: true; script?: string;
+    /** The value is a sentence of our own, never text from a call: drawn in the text font, not as code. */
+    said?: true;
 }
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);

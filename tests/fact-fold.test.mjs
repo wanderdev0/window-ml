@@ -39,6 +39,25 @@ test("a fact with an unknown name is a row of its own, and the host stays in sig
     assert.equal(row(shown, "host").value, "example.com");
 });
 
+test("a body, headers, a stored secret and an effect past the read each stay in sight", () => {
+    const more = {
+        body: "a=1", headers: { accept: "text/html" }, secret: "a key's name",
+        effects: [{ op: "read", res: { kind: "net", host: "example.com" } }, { op: "write", res: { kind: "net", host: "example.com" } }],
+    };
+    for (const [k, v] of Object.entries(more)) {
+        const { shown, folded } = foldFacts("fetch", facts({ [k]: v }));
+        assert.equal(row(shown, k)?.value, typeof v === "string" ? v : JSON.stringify(v), k);
+        assert.equal(row(folded, k), undefined, k);
+    }
+});
+
+test("only our own two sentences are marked as said", () => {
+    const all = foldFacts("fetch", facts({ credentials: true, rendered: true, interactive: true, note: "Uses your sign-in on this site" }));
+    assert.deepEqual(all.shown.filter((l) => l.said).map((l) => l.value), ["Uses your sign-in on this site", "Opens the page in a tab and acts in it"]);
+    assert.deepEqual(row(all.shown, "note"), { label: "note", value: "Uses your sign-in on this site" });
+    assert.ok(all.folded.every((l) => !l.said));
+});
+
 test("a fact with a value of another type stays in sight as it is", () => {
     for (const [k, v] of [["kind", "other"], ["host", 5], ["host", "other.example"], ["credentials", "yes"], ["credentials", null], ["rendered", 1], ["interactive", "false"], ["effects", "unknown"], ["effects", []], ["effects", null]]) {
         const { shown, folded } = foldFacts("fetch", facts({ [k]: v }));
