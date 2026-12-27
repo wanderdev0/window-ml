@@ -621,6 +621,11 @@ roots". What to keep when changing it:
 - **A name from disk goes through `Name`** (visible-text.tsx), and a tip or an accessible name through
   `visibleControlsLine`.
 
+The row a "go to" asked for is marked (`fp-target`) until the person acts in the panel: selecting a row, clearing the
+selection, Escape or a click on empty space (`onAct`, `files-pointer.tsx`). A click on empty space also clears the
+selection. A row left focused by X or Escape draws no ring and no `⋮` until the next key press or the next press on a
+row (`data-quiet`); a pointer on it, and touch, show the `⋮`.
+
 ### The files panel's rename, move, delete and download
 
 `files-actions.tsx` holds what a row offers (`rowActions`, the one place), the commands and the drag; the dialogs and the
@@ -1117,6 +1122,7 @@ three, a tail still growing, a revision's header. Two do not, and neither is abo
   about the tool or about it having needed approval.)
 - **prose is never grouped.** What the model SAID is the thing this view exists to show. A turn that said something AND called tools is split (`splitProse`, `step-streak.tsx`): the remark stays where it is and its calls fold with the neighbouring run; a split whose calls folded with nothing is rejoined, so an unfolded turn looks as it always did.
 - **the thinking after a group's last call comes out of it.** With a final answer directly after the group, the thinking turns after its last tool call lift to just before that answer (`splitTrailingThinking`, `step-streak.tsx`), so they open without opening the group; a block under `MOVE_THINKING_MIN_TOKENS` (20) or with no text stays in, thinking between calls stays in, and a run with no final answer (stopped, failed, running) keeps all of it in the group. With finished thinking left out (above) there is usually nothing to lift.
+- **a call the person opened is never grouped, under either rule** (`noteOpenedByPerson`, `step-settle.ts`). Grouping builds a row again, closed, in another place in the tree. So a click on a call's head (or its fold rail) while it stands outside every group leaves it out for good, closed again or not, and the calls on each side group among themselves. A call the page opened itself (an approval card, an ask, a jump) takes no mark; a call opened inside a group stays in that group.
 
 Two consequences worth knowing before changing it. The minimum is counted in CALLS, not turns, which is the only
 counting that answers both halves of the question — one lone step is not a group, while ONE turn whose model call

@@ -179,6 +179,8 @@ cancel — no waiting on a slow local generation. A TOOL call running when Stop 
 waited for either: the loop races each call against the signal (`orStopped`), ends the step
 saying so, and a read-only survey's interpreter is halted where it runs
 (docs/dev/readonly-exec.md, "Stopped by the run").
+A call that was stopped writes nothing after its stop. One that answered in the turn of its stop has
+finished: its answer is its step's, and nothing more is done for it.
 
 The step of such a call says it was stopped (`stoppedMidCall`) and keeps the lines the call had printed (`streamOutput`),
 masked again over the whole text (`forKeptOutput`, sw-scrub.ts); a tab covered before the step ended keeps none. The
