@@ -56,6 +56,8 @@ Good for:
 - Reading a detached task's output so far: `ml.tasks.tail(id, { lines? })`, in the WORKER's survey only ("ml.tasks.tail in a survey", below).
 - Reading and changing the run's kept values: `ml.vars.get`, `keys`, `set` and `delete`, in the WORKER's survey only, with every change held
   back until the script has ended for good ("ml.vars in a survey", below).
+- Reading the run's own files: `ml.fs.readFile` with a text encoding, `readdir`, `stat`, `lstat`, `access`, `realpath` and `statfs`, in the
+  WORKER's survey only ("ml.fs in a survey", below).
 - Walking a nested structure recursively, to a bounded depth.
 
 Not for, and falls back to approval: anything with an effect (a click, typing, a fetch of a new URL, changing the
@@ -848,6 +850,25 @@ the script never goes to the page's leg. The survey and the route read the name 
 
 Tests: `tests/ml-tasks-readonly.test.mjs`, `tests/ml-tasks-readonly-python.test.mjs`, and the read-only rows of `tests/ml-tasks-wire.test.mjs` and
 `tests/ml-tasks-isolated.test.mjs`.
+
+### ml.fs in a survey
+
+A script that only reads its session's files runs without asking. The members are an allow list (`FS_READONLY_METHODS`, policy.ts), so every
+write, every live handle (`open`, `opendir`, `createReadStream`) and any member added later puts the script to the person, and so does a form
+of a read that is not one: `readFile` without a text encoding, or with a `flag` other than `r`. Tests: `tests/ml-fs-readonly.test.mjs`.
+
+- **One reader.** The survey holds the client an approved exec's world holds (ml-fs.ts), over a channel of its own to the same reader
+  (`src/sw/sw-fs-survey.ts`), so masks, hidden files, a deleted file's sentence and Node's errors are the same in both. The channel sends the
+  reader's READ ops only, whatever the facade let through, and closes when the script ends, however it ends.
+- **Whose files.** The session is the worker's record of the run. A folder at the top of the disk is free only when `FS_READONLY_ROOTS` names it
+  (`files`): one that `ml.fs` serves later asks until it is added there. While the tab is covered nothing is read, as in an approved exec.
+- **What comes back.** Text, names, and `Stats` and `Dirent` rebuilt as frozen data. Their questions (`isFile()`, `isDirectory()`) are a kind of
+  their own, `fsnode`, which only the facade can make an object.
+- **Halting.** Every request is charged before it is sent: `FS_CALL_STEPS` (5,000), a page of names `FS_PAGE_STEPS` (50,000 for 500 entries,
+  settled by what the page held), `statfs` `FS_SPACE_STEPS` (30,000). A file is charged whole at its open, one step for 64 bytes, before its first
+  byte is asked for. One script reads at most about 104 MiB, 13 files of the 8 MiB `readFile` allows, or lists about 30,000 names. Measured on
+  the reader over a store in JavaScript, which is slower than the browser's: a whole budget is at most 5.5 s of CPU on 1,000 files.
+- **Unattended runs** are held to this dialect, so an `exec` there reads its own session's files.
 
 ### ml.vars in a survey
 

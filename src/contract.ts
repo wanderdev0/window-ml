@@ -215,8 +215,9 @@ export interface MlApi {
     readonly sh?: MlSh;
     /** Read and write THIS SESSION's files with Node's `fs/promises` API: `await
      *  ml.fs.readFile("/files/attached/<handle>/<name>", "utf8")`, `await ml.fs.writeFile("/files/agent/out.csv", text)`.
-     *  There only inside an approved `exec` that names `ml.fs`, of a run the extension hosts, which then runs in an
-     *  isolated world; a page's `window.ml` has none. Writes land only under `/files/agent/`, each call whole or not at
+     *  There only inside an `exec` that names `ml.fs`, of a run the extension hosts; a page's `window.ml` has none. A
+     *  script that only reads (`readFile` with an encoding, `readdir`, `stat`, `access`, `realpath`, `statfs`) needs no
+     *  approval; one that writes or reads bytes runs in an isolated world once approved. Writes land only under `/files/agent/`, each call whole or not at
      *  all; anywhere else they reject with `EROFS`. A `*Sync` or callback form throws `ERR_ML_FS_UNSUPPORTED`. Python sees
      *  the same files at `/files`. */
     readonly fs?: MlFs;

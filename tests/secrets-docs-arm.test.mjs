@@ -106,7 +106,7 @@ test("a `search` or `pointer` build names the section by its gloss in the defaul
 
 const GOLDEN_PROMPTS = [
     "1307f958a11bc90a747480825441ec65a205d63455d75c2ea7810e4926a3d0be", "794e15526236b8bf951b249f80d99ee348d67051584742a17df637df2131a4b8",
-    "be2f726bbffcc2bef82cad9237dfad9c469b891947876e9e783910f52825c891", "17b5a5eed8b66d9de9d291cf37a260c8cae717dab42e8338da361e28c6f0c9bf",
+    "ad3a9254bcfd161d7613caa0a9d79f909f2854d7d2f4001e8015a7a2b1027b7a", "17b5a5eed8b66d9de9d291cf37a260c8cae717dab42e8338da361e28c6f0c9bf",
 ];
 const NAMES = ["exec", "python_exec", "agent_api_docs", "findByText", "fetch_url"];
 const FACTS = [
@@ -130,11 +130,14 @@ test("shipped build, define off: the system prompt is byte for byte what origin/
     // alone recomputed 2026-12-24 for HEAVY_COMPUTE_CLAUSE, which needs both the shell and python_exec; taken out, likewise.
     // The second alone recomputed again 2026-12-24 when the `ml.current` clause named the tokens used and `focus`; with
     // the clause put back as it read, it gives the hash it had, and the rows below it are unchanged.
+    // The third, an unattended run with exec alone, recomputed when FILE_LINKS_CLAUSE joined it (its dialect reads files through
+    // `ml.fs`); taken out, it gives the hash it had.
     const { composeSystemPrompt } = await import("../src/agent/run-assembly.ts");
     assert.equal(arm.SECRETS_DOCS_ARM, "none");
     assert.equal(arm.secretsSystemSection(), "");
     assert.deepEqual(FACTS.map((f) => sha(composeSystemPrompt(f))), GOLDEN_PROMPTS);
     const { FILE_LINKS_CLAUSE, HEAVY_COMPUTE_CLAUSE, currentClause } = await import("../src/agent/prompts.ts");
+    assert.equal(sha(composeSystemPrompt(FACTS[2]).replace(FILE_LINKS_CLAUSE, "")), "be2f726bbffcc2bef82cad9237dfad9c469b891947876e9e783910f52825c891");
     const before = FACTS.slice(0, 2).map((f) => composeSystemPrompt(f).replace(currentClause(true), CURRENT_CLAUSE_WAS));
     assert.deepEqual(before.map(sha), [GOLDEN_PROMPTS[0], "ec65c76cb22d9572e337b469ed55bfe17ab986fd544a9d31f0dc409036876cc3"]);
     const withoutHeavy = before.map((p) => p.replace(HEAVY_COMPUTE_CLAUSE, ""));

@@ -10,6 +10,7 @@ import { FS_READONLY_METHODS, FS_READONLY_ROOTS } from "../src/readonly-exec/pol
 import { surveyFs } from "../src/sw/sw-fs-survey.ts";
 import { fsOver } from "./ml-fs-harness.mjs";
 import { runOn } from "./isolated-harness.mjs";
+import { createRequire } from "node:module";
 
 const FILES = [{ handle: "h1", name: "notes.txt", bytes: "alpha\nbeta\n" }, { handle: "h2", name: "data.csv", bytes: "a,b\n1,2\n" }];
 /** One run's files behind a survey's `ml.fs`; `sent` is every message that reached the reader's server. */
@@ -197,4 +198,42 @@ test("a read of a file the person deleted says so, as an approved exec's result 
     assert.equal(r.state.cards, 0);
     assert.match(r.results[0], /^Error: ENOENT/);
     assert.ok(r.results[0].includes(said), r.results[0]);
+});
+
+test("an unattended run with exec alone reads its own session's files, and nothing of another's", HT, async () => {
+    const require = createRequire(import.meta.url), { jsonResponse, loadBackground } = require("./helpers"), { IDBFactory } = require("fake-indexeddb");
+    const site = { id: 7, url: "https://site.example/p", title: "Site" }, runId = "fs-unattended", bodies = [], asked = [], cards = [];
+    const { server } = fsOver({ sessions: { [runId]: FILES, other: [{ handle: "zz", name: "other.txt", bytes: "OTHER" }] }, writes: true, quotaBytes: 1 << 30 });
+    const scripts = [`return await ml.fs.readFile("${NOTES}", "utf8");`, `return await ml.fs.readdir("/files/attached");`, `return await ml.fs.readFile("/files/attached/zz/other.txt", "utf8");`, `await ml.fs.writeFile("/files/agent/x", "y"); return 1;`];
+    const rebuild = { toolNames: ["exec"], model: "default-model", driverSees: true, visionModel: "default-model", groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: true, crossOrigin: true };
+    const p = { runId, task: "t", systemPrompt: "S", model: "default-model", think: null, maxSteps: 10, surface: "off", crossOrigin: true, approvalRouting: "both", rebuild, tools: [{ name: "exec", description: "e", parameters: { type: "object", properties: { js: { type: "string" } } }, requiresApproval: true, capabilities: [] }], autoApproveReadonly: true, pageUrl: site.url, pageOrigin: "https://site.example", builtBy: "worker", unattended: true };
+    const bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", debugMode: "off", autoApproveReadonly: true }, openTabs: [site], siteGate: true, indexedDB: new IDBFactory(),
+        local: { ml_site_always: ["https://site.example"], [`ml_bgrun_${runId}`]: { p, tabId: site.id, messages: [{ role: "user", content: "t" }, { role: "assistant", content: "ok" }], version: "9.9.9", ts: Date.now() }, ml_handed_to_worker: [runId] },
+        onFsCall: (m) => { asked.push(m); return m.type === "FS_CALL" ? server.call(m.key, m.session, m.op, m.args) : (server.end(m.key), undefined); },
+        onFetch: async (c) => {
+            if (c.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "default-model" }] });
+            if (!c.url.includes("/chat/completions")) return jsonResponse({});
+            bodies.push(c.body);
+            const js = scripts[bodies.length - 1];
+            return jsonResponse({ choices: [{ message: js ? { content: null, tool_calls: [{ id: `c${bodies.length}`, type: "function", function: { name: "exec", arguments: JSON.stringify({ js }) } }] } : { content: "done" } }] });
+        },
+        onTabMessage: async (_t, msg) => { if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" }; if (msg.event?.awaitingApproval) cards.push(msg.event); return msg.type === "RUN_TOOL_IN_PAGE" ? { result: "" } : undefined; },
+    });
+    let sent;
+    const until = async (f, what) => { for (let i = 0; !(await f()); i++) { assert.ok(i < 1500, `timed out waiting for ${what} (the send answered ${sent})`); await new Promise((r) => setTimeout(r, 5)); } };
+    try {
+        await until(async () => (sent = await bg.context.__mlUserRunActionForTest(runId, "send", { text: "more", surface: "hud" }).catch((e) => e.message)) === "turn", "the turn");
+        await until(() => bodies.length > scripts.length, "the scripts");
+        const got = bodies.at(-1).messages.filter((m) => m.role === "tool").map((m) => String(m.content));
+        assert.equal(got.length, scripts.length, JSON.stringify(got));
+        assert.match(got[0], /alpha/);
+        assert.match(got[1], /h1/);
+        assert.match(got[2], /^Error: ENOENT/);
+        assert.doesNotMatch(got.join(), /OTHER|zz"/);
+        assert.doesNotMatch(got[3], /^1/, "a write is refused");
+        assert.deepEqual([...new Set(asked.filter((m) => m.type === "FS_CALL").map((m) => m.session))], [runId]);
+        assert.ok(asked.every((m) => m.type === "FS_END" || !["begin", "openWrite"].includes(m.op)));
+        assert.equal(cards.length, 0);
+    } finally { await bg.context.__mlCancelAllRunsForTest(); }
 });

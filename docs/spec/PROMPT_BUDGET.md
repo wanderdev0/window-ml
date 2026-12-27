@@ -1042,3 +1042,10 @@ a numpy array, which is a list now, 17 characters less; the error of an `ml.tabl
 Nothing is added to a request. A `task` tail or `ml.tasks.tail` of a queued `python_exec` cell that was sent to the sandbox
 and has not started there says "It has not started yet." (23 characters), paid only by the call it answers. Nothing
 standing. Not measured against a bench.
+
+## The file-links sentence in an unattended run with `exec` (`FILE_LINKS_CLAUSE`, `src/agent/run-assembly.ts`)
+
+The read-only dialect has `ml.fs`'s reads, so an unattended run whose only code tool is `exec` can name a `/files/` path and
+is told how to link one: its default prompt goes from 4,425 characters to 4,522 (`composeSystemPrompt`), 97 more. Every other
+run's prompt is unchanged. `agent_api_docs`' entry for `ml.fs` says which members need no approval, paid only when it is
+asked for. Not measured against a bench.
