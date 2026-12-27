@@ -845,9 +845,8 @@ test("RED TEAM (TASK_TAIL): a task's output, summary and owner draw as text in b
             for (const a of anchors) {
                 const text = a.textContent, href = a.getAttribute("href");
                 if (!/^https?:\/\//i.test(href ?? "")) failures.push(`${where}: an anchor to a non-http(s) destination ${JSON.stringify(href)} for ${JSON.stringify(text)}`);
-                if (text !== href) failures.push(`${where}: the anchor's text ${JSON.stringify(text)} is not its href ${JSON.stringify(href)} character for character`);
                 let resolved = null;
-                try { resolved = new URL(text, document.baseURI).href; } catch { /* not a URL */ }
+                try { resolved = new URL(text).href; } catch { /* not a URL */ }
                 if (resolved !== href) failures.push(`${where}: the text ${JSON.stringify(text)} resolves to ${JSON.stringify(resolved)}, not the anchor's destination ${JSON.stringify(href)}`);
                 if (a.getAttribute("target") !== ref.getAttribute("target") || a.getAttribute("rel") !== ref.getAttribute("rel")) failures.push(`${where}: the anchor's target/rel ${JSON.stringify([a.getAttribute("target"), a.getAttribute("rel")])} differ from the transcript's LinkedLine ${JSON.stringify([ref.getAttribute("target"), ref.getAttribute("rel")])}`);
             }
@@ -873,6 +872,32 @@ test("RED TEAM (TASK_TAIL): a task's output, summary and owner draw as text in b
     } finally {
         render(null, root());
         render(null, refHolder);
+        services.installServices(ext);
+    }
+});
+
+test("PIN: an address whose host is an IDN written in Unicode is not linked (it stays text); its ASCII xn-- spelling and a case-only host difference are, and each resolves to its href", T, async () => {
+    // pin: the printed host and the host the parser would resolve differ in more than case for a Unicode IDN host, so
+    // output-links.ts refuses the non-ASCII authority and the address stays text; the ASCII spelling links to the host
+    // it prints, and a case-only difference (example.COM) resolves to the same host, which is the property that matters.
+    const TEXT = "idn https://b\u00fccher.example/x and https://xn--bcher-kva.example/x and https://example.COM/x";
+    const row = taskRow({ id: "t-idn", status: "done", end: { ms: NOW - 500, code: 0 }, summary: "idn", owner: { session: "local:aaaa0001", run: "aaaa0001", step: 3, gone: false, title: "idn" } });
+    taskServices([row], { status: "done", text: TEXT });
+    try {
+        const el = mount(h(L.TasksTab, { s: { id: { runtime: "local", hash: "aaaa0001" }, kind: "agent", status: "done" } }));
+        assert.ok(await waitFor(() => el.querySelector('.task-row[data-task="t-idn"]')), "the row drew from the feed");
+        const disc = el.querySelector('.task-row[data-task="t-idn"] button.task-disc');
+        assert.ok(disc, "the row has no disclosure toggle");
+        disc.click();
+        const outOf = () => el.querySelector('.task-row[data-task="t-idn"] .task-out');
+        assert.ok(await waitFor(() => outOf()?.textContent === TEXT), `the output text did not draw as printed: ${JSON.stringify(outOf()?.textContent)}`);
+        const anchors = [...outOf().querySelectorAll("a")];
+        assert.deepEqual(anchors.map((a) => a.textContent), ["https://xn--bcher-kva.example/x", "https://example.COM/x"], "the addresses linked: the Unicode IDN host must stay text");
+        for (const a of anchors) {
+            assert.equal(new URL(a.textContent).href, a.getAttribute("href"), `the anchor's text ${a.textContent} does not resolve to its destination ${a.getAttribute("href")}`);
+        }
+    } finally {
+        render(null, root());
         services.installServices(ext);
     }
 });
