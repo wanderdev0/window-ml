@@ -1091,6 +1091,11 @@ is a grammar change; the alternative forms are open ([Open](#open)).
   `VIEW_EMBEDS_PER_ANSWER`. Mixed with `| view:` it stays prose. Where
   either view form is only mentioned, and so stays prose: the one rule for every citation,
   [`TOOL_TOKENS.md`](TOOL_TOKENS.md), "Token model".
+- Two other spellings are read as the bare form, each only for a view this session has: `![caption](view:<id or name>)`, and
+  `![caption](@tool:<view-id>)`, with or without `:out`, where no output has that id. Both are read where the bare form is, in
+  the model's own answer and nowhere else, count as it does, and find the record as it does. Without such a view the first
+  stays prose and the second an unresolved citation. While a reply streams the first is shown as written until the reply
+  settles. The docs a model reads teach only `@view:` and `| view:`.
 - `compile_view` takes `@tool:<tool name>` for that tool's latest output, resolved as `TokenStore` resolves the
   alias. The record keeps the resolved `@tool:<id>`, never the name, so a later output of the same tool does not
   change what an existing view draws. `ml.view.compile` takes an id only.

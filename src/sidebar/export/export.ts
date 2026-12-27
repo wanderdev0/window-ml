@@ -28,7 +28,7 @@ import { promptLine, type PromptDisplay } from "../../contract/contract-run";
 import { sentAsIsNames } from "../transcript/turn-scan";
 import { fileSummary } from "../../attached-files";
 import { splitAnswer, hasTokens, resolveTokenStep } from "../../pointers/answer-tokens";
-import { findViewRecord, viewNotInSession } from "../../view/view-embed";
+import { findViewRecord, ownViews, viewNotInSession } from "../../view/view-embed";
 import { runStats, fmtTokPerSec } from "../../contract/contract-chat";
 import { fmtDur, timedText } from "../timestamps";
 import { BUILD_INFO } from "../../build-info.gen";
@@ -107,17 +107,18 @@ const citedMath = (raw: string): string | null => (READ_FIRST.test(raw) ? null :
 // disclosure keeps the model's LITERAL answer (links unresolved) recoverable. No tokens → just the prose.
 function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel = "Answer", atStep = s.answers?.at(-1)?.atStep): void {
     const isAlias = (name: string): boolean => (s.steps || []).some((st: AgentStep) => st.tool === name && !!st.token);
-    if (!text || !hasTokens(text, isAlias)) { d.prose(answerWords(text || "(no answer)"), muted, `${rawLabel} · ${RAW_MODEL}`); return; }
+    const runHash = s.hash.slice(s.hash.lastIndexOf(":") + 1), isView = ownViews(s.steps || [], runHash, atStep);
+    if (!text || !hasTokens(text, isAlias, isView)) { d.prose(answerWords(text || "(no answer)"), muted, `${rawLabel} · ${RAW_MODEL}`); return; }
     // Accumulate prose + INLINE (short-scalar / latex) citations into a running paragraph; FLUSH it before a
     // BLOCK citation (a table/image/code) so blocks stand alone while inline values flow in the sentence.
     let buf = "";
     const flush = () => { if (buf.trim()) d.prose(answerWords(buf)); buf = ""; };
-    for (const seg of splitAnswer(text, isAlias)) {
+    for (const seg of splitAnswer(text, isAlias, undefined, isView)) {
         if (seg.kind === "prose") { buf += seg.text; continue; }
         // A bare `@view:` embed exports as the output its record names, as a `| view:` embed does (a view is not drawn
         // here); an id no step of this run minted is said so. A name means the latest view so
         // named by the step the answer arrived at, as it does live.
-        const viewOut = seg.bare ? findViewRecord(s.steps || [], s.hash.slice(s.hash.lastIndexOf(":") + 1), seg.view ?? "", atStep)?.handle.match(/^@tool:(\S+)$/)?.[1] : undefined;
+        const viewOut = seg.bare ? findViewRecord(s.steps || [], runHash, seg.view ?? "", atStep)?.handle.match(/^@tool:(\S+)$/)?.[1] : undefined;
         if (seg.bare && !viewOut) { buf += ` ⟨${viewNotInSession(seg.view ?? "")}⟩ `; continue; }
         const step = resolveTokenStep(viewOut ?? seg.id, s.steps || []) as AgentStep | null;
         if (!step) { buf += ` ⟨unresolved @tool:${viewOut ?? seg.id}⟩ `; continue; }
@@ -161,7 +162,7 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
 // ResultBlock so the export carries the same deliverable. Only when the finalized answer set has a @tool output.
 function writeResult(s: Session, d: Sink): void {
     const isAlias = (name: string): boolean => (s.steps || []).some((st: AgentStep) => st.tool === name && !!st.token);
-    if (!s.answer || !hasTokens(s.answer, isAlias)) return;
+    if (!s.answer || !hasTokens(s.answer, isAlias, ownViews(s.steps || [], s.hash.slice(s.hash.lastIndexOf(":") + 1), s.answers?.at(-1)?.atStep))) return;
     d.head("Result");
     writeAnswer(s.answer, s, d, false, "Result");
 }

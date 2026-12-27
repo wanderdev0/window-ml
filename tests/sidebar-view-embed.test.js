@@ -327,6 +327,16 @@ test("a PIPED dereference over a JSON pointer emits viewCopy, the reduction with
 
 // --- the bare form `![caption](@view:<id>)`: this run's record, over the output it names ---
 
+test("OWN VIEW: `view:<name>` and `@tool:<view id>` draw this run's view, counted with the answer's others; one with no such view is not drawn", async () => {
+    const r = { ...await record(2), name: "hotels" };
+    const { VIEW_EMBEDS_PER_ANSWER } = await import("../src/view/view-node.ts");
+    const w = await viewRun(`![a](view:hotels)\n\n![b](@tool:${r.view.slice(6)})\n\n![c](view:other)`, { views: [r] });
+    assert.deepEqual([...answerEl(w).querySelectorAll(".view-drawn")].map((d) => d.querySelector(".view-frame").textContent), Array(2).fill(`view of @tool:${OUT} · fetch_url · step 1`));
+    const many = await viewRun(Array(VIEW_EMBEDS_PER_ANSWER + 1).fill("![a](view:hotels)").join("\n\n"), { views: [r] });
+    assert.equal(answerEl(many).querySelectorAll(".view-drawn").length, VIEW_EMBEDS_PER_ANSWER);
+    assert.equal(answerEl(many).querySelectorAll(".view-fallback").length, 1);
+});
+
 test("BARE: `![caption](@view:<id>)` draws the recorded view over the output the record names, with the same frame", async () => {
     const r = await record(2);
     const w = await viewRun(`The hotels:\n\n![the hotels](@view:${r.view.slice(6)})\n`, { views: [r] });

@@ -307,7 +307,9 @@ call; in a survey the worker reads the value store itself), and `DerefText` hand
 **Views a template draws from a pointer** ([`PROVENANCE_TEMPLATES.md`](../spec/PROVENANCE_TEMPLATES.md), 2026-12-02;
 `compile_view`, `ml.view.compile` and the `@view:` embed are built). The model compiles a template, a strict subset of TSX, against a pointer, the worker checks it against
 the value, and an answer embeds the view by id; every value drawn is copied by the worker and marked as data. It reuses
-the pointer, its claim rules and the `schema` stage's shape notation, not the rest of the pipe dialect.
+the pointer, its claim rules and the `schema` stage's shape notation, not the rest of the pipe dialect. An answer that writes a
+view's id as `@tool:<id>` still draws the view: an output with that id comes first, and only this session's own views count
+(`ownViews`, `src/view/view-embed.ts`).
 
 **What gets a reference and what stays a value in code** (`@tool:`, `@pt:`, `@box:`, `@focus`, `@view:`, `@file:`, task
 ids; kept names, `ml.vars`): [`SPECIAL_OBJECTS.md`](../spec/SPECIAL_OBJECTS.md), the target, with a table of what in
