@@ -50,7 +50,7 @@ import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extra
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
 import { holdCardFocus } from "./card-focus-hold";   // our card leaves the keyboard alone while a trusted click or type is sent
 import { clickOwnTarget } from "./trusted-click";   // where a trusted click at an @pt or on a canvas lands
-import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, fetchConsent, resolveApproval } from "./sw-consent";
+import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, credFetchGrants, onceFetchGrants, fetchConsent, resolveApproval } from "./sw-consent";
 import { settingBeforeCard, settingCard, settingMeasureDeps, holdSettingChange, releaseSettingChange, noteSettingDeclined, watchSetting, settingEntries, settingChangedElsewhere, type SettingChange } from "./sw-change-setting";
 import { saidLabel, settingFacts, newToRun, ASK_POLICY_CAUSE, BROKEN_POLICY_CAUSE, navOnlyWhy, startLeftWhy, judgeCall, fetchFacts, navigateFacts, actFacts, noteAct, dropActs, actsOf, rememberFetchUrls, withPolicies, addRunPolicy, askWhyOf, askedByPolicy, withoutAsked, takeArchiveNotice } from "./sw-policies";
 import { shCallsOf } from "./sh-calls";
@@ -87,7 +87,7 @@ import { EXEC_FS_WRITES, namesMounts, withMounts } from "./sw-current-mounts";
 import { ISO_DYN_OFF, isolationAvailable, pageApproved, runIsolatedExec } from "./sw-isolated-exec";
 import { handOverSettled } from "./nav-handover";
 import { fetchTarget } from "./sw-fetch-url";
-import { grantRunFetch, grantRunOrigin, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, pyGrantHeld, noteRunFetchSeq, takePyRefusal, takePyFacts, pyCellViews, pythonDialectReady, type PyViews, retabWorkerRun } from "./worker-tools";
+import { grantRunFetch, grantRunOrigin, runGrantSets, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, pyGrantHeld, noteRunFetchSeq, takePyRefusal, takePyFacts, pyCellViews, pythonDialectReady, type PyViews, retabWorkerRun } from "./worker-tools";
 import { composeCellFacts, sanitizeCellFacts, type CellNote } from "../agent/cell-facts";
 import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
@@ -1222,6 +1222,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         // lost. A first turn's system prompt is left out, since a resume builds it anew from what the page offers then.
         checkpointRun({ p: storedP(), tabId, messages: [...(resumeMessages || []), ...turnUserMessage({ task: turnTask, pageContext: p.pageContext, images: p.images, resumeMessages })], sub: snapSub(), usages: [...turnUsages], ...keptOnRebuild(runId) });
         const approvedSheets = new Set<string>();   // external sheets approved this run (isSheetApproved)
+        // state: plumbing — takes back what the last yes granted its call (a URL, an origin, a sheet), until that call begins:
+        // a stopped call's grants end at its stop, and one stopped before it began was given them for nothing.
+        let undoYes: (() => void) | undefined;
+        abortCtl.signal.addEventListener("abort", () => { undoYes?.(); undoYes = undefined; }, { once: true });
         // state: plumbing — why this run's python_exec cell was not run inside the dialect, by its exact source: written by the
         // read-only try, read once by the gate's why-asks line. A cell with no entry (edited, or never tried) is outside.
         const pyOutside = new Map<string, string>();
@@ -2350,6 +2354,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // Every wait is above. The stop is read once more here, and all the call's state is written in this same
                     // synchronous step: a call that was stopped writes nothing after its stop.
                     if (turnStopped()) { const notRun = { result: `Error: ${TURN_STOPPED}.` }; return bridgeMark ? bridgeMark.release().then(() => notRun) : notRun; }
+                    undoYes = undefined;   // the call begins: what its yes granted stands
                     // Live output: register this call's stream sink under the runId so a PAGE_TOOL_STREAM chunk
                     // the page posts mid-run reaches the loop's throttled fan. Cleared in the finally below.
                     if (onStream) delegateStreams.set(runId, onStream);
@@ -2843,6 +2848,11 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // A navigate from no tab to a URL it cannot go to (a relative one) is refused before any card (no-tab-nav.ts).
                     : name === "navigate" && !noTabNavTarget(String(args.url ?? "")) ? NO_TAB_RELATIVE : null),
                 approve: async ({ tool, arguments: args, seq, step, askWhy: gateWhy }) => {
+                    // A call that was stopped puts up no approval card.
+                    const cancelledCard = (held?: SettingChange): ApprovalDecision => {
+                        if (held) releaseSettingChange(runId, held.key);
+                        return { approved: false, cancelled: true };
+                    };
                     // A page the run is held on is answered first (nav-arrival.ts): this call's card follows only if the
                     // person lets the run act there.
                     const arrived = await passArrival(seq != null ? seqBase + seq : undefined);
@@ -2907,8 +2917,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (tool === "python_install" && offersInstall()) {
                         const r = installRequest(args);
                         if (typeof r !== "string") {
-                            // Each index request is in the run log, so the person can see which names left the machine.
-                            pkg = await checkInstall(r, runId, (url) => recordRunLog(runId, { subsystem: "python", kind: "pkg-index", detail: { tool, url } })).catch(() => undefined);
+                            // Each index request is in the run log, so the person can see which names left the machine. A
+                            // throw here sends no request.
+                            pkg = await checkInstall(r, runId, (url) => { if (turnStopped()) throw new Error("stopped"); recordRunLog(runId, { subsystem: "python", kind: "pkg-index", detail: { tool, url } }); }).catch(() => undefined);
+                            if (turnStopped()) return cancelledCard();
                             if (pkg) {
                                 renderIn = { type: "packages", ecosystem: "pypi", request: pkg.request, verdict: pkg.card };
                                 recordRunLog(runId, { subsystem: "python", kind: "pkg-card", reason: pkg.card.ok ? "ok" : pkg.card.reason, detail: { tool, files: pkg.card.ok ? pkg.card.files.length : 0 } });
@@ -2967,6 +2979,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // A cell not run inside the dialect, in a run whose earlier cell ran with the bridges lifted: its card says what that
                     // cell may have kept. Read here, where a wait is allowed: the mark outlives an evicted worker (sw-python.ts).
                     if (tool === "python_exec" && askWhy && mayBeBridged(askWhy) && await pythonRunBridged(runId)) askWhy = { ...askWhy, bridged: true };
+                    if (turnStopped()) return cancelledCard(setting);
                     if (askWhy?.cause === BROKEN_POLICY_CAUSE) recordRunLog(runId, { subsystem: "policy", kind: BROKEN_POLICY_CAUSE, reason: askWhy.cause, detail: { tool, policy: askWhy.policy ?? "", id: askWhy.policyId ?? "" } });
                     else if (askWhy?.policy !== undefined && !askedByPolicy(askWhy)) recordRunLog(runId, { subsystem: "policy", kind: "lapsed", reason: maskedReason(askWhy.cause), detail: { tool, policy: askWhy.policy, ...(tool === "fetch_url" ? { url: String((args as { url?: unknown }).url ?? "") } : {}) } });
                     // A worker tool's approval is granted to the run's state in this worker (worker-tools.ts), rebuilt here
@@ -2977,10 +2990,13 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // A setting's card closes when the setting changes anywhere else first: the answer would be to a change
                     // the card no longer shows.
                     let stopWatch: (() => void) | undefined;
+                    if (turnStopped()) return cancelledCard(setting);   // no wait between this and the gate
                     return new Promise<ApprovalDecision>((resolve) => {
                         pendingApprovals.set(key, {
                             resolve: (decision) => {
                                 stopWatch?.();
+                                // An answer to a call that was stopped approves nothing, so nothing below is kept for it.
+                                if (turnStopped() && !(typeof decision === "object" && decision?.cancelled)) decision = { approved: false, cancelled: true };
                                 // A package card stands only on the rows it showed: anything else approving it is a denial.
                                 if (tool === "python_install" && (decision === true || (typeof decision === "object" && !!decision && decision.approved && !decision.cancelled))) {
                                     const j = pkg && offersInstall() ? judgeAnswer(pkg, typeof decision === "object" ? decision.files : undefined) : { ok: false as const, reason: "no-check" as const, why: "the run does not offer python_install, or its card could not be checked" };
@@ -3002,6 +3018,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 // What a decision remembers (consents, grants) is read from the model's arguments, which can be
                                 // anything: a throw there must not leave the gate hanging, so the decision is still delivered.
                                 // A grant that was not minted fails closed: the call it was for is refused.
+                                const grantSets = () => [consentedOrigins, approvedSheets, fetchConsent.get(tabId), credFetchGrants.get(tabId), onceFetchGrants.get(tabId), ...runGrantSets(runId)];
+                                const had = grantSets().map((s) => new Set(s));
                                 try {
                                     if (ok && tool === "python_exec") for (const id of externalSheetIds(args)) approvedSheets.add(id);
                                     // Approving a cross-origin nav consents to that ORIGIN for the rest of the run
@@ -3062,6 +3080,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 } catch (e) {
                                     recordRunLog(runId, { level: "error", subsystem: "tool", kind: "threw", reason: "approve", key: thrownKey(e), detail: { tool } });
                                 }
+                                // Only what THIS yes added: a URL or an origin an earlier one granted stays. What the person had
+                                // stored (a policy, a rule, a manifest) is their own choice and is not taken back.
+                                const added = grantSets().flatMap((s, i) => [...(s ?? [])].filter((k) => !had[i].has(k)).map((k) => [s, k] as const));
+                                undoYes = added.length ? () => { for (const [s, k] of added) s?.delete(k); } : undefined;
                                 // Clear the gate on EVERY surface the INSTANT it's decided — not only when the
                                 // tool's DONE lands (which for a slow fetch is seconds off). Without this, a
                                 // second UI (the other of DevTools panel / HUD card) kept showing approve/deny

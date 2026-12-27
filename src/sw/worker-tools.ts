@@ -289,6 +289,12 @@ export function grantRunOrigin(runId: string, origin: string): boolean {
     return true;
 }
 
+/** The sets a yes grants this run its URLs and origins in, so one whose call never began can be taken back (sw-run-host.ts); empty when this worker holds no state for the run. */
+export function runGrantSets(runId: string): Set<string>[] {
+    const ctx = runs.get(runId);
+    return ctx ? [ctx.consented, ctx.credOnce, ctx.origins] : [];
+}
+
 /** The origins the person approved this run a navigate to ({@link grantRunOrigin}), kept across its turns. */
 export const runOrigins = (runId: string): string[] => [...(runs.get(runId)?.origins ?? [])];
 
