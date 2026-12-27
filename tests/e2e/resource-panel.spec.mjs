@@ -5445,7 +5445,7 @@ test("resource panel: no legend entry passes its track's edge; a long name is cu
             chatUrl: `${fake.url}/api/chat/completions`, apiKey: "", apiFormat: "openai",
             model: "fake-model", debugMode: "overlay",
         });
-        const NAME = "hf.co/unsloth/Qwen3.8-Flash-Next-Vision-GGUF", MODEL = 39.6 * GiB, RUNNER = MODEL + 1.56 * GiB;
+        const NAME = "hf.co/unsloth/Qwen3.8-Flash-Next-Vision-Instruct-480B-A35B-GGUF:UD-Q4_K_XL", MODEL = 39.6 * GiB, RUNNER = MODEL + 1.56 * GiB;
         const info = box(101972967424 - RUNNER, IDLE);
         Object.assign(info.compute.supported_gpus[0], { processes_scope: "all", processes: [{ pid: 317, used_memory: RUNNER, name: "llama-server", runner: { model: NAME } }] });
         fake.setCapacity(info);
@@ -5469,7 +5469,8 @@ test("resource panel: no legend entry passes its track's edge; a long name is cu
             nameCut: [...rc.querySelectorAll(".rc-key-name")].some((e) => e.scrollWidth > e.clientWidth),
             figuresCut: [...rc.querySelectorAll(".rc-key-bytes, .rc-key-over")].filter((e) => e.scrollWidth > e.clientWidth + 1).length,
         }));
-        for (const [width, columns] of [[660, 2], [330, 1]]) {
+        // The shell's width, not the track's: the panel's rail and padding take some of it.
+        for (const [width, columns] of [[780, 2], [360, 1]]) {
             await inShell(page, (roots, w) => { roots.sidebar.getElementById("ml-sb-host").style.width = `${w}px`; }, width);
             await expect.poll(async () => (await measure()).columns, { timeout: 5000 }).toBe(columns);
             const m = await measure();
