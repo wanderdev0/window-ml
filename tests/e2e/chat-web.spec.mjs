@@ -8,6 +8,7 @@ import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";
+import { pressOpen } from "./open-answer.mjs";
 import { pointerOnlyInfo, newPointerOnly } from "./touch-probe.mjs";
 
 const ROOT = path.resolve(process.env.E2E_DIST_WEB || "dist-web");
@@ -120,7 +121,7 @@ test("phone: the list first, a session on its own, approve through the runtime, 
     const box = await approve.boundingBox();
     expect(box.height).toBeGreaterThanOrEqual(40);
 
-    await approve.click();
+    await pressOpen(approve);
     await expect.poll(() => commands(page)).toContainEqual({ type: "approval.answer", session: { runtime: "laptop", hash: "3f9a0c21" }, seq: 2, decision: "approve" });
     // The gate closes because the runtime sent the resolved step, not because the button assumed it would.
     await expect(page.locator(".astep-approve")).toHaveCount(0);
@@ -6689,6 +6690,29 @@ test("desktop: a row's menu opens down with room below, up near the window's foo
     await page.close();
 });
 
+// --- a device that may only watch a runtime draws no answers (the demo world's grants, changed under the page) ---
+
+test("a view-only device draws no answers on a waiting gate, and draws them again when approve is granted", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    const gate = page.locator(".astep-approve");
+    await expect(gate.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+    const grant = (...scopes) => page.evaluate((s) => globalThis.__chatFake.setRuntime("laptop", { grants: s.map((scope) => ({ scope })) }), scopes);
+
+    await grant("view", "drive");
+    await expect(gate.locator(".appr-dead")).toHaveText(/^This device may watch sessions on .+, not answer their calls\.$/);
+    await expect(gate.locator(".appr-btn")).toHaveCount(0);
+    // the line starts where the sentence above it starts
+    const textLeft = (sel) => gate.locator(sel).evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return Math.round(r.getClientRects()[0].left); });
+    expect(await textLeft(".appr-dead")).toBe(await textLeft(".action-sentence"));
+
+    await grant("view", "approve");
+    await expect(gate.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+    await expect(gate.locator(".appr-dead")).toHaveCount(0);
+    expect((await commands(page)).filter((c) => c.type === "approval.answer")).toEqual([]);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
 // --- a detached task's ask on the chat page: Approve and Deny, no "Deny the rest" ---
 
 // The deck draws "Deny the rest" only where the host carries `rest` to the worker (`services().answersRest`). The chat page's
@@ -7232,7 +7256,8 @@ function seekReplacement(page, action) {
         const ghosts = deck ? [...deck.querySelectorAll(".task-ask-ghost")] : [];
         if (ghosts.length !== 1) return { ghosts: ghosts.length };
         const ghost = ghosts[0];
-        const anims = deck.getAnimations({ subtree: true }).filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime));
+        // The replacement's own animations: the answers' dimming while they are held (answer-hold.ts) is a separate, longer one.
+        const anims = deck.getAnimations({ subtree: true }).filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime) && !a.effect.target.matches(".appr-btn"));
         const total = Math.max(0, ...anims.map((a) => a.effect.getComputedTiming().endTime));
         const own = ghost.getAnimations().map((a) => a.effect.getComputedTiming().endTime);
         for (const a of anims) a.pause();

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { runAgentLoop } from "../src/agent/agent-loop.ts";
 import { pageWorldResult } from "../src/agent/output-clip.ts";
+import { EXEC_EXPECT_IGNORED_NOTE } from "../src/sw/sw-exec-task.ts";
 import { EMPTY_TEXT } from "../src/tools/tool-answer.ts";
 import { executeTool } from "../src/tools/tool-exec.ts";
 import { TokenStore, derefPipe } from "../src/pointers/token-pipe.ts";
@@ -98,6 +99,44 @@ test("a pipe that matched nothing in a text is not said to be an empty answer", 
     assert.ok(!read[1].includes(EMPTY_TEXT), read[1]);
 });
 
+/** A run that keeps pointers, whose model makes `turns`' calls while `fares` answers `out`. @returns the tool messages it read, and the store */
+async function pointerRun(turns, out) {
+    const tokenStore = new TokenStore(), read = [];
+    const left = [...turns, reply("done")];
+    await runAgentLoop("x", { tools: [{ name: "fares" }, { name: "dereference" }], maxSteps: () => 12, toolTokens: true, runHash: "abcdef", tokenStore }, {
+        callModel: async () => left.shift(), runTool: async () => out, approve: async () => true, autoApprove: () => null,
+        buildMessages: (task) => [{ role: "user", content: task }], pushAssistant: () => {},
+        pushToolResult: (_m, _c, result) => read.push(result), emit: () => {},
+    });
+    return { read, tokenStore };
+}
+
+test("the pointer of a pipe that matched nothing reads blank again, not as an empty answer", async () => {
+    const { read } = await pointerRun([call("fares", { token: true }), call(DEREF.name, { ...DEREF.args, pipe: "tail 0" }), call(DEREF.name, { token: "@tool:dereference" })], { result: "forty-two" });
+    assert.match(read[2], /^@tool:[0-9a-f]{7} \(/, "the minted view was read");
+    assert.ok(!read[2].includes(EMPTY_TEXT), read[2]);
+});
+
+// A tool's own render is what can put a fuller copy shorter than the sentence beside an empty answer.
+test("a fuller copy beside an empty answer is held, though it is shorter than the sentence", async () => {
+    const { tokenStore } = await pointerRun([call("fares", { token: true })], { result: "", renderOut: { type: "python-out", stdout: "hi" } });
+    const held = tokenStore.get("@tool:fares");
+    assert.equal(held.out, "");
+    assert.equal(held.full, "hi");
+});
+
+test("an exec that printed beside an empty value has a pointer holding its text", async () => {
+    const result = pageWorldResult("console:\nhi\n\nvalue: ");
+    const { tokenStore } = await pointerRun([call("fares", { token: true })], { result, renderOut: { type: "exec-out", value: "", stdout: "hi" } });
+    assert.equal(tokenStore.get("@tool:fares").out, result);
+});
+
+test("a render with an error beside an empty value has a pointer holding the result's text", async () => {
+    const result = "The script stopped early.";
+    const { tokenStore } = await pointerRun([call("fares", { token: true })], { result, renderOut: { type: "exec-out", value: "", error: "stopped" } });
+    assert.equal(tokenStore.get("@tool:fares").out, result);
+});
+
 // --- the call itself ---
 
 test("a tool's call keeps the empty string, and says it in words only in front of an argument note", async () => {
@@ -178,4 +217,29 @@ test("a worker-hosted run's pointer holds the empty string", T, async () => {
 
 test("a page that answered nothing is still an error, not an empty text", T, async () => {
     for (const envelope of [null, {}]) assert.equal(await workerOnce(TOOLS["a page's tool"], envelope), 'Error: the page returned nothing for tool "fares".', JSON.stringify(envelope));
+});
+
+// Only a run the worker built routes its exec, and a route is what puts a note on a page's answer.
+test("a worker-hosted exec that answered an empty string says so in front of a note about the call", T, async () => {
+    let read, turn = 0;
+    const bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApproveReadonly: false },
+        openTabs: [{ id: 8, url: SITE_URL, title: "Site" }],
+        local: { ml_site_always: [new URL(SITE_URL).origin] },
+        onFetch: (c) => {
+            if (!c.url.includes("/chat/completions")) return jsonResponse({});
+            if (!turn++) return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "exec", arguments: JSON.stringify({ js: "return ''", expect_ms: 5000 }) } }] } }] });
+            read = c.body.messages.filter((m) => m.role === "tool").at(-1)?.content;
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async (_tab, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+            if (msg.type !== "RUN_TOOL_IN_PAGE" || msg.payload.renderOnly || msg.payload.precheck) return undefined;
+            return { result: "" };
+        },
+    });
+    await bg.context.__mlStartUserRunForTest(8, { task: "x", surface: "hud" });
+    for (let i = 0; i < 500 && read === undefined; i++) await tick();
+    assert.equal(read, `${EMPTY_TEXT}\n\n${EXEC_EXPECT_IGNORED_NOTE}`);
 });
