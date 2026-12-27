@@ -719,6 +719,7 @@ const FOCUSERS = {
     "seg.tsx": 1,                          // an arrow, Home or End pressed in a segmented choice, to the option it moves to
     "settings/secrets-section.tsx": 1,     // the value box of a form a press opened
     "shell.ts": 6,                         // the ask above, the composer and "Add to current run" (hotkey, menus), and the page's element given back
+    "toast.tsx": 1,                        // a press on the note's x, back to what had the focus before it
     "transcript/render-panel.tsx": 2,      // the find box, by its key, and Escape in it
 };
 

@@ -81,6 +81,7 @@ export function parseViewAddress(address: string): ViewRoute | null {
     try { canonical = decodeURIComponent(hash); } catch { return null; }
     if (decodeURIComponent(formatRoute(r)) !== canonical) return null;
     if (r.policy) return null;   // the page's own address names a policy; a link a model writes does not
+    if (r.step !== undefined) return null;   // nor a step: the task list's rows write that one
     if (r.main === "tasks") return r.status ? { main: "tasks", status: r.status } : { main: "tasks" };
     if (r.session && !r.main && parseSessionKey(r.session)) return r.summary ? { session: r.session, summary: r.summary } : { session: r.session };
     return null;
