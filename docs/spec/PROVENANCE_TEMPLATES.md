@@ -939,6 +939,13 @@ A `python_exec` cell has it too, for a run the worker built (`src/sw/sw-ml-view.
 - Open fault, in both languages (#2946): the compiles of a cell or an `exec` that detaches are answered, and its step keeps
   no view, so those ids draw nothing. This line goes with the repair.
 - `agent_api_docs` and compile_view's details give the Python spelling in a run whose cells have the member.
+- In the cell it is `ml.view.compile(template, "@tool:<id>", name="…")`, answering in place, and it runs in a read-only cell
+  with no approval (`src/python/ml-facade.ts`; rows in `tests/ml-view-python.test.mjs`). The handle is a string or the
+  pointer an `ml` call returned. An argument that is no text and no handle crosses as null, so the worker counts the call
+  and words the refusal; the value itself never crosses.
+- A template written as an f-string usually fails in Python before the call (`NameError`, `SyntaxError`). In a cell that names
+  `ml.view.compile` and holds an f-string, one sentence after Python's own error says to write a plain string
+  (`src/python/py-error-hints.ts`). An f-string that doubles its braces is an ordinary template.
 
 ## The compile step
 

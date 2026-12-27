@@ -14,6 +14,7 @@
 // the harness's captured refs) and stays that way. A FULL worker is a separate worker that is never
 // locked — that is why `self.name` is "readonly" or "full", set by the host when it spawns us.
 
+import { withErrorHint } from "./py-error-hints";
 import { benchVarsScript } from "./bench-vars";
 import { startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
@@ -452,7 +453,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // A kept-state run reports its namespace either way — what you defined before the line that failed
         // is still there, and the bench says so.
         const keptResult = bench ? { bench: { id: bench.id, vars: benchVars(py, ns, true) } } : keptRun ? { bench: { id: keptRun.id, vars: benchVars(py, ns) } } : {};
-        if (err) return timed({ ok: false, stdout, error: String(err), ...over, ...keptResult });
+        if (err) return timed({ ok: false, stdout, error: cancelled?.refusal ? String(err) : withErrorHint(String(err), code), ...over, ...keptResult });
         // A DataFrame/Series result also arrives structurally ({columns, rows}) so the UI can draw a real table.
         const tableJson = at.get("_json_table");
         let table: RunResult["table"];

@@ -25,8 +25,6 @@ export interface WireMember {
      *  puts it on the ask. The site is checked here, and a call with none (or a bad one) uses `run`. */
     at?: (site: AskSite, ...args: unknown[]) => unknown;
     gate?: (args: readonly unknown[]) => Promise<WireGateDecision>;
-    /** Left out of the list of members an unknown call is answered with: a member no text a model reads names yet. */
-    unlisted?: true;
 }
 
 /** What a member returns to answer with a pointer instead of a value: built by {@link wirePointer}. */
@@ -277,7 +275,7 @@ export async function serveWireCall(req: Partial<MlWireRequest> | null | undefin
     if ((req.run ?? null) !== ctx.run) return fail(seq, "Refused", "this client cannot call ml for that run", ctx.scrub);
     const name = req.call;
     if (!Object.prototype.hasOwnProperty.call(ctx.members, name)) {
-        const have = Object.keys(ctx.members).filter((m) => !ctx.members[m].unlisted);
+        const have = Object.keys(ctx.members);
         return fail(seq, "Absent", `ml.${name} is not available here${have.length ? `: this code has ml.${have.join(", ml.")}` : ""}`, ctx.scrub);
     }
     // THE ARGUMENTS' COPY IS WORK THE BUDGET MUST SEE (ML_WIRE.md, "One budget a cell"): charged once, before the copy,

@@ -89,6 +89,23 @@ test("a cell that detached: its compiles are answered, and its step keeps none, 
     assert.deepEqual(viewsOf(r), []);
 });
 
+test("a Stop in the middle of a cell's compiles: the step keeps none of its views, and a compile after it makes none", T, async () => {
+    let hash, before, after, cut = false;
+    const seen = [];
+    const r = await cellRun(async (compile, { handle, bg }) => {
+        before = await compile(TPL, handle);
+        const racing = compile(TPL, handle, { name: "racing" });
+        cut = true;
+        await bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, { ...OFFSCREEN });
+        await racing;
+        after = await compile(TPL, handle, { name: "late" });
+    }, { stopped: () => cut, onEvent: (e) => { hash ??= e?.id; if (e?.tool === "python_exec") seen.push(plain(e)); } });
+    assert.match(before.value?.view ?? "", /^@view:/, "control: the first compile ran before the Stop");
+    assert.ok(seen.length && !r.bg.context.__mlRunStateForTest().controllers.includes(hash), "the call was shown, and its turn ended");
+    assert.deepEqual(seen.flatMap((e) => e.views ?? []), []);
+    assert.equal(after.value, undefined, JSON.stringify(after));
+});
+
 // --- refusals, the count and the price ---
 
 test("a call with no handle or no template is refused in Python's words, one with two handles in an exec's, the name in each once", T, async () => {
@@ -133,6 +150,15 @@ test("on a tab covered by privacy mode nothing is compiled", T, async () => {
     assert.deepEqual(viewsOf(r), []);
 });
 
+test("a refused call is told to the host, in the shapes the Python facade sends: null for what is no text or no handle", async () => {
+    const told = [], charged = [];
+    const host = { compile: async (call) => { told.push(call); throw new Error("ml.view.compile: refused"); }, size: () => 0, refusals: ISO_REFUSED, notAwaited: "" };
+    const views = { host, calls: 0 }, member = viewMemberFor({ run: "r", realm: "readonly", views }, (n) => charged.push(n));
+    for (const args of [[null, "@tool:a1b2c3d"], [TPL, null], [TPL, [null]], [TPL, "@tool:a1b2c3d", { name: false }]]) await assert.rejects(member.run(...args));
+    assert.deepEqual(plain(told), [{ refused: "viewTemplate" }, { args: [TPL, null] }, { args: [TPL, null] }, { args: [TPL, "@tool:a1b2c3d", false] }]);
+    assert.deepEqual([views.calls, charged.length, charged.every((n) => n >= VIEW_COMPILE_STEPS)], [4, 4, true]);
+});
+
 test("a call the budget cannot pay for is never compiled, and a refused call costs a compile without its template", async () => {
     let compiles = 0;
     const host = { compile: async () => { compiles++; return {}; }, size: () => 0, refusals: ISO_REFUSED, notAwaited: "" };
@@ -150,7 +176,7 @@ for (const inside of [true, false]) test(`a cell ${inside ? "inside the dialect"
     const bad = "({ data }) => <Text>{data.nope}</Text>";
     let error;
     const run = (value) => cellRun(async (compile, { handle }) => { error = (await compile(bad, handle)).value.errors[0].text; }, { inside, pyAnswer: () => ({ ok: true, value: value(), stdout: "" }) });
-    const dropped = String((await run(() => "made it")).steps[0].result), line = dropped.split("\n").at(-1);
+    const dropped = String((await run(() => "made it")).steps[0].result), line = dropped.split("\n").find((l) => l.startsWith("(An ml.view.compile call")) ?? "";
     assert.match(dropped, /made it/);
     assert.ok(line.startsWith("(An ml.view.compile call in this cell did not compile and made no view: L1:") && line.includes(error.replace(/\.$/, "")), line);
     assert.ok(line.endsWith(". End the cell with ml.view.compile(...) to see its answer.)"), line);
@@ -165,7 +191,7 @@ test("a client that carries views but no run has no member", () => {
     assert.ok(!viewMemberFor({ run: null, realm: "full", views: { host, calls: 0 } }, () => {}));
 });
 
-test("a cell a page started has no member, whatever its message carries; an unknown call's answer names it to nobody", T, async () => {
+test("a cell a page started has no member, whatever its message carries; an unknown call's answer names it only to a cell that has it", T, async () => {
     let own, page;
     await cellRun(async (_c, { bg, wire, handle, msg }) => {
         if (msg.wire.run === null) { page = await wireCall(bg, wire, "view.compile", [TPL, handle], { views: { calls: 0 }, realm: "full" }); return; }
@@ -174,6 +200,6 @@ test("a cell a page started has no member, whatever its message carries; an unkn
     });
     assert.equal(page?.error?.code, "Absent");
     assert.equal(own.error?.code, "Absent");
-    assert.match(own.error.message, /this code has ml\./);
-    assert.doesNotMatch(own.error.message + page.error.message.replace("ml.view.compile is not available", ""), /view/);
+    assert.match(own.error.message, /this code has ml\..*\bml\.view\.compile\b/);
+    assert.doesNotMatch(page.error.message.replace("ml.view.compile is not available", ""), /view/);
 });

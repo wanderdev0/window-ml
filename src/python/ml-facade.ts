@@ -220,6 +220,28 @@ def _ml_make(_send, _codec):
         def __repr__(self): return "<ml.tasks: wait, cancel, tail>"
     for _k, _f in (("wait", _wait), ("cancel", _cancel), ("tail", _tail)): _f.__name__, _f.__qualname__ = _k, "tasks." + _k
 
+    def _compile(template, data=None, *, name=None):
+        """Compile a view of an output and get its answer: \`v = ml.view.compile("({ data }) => <Text>{data.name}</Text>",
+        "@tool:<id>", name="hotel-list")\`. The template is a plain string, not an f-string. \`v["view"]\` is the view's handle;
+        a template that did not compile answers with \`errors\`."""
+        # Exact types only, since read-only code calls this lifted: nothing of an object the cell made may run here. A call
+        # that is not one still goes to the worker, which counts it as one of the step's compiles and words the refusal.
+        def _handle(d):
+            if type(d) is MlPointer: d = d.token
+            return d if type(d) is str else None
+        if type(data) in (list, tuple): data = [_handle(d) for d in data] if len(data) < 64 else None
+        else: data = _handle(data)
+        opts = {} if name is None else {"name": name if type(name) in (str, int) else False}
+        return _call_sync("view.compile", (template if type(template) is str else None, data), opts)
+    _compile.__name__, _compile.__qualname__ = "compile", "view.compile"
+
+    class _View:
+        """Views of this run's outputs, from code: \`ml.view.compile(template, "@tool:<id>")\`, answering in place."""
+        __slots__ = ()
+        compile = staticmethod(_compile)
+        def __setattr__(self, k, v): raise AttributeError("ml is read-only")
+        def __repr__(self): return "<ml.view: compile>"
+
     class _Member:
         __slots__ = ("_name",)
         def __init__(self, name): object.__setattr__(self, "_name", name)
@@ -274,14 +296,15 @@ def _ml_make(_send, _codec):
 
     class _Ml:
         """window.ml, over the wire. Every member is awaited (\`rows = await ml.dereference("@tool:…", pipe=".rows")\`) but
-        \`ml.table\`, \`ml.fetch\` and \`ml.tasks\`, which answer in place: \`df = ml.table("current")\`, \`r = ml.fetch(url)\`,
-        \`r = ml.tasks.wait(id)\`."""
+        \`ml.table\`, \`ml.fetch\`, \`ml.tasks\` and \`ml.view\`, which answer in place: \`df = ml.table("current")\`,
+        \`r = ml.fetch(url)\`, \`r = ml.tasks.wait(id)\`, \`v = ml.view.compile(template, "@tool:<id>")\`."""
         __slots__ = ()
         # \`_table\`, not \`table\`: a class body that assigns a name looks it up in the class and the module only, never in
         # this enclosing function, so \`table = staticmethod(table)\` is a NameError.
         table = staticmethod(_table)
         fetch = staticmethod(_fetch)
         tasks = _Tasks()
+        view = _View()
         if _points is not None: Point, Box = _points.Point, _points.Box
         # \`dynamicTools\` is served here, not set on the class, so \`dir(ml)\` and \`help(ml)\` never list it: the facade
         # cannot tell whether this run has it, and no listing names a member the code cannot call (FUNCTION_SURFACE.md).

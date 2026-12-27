@@ -24,7 +24,6 @@ export function viewMemberFor(client: Pick<WireClient, "run" | "realm" | "views"
     const views = client.views;
     if (!client.run || !views) return undefined;
     return {
-        unlisted: true,
         run: async (template: unknown, data?: unknown, opts?: unknown) => {
             if (++views.calls > VIEW_SURVEY_CALLS) throw client.realm === "full"
                 ? new WireError("OverBudget", `this code made more than ${VIEW_SURVEY_CALLS} ml.view.compile calls, so the rest are refused`)

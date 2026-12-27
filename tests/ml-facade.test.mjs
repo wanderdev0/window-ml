@@ -224,6 +224,13 @@ test("ml.tasks sends wait, cancel and tail by their dotted names with keywords a
     assert.deepEqual(sent.map((r) => [r.call, r.args]), [["tasks.wait", ["t1"]], ["tasks.wait", ["t1", { timeoutMs: 5000 }]], ["tasks.cancel", ["t1"]], ["tasks.tail", ["t1"]], ["tasks.tail", ["t1", { lines: 50 }]]]);
 });
 
+test("ml.view.compile sends its template, handle and name in place, takes a pointer as the handle, and is the one member of ml.view", { skip }, async () => {
+    const { out, sent } = await facadeRun(`def answer(req): return {"pointer": {"token": "@tool:big", "label": "x", "size": 9}} if req["call"] == "tasks.wait" else {"value": {"view": "@view:v1"}}`,
+        `p = ml.tasks.wait("t1")\nout["v"] = ml.view.compile("t", p, name="n")\nout["names"] = [n for n in dir(ml.view) if not n.startswith("_")]\nout["repr"] = repr(ml.view)`, { sync: true });
+    assert.deepEqual(out, { v: { view: "@view:v1" }, names: ["compile"], repr: "<ml.view: compile>" });
+    assert.deepEqual([sent[1].call, sent[1].args], ["view.compile", ["t", "@tool:big", { name: "n" }]]);
+});
+
 test("ml.tasks raises the wire's code with the task on it, refuses an unknown keyword before anything crosses, and is read-only", { skip }, async () => {
     const { out, sent } = await facadeRun(`def answer(req): return {"error": {"code": "StillRunning", "message": "m", "task": "t1"}}`,
         `try:\n    ml.tasks.wait("t1", timeoutMs=1)\nexcept MlError as e:\n    out["e"] = [e.code, e.task]\ntry:\n    ml.tasks.wait("t1", timeout=1)\nexcept TypeError as e:\n    out["kw"] = True\ntry:\n    ml.tasks.wait = 1\nexcept AttributeError:\n    out["ro"] = True`, { sync: true });
