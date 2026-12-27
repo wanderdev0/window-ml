@@ -7,7 +7,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld, loadPageWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, openRun, hoverTip } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, agentSay, openRun, hoverTip } = require("./sidebar-helpers");
 
 after(closeSidebarWorlds);
 
@@ -335,6 +335,38 @@ test("OWN VIEW: `view:<name>` and `@tool:<view id>` draw this run's view, counte
     const many = await viewRun(Array(VIEW_EMBEDS_PER_ANSWER + 1).fill("![a](view:hotels)").join("\n\n"), { views: [r] });
     assert.equal(answerEl(many).querySelectorAll(".view-drawn").length, VIEW_EMBEDS_PER_ANSWER);
     assert.equal(answerEl(many).querySelectorAll(".view-fallback").length, 1);
+});
+
+test("OWN VIEW: the Result block under an answer draws both spellings too", async () => {
+    const r = { ...await record(2), name: "hotels" };
+    for (const ref of ["view:hotels", `@tool:${r.view.slice(6)}`]) {
+        const w = await loadSidebarWorld();
+        await w.dispatch(agentStart(HASH, "hotels"));
+        await w.dispatch(agentStep(HASH, 1, { seq: 1, tool: "fetch_url", token: OUT, result: JSON.stringify(VALUE) }));
+        await w.dispatch(agentStep(HASH, 2, { seq: 2, tool: "compile_view", result: "compiled", views: [r] }));
+        await w.dispatch({ ...agentResult(HASH, "Done.", 2), answer: `![the hotels](${ref})` });
+        await w.flush();
+        await openRun(w);
+        assert.equal(w.shadow.querySelectorAll(".card-result .view-drawn").length, 1, ref);
+    }
+});
+
+test("OWN VIEW: an answer that arrived before the view was compiled keeps `view:<name>` as written", async () => {
+    const r = { ...await record(2), name: "hotels" }, said = "![a](view:hotels)";
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(HASH, "hotels"));
+    await w.dispatch(agentStep(HASH, 1, { seq: 1, tool: "fetch_url", token: OUT, result: JSON.stringify(VALUE) }));
+    await w.dispatch(agentResult(HASH, `Early: ${said}`, 1));
+    await w.dispatch(agentSay(HASH, "again", undefined, Date.now() + 200));
+    await w.dispatch(agentStep(HASH, 2, { seq: 2, tool: "compile_view", result: "compiled", views: [r] }));
+    await w.dispatch({ ...agentResult(HASH, `Late: ${said}`, 2), ts: Date.now() + 300 });
+    await w.flush();
+    await openRun(w);
+    const replies = [...w.shadow.querySelectorAll(".msg.asst")];
+    const early = replies.find((m) => m.textContent.includes("Early:")), late = replies.find((m) => m.textContent.includes("Late:"));
+    assert.ok(early && late, "control: both answers are drawn");
+    assert.equal(late.querySelectorAll(".view-drawn").length, 1, "control: the later answer draws the view");
+    assert.ok(early.textContent.includes(said), early.textContent);
 });
 
 test("OWN VIEW: while a reply streams `view:<name>` is shown as written, and the settled reply draws the view", async () => {

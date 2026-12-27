@@ -429,6 +429,9 @@ test("the Markdown export draws a bare `@view:` embed as the output its record n
         const out = serializeSession({ ...base, steps: named, summary: `Here:\n\n![h](${ref})` }).md;
         assert.match(out.slice(out.indexOf("Here:")), /Ambra/, ref);
         assert.ok(!out.includes("⟨unresolved"), ref);
+        // The Result section under the answer reads them too.
+        const under = serializeSession({ ...base, steps: named, summary: "Done.", answer: `![h](${ref})` }).md;
+        assert.match(under.split(/^#+ Result$/m)[1] ?? "", /Ambra/, `Result: ${ref}`);
     }
     // A session keyed `runtime:hash`: the record is found under the run's own hash, the part after the last colon.
     const prefixed = serializeSession({ ...base, hash: `local:${RUN}`, steps, summary: `Here:\n\n![h](@view:${hex(r)})` }).md;
