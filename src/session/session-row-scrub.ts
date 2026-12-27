@@ -8,7 +8,7 @@
 // kept as they are and scrubbed at each exit, so a value registered later, and a row an older build stored, leave
 // scrubbed too.
 
-import { findSpans, heldCut, scrubRegistry, type RegistrySub } from "../secret-registry";
+import { heldCut, occurrences, scrubRegistry, type RegistrySub } from "../secret-registry";
 import type { SessionSummary } from "./session-host";
 import { TASK_CAP } from "./session-title";
 
@@ -52,7 +52,8 @@ export function snippetForEgress(snippet: string, subs: readonly RegistrySub[]):
     let from = 0;
     if (pre) {
         for (const { find } of forms) for (let k = Math.min(find.length - 1, text.length); k > from; k--) if (text.startsWith(find.slice(find.length - k))) { from = k; break; }
-        for (const h of findSpans(text, forms)) if (h.start < from && from < h.end) from = h.end;
+        // By start: an occurrence the front moved past starts before every one not yet seen, so one pass is enough.
+        for (const h of occurrences(text, forms)) if (h.start < from && from < h.end) from = h.end;
     }
     const to = Math.max(from, post ? heldCut(text, [], forms) : text.length);
     const mask = (t: string): string => scrubRegistry(t, forms).text;

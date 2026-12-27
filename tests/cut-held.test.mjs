@@ -89,22 +89,35 @@ test("ENUMERATED: the title prompt made from a task cut at its cap holds no part
 
 // --- a utility call one of our own frames wrote: its quoted texts are read at their cuts ---
 
-/** A worker with one registered value, and `ask(sender, content)`: the user text the utility model got. */
-async function utility() {
+/** A worker with one registered value, and `ask(sender, content, before)`: the user text the utility model got, asked by
+ *  message or on the stream port, after the turns in `before`; `ask.last()` is the whole request. */
+async function utility(way = "message") {
     const bodies = [];
     const bg = loadBackground({
-        config: { chatUrl: "http://llm.test/api/chat/completions", apiKey: "sk-test", model: "m", apiFormat: "openai", utilityModel: "tiny" }, local: { [KEY]: LIST },
-        onFetch: (call) => { if (call.body?.messages) bodies.push(plain(call.body)); return whole({ content: "A summary" }); },
+        config: { chatUrl: "http://llm.test/api/chat/completions", apiKey: KEY_VALUE, model: "m", apiFormat: "openai", utilityModel: "tiny" }, local: { [KEY]: LIST },
+        onFetch: (call) => {
+            if (call.body?.messages) bodies.push(plain(call.body));
+            if (call.body?.stream) return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', { headers: { "content-type": "text/event-stream" } });
+            return whole({ content: "A summary" });
+        },
     });
     await new Promise((r) => setTimeout(r, 30));
-    return async (sender, content) => {
-        const had = bodies.length;
-        await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content }], extend: "utility", maxTokens: 32 } }, sender);
+    const ask = async (sender, content, before = []) => {
+        const had = bodies.length, payload = { messages: [...before, { role: "user", content }], extend: "utility", maxTokens: 32 };
+        if (way === "stream") {
+            const port = bg.connect("LLM_STREAM", structuredClone(sender));
+            port.send({ payload });
+            assert.ok(await until(() => port.messages.some((m) => m.type === "done" || m.type === "error")), "control: the stream ended");
+        } else await bg.send({ type: "FETCH_LLM", payload }, sender);
         assert.equal(bodies.length, had + 1, "control: the model was asked");
         return bodies.at(-1).messages.find((m) => m.role === "user").content;
     };
+    return Object.assign(ask, { last: () => bodies.at(-1) });
 }
 const FRAME = { url: "chrome-extension://test/sidebar/sidebar.html" };
+const PAGE = { tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", frameId: 0 };
+/** The server's key: a config field's form is held at a cut as a registered one is. */
+const KEY_VALUE = `sk-${randomBytes(12).toString("hex")}`;
 
 test("ENUMERATED: a summary prompt quoting two cut texts holds no part of a value at either cut", T, async () => {
     const ask = await utility();
@@ -116,13 +129,28 @@ test("ENUMERATED: a summary prompt quoting two cut texts holds no part of a valu
 
 test("a frame's text keeps an ending with no cut mark, and a mark inside a line", T, async () => {
     const ask = await utility();
-    for (const text of [`XX ${VALUE.slice(0, 6)}`, `XX ${VALUE.slice(0, 6)}… YY`, "XX…\nYY…"]) assert.equal(await ask(FRAME, text), text);
+    for (const text of [`XX ${VALUE.slice(0, 6)}`, `XX ${VALUE.slice(0, 6)}… YY`, "XX…\nXX…"]) assert.equal(await ask(FRAME, text), text);
 });
 
 test("a page's own utility call is not told where a value begins: its text leaves as it came", T, async () => {
     const ask = await utility();
     const text = `XX ${VALUE.slice(0, 6)}…`;
-    assert.equal(await ask({ tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", frameId: 0 }, text), text);
+    assert.equal(await ask(PAGE, text), text);
+});
+
+test("a frame's text in any other role is as it was written, and an ending that begins the server's key is left out", T, async () => {
+    const ask = await utility();
+    const cut = `XX ${VALUE.slice(0, 6)}…`;
+    await ask(FRAME, "XX", [{ role: "system", content: cut }, { role: "assistant", content: cut }]);
+    assert.deepEqual(ask.last().messages.slice(0, 2).map((m) => m.content), [cut, cut]);
+    for (const n of [4, KEY_VALUE.length - 1]) assert.equal(await ask(FRAME, `XX ${KEY_VALUE.slice(0, n)}…`), "XX …", `${n} characters of the key`);
+});
+
+test("on the stream port: a frame's utility call is read at its cuts, and a page's own leaves as it came", T, async () => {
+    const ask = await utility("stream");
+    const cut = `XX ${VALUE.slice(0, 6)}…`;
+    assert.equal(await ask(FRAME, cut), "XX …");
+    assert.equal(await ask(PAGE, cut), cut);
 });
 
 test("an explained block's output is marked where it was cut, so the cut is read", async () => {

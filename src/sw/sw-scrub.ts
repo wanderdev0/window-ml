@@ -6,7 +6,7 @@ import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, secretFieldsOf, secretsOf,
 import type { MlConfig } from "../contract/contract-config";
 import type { SourceMask } from "../contract/contract-agent";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
-import { bareMarkers, findSpans, heldCut, missingFront, REGISTRY_FORM_MAX, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
+import { bareMarkers, findSpans, heldCut, missingFront, occurrences, REGISTRY_FORM_MAX, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { onRegistryChanged, registryIsReady, registryNeedsRepair, registryReady, registryStateNow, registrySubsNow, type RegistryState } from "./sw-secret-registry";
 import { maskName, type SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
@@ -389,7 +389,7 @@ export async function cutsHeld(messages: NeutralMessage[]): Promise<NeutralMessa
     const subs = registrySubsNow();
     return messages.map((m) => {
         if (m?.role !== "user" || typeof m.content !== "string") return m;
-        const text = m.content, hits = findSpans(text, subs);
+        const text = m.content, hits = occurrences(text, subs);
         let out = "", from = 0;
         for (const { index } of text.matchAll(/…(?=\n|$)/g)) {
             if (hits.some((h) => h.start <= index && index < h.end)) continue;
