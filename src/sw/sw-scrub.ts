@@ -6,7 +6,7 @@ import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, secretFieldsOf, secretsOf,
 import type { MlConfig } from "../contract/contract-config";
 import type { SourceMask } from "../contract/contract-agent";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
-import { bareMarkers, findSpans, heldCut, heldTail, missingFront, REGISTRY_FORM_MAX, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
+import { bareMarkers, findSpans, heldCut, missingFront, REGISTRY_FORM_MAX, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { onRegistryChanged, registryIsReady, registryNeedsRepair, registryReady, registryStateNow, registrySubsNow, type RegistryState } from "./sw-secret-registry";
 import { maskName, type SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
@@ -667,8 +667,7 @@ export function forLive(text: string, printed?: PrintedOutput): string {
     const subs = registrySubsNow();
     if (!subs.length) return text;
     if (printed && printed.total > printed.head.length + printed.room) return clipPrinted(printed, [], subs, false);
-    const t = scrubRegistry(text, subs).text;
-    return t.slice(0, t.length - heldTail(t, subs));
+    return scrubRegistry(text.slice(0, heldCut(text, [], subs, false)), subs).text;
 }
 
 /**
@@ -698,10 +697,9 @@ export async function forKeptOutput(p: PrintedOutput): Promise<string | undefine
  * @returns the text
  */
 function clipPrinted(p: PrintedOutput, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens: boolean): string {
-    const ended = (raw: string): string => raw.slice(0, tokens ? heldCut(raw, secrets, subs) : raw.length - heldTail(raw, subs));
-    const tail = ended(p.tail), gone = p.tail.length - tail.length;
+    const ended = (raw: string): string => raw.slice(0, heldCut(raw, secrets, subs, tokens));
     // With nothing missing between them, the two parts are one text, and both cuts are read on it.
-    const raw = p.missing ? tail : p.head + tail;
+    const whole = p.missing ? p.tail : p.head + p.tail, raw = ended(whole), gone = whole.length - raw.length;
     const room = Math.max(0, p.room - gone);
     const t = scrubClip(raw, p.missing ? Math.min(room, Math.max(0, raw.length - missingFront(subs, secrets))) : room, "tail", secrets, subs, tokens);
     const j = tailStart(t.text, raw[t.from - 1] === "\n");
