@@ -300,3 +300,23 @@ test("real input: a held Enter and a press begun before the dialog drew add noth
         await expect.poll(stored).toBe(1);
     } finally { await ext.close(); }
 });
+
+// --- the self-approval warning ---
+
+test("phone, 340px: the warning about sites that approve their own actions is drawn, and how a site is matched is folded under it", async () => {
+    const { ext, page } = await open(TOUCH, { width: 340, height: 740 });
+    try {
+        const section = page.locator('[data-section="whitelist"]');
+        const warning = section.locator(".set-note", { hasText: "A site here may answer its own approval prompts" });
+        await warning.waitFor({ state: "attached" });
+        if (!await warning.isVisible()) await section.locator("summary").first().click();
+        await expect(warning).toBeVisible();
+        const box = await warning.evaluate((e) => ({ height: e.getBoundingClientRect().height, cut: e.scrollHeight - e.clientHeight, wide: e.scrollWidth - e.clientWidth }));
+        expect(box.height).toBeGreaterThan(40);
+        expect(box.cut).toBeLessThanOrEqual(0);
+        expect(box.wide).toBeLessThanOrEqual(0);
+        const fold = section.getByRole("button", { name: "How a site is matched" });
+        await expect(fold).toHaveAttribute("aria-expanded", "false");
+        await expect.poll(() => section.locator(".disc-body").evaluate((e) => e.getBoundingClientRect().height)).toBe(0);
+    } finally { await ext.close(); }
+});
