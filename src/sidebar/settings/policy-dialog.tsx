@@ -15,9 +15,7 @@ export interface PolicyValues { effect: "allow" | "deny" | "ask"; consumer: stri
 export interface HideRuleValues { effect: "hide" | "show"; pattern: string }
 
 /** The consumers the add form offers, and what each is called. */
-const CONSUMERS: [string, string][] = [["fetch", "fetches"], ["sh", "shell calls"], ["setting", "setting changes"], ["page", "page tools"]];
-/** The name of a consumer an existing rule may have and the add form does not offer: a rule about attached files is one session's. */
-const EDIT_ONLY: Record<string, string> = { "files-edit": "deleting attached files" };
+const CONSUMERS: [string, string][] = [["fetch", "fetches"], ["sh", "shell calls"], ["setting", "setting changes"], ["page", "page tools"], ["files-edit", "deletes of attached files"]];
 
 /**
  * A dialog's confirming button. It answers a pointer only when the press began on it, so a press begun before the dialog
@@ -72,7 +70,7 @@ const Field = ({ label, children }: { label: string; children: ComponentChildren
 export function PolicyForm({ title, confirm, initial, fixedConsumer, error, errorTitle, onSubmit, onClose }: { title: string; confirm: string; initial: PolicyValues; fixedConsumer?: boolean; error?: string; errorTitle: string; onSubmit: (v: PolicyValues) => void; onClose: () => void }) {
     const [v, setV] = useState(initial);
     const set = (patch: Partial<PolicyValues>): void => setV((was) => ({ ...was, ...patch }));
-    const consumers: [string, string][] = CONSUMERS.some(([c]) => c === v.consumer) ? CONSUMERS : [...CONSUMERS, [v.consumer, EDIT_ONLY[v.consumer] ?? v.consumer]];
+    const consumers: [string, string][] = CONSUMERS.some(([c]) => c === v.consumer) ? CONSUMERS : [...CONSUMERS, [v.consumer, v.consumer]];
     return (
         <div class="pol-form">
             <h2 id="pol-form-title">{title}</h2>
@@ -81,7 +79,7 @@ export function PolicyForm({ title, confirm, initial, fixedConsumer, error, erro
                     <Field label="What it does">
                         <select value={v.effect} onChange={(e: any) => set({ effect: e.target.value === "deny" || e.target.value === "ask" ? e.target.value : "allow" })}>
                             <option value="allow">allows</option>
-                            {v.consumer !== "files-edit" || v.effect === "ask" ? <option value="ask" disabled={v.consumer === "files-edit"}>asks</option> : null}
+                            <option value="ask">asks</option>
                             <option value="deny">refuses</option>
                         </select>
                     </Field>

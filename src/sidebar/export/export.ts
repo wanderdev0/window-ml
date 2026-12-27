@@ -47,6 +47,7 @@ const buildLabel = (): string => `${BUILD_INFO.shortCommit}${(BUILD_INFO as { di
 import { annotatedConfig, resolveModel, shownModel } from "../model";
 import { askOutcomeLines, refusalOfAsk, refusedOutright, refusedSaid, unaskedCalls, unaskedLines } from "../../shell/sh-call";
 import { serverCardLines } from "../../tools/server-ask";
+import { filesEditSubject } from "../../session/files-edit-ask";
 import { cellFactsLine } from "../../agent/cell-facts";
 import { type StepEdits } from "../../session/step-edits";
 import { stepEditNote, stepEditsLabel } from "../../session/step-edits-words";
@@ -863,7 +864,7 @@ export function askNote(a: import("../../contract").StepAsk, refused?: import(".
  * @param a the ask, as exported
  */
 function askSubject(a: Pick<import("../../contract").StepAsk, "kind" | "facts">): string {
-    const what = a.kind === "put" ? putSubject(a.facts) : a.kind === "server" ? serverCardLines(a.facts)?.[0]?.value ?? "" : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : "";
+    const what = a.kind === "put" ? putSubject(a.facts) : a.kind === "server" ? serverCardLines(a.facts)?.[0]?.value ?? "" : a.kind === "files-edit" ? filesEditSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : "";
     return `(${a.kind}${what ? `: ${what}` : ""})`;
 }
 

@@ -439,7 +439,7 @@ test("real reader: a later cell's error says nothing of a deleted file an earlie
     assert.ok(!r.error.includes("was deleted"), r.error);
 });
 
-// --- a change under attached/ that no grant allows ---
+// --- a change under attached/ that is not made ---
 
 const KEEP = "/files/attached/cccccc0/keep.csv";
 
@@ -450,7 +450,7 @@ test("real reader: a refused delete of an attached file is an OSError, and a cel
     assert.ok(r.error.endsWith(`\n${REFUSED}`), r.error);
     assert.equal(r.error.split(REFUSED).length, 2, r.error);
     const w = await cell(`open('${KEEP}', 'w')`);
-    assert.ok(w.error.endsWith("\nwrite is not available under attached/; only a delete can be granted there."), w.error);
+    assert.ok(w.error.endsWith("\nwrite is not available under attached/; only deleting a file is."), w.error);
     assert.equal(await ok("import os\nos.remove('/files/attached/cccccc1/drop.csv')\nprint('gone')"), "gone", "one that is allowed says nothing");
 });
 

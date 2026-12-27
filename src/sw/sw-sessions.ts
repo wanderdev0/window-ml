@@ -15,7 +15,7 @@ import { fileDeletesReady, forgetFileDeletes, withDeletes } from "./sw-file-dele
 import { isAttachedFilePath } from "../session/files-manage";
 import { readSessionFile } from "./sw-files-read";
 import { restoreChatRecord } from "../session/chat-record";
-import { forgetRunPolicies, runPolicies, archivedPolicyLoss, endFilesEditGrants } from "./sw-policies";
+import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
 import { HASH_RE, hintSession, type SentFile } from "../contract/contract-run";
 import { FilesRefused, isPdfFile, pdfToPageRun, textFiles } from "../attached-files";
 import { type MlDebugEvent } from "../contract/contract-debug";
@@ -756,7 +756,6 @@ export function configureSessionCommands(run: RunDeps): void {
         },
         runPolicyLabels: (hash) => runPolicies(hash).map((p) => p.label),
         archivedPolicyLoss,
-        endFilesEditGrants,
         noteResumed: (hash, tabId, note) => {
             // On a covered tab the row takes the tab and no address, as a move onto one does (`placeOnTab`).
             const covered = tabId != null && coveredNow(tabId);
@@ -1444,9 +1443,6 @@ export async function unarchiveSession(hash: string): Promise<boolean | "live"> 
     // Its own folder comes back with it, so its next mount finds that folder again. Checked against the id the row is
     // kept under, which is the summary's and not the archive's key: a file could carry two different ones.
     const folder = folderRecordFits(got.summary.id.hash, got.folder) ? got.folder : null;
-    // Archiving took its run policies already; a `files-edit` rule left behind holds for no session that comes back.
-    endFilesEditGrants(hash);
-    endFilesEditGrants(got.summary.id.hash);
     await sessionStore.restoreSession(got.summary, got.events, got.history, Date.now(), folder);
     // A chat resumes from its `ml_session_` record, which the archive does not hold as such: put it back, never over a live one.
     await restoreChatRecord(hash, got.history, {

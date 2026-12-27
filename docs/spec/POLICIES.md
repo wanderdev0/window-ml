@@ -182,9 +182,8 @@ card shows the call's resolved facts, not the script.
   since the page can skip it with a plain `fetch()`. What the page could NOT do itself, it loses: a consent the tab
   remembers from an earlier approval is withdrawn while an `ask` or a `deny` matches the URL (red-team recheck of #999).
 
-  One consumer has no `ask`: `files-edit` ([`FILE_MANAGE.md`](FILE_MANAGE.md), "The `files-edit` consumer"). Its call
-  runs inside a script with no card to show, so the editor and `propose_policy` do not offer `ask` for it, and a stored one
-  REFUSES, over any `allow` on the same call. A broken `deny` or `ask` of that consumer refuses too.
+  A `files-edit` call ([`FILE_MANAGE.md`](FILE_MANAGE.md), "The `files-edit` consumer") runs inside a script; its `ask` is a
+  card on that script's step, one for each file.
 - It changes only **whether the person is asked**, never what is enforced: whatever bounds the call (for a shell call
   the container, the OS sandbox and the workspace roots) bounds it whatever a policy says.
 - It never reaches the refused tier: a call from a page, or one made from the page's world, is refused before any policy
@@ -241,7 +240,7 @@ only slower.
 | --- | --- | --- |
 | global | the person, in DevTools Settings | until removed |
 | workspace | the person, for one set of roots | with the workspace |
-| run | the person: at the start, or from an approval card ("calls like this, for this run") | with the session, keyed by its hash: it **survives a resume** (a `files-edit` rule does not: [`FILE_MANAGE.md`](FILE_MANAGE.md)), and a fork the WORKER builds inherits it (decided 2026-10-13, narrowed 2026-10-15: today's fork is page-side and arrives as a plain start the worker cannot tell from a new run, and a page naming a parent to inherit its grants would be an escalation route, so a page-built fork inherits NOTHING); listed with each session until removed, and removed when the session is archived (a standing grant should not outlive the person's attention; a rule wanted across an archive belongs at workspace or global scope); an unarchived or resumed session is TOLD, person and model, that its run policies were removed at archive time |
+| run | the person: at the start, or from an approval card ("calls like this, for this run") | with the session, keyed by its hash: it **survives a resume**, and a fork the WORKER builds inherits it (decided 2026-10-13, narrowed 2026-10-15: today's fork is page-side and arrives as a plain start the worker cannot tell from a new run, and a page naming a parent to inherit its grants would be an escalation route, so a page-built fork inherits NOTHING); listed with each session until removed, and removed when the session is archived (a standing grant should not outlive the person's attention; a rule wanted across an archive belongs at workspace or global scope); an unarchived or resumed session is TOLD, person and model, that its run policies were removed at archive time |
 
 **Why a call asks** (ruled 2026-10-19, lane 9, window-ml #818). When a call asks because the policy that would have
 allowed it is gone, the ask carries the cause: `archived` (removed at archive, the row above), `removed` (by the person)

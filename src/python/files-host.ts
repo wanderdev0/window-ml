@@ -62,9 +62,10 @@ export function detachFiles(principal: string): void {
 /**
  * A cell is starting on a served worker, whether or not its edits are kept: what it deletes is counted from here.
  * @param principal whose worker the cell runs on
+ * @param caller the cell's wire handle, for a cell of a run
  */
-export function beginCellFiles(principal: string): void {
-    served.get(principal)?.channel.callStart?.();
+export function beginCellFiles(principal: string, caller?: string): void {
+    served.get(principal)?.channel.callStart?.(caller);
 }
 
 /**

@@ -24,6 +24,7 @@ import { isCallAsk } from "../../shell/sh-entries";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { putCardLines, putSubject, type PutFacts } from "../../shell/sh-put";
 import { serverCardLines } from "../../tools/server-ask";
+import { filesEditCardLines, filesEditSubject } from "../../session/files-edit-ask";
 import { PAGE_ASK_KIND, pageCardLines } from "../../page-ask";
 import { PageAskFacts, pageAskGuard } from "./page-ask-card";
 import { made } from "../made";
@@ -33,6 +34,7 @@ const ASK_TITLE: Readonly<Record<string, string>> = {
     sh: "While it runs, this step wants to start a program:",
     put: "While it runs, this step wants to write a file you attached to this machine:",
     server: "While it runs, this step wants to send data off this machine:",
+    "files-edit": "While it runs, this step wants to delete a file you attached. This can't be undone:",
 };
 
 /** How an answered ask reads on its line, by state. */
@@ -107,6 +109,10 @@ export function askLines(a: StepAsk): ShCardLine[] {
     }
     if (a.kind === "server") {
         const lines = serverCardLines(a.facts);
+        if (lines) return lines;
+    }
+    if (a.kind === "files-edit") {
+        const lines = filesEditCardLines(a.facts);
         if (lines) return lines;
     }
     // A page tool's rows as text, for a place that draws no card of its own (the card itself is `PageAskFacts`).
@@ -270,7 +276,7 @@ function AskDone({ a }: { a: StepAsk }) {
             : Object.hasOwn(ASK_DONE, a.state) ? ASK_DONE[a.state] : String(a.state);
         return <div class={`astep-ask-done ${a.state === "allowed" ? "ok" : "no"}`}>{a.why?.line ?? String(a.facts?.url ?? "")}: {outcome}</div>;
     }
-    const argv = a.kind === "put" ? putSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : a.kind;
+    const argv = a.kind === "put" ? putSubject(a.facts) : a.kind === "files-edit" ? filesEditSubject(a.facts) || "an attached file" : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : a.kind;
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";
     const policy = a.state === "allowed" ? answeredByPolicy(a) : undefined;
     // The label is the person's text: a text node, never markup.
@@ -278,7 +284,7 @@ function AskDone({ a }: { a: StepAsk }) {
         : a.state === "pending" ? "answered, waiting for the run" : Object.hasOwn(ASK_DONE, a.state) ? ASK_DONE[a.state] : String(a.state);
     return (
         <div class={`astep-ask-done ${a.state === "allowed" ? "ok" : "no"}`}>
-            Asked to {a.kind === "put" ? "write" : "run"} <code>{argv}</code>: {outcome}{waited}{a.note ? <> — “{a.note}”</> : null}
+            Asked to {a.kind === "put" ? "write" : a.kind === "files-edit" ? "delete" : "run"} <code>{argv}</code>: {outcome}{waited}{a.note ? <> — “{a.note}”</> : null}
         </div>
     );
 }

@@ -41,9 +41,9 @@ export function isAgentPath(p: unknown): p is string {
 }
 
 /**
- * The answer to a model's change under `attached/` that is not the delete of one file: no grant gives it (FILE_MANAGE.md,
+ * The answer to a model's change under `attached/` that is not the delete of one file: no policy allows it (FILE_MANAGE.md,
  * "The `files-edit` consumer").
  * @param op what the call asked for, one of a fixed set of words
  */
 export const attachedOpRefusal = (op: string): { fail: "forbidden"; message: string } =>
-    ({ fail: "forbidden", message: `${op} is not available under attached/; only a delete can be granted there.` });
+    ({ fail: "forbidden", message: `${op} is not available under attached/; only deleting a file is.` });

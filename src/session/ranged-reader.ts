@@ -97,9 +97,9 @@ export interface RangedReaderBaseDeps {
     /** The browser's estimate of the storage it has left, in bytes (`navigator.storage.estimate`), or null where it gives
      *  none: what `statfs` caps the quota left with. Absent, `statfs` reports the quota alone. */
     storageFree?: () => Promise<number | null>;
-    /** Delete one attached file for the run whose session this is, when its `files-edit` grant allows it (sw-files-manage.ts
+    /** Delete one attached file for the run whose session this is, as its policies or the person allow (sw-files-manage.ts
      *  `deleteAttachedForRun`, which judges it). Absent, every change under `attached/` is a plain EROFS. */
-    runDelete?: (session: string, path: string, call: { deleted: number }) => Promise<{ ok: unknown } | { fail: string; message: string }>;
+    runDelete?: (session: string, path: string, call: { deleted: number; caller?: string }) => Promise<{ ok: unknown } | { fail: string; message: string }>;
     /** A file whose pending part was discarded because its channel went with the file not committed. */
     onLost?: (rec: LostWrite) => void;
     /** A commit whose content carried a session's fakes or markers: what was restored, per name, and how many stayed
@@ -121,7 +121,7 @@ export type PersonChannel = FilesChannel & {
  * transaction belongs to the channel that made it and the session it was made under; the channel's end closes them.
  * Bytes are read by range from stored Blobs into the caller's buffer, never a whole file and never a buffer per chunk.
  * Writes land under `agent/` only, in the store of run-made files, each transaction at its commit; with no store, or
- * anywhere else, a write answers EROFS. The one change under `attached/` is the delete of a file a grant allows, which is
+ * anywhere else, a write answers EROFS. The one change under `attached/` is the delete of a file, as a policy or the person allows, which is
  * done at its call and by the worker, never at a commit.
  */
 export class RangedReader {
@@ -453,10 +453,11 @@ export class RangedReader {
             if (await isHidden(s, p)) throw hiddenRefusal(syscall, given);
             return { path: p, given, node };
         };
+        let caller: string | undefined;   // state: plumbing — the code now calling on this channel, by the id the worker gave it
         let deletedAttached = 0;   // state: plumbing — how many attached files the call on this channel has deleted
         /** Delete the attached file at `given` for the channel's run, now: a call's removals under `attached/` are not one transaction. */
         const deleteAttached = async (s: string, given: string): Promise<void> => {
-            const r = await reader.deps.runDelete!(s, given, { deleted: deletedAttached });
+            const r = await reader.deps.runDelete!(s, given, { deleted: deletedAttached, ...(caller !== undefined ? { caller } : {}) });
             if (r && "ok" in r) { deletedAttached++; return; }
             if (r?.fail === "not-found") throw await missing(s, given, "unlink");
             if (r?.fail === "forbidden") throw { ...fsError("EROFS", "unlink", given, r.message), why: "files-edit" } satisfies FsError;
@@ -834,7 +835,7 @@ export class RangedReader {
                 reader.stored.set(s, now);
             }),
             abortTx: (txn) => call("abort", (s) => { discard(txnOf(s, txn, "abort"), false); }),
-            callStart() { deletedAttached = 0; },
+            callStart(id) { deletedAttached = 0; caller = id; },
             cellOpen() {
                 deletedAttached = 0;
                 const scope = "c" + [...crypto.getRandomValues(new Uint8Array(8))].map((x) => x.toString(16).padStart(2, "0")).join("");

@@ -5,9 +5,13 @@
 
 import { ensureOffscreen, isOffscreenSender } from "./sw-offscreen";
 import { attachedFilesOf, bgRuns, contextNamesFile, dropFileFromMemory, dropFileFromSnapshot, hydrationDone, runInboxes } from "./sw-runs";
-import { judgedNow, filesHideEntries, judgeFilesEdit, policiesReady, saidLabel, type FilesEditFacts } from "./sw-policies";
+import { filesEditFacts, filesHideEntries, judgeCall, judgedNow, policiesReady, saidLabel, type FilesEditFacts } from "./sw-policies";
 import { policyNow } from "../readonly-exec/policy-time";
 import { runCovered } from "./run-covered";
+import { PRIVACY_REFUSAL } from "./sw-privacy";
+import { raiseAsk, unapprovedWords, type AskOutcome } from "./sw-asks";
+import { taskCallEnded, taskEndedRefusal } from "./sw-tasks";
+import { deleteCallerOf, type RunDeleteCaller } from "./run-delete-caller";
 import { maskedReason, recordRunLog } from "./sw-run-log";
 import { closeFileDelete, fileDeletesReady, openFileDelete, openFileDeletes, withoutFile, type FileDelete } from "./sw-file-deletes";
 import { savedOrHeldFiles } from "./sw-python";
@@ -186,13 +190,14 @@ async function runDeleteTarget(runId: string, handle: string, name: string): Pro
     await policiesReady;
     await hydrationDone.catch(() => {});
     const file = (await savedOrHeldFiles(runId)).find((x) => x.id === handle);
-    if (!file) return missing;
+    // A file that is not there goes the same steps as a hidden one, so neither the answer nor its time tells them apart.
     const forms = await sessionFakeForms(runId).catch(() => null);
+    const hidden = [await pathHiddenNow(runId, `/files/attached/${handle}`), await pathHiddenNow(runId, `/files/attached/${handle}/${file?.name ?? name}`)].includes(true);
     // What a rule compares and a refusal says is the name the model is shown; one that cannot be told is judged by nobody.
     if (!forms) return { fail: "unavailable", message: MANAGE_SENTENCE.unavailable };
+    if (!file || hidden) return missing;
     const shown = maskName(file.name, forms);
     if (name !== file.name && name !== shown) return missing;
-    if (await pathHiddenNow(runId, `/files/attached/${file.id}`) || await pathHiddenNow(runId, `/files/attached/${file.id}/${file.name}`)) return missing;
     const times = await valueTimes(file.data);
     const doc = file.doc !== file.data ? await valueTimes(file.doc) : null;
     const covered = await runCovered(runId, bgRuns.get(runId)?.tabId);
@@ -213,7 +218,7 @@ export async function filesEditFiles(runId: string): Promise<FilesEditFile[] | n
     const out: FilesEditFile[] = [];
     for (const f of await savedOrHeldFiles(runId)) {
         const t = await runDeleteTarget(runId, f.id, f.name);
-        if (!("fail" in t)) out.push({ id: f.id, name: t.shown, facts: t.facts });
+        if (!("fail" in t)) out.push({ id: f.id, name: t.shown, facts: filesEditFacts(t.facts) });
         else if (t.fail !== "not-found") return null;
     }
     return out;
@@ -231,52 +236,122 @@ export function runHoldsFile(runId: string): boolean {
     return !!entries && files.some((f) => !resolveHidden(`/files/attached/${f.id}`, entries).hidden && !resolveHidden(`/files/attached/${f.id}/${f.name}`, entries).hidden);
 }
 
-/**
- * Judge a run's delete now, and log it. No await: at the commit the journal's write starts in this task.
- * @param moment which of the two judgements this is
- * @returns the refusal, or null when a grant allows it
- */
-function refuseRunDelete(runId: string, t: RunDeleteTarget, deleted: number, moment: "call" | "commit"): RunRefusal | null {
-    const j = judgeFilesEdit(runId, t.facts), by = j.by === "builtin" ? undefined : j.by;
-    const allowed = j.decision === "allow" && !t.covered;
-    const at = { tool: "files-edit", file: t.file.id, moment };   // the file's id, never its name
-    for (const b of j.broken) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: "broken", reason: maskedReason(b.reason), detail: { policy: b.policy.id, ...at } });
-    recordRunLog(runId, { subsystem: "policy", kind: allowed ? "allow" : "deny", ...(t.covered ? { reason: "privacy" } : by ? {} : { reason: "no-grant" }),
-        detail: { ...(by ? { policy: by.id, label: saidLabel(by.label), scope: by.scope } : {}), ...judgedNow(j), ...at } });
-    if (allowed) return null;
+/** How a judgement of a run's delete came out: go ahead, ask the person, or refuse. */
+type RunVerdict = "allow" | "ask" | RunRefusal;
+
+/** The delete a sentence names, as every refusal begins. */
+const deleteOf = (t: RunDeleteTarget): string => `Deleting ${quotedPath(`/files/${t.facts.path}`)}`;
+
+/** A refusal, ending with what the same call had deleted before it: those deletes stay. */
+function refusedDelete(message: string, deleted: number): RunRefusal {
     const before = deleted > 0 ? ` This call had already deleted ${deleted} attached file${deleted === 1 ? "" : "s"}.` : "";
-    return { fail: "forbidden", message: `No grant allows delete on ${quotedPath(`/files/${t.facts.path}`)} now; attached/ is otherwise read-only.${before}` };
+    return { fail: "forbidden", message: `${message}${/[.!?]$/.test(message) ? "" : "."}${before}` };
 }
 
 /**
- * Delete one attached file for a run, when its `files-edit` grant allows it (FILE_MANAGE.md, "The `files-edit`
- * consumer"). Every caller's delete ends here. Judged twice: when asked, and in the task that starts the journal's
- * write, over facts and rules read again. After it, the delete is the person's own, step for step.
+ * Judge a run's delete now, and log it. No await: at the commit the journal's write starts in this task.
+ * @param moment which of the two judgements this is
+ * @param yes the person allowed this delete on its card: only a deny stops it then
+ */
+function judgeRunDelete(runId: string, t: RunDeleteTarget, deleted: number, moment: "call" | "commit", yes: boolean): RunVerdict {
+    const at = { tool: "files-edit", file: t.file.id, moment };   // the file's id, never its name
+    // A covered run is asked nothing: its files are the person's tab's, which it may not reach now.
+    if (t.covered) {
+        recordRunLog(runId, { subsystem: "policy", kind: "deny", reason: "privacy", detail: at });
+        return refusedDelete(PRIVACY_REFUSAL, deleted);
+    }
+    const j = judgeCall(runId, "files-edit", filesEditFacts(t.facts)), by = j.by === "builtin" ? undefined : j.by;
+    const verdict = j.decision === "deny" ? "deny" : j.decision === "allow" || yes ? "allow" : "ask";
+    for (const b of j.broken) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: "broken", reason: maskedReason(b.reason), detail: { policy: b.policy.id, ...at } });
+    recordRunLog(runId, { subsystem: "policy", kind: verdict, ...(yes ? { reason: "answered" } : by ? {} : { reason: "no-policy" }),
+        detail: { ...(by ? { policy: by.id, label: saidLabel(by.label), scope: by.scope } : {}), ...judgedNow(j), ...at } });
+    return verdict === "deny" ? refusedDelete(`${deleteOf(t)} is refused by a policy${by ? ` (${saidLabel(by.label)})` : ""}`, deleted) : verdict;
+}
+
+/** What a delete's caller tells the worker. */
+export interface RunDeleteCall {
+    /** How many attached files the same call has deleted already, which a refusal says. */
+    deleted: number;
+    /** The code that asked, as the worker knows it. Absent: there is no step to ask on. */
+    caller?: RunDeleteCaller;
+}
+
+/** Whether the code that asked is over: its task ended, or its turn was stopped. */
+function callerEnded(runId: string, c: RunDeleteCaller | undefined): boolean {
+    const task = c?.task();
+    return !!c && ((task !== undefined && taskCallEnded(runId, task)) || c.stopped());
+}
+
+/**
+ * Ask the person for one delete, on the step of the code that wants it, and wait.
+ * @returns `yes` when the person allowed it, `judge` when a policy saved meanwhile did, else the refusal
+ */
+async function askRunDelete(runId: string, t: RunDeleteTarget, call: RunDeleteCall, arrivedAt: number): Promise<"yes" | "judge" | RunRefusal> {
+    const c = call.caller;
+    if (!c) return refusedDelete(`${deleteOf(t)} needs the person's approval, and this code has no step to ask on`, call.deleted);
+    // A call that was stopped writes nothing after its stop: no card goes up for it.
+    if (callerEnded(runId, c)) return refusedDelete(taskEndedRefusal(deleteOf(t)), call.deleted);
+    const task = c.task();
+    const raise = (): Promise<AskOutcome> => raiseAsk(runId, c.seq, { kind: "files-edit", consumer: "files-edit", facts: filesEditFacts(t.facts),
+        ...(c.deadline ? { deadline: c.deadline } : {}), ...(task !== undefined ? { task: { id: task, arrivedAt } } : {}) });
+    const o = await (c.waiting ? c.waiting(raise) : raise());
+    if (!o.allowed) return refusedDelete(`${deleteOf(t)} was ${unapprovedWords(o)}`, call.deleted);
+    return o.answeredBy === "policy" ? "judge" : "yes";
+}
+
+/** Thrown out of the journal's write when the second judgement asks: the delete is let go of while the card waits. */
+class RunDeleteAsks extends Error {}
+
+/**
+ * Delete one attached file for a run, as the policies judge it (FILE_MANAGE.md, "The `files-edit` consumer"): a call no
+ * policy decides asks the person. Every caller's delete ends here. Judged twice: when asked, and in the task that starts
+ * the journal's write, over facts and rules read again. After it, the delete is the person's own, step for step.
  * @param runId the run, from the worker's own record of the call
  * @param path `attached/<handle>/<name>`, as the reader names it: in its one form, with no `/files/`
- * @param call how many attached files the same call has deleted already, which a refusal says
+ * @param call the call it is part of
  */
-export async function deleteAttachedForRun(runId: string, path: string, call: { deleted: number }): Promise<{ ok: FilesDeleted } | RunRefusal> {
+export async function deleteAttachedForRun(runId: string, path: string, call: RunDeleteCall): Promise<{ ok: FilesDeleted } | RunRefusal> {
     if (!isAttachedFilePath(path)) return { fail: "not-found", message: MANAGE_SENTENCE.missing };
     const [, handle, name] = path.split("/") as [string, string, string];
+    const arrivedAt = Date.now();
     const key = `${runId}/${handle}`;
+    let yes = false;
+    // Round again only after an answer; the asks a step or a task may raise are capped (sw-asks.ts).
+    for (;;) {
+        if (deleting.has(key)) return { fail: "not-found", message: MANAGE_SENTENCE.missing };
+        const t = await runDeleteTarget(runId, handle, name);
+        if ("fail" in t) return t;
+        const now = judgeRunDelete(runId, t, call.deleted, "call", yes);
+        if (typeof now === "object") return now;
+        // The card waits before the delete is taken up: the person's own delete of the file is not held up by it.
+        const r = now === "ask" ? "asks" : await landRunDelete(runId, t, call, yes);
+        if (r !== "asks") return r;
+        const answer = await askRunDelete(runId, t, call, arrivedAt);
+        if (typeof answer === "object") return answer;
+        yes = answer === "yes";
+    }
+}
+
+/** Make a delete that was just allowed, judging it again as the journal's write starts. `asks`: that judgement asks. */
+async function landRunDelete(runId: string, t: RunDeleteTarget, call: RunDeleteCall, yes: boolean): Promise<{ ok: FilesDeleted } | RunRefusal | "asks"> {
+    const key = `${runId}/${t.file.id}`;
     if (deleting.has(key)) return { fail: "not-found", message: MANAGE_SENTENCE.missing };
     deleting.add(key);
     try {
-        const t = await runDeleteTarget(runId, handle, name);
-        if ("fail" in t) return t;
-        const no = refuseRunDelete(runId, t, call.deleted, "call");
-        if (no) return no;
         const entry: FileDelete = { session: runId, record: deletedRecord(t.file, Date.now(), "run"), keys: [...new Set([t.file.data, t.file.doc])] };
         try {
             await openFileDelete(entry, () => dropFileFromMemory(runId, entry.record), async () => {
-                const again = await runDeleteTarget(runId, handle, name);
+                const again = await runDeleteTarget(runId, t.file.id, t.file.name);
                 return () => {
-                    const refused = "fail" in again ? again : refuseRunDelete(runId, again, call.deleted, "commit");
-                    if (refused) throw new RunDeleteRefused(refused);
+                    if ("fail" in again) throw new RunDeleteRefused(again);
+                    if (callerEnded(runId, call.caller)) throw new RunDeleteRefused(refusedDelete(taskEndedRefusal(deleteOf(again)), call.deleted));
+                    const v = judgeRunDelete(runId, again, call.deleted, "commit", yes);
+                    if (v === "ask") throw new RunDeleteAsks();
+                    if (v !== "allow") throw new RunDeleteRefused(v);
                 };
             });
         } catch (e) {
+            if (e instanceof RunDeleteAsks) return "asks";
             return e instanceof RunDeleteRefused ? e.refusal : { fail: "unavailable", message: MANAGE_SENTENCE.unavailable };
         }
         await finishFileDelete(entry).catch(() => { /* the entry stays open: the next worker start carries on */ });
@@ -286,14 +361,15 @@ export async function deleteAttachedForRun(runId: string, path: string, call: { 
 
 /**
  * FILES_RUN_DELETE: the offscreen document's reader asks to delete an attached file for the run whose channel it is.
- * @param message `{ session, path, deleted }`
+ * @param message `{ session, path, deleted, caller }`, `caller` the id of the code that asked (run-delete-caller.ts)
  * @param sender who sent it: only the offscreen document is served
  */
 export async function filesRunDelete(message: any, sender: chrome.runtime.MessageSender): Promise<{ ok: FilesDeleted } | RunRefusal> {
-    const { session, path, deleted } = message ?? {};
+    const { session, path, deleted, caller } = message ?? {};
     if (!isOffscreenSender(sender) || typeof session !== "string" || !session || typeof path !== "string" || !count(deleted))
         return { fail: "unavailable", message: MANAGE_SENTENCE.unavailable };
-    return deleteAttachedForRun(session, path, { deleted });
+    const from = deleteCallerOf(session, caller);
+    return deleteAttachedForRun(session, path, { deleted, ...(from ? { caller: from } : {}) });
 }
 
 /** At worker start: finish the deletes the last worker left open, one after another, each with its housekeeping line. */

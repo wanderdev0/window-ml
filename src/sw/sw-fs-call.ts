@@ -8,6 +8,8 @@
 import { ensureOffscreen } from "./sw-offscreen";
 import type { IsoAnswer, IsoFsOp } from "./iso-channel";
 import { FS_HINT_MAX } from "../session/fs-serve";
+import { PRIVACY_REFUSAL } from "./sw-privacy";
+import { holdDeleteCaller, type RunDeleteCaller } from "./run-delete-caller";
 
 /** The one text an `ml.fs` error carries from here; the world builds Node's message from the code (ml-fs.ts). */
 export const FS_CALL_FAILED = "ml.fs: the session's files could not be read.";
@@ -40,8 +42,8 @@ export function withDeletedSaid(result: string, said: readonly string[]): string
     return !hit || result.includes(hit) ? result : `${result}\n${hit}`;
 }
 
-/** A sentence for a change under `attached/` that no grant allows (sw-files-manage.ts, files-manage.ts `attachedOpRefusal`). */
-const UNGRANTED = /^(?:No grant allows delete on '|[a-z]+ is not available under attached\/;)/;
+/** A sentence for a change under `attached/` that was not made (sw-files-manage.ts, files-manage.ts `attachedOpRefusal`). */
+const notMade = (h: string): boolean => /^(?:Deleting '|[a-z]+ is not available under attached\/;)/.test(h) || h.startsWith(PRIVACY_REFUSAL);
 
 /**
  * An exec's result with the sentence for a refused change under `attached/` appended, once: `ml.fs` says only Node's
@@ -63,10 +65,12 @@ const defaultDeps: FsCallDeps = { send: async (msg) => { await ensureOffscreen()
  * `ml.fs`'s reads for one isolated exec of a run.
  * @param runId the run, whose session the reads are of
  * @param deps how to reach the offscreen document
+ * @param caller the exec as the worker knows it, which a delete that needs the person asks for; absent, such a delete is refused
  * @returns `fs`, the iso server's dependency, and `end`, which closes the exec's channel (call it when the exec ends)
  */
-export function fsCallFor(runId: string, deps: FsCallDeps = defaultDeps): { fs: (op: IsoFsOp, args: unknown[]) => Promise<IsoAnswer>; end: () => void; noSpace: () => string | undefined; deletedSaid: () => readonly string[]; refusalSaid: () => string | undefined } {
+export function fsCallFor(runId: string, deps: FsCallDeps = defaultDeps, caller?: RunDeleteCaller): { fs: (op: IsoFsOp, args: unknown[]) => Promise<IsoAnswer>; end: () => void; noSpace: () => string | undefined; deletedSaid: () => readonly string[]; refusalSaid: () => string | undefined } {
     const key = crypto.randomUUID();
+    const release = caller && holdDeleteCaller(key, runId, caller);
     let used = false;
     // The reader's ENOSPC line, kept here for the exec's result (`withNoSpace`), never given to the world.
     let hint: string | undefined;   // state: plumbing — one exec's, gone with it
@@ -88,10 +92,11 @@ export function fsCallFor(runId: string, deps: FsCallDeps = defaultDeps): { fs: 
             if (code === "ENOSPC" && typeof h === "string" && h.startsWith("ENOSPC: ") && h.length <= FS_HINT_MAX) hint = h;
             if (code === "ENOENT" && typeof h === "string" && h.length <= FS_HINT_MAX && deletedIdOf(h)) gone.add(h);
             // An EROFS with no sentence empties it: it is never said beside another path's failure.
-            if (code === "EROFS") refused = typeof h === "string" && h.length <= FS_HINT_MAX && UNGRANTED.test(h) ? h : undefined;
+            if (code === "EROFS") refused = typeof h === "string" && h.length <= FS_HINT_MAX && notMade(h) ? h : undefined;
             return { error: FS_CALL_FAILED, code: typeof code === "string" && /^E[A-Z]+$/.test(code) ? code : "EIO" };
         },
         end() {
+            release?.();
             if (used) deps.send({ type: "FS_END", key }).catch(() => undefined);
         },
     };

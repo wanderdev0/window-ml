@@ -104,7 +104,7 @@ const filesReader = new RangedReader({ hidden: filesHide.rule, hiddenWhy: filesH
         return bytes;
     },
     // A model's delete under attached/: the worker judges it over the run's rules and does it.
-    runDelete: (session, path, call) => chrome.runtime.sendMessage({ type: "FILES_RUN_DELETE", session, path, deleted: call.deleted }),
+    runDelete: (session, path, call) => chrome.runtime.sendMessage({ type: "FILES_RUN_DELETE", session, path, deleted: call.deleted, ...(call.caller !== undefined ? { caller: call.caller } : {}) }),
     // What statfs caps the quota left with: the browser's estimate for this extension's storage, rounded by the browser.
     storageFree: async () => {
         const e = await navigator.storage?.estimate?.();
@@ -628,7 +628,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         if (e.data?.started) {
             const entry = own(e.data.id, "started");
             if (entry) entry.started = true;   // the one a bench Stop may interrupt (`PY_INTERRUPT`)
-            beginCellFiles(principal);
+            beginCellFiles(principal, entry?.wire?.worker ? entry.wire.client : undefined);
             // The cell's edit scope opens as its own code starts, on its run's channel: a worker runs one cell at a time.
             if (entry?.edits && entry.scope === undefined) entry.scope = beginCellEdits(principal);
             // Read BEFORE the kill timer is set below, so the cell is killed no earlier than `startedAt` + its limit: the

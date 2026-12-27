@@ -1209,7 +1209,6 @@ function usePolicies(): [PolicyView | null, (v: PolicyView) => void] {
  * @gallery proposed sh allow {"policy": {"id": "p3b4c5d", "scope": "run", "consumer": "sh", "effect": "allow", "source": "(c) => c.argv[0] === \"git\" && c.argv[1] === \"commit\"", "label": "Commit with git", "origin": "proposed", "created": 1760000000000}}
  * @gallery person ask {"policy": {"id": "p5e6f7a", "scope": "global", "consumer": "sh", "effect": "ask", "source": "(c) => c.argv[0] === \"rm\"", "label": "ask before any rm", "origin": "person", "created": 1760000000000}}
  * @gallery ended {"ends": "2026-01-31T18:00:00Z", "policy": {"id": "p6f7a8b", "scope": "global", "consumer": "fetch", "effect": "allow", "source": "(c) => c.host === \"docs.python.org\" && c.now < \"2026-01-31T18:00:00Z\"", "label": "docs.python.org until the end of the month", "origin": "person", "created": 1760000000000}}
- * @gallery attached files ask {"policy": {"id": "p8b9c0d", "scope": "run", "consumer": "files-edit", "effect": "ask", "source": "(c) => c.op === \"delete\" && !c.referenced", "label": "delete files no longer used", "origin": "person", "created": 1760000000000}}
  * @gallery person deny {"policy": {"id": "p4d5e6f", "scope": "global", "consumer": "fetch", "effect": "deny", "source": "(c) => c.kind === \"fetch\" && c.host === \"tracker.example\"", "label": "never reach tracker.example", "origin": "person", "created": 1760000000000}}
  */
 export function PolicyRow({ policy, broken, ends, notDerived, onEdit, onRemove }: { policy: PolicyRecord; broken?: string; /** the first instant at which it no longer holds, from the worker */ ends?: string; notDerived?: boolean; onEdit: (patch: PolicyPatch) => Promise<string | undefined> | void; onRemove: () => void }) {
@@ -1252,7 +1251,6 @@ export function PolicyRow({ policy, broken, ends, notDerived, onEdit, onRemove }
             {policy.consumer === "sh" && mentionsApi(policy.source) ? <div class="set-hint pol-unenforced"><span {...cursorTipOn("This policy checks which repository (or other target) a call names. Nothing stops the program from reaching another one with the same token. What does bound the call: the hosts its proxy lets it reach, and the folders the sandbox lets it write to.")}>Decided here, not enforced by the sandbox or the credential</span></div> : null}
             {policy.origin === "proposed" && policy.consumer === "sh" && policy.effect === "allow" ? <div class="set-hint">{PROPOSED_SH_REACH}</div> : null}
             {broken ? <WarnCard tone="red" title="Problem: this policy is broken" class="pol-broken">Broken: <VisibleText text={broken} line />. It decides nothing until fixed.</WarnCard> : null}
-            {policy.consumer === "files-edit" && policy.effect === "ask" ? <div class="set-hint">This refuses instead of asking: a delete under attached/ has no card.</div> : null}
             {past && ends ? <div class="set-hint pol-ended">No longer holds (ended {localInstant(ends)}).</div> : null}
             <Code text={policy.source} lang="javascript" visible="prose" noLinks />
             {editing

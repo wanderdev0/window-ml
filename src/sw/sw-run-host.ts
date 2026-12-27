@@ -2241,7 +2241,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             } : undefined;
                             // ml.fs, for a script that names it: reads of THIS run's session, on a channel of this exec's own
                             // in the offscreen document (sw-fs-call.ts), closed when the exec ends.
-                            const fsCall = execNames(js).fs ? fsCallFor(runId) : undefined;
+                            const fsCall = execNames(js).fs ? fsCallFor(runId, undefined, call ? { seq: seqBase + call.seq, task: () => isoTask, stopped: () => isoTask === undefined && turnStopped(), waiting: ctl.inner } : undefined) : undefined;
                             // ml.view, for a script that names it: compiles against THIS run's own handles, minted at this step
                             // (sw-view-compile.ts). Its answer carries no value; an error crosses scrubbed, as ml.sh's does.
                             // Each view the cell compiles is recorded on the step (ViewRecord), by this host only (sw-view-exec.ts).

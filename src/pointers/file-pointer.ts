@@ -64,7 +64,7 @@ export interface DeletedFile {
     turn: number;
     /** When it was deleted, epoch ms. */
     at: number;
-    /** Who deleted it: the person, or the session's own run under a `files-edit` grant. */
+    /** Who deleted it: the person, or the session's own run, as its policies or the person allowed. */
     by: "person" | "run";
 }
 

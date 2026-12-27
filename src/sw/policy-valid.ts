@@ -13,9 +13,7 @@ export function validList(v: unknown, scope: StoredPolicy["scope"]): StoredPolic
     if (!Array.isArray(v)) return [];
     return v.filter((p): p is StoredPolicy => !!p && typeof p === "object"
         && typeof p.id === "string" && typeof p.source === "string" && typeof p.label === "string"
-        && effectFits(p.consumer, p.effect) && CONSUMERS.has(p.consumer) && p.scope === scope
-        // A change under attached/ is granted to one run, never to every run.
-        && !(p.consumer === "files-edit" && scope === "global"));
+        && effectFits(p.consumer, p.effect) && CONSUMERS.has(p.consumer) && p.scope === scope);
 }
 
 /** Whether an effect belongs to a consumer: `hide` and `show` to a `files` rule only, `allow`, `deny` and `ask` to the rest. */

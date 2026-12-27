@@ -9,7 +9,6 @@
 // The first consumer is `fetch_url` on a worker-hosted run: "Approve + remember these URLs" on an `exec` card adds one
 // run policy per URL the person saw, `(c) => c.kind === "fetch" && c.url === "<literal>"` (`rememberFetchUrls`).
 
-import { coversDelete } from "./files-edit-breadth";
 import { evalPolicy, PolicyEffect } from "../readonly-exec";
 import type { PolicyResult } from "../readonly-exec/policy-realm";
 import { policyEnds, policyNow } from "../readonly-exec/policy-time";
@@ -35,8 +34,8 @@ import type { SettingChange } from "./sw-change-setting";
  *  hiding rule (POLICIES.md, "Hiding files", ruling 34): its effect is `hide` or `show` and its source a path or a glob,
  *  never a script, so `judgeCall` never evaluates it; `filesHideEntries` reads it. `page` is a tool a page offers a run
  *  (docs/spec/FUNCTION_SURFACE.md): judged on the origin, the tool, its descriptor hash and its arguments, and never freed by the built-in default.
- *  `files-edit` is a model's change under `attached/` (docs/spec/FILE_MANAGE.md, "The `files-edit` consumer"): run scope
- *  only, judged by {@link judgeFilesEdit} and never by `judgeCall`, since it has no card to ask on. */
+ *  `files-edit` is a model's change under `attached/` (docs/spec/FILE_MANAGE.md, "The `files-edit` consumer"),
+ *  judged when it is asked for and again directly before it is made (sw-files-manage.ts). */
 export type PolicyConsumer = "fetch" | "sh" | "act" | "setting" | "files" | "page" | "files-edit";
 
 /** Where a policy came from: written by the person, added by answering an approval card, or proposed by the model and
@@ -183,9 +182,6 @@ const owed = { globals: false, runs: false };   // state: plumbing — drained o
 /** Sessions forgotten before the read: replayed after it, or the merge would bring their saved policies back. */
 const forgottenEarly: [string, "deleted" | "archived"][] = [];   // state: plumbing — drained once by the read below
 
-/** Runs whose `files-edit` rules ended before the read, for the same reason. */
-const grantsEndedEarly: string[] = [];   // state: plumbing — drained once by the read below
-
 /** Whether every saved policy is known. */
 export const policiesLoaded = (): boolean => loaded;
 
@@ -227,7 +223,6 @@ export const policiesReady: Promise<void> = (() => {
             readState = "read";
             loaded = true;   // after the merge, in the same turn: no judgement sees `loaded` with memory unfilled
             for (const [runId, why] of forgottenEarly.splice(0)) forgetRunPolicies(runId, why);
-            for (const runId of grantsEndedEarly.splice(0)) endFilesEditGrants(runId);
             const { globals: g, runs: r } = owed;
             owed.globals = owed.runs = false;
             // Through the saves, not the writes: the merge can hold more sessions than the cap, which `saveRuns` trims.
@@ -353,20 +348,6 @@ export function forgetRunPolicies(runId: string, why: "deleted" | "archived" = "
     saveRuns();
 }
 
-/** End a run's `files-edit` rules, which hold for the run they were granted in alone (FILE_MANAGE.md, "The `files-edit`
- *  consumer"): the session is resumed or brought back from the archive. Its other rules stay.
- *  @returns the labels of the rules ended, for the resume divider */
-export function endFilesEditGrants(runId: string): string[] {
-    if (readState === "pending") grantsEndedEarly.push(runId);
-    const list = byRun.get(runId);
-    const ended = list?.filter((p) => p.consumer === "files-edit") ?? [];
-    if (!list || !ended.length) return [];
-    for (const p of ended) brokenWhy.delete(p.id);
-    if (ended.length < list.length) byRun.set(runId, list.filter((p) => p.consumer !== "files-edit")); else byRun.delete(runId);
-    saveRuns();
-    return ended.map((p) => p.label);
-}
-
 /** What an archived session lost, and when, or undefined when it lost nothing. */
 export function archivedPolicyLoss(runId: string): { at: number; labels: string[] } | undefined {
     const l = archivedLoss.get(runId);
@@ -393,8 +374,6 @@ export function editPolicy(id: string, patch: Partial<Pick<StoredPolicy, "source
     // A hiding rule has no edit: an allow/ask/deny over it would hold nothing, and its source skips `patternRefusal`.
     // It is removed and added again through `policy.files`.
     if (isFilesRule(id)) return undefined;
-    // A delete under `attached/` has no card, so a `files-edit` rule is never made an ask.
-    if (patch.effect === "ask" && [...byRun.values()].some((l) => l[at(l)]?.consumer === "files-edit")) return undefined;
     const apply = (p: StoredPolicy): StoredPolicy => ({
         ...p,
         ...(typeof patch.source === "string" ? { source: patch.source } : {}),
@@ -447,7 +426,7 @@ interface DefaultRow { probe: () => { effects: EffectsData }; label: string }
  * `autoApprove`'s `fetch_url` branch (agent-host.ts); for `act`, `judgeAct` (sw-run-host.ts). A branch added there is named here.
  * `sh` has no probe: the free tier frees some of its calls and not others, which is what the built-in words say.
  */
-const DEFAULT_ROWS: Record<Exclude<PolicyConsumer, "files" | "files-edit">, DefaultRow | null> = {
+const DEFAULT_ROWS: Record<Exclude<PolicyConsumer, "files">, DefaultRow | null> = {
     fetch: { probe: () => fetchFacts("https://probe.invalid/"),
         label: "Built-in: a fetch no policy matches asks. These run without asking: the page the run is on and its origin, and an origin you approved in this run. Without your login only: a URL you approved in this run or earlier in the same tab, and this extension's own source when that setting is on." },
     act: { probe: () => actFacts("https://probe.invalid/", "click", { tag: "button", href: null, name: "" }),
@@ -456,6 +435,8 @@ const DEFAULT_ROWS: Record<Exclude<PolicyConsumer, "files" | "files-edit">, Defa
         label: "Built-in: a setting change no policy matches asks" },
     page: { probe: () => pageToolFacts("https://probe.invalid", "probe", "0".repeat(64), null),
         label: "Built-in: a call to a tool a page offers asks" },
+    "files-edit": { probe: () => filesEditFacts({ op: "delete", path: "attached/a000001/probe", exists: true, referenced: null, attachedAt: null, size: null, lastRead: null }),
+        label: "Built-in: a delete under attached/ that no policy matches asks" },
     sh: null,
 };
 
@@ -464,8 +445,6 @@ const NEVER_FREE = "(c) => false";
 
 /** What the default row of a consumer says: `ask` with its own words when the built-in default does not free its probe, as {@link judgeCall} answers; else `allow` with the built-in words. */
 function defaultRowOf(consumer: string): { effect: PolicyEffect; label?: string; source?: string } {
-    // Judged by `judgeFilesEdit`, which has no card to ask on: with no rule, a delete is refused.
-    if (consumer === "files-edit") return { effect: "deny", label: "Built-in: a delete under attached/ that no policy matches is refused", source: NEVER_FREE };
     const row = DEFAULT_ROWS[consumer as keyof typeof DEFAULT_ROWS];
     return row && !builtinFrees(row.probe().effects) ? { effect: "ask", label: row.label, source: NEVER_FREE } : { effect: "allow" };
 }
@@ -635,32 +614,12 @@ export type FilesEditFacts = {
 };
 
 /**
- * Judge a model's change under `attached/` over its run's `files-edit` rules (FILE_MANAGE.md, "The `files-edit`
- * consumer"). There is no card, so nothing here answers "ask": anything but a clean allow, with no `deny`, no `ask` and
- * no broken one of either on the same call, is a refusal (`decision` "deny", or undefined when no rule spoke).
- * @param runId the run that makes the change; a rule of another run is never read
- * @param facts what the worker resolved about the file, now
+ * The facts a `files-edit` policy sees: the file's own, with the delete as one write to its path. The path carries no
+ * `inRoot`, which no bound covers, so the built-in default never frees a delete.
+ * @param f what the worker resolved about the file, now
  */
-export function judgeFilesEdit(runId: string, facts: FilesEditFacts): PolicyJudgement {
-    // An unread or unreadable store may be missing a deny.
-    if (!loaded || readState === "failed") return { decision: undefined, broken: [] };
-    const at: JudgedAt = { now: policyNow(), read: false };
-    const broken: PolicyJudgement["broken"] = [];
-    let allow: StoredPolicy | undefined, refuse: StoredPolicy | undefined;
-    for (const p of byRun.get(runId) ?? []) {
-        if (p.consumer !== "files-edit" || p.effect === "hide" || p.effect === "show") continue;
-        const r = evalAt(at, p.source, facts, p.effect);
-        if (r.broken) {
-            brokenWhy.set(p.id, r.broken); broken.push({ policy: { ...p }, reason: r.broken });
-            if (p.effect !== "allow") refuse ??= p;
-            continue;
-        }
-        brokenWhy.delete(p.id);
-        if (r.decision === "allow") allow ??= p;
-        else if (r.decision !== undefined) refuse ??= p;
-    }
-    const by = refuse ?? (facts.op === "delete" ? allow : undefined);
-    return { decision: refuse ? "deny" : by && "allow", ...(by ? { by: { ...by } } : {}), broken, ...(at.read ? { now: at.now } : {}) };
+export function filesEditFacts(f: FilesEditFacts): FilesEditFacts & { kind: "files-edit"; effects: EffectsData } {
+    return { kind: "files-edit", ...f, effects: [{ op: "write", res: { kind: "fs", path: `/files/${f.path}` } }] };
 }
 
 /**
@@ -1073,14 +1032,10 @@ export function withPolicies<T extends object>(current: T, runId: string): T & {
 }
 
 /** A run's policies as the model reads them (`ml.current.policies`): what each allows or refuses, as written. A
- *  `files` rule is left out: a hidden file reads as absent, and its path in this list would say it exists. A `files-edit`
- *  rule is listed only while it can hold, with the last instant it can (`until`). */
-export function policiesForModel(runId: string): { scope: StoredPolicy["scope"]; effect: StoredPolicy["effect"]; label: string; source: string; until?: string }[] {
-    const now = policyNow();
-    return [...globals, ...(byRun.get(runId) ?? [])].filter((p) => p.consumer !== "files" && (p.consumer !== "files-edit" || coversDelete(p.source, now))).map((p) => {
-        const until = p.consumer === "files-edit" ? policyEnds(p.source) : undefined;
-        return { scope: p.scope, effect: p.effect, label: saidLabel(p.label), source: forPerson(p.source), ...(until ? { until } : {}) };
-    });
+ *  `files` rule is left out: a hidden file reads as absent, and its path in this list would say it exists. */
+export function policiesForModel(runId: string): { scope: StoredPolicy["scope"]; effect: StoredPolicy["effect"]; label: string; source: string }[] {
+    return [...globals, ...(byRun.get(runId) ?? [])].filter((p) => p.consumer !== "files")
+        .map((p) => ({ scope: p.scope, effect: p.effect, label: saidLabel(p.label), source: forPerson(p.source) }));
 }
 
 /**

@@ -11,14 +11,15 @@ import { evalPolicy, type PolicyEffect } from "../readonly-exec";
 import { laterLine, policyNow, timeLine, timesOf, type MeasureTimes } from "../readonly-exec/policy-time";
 import { POLICY_STEPS } from "../readonly-exec/policy-realm";
 import { policyLiterals, type PolicyLiterals } from "../readonly-exec/policy-literals";
-import { actFacts, fetchFacts, navigateFacts, type ActRecord, settingFacts } from "./sw-policies";
+import { actFacts, fetchFacts, filesEditFacts, navigateFacts, type ActRecord, settingFacts } from "./sw-policies";
 import { CONFIG_ENUMS, SETTING_CLASSES, configTypeOk, domainAllows, knownTimeZones, modelWritable, settingDecl, settingTakes, settingWidens, type SettingDecl, type SettingDomain } from "../setting-class";
 import { DEFAULT_CONFIG, modelFilterAllows, type MlConfig } from "../contract/contract-config";
 import { SETTING_TEXT } from "../setting-text";
 import type { PolicyTree } from "../readonly-exec/policy-lift";
-import { coversDelete, measureFilesEditBreadth, type FilesEditBreadth, type FilesEditFile } from "./files-edit-breadth";
+import { measureFilesEditBreadth, type FilesEditBreadth, type FilesEditFile } from "./files-edit-breadth";
 import { checkShRule, type ShRefusalLog, type ShRule } from "./sh-proposal";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX, PROPOSAL_ROWS_MAX } from "./policy-valid";
+import { cardFileName } from "../session/files-edit-ask";
 import { randoms, randomLabel } from "./random-label";
 
 /** A proposal as the worker accepted it: the strings it checked, which are what the card shows and what is added. */
@@ -118,15 +119,13 @@ export interface ProposalRun {
 }
 
 /** The facts a `files-edit` rule is tried on when no attached file is at hand. */
-const FILES_EDIT_PROBE = { op: "delete", path: "attached/f1/a.txt", exists: true, referenced: false, attachedAt: "2026-01-01T00:00:00.000Z", size: 1, lastRead: "2026-01-01T00:00:00.000Z" };
+const filesEditProbe = () => filesEditFacts({ op: "delete", path: "attached/f1/a.txt", exists: true, referenced: false, attachedAt: "2026-01-01T00:00:00.000Z", size: 1, lastRead: "2026-01-01T00:00:00.000Z" });
 
 /** Why a "files-edit" proposal is refused before its code is read, or undefined (FILE_MANAGE.md, "The literals"). */
-function filesEditRefusal(effect: unknown, run: ProposalRun): string | undefined {
-    if (!run.answered) {
-        if (run.files === null) return "Error: this session's attached files could not be read. It is not proposed.";
-        if (!run.files?.some((f) => !f.hidden)) return `Error: this session has no attached file for a "files-edit" rule to cover. It is not proposed.`;
-    }
-    return effect === "ask" ? `Error: a "files-edit" rule can only allow or deny: a delete has no card to ask on. It is not proposed.` : undefined;
+function filesEditRefusal(run: ProposalRun): string | undefined {
+    if (run.answered) return undefined;
+    if (run.files === null) return "Error: this session's attached files could not be read. It is not proposed.";
+    return run.files?.some((f) => !f.hidden) ? undefined : `Error: this session has no attached file for a "files-edit" rule to cover. It is not proposed.`;
 }
 
 /**
@@ -145,7 +144,7 @@ export function checkProposal(args: Record<string, unknown>, run: ProposalRun = 
         const all = ["fetch", "act", "setting", ...(sh ? ["sh"] : []), ...(run.files?.some((f) => !f.hidden) ? ["files-edit"] : [])].map((n) => `"${n}"`);
         return { error: `Error: "consumer" must be ${all.slice(0, -1).join(", ")} or ${all.at(-1)}.` };
     }
-    const no = files && filesEditRefusal(effect, run);
+    const no = files && filesEditRefusal(run);
     if (no) return { error: no };
     if (effect !== "allow" && effect !== "deny" && effect !== "ask") return { error: `Error: "effect" must be "allow", "deny" or "ask".` };
     if (typeof when !== "string" || !when.trim()) return { error: `Error: "when" must be the policy's code, a function (c) => boolean.` };
@@ -167,13 +166,12 @@ export function checkProposal(args: Record<string, unknown>, run: ProposalRun = 
     // refused here rather than shown to the person as a rule that would never answer anything.
     const probe = consumer === "act" ? actFacts(FIXED_PROBE_URLS[0], "click", { tag: "button", href: null, name: "" })
         : consumer === "setting" ? settingFacts({ key: "theme", from: "auto", to: "dark", class: "ordinary", widens: false })
-        : files ? run.files?.find((f) => !f.hidden)?.facts ?? FILES_EDIT_PROBE
+        : files ? run.files?.find((f) => !f.hidden)?.facts ?? filesEditProbe()
         : fetchFacts(FIXED_PROBE_URLS[0]);
     for (const at of timesOf(when, now, consumer).times) {
         const r = evalPolicy(when, probe, effect, { now: at });
         if (r.broken) return { error: `Error: the policy does not run: ${r.broken}. It is not proposed.` };
     }
-    if (files && !coversDelete(when)) return { error: "Error: this rule covers no delete, and only a delete can be granted under attached/. It is not proposed." };
     return { proposal: { consumer, effect, source: when, label: label.trim() } };
 }
 
@@ -289,15 +287,8 @@ export function breadthNote(p: PolicyProposal, b: ProposalBreadth): string {
 
 export { measureFilesEditBreadth };
 
-/** The most names a `files-edit` card lists, and the most characters of each. */
-const CARD_FILES_MAX = 20, CARD_FILE_NAME_MAX = 60;
-
-/** An attached file's name on a card: one line, its middle cut when long (its ending stays), each control character marked. */
-function cardFileName(name: string): string {
-    const cs = [...name], keep = CARD_FILE_NAME_MAX - 1, tail = 20;
-    const cut = cs.length > CARD_FILE_NAME_MAX ? `${cs.slice(0, keep - tail).join("")}…${cs.slice(-tail).join("")}` : name;
-    return markedParts(cut, "prose", true).map((p) => p.text).join("");
-}
+/** The most names a `files-edit` card lists. */
+const CARD_FILES_MAX = 20;
 
 /**
  * A `files-edit` card's note: what the rule does, and which of the files attached now it can cover, each on its own line.
@@ -307,7 +298,7 @@ function cardFileName(name: string): string {
  * @returns the note, ending with the sentence about files attached later
  */
 export function filesEditNote(p: PolicyProposal, b: FilesEditBreadth, now: string = policyNow()): string {
-    const verb = p.effect === "allow" ? "delete attached files without asking" : "refuse to delete attached files";
+    const verb = p.effect === "allow" ? "delete attached files without asking" : p.effect === "ask" ? "ask the person before deleting attached files" : "refuse to delete attached files";
     const more = b.names.length - CARD_FILES_MAX, clocks = laterLine(timesOf(p.source, now, p.consumer).later);
     return [
         `Proposed by the model for this session: ${verb} when this code returns true. "${p.label}".`,

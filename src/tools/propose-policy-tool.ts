@@ -36,7 +36,7 @@ export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolic
         summary: "Asks the person for a rule that allows, refuses or always asks about matching calls in this session.",
         description: "Ask the person to let matching fetch_url calls (consumer \"act\": clicks and types; \"setting\": change_setting" +
             (sh ? "; \"sh\": ml.sh calls, put to the person only when the rule lifts" : "") +
-            (files ? "; \"files-edit\": deletes under attached/, which are refused without one; bound it in time by comparing c.now with a UTC time" : "") + ") go without asking (allow), be refused (deny), or always be put to them (ask). " +
+            (files ? "; \"files-edit\": deletes under attached/; bound it in time by comparing c.now with a UTC time" : "") + ") go without asking (allow), be refused (deny), or always be put to them (ask). " +
             "They see your code and what it matches. Keep an allow narrow, e.g. one host. " +
             "Several rules go in `rules`; a deny beats an allow.",
         parameters: {
@@ -77,10 +77,9 @@ export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolic
             const kept = rows.map((q, i) => (stored[i] === q.label ? "" : ` (this session already held the rule "${stored[i]}", so "${q.label}" was not kept)`));
             if (rows.length > 1) return `Added for this session: ${rows.map((q, i) => `${q.effect} "${stored[i]}"${kept[i]}`).join("; ")}. A deny beats an allow.`;
             const q = rows[0];
-            if (q.consumer === "files-edit") return `Added for this session: "${stored[0]}"${kept[0]}. Matching deletes under attached/ are now ${q.effect === "allow" ? "allowed, unless a stricter rule applies to the file" : "refused"}.`;
-            const what = q.consumer === "act" ? "click and type calls" : q.consumer === "setting" ? "change_setting calls" : q.consumer === "sh" ? "ml.sh calls" : "fetch_url calls";
-            const done = q.consumer === "act" ? "made" : q.consumer === "setting" ? "made for ordinary settings (a guarded one still asks)" : q.consumer === "sh" ? "run" : "fetched";
-            return `Added for this session: "${stored[0]}"${kept[0]}. ${q.effect === "ask" ? `Matching ${what} now always ask the person.` : `Matching ${what} are now ${q.effect === "allow" ? done : "refused"} without asking${q.consumer === "sh" && q.effect === "allow" ? ", unless a stricter rule applies to the call" : ""}.`}`;
+            const what = q.consumer === "act" ? "click and type calls" : q.consumer === "setting" ? "change_setting calls" : q.consumer === "sh" ? "ml.sh calls" : q.consumer === "files-edit" ? "deletes under attached/" : "fetch_url calls";
+            const done = q.consumer === "act" ? "made" : q.consumer === "setting" ? "made for ordinary settings (a guarded one still asks)" : q.consumer === "sh" ? "run" : q.consumer === "files-edit" ? "made" : "fetched";
+            return `Added for this session: "${stored[0]}"${kept[0]}. ${q.effect === "ask" ? `Matching ${what} now always ask the person.` : `Matching ${what} are now ${q.effect === "allow" ? done : "refused"} without asking${q.effect === "allow" && q.consumer === "sh" ? ", unless a stricter rule applies to the call" : q.effect === "allow" && q.consumer === "files-edit" ? ", unless a stricter rule applies to the file" : ""}.`}`;
         },
     });
 }

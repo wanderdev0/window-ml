@@ -8,7 +8,6 @@
 
 import { tokenize } from "../readonly-exec/tokenizer";
 import { Parser, type Node } from "../readonly-exec/parser";
-import { clockIs, instantCompare } from "../readonly-exec/policy-time";
 import type { FilesEditFacts } from "./sw-policies";
 
 /** One attached file as a proposal's breadth reads it. */
@@ -33,9 +32,9 @@ const MOVES: ReadonlySet<string> = new Set(["now", "referenced", "lastRead"]);
 const holds = (s: Said): boolean | undefined => ("v" in s ? !!s.v : s.holds);
 const same = (a: unknown, b: unknown): boolean => typeof a === typeof b && (typeof a === "number" || typeof a === "string");
 
-/** Walk one expression. `known`: the facts to read, a missing or null one being unknown; `now`: the instant to compare the time with, when one is asked about. */
-function say(n: Node, c: string, known: Readonly<Record<string, unknown>>, lists: ReadonlyMap<string, unknown>, now?: string): Said {
-    const at = (x: Node): Said => say(x, c, known, lists, now);
+/** Walk one expression. `known`: the facts to read, a missing or null one being unknown. */
+function say(n: Node, c: string, known: Readonly<Record<string, unknown>>, lists: ReadonlyMap<string, unknown>): Said {
+    const at = (x: Node): Said => say(x, c, known, lists);
     switch (n.type) {
         case "Lit": return { v: n.value };
         case "Ident": return n.name !== c && lists.has(n.name) ? { v: lists.get(n.name) } : MAY;
@@ -60,8 +59,6 @@ function say(n: Node, c: string, known: Readonly<Record<string, unknown>>, lists
             return a === b ? { holds: a } : MAY;
         }
         case "Logical": case "Binary": {
-            const clock = now === undefined ? undefined : instantCompare(n, c);
-            if (clock) return { v: clockIs(now!, clock.cmp, clock.at) };
             const a = at(n.left), b = at(n.right);
             if (n.op === "&&" || n.op === "||") {
                 const ends = n.op === "||", h = holds(a);
@@ -89,7 +86,7 @@ function say(n: Node, c: string, known: Readonly<Record<string, unknown>>, lists
 }
 
 /** Whether a rule may hold over `known`: false only when its code says so whatever the rest is. A source of another shape than `(c) => <expression>`, under const literals, may. */
-function mayHold(source: string, known: Readonly<Record<string, unknown>>, now?: string): boolean {
+function mayHold(source: string, known: Readonly<Record<string, unknown>>): boolean {
     try {
         const body = new Parser(tokenize(source)).parseProgram().body as Node[], lists = new Map<string, unknown>();
         const last = body.at(-1);
@@ -99,12 +96,9 @@ function mayHold(source: string, known: Readonly<Record<string, unknown>>, now?:
             const v = say(s.init, "", {}, new Map());
             if ("v" in v) lists.set(s.name, v.v); else lists.delete(s.name);
         }
-        return holds(say(last.expr.body.expr, last.expr.params[0], known, lists, now)) !== false;
+        return holds(say(last.expr.body.expr, last.expr.params[0], known, lists)) !== false;
     } catch { return true; }
 }
-
-/** Whether a rule can hold for any delete at all, whatever the file; with `now`, at that instant. */
-export const coversDelete = (source: string, now?: string): boolean => mayHold(source, { op: "delete" }, now);
 
 /**
  * What a rule can cover of a session's attached files. The count may be too high and never too low.

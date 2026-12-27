@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { evalPolicy } from "../src/readonly-exec.ts";
-import { coversDelete, measureFilesEditBreadth } from "../src/sw/files-edit-breadth.ts";
+import { measureFilesEditBreadth } from "../src/sw/files-edit-breadth.ts";
 import { checkProposal, checkProposals, filesEditNote } from "../src/sw/policy-proposal.ts";
 import { proposePolicyTool } from "../src/tools/propose-policy-tool.ts";
 
@@ -82,17 +82,14 @@ test("a hidden file is in no figure and no name", () => {
 
 // --- what a proposal is refused for ---
 
-test("a files-edit proposal needs an attached file that is not hidden, one that can be read, an allow or a deny, and a delete", () => {
+test("a files-edit proposal needs an attached file that is not hidden, one that can be read, and code that runs", () => {
     const del = '(c) => c.op === "delete"';
     assert.match(checkProposal(rule(del), { files: [file("a", {}, true)] }).error, /has no attached file/);
     assert.equal(checkProposal(rule(del), { files: null }).error, "Error: this session's attached files could not be read. It is not proposed.");
-    assert.match(checkProposal(rule(del, { effect: "ask" }), { files: FILES }).error, /can only allow or deny/);
-    assert.match(checkProposal(rule('(c) => c.op === "write"'), { files: FILES }).error, /covers no delete/);
     assert.match(checkProposal(rule("(c) => c.host.includes('x')"), { files: FILES }).error, /does not run/);
-    for (const effect of ["allow", "deny"]) assert.equal(checkProposal(rule(del, { effect }), { files: FILES }).proposal.consumer, "files-edit");
+    for (const effect of ["allow", "ask", "deny"]) assert.equal(checkProposal(rule(del, { effect }), { files: FILES }).proposal.consumer, "files-edit");
     // A rule that covers none of the files attached now may cover a later one.
     assert.ok(checkProposal(rule("(c) => c.size > 1000000000"), { files: FILES }).proposal);
-    assert.equal(coversDelete('(c) => c.op !== "delete"'), false);
 });
 
 test("the consumers an error names are the run's own", () => {
@@ -145,23 +142,19 @@ test("a file's name is one line of plain text on the card: a break or a directio
 test("propose_policy names files-edit only in a session with an attached file, unpadded and under its cap", () => {
     const text = (run) => { const t = proposePolicyTool((d) => d, undefined, run); return JSON.stringify([t.description, t.parameters]); };
     assert.ok(!/files-edit|attached/.test(text({}) + text({ shell: true })));
-    for (const [run, cap] of [[{ files: true }, 1410], [{ files: true, shell: true }, 1570]]) {
+    for (const [run, cap] of [[{ files: true }, 1380], [{ files: true, shell: true }, 1540]]) {
         const s = text(run);
         assert.ok(s.length < cap, `${s.length} characters`);
         assert.ok(!/ {2}/.test(s));
-        assert.match(s, /; \\"files-edit\\": deletes under attached\/, which are refused without one; bound it in time by comparing c\.now with a UTC time\)/);
+        assert.match(s, /; \\"files-edit\\": deletes under attached\/; bound it in time by comparing c\.now with a UTC time\)/);
         assert.match(s, / Files-edit: op, path, exists, referenced, attachedAt, size, lastRead\."/);
     }
 });
 
 test("the answer to an approved rule says what happens to matching deletes", async () => {
     const say = (effect) => proposePolicyTool((d) => d, { check: () => ({ proposals: [{ consumer: "files-edit", effect, label: "Clean up", source: "" }] }), added: (q) => q.label }).run({});
-    assert.equal(await say("allow"), 'Added for this session: "Clean up". Matching deletes under attached/ are now allowed, unless a stricter rule applies to the file.');
-    assert.equal(await say("deny"), 'Added for this session: "Clean up". Matching deletes under attached/ are now refused.');
-});
-
-test("with an instant, a rule is said to cover a delete only when it can hold then", () => {
-    const S = '(c) => c.op === "delete" && c.now >= "2026-12-27T10:00:00Z" && c.now < "2026-12-27T11:00:00Z"';
-    assert.equal(coversDelete(S), true);
-    for (const [now, can] of [["2026-12-27T09:59:59Z", false], ["2026-12-27T10:00:00Z", true], ["2026-12-27T10:59:59Z", true], ["2026-12-27T11:00:00Z", false]]) assert.equal(coversDelete(S, now), can, now);
+    const added = 'Added for this session: "Clean up". Matching deletes under attached/ ';
+    assert.equal(await say("allow"), `${added}are now made without asking, unless a stricter rule applies to the file.`);
+    assert.equal(await say("ask"), `${added}now always ask the person.`);
+    assert.equal(await say("deny"), `${added}are now refused without asking.`);
 });

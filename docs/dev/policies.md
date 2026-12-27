@@ -605,19 +605,22 @@ unknown).
 
 The rule is `docs/spec/FILE_MANAGE.md`, "The `files-edit` consumer". What the code does with it:
 
-- **A refusal is the default, and there is no card.** `judgeFilesEdit` (`sw-policies.ts`) answers allow only from an `allow`
-  that matches with no stricter row: a `deny`, a stored `ask`, and a broken `deny` or `ask` all refuse.
+- **It is judged by `judgeCall` as every consumer is**, over `filesEditFacts` (`sw-policies.ts`): the file's facts, and the
+  delete as one write to its path, which no bound covers, so a delete no policy decides asks.
+- **The ask is raised on the code's step.** The offscreen document passes only an id the worker minted: an exec's `ml.fs`
+  key or a cell's wire handle. `deleteCallerOf` (`run-delete-caller.ts`) reads the step, the task and whether the turn was
+  stopped from the worker's own records. An id of another run, or one no longer open, has no step, and the delete is refused.
 - **Two judgements for each file.** The first is at the call. The second is inside the journal's write queue, in the task
   that starts the write, with a new clock reading and the facts read again (`deleteAttachedForRun`, `sw-files-manage.ts`). Put no
-  `await` between the second judgement and the write.
+  `await` between the second judgement and the write. When the second one asks, the file is let go of while the card
+  waits, and both judgements are made again after the answer; after a yes only a `deny` stops the delete.
+- **A hidden file and a missing one go the same steps** in `runDeleteTarget`. A new early return there tells them apart by time.
+- **A channel that is serving a call is never swept** (`fs-serve.ts`): the call may be waiting for the person.
 - **One function deletes for a run**, below `ml.fs` and Python alike. A new caller goes through it, never beside it.
-- **The rows are the run's, and end with it.** `endFilesEditGrants` drops them at `session.resume` and at an unarchive,
-  before the run is held again, and returns their labels for the resume divider. A new way to bring a session back calls it
-  too. A global row is dropped on read.
 - **The offer follows the files.** `runHoldsFile` is asked each time a turn's tool texts are built; a proposal is checked
   against `filesEditFiles` at the call, whatever the turn offered.
 - **The card's count is read from the code** (`files-edit-breadth.ts`), not by running the rule: `now`, `referenced` and
   `lastRead` move after the answer, so a test that reads one may hold, and so may any form the walk does not know. A new form
   in the policy dialect needs no change there to stay safe; it makes the count higher until the walk knows it.
-- **Test with** `tests/files-edit-delete.test.mjs` (the deletes), `tests/files-edit-propose.test.mjs` (the proposal, and the
+- **Test with** `tests/files-edit-delete.test.mjs` (the deletes and their cards), `tests/files-edit-judge.test.mjs`, `tests/files-edit-propose.test.mjs` (the proposal, and the
   count held against `evalPolicy`) and `tests/redteam-files-edit*.test.mjs`.
