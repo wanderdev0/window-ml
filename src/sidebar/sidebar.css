@@ -1406,6 +1406,12 @@ html[data-surface="card"] .aturn:has(.astep.open) .aturn-head .step-pill {
 @media (prefers-reduced-motion: reduce) { .steer-dot { animation: none; } }
 /* The tool's name at the head of a step row, in code type. */
 .astep .tool-name { font-weight: 700; color: var(--fg); font-family: var(--mono); flex: 0 0 auto; }
+/* A name wider than its row is cut with an ellipsis, never a sideways scroll; a shorter one is untouched. */
+.astep-head > .tool-name, .astep-head > .tool-name-wrap { min-width: 0; max-width: calc(100% - 5em); }
+.astep-head .tool-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.astep-head > .tool-name-wrap > .tool-name { flex: 0 1 auto; min-width: 0; }   /* the wrap is itself a flex box */
+/* The tip on a cut name: the whole name, however long, on as many lines as it takes. */
+.name-tip { display: flex; flex-direction: column; gap: 3px; max-width: min(260px, 80vw); white-space: normal; overflow-wrap: anywhere; }
 .astep .el-count { color: var(--fg-faint); font-size: 0.8em; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; flex: 0 0 auto; }
 .astep-preview { color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* Brighten the collapsed preview on hover — same affordance as a collapsed
@@ -4416,8 +4422,37 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
     opacity: 0.35; transition: opacity 0.15s ease;
 }
 .code-block:hover .code-tools, .code-tools:focus-within { opacity: 1; }
-/* `.code-body`: the code part of a block that REVISES another call (CodeBody), the positioning box for `.code-tools`
-   so the toolbar sits over the code and not over the REVISES header above it. */
+/* A STEP'S TOOLBAR SITS IN A ROW THAT IS ALREADY THERE, so no button lies over code: the rendered | raw row
+   (`.io-bar`), a revising call's diff header, or in the reading view the step's head (`.astep-tools`). */
+.io-bar { display: flex; align-items: center; gap: 6px; }
+.io-bar > .code-tools, .astep-tools > .code-tools, .r-diff-tools > .code-tools { position: static; }
+.io-bar > .code-tools { margin-left: auto; margin-bottom: 4px; }
+.io-body:hover .io-bar > .code-tools, .r-diff:hover .r-diff-tools > .code-tools { opacity: 1; }
+/* THE HEAD AND ITS TOOLBAR SHARE A LINE ONLY WHERE THE TITLE DOES NOT PAY FOR IT. The head never shrinks below its own
+   width (name and title) for the buttons: where they do not fit beside it, they wrap to a row of their own under it. So
+   the title is laid out the same with the step closed and open. */
+/* `clear`: a flex box stands beside a float instead of running under it, and the turn's hidden step pill is one, so
+   without it the step would be a few px narrower open than closed. */
+.astep.tool.tooled { display: flex; flex-wrap: wrap; align-items: center; position: relative; container-type: inline-size; clear: both; }
+.astep.tool.tooled > * { flex: 0 0 100%; min-width: 0; }
+.astep.tool.tooled > .astep-head { flex: 1 0 auto; width: auto; max-width: 100%; order: -2; }
+.astep.tool.tooled > .astep-tools { flex: 0 0 auto; margin-left: auto; order: -1; }
+/* The Tasks dot is pulled up from the line after the head, which here may be the toolbar's: placed from the top instead. */
+.astep.tool.tooled > .dot-btn { position: absolute; top: 0; width: .67em; margin-top: 0; }   /* no `left`: the step's padding places it */
+/* AN EMBED IN AN ANSWER has no row above it: its toolbar is drawn above the block while the pointer or the keyboard is
+   in it, over what precedes, and the code does not move. With no hover it keeps a row of its own. */
+@media (hover: hover) {
+    .tok-body .code-block > .code-tools { top: auto; bottom: 100%; right: 0; opacity: 0; pointer-events: none; }
+    .tok-body .code-block:hover > .code-tools, .tok-body .code-block:focus-within > .code-tools { opacity: 1; pointer-events: auto; }
+}
+@media (hover: none) {
+    /* Nothing hovers, so nothing would ever bring them up from their faded strength. */
+    .code-tools { opacity: 1; }
+    .tok-body .code-block > .code-tools { position: static; justify-content: flex-end; margin-bottom: 4px; }
+    .tok-body .code-block.finding > .code-tools { display: flex; visibility: hidden; }
+}
+/* `.code-body`: the code part of a block that REVISES another call (CodeBody), the positioning box for a rule card's
+   `.code-tools`, so the toolbar sits over the code and not over the REVISES header above it. */
 .code-body { position: relative; }
 /* A command to paste (CopyableCode): one line, so the copy button sits beside it rather than over its end. */
 .copyable-code .code { padding: 3px 28px 3px 7px; }
