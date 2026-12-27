@@ -702,8 +702,11 @@ export class Evaluator {
     /** Members this run does not have, to why (ml-member-tools.ts): the host leaves them off the facade, and reaching
      *  one is a runtime error saying so, since no approval would give the run a tool it was not built with. */
     hidden: ReadonlyMap<string, string> = new Map();
-    /** Throw the run's reason when `key` is a member it does not have. */
+    /** Members the host gives an approved exec and never a survey: reaching one puts the script to the person, by name. */
+    asking: ReadonlySet<string> = new Set();
+    /** Throw when `key` is a member the script may not have here: put to the person, or the run's reason it has none. */
     private hiddenMember(key: string): void {
+        if (this.asking.has(key)) throw new NotInDialect(`ml.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.${key}` });
         const why = this.hidden.get(key);
         if (why) throw new Error(why);
     }
