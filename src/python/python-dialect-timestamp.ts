@@ -260,7 +260,7 @@ def _ml_timestamps(_restricted, restricted, _admitted):
     # format(ts, spec), the other spelling of an f-string's spec, for these two classes alone.
     def _format_call(func, self, args, kwargs):
         if len(args) != 2 or kwargs or not (type(args[0]) is _TS or type(args[0]) is _TD):
-            _no("format() of anything but a pd.Timestamp or a pd.Timedelta")
+            _no("call on builtin_function_or_method")
         if not _text(args[1], ${DIALECT_TIME_FORMAT_MAX}):
             _no("a format spec over ${DIALECT_TIME_FORMAT_MAX} characters")
     _restricted.allow_call(builtins.format, True, _format_call)
