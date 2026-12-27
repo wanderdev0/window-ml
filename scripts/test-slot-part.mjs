@@ -132,9 +132,8 @@ export function pushedBase(cwd, head, heads) {
     if (!lines.some((l) => !l.startsWith("-"))) return head;
     const edge = lines.filter((l) => l.startsWith("-")).map((l) => l.slice(1));
     if (edge.length < 2) return edge[0] ?? null;
-    // Merges leave several: none that another one holds already, and of the rest the latest.
-    const apart = ask(cwd, ["merge-base", "--independent", ...edge]).out.split("\n").filter(Boolean);
-    return ask(cwd, ["rev-list", "--no-walk", "--date-order", "--max-count=1", ...(apart.length ? apart : edge)]).out.trim() || null;
+    // Merges leave several, and any of them is a base the box can fetch: the latest.
+    return ask(cwd, ["rev-list", "--no-walk", "--date-order", "--max-count=1", ...edge]).out.trim() || null;
 }
 
 /**

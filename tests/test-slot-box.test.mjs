@@ -2555,6 +2555,41 @@ test("the CLI refuses names it cannot send, and without a result exits 4 and que
     } finally { g.cleanup(); }
 });
 
+test("the params a run's reply repeats, its diff included, are never printed, saved or returned, whatever the outcome", async () => {
+    // The box answers a run's own state with the params it was started with, so every reply here carries the diff.
+    const diff = Buffer.from("PRIVATE-LINE of the change").toString("base64"), params = JSON.stringify({ commit: SHA, patch: diff });
+    const said = { params, dagRunDetails: { statusLabel: "running", params } };
+    const partial = (state, reply = {}) => ({ params, dagRunDetails: { statusLabel: state, params, ...reply } });
+    const outcomes = {
+        passed: [JSON.stringify(partial("succeeded")), PART_LOG], failed: [JSON.stringify(partial("failed", stepExit(1))), RED_PART_LOG],
+        "no counts": [JSON.stringify(partial("failed", stepExit(1))), ""], refused: [JSON.stringify(partial("failed", stepExit(81))), "PATCH REFUSED reason=base (x)\n"],
+        "out of time": [JSON.stringify(partial("failed", stepExit(124))), ""], "out of memory": [JSON.stringify(partial("failed", stepExit(80))), ""],
+        "stopped there": [JSON.stringify(partial("aborted")), PART_LOG], "unknown state": [JSON.stringify(partial(params)), PART_LOG],
+        "not JSON": [`<p>${params}`, PART_LOG], "an error page": [JSON.stringify(said), PART_LOG, 500], "a refused start": [JSON.stringify(said), PART_LOG, 200, 400],
+    };
+    const g = makeGitRepo(), saved = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => fs.readFileSync(path.join(f.parentPath, f.name), "utf8")).join("\n");
+    try {
+        for (const [what, [reply, log, status = 200, start = 200]] of Object.entries(outcomes)) {
+            const box = await fakeBox((r, res) => {
+                if (r.path.startsWith("/queues/")) return queueReply(res);
+                if (r.path.endsWith("/enqueue")) { if (start === 200) return replyRunId(r, res); res.statusCode = start; return res.end(reply); }
+                if (r.path.endsWith("/log/download")) return res.end(log);
+                res.statusCode = status; res.end(reply);
+            });
+            const home = tempHomeDecoy(), slot = TMP(), logDir = TMP();
+            try {
+                const returned = JSON.stringify(await attempt(box, { job: "part", only: "core", logDir }));
+                const cli = await runCli(["run", "--box", "part", "--commit", g.head, "--", "core"], { HOME: home, TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
+                assert.ok(box.requests.some((x) => x.path.endsWith("/enqueue")), `${what}: a run was started`);
+                assert.ok(cli.stdout + cli.stderr, `${what}: something was said`);
+                for (const [where, text] of Object.entries({ returned, stdout: cli.stdout, stderr: cli.stderr, logs: saved(logDir), queue: saved(slot), home: saved(home) })) {
+                    for (const part of [diff, "PRIVATE-LINE", '"patch"', '\\"patch']) assert.ok(!text.includes(part), `${what}: ${where} carries ${part}`);
+                }
+            } finally { await box.close(); }
+        }
+    } finally { g.cleanup(); }
+});
+
 const CHANGE = { patch: Buffer.from("diff --git a/x b/x\n"), sha256: "ab".repeat(32), files: ["x"] };
 
 test("a part with an uncommitted change sends the diff and its hash, may start from an ancestor, and is named after the change", async () => {
