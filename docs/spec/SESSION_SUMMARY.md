@@ -20,7 +20,8 @@ The page READS. It edits nothing except what a tab's own spec allows (the access
 - From the session's "..." menu, always: the chat page's `RowMenu` on a row and `SessionMenu` in the header
   (`src/chat/row-menu.tsx`, `src/chat/chat-app.tsx`) gain a "Summary" item in `SessionActions`, beside Pin, Rename and
   Export. The sidebar has no per-session menu today (its `IconMore` is "More panels"), so the sidebar's detail view
-  gains one in its header, holding the same `SessionActions` (ruled 2026-11-18; built in the shell PR).
+  gains one in its header, holding the same `SessionActions` (ruled 2026-11-18; built in the shell PR). It and the
+  "More panels" menu are now one ⋮, the header's last control: the session's rows, a divider, then the panels.
 - The home tab is the summary. The other tabs are usage, resources, files, access and tasks, in that order. On a narrow card
   the tab strip scrolls sideways; it never wraps.
 - On a phone it is the same page as a dismissable overlay over the session, with the address of its tab ("Tasks tab",
