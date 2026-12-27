@@ -872,7 +872,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         const j = judgeCall(runId, "fetch", navigateFacts(href));
         const v = arrivalVerdict(href, j);
         if (v.kind !== "deny" || !j.by || j.by === "builtin") return undefined;
-        recordRunLog(runId, { subsystem: "policy", kind: "deny", reason: saidLabel(j.by.label), detail: { policy: j.by.id, scope: j.by.scope, tool: "click", url: v.url } });
+        recordRunLog(runId, { subsystem: "policy", kind: "deny", detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: "click", url: v.url } });
         return clickDeniedText(v);
     };
     /** What the policies say of a click or a type (the `act` consumer, docs/spec/POLICIES.md), judged on the element the page resolves for it. */
@@ -890,7 +890,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         const j = judgeCall(runId, "act", actFacts(url, name, element));
         for (const b of j.broken) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: "broken", reason: maskedReason(b.reason), detail: { policy: b.policy.id, tool: name } });
         if (j.decision && j.by && j.by !== "builtin") {
-            recordRunLog(runId, { subsystem: "policy", kind: j.brokenAsk ? BROKEN_POLICY_CAUSE : j.decision, reason: saidLabel(j.by.label), detail: { policy: j.by.id, scope: j.by.scope, tool: name, url, element: element.name ?? "" } });
+            recordRunLog(runId, { subsystem: "policy", kind: j.brokenAsk ? BROKEN_POLICY_CAUSE : j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: name, url, element: element.name ?? "" } });
             return { decision: j.decision, label: saidLabel(j.by.label) };
         }
         // What lets an unmatched act run is named in the act default row's words (`DEFAULT_ROWS`, sw-policies.ts): add one, name it there.
@@ -1458,7 +1458,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             if (now?.kind === v.kind && now.url === v.url) return;   // the same page judged again: its card stands
             holdArrival(runId, v);
             denyCarded = false; askAnswer = undefined; unreadAnswer = undefined;
-            recordRunLog(runId, { level: "warn", subsystem: "policy", kind: v.kind === "deny" ? "arrival-denied" : "arrival-asks", reason: v.label ?? "unread", detail: { tool: "arrival", url: v.url } });
+            recordRunLog(runId, { level: "warn", subsystem: "policy", kind: v.kind === "deny" ? "arrival-denied" : "arrival-asks", ...(v.label === undefined ? { reason: "unread" } : {}), detail: { ...(v.label === undefined ? {} : { label: v.label }), tool: "arrival", url: v.url } });
             if (v.kind === "deny") raiseDenyCard(); else void answerArrival();
         };
         unwatchArrivals = watchArrivals(tabId, runId, judgeHere);
@@ -2857,7 +2857,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                             // The store keeps main's fields: an sh rule's tree, breadth and the place of its text are the card's, never stored.
                                             const { sh: _card, written: _place, ...stored } = q;
                                             const added = addRunPolicy(runId, { ...stored, origin: "proposed", proposal: group });
-                                            if (!held) recordRunLog(runId, { subsystem: "policy", kind: "added", reason: saidLabel(added.label), detail: { policy: added.id, effect: added.effect, tool, ...(group ? { proposal: group } : {}) } });
+                                            if (!held) recordRunLog(runId, { subsystem: "policy", kind: "added", detail: { policy: added.id, label: saidLabel(added.label), effect: added.effect, tool, ...(group ? { proposal: group } : {}) } });
                                         }
                                     }
                                 } catch (e) {
@@ -2926,7 +2926,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (j.decision === "ask" && !j.by) return "unknown";
                     for (const b of j.broken) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: "broken", reason: maskedReason(b.reason), detail: { policy: b.policy.id, tool: "navigate" } });
                     if (!j.decision || !j.by || j.by === "builtin") return undefined;
-                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, reason: saidLabel(j.by.label), detail: { policy: j.by.id, scope: j.by.scope, tool: "navigate", url: dest.href } });
+                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: "navigate", url: dest.href } });
                     return { decision: j.decision, label: saidLabel(j.by.label) };
                 },
                 fetchNeedsConsent: (spelled) => { const url = fetchJudgedAs(spelled); return !(runFetchConsented(runId, url) ?? fetchConsent.get(tabId)?.has(url)); },   // a NEW url → gate; an already-approved one → auto
@@ -2965,7 +2965,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // An `ask` policy puts the call to the person where a free tier or a remembered consent would run it; it
                     // judges any run the loop gates, as a `deny` does.
                     if (j.decision === "allow" && !(byWorker() && runsInWorker(p, "fetch_url"))) return undefined;
-                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, reason: saidLabel(j.by.label), detail: { policy: j.by.id, scope: j.by.scope, tool: "fetch_url", url } });
+                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: "fetch_url", url } });
                     return { decision: j.decision, label: saidLabel(j.by.label) };
                 },
                 // An UNCREDENTIALED fetch to an origin the run is at / has been consented to (relative, or in

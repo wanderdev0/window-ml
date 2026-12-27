@@ -296,11 +296,11 @@ async function overPort({ stopCost = "kills-process" } = {}) {
     await u.w.flush();
     return u;
 }
-const menu = async () => { const u = await overPort(); (await u.el("button[aria-label='Session options']")).click(); await u.el(".sb-session-menu"); return u; };
+const menu = async () => { const u = await overPort(); (await u.el("button[aria-label='Session options and panels']")).click(); await u.el(".sb-head-menu"); return u; };
 pressRows([
-    { name: "session menu's pin (the sessions port)", world: menu, control: (u) => u.button("Pin to the top", ".sb-session-menu"), msg: (u) => u.cmds("session.pin")[0] },
-    { name: "session delete, confirmed", world: async () => { const u = await menu(); (await u.button("Delete", ".sb-session-menu")).click(); await u.el("#chat-del-h"); return u; }, control: (u) => u.el(".chat-dialog-actions .btn.primary"), msg: (u) => u.cmds("session.delete")[0] },
-    { name: "session rename, submitted", world: async () => { const u = await menu(); (await u.button("Rename", ".sb-session-menu")).click(); await u.el("#chat-ren-h"); return u; }, control: (u) => u.el(".chat-dialog-actions .btn.primary"), msg: (u) => u.cmds("session.rename")[0] },
+    { name: "session menu's pin (the sessions port)", world: menu, control: (u) => u.button("Pin to the top", ".sb-head-menu"), msg: (u) => u.cmds("session.pin")[0] },
+    { name: "session delete, confirmed", world: async () => { const u = await menu(); (await u.button("Delete", ".sb-head-menu")).click(); await u.el("#chat-del-h"); return u; }, control: (u) => u.el(".chat-dialog-actions .btn.primary"), msg: (u) => u.cmds("session.delete")[0] },
+    { name: "session rename, submitted", world: async () => { const u = await menu(); (await u.button("Rename", ".sb-head-menu")).click(); await u.el("#chat-ren-h"); return u; }, control: (u) => u.el(".chat-dialog-actions .btn.primary"), msg: (u) => u.cmds("session.rename")[0] },
 ]);
 
 const tasksTab = async (opts) => { const u = await overPort(opts); (await u.el(".tasks-pill, [class*='tasks-pill']")).click(); await u.el(".task-stop"); return u; };
