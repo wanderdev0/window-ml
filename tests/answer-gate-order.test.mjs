@@ -21,7 +21,7 @@ const T = { timeout: 10000 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, what) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > 5000) throw new Error(`timed out waiting: ${what}`); await sleep(2); } };
 /** Everything a gate let out, in order: waits for `n` items, then a little longer for one too many. */
-const play = async (n, ask, use) => { const out = []; use(answerGate(ask), out); await until(() => out.length >= n, `${n} items, got ${JSON.stringify(out)}`); await sleep(20); return out; };
+const play = async (n, ask, use) => { const out = []; use(answerGate(ask), out); await until(() => out.length >= n, `${n} items, got ${JSON.stringify(out)}`); await sleep(80); return out; };
 
 // --- the order ---
 
