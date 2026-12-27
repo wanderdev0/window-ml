@@ -96,3 +96,19 @@ test("the menu row reads the same: label, and a disabled reason as the row's des
     assert.equal(off.getAttribute("aria-disabled"), "true");
     assert.match(document.getElementById(off.getAttribute("aria-describedby")).textContent, /^This run is not on a tab\.$/);
 });
+
+// --- the menu's groups ---
+
+const drawn = () => [...root.children].filter((c) => c.matches('button, [role="separator"]')).map((c) => (c.matches('[role="separator"]') ? "-" : c.querySelector(".chat-menu-label").firstChild.textContent));
+const menuFor = (r, extra = {}) => { render(h(SessionActions, { store: store(false), s: summary(7), rt: r, title: "t", onPicked() {}, ...extra }), root); return drawn(); };
+
+test("every right: four groups with a rule between each", () => {
+    const r = rt({ grants: grants("drive", "screen", "write", "view"), capabilities: { tabs: true, screenshots: true } });
+    assert.deepEqual(menuFor(r, { files: { detail: "2", toggle() {} }, onExport() {} }),
+        ["Summary", "Files", "Look at the page", "-", "Pin to the top", "Rename…", "-", "Export chat…", "Copy session id", "-", "Delete…"]);
+});
+
+test("no delete, no rename, no export: no rule is doubled or left at an end", () => {
+    const rows = menuFor(rt({ grants: grants("view") }));
+    assert.deepEqual(rows, ["Summary", "Look at the page", "-", "Pin to the top", "-", "Copy session id"]);
+});

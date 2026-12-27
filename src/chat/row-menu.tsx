@@ -96,22 +96,29 @@ export function SessionActions({ store, s, rt, title, onExport, onPicked, withGr
     const act = (run: () => void) => () => { onPicked(); run(); };
     return (
         <>
+            {/* FOUR GROUPS, a thin rule between them: the session as it is now, how it is filed, copying it out, and deleting
+                it. The first three always have a row, so a rule goes with the fourth only where there is one. */}
             <MenuItem icon={<IconInfo />} label="Summary" onPick={act(() => { summaryTab.value = "summary"; summaryFor.value = key; })} />
             {files ? <MenuItem icon={<IconFile />} label="Files" detail={files.detail} onPick={act(files.toggle)} /> : null}
-            <MenuItem icon={<IconPin />} label={pinnedNow ? "Unpin" : "Pin to the top"} onPick={act(() => void setPin(store, s, rt, !pinnedNow))} />
-            {withGroups ? <GroupRows sessionKey={key} onOpen={() => setPage("groups")} onPicked={onPicked} /> : null}
-            {mayRename(rt) ? <MenuItem icon={<IconCompose />} label="Rename…" onPick={act(() => { renaming.value = { s, rt, title }; })} /> : null}
             {/* KEPT AND GREYED rather than dropped. A row that disappears teaches nothing and makes the menu a
                 different shape every time; one that stays says what is in the way, which is usually something the
                 reader can change (bring the runtime back, open the run on a tab). */}
             <MenuItem icon={peek.local ? <IconTab /> : <IconCamera />} label={peek.label} off={!!peek.why} note={peek.why}
                 onPick={act(peek.peek)} />
+            <MenuRule />
+            <MenuItem icon={<IconPin />} label={pinnedNow ? "Unpin" : "Pin to the top"} onPick={act(() => void setPin(store, s, rt, !pinnedNow))} />
+            {withGroups ? <GroupRows sessionKey={key} onOpen={() => setPage("groups")} onPicked={onPicked} /> : null}
+            {mayRename(rt) ? <MenuItem icon={<IconCompose />} label="Rename…" onPick={act(() => { renaming.value = { s, rt, title }; })} /> : null}
+            <MenuRule />
             {onExport ? <MenuItem icon={<IconExport />} label="Export chat…" onPick={act(onExport)} /> : null}
             <MenuItem icon={<IconCopy />} label="Copy session id" onPick={act(() => void copyText(s.id.hash).catch(() => {}))} />
-            {mayDelete(rt) ? <MenuItem icon={<IconTrash />} label="Delete…" onPick={act(() => { confirming.value = { s, rt, title }; })} /> : null}
+            {mayDelete(rt) ? <><MenuRule /><MenuItem icon={<IconTrash />} label="Delete…" onPick={act(() => { confirming.value = { s, rt, title }; })} /></> : null}
         </>
     );
 }
+
+/** The line between two groups of the menu's rows: not a row, so Tab and a reader's arrows pass over it. */
+const MenuRule = () => <div class="menu-rule" role="separator" />;
 
 /** A row's `⋮` and the small menu it opens. The menu is placed FIXED from the button's own rect, because the list
  *  scrolls and clips, and a menu on the last row would otherwise open into nothing. */

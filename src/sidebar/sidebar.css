@@ -4332,6 +4332,8 @@ html[data-lane-focus="answer"] .msg.asst { opacity: 1; }
 .tt-note { display: block; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--tip-line); color: var(--fg-dim); }
 /* A menu's own divider, between a group of toggles and the actions under them. */
 .menu-rule { height: 1px; margin: 4px 2px; background: var(--border); }
+/* A menu capped to the window scrolls; its rules, which hold no content, would else be the only thing that shrinks. */
+.chat-menu > .menu-rule { flex-shrink: 0; }
 /* The panel's own menu sits at the RIGHT of the dock's bar, against the region's `\22EE` — the bar's slot stretches
    (`.dock-slot > *`), so without this the button floats at the far left, a whole bar away from the other menu. */
 .runlog-menu { justify-content: flex-end; }

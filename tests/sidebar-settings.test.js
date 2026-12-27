@@ -923,8 +923,10 @@ test("header ⋮ on a session: the session's rows, a divider, then the panels; E
     await w.flush();
     oneDots(w, "Session options and panels").click();
     await w.flush();
-    assert.deepEqual(rows(w), ["Summary", "Pin to the top", "Rename…", "Open current tab", "Copy session id", "Delete…", "Housekeeping log"]);
-    const rule = w.shadow.querySelector('.sb-head-menu [role="separator"]');
+    assert.deepEqual(rows(w), ["Summary", "Open current tab", "Pin to the top", "Rename…", "Copy session id", "Delete…", "Housekeeping log"]);
+    const rules = w.shadow.querySelectorAll('.sb-head-menu [role="separator"]');
+    assert.equal(rules.length, 4, "three between the session's groups, one before the panels");
+    const rule = rules[3];
     const items = [...w.shadow.querySelectorAll('.sb-head-menu [role="menuitem"]')];
     sameNode(rule.previousElementSibling, items.at(-2), "the divider follows the session's last row");
     sameNode(rule.nextElementSibling, items.at(-1), "and the panels follow the divider");
