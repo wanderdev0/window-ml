@@ -2111,6 +2111,9 @@ test("the extension's settings at a phone's width: nothing scrolls sideways, the
             const lefts = await page.locator(".set-test .test-grid > .test-row").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
             expect.soft(lefts.length).toBeGreaterThan(1);
             expect.soft(new Set(lefts).size, `one column: ${lefts}`).toBe(1);
+            // Its models start at one x, past the longest role name.
+            const models = await page.locator(".set-test .test-row .name").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+            expect.soft(new Set(models).size, `the models line up: ${models}`).toBe(1);
 
             // A largest session's title reaches past the middle of its list, into the column a bar would have had.
             const largest = await page.locator(".stor-largest").evaluate((g) => ({ grid: g.getBoundingClientRect().width, title: g.querySelector(".stor-toolrow > span").getBoundingClientRect().width }));

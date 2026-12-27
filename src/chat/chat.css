@@ -2043,7 +2043,10 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
     .chat-settings-body .req-check { display: flex; align-items: center; gap: 6px; }
 }
 /* The model status card's roles in one column where two would cut the model names. */
-@media (max-width: 500px) { .chat-settings-body .test-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 500px) {
+    .chat-settings-body .test-grid { grid-template-columns: auto max-content minmax(0, 1fr); }
+    .chat-settings-body .test-row:nth-child(2n) { margin-left: 0; }
+}
 /* THE REMOVE X, thumb-sized. The button is the ROUND click area (--x-hit) and takes only --x-line of its row's height,
    reaching the rest into the row's padding; what is seen on hover and focus is the smaller circle inside it (--x-dot),
    which stays within the row. The gaps under a touch pointer keep two rows' click areas from overlapping. */
