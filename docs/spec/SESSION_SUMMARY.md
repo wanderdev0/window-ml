@@ -305,8 +305,8 @@ the summary tab, and `#/s/<runtime:hash>/summary/<tab>` on that tab (`usage`, `r
 hash does not know is the summary tab. `…/summary/access/<policy id>` shows that one policy; a `window-ml:` link does not take the id. As a `window-ml:` link, the same address without `#/` (`LINKS.md`), where an
 unknown tab is no link. Switching tabs and closing the page write the address back; on a phone the page is the session's
 overlay. In the sidebar the tab exists and has no address. The key is ONE segment (`formatRoute` encodes it, so a key
-holding `/` is written `%2F`), which leaves room for a step's address beside the summary's (`s/<runtime:hash>/step/<n>`,
-`LINKS.md`'s open question 3).
+holding `/` is written `%2F`), so a step's address stands beside the summary's (`s/<runtime:hash>/step/<n>`, `LINKS.md`,
+open question 3).
 
 **Not in this tab.** The Python kernel's row and stopping the kernel (the async lane's step 5); the link text
 `prompts.ts` gives the model for a task; hub tasks. The task mark on the HUD card and on the chat page's session row
