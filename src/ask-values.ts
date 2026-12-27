@@ -1,6 +1,7 @@
 // ask-values.ts — which values a paused cell reported for its asking call are shown beside it. DISPLAY ONLY: a value is the cell's own claim, and nothing decides on one.
 
 import type { AskSite } from "./contract/contract-debug";
+import { askSiteOf } from "./ask-site";
 import { tokenizePy } from "./python/py-format";
 
 /** The most values one ask shows. */
@@ -33,6 +34,18 @@ export function askValuesOf(v: unknown): AskValue[] | undefined {
         out.push({ name, text });
     }
     return out;
+}
+
+/**
+ * A request's `site` as every hop of the wire reads it: the span ({@link askSiteOf}) and, inside it, the values the cell
+ * sent with it. Values with no good span are nothing, and bad values cost the span nothing.
+ * @param v what arrived (a request's `site`)
+ * @returns fresh objects, or undefined when there is no span
+ */
+export function sentSiteOf(v: unknown): (AskSite & { values?: AskValue[] }) | undefined {
+    const site = askSiteOf(v);
+    const values = site && askValuesOf((v as { values?: unknown }).values);
+    return site && values?.length ? { ...site, values } : site;
 }
 
 /** The code inside an f-string's braces, joined by spaces; empty for any other string. A nested format spec's braces count. */

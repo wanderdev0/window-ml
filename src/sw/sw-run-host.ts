@@ -138,6 +138,7 @@ import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
 import { coveredNow, PRIVACY_REFUSAL, PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
 import { runCovered } from "./run-covered";
+import { keptAskValues } from "./sw-ask-values";
 import { pageUrlShown } from "./page-url-shown";
 import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
 import { tabNow, topFrame } from "./top-frame";
@@ -221,7 +222,7 @@ sendUnhostedTaskAsksTo((runId, ev) => {
  */
 function hostRunTaskAsks(runId: string, o: { routing: "ui" | "both" | "external"; unattended: boolean; tabId: number; origin?: string; crossPage: boolean; byWorker: () => boolean }): void {
     taskAskHosts.set(runId, hostTaskAsks({
-        runId, routing: o.routing, unattended: o.unattended, keep: forStored,
+        runId, routing: o.routing, unattended: o.unattended, keep: forStored, values: (sent) => keptAskValues(runId, bgRuns.get(runId)?.tabId ?? o.tabId, sent),
         emit: (ev, live) => {
             const tabId = bgRuns.get(runId)?.tabId ?? o.tabId;
             const event = { ...ev, id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 } };
@@ -1310,7 +1311,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         };
         stepsByRun.set(runId, stepsOf);
         const unhostTurnAsks = hostAsks({
-            runId, unattended: !!p.unattended, routing: p.approvalRouting || "ui", signal: abortCtl.signal, keep: forStored,
+            runId, unattended: !!p.unattended, routing: p.approvalRouting || "ui", signal: abortCtl.signal, keep: forStored, values: (sent) => keptAskValues(runId, bgRuns.get(runId)?.tabId ?? tabId, sent),
             emit: (seq, asks, live) => { const base = lastStepEv.get(seq - seqBase); if (base) emitStep({ ...base, asks }, live); },
             stepOf: (seq) => stepBase + (Number(lastStepEv.get(seq - seqBase)?.step) || 0),
             running: (seq) => !!lastStepEv.get(seq - seqBase)?.pending,
