@@ -7,6 +7,7 @@ import assert from "node:assert";
 import { JSDOM } from "jsdom";
 import { registerRun, runDelegatedTool, endRun, getRun, runAnswer } from "../src/agent/run-delegation.ts";
 import { loadPageWorld } from "./helpers.js";
+import { buildCopy, takeCopy } from "../src/readonly-exec/name-copy.ts";
 
 const tool = (over = {}) => ({
     name: "probe", description: "", parameters: { type: "object", properties: {} },
@@ -344,4 +345,23 @@ test("an answer selector the worker asks with mediaInWorker is resolved without 
     assert.deepEqual(asked, [{ selector: "#a", note: undefined, capture: false }, { selector: "#b", note: undefined, capture: true }, { selector: "#c", note: undefined, capture: true }]);
     assert.deepEqual(env.answerSelection, { count: 1, preview: "p", media: [{ image: "", kind: "element" }] });
     endRun("rsel");
+});
+
+// --- the names of read-only execs, run in the page (docs/spec/ONE_EXECUTOR.md section 9) ---
+
+test("a survey in the page reads the names it was sent, reports what it left, and a run sent none keeps none", async () => {
+    const d = new JSDOM("<!doctype html><p id='p'>hi</p>"), prev = [globalThis.document, globalThis.Element];
+    globalThis.document = d.window.document; globalThis.Element = d.window.Element;
+    try {
+        registerRun("rnames", [tool({ name: "exec", requiresApproval: true, run: () => "never" })]);
+        const survey = (js, names) => runDelegatedTool("rnames", "exec", { js }, { readonlyTry: true, ...(names ? { names } : {}) });
+        const copy = (v) => takeCopy(v, 1e6).copy, back = (env) => env.names?.put.map(([n, c]) => [n, buildCopy(c)]);
+        const js = "const text = document.querySelector('#p').textContent; rows.push(text); rows.join()";
+        const env = await survey(js, { declared: ["text"], given: [["rows", copy(["a"]), false]], deletes: [] });
+        assert.deepEqual([env.readonly, env.result, back(env)], [true, "a,hi", [["text", "hi"], ["rows", ["a", "hi"]]]]);
+        const threw = await survey("const n = 1; document.title; null.at(0)", { declared: ["n"], given: [], deletes: [] });
+        assert.deepEqual([threw.readonly, back(threw)], [true, [["n", 1]]], "one that throws leaves what it had set");
+        assert.equal((await survey("const n = 1; n")).names, undefined, "a page-built run's survey reports no names");
+        endRun("rnames");
+    } finally { [globalThis.document, globalThis.Element] = prev; }
 });

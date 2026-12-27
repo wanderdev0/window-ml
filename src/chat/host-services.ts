@@ -5,12 +5,13 @@
 // A session identifier here is always a key, `runtime:hash`, which is how the command finds its runtime.
 import type { JsonSchema } from "../contract";
 import type { NeutralMessage } from "../contract/contract-chat";
-import type { Command, RuntimeId, SessionKey } from "../session/session-host";
+import type { Command, CommandError, RuntimeId, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
 import type { SidebarServices } from "../sidebar/services";
 import { view } from "../sidebar/store";
+import { answerNotTaken } from "../sidebar/ui-kit";
 import { taskHost } from "../sidebar/step-tasks";
-import type { ChatStore } from "./chat-store";
+import { WAIT_SILENT_MS, failureText, type ChatStore } from "./chat-store";
 import { mayCommand, resumesOnSend } from "./grants";
 import { claimsVision } from "./sees-images";
 import { fileViewers } from "./file-preview";
@@ -18,6 +19,9 @@ import { openAttached } from "./open-attached";
 import type { ClientPlatform } from "./platform";
 import { CRASH_NOT_RELOADED, crashOffer } from "./crash-offer";
 import { summaryFor, summaryTab } from "./session-summary";
+
+/** The failures that say a command was NOT taken: refused by the runtime, or by this page before sending. */
+const NOT_TAKEN: ReadonlySet<CommandError["code"]> = new Set(["forbidden", "invalid", "not-found", "unsupported", "conflict"]);
 
 /**
  * What the ENTRY knows about a runtime's box that the chat core cannot ask for itself. `modelResident` answers for
@@ -50,6 +54,25 @@ export interface HostReadings {
     detachCapMin?(): number | undefined;
 }
 
+/** Resolves true once the page of earlier events now loading for a session has landed, failed, or been discarded, and
+ *  false after WAIT_SILENT_MS of none of them (a reset while it loaded leaves it marked loading). */
+function pageLanded(store: ChatStore, key: SessionKey): Promise<boolean> {
+    return new Promise((done) => {
+        let over = false;
+        let off: (() => void) | undefined;
+        const end = (landed: boolean) => {
+            if (over) return;
+            over = true;
+            clearTimeout(limit);
+            done(landed);
+            // Released a tick later: `subscribe` calls back once before it has returned the way to stop.
+            queueMicrotask(() => off?.());
+        };
+        const limit = setTimeout(() => end(false), WAIT_SILENT_MS);
+        off = store.earlier.subscribe((all) => { if (!all.get(key)?.loading) end(true); });
+    });
+}
+
 /** The services for a chat page over `store`'s host. `readings` is what the entry can tell about a runtime's box. */
 export function hostServices(store: ChatStore, platform: ClientPlatform, readings: HostReadings = {}): SidebarServices {
     const idOf = (key: SessionKey) => parseSessionKey(key);
@@ -67,6 +90,22 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         const id = idOf(key);
         const rt = id ? store.runtime(id.runtime) : undefined;
         return !rt || mayCommand(rt, "approval.answer", { key, summary: summaryOf(key) }, store.host.self) ? true : { runtime: rt.name };
+    };
+    /**
+     * Send one approval answer. A REFUSED one ({@link NOT_TAKEN}) is said on its card, which comes back with its answers,
+     * and raises no notice; every other failure is the page's notice, as any command's.
+     *
+     * The limit: `unavailable`, `failed` and `aborted` may mean the answer ARRIVED, so none brings the card back, also
+     * where nothing left this page. Such a card returns only when the history is sent again still waiting
+     * (`forgetUntakenAnswers`).
+     */
+    const answerGate = async (key: SessionKey, seq: number, decision: boolean, persist: boolean, feedback?: string, ask?: string): Promise<void> => {
+        const id = idOf(key);
+        if (!id || answers(key) !== true) return;
+        const r = await store.send({ type: "approval.answer", session: id, seq, decision: decision ? "approve" : "deny", ...(persist ? { persist } : {}), ...(feedback ? { feedback } : {}), ...(ask !== undefined ? { ask } : {}) }, { quiet: true });
+        if (r.ok) return;
+        if (NOT_TAKEN.has(r.error.code)) answerNotTaken({ hash: key, seq, ask: ask ?? null, text: failureText(r.error)! });
+        else store.notifyFailure(r.error);
     };
     // A step's status dot opens the Tasks tab of the page's session information dialog (step-tasks.ts). Only where the
     // entry has a task feed: without one no dot says anything of a task.
@@ -104,10 +143,7 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
             return r.ok ? { ok: true, content: r.data.content } : { ok: false, error: r.error.message || r.error.code };
         },
         answersApprovals: (key) => answers(key as SessionKey),
-        answerApproval: (key, seq, decision, persist, feedback, ask) => {
-            const id = idOf(key);
-            if (id && answers(key as SessionKey) === true) void store.send({ type: "approval.answer", session: id, seq, decision: decision ? "approve" : "deny", ...(persist ? { persist } : {}), ...(feedback ? { feedback } : {}), ...(ask !== undefined ? { ask } : {}) });
-        },
+        answerApproval: (key, seq, decision, persist, feedback, ask) => { void answerGate(key as SessionKey, seq, decision, persist, feedback, ask); },
         // Reads the runtimes signal, so a render that asks stays subscribed to the capability appearing.
         acceptsFiles: (key) => {
             const id = idOf(key as SessionKey);
@@ -230,7 +266,12 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         assetUrl: (path) => { try { return new URL(path, location.href).href; } catch { return path; } },
         // A reference into a part of the session this page has not loaded: the store pages back through the runtime.
         loadEarlier: async (session) => {
-            await store.loadEarlier(session as SessionKey);
+            // A page already on its way (the edge above the transcript asked) is waited for: the store would answer a second
+            // call at once, and a reference asking page after page would run out of tries and call the step gone.
+            if (store.earlier.peek().get(session as SessionKey)?.loading) {
+                // One that never lands ends the asking: more calls would each wait the whole limit again.
+                if (!await pageLanded(store, session as SessionKey)) return { more: false };
+            } else await store.loadEarlier(session as SessionKey);
             return { more: !!store.earlier.value.get(session as SessionKey)?.more };
         },
         earlierMore: (session) => !!store.earlier.peek().get(session as SessionKey)?.more,

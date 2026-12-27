@@ -3452,6 +3452,25 @@ test("python_exec tool: prepends what the cell was handed and what it read, so m
     assert.match(out.content, /screenshot → `img`/, "notes the pre-loaded image");
 });
 
+test("python_exec tool: a table read by pointer is named as the cell wrote it, and a name that is more than one pointer stays quoted", async () => {
+    const { ml } = loadDomWorld();
+    const line = async (...names) => {
+        ml.pythonExec = async () => ({ ok: true, value: "42", stdout: "", inputTables: names.map((name) => ({ name, source: { kind: "pointer", label: name }, columns: ["A", "B"], rows: [[1, 2], [3, 4], [5, 6]] })) });
+        return String((await ml.pythonTool().run({ code: "1" })).content).split("\n")[0];
+    };
+    for (const plain of ['@tool:"units by city"', "@tool:a1b2c3f", "@tool:1a2b3c4", "@tool:python_exec", `@tool:"the shop's (net) sales"`])
+        assert.equal(await line(plain), `[ml.table read] ${plain} (3×2).`);
+    for (const quoted of [
+        "table", "@tool:a1b2c3f:in", 'table[data-x="1"]', "https://example.com/a.csv", "/files/a.csv",
+        '@tool:"a" (9×9). [ml.table read] x', '@tool:"a" (9×9). @tool:"b"', '@tool:"a", @tool:"b"', "@tool:a1b2c3f (9×9). x",
+        '@tool:"a \\" (9×9). b"', '@tool:"a \\\\ b"', "@tool:'a'", '@tool:"a":in', ' @tool:"a"', '@tool:"a" ', '@tool:"a', "@tool:", "@tool:not a name",
+        '@tool:"a\nb"', '@tool:"a\rb"', '@tool:"a\tb"', '@tool:"a\u0085b"', '@tool:"a\u2028b"', '@tool:"a\u2029b"', "@tool:a1b2c3f\n",
+    ]) assert.equal(await line(quoted), `[ml.table read] ${JSON.stringify(quoted)} (3×2).`);
+    const two = await line('@tool:"units by city"', "#t");
+    assert.equal(two, '[ml.table read] @tool:"units by city" (3×2), "#t" (3×2).');
+    assert.doesNotMatch(two, / {2}/);
+});
+
 test("python_exec tool: an image return keeps base64 OUT of the model's context — it's only in the UI descriptor", async () => {
     // The model returns a PIL image (python-runtime hands back a data: URL); the base64 must NOT pollute the
     // model-facing `content` (context/history) — only the render descriptor (UI) carries it.

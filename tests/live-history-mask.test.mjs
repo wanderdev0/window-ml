@@ -19,7 +19,7 @@ globalThis.chrome = {
     storage: { local: { ...area0, get: async (keys) => { if (broken) throw new Error("no storage"); return area0.get(keys); } }, session: area({}), sync: area(sync), onChanged: { addListener: (fn) => listeners.push(fn) } },
     runtime: { getManifest: () => ({ version: "1" }), getURL: (p) => `chrome-extension://x/${p}` },
 };
-const { forHistory, forPage, historyCheck, REQUEST_HELD, stepHeld, turnHeld, STEP_HELD, TURN_HELD } = await import("../src/sw/sw-scrub.ts");
+const { forCurrent, forHistory, forPage, historyCheck, REQUEST_HELD, stepHeld, turnHeld, STEP_HELD, TURN_HELD } = await import("../src/sw/sw-scrub.ts");
 const { _setRegistryForTest: register, registryStateNow, registryReady, SECRET_REGISTRY_KEY } = await import("../src/sw/sw-secret-registry.ts");
 const { fetchLLM, streamAgentTurn } = await import("../src/sw/sw-llm.ts");
 const { snapshotCurrent } = await import("../src/agent/current-context.ts");
@@ -56,6 +56,13 @@ const ok = (message = { content: "done" }) => new Response(JSON.stringify({ choi
 const limited = () => new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
 
 // --- the check: what one mask changes ---
+
+test("a script reading its run's messages while the registry was never read is handed none of their text", () => {
+    assert.equal(registryStateNow().ready, false, "control: not read");
+    const got = JSON.stringify(forCurrent(history().map(({ images, ...m }) => m)));
+    assert.ok(!got.includes(VALUE) && !/person|said|thought|result/.test(got), got);
+    assert.match(got, /not read yet/);
+});
 
 test("a registry that was never read holds the send, for a history begun in that state too", async () => {
     await assert.rejects(registryReady());

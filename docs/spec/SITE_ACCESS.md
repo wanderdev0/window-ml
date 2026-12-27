@@ -577,7 +577,7 @@ Recorded as each slice lands, with the reason.
   an unapproved page and for `ml.current` (which the main world never had), but run a pointer-naming script on an
   approved page in the main world as before, with a note in the result and the routing in the execution log, so
   nothing that works today breaks. Differences from the spec and the page's world, each told to the model in one line:
-  - The isolated world's `ml` has `current` (a deep-frozen copy, `currentForExec`), `dereference` (the values the
+  - The isolated world's `ml` has `current` (a copy on which every write throws, `currentForExec`), `dereference` (the values the
     script names, sent with the call) and the page's read-only helpers `queryAll`, `a11y`, `pipe`, `schema` and `range`
     (the same functions, bundled into the world's source; `queryAll` does not cross closed shadow roots there). `ml.*`
     bound to the worker, as the spec has it, is not built: anything else throws a sentence (`ml.fetch`'s names the

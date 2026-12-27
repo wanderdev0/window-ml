@@ -60,7 +60,7 @@ export function notesMessages(lang: string, src: string, output?: string): { rol
         },
         {
             role: "user",
-            content: `Annotate this ${label}.\n\n${numberLines(src)}` + (output && output.trim() ? `\n\nIt produced:\n${output.slice(0, 600)}` : ""),
+            content: `Annotate this ${label}.\n\n${numberLines(src)}` + (output && output.trim() ? `\n\nIt produced:\n${output.length > 600 ? `${output.slice(0, 599)}…` : output}` : ""),
         },
     ];
 }
