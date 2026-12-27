@@ -140,6 +140,10 @@ export interface SidebarServices {
      * The panel says yes: its own stream IS the runtime's. Read during render, like `canContinue`.
      */
     stillLive(session: string): boolean;
+    /** May this device answer this session's approvals? `{ runtime }`, its name (outside text), where it holds no grant to:
+     *  the cards then keep what was asked and say so in place of their answers (answer-scope.tsx). ABSENT on the runtime's
+     *  own surfaces (the panel, the overlay, the HUD): the answers are drawn. Read during render, like `stillLive`. */
+    answersApprovals?(session: string): true | { runtime: string };
     /**
      * Is this model resident on the runtime right now? `undefined` means NOT KNOWN, which is a third answer
      * and the common one: only a surface reading that box's `/api/ps` can tell, so a remote runtime and a

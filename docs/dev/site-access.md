@@ -277,6 +277,9 @@ popup's "This site" block (the current tab's origin, read from `chrome.tabs`, ne
 the agent level on a line of its own, with the buttons that change it. Its Revoke, like every Settings row's, also
 removes a self-approval. The popup does not add to the self-approval list (slice 3, Q14).
 
+The popup and Settings → Site access share one copy of the host rules, `src/host-access.ts`. A single-label or local name
+can be added on both, and both draw the warning of `docs/spec/SITE_ACCESS.md`, "A fetch of your machine or local network".
+
 ### The upgrade (`migrateSiteAccess`)
 
 The worker migrates once, at start and before any reader (`siteSchemaReady`, which `readSiteLists` awaits, so a
@@ -458,7 +461,7 @@ reads the level again and decides each turn a page sends:
 - An ask belongs to the document that raised it: a top-frame commit on its tab, or the tab closing, answers it "gone"
   (refused as unanswered, and not counted as a denial), and after the person's answer the tab must still show the
   asking document (`webNavigation.getFrame`), for a document replaced with no commit the worker heard.
-- The asks: one waiting per origin per tab, `START_ASKS_MAX` (3) across the browser, 3 minutes each (a test shortens it
+- The asks: one waiting per origin per tab, `START_ASKS_MAX` (3) per origin over all its tabs, 3 minutes each (a test shortens it
   through a worker global), and three denials or timeouts quiet an origin for the browser session or until its level
   changes (`ml_start_denials`). An ask is in memory only: an eviction loses it, which refuses the start.
 - The decision is `SET_START_APPROVAL`, sent by the shell for a message from the card's frame over its private port, or
