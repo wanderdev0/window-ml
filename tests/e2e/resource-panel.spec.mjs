@@ -3855,7 +3855,7 @@ test("resource panel: where the header has no room for \"in use\", it reads the 
 
         await width(560);
         await expect.poll(layout).toEqual({ figureWhole: true, unit: "whole", oneLine: true });
-        await width(360);
+        await width(450);
         await expect.poll(layout).toEqual({ figureWhole: true, unit: "not drawn", oneLine: true });
         // Not drawn, and still read out: the text is whole.
         await expect(total).toHaveText("18.00 GiB in use");
