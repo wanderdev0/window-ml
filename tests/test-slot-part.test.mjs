@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { NEVER_LEAVES, boxMark, partNames, partOnBox, partPlan, PART_RUN_MAX_MS } from "../scripts/test-slot-part.mjs";
 import { attemptBoxJob, autoPartsEnabled, failedTitles } from "../scripts/test-slot-box.mjs";
-import { acquire, placePart, routeToBox, startTime } from "../scripts/test-slot.mjs";
+import { acquire, beforeLeaving, look, placePart, routeToBox, startTime, stayedWhy } from "../scripts/test-slot.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIN = 60_000, NODE = process.execPath, SHA = "a".repeat(40);
@@ -181,7 +181,7 @@ function start(t, dir, deps, env = {}) {
     const ac = new AbortController(), said = [], printed = [];
     t.after(() => ac.abort(new Error("the test is over")));
     const got = acquire({ cmd: ["npm", "test", "--", "core"], cwd: ROOT, env: { TEST_SLOT_DIR: dir, TEST_SLOT_POLL_MS: "20", PATH: process.env.PATH, ...env }, log: (s) => said.push(s), out: (s) => printed.push(s), signal: ac.signal,
-        deps: { autoRouteEnabled: () => true, autoPartsEnabled: () => true, boxReadMs: 20, readParts: async () => ({ free: true }), partPlan: () => ({ sha: SHA, only: "core", change: null }), ...deps } });
+        deps: { autoRouteEnabled: () => true, autoPartsEnabled: () => true, boxReadMs: 20, readParts: async () => ({ free: true }), partPlan: () => ({ sha: SHA, only: "core", change: null }), boxMark: () => "commits", boxRefusal: () => ({ ok: true }), ...deps } });
     got.catch(() => { /* a failed row never awaits it */ });
     return { got, ac, said, printed };
 }
@@ -252,6 +252,94 @@ test("a part stays without a word to the box when the switch is off, the plan sa
         ac.abort(new Error("enough"));
         await assert.rejects(got, /enough/);
     }
+});
+
+const decisions = (dir) => fs.readFileSync(path.join(dir, "decisions.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+test("a run that may not be sent keeps its one ticket and makes no request: a commit that is not pushed, an unreadable remote, a marked worktree", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs beforeLeaving (boxMark, boxRefusal, asked before withdraw)
+    for (const [what, heads, mark, why] of [
+        ["not pushed", ["c".repeat(40)], "commits", "commit is not reachable from a pushed branch of window-ml on GitHub"],
+        ["the remote cannot be read", null, "commits", "cannot read pushed branch heads from the GitHub remote"],
+        ["marked never, though pushed", [SHA], "never", NEVER_LEAVES],
+    ]) {
+        const dir = fullLaptop(t);
+        let reads = 0, asks = 0;
+        const { got, ac, said } = start(t, dir, { boxRefusal: undefined, boxMark: () => mark, readParts: async () => { reads++; return { free: true }; },
+            boxAttemptOptions: { headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => { asks++; return heads; }, isAncestor: () => false, fetchImpl: () => assert.fail("a request was made") }, partPlan: () => ({ sha: SHA, only: "core", change: { patch: Buffer.from("d"), sha256: "b".repeat(64), files: [] } }) });
+        await until("decided", () => fs.existsSync(path.join(dir, "decisions.jsonl")));
+        await new Promise((r) => setTimeout(r, 300));
+        assert.deepEqual(mine(dir).map((j) => j.state), ["queued"], what);
+        assert.deepEqual([reads > 0, asks], mark === "never" ? [false, 0] : [true, 1], `${what}: a marked worktree is no candidate`);
+        assert.equal(said.filter((s) => s === `test-slot: this run stays on the laptop: ${why}`).length, 1, said.join("\n"));
+        assert.deepEqual(decisions(dir).map((d) => [d.what, d.went, d.why, d.ticket]), [["part", "laptop", why, mine(dir)[0].ticket]], what);
+        ac.abort(new Error("enough"));
+        await assert.rejects(got, /enough/);
+    }
+});
+
+test("a part's decision line: back with the box's reason, or run there, each with the estimates and the free slot", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs acquire (sent, onBack)
+    for (const [answer, went, why] of [[{ ok: false, reason: "busy", busy: true }, "back", "busy"], [{ refused: "working tree is dirty" }, "back", "working tree is dirty"], [{ ok: true, exit: 1, summary: "s", label: "l", rawLogPath: null }, "box", "ran there"]]) {
+        const dir = fullLaptop(t), { ac } = start(t, dir, { attemptBoxJob: async () => answer });
+        await until("decided", () => fs.existsSync(path.join(dir, "decisions.jsonl")));
+        const [d, ...more] = decisions(dir);
+        assert.deepEqual([d.what, d.went, d.why, d.free, more.length], ["part", went, why, true, 0]);
+        assert.ok(d.est.box > 0 && d.est.laptop > d.est.box && Number.isFinite(d.tookMs));
+        ac.abort(new Error("enough"));
+    }
+});
+
+test("a part granted a slot here leaves one line, with the reason of the last read", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs acquire (the grant of a named-tests run)
+    const dir = fullLaptop(t), bin = tmp(t), file = path.join(dir, "queue.json");
+    fs.writeFileSync(path.join(bin, "npm"), `#!/bin/sh\ntouch "${bin}/ran-here"\n`, { mode: 0o755 });
+    let reads = 0;
+    const { got } = start(t, dir, { readParts: async () => { reads++; return { free: false }; }, attemptBoxJob: async () => assert.fail("a full box is not asked") }, { PATH: `${bin}:${process.env.PATH}` });
+    await until("read, and looked at again", () => reads >= 3);
+    fs.writeFileSync(file, JSON.stringify({ jobs: mine(dir) }));
+    await got;
+    assert.ok(fs.existsSync(path.join(bin, "ran-here")));
+    assert.deepEqual(decisions(dir).map((d) => [d.what, d.went, d.why, d.free]), [["part", "laptop", "no free slot on the box", false]]);
+});
+
+test("beforeLeaving: a part may be sent from a worktree with one untracked file, and a whole suite may not", (t) => {
+    // guards: scripts/test-slot.mjs beforeLeaving (trackedClean)
+    const c = clone(t), deps = { boxMark: () => "commits", boxAttemptOptions: { remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => [c.sha] } };
+    const may = () => [beforeLeaving({ job: "part", plan: { sha: c.sha, only: "core", change: null }, cwd: c.main, deps }).refused, beforeLeaving({ job: "unit", cwd: c.main, deps }).refused];
+    assert.deepEqual(may(), [undefined, undefined]);
+    fs.writeFileSync(path.join(c.main, "notes.txt"), "untracked\n");
+    assert.deepEqual(may(), [undefined, "working tree is dirty or not a git checkout"]);
+    c.edit(c.main);
+    assert.equal(may()[0], "working tree is dirty or not a git checkout", "an edit to a tracked file keeps it");
+});
+
+test("beforeLeaving: the sender is given the pushed branches already read, so the remote is asked once", () => {
+    let asks = 0;
+    const o = { headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => { asks++; return [SHA]; }, isAncestor: () => false };
+    const may = beforeLeaving({ job: "part", plan: { sha: SHA, only: "core", change: {} }, cwd: ROOT, deps: { boxMark: () => "commits", boxAttemptOptions: o } });
+    assert.deepEqual([may.refused, may.deps.boxAttemptOptions.remoteHeads(), asks], [undefined, [SHA], 1]);
+});
+
+test("stayedWhy: every state of the box has its own reason", () => {
+    const est = { laptop: 5, box: 1 }, on = true, asked = true;
+    const why = [{ on: false }, { on, asked: false }, { on, asked: false, back: "busy" }, { on, asked, back: "busy", box: null }, { on, asked, box: { free: false }, est: { laptop: 5 } }, { on, asked, box: { free: true }, est: { laptop: 5 } }, { on, asked, box: { free: true }, est }, { on, asked, box: { free: false }, est }].map((o) => stayedWhy(o));
+    assert.equal(new Set(why).size, 8, why.join("\n"));
+    assert.match(why[4], /no free slot/);
+    assert.match(why[5], /too long/);
+});
+
+test("tickets written by version 11, waiting and gone to the box, are read by this version", (t) => {
+    // Upgrade fixture: the fields version 11 wrote for a waiting part, a waiting suite and a run that left for the box.
+    const dir = tmp(t), started = startTime(process.pid), at = iso(Date.now());
+    const v11 = (ticket, extra) => ({ ticket, mode: "attached", kind: "unit", cmd: ["npm", "test", "--", "core"], shape: ticket, cwd: ROOT, key: ticket, clone: "/c", head: "h", dirty: "", by: { pid: process.pid, started }, state: "queued", sv: 11, submittedAt: at, capMs: 60 * MIN, workers: 1, ...extra });
+    fs.writeFileSync(path.join(dir, "script-version"), "11\n");
+    fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({ jobs: [v11("part", { part: true }), v11("suite", { full: true, cmd: ["npm", "test"], hold: { until: iso(Date.now() + 3 * MIN) } }), v11("gone", { part: true, state: "boxed", endedAt: at, exit: null, groupGoneAt: at })] }));
+    const seen = ["part", "suite", "gone"].map((x) => look(x, { dir }).job);
+    assert.deepEqual(seen.map((j) => [j.sv, j.submittedAt]), [[11, at], [11, at], [11, at]]);
+    assert.equal(seen[0].state, "running", "the waiting part is started");
+    assert.equal(seen[2].state, "boxed", "a run that left stays ended");
+    assert.ok(["queued", "running"].includes(seen[1].state));
 });
 
 test("testslot.box never keeps a full suite here as well, before any request, and says so", async (t) => {
