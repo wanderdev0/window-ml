@@ -41,9 +41,9 @@ export function pageMayWrite(kind: unknown, claim: WorkerClaim, endWithheld = fa
 /** A PAGE's event with the fields only the worker may say removed: why a call asks (`askWhy`, a nested ask's `why`) is
  *  the extension's voice, so a page cannot write it onto its own run's card either. A copy; the event is untouched. */
 export function withoutPageWhy<T>(ev: T): T {
-    const e = withoutPageCuts(ev) as { askWhy?: unknown; asks?: unknown } | null;
-    if (!e || typeof e !== "object" || (!("askWhy" in e) && !Array.isArray(e.asks))) return e as T;
-    const { askWhy: _w, ...rest } = e;
+    const e = withoutPageCuts(ev) as { askWhy?: unknown; usesNames?: unknown; asks?: unknown } | null;
+    if (!e || typeof e !== "object" || (!("askWhy" in e) && !("usesNames" in e) && !Array.isArray(e.asks))) return e as T;
+    const { askWhy: _w, usesNames: _n, ...rest } = e;
     return { ...rest, ...(Array.isArray(rest.asks) ? { asks: rest.asks.map((a) => { if (!a || typeof a !== "object") return a; const { why: _y, ...r } = a as { why?: unknown }; return r; }) } : {}) } as T;
 }
 

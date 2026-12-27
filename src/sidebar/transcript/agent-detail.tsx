@@ -37,7 +37,7 @@ import { Disclosure } from "../disclosure";
 import { Hash, useCopy } from "../copy-hash";
 import { FeedbackBlock, ReusedBlock } from "./answer-render";
 import { foldStreaks, StepStreak, InStreak } from "./step-streak";
-import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
+import { isSettling, isYoung, noteOpenedByPerson, noteSteps, noteStreamed } from "./step-settle";
 import { FoldRail } from "./fold-rail";
 import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft } from "./thinking-quiet";
 import type { PauseSite } from "../code-block";
@@ -71,7 +71,7 @@ import { groupTurns } from "../debug-reducer";
 import { EarlierInThread, tail } from "./transcript-window";
 import type { AgentTurnGroup } from "../debug-reducer";
 import { ApprovalRow, acceptWait, approvalWords } from "./approval-row";
-import { AnswerScope, answersHere } from "./answer-scope";
+import { AnswerScope, answersHere, mayAnswerNow } from "./answer-scope";
 import { unseenRules } from "../card/rule-seen";
 import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
 import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
@@ -535,6 +535,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     useEffect(() => { if (holdsForAsk) { if (focusMode.value) closeOnSettle.current = true; setExpanded(true); } }, [holdsForAsk]);
     const toggle = (): void => {
         clearTimeout(settleTimer.current);   // a hand on the step ends the wait to fold it
+        if (hash && st.seq != null && !rootRef.current?.closest(".astreak")) noteOpenedByPerson(hash, st.seq);   // …and keeps it out of a group
         // `forcedOpen`, not `awaiting`: a step that CANNOT close has nothing to animate, but a gated step in calm
         // closes like any other and was snapping shut while every step beside it eased. It read as a different
         // control on the one step you are most likely to be poking at.
@@ -554,7 +555,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // `decided` clears `awaiting` in the same render, so the body unmounted in one tick and a card you had just
     // been reading became a one-line row with no motion between the two. You are not told where it went.
     const decide = (ok: boolean, persist = false, feedback?: string) => {
-        if (ok && unseenRules(ruleGate, st.renderIn)) return;
+        if (!mayAnswerNow(hash) || (ok && unseenRules(ruleGate, st.renderIn))) return;
         setDecided(true);
         // `fading` keeps the GATE CARD mounted for the same beat. It is the biggest thing on the step and it is
         // what you were looking at, so animating only the body left the card itself blinking out. A flag of its
@@ -690,7 +691,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                             failed={stepFailed}
                             /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`): drawn on python_exec's code. */
                             pause={pausedSites(st, hash ?? undefined, live)}
-                            raw={<RawArgs args={args || {}} schema={paramSchema} />} rawText={rawArgsText(args || {})} />
+                            /* The names it takes from earlier scripts are not in its text, so they stand under it, in the raw view only. */
+                            raw={<><RawArgs args={args || {}} schema={paramSchema} />{st.usesNames?.length ? <RawArgs args={{ usesNames: st.usesNames }} /> : null}</>} rawText={rawArgsText(args || {})} />
                         : null}
                     {/* THE PROGRAMS THIS STEP STARTED (`ml.sh`), between the code that started them and what it printed: it is the order
                         things happened in, and it folds and unfolds with the step. A call still WAITING on you stays outside

@@ -1,15 +1,17 @@
 // evaluator.ts — the read-only exec dialect's mediated evaluator (a generator over the AST) and the two drivers that
 // run it: `runAsync` awaits each yield, `runSync` serves the callbacks a host method invokes synchronously.
 
+import { buildCopy, type NameCopy } from "./name-copy";
 import type { CurrentSnapshot } from "../agent/current-context";
+import { CURRENT_READ_ONLY, currentWriteText } from "../agent/current-read-only";   // imports nothing
 import { isEmbedding } from "../ml/embedding";   // by brand, as a table is; embedding.ts imports nothing
 import { isTable, isStoredTable, isFrozenTablePart, isEditableTable, READ_ONLY_TABLE } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
-import { NotInDialect, NOW_REFUSAL, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
+import { NotInDialect, NOW_REFUSAL, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_HASH_ELEMENTS_PER_STEP, HOST_NAMED_ELEMENTS_PER_STEP, HOST_PRINT_CHARS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
 import { Node } from "./parser";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
+import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
 import { PrintSwap, abridgeRow, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -74,12 +76,25 @@ const KEYED = new Set(["add", "set", "has", "get", "delete"]);
 /** Calls that read their arguments ONE level deep and coerce nothing: `Object.keys(o)` lists o's own keys,
  *  `Array.from(x)`/`new Set(x)` iterate x, `concat` spreads an array argument once, `Promise.all` awaits each element.
  *  None calls `toString` on what it finds, so a shared-part array inside costs nothing here: it is walked when something
- *  expands it. Their arguments are charged their top level (HOST_COPY_ELEMENTS_PER_STEP), not walked whole.
+ *  expands it. Their arguments are charged their top level ({@link oneLevelRate}), not walked whole.
  *  `Object.fromEntries` is NOT one: it coerces every key. */
 const ONE_LEVEL = new Set(["keys", "values", "entries", "assign", "from", "of", "concat", "all", "allSettled"]);
 
 /** Constructors that store or iterate their arguments one level; the rest (`Date`, `String`, `Error`…) coerce them. */
 const ONE_LEVEL_CTORS = new Set(["Set", "Map", "WeakSet", "WeakMap", "Array", "Object"]);
+
+/** Elements of `v` that cost one step when a {@link ONE_LEVEL} call or constructor reads it: what the host does for each
+ *  is a copy, a hash, or a read by name, and those differ by a factor of twenty. */
+function oneLevelRate(key: string, v: unknown): number {
+    if (key === "assign") return HOST_NAMED_ELEMENTS_PER_STEP / 2;   // read by name, then written by name
+    if (key === "entries" || key === "all" || key === "allSettled") return HOST_NAMED_ELEMENTS_PER_STEP;
+    if (key === "keys" || key === "values") return typeof v === "string" || Array.isArray(v) ? HOST_COPY_ELEMENTS_PER_STEP : HOST_NAMED_ELEMENTS_PER_STEP;
+    if (key === "Set" || key === "Map" || key === "WeakSet" || key === "WeakMap" || (key === "from" && isMap(v))) return HOST_HASH_ELEMENTS_PER_STEP;
+    return HOST_COPY_ELEMENTS_PER_STEP;
+}
+
+/** One-level calls that keep a string argument WHOLE; every other one takes it apart, a character an element. */
+const KEEPS_TEXT = new Set(["of", "concat", "Array", "Object", "WeakSet", "WeakMap"]);
 
 /** Array methods that scan the receiver's top level with no callback to tick per element. */
 const ARRAY_SCANS = new Set(["indexOf", "lastIndexOf", "includes"]);
@@ -115,7 +130,7 @@ const isRegExp = (v: unknown): v is RegExp => v !== null && typeof v === "object
 /** The `ml.current` fields `adoptCurrent` treats specially; every other field is copied whole. */
 const SPECIAL_CURRENT_FIELDS = new Set(["run", "messages", "meta", "log", "debug"]);
 /** How many objects one non-special `ml.current` field may copy into a survey before the rest is cut. */
-const OWNED_COPY_NODES = 10_000;
+const PLAIN_COPY_NODES = 10_000;
 
 /** One host function's row of a {@link CellMeter}: how often the script called it, and the steps charged to it. */
 export interface CellMeterRow { calls: number; charged: number }
@@ -129,6 +144,9 @@ export const newCellMeter = (): CellMeter => ({ own: 0, lifted: new Map(), wire:
 
 /** The name a host function's row is kept under: the receiver's kind (a namespace's own name for its statics) and the method. */
 const hostName = (obj: unknown, key: string, isTokenList: (o: unknown) => boolean): string => `${(kindOf(obj, isTokenList) ?? "value").replace(/Ctor$/, "")}.${key}`;
+
+/** A name an earlier exec left, as a survey is given it. */
+export interface GivenName { copy: NameCopy; home: boolean; isConst: boolean }
 
 export class Evaluator {
     /** The realm's own bound `getComputedStyle` (set by the entry point; absent in the worker), the one bare callback besides the intrinsics. */
@@ -213,10 +231,11 @@ export class Evaluator {
         if (o !== null && typeof o === "object" && this.iterating.has(o))
             throw new Denied(`can't ${what} a collection while it is being iterated — build a new one instead`);
     }
-    /** `Array(n)` / `new Array(n)` allocate n in one step, which the budget never sees. */
+    /** `Array(n)` / `new Array(n)` allocate n in one step, which the budget never sees: refused past the cap, and charged. */
     private allocation(name: string, args: unknown[]): void {
-        if (name === "Array" && args.length === 1 && typeof args[0] === "number" && args[0] > MAX_COLLECTION)
-            throw new ResourceStop("collection");
+        if (name !== "Array" || args.length !== 1 || typeof args[0] !== "number") return;
+        if (args[0] > MAX_COLLECTION) throw new ResourceStop("collection");
+        if (args[0] > 0) this.tick(Math.floor(args[0] / HOST_COPY_ELEMENTS_PER_STEP));
     }
     /** A pattern given as a STRING becomes a regex inside the host call (`match`, `matchAll`, `search`, `new RegExp`),
      *  so it gets the same check a regex literal does. */
@@ -302,8 +321,8 @@ export class Evaluator {
      *  array built by `d = [d, d]` forty times expands to 2^40. A cycle is not followed (stringify throws on it, and
      *  `join` prints it empty). Only arrays and plain objects are entered: anything else is one part. Iterative, so a
      *  deep value cannot overflow the stack here. */
-    private expanded(v: unknown): { parts: number; chars: number } {
-        let parts = 0, chars = 0;
+    private expanded(v: unknown): { parts: number; named: number; chars: number } {
+        let parts = 0, named = 0, chars = 0;
         // Stop as soon as the walk alone would spend what is left of the budget: the refusal is the same either way.
         const cap = Math.min(MAX_EXPANDED, Math.max(0, this.fuel) * EXPANDED_PARTS_PER_STEP);
         const onPath = new Set<object>();
@@ -337,6 +356,7 @@ export class Evaluator {
                 : coll ? (isMap(x) ? [...(x as Map<unknown, unknown>)].flat() : [...(x as Set<unknown>)])
                     : Object.keys(x).map((k) => Object.getOwnPropertyDescriptor(x, k)?.value);
             parts += kids.length;
+            if (!Array.isArray(x) && !coll) named += kids.length;
             // Over what is LEFT of the budget is a `steps-left` stop; over the size a value may have at all is an `expanded` stop.
             // Both are a ResourceStop the model reads; neither asks the person.
             if (parts > cap) {
@@ -347,25 +367,26 @@ export class Evaluator {
             if (chars > MAX_EXPANDED_CHARS) throw new ResourceStop("expanded-chars");
         }
         if (chars > MAX_EXPANDED_CHARS) throw new ResourceStop("expanded-chars");
-        return { parts, chars };
+        return { parts, named, chars };
     }
     /** Charge the walk of `v` (see {@link expanded}) to the budget: what a host call or a coercion is about to do to it. */
     private expands(v: unknown): void {
         if (typeof v === "string") { this.tick(Math.floor(v.length / HOST_CHARS_PER_STEP)); return; }
         if (v === null || typeof v !== "object") return;
-        const { parts, chars } = this.expanded(v);
-        this.tick(Math.floor(parts / EXPANDED_PARTS_PER_STEP) + Math.floor(chars / HOST_CHARS_PER_STEP));
+        const { parts, named, chars } = this.expanded(v);
+        // A member read by its NAME costs about twice an element, so an object's are counted again.
+        this.tick(Math.floor((parts + named) / EXPANDED_PARTS_PER_STEP) + Math.floor(chars / HOST_CHARS_PER_STEP));
     }
     /** Charge a ONE-LEVEL read of `v` (see ONE_LEVEL): its top-level length, and the strings at that level, which a
-     *  Set hashes. Nothing below the top is read, so nothing below it is walked. */
-    private shallow(v: unknown): void {
-        if (typeof v === "string") { this.tick(Math.floor(v.length / HOST_SCAN_CHARS_PER_STEP)); return; }
+     *  Set hashes. Nothing below the top is read, so nothing below it is walked. `key`: the method or constructor. */
+    private shallow(v: unknown, key: string): void {
+        if (typeof v === "string") { this.tick(Math.floor(v.length / (KEEPS_TEXT.has(key) ? HOST_SCAN_CHARS_PER_STEP : oneLevelRate(key, v)))); return; }
         if (v === null || typeof v !== "object") return;
         let n = 0, chars = 0;
         if (Array.isArray(v)) { n = v.length; for (const x of v) if (typeof x === "string") chars += x.length; }
         else if (isSet(v) || isMap(v)) n = (v as Set<unknown>).size;
         else if (isWritableTarget(v)) n = Object.keys(v).length;
-        this.tick(Math.floor(n / HOST_COPY_ELEMENTS_PER_STEP) + Math.floor(chars / HOST_SCAN_CHARS_PER_STEP));
+        this.tick(Math.floor(n / oneLevelRate(key, v)) + Math.floor(chars / HOST_SCAN_CHARS_PER_STEP));
     }
     /** A string that is about to be hashed, compared, parsed as a number or flattened: charged its length. */
     private scans(...vs: unknown[]): void {
@@ -510,18 +531,21 @@ export class Evaluator {
         if (Array.isArray(obj) && ARRAY_EXPANDS.has(key)) { if (key === "join" || key === "toString" || (key === "sort" && args[0] === undefined)) this.joinsData(obj, key === "toString" ? "toString" : key === "join" ? "join" : "a sort with no comparator"); this.expands(obj); }
         else if (Array.isArray(obj) && ARRAY_SCANS.has(key)) this.tick(Math.floor(obj.length / HOST_SCAN_ELEMENTS_PER_STEP));
         else if (Array.isArray(obj) && ARRAY_MOVES.has(key)) this.tick(Math.floor(obj.length / HOST_COPY_ELEMENTS_PER_STEP));
+        // `entries()` makes a pair for each element, and is drained into an array (the copy's own charge is after the call).
+        if (key === "entries" && (Array.isArray(obj) || isSet(obj) || isMap(obj)))
+            this.tick(Math.floor((Array.isArray(obj) ? obj.length : (obj as Set<unknown>).size) / HOST_NAMED_ELEMENTS_PER_STEP));
         // The ARGUMENTS: a host method may coerce, copy or walk any of them, so each is charged its size and an array
         // sharing its parts is refused before anything expands it. `Object.assign`'s target is written to, not read.
         // An `ml` member's arguments are walked whatever its name, except the two that read them as data (DATA_MEMBERS);
         // the answer facade's `add` coerces. A one-level reader is charged its arguments' top level (ONE_LEVEL). A
-        // keyed store hashes a string key. A string PRINTED is kept or counted, never scanned (output-clip.ts), so the
-        // console is charged only what it stringifies.
+        // keyed store hashes a string key. A string PRINTED is copied once and kept or counted (output-clip.ts), at a rate
+        // of its own; anything else the console stringifies.
         const printing = kindOf(obj, this.isTokenList) === "console";
         if (member === "ml" && DATA_MEMBERS.has(key)) { /* reads as data, charges its own work */ }
         else if (member !== null) args.forEach((a) => this.expands(a));
         else if (str === null && STORES.has(key)) { if (KEYED.has(key)) this.scans(...args); }
-        else if (ONE_LEVEL.has(key) && str === null) args.forEach((a, i) => { if (!(key === "assign" && i === 0)) this.shallow(a); });
-        else args.forEach((a) => { if (!(printing && typeof a === "string")) this.expands(a); });
+        else if (ONE_LEVEL.has(key) && str === null) args.forEach((a, i) => { if (!(key === "assign" && i === 0)) this.shallow(a, key); });
+        else args.forEach((a) => { if (printing && typeof a === "string") this.tick(Math.floor(a.length / HOST_PRINT_CHARS_PER_STEP)); else this.expands(a); });
         // `Array.from({ length: n })` walks n indices inside the host, with or without a mapper.
         const src = args[0] as { length?: unknown } | null;
         if (key === "from" && src !== null && typeof src === "object" && !Array.isArray(src)
@@ -548,6 +572,9 @@ export class Evaluator {
             // A copy is of the rows in hand, never the whole stored file.
             const height = key === "head" ? Math.min(all, Math.max(0, Number(args[0] ?? 5)) || 0) : key === "copy" ? t.rows.length : all;
             if (height * width > MAX_COLLECTION) big();
+            // Charged by the cell, and a row that takes no cell (`select([])`) as one: each method builds its rows anew. `head`
+            // alone shares its parent's, so it costs a copied element a row.
+            this.tick(key === "head" ? Math.floor(height / HOST_COPY_ELEMENTS_PER_STEP) : Math.floor(height * Math.max(1, width) / HOST_HASH_ELEMENTS_PER_STEP));
             if (stored && (key === "col" || key === "records")) {
                 this.storedCells += height * width;
                 if (this.storedCells > MAX_STORED_CELLS) throw new ResourceStop("cells");
@@ -630,13 +657,11 @@ export class Evaluator {
         }
         return true;
     }
-    /** Containers that are READ-ONLY with a message saying so: `ml.current.messages`, its rows, and everything inside
-     *  them. A write there is not a refusal (the human gate would then run the script on the page, where there is no
-     *  `ml.current`) but a TypeError the model reads. The write half will one day make these writes MEAN something
-     *  (docs/spec/AGENT_COMPACTION.md), so the error is loud now rather than a copy that silently discards them. */
-    private readOnly = new WeakSet<object>();
-    /** The part of {@link readOnly} that is `ml.current.debug`, so a write there is told what it hit. */
-    private shared = new WeakSet<object>();
+    /** Every object under `ml.current`, itself included, to the sentence a write to it throws. Not a refusal (the person
+     *  would be asked about a script that cannot do what it says) but a TypeError the model reads: a copy that took the
+     *  write and lost it by the next exec would teach that editing its context works. `messages` will one day take
+     *  writes that MEAN something (docs/spec/AGENT_COMPACTION.md). */
+    private readOnly = new WeakMap<object, string>();
     /** Each message row, to its index: the print boundary abridges a large one and names how to print it whole. */
     private rows = new Map<object, number>();
     constructor(private ml: Record<string, unknown> | null, private budget: number = STEP_BUDGET, private realm: ReadonlyRealm = "page") { this.fuel = budget; }
@@ -739,46 +764,44 @@ export class Evaluator {
         throw new NotInDialect(`method '${key}' not allowed`, { name: `ml.${key}` });
     }
 
-    /** Build what `ml.current` reads from a snapshot. `messages` is the snapshot's own copy, protected; `run`, `meta`
-     *  and `log` are copies the script OWNS, since they will never be writable and annotating a working copy of the
-     *  metadata is how a compaction is planned. Flat records, so one level of ownership covers all of them. `debug`,
-     *  where the host adds it, is a read-only copy. Any OTHER field (`env`, and whatever comes next) is copied whole
-     *  for the script to own, so nothing new is silently absent from a survey (`env` was, while this listed fields). */
+    /** Build what `ml.current` reads from a snapshot: every field, all of it read-only ({@link readOnly}). `messages` is
+     *  the snapshot's own array; the rest is copied, so no record the run keeps is reachable. A field this does not name
+     *  (`env`, and whatever comes next) is copied whole, so nothing new is silently absent from a survey. */
     adoptCurrent(snap: CurrentSnapshot): Record<string, unknown> {
-        const protect = (v: unknown, depth: number, shared = false): void => {
-            if (v === null || typeof v !== "object" || depth > 8 || this.readOnly.has(v)) return;
-            this.readOnly.add(v);
-            if (shared) this.shared.add(v);
-            for (const x of Object.values(v)) protect(x, depth + 1, shared);
-        };
-        protect(snap.messages, 0);
         snap.messages.forEach((m, i) => this.rows.set(m as object, i));
-        const log = this.own(snap.log.map((r) => this.own({ ...r })));
-        // What the PERSON shared (`debug.userWatches`, a worker-hosted run's): a copy, read-only like `messages`, since
-        // it is their words and a script annotating it would be the model rewriting what it was told to look at.
-        const debug = snap.debug ? structuredClone({ userWatches: snap.debug.userWatches }) : undefined;
-        if (debug) protect(debug, 0, true);
-        return Object.assign(Object.create(null), {
-            run: this.own({ ...snap.run }),
+        const current: Record<string, unknown> = Object.assign(Object.create(null), {
+            run: { ...snap.run },
             messages: snap.messages,
-            meta: this.own(snap.meta.map((r) => this.own({ ...r }))),
-            log: Object.assign(log, { text: snap.log.text }),
-            ...(debug ? { debug } : {}),
-            // Every other field (`env`, and whatever is added next) is plain data: a deep copy the script owns, walked
-            // whole, so a new field reaches a survey without a line here.
-            ...Object.fromEntries(Object.entries(snap).filter(([k, v]) => !SPECIAL_CURRENT_FIELDS.has(k) && v !== undefined).map(([k, v]) => [k, this.ownedCopy(v)])),
+            meta: snap.meta.map((r) => ({ ...r })),
+            log: Object.assign(snap.log.map((r) => ({ ...r })), { text: snap.log.text }),
+            ...(snap.debug ? { debug: structuredClone({ userWatches: snap.debug.userWatches }) } : {}),
+            ...Object.fromEntries(Object.entries(snap).filter(([k, v]) => !SPECIAL_CURRENT_FIELDS.has(k) && v !== undefined).map(([k, v]) => [k, this.plainCopy(v)])),
         });
+        this.readOnly.set(current, CURRENT_READ_ONLY);
+        for (const [k, v] of Object.entries(current)) this.protect(v, currentWriteText(k));
+        return current;
     }
 
-    /** A copy of `v` the script owns, made breadth first so a deep field cannot overflow the stack (`structuredClone`
-     *  recurses). Plain objects and arrays are copied and owned; anything else is cloned whole as a leaf. Past
-     *  {@link OWNED_COPY_NODES} objects the rest is cut to a note rather than handed over by reference. */
-    private ownedCopy(v: unknown): unknown {
+    /** Mark `v` and everything inside it read-only, with the sentence a write throws. A queue, so depth costs no stack. */
+    private protect(v: unknown, say: string): void {
+        const queue = [v];
+        for (let n = 0; n < queue.length; n++) {
+            const x = queue[n];
+            if (x === null || typeof x !== "object" || this.readOnly.has(x)) continue;
+            this.readOnly.set(x, say);
+            for (const y of Object.values(x)) queue.push(y);
+        }
+    }
+
+    /** A copy of `v`, made breadth first so a deep field cannot overflow the stack (`structuredClone`
+     *  recurses). Plain objects and arrays are copied; anything else is cloned whole as a leaf. Past
+     *  {@link PLAIN_COPY_NODES} objects the rest is cut to a note rather than handed over by reference. */
+    private plainCopy(v: unknown): unknown {
         const fresh = (x: object): object => Array.isArray(x) ? new Array(x.length) : {};
         const plain = (x: object): boolean => Array.isArray(x) || [Object.prototype, null].includes(Object.getPrototypeOf(x));
         if (v === null || typeof v !== "object") return v;
         if (!plain(v)) return structuredClone(v);
-        const seen = new Map<object, object>([[v, this.own(fresh(v))]]);
+        const seen = new Map<object, object>([[v, fresh(v)]]);
         const queue: object[] = [v];
         for (let n = 0; n < queue.length; n++) {
             const from = queue[n], to = seen.get(from) as Record<string, unknown>;
@@ -786,8 +809,8 @@ export class Evaluator {
                 if (x === null || typeof x !== "object") to[k] = x;
                 else if (seen.has(x)) to[k] = seen.get(x);
                 else if (!plain(x)) to[k] = structuredClone(x);
-                else if (seen.size >= OWNED_COPY_NODES) to[k] = `[cut: over ${OWNED_COPY_NODES} objects]`;
-                else { seen.set(x, this.own(fresh(x))); to[k] = seen.get(x); queue.push(x); }
+                else if (seen.size >= PLAIN_COPY_NODES) to[k] = `[cut: over ${PLAIN_COPY_NODES} objects]`;
+                else { seen.set(x, fresh(x)); to[k] = seen.get(x); queue.push(x); }
             }
         }
         return seen.get(v);
@@ -820,12 +843,13 @@ export class Evaluator {
         return out;
     }
 
-    private refuseWrite(obj: unknown): void {
+    private refuseWrite(obj: unknown, key?: string): void {
         if (isFrozenTablePart(obj)) throw new TypeError(READ_ONLY_TABLE);
-        if (obj !== null && typeof obj === "object" && this.shared.has(obj))
-            throw new TypeError("ml.current.debug is read-only: it is what the person shared with you. To work on it as data, copy what you need ([...ml.current.debug.userWatches]).");
-        if (obj !== null && typeof obj === "object" && this.readOnly.has(obj))
-            throw new TypeError("ml.current.messages is read-only: it is the context the next model call gets. To work on the messages as data, build what you need (msgs.map(m => ({ role: m.role, content: m.content }))).");
+        if (obj === null || typeof obj !== "object") return;
+        // `ml.current = x`, and `ml.current.messages = []`, which is told about the messages.
+        if (obj === this.ml && key === "current" && Object.hasOwn(obj, key)) throw new TypeError(CURRENT_READ_ONLY);
+        const say = this.readOnly.get(obj);
+        if (say !== undefined) throw new TypeError(obj === this.ml?.current && key !== undefined ? currentWriteText(key) : say);
     }
 
     private guardKey(key: unknown): string {
@@ -900,7 +924,10 @@ export class Evaluator {
                 : (val != null && typeof (val as any)[Symbol.iterator] === "function") ? this.sized(this.copied(val))
                     : (() => { throw new TypeError("cannot destructure a non-iterable value"); })();
             (pattern.elems as (string | null)[]).forEach((name, i) => { if (name) bind(name, this.prop(arr, String(i))); });
-            if (pattern.rest) bind(pattern.rest as string, this.own(arr.slice((pattern.elems as unknown[]).length)));
+            if (pattern.rest) {
+                this.tick(Math.floor(Math.max(0, arr.length - (pattern.elems as unknown[]).length) / HOST_COPY_ELEMENTS_PER_STEP));
+                bind(pattern.rest as string, this.own(arr.slice((pattern.elems as unknown[]).length)));
+            }
         } else {   // ObjectPattern — each key read through the member-read guard (denied → throw, method → inert)
             for (const k of pattern.keys as string[]) bind(k, this.prop(val, k));
         }
@@ -965,11 +992,37 @@ export class Evaluator {
      *  three refusals are each a different way the page could otherwise be reached: the environment's own names
      *  (`document = …`), a name nothing declared (an implicit global, which in real JS creates one), and a
      *  `const`, where accepting it would make the dialect compute a value real JavaScript would not. */
+    // The names earlier execs left, in a frame between the environment's and the script's own (docs/spec/ONE_EXECUTOR.md
+    // section 9). A read-only exec's are built owned, so they may be changed in place. An approved exec's (`keptHome`) are
+    // built NOT owned and refuse assignment: this is a copy, and an edit here would leave the live value as it was.
+    private keptFrame: any = null;
+    private keptHome = new Set<string>();
+    private keptDeletable = new Set<string>();
+    /** The names the script deleted, for the report. */
+    readonly keptDeleted = new Set<string>();
+    /**
+     * Bind the names earlier execs left.
+     * @param root the environment's frame
+     * @param given each name the script uses: its checked copy, whether an approved exec's, whether a const
+     * @param deletable the names `delete` may drop
+     * @returns the frame the script's own goes over
+     */
+    bindKept(root: any, given: ReadonlyMap<string, GivenName>, deletable: Iterable<string>): any {
+        const frame = this.keptFrame = Object.create(root);
+        this.keptDeletable = new Set(deletable);
+        for (const [name, g] of given) {
+            if (name in root) continue;   // never in front of a name of the environment's
+            frame[name] = buildCopy(g.copy, g.home ? undefined : (o) => { this.owned.add(o); });
+            if (g.home) this.keptHome.add(name); else if (g.isConst) this.markConst(frame, name);
+        }
+        return frame;
+    }
     private writableFrame(scope: any, name: string): any {
         const frame = this.frameOf(scope, name);
         if (!frame) throw new Denied(`'${name}' is not declared in this script — assignment never creates a binding here`, { name });
         if (Object.getPrototypeOf(frame) === null) throw new Denied(`'${name}' belongs to the page's environment and cannot be assigned to`, { name });
         if (this.isConst(frame, name)) throw new NotInDialect(`'${name}' was declared const`);
+        if (frame === this.keptFrame && this.keptHome.has(name)) throw new Denied(`'${name}' is an approved exec's: declare it again, or ask`, { name });
         return frame;
     }
     *eval(node: Node, scope: any): Ev {
@@ -1143,7 +1196,7 @@ export class Evaluator {
                     if (at !== undefined) args.forEach((a, i) => { if (at === "all" || at.includes(i)) args[i] = this.converts(`new ${node.ctor}`, a, node.ctor === "RegExp" && i === 0); });
                     if (CTOR_ITERABLES.has(node.ctor) && args.length) args[0] = this.iterates(`new ${node.ctor}`, args[0]);
                     if (node.ctor === "RegExp") this.patternArg(isRegExp(args[0]) ? String(args[0].source) : args[0]);
-                    for (const a of args) if (ONE_LEVEL_CTORS.has(node.ctor)) this.shallow(a); else this.expands(a);
+                    for (const a of args) if (ONE_LEVEL_CTORS.has(node.ctor)) this.shallow(a, node.ctor); else this.expands(a);
                     const inst = new ctor(...args);
                     if (inst !== null && typeof inst === "object" && buildsResult("new", node.ctor, args, inst)) this.owned.add(inst as object);
                     return this.sized(inst);
@@ -1170,7 +1223,7 @@ export class Evaluator {
                         throw new NotInDialect("assignment is allowed only to a name you declared, or to a property of an object/array you built (o[k] = v)");
                     const obj: any = yield* this.eval(node.target.obj, scope);
                     const key = node.target.computed ? this.guardKey(yield* this.eval(node.target.prop, scope)) : this.guardKey(node.target.prop);
-                    this.refuseWrite(obj);
+                    this.refuseWrite(obj, key);
                     // owned AND a plain object/array: a script-created Set/Map is owned (so its mutator METHODS
                     // work) but is NOT a valid `o[k]=v` target — mutate it through .add/.set, not property writes.
                     if (!this.owned.has(obj) || !isWritableTarget(obj))
@@ -1194,7 +1247,7 @@ export class Evaluator {
                     if (node.arg.type !== "Member") throw new NotInDialect("++ and -- apply to a name you declared or to a property of an object you built");
                     const obj: any = yield* this.eval(node.arg.obj, scope);
                     const key = node.arg.computed ? this.guardKey(yield* this.eval(node.arg.prop, scope)) : this.guardKey(node.arg.prop);
-                    this.refuseWrite(obj);
+                    this.refuseWrite(obj, key);
                     if (!this.owned.has(obj) || !isWritableTarget(obj))
                         throw new Denied("can only assign to an object or array you built — never a DOM node, a page object, or the environment");
                     this.notIterating(obj, "assign into");
@@ -1209,6 +1262,16 @@ export class Evaluator {
                     if (node.op === "-") return -(a as number);
                     if (node.op === "+") return +(a as number);
                     return typeof a;
+                }
+                case "DeleteName": {
+                    // Only an earlier exec's name, and only where nothing nearer has the name: the script's own binding is
+                    // the language's to keep. Nothing leaves the evaluator before the script has been answered.
+                    const frame = this.frameOf(scope, node.name);
+                    if (!this.keptDeletable.has(node.name) || (frame && frame !== this.keptFrame))
+                        throw new NotInDialect(`delete ${node.name}: not a name an earlier exec left`, { name: node.name });
+                    if (frame) delete frame[node.name];
+                    this.keptDeleted.add(node.name);
+                    return true;
                 }
                 case "Logical": {
                     const l = yield* this.eval(node.left, scope);
@@ -1339,6 +1402,8 @@ export class Evaluator {
             const onSh = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).sh;
             // `ml.tasks` — a task's output, with its OWN allowlist (TASKS_READONLY_METHODS: tail), by identity too.
             const onTasks = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).tasks;
+            // `ml.view` — compiling a view, with its OWN allowlist (VIEW_READONLY_METHODS: compile), by identity too.
+            const onView = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).view;
             // THE CURATED FACADES FIRST, where absence is a REFUSAL rather than a typo. `ml` holds only the
             // read-only API, and `ml.answer` only its four curate methods — the real `window.ml` has
             // `setModel`/`chat`/`pythonExec`, so a missing name here means "the dialect withheld it", which
@@ -1358,6 +1423,8 @@ export class Evaluator {
                 if (!SH_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.sh.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.sh.${key}` });
             } else if (onTasks) {
                 if (!TASKS_READONLY_METHODS.has(key)) throw tasksAsks(key);
+            } else if (onView) {
+                if (!VIEW_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.view.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.view.${key}` });
             } else if (!methodAllowed(obj, key, this.isTokenList)) {
                 // WHICH KIND OF "no" IS THIS? The distinction decides whether a human gets interrupted.
                 //
@@ -1425,10 +1492,10 @@ export class Evaluator {
             const kind = kindOf(obj, this.isTokenList);
             this.convertingArgsAreData(kind, key, args);
             this.regexIsOurs(kind, obj, key, args);
-            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
+            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onView ? "view" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
             // The cell's meter (CELL_FACTS.md): from the preflight to the copy's charge every step is this call's, but a callback's.
-            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
-            if (row !== null && (onMl || onSh || onTasks)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
+            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onView ? `ml.view.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
+            if (row !== null && (onMl || onSh || onTasks || onView)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : onView ? `view.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
             const chargedBefore = this.chargeTo;
             if (row !== null) this.chargeTo = row;
             let out: unknown;

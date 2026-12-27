@@ -11,7 +11,7 @@ import { defineState } from "../state-registry";
 import { currentLogRecords, type ModelRunLog } from "../agent/current-context";
 import { forPerson } from "./sw-scrub";
 import { registryIsReady, registrySubsNow } from "./sw-secret-registry";
-import { heldTail } from "../secret-registry";
+import { heldCut } from "../secret-registry";
 import { MAX_DETAIL_STRING } from "../log/housekeeping";
 
 /** This worker's one execution log: every run's mechanics in one ring, in storage.session so an evicted worker
@@ -75,10 +75,12 @@ export const recordRunLog = <const R extends string = never>(run: string, body: 
         ...(report.ms != null ? [`${report.ms}ms`] : []), ...(report.detail ? [report.detail] : []));
 };
 
-/** A stored string as a run reads it: masked by what is registered now. A string at the cap may lose an ending. */
+/**
+ * A stored string as a run reads it: masked by what is registered now. A cut never divides a registered secret's value: a
+ * string at the cap may end inside one, so its ending is read on the stored string (`heldCut`), before the mask.
+ */
 function readText(stored: string): string {
-    const s = forPerson(stored);
-    return stored.length === MAX_DETAIL_STRING ? s.slice(0, s.length - heldTail(s, registrySubsNow())) : s;
+    return forPerson(stored.length === MAX_DETAIL_STRING ? stored.slice(0, heldCut(stored, [], registrySubsNow())) : stored);
 }
 
 /**

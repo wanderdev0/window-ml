@@ -196,7 +196,8 @@ function SessionMenu({ store, s, rt, title, sessionKey, partial, floating }: {
     const [at, setAt] = useState<{ top: number; right: number } | null>(null);
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!at) return;
         const off = (e: Event) => { const t = e.target as Node; if (!menu.current?.contains(t) && !btn.current?.contains(t)) setAt(null); };
         const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setAt(null); };

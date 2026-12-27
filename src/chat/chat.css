@@ -1812,6 +1812,9 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 /* The search page's "Try again": padding gives the target its height (24px and more, 44px for a finger) and the equal
    margin gives it back, so the sentence keeps its line height. */
 .chat-search-unanswered p { overflow-wrap: anywhere; }
+/* The search page's lines for devices it could not ask: plain dim lines, since being offline is no fault to repair. */
+.chat-search-unasked { display: grid; gap: 4px; margin-top: 14px; padding: 0 12px; }
+.chat-search-unasked p { margin: 0; color: var(--fg-dim); font-size: .92em; line-height: 1.5; overflow-wrap: anywhere; }
 .chat-search-retry { display: inline-block; white-space: nowrap; padding: 4px 6px; margin: -4px -6px; border-radius: 6px; }
 .chat-search-retry:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 .chat-search-retry[aria-disabled="true"] { opacity: .5; cursor: default; }
@@ -2845,6 +2848,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-body [data-sel] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .fp-body [data-sel]:hover { background: var(--panel-2); }
 .fp-body [data-sel]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Just cleared (X or Escape): the row keeps the focus, and its ring would read as still selected until the next key. */
+.fp-body [data-sel][data-quiet]:focus-visible { outline: none; }
 /* A selected row's tint is on the whole row (a list's name cell is a flex box, shorter than its row), and hovering keeps it. */
 .fp-level li[aria-selected="true"] > .fp-row, .fp-level li[aria-selected="true"] > .fp-row-wrap,
 .fp-lrow[aria-selected="true"], .fp-tilewrap[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
@@ -2969,6 +2974,10 @@ button.fp-tile.fp-file { cursor: pointer; }
 .fp-more-btn svg { width: 14px; height: 14px; }
 .fp-row-wrap:hover .fp-more-btn, .fp-row-wrap:focus-within .fp-more-btn, .fp-more-btn.on { opacity: 1; }
 @media (pointer: coarse) { .fp-more-btn { opacity: 1; } }
+/* A row just cleared draws no ⋮ either, as it draws no ring, unless the pointer is on it. Touch rows always show theirs. */
+@media not all and (pointer: coarse) {
+    :is(.fp-lrow, .fp-tilewrap, .fp-row-wrap):is([data-quiet], :has([data-quiet])):not(:hover) .fp-more-btn:not(.on) { opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) { .fp-more-btn { transition: none; } }
 .fp-menu { position: fixed; z-index: 60; }
 
