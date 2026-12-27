@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { IDBFactory } from "fake-indexeddb";
 import { ValueStore, IDLE_MS, TOMBSTONE_MS } from "../src/pointers/value-store.ts";
 import { VarsStore, VARS_NAMES, VARS_RUN_BYTES, VARS_STAGED_MS } from "../src/pointers/vars-store.ts";
-import { VarsBuffer, VAR_TABLES_WAITING, changesSaid, commitVars, dropVars, quoteName, varsDelete, varsGet, varsKeys, varsSet } from "../src/sw/sw-ml-vars.ts";
+import { VarsBuffer, VAR_TABLES_WAITING, commitVars, dropVars, varsDelete, varsGet, varsKeys, varsSet } from "../src/sw/sw-ml-vars.ts";
+import { changesSaid, quoteName } from "../src/pointers/vars-said.ts";
 import { VAR_BYTES, VAR_JSON_BYTES } from "../src/ml/ml-vars.ts";
 
 const SECRET = "hunter2-hunter2", FAKE = "RDCTabcdefghijk";

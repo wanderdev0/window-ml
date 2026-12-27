@@ -9,7 +9,7 @@ import type { MlWireAnswer } from "../contract";
 import { VARS_RUN_BYTES, type VarsStore } from "../pointers/vars-store";
 import type { FakedForm } from "../secret-fake";
 import { WIRE_UNKNOWN_CLIENT } from "../sw/ml-wire-serve";
-import { changesSaid } from "../sw/sw-ml-vars";
+import { changesSaid } from "../pointers/vars-said";
 import { fakeStoredTable, TableNotFaked } from "./table-fake";
 
 type Fail = { seq: number; error: { code: "Failed" | "TooLarge" | "Absent"; message: string } };

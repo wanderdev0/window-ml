@@ -7,7 +7,6 @@
 // The caller says which run it is for from its own record, never from anything the code sent. It also decodes what the
 // code passed into a {@link VarValue}, since each door carries values its own way.
 
-import { INVISIBLE } from "../agent/security";
 import { b64ToBytes } from "../contract/bytes-b64";
 import type { TableLike } from "../table/table-data";
 import { previewStoredArrow } from "./sw-values";
@@ -18,13 +17,15 @@ import { VARS_NAMES, VARS_RUN_BYTES, VarsFull, type VarKind, type VarName, type 
 import { FakedKeysClash, fakeServedText, fakeValue, type FakedForm } from "../secret-fake";
 import { WireError, fromWire } from "./ml-wire-serve";
 import { FORMS_UNREADABLE } from "./worker-readonly-ml";
+import { LISTED_NAMES, UNSEEN, quoteName } from "../pointers/vars-said";
+
+// The door and the calls are read as one module; the offscreen document imports the leaf itself.
+export { changesSaid } from "../pointers/vars-said";
 
 /** The most characters a name may have. */
 export const VAR_NAME_CHARS = 128;
 /** The most Arrow tables one buffer may hold stored and uncommitted. */
 export const VAR_TABLES_WAITING = 16;
-const QUOTED_CHARS = 64;
-const LISTED_NAMES = 20;
 
 /** A value as a door decoded it. `text` is JSON; a `table` is a row the offscreen document stored, under its own key. */
 export type VarValue = { kind: "json"; text: string } | { kind: "bytes"; bytes: Uint8Array } | { kind: "table"; key: string; bytes: number };
@@ -84,20 +85,6 @@ export interface VarsCall {
 
 /** A name of the run as this call sees it: the buffer's changes over what is stored. */
 interface Seen { name: string; shown: string; kind: VarKind; bytes: number; held: boolean; stored?: VarName; waiting?: Waiting & { op: "set" } }
-
-/** Characters JSON leaves raw that draw nothing, reorder what is around them, or break a line. */
-const UNSEEN = new RegExp(`[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}]|${INVISIBLE.source}`, "gu");
-
-/**
- * A name as a sentence quotes it: a JSON string on one line, cut at 64 characters, with every character that is not
- * drawn, or that reorders its neighbours, written as its escape.
- * @param shown the name, already faked
- */
-export function quoteName(shown: string): string {
-    const chars = [...shown];
-    const cut = chars.length > QUOTED_CHARS ? `${chars.slice(0, QUOTED_CHARS).join("")}…` : shown;
-    return JSON.stringify(cut).replace(UNSEEN, (ch) => Array.from({ length: ch.length }, (_, i) => `\\u${ch.charCodeAt(i).toString(16).padStart(4, "0")}`).join(""));
-}
 
 const num = (n: number): string => n.toLocaleString("en-US");
 
@@ -373,18 +360,4 @@ export async function dropVars(c: Pick<VarsCall, "store" | "run">, buffer: VarsB
     const keys = [...buffer.changes.values()].flatMap((w) => (w.op === "set" && w.key ? [w.key] : []));
     buffer.changes.clear();
     await letGo(c, keys);
-}
-
-/**
- * What a buffer would change, for the sentence that says it was kept or lost: names as code sees them, quoted.
- * @param buffer the buffer
- * @param forms this moment's forms, or null when they cannot be read: counts are given then, never a name
- * @returns `set "a", "b", delete "old"`, or `2 names set, 1 deleted`
- */
-export function changesSaid(buffer: { changes: ReadonlyMap<string, { op: "set" | "delete" }> }, forms: readonly FakedForm[] | null): string {
-    const of = (op: Waiting["op"]): string[] => [...buffer.changes].flatMap(([name, w]) => (w.op === op ? [name] : []));
-    const sets = of("set"), deletes = of("delete");
-    if (!forms) return [sets.length ? `${sets.length} name${sets.length === 1 ? "" : "s"} set` : "", deletes.length ? `${deletes.length} deleted` : ""].filter(Boolean).join(", ");
-    const list = (names: string[]): string => names.slice(0, LISTED_NAMES).map((n) => quoteName(fakeServedText(n, forms))).join(", ") + (names.length > LISTED_NAMES ? ` and ${names.length - LISTED_NAMES} more` : "");
-    return [sets.length ? `set ${list(sets)}` : "", deletes.length ? `delete ${list(deletes)}` : ""].filter(Boolean).join(", ");
 }
