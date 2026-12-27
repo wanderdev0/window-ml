@@ -518,7 +518,8 @@ What `chat_metadata` reports and `ml.current` did not hold. Each comes from the 
   site, title or word about a private window. There is no key when the person is on the run's own tab, when
   `agentSeesFocus` is off, when privacy mode covers the tab they are on, and when the browser does not answer. The four
   read the same on purpose: a value for "on your tab" would make an absent key mean a covered tab. `focusWhere`
-  (`user-focus.ts`) is the one decision behind the field and the tool's line.
+  (`user-focus.ts`) is the one decision behind the field and the tool's line. A tab whose address the browser withholds
+  is looked up among the extension's own pages; when that fails too, there is no key.
 - **`focus` is asked for by name.** The browser is read only when the script's source holds the word `focus`, a string
   or a comment included. A script that takes `ml.current` whole, or by a computed key, gets no key.
 - `focus` is not `presence` (next section): presence is when the person last did something, per surface; focus is what
