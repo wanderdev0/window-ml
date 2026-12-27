@@ -1,5 +1,7 @@
-// shell-viewer-said.test.mjs — the page shell tells its app when the image viewer it draws over the frame opens and closes.
+// shell-viewer-said.test.mjs — the page shell tells its app when what it draws over the frame, its image viewer and its corner menu, opens and closes.
 //
+// guards: src/sidebar/shell.ts showCornerMenu
+// guards: src/sidebar/shell.ts hideCornerMenu
 // guards: src/sidebar/shell.ts showLightbox
 // guards: src/sidebar/shell.ts hideLightbox
 import { test, before, after } from "node:test";
@@ -55,7 +57,8 @@ before(async () => {
 });
 after(() => win.close());
 
-const said = async () => { await wait(20); return posts.splice(0).filter((m) => "__mlLightboxOpen" in m).map((m) => m.__mlLightboxOpen); };
+/** What the app heard since the last look about one thing the shell draws over it, in order. */
+const said = async (key = "__mlLightboxOpen") => { await wait(20); return posts.splice(0).filter((m) => key in m).map((m) => m[key]); };
 const viewer = () => root.querySelector("#ml-lightbox");
 
 // --- the viewer over the frame ---
@@ -77,4 +80,28 @@ test("ENUMERATED: the shell says once that its image viewer opened and once that
     }
     win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" }));
     assert.deepEqual(await said(), [], "with no viewer open nothing is said");
+});
+
+// --- the corner menu over the card ---
+
+test("ENUMERATED: the shell says once that its corner menu opened and once that it closed, however it is closed", async () => {
+    const OPEN = "__mlCornerMenuOpen", menu = () => root.querySelector("#ml-sb-card-menu");
+    const ways = {
+        "a press on the page": () => win.document.body.dispatchEvent(new win.MouseEvent("pointerdown", { bubbles: true, composed: true })),
+        Escape: () => win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" })),
+        "the page losing the focus": () => win.dispatchEvent(new win.Event("blur")),
+        "one of its items": () => menu().querySelector("button").click(),
+        "the card's own word": () => port.postMessage({ __mlSidebarCornerMenuDismiss: true }),
+    };
+    await said(OPEN);
+    for (const [how, close] of Object.entries(ways)) {
+        port.postMessage({ __mlSidebarCornerMenu: { x: 5, y: 5, hash: "shv", live: false } });
+        assert.deepEqual(await said(OPEN), [true], `${how}: opened`);
+        assert.ok(menu(), `${how}: the menu is drawn`);
+        close();
+        assert.deepEqual(await said(OPEN), [false], `${how}: closed`);
+        assert.ok(!menu(), `${how}: the menu is gone`);
+    }
+    win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" }));
+    assert.deepEqual(await said(OPEN), [], "with no menu open nothing is said");
 });
