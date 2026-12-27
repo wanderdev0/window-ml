@@ -21,6 +21,7 @@ import type { ChatStore } from "./chat-store";
 import { mainView, openSession as showSession, useEscapeCloses } from "./nav";
 import { SheetHead } from "./settings-page";
 import { useTaskSelection } from "./task-select";
+import { formatRoute } from "./route";
 import {
     chipDot, asSeen, filterTasks, groupTasks, LIFETIME_WORDS, OTHER_RUNTIMES, otherRuntimeTasks, presetChips, queuedBehind,
     stillRunning, STOP_COST_WORDS, stopAllLabel, stopAllPlan, stopAllReport, stopAllWords, stopWords, taskChips, taskDot, taskElapsedMs, taskHeadings,
@@ -84,7 +85,7 @@ function useOpenRow(): { openKey: string | null; toggle: ((r: TaskRow) => void) 
 }
 
 /** A row with its detail: {@link TaskRowView} plus the output it reads while open. The one row both lists draw. */
-function OpenableRow({ row, open, onToggle, ...rest }: { row: TaskRow; now: number; skewMs: number; unconfirmed: boolean; open: boolean; onToggle: (() => void) | undefined; onStop?: (r: TaskRow) => void; waitingFor?: string | null; selectKey?: string; selected?: boolean }) {
+function OpenableRow({ row, open, onToggle, ...rest }: { row: TaskRow; now: number; skewMs: number; unconfirmed: boolean; open: boolean; onToggle: (() => void) | undefined; onStop?: (r: TaskRow) => void; onOpen?: (r: TaskRow) => void; waitingFor?: string | null; selectKey?: string; selected?: boolean }) {
     // A queued task has run nothing, so there is no output to ask for until it starts.
     const output = useTaskOutput(row, open && !queuedBehind(row));
     return <TaskRowView row={row} open={open} onToggle={onToggle} output={output} {...rest} />;
@@ -160,7 +161,7 @@ function useStop(refresh: () => void): { stop: (r: TaskRow) => void; unconfirmed
  * @gallery-flow line times off tests/gallery-flows/TaskOutputTimes.mjs {"row":{"id":"t2","kind":"python","lifetime":"overran","summary":"train the fare model on 40k rows","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":3,"gone":false,"title":null},"waiting":false,"stopCost":"may-reset-python"},"now":1795100095000,"open":true,"output":{"kind":"text","text":"stdout (5 lines so far):\nloaded 40000 rows, 18 features\nfold 1/5: rmse 41.8\nfold 2/5: rmse 40.9\nfold 3/5: rmse 41.2","marks":[[25,1795100021400],[56,1795100042800],[76,1795100064200],[96,1795100085600]]}}
  * @group chat
  */
-export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, waitingFor: holder, onStop, open = false, onToggle, output, selectKey, selected = false }: {
+export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, waitingFor: holder, onStop, onOpen, open = false, onToggle, output, selectKey, selected = false }: {
     row: TaskRow; now: number; skewMs?: number; unconfirmed?: boolean;
     /** the summary of the task a queued row waits for; absent, the row names its id */
     waitingFor?: string | null;
@@ -171,6 +172,8 @@ export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, waiting
     /** what the detail's output box says; absent, it reads as loading */
     output?: TaskOutputState;
     onStop?: (r: TaskRow) => void;
+    /** opens the session at the step that started the task; absent, the summary is only text */
+    onOpen?: (r: TaskRow) => void;
     /** the key a selectable row is selected by; absent, it cannot be */
     selectKey?: string;
     selected?: boolean;
@@ -187,7 +190,9 @@ export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, waiting
                 {/* `aria-selected` is not allowed on a list item, so the row says it in words. */}
                 {selected ? <span class="task-sel-word">Selected</span> : null}
                 {/* MODEL-WRITTEN: a text node, never HTML or a link (task-rows.ts, `summary`). */}
-                <span class="task-sum" {...tip}>{r.summary}</span>
+                {onOpen
+                    ? <button type="button" class="task-sum task-go" aria-description="Open the session that started it" {...tip} onClick={() => { cursorTip.value = null; onOpen(row); }}>{r.summary}</button>
+                    : <span class="task-sum" {...tip}>{r.summary}</span>}
                 <span class="task-meta">
                     <span class="task-words" {...tip}>
                         {line.kind ? <><span class="task-kind">{line.kind}</span> · </> : null}
@@ -404,7 +409,7 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
                                     <ul class="task-list">
                                         {g.rows.map((r) => <OpenableRow key={rowKey(r)} row={r} selectKey={selectable.has(rowKey(r)) ? rowKey(r) : undefined} selected={selected.has(rowKey(r))} now={now} skewMs={skew} unconfirmed={unconfirmed.has(rowKey(r))}
                                             waitingFor={waitingFor(rows, r)} open={openKey === rowKey(r)} onToggle={toggleOpen ? () => toggleOpen(r) : undefined}
-                                            onStop={services().cancelTask ? stop : undefined} />)}
+                                            onStop={services().cancelTask ? stop : undefined} onOpen={s ? openTask : undefined} />)}
                                     </ul>
                                 </section>
                             );
@@ -440,6 +445,16 @@ function openSession(key: string) {
 }
 
 /**
+ * A row's way to the step that started its task: the step's address (route.ts), which the router turns into the jump, or
+ * the session alone where the record names no step. From the tasks page a session with no step opens as its header does.
+ */
+function openTask(r: TaskRow) {
+    const session = r.owner.session, step = r.owner.step ?? undefined;
+    if (step === undefined && mainView.value) return openSession(session);
+    location.hash = formatRoute({ session, step });
+}
+
+/**
  * The session summary's tasks tab: this session's rows, with Stop, and no Stop all.
  * @gallery none needs a task feed installed; its rows are `TaskRowView`'s, and the `tasks-page` entry draws the same list
  */
@@ -459,7 +474,7 @@ export function TasksTab({ s }: { s: SessionSummary }) {
                 <ul class="task-list">
                     {rows.map((r) => <OpenableRow key={rowKey(r)} row={r} now={now} skewMs={skew} unconfirmed={unconfirmed.has(rowKey(r))}
                         waitingFor={waitingFor(rows, r)} open={openKey === rowKey(r)} onToggle={toggle ? () => toggle(r) : undefined}
-                        onStop={services().cancelTask ? stop : undefined} />)}
+                        onStop={services().cancelTask ? stop : undefined} onOpen={openTask} />)}
                 </ul>
             )}
             <StopConfirm />

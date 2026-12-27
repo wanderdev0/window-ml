@@ -25,6 +25,9 @@ export interface Route {
     /** With `summary: "access"`: the one policy the tab shows (`s/<runtime:hash>/summary/access/<policy id>`). A filter, nothing else. */
     policy?: string;
     main?: MainRoute;
+    /** With `session`, never with `summary`: the step to scroll to, by its stored `seq` (`s/<runtime:hash>/step/<n>`). An
+     *  instruction: the page replaces the address by the session's as it reads it. */
+    step?: number;
     /** With `main: "tasks"`: the one status filter the address presets (`tasks/running`). */
     status?: TaskStatusName;
     tab?: SettingsTab;
@@ -36,6 +39,12 @@ export interface Route {
     /** One setting's row, by its config key (`setting/autoApproveReadonly`). */
     setting?: string;
 }
+
+/** A step's address, whole: the only form `step` is read from. */
+const STEP_HASH = /^#\/?s\/[^/]+\/step\/(0|[1-9][0-9]{0,5})$/;
+
+/** Whether a number is one `STEP_HASH` reads back. */
+const isStepSeq = (n: number): boolean => Number.isInteger(n) && n >= 0 && n <= 999_999;
 
 const TABS: readonly SettingsTab[] = ["page", "runtimes", "devices", "extension", "housekeeping"];
 
@@ -52,9 +61,11 @@ export function parseRoute(hash: string): Route {
     if (legacy) return { session: decodeURIComponent(legacy[1]) };
     const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
     // The key is ONE segment: `formatRoute` encodes it, so a key holding a "/" arrives as %2F. What may follow it is the
-    // summary page and its tab; a step's address (`s/<key>/step/<n>`, LINKS.md) would fit beside it the same way.
+    // summary page and its tab, or a step.
     if (parts[0] === "s" && parts[1]) {
         const session = decodeURIComponent(parts[1]);
+        const step = STEP_HASH.exec(hash);
+        if (step) return { session, step: Number(step[1]) };
         if (parts[2] !== "summary") return { session };
         const summary = SUMMARY_TABS.find((t) => t === parts[3]) ?? "summary";
         const policy = summary === "access" && parts[4] ? decodeURIComponent(parts[4]) : "";
@@ -96,7 +107,7 @@ export function formatRoute(r: Route): string {
         const policy = tab === "access" && r.policy ? `/${encodeURIComponent(r.policy)}` : "";
         return `#/s/${encodeURIComponent(r.session)}/summary${tab === "summary" ? "" : `/${tab}`}${policy}`;
     }
-    if (r.session) return `#/s/${encodeURIComponent(r.session)}`;
+    if (r.session) return `#/s/${encodeURIComponent(r.session)}${r.step !== undefined && isStepSeq(r.step) ? `/step/${r.step}` : ""}`;
     return "";
 }
 

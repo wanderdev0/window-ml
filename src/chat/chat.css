@@ -1369,7 +1369,11 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 @media (hover: hover) and (pointer: fine) {
     .chat.calm .code-tools { opacity: 0; transition: opacity .15s ease; }
     .chat.calm .r-code:hover .code-tools, .chat.calm .io-body:hover .code-tools,
-    .chat.calm .code-tools:focus-within { opacity: 1; }
+    .chat.calm .astep.tool:hover .code-tools, .chat.calm .code-tools:focus-within { opacity: 1; }
+    /* Buttons that wrapped to a row of their own (`tools-wrapped.ts`) are drawn there, so that row is never blank; a
+       narrow step draws them without hover in any case. */
+    .chat.calm .astep-tools.wrapped > .code-tools { opacity: 1; }
+    @container (max-width: 37em) { .chat.calm .astep-tools > .code-tools { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .chat.calm .code-tools { transition: none; } }
     /* EVERY BLOCK BUTTON IS THE SAME KIND OF QUIET: absent until the pointer is in its block. Two families sat at a
        lower opacity instead (the output cell's corner at half, a wrapped command's copy button always lit), so some
@@ -2483,6 +2487,7 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
     /* A step's head opens it: a row a finger can hit, not a line of text. */
     .chat .astep-head, .chat .block-head { min-height: 40px; }
     .chat .astep.tool > .astep-head + .dot-btn { height: 40px; margin-top: -40px; }
+    .chat .astep.tool.tooled > .astep-head + .dot-btn { margin-top: 0; }   /* placed from the top there, not pulled up */
     /* Calm has no chevron beside the Tasks dot, so its touch area takes the empty margin on the left. The detailed
        view has the chevron there and the name on the right, and keeps the small one. */
     .chat.calm .astep.tool > .dot-btn::before { inset: 0 -6px 0 -18px; }

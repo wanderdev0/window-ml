@@ -21,6 +21,7 @@ import { clientTurnStopped, type StopCheck } from "./sw-call-dispatch";
 import type { ServerOutcome } from "../tools/server-ask";
 import { localRemoteTool } from "./sw-local-tools";
 import { recordRunLog } from "./sw-run-log";
+import { cutSnapshot } from "./sw-scrub";
 import type { RenderDescriptor, ToolRenderInput, ToolResult } from "../contract";
 import { PAGE_BUNDLE, PAGE_LISTING_ONLY } from "./page-tool-text";
 import { pageToolCall, pageToolListing } from "./page-tool-route";
@@ -132,7 +133,8 @@ export async function dynamicToolCall(ctx: DynamicCallCtx, a: readonly unknown[]
     // THE SPAN (the `ml.sh` precedent: an asked call's report rides its ask): the step's card and both exports say what
     // happened as well as what was approved. Awaited, so a step that ends next still carries it.
     if (o.askId) {
-        const outcome: ServerOutcome = { server: { ms, ...(failed !== undefined ? { error: failed.slice(0, 500) } : { chars: text.length }) } };
+        const cut = failed !== undefined ? await cutSnapshot() : null;   // a cut never divides a registered value
+        const outcome: ServerOutcome = { server: { ms, ...(failed !== undefined ? { error: failed.slice(0, cut ? cut(failed, 500, "head") : 500) } : { chars: text.length }) } };
         await noteAskOutcome(ctx.runId, ctx.step.seq, o.askId, outcome as unknown as Record<string, unknown>);
     }
     if (failed !== undefined) throw new WireError("Failed", `ml.dynamicTools: ${label}: ${failed}`);
