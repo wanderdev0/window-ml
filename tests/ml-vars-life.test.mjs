@@ -133,6 +133,23 @@ test("a page's first turn under an id starts with no names, and its next turn ke
     assert.deepEqual(await names(vars, "handle1"), ["mine"]);
 });
 
+test("a run the person starts begins with no names, should its new id be one used before", T, async () => {
+    const idb = new IDBFactory(), vars = over(idb);
+    const bg = loadBackground({ config, indexedDB: idb, openTabs: [{ id: 7, url: SITE_URL, title: "Site" }],
+        onTabMessage: (_t, m) => (m?.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : undefined),
+        onFetch: (c) => (c.url.includes("/chat/completions") ? jsonResponse({ choices: [{ message: { content: "done" } }] }) : jsonResponse({})) });
+    await flush(20);
+    // Every id the worker mints from here is one this session's store already has names under.
+    bg.context.crypto.getRandomValues = (a) => a.fill(0x11);
+    const taken = "11".repeat(16);
+    await put(vars, taken, "earlier");
+    await put(vars, "other", "kept");
+    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "go", surface: "hud" });
+    assert.equal(hash, taken, "the start took the used id");
+    assert.deepEqual(await names(vars, hash), []);
+    assert.deepEqual(await names(vars, "other"), ["kept"]);
+});
+
 // --- the sweep, at a worker's start ---
 
 test("a worker that starts drops the names of a session it does not have", T, async () => {
