@@ -84,12 +84,18 @@ test("the bar has the file's name at the left and the rendered/raw switch then C
     const d = dialog();
     assert.equal(d.getAttribute("aria-label"), "File data.csv");
     const bar = d.querySelector(".chat-overlay-bar");
-    assert.equal(bar.firstElementChild.textContent, "data.csv", "the name is the first thing in the bar");
+    assert.equal(bar.querySelector(".chat-preview-steps + .chat-overlay-name").textContent, "data.csv", "the name follows the steps");
     const ctl = bar.querySelector(".chat-overlay-ctl");
     sameNode(bar.lastElementChild, ctl);
     const kids = [...ctl.children];
     assert.ok(kids[0].classList.contains("chat-preview-seg"), "the switch comes first");
     assert.equal(kids[kids.length - 1].getAttribute("aria-label"), "Close", "Close is last");
+});
+
+test("a file with no other to step to has its name at the left of the bar", async () => {
+    await setup([file("alone.txt", { preview: { text: "one\n" } })]);
+    await openFile("alone.txt");
+    assert.equal(dialog().querySelector(".chat-overlay-bar").firstElementChild.textContent, "alone.txt", "the name is the first thing in the bar");
 });
 
 test("Esc closes the overlay", async () => {
@@ -398,7 +404,7 @@ test("previous and next walk the tree's listing order, skipping folders, hidden 
     await click(prevBtn());
     await at("2 of 3", "z.csv");
     const bar = dialog().querySelector(".chat-overlay-bar");
-    assert.deepEqual([...bar.children].map((c) => c.className), ["chat-overlay-name", "chat-preview-steps", "chat-overlay-ctl"], "between the name and the switch");
+    assert.deepEqual([...bar.children].map((c) => c.className), ["chat-preview-steps", "chat-overlay-name", "chat-overlay-ctl"], "at the left, before the name");
 });
 
 test("the room of the rendered/raw switch is held on a file that has none, so previous and next do not move", async () => {
