@@ -168,7 +168,7 @@ A cell that asks because it is outside the read-only dialect records where the r
 - **No decision reads it**: no verdict, hold, policy or routing.
 - **On the card** the code stays whole and unchanged. A span is marked as an error is in an editor, with a mark of its own, apart from the one that shows where a running cell is stopped (`StepAsk`). A line alone is tinted. A masked secret inside the span is drawn as the card masks it, and where the masked text no longer has the span's columns the line is tinted instead.
 - **In an editor.** VS Code underlines the range that fails, and the card does the same. The difference: this marks a refusal, made before the code ran or at the step that was refused, and is no diagnostic that updates while someone types; and a line alone is tinted when there are no columns.
-- **In the exports.** The JSON export carries `askWhy.at` as stored, after the same shape check, and the Markdown export gives its line beside the reason the call asked. The position of a nested ask (`AskSite`) is in neither, because no model reads that one.
+- **In the exports.** The JSON export carries `askWhy.at` as stored, after the same shape check. The Markdown export prints no reason for an ask, so it gives no line either. The position of a nested ask (`AskSite`) is in neither, because no model reads that one.
 
 ## Half 2: the offline classifier
 
