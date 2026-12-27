@@ -2884,26 +2884,30 @@ test("the CLI checks a part's names against the table of the checkout it runs in
     } finally { await box.close(); g.cleanup(); }
 });
 
-test("the CLI sends no second browser shard while every place for a whole suite is taken", async () => {
-    const g = makeGitRepo(), box = await fakeBox((r, res) => queueReply(res, { runningCount: 1, maxConcurrency: r.path.includes("tests") ? 1 : 2 }));
+test("the CLI sends no second browser shard while one runs", async () => {
+    const g = makeGitRepo(), box = await fakeBox((r, res) => queueReply(res, { runningCount: r.path.endsWith("/browser3") ? 1 : 0, maxConcurrency: 1 }));
     try {
         const slot = TMP(), r = await runCli(["run", "--box", "e2e", "--shard", "1", "--commit", g.head], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
         assert.equal(r.code, 4, r.stderr);
         assert.match(r.stderr, /\(busy\); no result/);
         assert.deepEqual(box.requests.filter((q) => q.path.endsWith("/enqueue")), []);
-        assert.deepEqual(new Set(box.requests.map((q) => q.path)).size, 2, "both queues were read");
+        assert.deepEqual(new Set(box.requests.map((q) => q.path)).size, 4, "the four shard queues were read");
     } finally { await box.close(); g.cleanup(); }
 });
 
-test("a browser shard is not sent beside another while every place for a whole suite is taken, however many the box has", async () => {
-    const at = (suites, shards) => browserShardFits({ configDir: "/none", read: async ({ queue }) => (queue === "tests" ? suites : shards) });
-    const q = (running, queued = 0, slots = 3) => ({ running, queued, slots });
-    for (const [suites, shards, fits] of [
-        [q(3), q(0), true], [q(3), q(1), false], [q(3), q(0, 1), false], [q(2), q(1), true], [null, q(1), true], [q(3), null, true],
-        [q(1, 0, 1), q(1), false], [q(1, 0, 1), q(0), true], [q(0, 0, 1), q(1), true], [q(1, 0, 2), q(1), true], [q(2, 0, 2), q(1), false],
-    ]) {
-        assert.equal(await at(suites, shards), fits, JSON.stringify([suites, shards]));
+test("a browser shard is not sent while any shard queue on the box has a run in it", async () => {
+    const asked = [];
+    const at = (queues) => browserShardFits({ configDir: "/none", read: async ({ queue }) => (asked.push(queue), queues[queue] ?? null) });
+    const q = (running, queued = 0) => ({ running, queued, slots: 1 });
+    const idle = { browser1: q(0), browser2: q(0), browser3: q(0), browser4: q(0) };
+    assert.equal(await at(idle), true);
+    assert.deepEqual(asked.sort(), ["browser1", "browser2", "browser3", "browser4"]);
+    for (const name of Object.keys(idle)) {
+        assert.equal(await at({ ...idle, [name]: q(1) }), false, `${name} running`);
+        assert.equal(await at({ ...idle, [name]: q(0, 1) }), false, `${name} queued`);
+        assert.equal(await at({ ...idle, [name]: null }), true, `${name} gives no answer`);
     }
+    assert.equal(await at({ ...idle, browser: q(1), tests: q(1) }), true, "named specs and a whole suite do not hold a shard");
     const box = await oneRunBox("succeeded");
     try {
         const r = await attempt(box, { job: "e2e", shard: "1", shardRoom: async () => false });
