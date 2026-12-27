@@ -104,3 +104,64 @@ test("the host is folded only behind an address that says it plainly", () => {
     ]) assert.equal(addressSaysHost(u, new URL(u).hostname), false, u);
     for (const h of ["other.example", "example.com.", "EXAMPLE.com", "", null, undefined, ["example.com"]]) assert.equal(addressSaysHost("https://example.com/", h), false, String(h));
 });
+
+// --- the host, for addresses as they are written ---
+
+/** The card's rows for an address as a call writes it, through the facts the worker builds for it. */
+const cardOf = (written) => foldFacts("fetch", fetchFacts(written));
+const D = "https://data.example";
+
+test("the host row stays beside an address whose host is not written plainly", () => {
+    for (const u of [
+        "https://user@data.example/x", "https://user:pass@data.example/x", "https://data.example@other.example/x", "https://data.example:443@other.example/x",
+        "https://data.example:8443/x", "http://data.example:443", "http://localhost:3000/x",
+        "https://xn--e1afmkfd.xn--p1ai/x", "https://\u0435xample.com/x",
+        `${D}./x`, `${D}.`,
+        "https://[::1]/x", "https://foo_bar.example/x", `${D}..other.example/x`,
+    ]) assert.ok(row(cardOf(u).shown, "host"), u);
+});
+
+test("the host row stays beside an address with a mark after its host that a URL parser could take for a host boundary", () => {
+    for (const u of [
+        ...["%2F", "%2f", "%40", "%5C", "%5c", "%3A", "%3a"].flatMap((m) => [`${D}/a${m}b`, `${D}/?q=${m}`, `${D}/#${m}`]),
+        `${D}/a@b`, `${D}//other.example/x`, `${D}/\\@other.example/x`, `${D}\\/other.example/x`, `${D}?q=a@b`, `${D}/#@other.example`, `${D}/?q=https://other.example`,
+    ]) assert.ok(row(cardOf(u).shown, "host"), u);
+});
+
+test("an address that is not http or does not parse keeps every row", () => {
+    for (const url of ["ftp://data.example/x", "file:///etc/passwd", "/x/y", "", "https://other%2fdata.example/x", "https://exa%20mple.example/x"]) assert.deepEqual(foldFacts("fetch", facts({ url })).folded, [], url);
+});
+
+test("a host fact that is not the address's own host stays in sight", () => {
+    for (const host of [7, null, { h: "data.example" }, "DATA.example", "data.example.", " data.example", "other.example", "data.example:443"]) assert.ok(row(foldFacts("fetch", { ...fetchFacts(`${D}/x`), host }).shown, "host"), JSON.stringify(host));
+});
+
+test("a trailing dot on the host folds the effects, which name the address's own host, and keeps the host row", () => {
+    const { shown, folded } = cardOf(`${D}./x`);
+    assert.equal(row(shown, "host").value, "data.example");
+    assert.ok(row(folded, "effects"));
+});
+
+test("the host is folded behind an address the card shows in its plain form, however the call wrote it", () => {
+    for (const [written, drawn] of [
+        [D, `${D}/`], ["http://data.example/a?b=c", "http://data.example/a?b=c"], ["HTTPS://DATA.example/x", `${D}/x`], [`${D}:443/x`, `${D}/x`], ["http://data.example:80/x", "http://data.example/x"],
+        [`${D}:/x`, `${D}/x`], ["https://@data.example/x", `${D}/x`], [`${D}/a/./b/../c`, `${D}/a/c`], [`${D}/a\\b`, `${D}/a/b`], [`  ${D}/x  `, `${D}/x`], ["https://da\tta.example/x", `${D}/x`],
+        ["https://0x7f.0.0.1/x", "https://127.0.0.1/x"], ["https://2130706433/x", "https://127.0.0.1/x"], ["https://192.168.1.1/x", "https://192.168.1.1/x"],
+        [`${D}/a%252fb`, `${D}/a%252fb`], [`${D}/a:b/x`, `${D}/a:b/x`], [`${D}/\u043F`, `${D}/%D0%BF`], ["https://intranet/x", "https://intranet/x"], ["https://localhost/x", "https://localhost/x"],
+        [`${D}/${"a".repeat(300)}/x?y=1#z`, `${D}/${"a".repeat(300)}/x?y=1#z`],
+    ]) {
+        const { shown, folded } = cardOf(written);
+        assert.deepEqual(shown, [{ label: "GET", value: drawn }], written);
+        assert.ok(row(folded, "host"), written);
+    }
+});
+
+test("dotted text in the path, the query or the fragment does not keep the host row", () => {
+    for (const rest of ["/other.example/login", "/a/b.other.example/c", "/?next=other.example", "/#other.example", "/~other.example/x", "/a.b", "/%2e%2e/other.example"]) assert.ok(row(cardOf(D + rest).folded, "host"), rest);
+});
+
+test("a call that uses the sign-in and acts in a tab folds the host of a plain address all the same", () => {
+    const { shown, folded } = foldFacts("fetch", fetchFacts(`${D}/x`, { credentials: true, rendered: true, interactive: true }));
+    assert.equal(shown.length, 3);
+    assert.ok(row(folded, "host"));
+});
