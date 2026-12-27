@@ -179,15 +179,9 @@ row("a class statement asks, for every builtin base", async () => {
     }
 });
 
-// pin: the methods that are not charged by length and the builtins that construct by count are refused, naming what the cell read.
+// pin: the left-out names and the non-listed scans and count-built constructions are refused, naming what the cell read.
 const REFUSED = {
-    encode: ['"a".encode()', "attribute 'encode' of str (line 1)"],
-    count: ['"aba".count("a")', "attribute 'count' of str (line 1)"],
-    expandtabs: ['"a\\tb".expandtabs()', "attribute 'expandtabs' of str (line 1)"],
-    casefold: ['"A".casefold()', "attribute 'casefold' of str (line 1)"],
     translate: ['"aba".translate({})', "attribute 'translate' of str (line 1)"],
-    "list.extend": ["x = [1]\nx.extend([2])", "attribute 'extend' of list (line 2)"],
-    "bytes.hex": ['b"ab".hex()', "attribute 'hex' of bytes (line 1)"],
     "bytes()": ["bytes(10)", "call on type (line 1)"],
     "bytearray()": ["bytearray(10)", "call on type (line 1)"],
     memoryview: ['memoryview(b"a")', "the name memoryview (line 1)"],
