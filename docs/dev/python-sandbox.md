@@ -362,8 +362,10 @@ worker drives with `autoApprovePython` on:
    worker installs before `dialectSetup`, since a worker's first cell can be an inside one. The check runs lifted
    before the call and charges the input's bytes to the budget with `_restricted.charge`.
    **`pd.Timestamp` and `pd.Timedelta`** are `TIMESTAMP_SETUP` (`python-dialect-timestamp.ts`), run after `read_csv`'s
-   setup since both re-admit pandas' names. It replaces `__str__`, `__repr__`, `__hash__` and `__format__` on the two
-   classes with Python functions, for approved cells in that worker too. The rules are docs/spec/PYTHON_DIALECT.md's.
+   setup since both re-admit pandas' names. It replaces `__str__`, `__repr__`, `__hash__`, `__format__` and the
+   operators on the two classes with Python functions, for approved cells in that worker too; outside a judged run each
+   only calls the original. `_restricted.active()` is False inside a lifted dunder, so the operator functions look for a
+   `CO_RESTRICTED` frame on the stack. The rules are docs/spec/PYTHON_DIALECT.md's.
    **The `os` subset (ruling 112)** is `_ml_os_reads`: the names `DIALECT_OS_READS` lists of `os`, `os.path`, `glob`
    and `pathlib` (reads and scans, `os.chdir`/`os.getcwd`, `os.environ` read and written through its methods), each
    registered lifted, and the kinds they return readable. Every other name of `os` asks, which

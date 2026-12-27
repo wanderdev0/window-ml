@@ -33,6 +33,15 @@ export const DIALECT_TIME_METHODS: Record<"Timestamp" | "Timedelta", Record<stri
     },
 };
 
+const COMPARES = ["__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__"];
+const SUMS = ["__add__", "__radd__", "__sub__", "__rsub__"];
+/** The operators replaced on each class, so that the other operand is judged while a cell runs inside. */
+export const DIALECT_TIME_OPERATORS: Record<"Timestamp" | "Timedelta", string[]> = {
+    Timestamp: [...COMPARES, ...SUMS],
+    Timedelta: [...COMPARES, ...SUMS, "__mul__", "__rmul__", "__truediv__", "__rtruediv__", "__floordiv__", "__rfloordiv__",
+        "__mod__", "__rmod__", "__divmod__", "__rdivmod__"],
+};
+
 /** Longest `strftime` format or format spec inside. CPython bounds the output near 256 times the format's length. */
 export const DIALECT_TIME_FORMAT_MAX = 256;
 /** Longest frequency text of `round`, `floor` and `ceil`: its parse is linear, about 9 µs a character. */
@@ -45,7 +54,8 @@ export const DIALECT_TIME_TEXT_MAX = 64;
  * since both re-admit pandas' names.
  *
  * The gate runs `str()`, hashing and arithmetic of these classes through C code that reads names it refuses, and it has no
- * check on an operator. So the setup puts a plain Python function over each such dunder, which calls the original. The
+ * check on an operator. So the setup puts a plain Python function over each such dunder, which calls the original; an
+ * operator's function also judges the other operand while a cell runs inside, and only then. The
  * gate runs a class's Python dunders lifted only for a class whose kind lists "__^", looked up by the receiver's exact
  * type, so a subclass runs the same function under the gate. `__format__` is no type slot, so its function hands an exact
  * instance to a helper registered as a lifted call. The originals reach pandas' and datetime's own formatting, hashing and
@@ -57,7 +67,7 @@ def _ml_timestamps(_restricted, restricted, _admitted):
         import numpy as np, pandas as pd
     except ImportError:     # not loaded here, so load_manifests admitted nothing of it either
         return ""
-    import builtins, datetime, inspect, re, zoneinfo
+    import builtins, datetime, inspect, re, sys, zoneinfo
     _TS, _TD = pd.Timestamp, pd.Timedelta
     _zones = (datetime.timezone, zoneinfo.ZoneInfo)
     _plain = (str, int, float, bool, type(None), _TS, _TD, datetime.datetime, datetime.date, datetime.timedelta,
@@ -167,6 +177,41 @@ def _ml_timestamps(_restricted, restricted, _admitted):
                 _no("pd.Timedelta() with a " + str(_n) + "= the dialect does not take")
 
     # --- the dunder wrappers ---
+    _charge = _restricted.charge
+    _array = np.ndarray
+    _columns = tuple([pd.Series] + [getattr(pd, _n) for _n in ("Index", "RangeIndex", "MultiIndex", "DatetimeIndex",
+                    "TimedeltaIndex", "PeriodIndex", "CategoricalIndex", "IntervalIndex")]
+                    # A column's own values: pandas' arithmetic on a Series hands these to the operator.
+                    + [pd.arrays.DatetimeArray, pd.arrays.TimedeltaArray])
+    _size, _len = _array.size.__get__, len
+    _getframe, _cell_code = sys._getframe, _restricted.CO_RESTRICTED
+    def _inside():
+        # Whether a judged run is active. Only a judged run can enter a cell's code (CO_RESTRICTED), and the gate itself
+        # reads off the stack that way; _restricted.active() is False inside a lifted dunder.
+        _f = _getframe(1)
+        while _f is not None:
+            if _f.f_code.co_flags & _cell_code:
+                return True
+            _f = _f.f_back
+        return False
+    def _operand(_x):
+        # A second check of what an operator is handed, on top of what may enter a cell at all: it runs only when this
+        # class's operator is the one tried. An array or a column is charged by its length before the operator runs.
+        _t = type(_x)
+        if _t is _array:
+            _charge(_size(_x) or 1)
+        elif any(_t is _c for _c in _columns):
+            _charge(_len(_x) or 1)
+        else:
+            _value("an operator of pd.Timestamp or pd.Timedelta", _x)
+            if _t is str and len(_x) > ${DIALECT_TIME_TEXT_MAX}:
+                _no("an operator of pd.Timestamp or pd.Timedelta is handed a text over ${DIALECT_TIME_TEXT_MAX} characters")
+    def _operator(_orig):
+        def _op(self, other):
+            if _inside():
+                _operand(other)
+            return _orig(self, other)
+        return _op
     _originals = {}
     def _replace(_cls, _name, _make):
         _orig = inspect.getattr_static(_cls, _name)
@@ -196,10 +241,13 @@ def _ml_timestamps(_restricted, restricted, _admitted):
         return _op
     _attributes = ${JSON.stringify(DIALECT_TIME_ATTRIBUTES)}
     _methods = ${JSON.stringify(DIALECT_TIME_METHODS)}
+    _operators = ${JSON.stringify(DIALECT_TIME_OPERATORS)}
     for _cls, _label, _construct in ((_TS, "Timestamp", _timestamp), (_TD, "Timedelta", _timedelta)):
         for _n in ("__str__", "__repr__", "__hash__"):
             _replace(_cls, _n, _unary)
         _replace(_cls, "__format__", _formatter(_cls))
+        for _n in _operators[_label]:
+            _replace(_cls, _n, _operator)
         for _n, (_positional, _params) in _methods[_label].items():
             _f = inspect.getattr_static(_cls, _n, None)
             # Only a function of pandas' own: registering datetime's method would admit it on every datetime too.
