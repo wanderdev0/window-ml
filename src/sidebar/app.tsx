@@ -6,8 +6,9 @@
 // — the core primitive stays dependency-free.
 import "./input-mark";   // first: a frame that is never hosted answers the worker's mark too
 import { answerWaits } from "./transcript/answer-hold";
+import { coverOutside } from "./transcript/answer-covers";
 import { render } from "preact";
-import { useState, useEffect, useRef } from "preact/hooks";
+import { useState, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { ElementContext } from "../contract/contract-run";
 import type { MlConfig } from "../contract/contract-config";
 import type { InvocationInfo } from "../contract/contract-server";
@@ -112,7 +113,8 @@ function EmptySessions({ rev }: { rev: number }) {
 function ExportMenu({ hash }: { hash: string }) {
     const [open, setOpen] = useState(false);
     const wrap = useRef<HTMLSpanElement>(null);
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!open) return;
         // A pointerdown inside the wrapper is the trigger's own (its onClick
         // toggles) or an item's (its onClick closes) — closing here too would
@@ -497,6 +499,8 @@ function onMessage(d: any): void {
         setCardCollapsed(h, false);
         // No focus: a start card never takes it (the page's Enter must not land on Allow), and Show needs none.
     }
+    else if (typeof d.__mlCornerMenuOpen === "boolean") coverOutside("menu", d.__mlCornerMenuOpen);
+    else if (typeof d.__mlLightboxOpen === "boolean") coverOutside("viewer", d.__mlLightboxOpen);
     else if (d.__mlSteerRun && typeof d.__mlSteerRun.hash === "string") {
         // Orb right-click → "Steer this run…": open the inline steer box on this run's card. Uncollapse it
         // (a collapsed toast can't hold the input) and ask the shell to focus the frame so typing lands.

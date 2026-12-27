@@ -13,6 +13,7 @@ import { tableLiterals, staleTableArgs } from "./table-literals";
 import type { Box } from "../dom/locate";
 import { pyValueParts } from "./py-render";
 import { POINTS_CUT, POINTS_DESCRIPTION, POINTS_NOT_JSON, POINTS_WITH_IMAGE, mintPoints, pointsLost, readPoints } from "./ml-points";
+import { isPlainPointer } from "../pointers/token-pipe";
 import { PY_PACKAGE_LABELS } from "./python-env";
 import { PY_LEASE_MAX_MS } from "./py-lease";
 import { outputCapParams, retryParams } from "../tools/tool-params";
@@ -175,7 +176,9 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 // What the cell was handed and what it read, stated at the top: the image is PRE-loaded as `img`, and each
                 // table the cell read with `ml.table` is listed with its size.
                 // `rowCount` is the WHOLE table's when the render holds only its preview (a stored table): the model is told the size it has.
-                const read = (r.inputTables || []).map((t) => t.rows ? `${JSON.stringify(t.name)} (${t.rowCount ?? t.rows.length}×${(t.columns?.length || t.rows[0]?.length || 0)})` : JSON.stringify(t.name));
+                // The name is a string the cell built: only a whole plain pointer goes without quotes, so no name can write a second entry or a size.
+                const nameOf = (n: string): string => (isPlainPointer(n) ? n : JSON.stringify(n));
+                const read = (r.inputTables || []).map((t) => t.rows ? `${nameOf(t.name)} (${t.rowCount ?? t.rows.length}×${(t.columns?.length || t.rows[0]?.length || 0)})` : nameOf(t.name));
                 const loadedNote = (r.inputImage ? "[loaded, reference directly] the screenshot → `img` (PIL) / `img_np` (numpy).\n" : "") +
                     (read.length ? `[ml.table read] ${read.join(", ")}.\n` : "") + (r.inputImage || read.length ? "\n" : "");
                 const capNote = capClamped ? `(output limit clamped to ${PY_OUT_MAX} chars — the hard ceiling.)\n\n` : "";

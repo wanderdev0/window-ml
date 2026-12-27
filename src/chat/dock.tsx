@@ -18,7 +18,7 @@
 // `chrome` and lets a later panel (the state inspector) arrive as one more entry.
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { IconBack, IconClose, IconDock, IconExpand, IconMore, IconSplit, IconTab } from "../sidebar/icons";
 import { followDrag } from "../sidebar/drag";
 import { DockBarSlot } from "../sidebar/panel-head";
@@ -341,7 +341,8 @@ function DockMenu({ ctx, panel, side, zoomed, full }: { ctx: DockCtx; panel: Doc
     const [open, setOpen] = useState(false);
     const [step, setStep] = useState<"main" | "move">("main");
     const wrap = useRef<HTMLDivElement>(null);
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!open) { setStep("main"); return; }
         const onDown = (e: Event) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
         const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); setOpen(false); } };
