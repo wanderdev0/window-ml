@@ -110,17 +110,31 @@ export const SANDBOX_LACKS: ReadonlySet<string> = new Set([
     "PerformanceObserverEntryList", "PerformanceResourceTiming",
 ]);
 
+/** The page's own roots, which no realm without a page has: a script outside the dialect that uses one reads {@link noTabExecNoPage}. */
+export const PAGE_NAMES: ReadonlySet<string> = new Set(["document", "window", "location"]);
+
 /** The most missing names {@link noTabExecMissing} spells out; the rest are counted. */
 const MISSING_SHOWN = 5;
 
+/** The names of a fixed list a script uses, declares nowhere, never assigns and never asks the `typeof` of, in source order. */
+const relied = (names: ScriptNames | null, list: ReadonlySet<string>): string[] =>
+    names ? names.uses.filter((n) => list.has(n) && !names.writes.includes(n) && !names.typeofAsked.includes(n)) : [];
+
 /**
- * The names a script would miss in the JS sandbox: those of {@link SANDBOX_LACKS} it uses, declares nowhere, never assigns
- * and never asks the `typeof` of. `globalThis["URL"]` is not seen, and such a script goes to the gate.
+ * The names a script would miss in the JS sandbox: those of {@link SANDBOX_LACKS} it relies on. `globalThis["URL"]` is not
+ * seen, and such a script goes to the gate.
  * @param names what the script does with names, or null for one that does not parse
  * @returns the names, in source order
  */
-export const missingInSandbox = (names: ScriptNames | null): string[] =>
-    names ? names.uses.filter((n) => SANDBOX_LACKS.has(n) && !names.writes.includes(n) && !names.typeofAsked.includes(n)) : [];
+export const missingInSandbox = (names: ScriptNames | null): string[] => relied(names, SANDBOX_LACKS);
+
+/**
+ * Whether a script relies on one of {@link PAGE_NAMES}, read as {@link missingInSandbox} reads its names, so
+ * `globalThis.document` is not seen either.
+ * @param names what the script does with names, or null for one that does not parse
+ * @returns true when it does
+ */
+export const namesPage = (names: ScriptNames | null): boolean => relied(names, PAGE_NAMES).length > 0;
 
 /**
  * An `exec` of a run with no tab, outside the dialect, that uses names the JS sandbox lacks: it would fail there after the
