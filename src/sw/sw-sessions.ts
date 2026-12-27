@@ -49,7 +49,7 @@ import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
 import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
-import { forEventEgress, forModel, forModelMessages, forNote, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, headCut, turnHeld } from "./sw-scrub";
+import { cutsHeld, forEventEgress, forModel, forModelMessages, forNote, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, turnHeld } from "./sw-scrub";
 import { workerMl } from "./worker-ml";
 import { createSendDedupe, type DedupeTable } from "../session/send-dedupe";
 import { defineState } from "../state-registry";
@@ -1317,7 +1317,7 @@ export async function sessionStorageStats(): Promise<StoreBytes | null> {
  *  scrub first (a task can hold a registered secret); a failed scrub rejects, so nothing raw is sent. */
 async function utilityCall({ messages, schema, maxTokens, session }: { messages: NeutralMessage[]; schema?: object; maxTokens: number; session?: string }): Promise<{ content: string; usage?: unknown }> {
     const r = await fetchLLM({
-        messages: await forModelMessages(messages), extend: "utility", maxTokens, think: false,
+        messages: await forModelMessages(await cutsHeld(messages)), extend: "utility", maxTokens, think: false,
         ...(schema ? { schema: schema as never } : {}),
         hint: { use: "utility", ...(session ? { session: hintSession(session) } : {}) },
     }) as { content: string | null; usage?: unknown };
@@ -1357,20 +1357,6 @@ defineState({
 });
 
 /**
- * A title prompt as it goes to the mask: its text was cut where the asker or the row cut it, so an ending that begins a
- * registered value is left out. A cut never divides one.
- * @param messages the asker's title prompt
- * @returns the messages, the user's text without such an ending
- */
-async function titlePrompt(messages: NeutralMessage[]): Promise<NeutralMessage[]> {
-    return Promise.all(messages.map(async (m) => {
-        if (m.role !== "user" || typeof m.content !== "string") return m;
-        const mark = m.content.endsWith("…") ? "…" : "", body = m.content.slice(0, m.content.length - mark.length);
-        return { ...m, content: body.slice(0, await headCut(body)) + mark };
-    }));
-}
-
-/**
  * THE session's title, which this worker owns: the one it already has, or one asked of the utility model ONCE and
  * kept in the index (so the chat page, the sidebar, the corner card and a phone all show the same name). Every
  * surface that wants a title asks here (`SESSION_TITLE`, and `side.call` with purpose `title`) rather than calling
@@ -1384,7 +1370,7 @@ export function titleSession(hash: string, messages: NeutralMessage[]): Promise<
     if (row?.title) return Promise.resolve(row.title);
     const asked = titling.get(hash);
     if (asked) return asked;
-    const p = titlePrompt(messages).then((asked) => utilityCall({ messages: asked, maxTokens: 32, session: hash })).then((r) => {
+    const p = utilityCall({ messages, maxTokens: 32, session: hash }).then((r) => {
         const now = sessionServer.index.get(hash);
         // Renamed or titled while the model was asked: that answer wins.
         if (now?.title) return now.title;

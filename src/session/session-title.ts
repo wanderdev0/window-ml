@@ -10,7 +10,7 @@ export const TASK_CAP = 280;
 
 /** The side call that asks the utility model for a title. */
 export function titleMessages(prompt: string): { role: "system" | "user"; content: string }[] {
-    const p = prompt.length > 500 ? `${prompt.slice(0, 499)}…` : prompt;
+    const p = prompt.length > 500 ? `${prompt.slice(0, 499)}…` : prompt.length === TASK_CAP ? `${prompt}…` : prompt;   // a row's task that long was cut
     return [
         { role: "system", content: "You write terse 3-6 word titles for a request. Reply with ONLY the title — no quotes, no trailing punctuation, no preamble." },
         { role: "user", content: `Summarise this request as a short title:\n\n${p}` },

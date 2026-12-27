@@ -636,7 +636,7 @@ line for what was cut inside. `strippedInside` reaches the chat page, the phone 
 - a step stored before it has none.
 
 Still without a pill: the stored In and Out renders and `ml.sh` spans (`forStored`, each string scrubbed apart), the
-live stream (`forLive`, which scrubs after the stream's clip and holds a tail; the settled step draws the pill), session
+live stream (`forLive`: a call's live output is masked as a whole, then cut, and a tail is held; the settled step draws the pill), session
 rows (`forRow`), the run log (`forPerson`), `ml.current.tasks`' tail column, the mount's stand-ins (rulings 100/101: a
 match that is an occurrence reads as its name's `RDCT…` fake, and one that is not, a form under 8 bytes, a GitHub token
 or a partial overlap, reads `*`; neither carries a marker, so neither draws a pill), and the config's `[API key]`
@@ -1132,7 +1132,10 @@ no guess. By registered value only: a token-shaped string that is not registered
 "Two detectors").
 
 A cut never divides a registered secret's value. The index cuts a task and a title when it keeps them, so the ending of a
-cut one is read on the kept string, before the mask; a title prompt's, before it goes to the utility model.
+cut one is read on the kept string, before the mask; a text cut to fit a title's or a summary's prompt, before it goes
+to the utility model. A text cut to fit such a prompt ends with `…`, and what begins a value right before that mark is
+left out. An archived search's snippet is cut by the database at either end: an end that is part of a value is
+dropped, and a snippet wholly inside one is withheld.
 
 **Fails closed.** The scrub is synchronous, since the index is sent from synchronous code. Before the registry's first
 read, a row's text is withheld: a client reads the field as absent, and a page whose URL is withheld is dropped whole.

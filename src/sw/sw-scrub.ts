@@ -375,6 +375,33 @@ export async function headCut(raw: string): Promise<number> {
 }
 
 /**
+ * The messages of a utility call one of our own surfaces wrote, before the mask: such a prompt quotes texts cut to fit,
+ * each cut marked by a `…` that ends its line, and a cut never divides a registered secret's value. What begins one right
+ * before such a mark is left out, read on the text as it came. A mark inside a value is the value's.
+ * @param messages the call's messages
+ * @returns the messages to mask; anything but a user turn's text as it is, and all of it when the secrets cannot be read,
+ *  since the mask that follows then fails closed
+ */
+export async function cutsHeld(messages: NeutralMessage[]): Promise<NeutralMessage[]> {
+    if (!Array.isArray(messages) || !messages.some((m) => typeof m?.content === "string" && m.content.includes("…"))) return messages;
+    let secrets: SecretSub[];
+    try { secrets = await configSecrets(); await registryReady(); } catch { return messages; }
+    const subs = registrySubsNow();
+    return messages.map((m) => {
+        if (m?.role !== "user" || typeof m.content !== "string") return m;
+        const text = m.content, hits = findSpans(text, subs);
+        let out = "", from = 0;
+        for (const { index } of text.matchAll(/…(?=\n|$)/g)) {
+            if (hits.some((h) => h.start <= index && index < h.end)) continue;
+            const piece = text.slice(from, index);
+            out += `${piece.slice(0, heldCut(piece, secrets, subs))}…`;
+            from = index + 1;
+        }
+        return { ...m, content: out + text.slice(from) };
+    });
+}
+
+/**
  * The messages of a model call the worker composes itself (the utility profile's titles and `side.call`), scrubbed the
  * way {@link forModel} scrubs a result, in every role: a person's task or a sidebar's excerpt can hold a registered
  * value. Copies, so the asker's array is left as it was. Fails closed by THROWING, so the call is never sent.

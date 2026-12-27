@@ -8,7 +8,7 @@
 // kept as they are and scrubbed at each exit, so a value registered later, and a row an older build stored, leave
 // scrubbed too.
 
-import { heldCut, scrubRegistry, type RegistrySub } from "../secret-registry";
+import { findSpans, heldCut, scrubRegistry, type RegistrySub } from "../secret-registry";
 import type { SessionSummary } from "./session-host";
 import { TASK_CAP } from "./session-title";
 
@@ -31,6 +31,35 @@ function cutHeld(text: string, subs: readonly RegistrySub[]): string {
     if (!mark && text.length !== TASK_CAP) return text;
     const body = text.slice(0, text.length - mark.length);
     return body.slice(0, heldCut(body, [], subs)) + mark;
+}
+
+/**
+ * A search's snippet as it leaves: the text around a match, cut at either end by the archive (`…`) and marked `«»` around
+ * each word found. No part of a registered value is in it, whichever side was cut: the marks are read past, an end that is
+ * part of a value is dropped, a snippet wholly inside one is withheld, and the marks go back unless a value lies across one.
+ * @param snippet the snippet as the archive made it
+ * @param subs the registry's substitutions
+ * @returns the snippet, or undefined when nothing of it may be shown
+ */
+export function snippetForEgress(snippet: string, subs: readonly RegistrySub[]): string | undefined {
+    const pre = snippet.startsWith("…") ? "…" : "", post = snippet.length > pre.length && snippet.endsWith("…") ? "…" : "";
+    const bare = (t: string): string => t.replace(/[«»]/g, "");
+    const forms = subs.map((s) => ({ ...s, find: bare(s.find) })).filter((s) => s.find);
+    const marks: { at: number; mark: string }[] = [];
+    let text = "";
+    for (const c of snippet.slice(pre.length, snippet.length - post.length)) { if (c === "«" || c === "»") marks.push({ at: text.length, mark: c }); else text += c; }
+    if ((pre || post) && text && forms.some((s) => s.find.length > text.length && s.find.includes(text))) return undefined;
+    let from = 0;
+    if (pre) {
+        for (const { find } of forms) for (let k = Math.min(find.length - 1, text.length); k > from; k--) if (text.startsWith(find.slice(find.length - k))) { from = k; break; }
+        for (const h of findSpans(text, forms)) if (h.start < from && from < h.end) from = h.end;
+    }
+    const to = Math.max(from, post ? heldCut(text, [], forms) : text.length);
+    const mask = (t: string): string => scrubRegistry(t, forms).text;
+    const inside = marks.filter((m) => m.at >= from && m.at <= to), whole = mask(text.slice(from, to));
+    const cuts = [from, ...inside.map((m) => m.at), to], parts = cuts.slice(1).map((end, i) => mask(text.slice(cuts[i], end)));
+    const shown = parts.join("") === whole ? parts.map((p, i) => p + (inside[i]?.mark ?? "")).join("") : whole;
+    return pre + shown + post;
 }
 
 /**
@@ -94,6 +123,7 @@ function holdsText(value: unknown, subs: readonly RegistrySub[] | null): boolean
 function scrubLeaves(value: unknown, path: string, subs: readonly RegistrySub[] | null, depth: number): unknown {
     if (typeof value === "string") {
         if (ROW_IDENTIFIERS.has(path)) return value;
+        if (path === "match.snippet" && subs) return snippetForEgress(value, subs);
         return subs ? scrubRegistry(cutHeld(value, subs), subs).text : undefined;
     }
     if (value == null || typeof value !== "object") return value;

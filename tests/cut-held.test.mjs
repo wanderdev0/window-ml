@@ -83,6 +83,51 @@ test("ENUMERATED: the title prompt made from a task cut at its cap holds no part
         const messages = titleMessages(`${"X".repeat(TASK_CAP - n)}${VALUE}`.slice(0, TASK_CAP));
         await bg.send({ type: "SESSION_TITLE", payload: { hash: `abcd020${n % 10}`, messages } }, { url: "chrome-extension://test/sidebar/sidebar.html" });
         const asked = bodies.at(-1)?.messages.find((m) => m.role === "user")?.content ?? "";
-        assert.ok(asked.endsWith("X".repeat(TASK_CAP - n)), `${n}: the prompt ends where the value began: ${JSON.stringify(asked.slice(-30))}`);
+        assert.ok(asked.endsWith(`${"X".repeat(TASK_CAP - n)}…`), `${n}: the prompt ends where the value began: ${JSON.stringify(asked.slice(-30))}`);
     }
+});
+
+// --- a utility call one of our own frames wrote: its quoted texts are read at their cuts ---
+
+/** A worker with one registered value, and `ask(sender, content)`: the user text the utility model got. */
+async function utility() {
+    const bodies = [];
+    const bg = loadBackground({
+        config: { chatUrl: "http://llm.test/api/chat/completions", apiKey: "sk-test", model: "m", apiFormat: "openai", utilityModel: "tiny" }, local: { [KEY]: LIST },
+        onFetch: (call) => { if (call.body?.messages) bodies.push(plain(call.body)); return whole({ content: "A summary" }); },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    return async (sender, content) => {
+        const had = bodies.length;
+        await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content }], extend: "utility", maxTokens: 32 } }, sender);
+        assert.equal(bodies.length, had + 1, "control: the model was asked");
+        return bodies.at(-1).messages.find((m) => m.role === "user").content;
+    };
+}
+const FRAME = { url: "chrome-extension://test/sidebar/sidebar.html" };
+
+test("ENUMERATED: a summary prompt quoting two cut texts holds no part of a value at either cut", T, async () => {
+    const ask = await utility();
+    for (let n = 1; n < VALUE.length; n++) {
+        const cut = `XX ${VALUE.slice(0, n)}…`;
+        assert.equal(await ask(FRAME, `Request:\n${cut}\n\nResult:\n${cut}`), "Request:\nXX …\n\nResult:\nXX …", `${n} characters kept`);
+    }
+});
+
+test("a frame's text keeps an ending with no cut mark, and a mark inside a line", T, async () => {
+    const ask = await utility();
+    for (const text of [`XX ${VALUE.slice(0, 6)}`, `XX ${VALUE.slice(0, 6)}… YY`, "XX…\nYY…"]) assert.equal(await ask(FRAME, text), text);
+});
+
+test("a page's own utility call is not told where a value begins: its text leaves as it came", T, async () => {
+    const ask = await utility();
+    const text = `XX ${VALUE.slice(0, 6)}…`;
+    assert.equal(await ask({ tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", frameId: 0 }, text), text);
+});
+
+test("an explained block's output is marked where it was cut, so the cut is read", async () => {
+    const { notesMessages } = await import("../src/sidebar/code/annotate.ts");
+    const said = (o) => notesMessages("python", "print(1)", o)[1].content.split("It produced:\n")[1];
+    assert.equal(said("X".repeat(601)), `${"X".repeat(599)}…`);
+    assert.equal(said("X".repeat(600)), "X".repeat(600));
 });
