@@ -271,6 +271,8 @@ const GENRES = {
             "task-ask-card.test.js",
             "task-ask-code-cut.test.mjs",
             "answer-hold.test.mjs",
+            "card-acted.test.mjs",
+            "person-field.test.mjs",
             "card-answer-covers.test.mjs",
             "sidebar-answer-covers.test.js",
             "shell-viewer-said.test.mjs",
@@ -371,6 +373,7 @@ const GENRES = {
         files: [
             "current-kept-names.test.mjs",
             "current-page-run.test.mjs",
+            "readonly-charges.test.mjs",
             "readonly-convert.test.mjs",
             "readonly-current.test.mjs",
             "readonly-dates.test.mjs",
@@ -520,6 +523,7 @@ const GENRES = {
     hub: {
         about: "the hub client (src/hub/): HPKE, seals, keyring, pairing, revocation, streams",
         files: [
+            "hub-chat-words.test.mjs",
             "hub-client.test.mjs",
             "hub-connection.test.mjs",
             "hub-host.test.mjs",
@@ -747,6 +751,7 @@ const GENRES = {
         "python-ctx-slot.test.mjs",
         "python-dialect-buffer-args.test.mjs",
         "python-dialect-callers.test.mjs",
+        "python-dialect-scan.test.mjs",
         "python-dialect-inside.test.mjs",
         "python-dialect-library-redteam.test.mjs",
         "python-dialect-library.test.mjs",
