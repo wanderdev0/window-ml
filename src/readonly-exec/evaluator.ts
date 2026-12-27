@@ -408,6 +408,8 @@ export class Evaluator {
         let n = 0, chars = 0;
         if (Array.isArray(v)) { n = v.length; for (const x of v) if (typeof x === "string") chars += x.length; }
         else if (isSet(v) || isMap(v)) n = (v as Set<unknown>).size;
+        // A page's proxy that throws when asked its prototype stops the call here, before the host is given it.
+        else if (typeof v === "object") isWritableTarget(v);
         // A table facade throws on a name it does not answer to, and lists its few members itself.
         if (LISTS_NAMES.has(key)) n = Math.max(n, Object.keys(v).length);
         else if ((key === "from" || key === "all" || key === "allSettled") && !isTable(v)) n = Math.max(n, Math.min(this.arrayLikeLength(v), MAX_COLLECTION));
