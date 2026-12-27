@@ -519,6 +519,7 @@ const WHY: Record<ExecReason, string> = {
     tasks: "it reads or ends tasks through ml.tasks",
     fs: "it reads the session's files through ml.fs",
     view: "it compiles views through ml.view",
+    "dynamic-tools": "it calls tools through ml.dynamicTools",
     pointer: "it reads pointer values",
     "kept-name": "it uses a name from an earlier exec",
     requested: "you asked for it",

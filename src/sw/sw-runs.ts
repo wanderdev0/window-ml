@@ -701,6 +701,18 @@ export const bufferReplay = (tabId: number, event: unknown): void => {
     pushReplay(buf, event, REPLAY_CAP);
 };
 
+/**
+ * Drop a deleted run's events from every replay ring, so a page that loads later rebuilds no card for it.
+ * @param runId the run
+ */
+export const forgetReplay = (runId: string): void => {
+    noTabReplay.delete(runId);
+    for (const [tabId, ring] of runReplayBuffer) {
+        const kept = ring.filter((e) => (e as { id?: unknown } | null)?.id !== runId);
+        if (kept.length) runReplayBuffer.set(tabId, kept); else runReplayBuffer.delete(tabId);
+    }
+};
+
 // KEEPING A RUN'S TAB. The browser discards a background tab under memory pressure (and, with Memory Saver on,
 // just for being in the background a while), which takes the document — and with it the toolset the run delegates
 // to — without any navigation to notice. `autoDiscardable: false` is the one hint Chrome offers, and a tab hosting

@@ -20,7 +20,7 @@ import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
 import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools, notTaken } from "../store";
 import type { Session, AgentStep, Status } from "../store";
-import { pretty, truncate, markdown, collapsedPreview, toolFailed } from "../format";
+import { pretty, truncate, markdown, collapsedPreview, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED, toolFailed } from "../format";
 import { sessionProfile } from "../model";
 import { cssDurationMs, useCloseAnimation } from "../use-close";
 import { IconChevron, IconWarn, IconCopy, IconCheck, IconIn, IconOut } from "../icons";
@@ -50,6 +50,7 @@ import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
 import { useHistoryPaint } from "./history-paint";
 import { deepestUserLine } from "../../python/py-format";
+import { STOPPED_SURVEY } from "../../agent/cut-call";
 import { StartAskCard, SiteWaitPrompt } from "../card/card-start";
 import { hostOf } from "../../agent-start";
 import { JsonNode, type JsonSchemaNode } from "./json-tree";
@@ -90,7 +91,7 @@ const slotOf = (label: string): "in" | "out" | undefined =>
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
  *  so a citation lands on the half it named. */
-export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args, limit }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown; limit?: StepLimit | null }) {
+export function IoBlock({ label, tip, preview, render, drawn, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args, limit }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; /** a view with no descriptor, drawn as the rendered one */ drawn?: ComponentChildren; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown; limit?: StepLimit | null }) {
     const [showRaw, setShowRaw] = useRawView();   // rendered by default when a descriptor targets this block
     // The capped, scrollable, FINDABLE cell wraps the RAW view of either slot — which is the view you go to
     // in order to search for a token, and the one with no structure of its own to cap it. It is also where an
@@ -110,11 +111,11 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
                 {/* The toggle is also rendered (DISABLED) while output is still streaming: the descriptor only
                     arrives when the step settles, and letting the row appear then pushed everything down — the
                     same jump as the live rail, vertically. `reserve` holds its space until it's usable. */}
-                {render || reserve
+                {render || drawn || reserve
                     ? <>
-                        <RawToggle raw={showRaw} onRaw={setShowRaw} disabled={!render}
-                            tips={render ? { rendered: "A debug visualisation for you — not shown to the model.", raw: "Exactly what the model sent/received. All it knows." } : { rendered: "Available once this step finishes.", raw: "Available once this step finishes." }} />
-                        {render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} args={args} /></ApprovalSurface.Provider>
+                        <RawToggle raw={showRaw} onRaw={setShowRaw} disabled={!render && !drawn}
+                            tips={render || drawn ? { rendered: "A debug visualisation for you — not shown to the model.", raw: "Exactly what the model sent/received. All it knows." } : { rendered: "Available once this step finishes.", raw: "Available once this step finishes." }} />
+                        {drawn && !showRaw ? <div data-cite={slotOf(label)}>{drawn}</div> : render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} args={args} /></ApprovalSurface.Provider>
                             /* RAW is shared by every tool and has no renderer-specific structure, so it
                                carries the DEFAULT anchor for the slot. A rendered view may declare a finer
                                one (python-in's code, python-out's value) and wins by being the visible
@@ -144,6 +145,16 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
  * @group card */
 export function ResumeResultMark() {
     return <div class="appr-note resume-result"><IconWarn /><span>No result: the run stopped while this call ran, and the resume told the model so. It may or may not have taken effect.</span></div>;
+}
+/** THE OUT OF A CALL THE PERSON STOPPED WHILE IT RAN: the lines it had printed under a heading that says the model was not given them, then what became of its result. The call itself may still be running.
+ * @gallery stopped with lines {"text":"SLEEP START\nrow 1 of 40\n"}
+ * @gallery stopped before it printed {}
+ * @group card */
+export function StoppedOut({ text, marks }: { text?: string; marks?: [number, number][] }) {
+    return <>
+        {text ? <><div class="io-sent">{STOPPED_CALL_PRINTED}</div><OutputCell text><SeenSplit text={text} marks={marks} /></OutputCell></> : null}
+        <div class="dim stopped-call">{STOPPED_CALL_NOTE}</div>
+    </>;
 }
 /** THE CALLS OF A CUT REPLY THAT NEVER STARTED, by tool name, one line. The names come from the model, so they are drawn as text and nothing else.
  * @gallery never started {"names":["fetch_url","<img src=x onerror=1>**bold**"]}
@@ -448,7 +459,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // Design A: a background-hosted call blocked on the human gate. Render approve/deny here — the
     // decision is made in this (extension-origin) iframe, unforgeable by the page. Needs the run hash +
     // the step seq to correlate; without them (a page-loop run) fall back to the plain pending view.
-    const awaiting = !!(ownGateWaiting(st) && !decided && hash && st.seq != null);
+    // Decided here only while that answer stands: a history sent again that still shows the gate waiting forgets it (`forgetUntakenAnswers`).
+    const awaiting = !!(ownGateWaiting(st) && hash && st.seq != null && !(decided && decidedSteps.has(stepKey(hash, st.seq))));
     // This gate's answer handed back as not taken (a nested ask's is the ask card's to say): the controls come back.
     const refusal = hash && st.seq != null ? notTaken.get(stepKey(hash, st.seq)) : undefined;
     const handedBack = refusal?.ask ? undefined : refusal;
@@ -609,7 +621,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
         ? <Dot {...taskDot} ts={st.ts} onOpen={dotOpens ?? undefined} onLook={readTasks} />
         : <Dot status={inFlight ? "pending" : toolFailed(st.result) ? "err" : "ok"} ts={st.ts} ms={st.toolMs}
             tip={inFlight && !cut && (awaiting || askWaiting) ? (awaiting ? "Waiting for your approval to run it." : "Running, and waiting for your answer to the command it started.") : undefined}
-            warn={cut ? (awaiting ? "The run ended before anyone answered, so this call never ran." : "The run ended before this call finished.") : undefined} />;
+            warn={cut ? (awaiting ? "The run ended before anyone answered, so this call never ran." : "The run ended before this call finished.") : st.stoppedMidCall && !inFlight ? `You stopped the run while this call was running.${st.result === STOPPED_SURVEY ? "" : " It may still be running."}` : undefined} />;
     // The rail is drawn on a gate held open too, STILL (it cannot be folded yet): the line is there through the whole approval and
     // becomes the control in place when the call is decided, instead of appearing under the click.
     const railed = focusMode.value;
@@ -649,7 +661,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                 {st.approval ? <ApprovalBadge approval={st.approval} /> : null}
                 {st.elements ? <span class="tt el-count">{st.elements} el<span class="tt-pop wrap" role="tooltip">DOM nodes returned (reach them in the console via onStep).</span></span> : null}
                 {issues ? <span class="arg-warn" {...cursorTipPlain(visibleControls(issues.join("; ")))}><IconWarn />{issues.length}</span> : null}
-                {!open ? <span class="astep-preview">{cut ? <span class="dim">{awaiting ? "never ran" : "never finished"}</span> : awaiting || askWaiting ? <span class="dim">needs approval</span> : gateOnComputer(st) ? <span class="dim">{GATE_ON_COMPUTER}</span> : inFlight ? (st.streamOutput ? <span class="astep-livepreview">{collapsedPreview(st.streamOutput).text}</span> : <span class="dim">running…{limit ? null : <RunningFor since={st.ts} />}</span>) : collapsedPreview(st.result || "").text}</span> : null}
+                {!open ? <span class="astep-preview">{cut ? <span class="dim">{awaiting ? "never ran" : "never finished"}</span> : st.stoppedMidCall && !inFlight ? <span class="dim">stopped</span> : awaiting || askWaiting ? <span class="dim">needs approval</span> : gateOnComputer(st) ? <span class="dim">{GATE_ON_COMPUTER}</span> : inFlight ? (st.streamOutput ? <span class="astep-livepreview">{collapsedPreview(st.streamOutput).text}</span> : <span class="dim">running…{limit ? null : <RunningFor since={st.ts} />}</span>) : collapsedPreview(st.result || "").text}</span> : null}
                 {/* Outside the preview, which a narrow row ellipsises, the reading view hides, and streamed output fills: a figure with
                     a limit is always here, a plain elapsed time only for the reading view. */}
                 {!open && inFlight && !awaiting && !askWaiting && !gateOnComputer(st) ? <span class={`astep-time${limit ? " always" : ""}`}><RunningFor since={st.ts} limit={limit} /></span> : null}
@@ -690,7 +702,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                            an approval gate is the step's time and none of the machine's work. Live, it ticks
                            from when the step started, which is the difference between "slow" and "stuck". */
                         live={inFlight} ranMs={st.toolMs} ranSince={st.ts} limit={limit} lineMap={inMap} remoteMs={st.remoteMs}
-                        preview={inFlight ? (st.streamOutput ? inlineText(st.streamOutput) : "running…") : inlineText(st.result || "")} render={outRender}
+                        preview={inFlight ? (st.streamOutput ? inlineText(st.streamOutput) : "running…") : st.stoppedMidCall ? "stopped" : inlineText(st.result || "")} render={outRender}
+                        drawn={st.stoppedMidCall && !inFlight ? <StoppedOut text={st.streamOutput} marks={st.streamMarks} /> : undefined}
                         raw={inFlight
                             ? (st.streamOutput != null
                                 // LIVE tool output (ctx.stream — console.log / print) filling in Jupyter-style while it runs.

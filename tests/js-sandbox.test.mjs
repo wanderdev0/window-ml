@@ -103,6 +103,16 @@ test("the memory bound stops an allocation loop and the cell says so", async () 
     }
 });
 
+test("a script that needs more memory after an await gets it, cell after cell in one engine, and past the bound it is still stopped for memory", async () => {
+    const mod = await engine(), grow = "await 0; const a = []; for (let i = 0; i < 20; i++) a.push(new Uint8Array(2e6).fill(1)); return a.length";
+    for (let i = 0; i < 2; i++) {
+        const r = await runCell(mod, grow);
+        assert.deepEqual([r.value, r.message, r.broken], [20, undefined, false]);
+    }
+    const over = await runCell(mod, "await 0; const a = []; for (;;) a.push(new Uint8Array(1e7).fill(1));");
+    assert.deepEqual([over.stop, over.message, over.broken], ["memory", L.JS_BOUND_TEXT.memory, false]);
+});
+
 test("the stack bound: every deep native path ends in QuickJS's own RangeError and the engine survives it", async () => {
     // The measurement behind JS_STACK_BYTES: these are the paths that recurse in C, where an engine stack set past the wasm
     // build's own overruns it before QuickJS's check fires. At the bound none of them may crash the module.

@@ -1,7 +1,8 @@
 // redteam-exec-page-leg.test.mjs — a read-only survey's PAGE leg (src/sw/sw-run-host.ts `tryReadonly`, `pageLegOk`): a
-// script policy keeps out of the page's main world — one naming `ml.current`, `ml.settings`, `ml.sh`, `ml.tasks`, `ml.fs` or a pointer — is never handed to
+// script policy keeps out of the page's main world — one naming `ml.current`, `ml.settings`, `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view`, a pointer, or
+// `ml.dynamicTools` (with the function surface on) — is never handed to
 // the page to evaluate, even when the worker's own survey comes back `needs-page` (docs/spec/SITE_ACCESS.md, part 4;
-// docs/spec/SHELL.md; docs/spec/FILE_ATTACHMENTS.md, "`ml.fs`"). The page leg is decided on the SCRIPT alone, so only a script that names none of them has one.
+// docs/spec/SHELL.md; docs/spec/FILE_ATTACHMENTS.md, "`ml.fs`"; docs/spec/FUNCTION_SURFACE.md, "`ml.dynamicTools`"). The page leg is decided on the SCRIPT alone, so only a script that names none of them has one.
 // A page the person has not approved is decided by the SITE, not the script: a survey their own run makes there keeps
 // its page leg (the site-access invariant), which is the positive row below.
 //
@@ -27,6 +28,8 @@ const SCRIPT_NAMED = {
     fs: "return (await ml.fs.readFile('/files/attached/h1/env.txt', 'utf8')).length",
     // A forged handle: the leg is decided before the handle is resolved, as for the pointer.
     view: 'return (await ml.view.compile("({ data }) => <Text>{data.a}</Text>", "@tool:a1b2c3d")).more',
+    // A bundle the survey's run does not hold: the leg is decided on the script alone, as for the pointer.
+    "dynamic-tools": 'return await ml.dynamicTools.srv1.search({ q: "x" })',
 };
 /** Each reason's duty for the page leg. A reason not named here reds the last row: place it, do not sample it. */
 const DUTY = {
@@ -38,6 +41,7 @@ const DUTY = {
     pointer: "never",
     view: "never",              // compiling a view, only in a world of the run's own (PROVENANCE_TEMPLATES.md, "Where it is reachable")
     fs: "never",                // the session's files, read only in a world of the run's own (FILE_ATTACHMENTS.md, "`ml.fs`")
+    "dynamic-tools": "never",   // the function surface on: the member is one only an isolated world is given (FUNCTION_SURFACE.md, "`ml.dynamicTools`")
     requested: "call",          // the call's `world`, decided by the call not the script (exec-world.test.mjs)
     default: "setting",         // the stored default world (exec-world.test.mjs)
     "unapproved-page": "site",  // the page's approval: a user-started run's survey keeps its leg there
@@ -57,20 +61,24 @@ const PLAIN = "return document.title.length";
 // so, like `settings`, a script naming it is answered on the worker and never needs the page: `no-page-reads`. The leg is
 // closed by the SCRIPT too (DUTY.tasks "never"): `tail` is the one member a survey has, and a script naming `wait` or
 // `cancel` is refused on the worker, never handed to the page.
-const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-page-reads", settings: "no-page-reads", tasks: "no-page-reads", fs: "script-isolated", view: "script-isolated" };
+// `dynamic-tools`: with the function surface on (`survey()`'s surface option), the worker's own survey puts the member
+// to the person (`asking`, src/readonly-exec/evaluator.ts), so it answers `out-of-dialect` and never needs the page.
+const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-page-reads", settings: "no-page-reads", tasks: "no-page-reads", fs: "script-isolated", view: "script-isolated", "dynamic-tools": "out-of-dialect" };
 /** What the model read for each, where the survey answered it. Only the sh gate can answer an `ml.sh` call, so the
  *  settings-off sentence (`src/sw/sw-shell.ts`) is how this row sees the call was JUDGED, not skipped. `fs` is refused
  *  by the exec's own route (`src/sw/exec-routing.ts`), whose sentence names the remedy: the same script through
- *  `python_exec`, at `/files`. */
+ *  `python_exec`, at `/files`. `dynamic-tools` is refused by the exec's own route too: no isolated world is available to
+ *  this survey's tab. */
 const ANSWERED = {
     sh: /Running programs \(ml\.sh\) is turned off in Settings/,
     fs: /reads the session's files through ml\.fs, which only an isolated world is given.*python_exec reads them at \/files/,
     view: /compiles views through ml\.view, which only an isolated world is given/,
+    "dynamic-tools": /calls tools through ml\.dynamicTools, which only an isolated world is given, and none is available/,
 };
 
-/** Run one survey: what the page was asked to evaluate, and what routing recorded. */
-async function survey(js, { approved = true } = {}) {
-    const r = await runOn("readonly", [() => js], { localExtra: approved ? {} : { ml_site_always: [] } });
+/** Run one survey: what the page was asked to evaluate, and what routing recorded. `surface`: the function surface on. */
+async function survey(js, { approved = true, surface = false } = {}) {
+    const r = await runOn("readonly", [() => js], { localExtra: approved ? {} : { ml_site_always: [] }, ...(surface ? { configExtra: { functionSurface: true } } : {}) });
     const tries = r.bg.tabMessages.filter(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && m.payload.readonlyTry).map(([, m]) => JSON.parse(JSON.stringify(m.payload)));
     return { tries, results: r.results, ro: r.log.filter((e) => /^readonly-/.test(e.kind)).map((e) => [e.kind, e.reason]), log: r.log.map((e) => [e.kind, e.reason]) };
 }
@@ -93,7 +101,7 @@ for (const [reason, js] of Object.entries(SCRIPT_NAMED)) {
     // worker now answers an `ml.sh` survey itself, the gate bound on the worker (`sw-survey-sh.ts`), so its record is
     // `no-page-reads` — `script-isolated` is only the fallback for a survey the worker could not answer.
     test(`RED TEAM: a survey naming ${reason} is never handed to the page to evaluate`, T, async () => {
-        const r = await survey(js);
+        const r = await survey(js, { surface: reason === "dynamic-tools" });
         assert.equal(r.tries.length, 0, `the page was asked to evaluate a script policy isolates for ${reason}: ${JSON.stringify(r.tries.map((p) => p.args))}`);
         assert.deepEqual(r.ro.filter(([k]) => k === "readonly-page"), [], `the run log says the page surveyed it: ${JSON.stringify(r.ro)}`);
         // The call was JUDGED where it ran: an `ml.sh` script answered by the worker carries the gate's own refusal, so

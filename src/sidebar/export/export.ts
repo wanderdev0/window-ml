@@ -23,7 +23,7 @@ import { exportedAsks, offeredToolsOf, serializeSessionJson } from "./export-jso
 import { answeredByPolicy, taskAskLine, taskAskLook } from "../../task-asks";
 import type { HeldTaskAsk } from "../../task-asks";
 import type { Session, AgentStep } from "../store";
-import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate } from "../format";
+import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED } from "../format";
 import { promptLine, type PromptDisplay } from "../../contract/contract-run";
 import { sentAsIsNames } from "../transcript/turn-scan";
 import { fileSummary } from "../../attached-files";
@@ -693,11 +693,16 @@ function writeAgent(s: Session, d: Sink): void {
             if (lk.prompt) d.details("prompt sent", () => d.code(lk.prompt as string));
             if (lk.output) d.code(lk.output);
         }
-        if (st.result != null && st.result !== "") d.block("Out", st.result);
+        if (st.stoppedMidCall) {
+            // What the person saw it print, apart from what the model read (the raw block).
+            if (st.streamOutput) d.block(STOPPED_CALL_PRINTED, st.streamOutput);
+            d.note(STOPPED_CALL_NOTE);
+            if (st.result) d.details("Out · raw (as the model saw it)", () => d.block("", st.modelResult ?? st.result!));
+        } else if (st.result != null && st.result !== "") d.block("Out", st.result);
         else if (st.elements != null) d.inline("Out", `${st.elements} element(s)`);
         // The AGENTS raw-view rule: when the model was fed MORE than the clean Out (an appended `@tool:<id>`
         // token line), the exact text it saw must stay recoverable — a collapsed disclosure beside the clean Out.
-        if (st.modelResult && st.modelResult !== st.result) d.details("Out · raw (as the model saw it)", () => d.block("", st.modelResult!));
+        if (!st.stoppedMidCall && st.modelResult && st.modelResult !== st.result) d.details("Out · raw (as the model saw it)", () => d.block("", st.modelResult!));
         stepEditsBlock(st, d);
         // The result above is the line the RESUME gave the model, not the tool's: said beside it, with the calls that never started.
         if (st.resumeResult) d.note(RESUME_RESULT_NOTE);

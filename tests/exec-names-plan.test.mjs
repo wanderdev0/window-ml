@@ -99,7 +99,7 @@ test("a kept name sends an exec to the isolated world, or it is refused; it neve
     for (const world of [undefined, "page", "isolated"]) for (const defaultWorld of ["page", "isolated"]) for (const iso of [both, none, { userScripts: false, cdp: true }])
         for (const approved of [true, false]) for (const src of [js, "rows + @tool:abc1234", "ml.sh.run(rows)"])
             assert.notEqual(routeExec(src, approved, iso, { keptName, world, defaultWorld }).where, "main", JSON.stringify([src, world, defaultWorld, iso, approved]));
-    assert.equal(surveyMayEnterPage(js, keptName), false);
+    assert.equal(surveyMayEnterPage(js, false, keptName), false);
     assert.equal(surveyMayEnterPage(js), true);
 });
 
