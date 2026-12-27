@@ -144,7 +144,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .vram > .vram-headbox > .vram-head > .rc-scope { flex-shrink: 0; }
 /* The slot is as wide as the chip's longest label, a range as long as the history ("44m 59s"), and the chip fills it. */
 .vram > .vram-headbox .vram-zoomslot { display: flex; flex: 0 0 auto; width: 5.4em; margin-right: -2px; }
-.vram > .vram-headbox .vram-zoomslot > .vram-zoom { flex: 1; margin-right: 0; padding-inline: 2px; white-space: nowrap; }
+.vram > .vram-headbox .vram-zoomslot > .vram-zoom { flex: 1; justify-content: center; margin-right: 0; padding-inline: 2px; white-space: nowrap; }
 /* The space between items is the line's gap, which is not drawn at a line's end or start: the switch ends at the
    panel's edge when the group wraps, and the group starts at the figure's. */
 .vram > .vram-headbox .vram-controls { display: flex; align-items: center; gap: 4px; }
