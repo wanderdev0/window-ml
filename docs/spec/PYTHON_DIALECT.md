@@ -215,7 +215,7 @@ so a method a later Python adds fails there until someone sorts it.
 type that reads its whole receiver or argument (`find`, `split`, `replace`, `join`, `lower`, `list.index`,
 `set.update`, …) spends steps in proportion to that length, and one whose result is as long as an argument says (`center`,
 `zfill`, `int.to_bytes`, …) in proportion to that. Such a size may be an `int`, a numpy integer or a zero-dimensional numpy
-array of one; a value of any other type that converts to a whole number asks. `range.index` and `range.count` are charged only for a value that is no
+array holding an integer; a value of any other type that converts to a whole number asks. `range.index` and `range.count` are charged only for a value that is no
 int, which Python looks for number by number. How many characters or items one step pays for is measured
 per method (`SCAN_ITEMS_PER_STEP`, `src/python/python-dialect-scan.ts`). A search is also charged for the characters of
 the needle CPython compares at each place, and `replace` for the text it writes. Only a direct call can be charged, so the same

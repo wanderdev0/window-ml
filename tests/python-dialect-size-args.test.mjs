@@ -36,13 +36,13 @@ const SIZED = Object.entries(NUMBERS).filter(([, at]) => at[1] === "size").map((
 /** The checks over a recording gate. `price(m, *args)` is [steps charged, "" or why it asks]; `Spy` records its `__index__`. */
 const HARNESS = /* python */ `
 import itertools, json, sys, types
-import numpy as np
+import numpy as np, pandas as pd
 class _Asked(Exception): pass
 _paid, _found = [], {}
 _gate = types.SimpleNamespace(charge=_paid.append, allow_kind=lambda *a: None, allow_dynamic=lambda *a: None,
                               allow_call=lambda f, fresh, check: _found.__setitem__(f, check))
 _ml_scans(_gate, types.SimpleNamespace(NotInDialect=_Asked), {})
-RECV = {"str": "a\\tb", "bytes": b"a\\tb", "int": 7, "bool": True, "list": [1, 2, 3], "tuple": (1, 2, 3)}
+RECV = {"str": "a\\tb", "bytes": b"a\\tb", "int": 7, "bool": True, "list": [1, 2, 3], "tuple": (1, 2, 3), "set": {1}, "frozenset": frozenset([1])}
 def method(m):
     t, n = m.split(".")
     return getattr({"str": str, "bytes": bytes, "int": int, "bool": bool, "list": list, "tuple": tuple, "dict": dict, "set": set, "frozenset": frozenset, "range": range}[t], n)
@@ -134,7 +134,7 @@ for (const m of SIZED) {
         assert.deepEqual(get(`[spied.clear(), price("${m}", Lies(${BIG}))[1], answer("${m}", Lies(50)) == answer("${m}", 50), len(spied)]`), [null, "", true, 0]);
     });
     row(`${m}: a value with no __index__ costs no more than none, and the method raises TypeError`, () => {
-        for (const v of ["2.5", "'a'", "None", "[1]", "np.float64(3)"])
+        for (const v of ["2.5", "'a'", "None", "[1]", "np.float64(3)", "np.bool_(True)"])
             assert.deepEqual(get(`[price("${m}", ${v}) == price("${m}", 0), answer("${m}", ${v})]`), [true, "TypeError"], v);
     });
     row(`${m}: any other type that has __index__ asks, and its __index__ is not run`, () => {
@@ -144,7 +144,7 @@ for (const m of SIZED) {
         }
     });
     row(`${m}: an array numpy will not convert costs no more than none and raises, an object it holds left alone`, () => {
-        for (const v of ["np.array([1, 2])", "np.array([[3]])", "np.array(2.5)", "held(Spy())", "held(5)"])
+        for (const v of ["np.array([1, 2])", "np.array([[3]])", "np.array(2.5)", "np.array(True)", "held(Spy())", "held(5)"])
             assert.deepEqual(get(`[spied.clear(), price("${m}", ${v}) == price("${m}", 0), answer("${m}", ${v}), len(spied)]`).slice(1), [true, "TypeError", 0], v);
     });
 }
@@ -174,6 +174,18 @@ row("a bound of any kind never costs less than the same plain number", () => {
     }
 });
 
+// --- a stated limit: an array's items are not charged ---
+
+/** The charged methods that take the items of an argument. */
+const TAKES = ["list.extend", "str.join", "set.update", ...["difference", "intersection", "symmetric_difference"].flatMap((m) => [`set.${m}`, `set.${m}_update`]),
+    ...["isdisjoint", "issubset", "issuperset", "union"].map((m) => `set.${m}`), ...SCAN_METHODS.frozenset.map((m) => `frozenset.${m}`)];
+
+// pin: an array, a Series and an Index are read through an iterator, which docs/spec/PYTHON_DIALECT.md states is not charged by length.
+for (const [kind, made] of Object.entries({ array: "np.arange(N)", Series: "pd.Series(np.arange(N))", Index: "pd.Index(np.arange(N))" }))
+    row(`an ${kind} given to a method that takes its items costs what an empty one costs`, () => {
+        for (const m of TAKES) assert.deepEqual(get(`price("${m}", ${made.replace("N", "100000")})`), get(`price("${m}", ${made.replace("N", "0")})`), m);
+    });
+
 // --- in a cell ---
 
 const text = (ns, k) => { const v = ns.get(k); return v === undefined || v === null ? "" : String(v); };
@@ -192,4 +204,10 @@ row("a size of each kind runs in a cell, and a loop of large ones asks when the 
         assert.deepEqual(await once(code(5, 1)), { ask: "", err: "", ran: "5" }, `${call} ${v}`);
         assert.match((await once(code(5000000, 400))).ask, /step budget/, `${call} ${v}`);
     }
+});
+
+// pin: the same stated limit, in a cell.
+row("an array, a Series and an Index given to extend, set.update and join run", async () => {
+    const r = await once('import numpy as np\nimport pandas as pd\ndf = pd.DataFrame({"a": ["x", "y"]}, index=["p", "q"])\nout = [len(set([0]).union(np.array([0, 1, 2, 3, 4])))]\nd = set(["x"])\nx = []\nfor v in [np.array(["m", "n"]), df["a"], df.index]:\n    x.extend(v)\n    d.update(v)\n    out.append(",".join(v))\n[*out, len(x), len(d)]');
+    assert.deepEqual([r.ask, r.err, JSON.parse(r.ran || "null")], ["", "", [5, "m,n", "x,y", "p,q", 6, 6]]);
 });
