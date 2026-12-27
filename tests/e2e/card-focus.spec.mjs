@@ -184,14 +184,23 @@ test("the card names the shortcut in one line of its header, however long the ke
     const p = await taken();
     const line = p.card().locator(".card-head .appr-keys");
     await expect(line).toBeVisible();
-    for (const name of ["", "Alt+Space", "Ctrl+Shift+Space"]) {
-        const at = await line.evaluate((el, name) => {
+    // The widened letters stand in for a system whose font is wider than this one's.
+    for (const [name, wider] of [["", 0], ["Alt+Space", 0], ["Ctrl+Shift+Space", 0], ["Ctrl+Shift+Space", 1.5]]) {
+        const at = await line.evaluate((el, [name, wider]) => {
             const head = el.closest(".card-head"), title = head.querySelector(".card-head-txt"), h = el.getBoundingClientRect().height;
-            if (name) el.querySelector("kbd").textContent = name;
-            const r = el.getBoundingClientRect(), x = head.querySelector(".card-x").getBoundingClientRect();
-            return { tall: r.height === h, clear: r.right <= x.left && x.right <= head.getBoundingClientRect().right, title: title.scrollWidth <= title.clientWidth };
-        }, name);
-        expect(at, name || "as bound here").toEqual({ tall: true, clear: true, title: true });
+            head.style.letterSpacing = `${wider}px`;
+            const kbd = el.querySelector("kbd");
+            if (name) kbd.textContent = name;
+            // Unrounded: a title a sliver too narrow is already drawn with dots.
+            const shown = title.getBoundingClientRect().width;
+            title.style.flexShrink = 0;
+            const whole = title.getBoundingClientRect().width;
+            title.style.flexShrink = "";
+            const r = el.getBoundingClientRect(), k = kbd.getBoundingClientRect(), x = head.querySelector(".card-x").getBoundingClientRect();
+            return { tall: r.height === h, clear: r.right <= x.left && x.right <= head.getBoundingClientRect().right, title: shown >= whole,
+                key: k.left >= r.left && k.right <= r.right && k.top >= r.top && k.bottom <= r.bottom };
+        }, [name, wider]);
+        expect(at, `${name || "as bound here"}, ${wider}px wider letters`).toEqual({ tall: true, clear: true, title: true, key: true });
     }
     expect(await line.evaluate((el) => el.getBoundingClientRect().height < 2 * parseFloat(getComputedStyle(el).fontSize)), "one line").toBe(true);
     await actOn(p);

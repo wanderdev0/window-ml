@@ -77,7 +77,7 @@ export function CardKeysLine() {
     return (
         <>
             <span class="appr-said" role="status">{key ? `Approval needed. Press ${key} to answer with the keyboard.` : "Approval needed."}</span>
-            {key && !cardActed.value ? <span class="appr-keys" aria-hidden="true"><kbd class="kb">{key}</kbd> to use keys</span> : null}
+            {key && !cardActed.value ? <span class="appr-keys" aria-hidden="true"><kbd class="kb">{key}</kbd><span>to use keys</span></span> : null}
         </>
     );
 }

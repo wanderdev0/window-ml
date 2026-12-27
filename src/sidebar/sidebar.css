@@ -3001,9 +3001,11 @@ html[data-surface="card"] ::-webkit-scrollbar-thumb:hover { background: var(--pa
 /* the APPROVAL footer stacks (an optional grant note above the button row); the composer footer stays a row. */
 .card-foot-appr { flex-direction: column; }
 .card-foot-row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
-/* The key that brings the person to the card, at the row's other end; and the same said to a screen reader. */
 /* The line in a waiting approval card's header naming the shortcut that brings the keyboard to it: one line, however long the key's name. */
-.appr-keys { flex: none; color: var(--fg-dim); font-size: .84em; white-space: nowrap; }
+/* With too little room for the title, the words after the key drop to a second line, which is not drawn: the key stays whole. */
+.appr-keys { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 1em .3em; flex: 0 1000000 auto; min-width: min-content; height: 17px; overflow: hidden; color: var(--fg-dim); font-size: .84em; white-space: nowrap; }
+.appr-keys > .kb { line-height: 11px; }
+.appr-keys > span { line-height: 17px; }
 /* A key's hint on an answer button, kept in its place while the key does not work, so that no answer moves. */
 .appr-btn .kb.off { visibility: hidden; }
 /* What a screen reader is told when an approval card appears: read, never seen. */
