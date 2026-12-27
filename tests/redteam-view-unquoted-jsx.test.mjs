@@ -305,28 +305,39 @@ test("RED TEAM: the worker read-only survey gives the unquoted form exactly the 
     assert.deepEqual([dead.kind, dead.result], ["answered", "2"], "a script the dialect can answer is answered; the rewrite adds nothing");
 });
 
-test("HOST: with autoApproveReadonly on, the unquoted form asks the person exactly where the string form asks, never less", HT, async () => {
-    // guards: src/sw/sw-run-host.ts / sw-readonly.ts evalReadonlyInWorker; src/readonly-exec/policy.ts ML_READONLY_METHODS
+test("HOST: with autoApproveReadonly on, the unquoted form is answered where the string form is, and asks the person exactly where it asks", HT, async () => {
+    // guards: src/sw/exec-source.ts TEMPLATE_AS_STRING_NOTE; src/sw/sw-view-exec.ts the worker's survey; src/sw/exec-routing.ts
     const jsx = `const r = await ml.view.compile(${T}, "@tool:$ID"); return [!!r.view, r.errors ?? null];`;
     const quoted = `const r = await ml.view.compile(${Q}, "@tool:$ID"); return [!!r.view, r.errors ?? null];`;
+    // compiling alone is the worker's own survey's work: neither form asks, the note follows the unquoted result
     const collected = [];
     const r = await over([
         (id) => jsx.replace("$ID", id),
         (id) => quoted.replace("$ID", id),
         () => `return 1 + 1;`,
-    ], { configExtra: { autoApproveReadonly: true }, onApproval: (ev) => { collected.push(ev); return true; } });
+    ], { configExtra: { autoApproveReadonly: true }, onApproval: (ev) => { if (ev.tool === "exec") collected.push(ev); return true; } });
     const results = r.results.map(String);
-    assert.match(results[0], /^\[true,null\]/, results[0]);
-    assert.equal(results[0].replace(`${TEMPLATE_AS_STRING_NOTE}\n`, ""), results[1], "apart from the note the two results are the same");
+    assert.equal(results[0], `[true,null]\n\n${TEMPLATE_AS_STRING_NOTE}`, results[0]);
+    assert.equal(results[1], "[true,null]", "the string form carries no note");
     assert.equal(results[2], "2", "the control is auto-approved");
-    const execCards = collected.filter((c) => c.tool === "exec");
-    assert.equal(execCards.length, 2, "the unquoted form and the string form each ask once; the control asks nobody");
-    assert.equal(execCards[0].renderIn.text, execSource(execCards[0].arguments.js, true).code);
-    assert.equal(execCards[0].renderIn.note, NOTE_IN);
-    assert.equal(execCards[1].renderIn.note, undefined);
-    assert.equal(execCards[1].renderIn.text, execSource(execCards[1].arguments.js, true).code);
-    const iso = r.log.filter((l) => l.kind === "exec-isolated").map((l) => [l.reason, l.detail?.how]);
-    assert.deepEqual(iso, [["view", "userScripts"], ["view", "userScripts"]], "both forms route to the isolated world for the same reason");
+    assert.equal(collected.length, 0, "the survey answers both forms; nobody is asked");
+    assert.deepEqual(r.log.filter((l) => l.kind === "readonly-worker").map((l) => l.reason), ["no-page-reads", "no-page-reads", "no-page-reads"]);
+    // a script that leaves the dialect still asks the person, in both forms, one card each and the same route
+    const leaves = (op, id) => `const r = await ml.view.compile(${op}, "@tool:${id}"); return [!!r.view, document.title];`;
+    const seen = {};
+    for (const [form, op] of [["unquoted", T], ["quoted", Q]]) {
+        const cards = [];
+        const lr = await over([(id) => leaves(op, id)], { configExtra: { autoApproveReadonly: true }, onApproval: (ev) => { if (ev.tool === "exec") cards.push(ev); return true; } });
+        assert.equal(cards.length, 1, `${form}: a script that reads the page asks once`);
+        assert.equal(cards[0].renderIn.note, form === "unquoted" ? NOTE_IN : undefined, `${form}: the card's note`);
+        assert.equal(cards[0].renderIn.text, execSource(cards[0].arguments.js, true).code, `${form}: the card shows the script`);
+        assert.deepEqual(lr.log.filter((l) => /^readonly-worker$/.test(l.kind)).map((l) => l.reason), ["script-isolated"], `${form}: the survey stopped at the page read`);
+        const iso = lr.log.filter((l) => l.kind === "exec-isolated").map((l) => [l.reason, l.detail?.how]);
+        assert.deepEqual(iso, [["view", "userScripts"]], `${form}: the approved exec routes to the isolated world for the same reason`);
+        seen[form] = String(lr.results[0]).replace(`\n\n${TEMPLATE_AS_STRING_NOTE}`, "").replace(/\n+\(Ran in an isolated world/, " (Ran in an isolated world");
+    }
+    assert.equal(seen.unquoted, seen.quoted, "apart from the note the two forms get the same answer");
+    assert.match(seen.quoted, /^Error: /);
 });
 
 test("HOST: with no isolated world both forms are refused with the same answer; neither runs", HT, async () => {
