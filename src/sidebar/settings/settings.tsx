@@ -146,10 +146,10 @@ const ELECTRICITY_MODE_WORDS: Record<NonNullable<MlConfig["electricityMode"]>, s
 
 /** What each label-matching metric compares, shown under the field for the chosen one. */
 const LABEL_MATCH_WORDS: Record<LexicalMetric, string> = {
-    hybrid: "hybrid — trigram + word overlap (default)",
-    tokenset: "tokenset — word overlap only",
-    trigram: "trigram — character level",
-    edit: "edit — Levenshtein (for comparison)",
+    hybrid: "Hybrid: letter groups and shared words together.",
+    tokenset: "Word overlap: how many words the two names share, in any order.",
+    trigram: "Trigram: how many three-letter groups the two names share.",
+    edit: "Edit distance: how many letters must change to turn one name into the other.",
 };
 
 /** Add or remove one entry, without duplicates. */

@@ -321,6 +321,28 @@ test("phone, 340px: the warning about sites that approve their own actions is dr
     } finally { await ext.close(); }
 });
 
+// --- a folded text is read by opening its fold ---
+
+test("phone, 390px: each folded text of the settings is closed at first and is drawn whole once its fold is opened", async () => {
+    const { ext, page } = await open(TOUCH, { width: 390, height: 844 });
+    try {
+        await page.evaluate(() => document.querySelectorAll("details.set-section").forEach((d) => { d.open = true; }));
+        for (const [section, name, text] of [
+            ["whitelist", "How a site is matched", "Each scheme and port is its own site."],
+            ["manifests", "Details", "Without one, every call asks."],
+            ["libraries", "Details", "it adds an import, never a permission"],
+        ]) {
+            const box = page.locator(`[data-section="${section}"]`), fold = box.getByRole("button", { name }), body = box.locator(".disc-body").first();
+            await expect(fold, section).toHaveAttribute("aria-expanded", "false");
+            await expect.poll(() => body.evaluate((e) => e.getBoundingClientRect().height), section).toBe(0);
+            await fold.click();
+            await expect(fold, section).toHaveAttribute("aria-expanded", "true");
+            await expect(body, section).toContainText(text);
+            await expect.poll(() => body.evaluate((e) => { const h = e.getBoundingClientRect().height; return h > 40 && e.scrollHeight - h < 1; }), section).toBe(true);
+        }
+    } finally { await ext.close(); }
+});
+
 // --- the visible labels of the add and filter fields ---
 
 test("phone, 390px: each added label is nearer to its own field than to what is above it", async () => {
