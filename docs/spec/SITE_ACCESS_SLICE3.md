@@ -192,7 +192,6 @@ This block goes at the top of the popup and shows only when something is waiting
 | Reason line, when there is one | The site says: “{reason}” (escaped, cut at 200 characters and never inside a character, shown in the quote style). The reason is stored as sent; each place that draws it shows a control, direction or invisible character as a visible `⟨U+202E⟩` mark |
 | Checkbox, when agents were asked (Q12, unticked) | Let it start agents too. Each start asks you. |
 | Buttons | Allow until browser restarts · Always allow · Deny |
-| Tooltip on Allow until browser restarts (popup only) | Allowed until the browser restarts |
 | Tooltip on Deny | Refuse it, and stop it asking. Undo in DevTools Settings → Permissions. |
 | Age, dim | Asked {relative time} · expires in {days} days |
 

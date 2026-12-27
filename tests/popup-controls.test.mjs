@@ -621,7 +621,6 @@ test("popup: every control that had a tooltip still has one, in the panel's", as
         [el(p, "refreshVram"), "Refresh VRAM usage"],
         [radio(p, "access", "session"), "Allow until browser restarts"],
         [el(p, "siteDeny"), "Refuse it, and stop it asking"],
-        [button("Allow until browser restarts"), "Allowed until the browser restarts"],
         [button("Deny"), "Refuse it, and stop it asking. Undo in DevTools Settings → Permissions."],
     ]) assert.equal(await tipOf(p, find), tip);
     sameNode(p.doc.querySelector("[title]"), null, "no browser tooltips");
