@@ -135,7 +135,8 @@ object above: the step keeps it as its own `names`, and no page and no model is 
   there and may have gaps (a cell refused inside and then approved started twice).
 - **One check, dropped whole.** `stepNames` (`src/session/step-names.ts`) reads it before the service worker sends it and
   again in the panel, so a record from a hub, a stored session or an import passes the same check: the bounds above, no
-  other key (a position included), and every name an identifier that occurs in the source the step stores. A record that
+  other key (a position included), and every name an identifier that occurs in the source the step stores. A name is
+  checked against the words of the step's stored source, not against what the cell bound. A record that
   fails is dropped whole, not trimmed. A secret the scrub masked in the stored source takes the record with it when a name
   of the record was masked: that cell has no links.
 - **A detached cell's record arrives after its step is final**, by one worker-only event, `agent-step-names`
