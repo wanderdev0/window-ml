@@ -70,6 +70,13 @@ await ml.sh.run([deep[0][0][0][0]])`), [
     ]);
 });
 
+test("a key equal to the index but of another type gives nothing for the subscript, though Python finds it", { skip }, async () => {
+    assert.deepEqual(await kept(`d, e, f = {True: "t"}, {1.0: "f"}, {1: "i"}
+await ml.sh.run([d[1]])
+await ml.sh.run([e[1]])
+await ml.sh.run([f[1]])`), [{ d: '{True: "t"}' }, { e: '{1.0: "f"}' }, { "f[1]": '"i"' }]);
+});
+
 test("the values are as they are when the call is made, not as its arguments read them", { skip }, async () => {
     assert.deepEqual(await kept(`a = [1, 2]
 await ml.sh.run([str(a[0]), a.reverse()])
