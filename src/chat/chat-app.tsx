@@ -16,7 +16,7 @@ import { hiddenFor, onWindowDrained } from "../sidebar/transcript/transcript-win
 import { Composer } from "../sidebar/transcript/composer";
 import { RUN_LOG_ABOUT } from "../log/run-log";
 import { useDismissAt } from "../sidebar/use-dismiss";
-import { IconBack, IconBench, IconBrain, IconCopy, IconCamera, IconTab, IconClose, IconExport, IconFile, IconLog, IconMore, IconRows, IconSave, IconVram } from "../sidebar/icons";
+import { IconBack, IconBench, IconBrain, IconCopy, IconCamera, IconGlobe, IconClose, IconExport, IconFile, IconLog, IconMore, IconRows, IconSave, IconVram } from "../sidebar/icons";
 import { ContextMenu, CursorTipLayer, cursorTipOn } from "../sidebar/ui-kit";
 import { SessionsDrawer } from "./sessions-drawer";
 import { Hash } from "../sidebar/copy-hash";
@@ -201,7 +201,7 @@ function PagePeek({ peek }: { peek: ReturnType<typeof usePeek> }) {
     if (peek.why) return null;
     return (
         <button class="tt hbtn chat-peek" aria-label={peek.label} disabled={peek.busy} onClick={peek.peek}>
-            {peek.local ? <IconTab /> : <IconCamera />}
+            {peek.local ? <IconGlobe /> : <IconCamera />}
             <span class="tt-pop left" role="tooltip">{peek.local ? "Bring this run's tab to the front" : "Look at the page this run is on, as it is now"}</span>
         </button>
     );

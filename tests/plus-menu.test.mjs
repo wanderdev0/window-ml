@@ -79,6 +79,23 @@ test("a turn going, and a device that may not resume, grey the page row with the
     }
 });
 
+test("where the reason is drawn under the label (no hover) the title leaves the row; with a pointer it stays", async () => {
+    const was = globalThis.matchMedia;
+    try {
+        for (const [noHover, title] of [[true, null], [false, PICK.label]]) {
+            await act(() => render(null, root));
+            globalThis.matchMedia = w.matchMedia = (q) => ({ matches: noHover && q === "(hover: none)", addEventListener() {}, removeEventListener() {} });
+            await click(await mount({ ...PICK, busy: true }));
+            assert.equal(rows()[1].querySelector(".chat-menu-val")?.textContent ?? null, title, `no hover: ${noHover}`);
+        }
+        // A row that can be used keeps its title on a phone: there is no reason to make room for.
+        await act(() => render(null, root));
+        globalThis.matchMedia = w.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+        await click(await mount());
+        assert.equal(rows()[1].querySelector(".chat-menu-val").textContent, PICK.label);
+    } finally { globalThis.matchMedia = was; delete w.matchMedia; }
+});
+
 // --- the keyboard and a press outside ---
 
 test("arrows move between the rows, Escape closes and returns to the +", async () => {

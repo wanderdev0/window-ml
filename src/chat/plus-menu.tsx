@@ -3,9 +3,10 @@
 // (composer.tsx), so there is never a menu of one row.
 
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { IconFile, IconTab } from "../sidebar/icons";
+import { IconFile, IconGlobe } from "../sidebar/icons";
 import { useDismiss } from "../sidebar/use-dismiss";
 import { MenuItem } from "./menu";
+import { useNoHover } from "./narrow";
 import type { PagePickState } from "./page-pick";
 
 /** Why the page row cannot be used, or undefined where it can. */
@@ -17,7 +18,7 @@ function pageRowWhy(page: PagePickState): string | undefined {
 
 /**
  * The menu's two rows. The tab's title is the page's own words: it is the row's detail, drawn as text and cut with an
- * ellipsis.
+ * ellipsis. It is left out where the row's reason is drawn under the label (no hover), which needs the row's width.
  *
  * @group chat
  * @gallery between turns, on a tab {"uploadLabel":"Upload a file","page":{"onTab":true,"label":"Fare search results for the cheapest flights from Lisbon","busy":false,"canPick":true,"detachTab":true},"onUpload":null,"onPage":null}
@@ -26,10 +27,11 @@ function pageRowWhy(page: PagePickState): string | undefined {
  */
 export function PlusRows({ uploadLabel, page, onUpload, onPage }: { uploadLabel: string; page: PagePickState; onUpload: () => void; onPage: () => void }) {
     const why = pageRowWhy(page);
+    const reasonDrawn = useNoHover() && !!why;
     return (
         <>
             <MenuItem icon={<IconFile />} label={uploadLabel} onPick={onUpload} />
-            <MenuItem icon={<IconTab />} label={page.onTab ? "Page" : "No page"} detail={page.onTab ? page.label : undefined}
+            <MenuItem icon={<IconGlobe />} label={page.onTab ? "Page" : "No page"} detail={page.onTab && !reasonDrawn ? page.label : undefined}
                 off={!!why} note={why} onPick={onPage} />
         </>
     );

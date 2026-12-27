@@ -8,7 +8,7 @@
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState, useLayoutEffect } from "preact/hooks";
 import type { ArchiveCapability, RuntimeInfo, SessionId, SessionKey, SessionSummary } from "../session/session-host";
-import { IconCamera, IconCompose, IconTab, IconCopy, IconExport, IconFile, IconInfo, IconMore, IconPin, IconTrash } from "../sidebar/icons";
+import { IconCamera, IconCompose, IconGlobe, IconCopy, IconExport, IconFile, IconInfo, IconMore, IconPin, IconTrash } from "../sidebar/icons";
 import { summaryFor, summaryTab } from "./session-summary";
 import { truncate } from "../sidebar/format";
 import type { ChatStore } from "./chat-store";
@@ -103,7 +103,7 @@ export function SessionActions({ store, s, rt, title, onExport, onPicked, withGr
             {/* KEPT AND GREYED rather than dropped. A row that disappears teaches nothing and makes the menu a
                 different shape every time; one that stays says what is in the way, which is usually something the
                 reader can change (bring the runtime back, open the run on a tab). */}
-            <MenuItem icon={peek.local ? <IconTab /> : <IconCamera />} label={peek.label} off={!!peek.why} note={peek.why}
+            <MenuItem icon={peek.local ? <IconGlobe /> : <IconCamera />} label={peek.label} off={!!peek.why} note={peek.why}
                 onPick={act(peek.peek)} />
             <MenuRule />
             <MenuItem icon={<IconPin />} label={pinnedNow ? "Unpin" : "Pin to the top"} onPick={act(() => void setPin(store, s, rt, !pinnedNow))} />
