@@ -383,7 +383,12 @@ export async function cutSnapshot(loose = false): Promise<RawCut | null> {
  *  scrubbed by {@link forModel}, which fails closed on its own
  */
 export async function headCut(raw: string): Promise<number> {
-    try { const secrets = await configSecrets(); await registryReady(); return heldCut(raw, secrets, registrySubsNow()); } catch { return raw.length; }
+    return (await headCutRead(raw)) ?? raw.length;
+}
+
+/** {@link headCut} for a text that is kept: null when the secrets cannot be read, so its keeper knows no cut was placed. */
+export async function headCutRead(raw: string): Promise<number | null> {
+    try { const secrets = await configSecrets(); await registryReady(); return heldCut(raw, secrets, registrySubsNow()); } catch { return null; }
 }
 
 /**
