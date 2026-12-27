@@ -27,6 +27,8 @@ const skip = missing.length ? `missing ${missing.join(", ")} — run \`npm run f
 const T = { skip, timeout: 180000 };
 
 const BEACON = "SLEEP-BEACON";
+// The test's own poll waits on this one, so a row that replaces `setTimeout` changes and counts only the sleep's timers.
+const pollTimeout = globalThis.setTimeout;
 const flag = new Int32Array(new SharedArrayBuffer(8));
 const beacon = new Int32Array(new SharedArrayBuffer(4));
 // What the interpreter reads the interrupt from: the shared flag, and a Stop a cell asks for with "STOP-AT n", seen at the n-th read from there.
@@ -79,7 +81,7 @@ async function cell(code, { run = "r1", inside = false } = {}) {
         for (;;) {
             const done = posted.find((m) => m.id === id && !m.partial && !m.started && !m.booted && !m.spending);
             if (done) return done;
-            await new Promise((r) => setTimeout(r, 10));
+            await new Promise((r) => pollTimeout(r, 10));
         }
     } finally { disarm(); }
 }
