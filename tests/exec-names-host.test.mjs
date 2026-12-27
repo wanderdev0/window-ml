@@ -385,6 +385,11 @@ test("a step's result stays as it was when a later script changes the name it ca
 
 // --- a script stopped partway ---
 
+/** The switch on, holding `url` under a tab that is not the run's; and off. */
+const SALT = "a".repeat(64);
+const heldElsewhere = (url) => ({ privacyModeSalt: SALT, privacyMode: { all: false, tabs: [77], urls: { 77: createHash("sha256").update(`${SALT}\n${url}`).digest("hex") }, pending: [] } });
+const SWITCH_OFF = { privacyMode: { all: false, tabs: [], urls: {}, pending: [] } };
+
 /** An exec that waits for good after its first names, detached (late enough that the script has started) and then cancelled;
  *  the scripts after it. `atDetach` runs between the detach and the cancel. */
 const cancelled = (path, js, after, { atDetach, ...opts } = {}) => {
@@ -409,12 +414,10 @@ for (const path of ["userScripts", "cdp"]) {
 
 for (const path of ["userScripts", "cdp"]) {
     test(`a script cancelled while privacy mode covers its run by a recorded page alone leaves no name; one whose run is not covered does (${path})`, T, async () => {
-        const salt = "a".repeat(64);
-        const hold = (url) => ({ privacyModeSalt: salt, privacyMode: { all: false, tabs: [77], urls: { 77: createHash("sha256").update(`${salt}\n${url}`).digest("hex") }, pending: [] } });
         for (const [url, left] of [[SITE_URL, "undefined"], ["https://other.example/x", "object"]]) {
             const { results } = await cancelled(path, "const got = [1, 2]; await new Promise(() => {})", ["typeof got"], {
-                atDetach: (bg) => bg.setLocal(hold(url)),
-                between: (i, { bg }) => { if (i === 2) bg.setLocal({ privacyMode: { all: false, tabs: [], urls: {}, pending: [] } }); },
+                atDetach: (bg) => bg.setLocal(heldElsewhere(url)),
+                between: (i, { bg }) => { if (i === 2) bg.setLocal(SWITCH_OFF); },
             });
             assert.match(results[0], /^Detached: exec detached as task t/);
             assert.equal(value(results[2]), left, `${url}: ${results.join("\n---\n")}`);
@@ -453,6 +456,22 @@ for (const path of ["userScripts", "cdp"]) {
         assert.deepEqual([value(results[3]), value(results[4])], ["5", "5"]);
     });
 }
+
+test("the idle time sends nothing to the page of a run covered by a recorded page alone, and its names go; one whose run is not covered has its scope emptied", T, async () => {
+    for (const [url, calls] of [[SITE_URL, 0], ["https://other.example/x", 1]]) {
+        let sent, counting = false, n = 0;
+        const { results } = await idle("userScripts", [iso("const rows = [1]; 1")], [iso("typeof rows")], {
+            onExecute: () => { if (counting) n++; },
+            onEnd: async (bg, hash) => {
+                await settle(); bg.setLocal(heldElsewhere(url)); counting = true;
+                bg.alarms.fire(`js-names-idle:${hash}`); await settle();
+                sent = n; counting = false; bg.setLocal(SWITCH_OFF);
+            },
+        });
+        assert.equal(sent, calls, url);
+        assert.match(results[1], /\n\nIdle for 10 min: names from earlier execs are gone \(`rows`\)\./, url);
+    }
+});
 
 test("a turn that runs waits 30 minutes, and a script that is running keeps its run's names past the alarm", T, async () => {
     let left;
