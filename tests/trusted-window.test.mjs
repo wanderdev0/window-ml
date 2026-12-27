@@ -298,6 +298,8 @@ test("once nothing is sent and only a mark is out, the person is told that the t
 });
 
 test("a route that did not answer is written once to the log of the runs the input was sent in, and one that answered or is gone is not", async () => {
+    // A record's text is held back until the registered secrets are read: here they are, and there are none.
+    (await import("../src/sw/sw-secret-registry.ts"))._setRegistryForTest([]);
     const NAMES = ["document", "shell", "sessions-port"];
     for (let down = 0; down < 3; down++) for (const gone of [false, true]) {
         const t = tab(), run = `mark-log-${down}-${gone}`; activeRuns.set(t.tabId, new Set([run]));
@@ -376,6 +378,16 @@ test("a type or a command nobody named is a decision, and a read is one only wit
     for (const cmd of COMMAND_READS) assert.equal(inputMadeCommand({ cmd }, t.card), false, cmd);
     for (const cmd of ["session.send", "approval.decide", "run.cancel", undefined, "a.new.one"]) assert.equal(inputMadeCommand({ cmd }, t.card), true, String(cmd));
     close();
+});
+
+test("the Access tab's read of a session's policies goes on after the agent's key or click, and a change of one does not", () => {
+    for (const kind of ["key", "pointer"]) {
+        const t = tab(), close = openInput(t.tabId, kind);
+        const refused = (payload) => inputMadeDecision({ type: "POLICIES", payload }, t.card);
+        assert.equal(refused({ op: "session", hash: "h1" }), false, kind);
+        for (const op of ["add", "edit", "remove", "addFiles", "removeFiles", "removeChecked"]) assert.equal(refused({ op, hash: "h1", id: "p1", confirm: true }), true, `${kind}: ${op}`);
+        close();
+    }
 });
 
 test("the list of reads holds nothing that answers, starts, stops, stores or sends", () => {

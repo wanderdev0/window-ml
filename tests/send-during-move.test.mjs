@@ -8,14 +8,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { JSDOM } from "jsdom";
 import vm from "node:vm";
 import "./stub-css.mjs";
 import { RUN_DETACHED, RUN_MOVED } from "../src/sw/page-route.ts";
 import {
     T, STARTING, CHANGED_TABS, NOT_MOVED, TEXT, RESULT, PDF, PDF_DOC, UNREADABLE, PIXEL, ticks, micro, until, held, range, hudOn, pageOn, sessionOf,
     world, settled, move, chatSend, hudSend, userCount, NOT_SENT, shownAs, judge, pageBuilt, pageTurn, holdModel, queuedOnLiveTurn, queuedUnderSend,
-    queuedTab, notes, dropped, movedNotes, STEP, reader, holdMove, answered,
+    queuedTab, notes, dropped, movedNotes, STEP, reader, holdMove, answered, exported,
 } from "./send-during-move-world.mjs";
 
 const require = createRequire(import.meta.url);
@@ -359,34 +358,6 @@ test("of two sends in flight, the first refused for its file, the second is deli
 
 // --- a message not sent, in the next turn and in the exports ---
 
-let ui;
-/** The sidebar's reducer and both exporters, over a DOM. */
-async function exporters() {
-    if (ui) return ui;
-    const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
-    const { window } = dom;
-    Object.assign(globalThis, { window, document: window.document, getComputedStyle: window.getComputedStyle, HTMLElement: window.HTMLElement, Node: window.Node, Event: window.Event });
-    const { onDebug } = await import("../src/sidebar/debug-reducer.ts");
-    const { sessionMap } = await import("../src/sidebar/store.ts");
-    const { serializeSession } = await import("../src/sidebar/export/export.ts");
-    const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
-    return (ui = { onDebug, sessionMap, serializeSession, sessionToJson });
-}
-
-/** What each export holds of a run, from the events the worker sent (a move's replay of them counted once). */
-async function exported(w, hash) {
-    const { onDebug, sessionMap, serializeSession, sessionToJson } = await exporters();
-    sessionMap.clear();
-    const seen = new Set();
-    for (const { event } of w.events(hash)) {
-        const key = JSON.stringify(event);
-        if (!seen.has(key)) { seen.add(key); onDebug(structuredClone(event)); }
-    }
-    const s = sessionMap.get(hash);
-    assert.ok(s, "the reducer built the session");
-    return { md: serializeSession(s).md, json: sessionToJson(s).session };
-}
-
 /** A message not sent: absent from the next turn's history; an export that shows its bubble shows the not-sent line too. */
 async function assertNotSent(w, hash, answer, text) {
     assert.equal(answer.sent, false, `answered as ${answer.sent ? "sent" : "refused"}: ${answer.said}`);
@@ -692,6 +663,22 @@ test("the 60 s never run against the turn the held send starts: the queued move 
     assert.deepEqual(seen, { sent: true, has: [1, 1], movedToldIn: [1, 1], tab: 8, notMoved: 0 });
 });
 
+test("a queued move stays queued while a message is on its way, even when its target tab has closed", T, async () => {
+    const { w, hash, release } = await queuedOnLiveTurn();
+    const r = reader(w);
+    const n = r.asked();
+    const sending = chatSend(w, hash, TEXT, { files: [PDF] });
+    assert.ok(await until(() => r.asked() > n), "the send is in the PDF reader");
+    w.tabs.splice(w.tabs.findIndex((t) => t.id === 8), 1);
+    w.bg.closeTab(8);
+    release();
+    assert.ok(await until(() => w.idle(hash)()), "the live turn ends");
+    await ticks(100);
+    assert.deepEqual({ tab: w.row(hash).page?.tabId, queued: await queuedTab(w, hash), dropped: await dropped(w, hash) }, { tab: 7, queued: 8, dropped: [] });
+    r.answer();
+    assert.equal((await answered(w, hash, sending)).sent, true);
+});
+
 // --- an older move being made when a newer one is accepted ---
 
 test("a newer move made by the message's turn stands when the older one's tab read ends after it", T, async () => {
@@ -855,6 +842,22 @@ for (const [how, reply] of [["is sent", { ok: true, doc: PDF_DOC }], ["is refuse
         assert.ok(typeof due === "number" && due > time.now(), `a deadline again: ${JSON.stringify(entry())}`);
     });
 }
+
+test("a message that starts a turn on a run with no tab sets no release deadline while that turn is live", T, async () => {
+    const { w, hash } = await settled({ config: { closedRunGraceMin: 1 } });
+    w.tabs.splice(w.tabs.findIndex((t) => t.id === 7), 1);
+    w.bg.closeTab(7);
+    const entry = () => w.bg.sessionStore[`ml_release_due:${hash}`];
+    assert.ok(await until(() => entry()?.due != null), "the deadline is set");
+    const model = holdModel(w);
+    const answer = await chatSend(w, hash);
+    assert.equal(answer.sent, true, answer.said);
+    assert.ok(await until(model.asked), "the turn is asking the model");
+    await ticks(150);
+    assert.deepEqual({ live: !w.idle(hash)(), entry: entry() }, { live: true, entry: undefined });
+    model.release();
+    assert.ok(await until(() => w.idle(hash)() && entry()?.due != null), "the turn's end sets one");
+});
 
 // --- a finished task's turn and a send ---
 

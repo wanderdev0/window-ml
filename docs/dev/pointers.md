@@ -93,7 +93,7 @@ background-hosted paths with no page round-trip and no approval.
   pointers with their edit distance (distance 1 is a typo; 6 means it invented one, and the message says so),
   and an explicit note that the fault is RECOVERABLE, so a model pattern-matching "fault" to a crash doesn't
   abandon the task.
-- **`look` accepts an image pointer**: `look { selector: "@tool:abc123" }` re-examines a screenshot the run
+- **`look` accepts an image pointer**: `look { selector: "@tool:abc1231" }` re-examines a screenshot the run
   already took — a new question about the same pixels, instead of re-shooting a page that may have changed.
   The loop resolves it and hands the image down, so `look` never learns about tokens.
 - **`ml.dereference(ref, { pipe })`** is the same thing as a primitive, `pipe` taking the dialect string or an
@@ -304,10 +304,14 @@ call; in a survey the worker reads the value store itself), and `DerefText` hand
   a string): a survey re-pipes through `ml.dereference`. `tests/isolated-pointer.test.mjs` holds the four paths to the
   same values and errors.
 
-**Proposed, not built: views a template draws from a pointer** ([`PROVENANCE_TEMPLATES.md`](../spec/PROVENANCE_TEMPLATES.md),
-2026-12-02). The model compiles a template, a strict subset of TSX, against a pointer, the worker checks it against
+**Views a template draws from a pointer** ([`PROVENANCE_TEMPLATES.md`](../spec/PROVENANCE_TEMPLATES.md), 2026-12-02;
+`compile_view`, `ml.view.compile` and the `@view:` embed are built). The model compiles a template, a strict subset of TSX, against a pointer, the worker checks it against
 the value, and an answer embeds the view by id; every value drawn is copied by the worker and marked as data. It reuses
 the pointer, its claim rules and the `schema` stage's shape notation, not the rest of the pipe dialect.
+
+**What gets a reference and what stays a value in code** (`@tool:`, `@pt:`, `@box:`, `@focus`, `@view:`, `@file:`, task
+ids; kept names, `ml.vars`): [`SPECIAL_OBJECTS.md`](../spec/SPECIAL_OBJECTS.md), the target, with a table of what in
+today's code does not fit it.
 
 ## Traps
 

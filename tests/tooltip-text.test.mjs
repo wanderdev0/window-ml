@@ -30,6 +30,10 @@ const NAMED = new Map([
     ["src/sidebar/transcript/approval-row.tsx|list", "a JSX <ul> of approvalMechanics lines: drawn as text"],
     ["src/sidebar/transcript/approval-row.tsx|tip", "the `tips` prop's words, only ever TASK_ASK_TIPS (task-asks.ts): the spec's tips for a task ask's answers"],
     ["src/sidebar/run-state-view.tsx|m.describe", "reached only for a member whose realm is not the page: a declaration's sentence, written in our source (a page-realm member's is drawn as text beside it)"],
+    ["src/popup/common.tsx|tip", "LinkButton's `tip` prop: each caller (site-card.tsx) passes a sentence written there"],
+    ["src/popup/manage.tsx|`${formatBytes(spilt)} of it is in system RAM, so it runs slower`", "our sentence around a byte count we format: digits and a unit"],
+    ["src/popup/waiting.tsx|DENY_TIP", "a constant sentence of the same file"],
+    ["src/popup/waiting.tsx|tip", "WaitRow's `tip` prop: both callers, in the same file, pass a sentence written there"],
 ]);
 
 /** Each file that calls `mdInline` on text that is not a tooltip argument, with how many calls and why. */

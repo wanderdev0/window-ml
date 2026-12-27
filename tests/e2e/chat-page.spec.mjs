@@ -236,8 +236,7 @@ test("starting a chat from the page: the worker hosts it, with no tab behind it,
         const { page: chat, errors } = await openChatPage(ext);
 
         // With nothing open the page is the start box; this browser can start both kinds, so Chat is one click.
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         await chat.locator(".chat-start-box textarea").fill("what is a service worker?");
         await chat.locator(".chat-start-box textarea").press("Enter");
 
@@ -268,8 +267,7 @@ test("a PDF attached to a chat is read by the runtime: its text in <page> sectio
         await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off", defaultModelVision: "yes" });
         fake.setScript([{ content: "read it" }]);
         const { page: chat, errors } = await openChatPage(ext);
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         await chat.locator('.chat-start-box input[type="file"]').setInputFiles([fixture("text.pdf"), fixture("scan.pdf")]);
         await expect(chat.locator(".chat-start-box .cfiles .file-pill")).toHaveCount(2);
         await chat.locator(".chat-start-box textarea").fill("what do these say?");
@@ -298,8 +296,7 @@ test("a chat's PDF past the text a message takes: the note names read_pages, a c
         await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off" });
         fake.setScript([{ tool: "read_pages", args: { file: "large-text.pdf", pages: "1" } }, { content: "read the held page" }]);
         const { page: chat, errors } = await openChatPage(ext);
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         // One page of more than 40,000 characters: past the 32,000 a message takes when the context is not known.
         await chat.locator('.chat-start-box input[type="file"]').setInputFiles([fixture("large-text.pdf")]);
         await expect(chat.locator(".chat-start-box .cfiles .file-pill")).toHaveCount(1);
@@ -643,13 +640,11 @@ test("the execution log is what the machinery did under the open run, which its 
         // this narrow that width is what turns a one-record line into two. It is still in the records.
         await expect(panel.locator(".r-outcell")).not.toContainText("tab=");
 
-        // Escape closes the menu, but the key can land in the frame between the menu appearing and the effect
-        // that listens for it registering — invisible to a hand, reachable by a driver — so press until it takes
-        // rather than once and hope, or with a sleep long enough to hide the question.
-        const dismiss = () => expect.poll(async () => {
+        // The menu listens from the moment it is drawn, so one press closes it.
+        const dismiss = async () => {
             await chat.keyboard.press("Escape");
-            return panel.locator(".runlog-menu .menu").count();
-        }, { timeout: 5000 }).toBe(0);
+            await expect(panel.locator(".runlog-menu .menu")).toHaveCount(0);
+        };
 
         // THE PANEL IS THE LOG. Its controls are in the DOCK'S bar, not in a row above the records — a toolbar
         // and a paragraph were competing for the one width this region does not have.
@@ -1231,8 +1226,8 @@ test("a run the worker no longer holds, its tab closed, keeps the composer: the 
         await chat.locator(".composer .cinput").fill("and once more");
         await chat.locator(".composer .cinput").press("Enter");
         await expect(chat.locator(".chat-transcript")).toContainText("the second answer", { timeout: 15_000 });
-        await expect(chat.locator(".resume-divider")).toHaveCount(1);
-        await expect(chat.locator(".resume-divider")).toContainText("resumed with no tab");
+        // The calm chat draws no line for a resume with no tab: nothing changed for the person. The model is still told.
+        await expect(chat.locator(".resume-divider")).toHaveCount(0);
         expect(JSON.stringify(fake.calls()[1].messages)).toContain("[this session was resumed with no tab");
 
         // THE CHIP PUTS IT ON A TAB, between turns, and takes no turn: the next message is the turn.
@@ -1241,12 +1236,14 @@ test("a run the worker no longer holds, its tab closed, keeps the composer: the 
         await expect(dialog.locator("h2")).toHaveText("Pick a tab");
         await dialog.getByRole("button", { name: "Attach" }).click();
         await expect(dialog).toHaveCount(0, { timeout: 10_000 });
-        await expect(chat.locator(".resume-divider")).toHaveCount(2);
         // The run has a page now: the chip names it, and (the extension can detach) still opens the picker, whose "No tab" row detaches it.
         await expect(chip, "the run has a page, so the chip names it").not.toHaveText("page: none ▾", { timeout: 10_000 });
         // The page it names is the tab it was attached to, the only one open, by its host: never an empty or "undefined" label.
         await expect(chip).toHaveText(`${new URL(site2.url()).host} ▾`);
         await expect(chip).toHaveAttribute("aria-label", "Pick a tab for this session, or no tab");
+        // The attach names a page and no page it came from (the run was on none), so the calm chat draws no line for it
+        // either. Read once the chip has named the page, when the resume has arrived.
+        await expect(chat.locator(".resume-divider")).toHaveCount(0);
         expect(fake.calls().length).toBe(2);
         expect(errors).toEqual([]);
     } finally { await ext.context.close(); await site.stop(); await fake.stop(); }
@@ -1333,6 +1330,55 @@ test("a message that is the first thing a new worker is sent starts the run's ne
         await expect(chat.locator(".chat-transcript")).toContainText("the second answer", { timeout: 30_000 });
         expect(fake.calls().length).toBe(2);
         expect(JSON.stringify(fake.calls()[1].messages)).toContain("and now the gadgets");
+        expect(errors).toEqual([]);
+    } finally { await ext.context.close(); await fake.stop(); }
+});
+
+test("Enter pressed the moment the worker is stopped: the message arrives once, and no refusal is shown", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off" });
+        fake.setScript([{ content: "the first answer" }, { content: "the second answer" }]);
+        const chat = await ext.context.newPage();
+        const errors = [];
+        chat.on("pageerror", (e) => errors.push(e.message));
+        // Runs `onDrop` once, when the page hears its port drop: the reconnect is then waiting out its 250 ms.
+        await chat.addInitScript(() => {
+            const connect = chrome.runtime.connect.bind(chrome.runtime);
+            chrome.runtime.connect = (...args) => {
+                const port = connect(...args);
+                port.onDisconnect.addListener(() => { const run = globalThis.onDrop; globalThis.onDrop = null; run?.(); });
+                return port;
+            };
+        });
+        await chat.goto(`chrome-extension://${ext.extensionId}/chat.html`);
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
+        await chat.locator(".chat-start-box textarea").fill("first question");
+        await chat.locator(".chat-start-box textarea").press("Enter");
+        await expect(chat.locator(".chat-transcript")).toContainText("the first answer", { timeout: 30_000 });
+        const box = chat.locator(".composer .cinput");
+        await box.fill("sent as the worker stops");
+        await box.evaluate((el) => {
+            // A task of its own, so the page's own disconnect listener has run and nothing later than that has.
+            globalThis.onDrop = () => setTimeout(() => {
+                el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+                globalThis.pressed = true;
+            }, 0);
+            // Every notice ever drawn, so one that came and went is still seen.
+            globalThis.noticed = [];
+            new MutationObserver(() => { for (const n of document.querySelectorAll(".chat-notice")) globalThis.noticed.push(n.textContent); })
+                .observe(document.body, { subtree: true, childList: true });
+        });
+        const cdp = await ext.context.newCDPSession(chat);
+        await cdp.send("ServiceWorker.enable");
+        await cdp.send("ServiceWorker.stopAllWorkers");
+        await expect.poll(() => chat.evaluate(() => globalThis.pressed === true), { timeout: 15_000 }).toBe(true);
+        await expect(chat.locator(".chat-transcript")).toContainText("the second answer", { timeout: 30_000 });
+        await expect(box).toHaveValue("");
+        expect(await chat.evaluate(() => globalThis.noticed)).toEqual([]);
+        expect(fake.calls().length).toBe(2);
+        expect(JSON.stringify(fake.calls()[1].messages).split("sent as the worker stops").length - 1).toBe(1);
         expect(errors).toEqual([]);
     } finally { await ext.context.close(); await fake.stop(); }
 });
@@ -1447,6 +1493,39 @@ test("a worker restart does not redraw Settings: Runtimes keeps its scroll and n
         expect(await scroller.evaluate((el) => el.scrollTop)).toBe(at);
         expect(errors).toEqual([]);
     } finally { await ext.context.close(); await fake.stop(); }
+});
+
+test("the display preferences saved on the chat page are there after a reload, and the panel's font size never resizes the page", async () => {
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, {});
+        const { page: chat, errors } = await openChatPage(ext);
+        const url = `chrome-extension://${ext.extensionId}/chat.html#/settings/extension`;
+        const lines = chat.getByRole("switch", { name: "Show line numbers" }), speed = chat.getByRole("switch", { name: /Show generation speed/ });
+        const wrap = chat.locator('select:has(option[value="scroll"])'), font = chat.locator(".stepper .set-val").first();
+        const open = async () => {
+            await chat.goto(url);
+            await chat.reload();
+            await chat.getByRole("tab", { name: "Appearance", exact: true }).or(chat.getByRole("button", { name: "Appearance", exact: true })).first().click();
+            await expect(lines).toBeVisible();
+        };
+        const root = () => chat.evaluate(() => { const r = document.documentElement; return [r.dataset.codewrap, r.dataset.codelines, getComputedStyle(r).getPropertyValue("--fs").trim()]; });
+        await open();
+        expect(await root()).toEqual(["on", "off", "14px"]);
+        await lines.check();
+        await speed.check();
+        await wrap.selectOption("scroll");
+        await chat.getByTitle("Larger").first().click();
+        await expect(font).toHaveText("110%");
+        expect.soft(await root()).toEqual(["off", "on", "14px"]);
+        await open();   // the reload
+        await expect.soft(lines).toBeChecked();
+        await expect.soft(speed).toBeChecked();
+        await expect.soft(wrap).toHaveValue("scroll");
+        await expect.soft(font).toHaveText("110%");
+        expect.soft(await root()).toEqual(["off", "on", "14px"]);
+        expect(errors).toEqual([]);
+    } finally { await ext.context.close(); }
 });
 
 test("the page follows the extension's Theme from the start, and offers to keep following it or choose its own", async () => {

@@ -207,13 +207,13 @@ test("each IANA special-use name reads as it did before this table: x.local, x.l
 
 test("every copy of the self-approval words names the person's machine and local network", () => {
     const copies = [
-        ["src/sidebar/settings/requests-section.tsx", "fetch pages using your logins, and reach addresses on your machine and local network, without asking you each time"],
-        ["src/popup.html", "fetch pages using your logins, and reach addresses on your machine and local network, without asking you each time"],
+        ["src/self-approval-words.tsx", "fetch pages using your logins, and reach addresses on your machine and local network, without asking you each time"],
         ["src/sidebar/settings/settings.tsx", "fetch pages with your logins, and reach addresses on your machine and local network, without asking you each time"],
     ];
     for (const [file, words] of copies) {
-        const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+        const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8").replace(/<\/?strong>/g, "");
         assert.ok(text.includes(words), `${file} carries the words`);
         assert.ok(!/and fetch pages (using|with) your logins, without/.test(text), `${file} has no copy of the old words`);
     }
+    for (const file of ["src/popup/waiting.tsx", "src/sidebar/settings/requests-section.tsx"]) assert.ok(readFileSync(new URL(`../${file}`, import.meta.url), "utf8").includes("<SelfApprovalWhat />"), `${file} draws the shared words`);
 });

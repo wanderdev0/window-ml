@@ -111,9 +111,9 @@ try {
     await beat(page, "The page has no window.ml at all", "Nothing to call, nothing to refuse, and nothing the page posts is answered. The backend heard nothing.", "01-refused");
 
     // --- 2 -----------------------------------------------------------------------------------------------------------
-    await beat(page, "2. The person opens the toolbar popup on that site", "Its \"This site\" block says the site is not allowed, with the buttons that would allow it.", null, 600);
+    await beat(page, "2. The person opens the toolbar popup on that site", "Its \"This site\" card says Off, with the choices that would allow it.", null, 600);
     let popup = await openPopup(page.url());
-    await narrate(popup, "2. The toolbar popup, on that site", { sub: "It is not allowed, so the page does not see window.ml. Allow this session, Always allow, or Deny." });
+    await narrate(popup, "2. The toolbar popup, on that site", { sub: "It is not allowed, so the page does not see window.ml. Access: Off, Session or Always, and a Deny link." });
     await sleep(BEAT); await shot(popup, "02-popup-unknown");
 
     // --- 3 -----------------------------------------------------------------------------------------------------------

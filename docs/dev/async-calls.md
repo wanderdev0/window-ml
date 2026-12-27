@@ -133,7 +133,9 @@ offscreen document:
   not run late.
 - **Cancel is the interrupt first** (`interruptCell`, offscreen.ts): SIGINT into the cell's worker's buffer, and the
   worker killed after `PY_INTERRUPT_KILL_MS` (1 s) if it has not answered. The cancel says which (`pyCancelText`): names
-  kept, or the sandbox restarted and the names lost. A kill also carries WHY the interrupt did not end the cell
+  kept, and which (`keptNamesText`, py-lease.ts; the table is in docs/spec/ASYNC_CALLS.md, ruling (b)), or the
+  sandbox restarted and the names lost. The answer's `kept` is the offscreen document's own word: a cell it posted as
+  `inside` that ended in an error left `earlier` names only, any other left `all`. A kill also carries WHY the interrupt did not end the cell
   (`CellCancelWhy`), read from the flag at kill time: `unread` (still 2 — a C call held the thread, so the
   KeyboardInterrupt can only come when it returns), `kept-running` (read to 0 and the cell kept running — it caught
   KeyboardInterrupt, or handles SIGINT itself, signalmodule.c:1898; the flag cannot tell those apart), or `no-channel`
@@ -318,10 +320,10 @@ The page side is `src/sidebar/task-feed-client.ts`, plugged in by `chat-ext.tsx`
   `PERSON_STOPPED_UNCONFIRMED`): the model reads "[task t3 cancelled after 12 s: the person stopped it from the task
   list]", or "[task t3 orphaned after 12 s: the person stopped it from the task list, and its cancel was not
   confirmed]", and an await waiting on it "task t3 cancelled after 12 s: the person stopped it from the task list". When
-  the cancel ended the Python sandbox its answer carries `names` (`cancelDone`, sw-python-task.ts), and `stopClaimed` ends
-  the line with it: "; this run's names are lost.". A site's lost agent level reads the same way. It
-  starts NO turn: a turn running now reads it at its next step, an await waiting on it is
-  answered with it, and otherwise the next turn's `openTasks` queues it. `personStopped` holds that even when the
+  the cancel ended the Python sandbox, or its interrupt ended the cell, its answer carries `names` (`cancelDone`,
+  sw-python-task.ts), the clause on what is left of the run's names, and `stopClaimed` ends the line with it: "; this
+  run's names are lost.". A site's lost agent level reads the same way. It starts NO turn: a turn running now reads it at
+  its next step, an await waiting on it is answered with it, and otherwise the next turn's `openTasks` queues it. `personStopped` holds that even when the
   task's own end won the race. A second Stop gets the first one's answer.
 - The worker decides at the click whether the Python confirm is owed, since the list polls and a row shown queued may
   have started: a client that skipped the confirm for that reason sends `ifQueued: true`, and a running task with no

@@ -12,7 +12,7 @@
 // No chrome, no DOM → builds standalone (dist/agent-loop.js) and is unit-tested against a mocked
 // model / executor / gate in tests/agent-loop.test.js.
 
-import type { ToolCall, TokenUsage, RunStats } from "../contract/contract-chat";
+import type { ToolCall } from "../contract/contract-chat";
 import type { AgentResult, AgentTranscriptEntry, ApprovalDecision } from "../contract/contract-agent";
 import type { RenderDescriptor, ToolFeedback, TokenRender } from "../contract/contract-render";
 import { fullerOutCopy } from "../contract/contract-render";
@@ -21,7 +21,7 @@ import type { PromptOrigin } from "../contract/contract-run";
 import { promptSurfaceNote } from "./prompt-surface";
 import { clientOf } from "./current-client";
 import { tableOfRender } from "../table/table-data";
-import { runStats, fmtTokPerSec, UI_OUT_CAP } from "../contract/contract-chat";
+import { usageTokens, fmtTokPerSec, UI_OUT_CAP } from "../contract/contract-chat";
 import { clipOut } from "../dom/dom";
 import { formatBytes } from "../resource/resource-model";
 import { type Capacity } from "../resource/resource-capacity";
@@ -29,20 +29,22 @@ import { UNATTENDED_REFUSAL } from "./prompts";
 import { toolToken } from "../util";
 import { gapNote, panelHead, tailStart } from "./output-clip";
 import { resolveOutputCap } from "../contract/contract-pointers";
-import { recordAppended, snapshotCurrent, type CurrentSnapshot, type RecordedMeta } from "./current-context";
-import type { RunLogEvent } from "../log/run-log";
+import { recordAppended, snapshotCurrent, type CurrentExtra, type CurrentSnapshot, type CurrentUsage, type RecordedMeta } from "./current-context";
+import { usageOf, usageSample, type UsageSample } from "./current-usage";
 import { TokenStore, derefPipe, pipeEntry, pipeStages, describeToken, extraBeyondModel, memoryFault, cleanLabel, nameOf, shortType, isAliasRef, parseLabel, DEREF_TOOL, type TokenKind, type TokenValue, type DerefRead } from "../pointers/token-pipe";
 import { pageSpans, runPipe, type PipeLimits } from "../pointers/text-pipe";
 import { fileKindSaid, fileRef, fileSections, firstRead, isTextFile, LOOK_DOC_PAGES_MAX, quoteName } from "../pointers/file-pointer";
 import { FILE_PREFIX } from "../pointers/token-prefixes";
 import type { PdfDoc } from "../pdf/pdf-read";
+import { EMPTY_TEXT } from "../tools/tool-answer";
 import { CITABLE_TOOLS } from "../tools/tool-params";
 import { WORKER_BUILTINS } from "../tools/tool-registry";
 import { tableLiterals } from "../python/table-literals";
 import { readRecords } from "../table/records-table";
 import { withoutModelNotes } from "../sidebar/transcript/model-notes";
-import { shownCounts, type RedactionCut } from "../secret-registry";
+import { REGISTRY_FORM_MAX, shownCounts, type RedactionCut } from "../secret-registry";
 import { CRASH_SUMMARY } from "./crash-summary";
+import { STOPPED_SURVEY } from "./cut-call";
 
 export type Approval = "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled";
 /** What the loop knows about a tool besides running it: its name, whether it asks first, and where it runs. */
@@ -51,9 +53,12 @@ export interface ToolMeta { name: string; requiresApproval?: boolean; capabiliti
 // executor's world (page-side for the delegated path) so the emitter can show a rendered In/Out.
 // `image` is a screenshot a vision tool (native `look`) captured — INLINE VISION: it's injected into
 // the model's next turn as a user image (via pushToolImages) so the model reasons over the real pixels.
-export interface ToolRunResult { result: string; elements?: unknown[]; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; image?: string; imageLabel?: string; images?: { image: string; label?: string }[]; feedback?: ToolFeedback; reused?: import("../contract").ReusedGrant[]; remoteMs?: import("../contract").RemoteTiming;
+export interface ToolRunResult { result: string; /** The loop's own: the tool answered "", and `result` is the sentence that says so. */ saidEmpty?: true; elements?: unknown[]; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; image?: string; imageLabel?: string; images?: { image: string; label?: string }[]; feedback?: ToolFeedback; reused?: import("../contract").ReusedGrant[]; remoteMs?: import("../contract").RemoteTiming;
     /** The `ml.sh` calls the step made (the worker sets it; ShCallSpan). */
     shCalls?: import("../contract").ShCallSpan[];
+    /** The `ml.sh` calls of the step a policy refused, and how many more there were (the worker sets both). */
+    shRefused?: import("../contract").ShPolicyRefusal[];
+    shRefusedMore?: number;
     /** The value-store key of the whole text `result` was clipped from; the host sets it only for a tool the worker ran
      *  itself (ToolResult.textValue). */
     textValue?: string;
@@ -155,12 +160,13 @@ export interface AgentLoopDeps {
      *  the request goes out, so a surface can draw the call while it happens rather than back-dating a
      *  finished block over memory it already drew. Optional: a host that has no live surface omits it. */
     emitTurn?(ev: { step: number; phases?: import("../contract").GenPhase[] }): void;
-    emit?(ev: { step: number; seq?: number; pending?: boolean; thought?: string; reasoning?: unknown; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; token?: string; approval?: Approval; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; usage?: unknown; elements?: unknown[]; reused?: import("../contract").ReusedGrant[]; streamOutput?: string; streamMarks?: [number, number][]; remoteMs?: import("../contract").RemoteTiming; shCalls?: import("../contract").ShCallSpan[]; redactions?: RedactionCut[]; strippedInside?: Record<string, number>; edits?: import("../session/step-edits").StepEdits; cell?: import("./cell-facts").CellFacts; views?: import("../contract").ViewRecord[]; viewCopy?: string; viewCopyChars?: number }): void;
+    emit?(ev: { step: number; seq?: number; pending?: boolean; thought?: string; reasoning?: unknown; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; token?: string; approval?: Approval; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; usage?: unknown; elements?: unknown[]; reused?: import("../contract").ReusedGrant[]; streamOutput?: string; streamMarks?: [number, number][]; remoteMs?: import("../contract").RemoteTiming; shCalls?: import("../contract").ShCallSpan[]; shRefused?: import("../contract").ShPolicyRefusal[]; shRefusedMore?: number; redactions?: RedactionCut[]; strippedInside?: Record<string, number>; edits?: import("../session/step-edits").StepEdits; cell?: import("./cell-facts").CellFacts; views?: import("../contract").ViewRecord[]; viewCopy?: string; viewCopyChars?: number }): void;
     // Mid-run STEERING (a.say()): drained at each step boundary (before the model call) — returns any user
     // messages queued since the last step, injected via pushUser so the model sees them on its next turn.
     // Omit → no steering. The queue lives in the caller's world (page handle / SW inbox).
     drainInbox?(): (string | { text: string; origin?: PromptOrigin; images?: string[]; task?: string; value?: string; chars?: number; kind?: "json"; notice?: "files" })[];
-    pushUser?(messages: unknown[], text: string, images?: string[]): void;
+    // `by` is given for a line no person or page sent (a task's result, a notice).
+    pushUser?(messages: unknown[], text: string, images?: string[], by?: "worker"): void;
     // Self-introspection (ml.chatMetaTool): resolve the run's model facts for the metadata summary.
     // World-specific (page: ml.capabilities/ml.ps/config; background: the SW's caches). The token/message
     // counts come from the loop itself (accurate on BOTH paths), so only the MODEL facts need a dep.
@@ -187,6 +193,10 @@ export interface AgentLoopDeps {
      *  both exports draw it) and so a pointer's fuller capture, which a later `@tool:` read hands a script or the
      *  model. Omitted → unchanged. */
     scrubStored?<T>(value: T): Promise<T>;
+    /** The lines a call Stop landed on had printed, as its finished step may keep them: cut so that no value is split, and
+     *  masked as a finished result is. Undefined keeps none (the run's tab is covered, or the secrets cannot be read).
+     *  Omitted → the live view's text as it was. */
+    keepOutput?(printed: PrintedOutput): Promise<string | undefined>;
     /** What an `exec` or `python_exec` cell did (docs/spec/CELL_FACTS.md), asked once the step's approval and result are
      *  final and carried on its DONE event. Recorded beside the step, never read by a decision and never shown to the
      *  model. Omitted (a loop with no recorder outside the cell's realm, the page's) → the step has none: unknown. */
@@ -239,9 +249,11 @@ export function clipThrownAfterScrub(text: string, cuts: readonly RedactionCut[]
 
 /** A tool result whose `result` is the text the model reads. The host's answer can carry anything (a page's
  *  envelope, a read-only survey's value), and one that cannot be made a string throws HERE, inside the step that
- *  produced it, where the throw is an error result or a gate rather than the run's end. */
+ *  produced it, where the throw is an error result or a gate rather than the run's end. An empty string is said in
+ *  words ({@link EMPTY_TEXT}): a blank tool message reads as one that got lost. */
 function withText(r: ToolRunResult): ToolRunResult {
-    return typeof r?.result === "string" ? r : { ...r, result: String(r?.result) };
+    const text = typeof r?.result === "string" ? r.result : String(r?.result);
+    return text === r?.result && text ? r : { ...r, result: text || EMPTY_TEXT, ...(text ? {} : { saidEmpty: true as const }) };
 }
 
 /** The machine's devices and memory for chat_metadata, in GiB like every other memory figure. One line per device
@@ -291,26 +303,12 @@ export interface ChatMeta {
     userFocus?: string | null;
 }
 
-/** prompt/completion token counts from a usage object. The extension NORMALIZES usage to camelCase
- *  (TokenUsage: promptTokens/completionTokens/totalTokens — see extractUsage), so read that FIRST; fall
- *  back to the raw OpenAI (prompt_tokens) / Ollama (prompt_eval_count) names for any un-normalized source.
- *  Non-numbers → 0. (Reading only snake_case was the "generated: 0 tokens" bug — the real field is
- *  completionTokens.) */
-function usageTokens(u: unknown): { prompt: number; completion: number } {
-    const o = (u || {}) as Record<string, unknown>;
-    const n = (x: unknown) => (typeof x === "number" && isFinite(x) ? x : 0);
-    return {
-        prompt: n(o.promptTokens) || n(o.prompt_tokens) || n(o.input_tokens) || n(o.prompt_eval_count),
-        completion: n(o.completionTokens) || n(o.completion_tokens) || n(o.output_tokens) || n(o.eval_count),
-    };
-}
-
 /** The `chat_metadata` tool's human-readable dump: the run's model facts (from the dep) + the live token /
  *  conversation stats the loop tracks. Deliberately plain text — the model relays it. */
 function formatChatMeta(
     cm: ChatMeta | null,
-    stats: { promptLast: number; genTotal: number; calls: number; sub?: SubcallUsage },
-    rs: RunStats,
+    usage: CurrentUsage,
+    sub: SubcallUsage | undefined,
     messages: unknown[],
     tools: ToolMeta[],
     origin?: PromptOrigin | null,
@@ -331,22 +329,27 @@ function formatChatMeta(
     else if (cm && cm.capabilities === null) L.push("supports: unknown (cloud / non-Ollama)");
     // context window (unknown for a cloud model)
     if (cm?.contextWindow) {
-        const pct = stats.promptLast ? ` — ~${Math.round((stats.promptLast / cm.contextWindow) * 100)}% full` : "";
+        const pct = usage.contextTokens ? ` — ~${Math.round((usage.contextTokens / cm.contextWindow) * 100)}% full` : "";
         L.push(`context window: ${cm.contextWindow} tokens${pct}`);
     } else if (cm?.local === false) L.push("context window: unknown (cloud model — the API doesn't report it)");
     // two DIFFERENT token notions: what's PERSISTED in the conversation vs what the model has GENERATED
-    if (stats.promptLast) L.push(`context in use: ~${stats.promptLast} tokens (the whole conversation, re-sent each turn)`);
+    if (usage.contextTokens) L.push(`context in use: ~${usage.contextTokens} tokens (the whole conversation, re-sent each call)`);
     // Fixed per-request overhead (system prompt + tool schemas) — the part of context that ISN'T the chat.
     if (cm?.systemTokens || cm?.toolTokens) {
         const sys = cm.systemTokens || 0, tl = cm.toolTokens || 0;
         const share = cm.contextWindow ? ` (~${Math.round(((sys + tl) / cm.contextWindow) * 100)}% of the window)` : "";
         L.push(`fixed overhead: ~${sys + tl} tokens${share} — system prompt ~${sys}, tool list ~${tl} (estimated)`);
     }
-    L.push(`generated this run: ${stats.genTotal} tokens over ${stats.calls} model call${stats.calls === 1 ? "" : "s"} (all output incl. thinking — thinking isn't kept in context)`);
-    // Cumulative SPEND (what an API bill sums) + the generation rate — the same figures the DevTools bar shows.
-    L.push(`cumulative tokens: ${rs.inTokens} in + ${rs.outTokens} out = ${rs.totalTokens} billed across ${rs.calls} call${rs.calls === 1 ? "" : "s"} (input re-sent each turn, so it grows fast)`);
-    const tps = fmtTokPerSec(rs);
-    if (tps) L.push(`generation rate: ${tps} — ${rs.genBasis === "eval" ? "Ollama generation time (excludes network)" : rs.genBasis === "wall" ? "wall-clock per call (includes network/queue)" : "mixed (Ollama timing where available, else wall-clock)"}`);
+    // This TURN's counts, from the same figures `ml.current.usage` holds: true, or said to be unknown. Never a sum of
+    // the calls that reported, read as the whole.
+    const over = `${usage.calls} model call${usage.calls === 1 ? "" : "s"}`;
+    if (usage.inTokens == null || usage.outTokens == null) L.push(`tokens this turn: unknown (${over}, ${usage.calls === 1 ? "which did not report its counts" : "not all with a reported count"})`);
+    else {
+        L.push(`generated this turn: ${usage.outTokens} tokens over ${over} (all output incl. thinking — thinking isn't kept in context)`);
+        L.push(`cumulative tokens this turn: ${usage.inTokens} in + ${usage.outTokens} out = ${usage.inTokens + usage.outTokens} billed (input re-sent each call, so it grows fast)`);
+    }
+    const tps = fmtTokPerSec({ tokPerSec: usage.tokensPerSec });
+    if (tps) L.push(`generation rate: ${tps} — ${usage.rateBasis === "eval" ? "Ollama generation time (excludes network)" : usage.rateBasis === "wall" ? "wall-clock per call (includes network/queue)" : "mixed (Ollama timing where available, else wall-clock)"}`);
     if (cm?.vramBytes) L.push(`VRAM resident: ${formatBytes(cm.vramBytes)}`);
     // The machine only for a LOCAL model: a cloud model runs on someone else's hardware, so this box's cards and RAM
     // say nothing about it — and printing them invites the model to reason about memory it is not using.
@@ -357,12 +360,11 @@ function formatChatMeta(
     // Delegated sub-call tokens: `locate` is ALWAYS a delegated vision sub-call; `look` is only a sub-call
     // when the model itself can't see (delegated to a reader). A VISION model's `look` inlines the image into
     // context (counted in "context in use"), so it's NOT delegated. Gate the look-note on the model's caps.
-    // When we've actually METERED some (stats.sub), report the real number — that spend is a SEPARATE context
+    // When we've actually METERED some (sub), report the real number — that spend is a SEPARATE context
     // (gone after each call), so it's extra cost, NOT part of the occupancy above. Else fall back to the note.
-    const sub = stats.sub;
     if (sub && sub.calls) {
-        L.push(`delegated vision sub-calls this session: ${sub.prompt + sub.completion} tokens over ${sub.calls} call${sub.calls === 1 ? "" : "s"} (locate/look/verify — a SEPARATE context each, not part of the occupancy above)`);
-        // Per-model breakdown — which vision model handled how many + at what cost (the "slop" the user wants
+        L.push(`delegated sub-calls this conversation: ${sub.prompt + sub.completion} tokens over ${sub.calls} call${sub.calls === 1 ? "" : "s"} (locate/look/verify, fetch_url's ask — a SEPARATE context each, not part of the occupancy above)`);
+        // Per-model breakdown — which model handled how many + at what cost (the "slop" the user wants
         // visible). Biggest spender first; only when more than one model, else the aggregate line already says it.
         const bm = (sub.byModel || []).slice().sort((a, b) => (b.prompt + b.completion) - (a.prompt + a.completion));
         if (bm.length > 1) for (const m of bm) L.push(`  · ${m.model} — ${m.calls} call${m.calls === 1 ? "" : "s"}, ~${m.prompt + m.completion} tokens`);
@@ -392,6 +394,9 @@ export interface AgentLoopOptions { tools: ToolMeta[]; maxSteps?: number | (() =
     // citation would resolve to the earlier step. The caller passes its running base (the same one it offsets the
     // stored step.seq by), so the minted id matches a session-unique step exactly.
     toolTokens?: boolean; runHash?: string; seqBase?: number;
+    /** The usage of each model call this turn has made, in order; the loop adds each call it makes. The host passes its own
+     *  list to store it with the run, so a turn cut by a worker restart goes on counting where it was. */
+    callUsages?: UsageSample[];
     /** What this turn's FIRST model call waited on: `"human"` for a follow-up a person sent (a new message,
      *  Continue, Retry), absent for a fresh run. Later calls are labelled by the loop from what happened. */
     after?: "human" | "tool";
@@ -404,7 +409,7 @@ export interface AgentLoopOptions { tools: ToolMeta[]; maxSteps?: number | (() =
      *  thing holding the messages and what it recorded about each, so it hands out the reader. The host adds what
      *  the loop does not know (the model's name, the run's execution log) and passes the result to the evaluator.
      *  Each call is a fresh copy at that instant, so a survey's messages and meta always describe the same moment. */
-    contextSink?: (snapshot: (extra?: { model?: string | null; log?: readonly RunLogEvent[] }) => CurrentSnapshot) => void;
+    contextSink?: (snapshot: (extra?: CurrentExtra) => CurrentSnapshot) => void;
     /** Which lexical metric ranks a near-miss on a pointer label (config `labelMatch`). Omitted = the
      *  default; the benchmark varies it. */
     labelMatch?: import("../contract").LexicalMetric;
@@ -483,16 +488,36 @@ export interface LiveOutput {
     discard(): void;
 }
 
+/** How many characters that left the fan's window it still holds, read only by the mask of a stopped call's output: as
+ *  long as the longest form of a registered value. */
+const STREAM_BEFORE = REGISTRY_FORM_MAX;
+
+/** What a call Stop landed on had printed, unmasked, as its live view was cut ({@link AgentLoopDeps.keepOutput}). */
+export interface PrintedOutput {
+    /** the first characters, kept whole up to the head's size */
+    head: string;
+    /** the latest characters: those the view showed, after some from before them */
+    tail: string;
+    /** how many characters of `tail` the view showed; the ones before them are for the mask alone */
+    room: number;
+    /** how many characters lie between `head` and `tail`, not held; 0 when the two meet */
+    missing: number;
+    /** how many characters were printed */
+    total: number;
+}
+
 /** Build the per-tool-call streaming fan (or null when streaming is off). `push` accumulates + throttled-emits
  *  the running output; `done` stops any pending trailing emit (the DONE supersedes it); `discard` empties it and,
  *  if anything had been shown, emits the empty output, which the reducer reads as "nothing streamed". `head` is how
  *  much of the START to keep once the output passes the cap ({@link panelHead} of the call's model cut); the rest of
  *  the cap holds the latest output. */
-function makeStreamFan(on: boolean | undefined, emit: (out: string, marks: [number, number][]) => void, head = 0): (LiveOutput & { done: () => void }) | null {
+function makeStreamFan(on: boolean | undefined, emit: (out: string, marks: [number, number][]) => void, head = 0): (LiveOutput & { done: () => void; printed: () => { parts: PrintedOutput; text: string; marks: [number, number][] } | null }) | null {
     if (!on) return null;
     const h = Math.max(0, Math.min(head, STREAM_OUTPUT_CAP)), room = STREAM_OUTPUT_CAP - h;
     // `start` is the kept head; `win` the last `room` characters after it, at absolute offset `winAt`; `prevNl` says
     // whether the character before `win` is a newline. `total` is everything pushed.
+    // `before` is what left the window last, up to {@link STREAM_BEFORE} characters: never shown.
+    let before = "";
     let start = "", win = "", winAt = h, prevNl = h === 0, total = 0, last = 0, timer: ReturnType<typeof setTimeout> | null = null;
     // After `done` nothing changes the view: a call Stop landed on can still print, or be refused and discard, after
     // its DONE was emitted (agent-loop's `orStopped`), and the DONE is the step's last word.
@@ -521,7 +546,7 @@ function makeStreamFan(on: boolean | undefined, emit: (out: string, marks: [numb
             // first cap whole, so the head is already full; what it skipped never arrived, so the window cannot hold
             // it, and `text` starts the window afresh.
             if (skipped) {
-                total += skipped; winAt += win.length + skipped; win = ""; prevNl = false;
+                total += skipped; winAt += win.length + skipped; win = ""; before = ""; prevNl = false;
                 const behind = marks.filter(([o]) => o >= h && o < winAt);
                 if (behind.length > 1) { const keep = behind[behind.length - 1]; marks = marks.filter((m) => m[0] < h || m[0] >= winAt || m === keep); }
             }
@@ -540,6 +565,7 @@ function makeStreamFan(on: boolean | undefined, emit: (out: string, marks: [numb
                 if (win.length > room) {
                     const cut = win.length - room;
                     prevNl = win[cut - 1] === "\n";
+                    before = (before + win.slice(0, cut)).slice(-STREAM_BEFORE);
                     win = win.slice(cut); winAt += cut;
                     // Bounded: drop the marks the window has left behind, but the latest of them, which may still
                     // stamp the tail's first line.
@@ -551,11 +577,16 @@ function makeStreamFan(on: boolean | undefined, emit: (out: string, marks: [numb
             else if (!timer) timer = setTimeout(() => { timer = null; send(); }, STREAM_EMIT_MS);                    // trailing, coalesced
         },
         done(): void { closed = true; if (timer) { clearTimeout(timer); timer = null; } },   // the DONE result supersedes the live view
+        printed() {
+            if (!total) return null;
+            const [text, m] = view();
+            return { parts: { head: start, tail: before + win, room: win.length, missing: Math.max(0, winAt - before.length - start.length), total }, text, marks: m };
+        },
         discard(): void {
             if (closed) return;
             if (timer) { clearTimeout(timer); timer = null; }
             const shown = last > 0;
-            start = ""; win = ""; winAt = h; prevNl = h === 0; total = 0; last = 0; marks = [];
+            start = ""; win = ""; before = ""; winAt = h; prevNl = h === 0; total = 0; last = 0; marks = [];
             if (shown) emit("", []);
         },
     };
@@ -571,8 +602,6 @@ const CANCELLED_RESULT = "The user cancelled the run. Stop here and wait for the
 /** A call Stop landed on while it RAN, which the loop no longer waits for. Its host may not be able to stop it (an
  *  approved exec is the page's own JavaScript), so this never says it stopped. */
 const STOPPED_RUNNING = "Error: the user cancelled the run while this call was running, so its result was not waited for; it may not have stopped. Stop here and wait for their next instructions — do not retry this call.";
-/** A read-only survey Stop landed on: the interpreter is not resumed again (readonly-exec.md), so this one did stop. */
-const STOPPED_SURVEY = "Error: the user cancelled the run while this survey was running, and it was stopped. Stop here and wait for their next instructions — do not retry this call.";
 /** {@link orStopped}'s answer when the run's signal aborted first. */
 const STOPPED: unique symbol = Symbol("stopped");
 
@@ -662,11 +691,14 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             recordAppended(recorded, i, i + 1, { ts: startedTs, step: 0, surface: opts.origin?.surface ?? null, client: clientOf(opts.origin) });
     });
     let currentStep = 0;
+    // One entry per model call this turn, reported or not: `ml.current.usage` must tell a silent call from none.
+    const callUsages: UsageSample[] = opts.callUsages ?? [];
     // A run with no hash still gets stable ids within itself.
     const contextId = opts.runHash ?? `run-${startedTs.toString(36)}`;
     opts.contextSink?.((extra) => snapshotCurrent({
-        run: { id: contextId, model: extra?.model ?? null, step: currentStep, maxSteps: maxSteps(), startedTs },
+        run: { id: contextId, model: extra?.model ?? null, backend: extra?.backend ?? null, step: currentStep, maxSteps: maxSteps(), startedTs },
         messages: messages as import("../contract/contract-chat").NeutralMessage[], recorded, log: extra?.log, now: Date.now(),
+        usage: usageOf(callUsages, deps.subcallTokens?.(), extra?.overhead),
     }));
     /** Run one of the host's push helpers and record whatever it appended. */
     const pushed = (push: () => void, fact: Partial<RecordedMeta>): void => {
@@ -836,7 +868,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // was a paragraph of instructions above and below the data a reader wanted. The raw view keeps it all.
             // A minted reduction's pointer holds `text` alone, which is what a view compiled over it read: the embed draws
             // against that, not the result with its header.
-            return { result: `${head}\n\n${text}${derived}${soft}${pin}`, renderOut: derefRender(text), ...(derived ? { viewCopy: text } : {}), ...(took ? { scrubbed: took } : {}) };
+            // A pointer that holds "" reads as the sentence, as the call it names did; a pipe that matched nothing does not.
+            const shown = text || (v.tool !== DEREF_TOOL && read("") === "" ? EMPTY_TEXT : "");
+            return { result: `${head}\n\n${shown}${derived}${soft}${pin}`, renderOut: derefRender(text), ...(derived ? { viewCopy: text } : {}), ...(took ? { scrubbed: took } : {}) };
         } catch (e) {
             // Any stage that fails throws with an actionable message — the pipe dialect's existing contract.
             // Surface it verbatim so the model corrects the pipe rather than abandoning the pointer.
@@ -888,7 +922,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             + `Read one by passing it as \`token\`, e.g. "@tool:${all[all.length - 1].id}"${byLabel}`;
     };
     /** `look` at an IMAGE POINTER. A screenshot the run already captured is addressable like any other output,
-     *  so `look { selector: "@tool:abc123" }` re-examines it — a different question about the SAME pixels —
+     *  so `look { selector: "@tool:abc1231" }` re-examines it — a different question about the SAME pixels —
      *  instead of re-screenshotting a page that has since scrolled or changed. The store lives here, so the
      *  loop resolves the pointer and hands the image down; `look` never learns about tokens.
      *  Returns null when the selector isn't a pointer (the ordinary path), or an error string when it is one
@@ -963,7 +997,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     continue;
                 }
             }
-            if (!v.table) { resolved[ref] = { error: `@tool:${v.id} is ${describeToken(v)}, not a table, so ml.table cannot read it as a DataFrame. Pass a pointer to a table (a fetch_url of a CSV/TSV/Parquet/Arrow file, a python_exec that returned a DataFrame), a URL fetch_url read, or a CSS selector.` }; continue; }
+            if (!v.table) { resolved[ref] = { error: `@tool:${v.id} is ${describeToken(v)}, not a table, so ml.table cannot read it as a DataFrame. Pass a pointer to a table (a fetch_url of a CSV/TSV/Parquet/Arrow file, a python_exec that returned a DataFrame or Series), a URL fetch_url read, or a CSS selector.` }; continue; }
             // `value` names the WHOLE table in the value store when `table` is its preview: the read takes that instead.
             // Both hosts qualify: the worker gates the read itself, on the run it hosts or on the tab it gave the key to.
             resolved[ref] = { ...v.table, pointer: `@tool:${v.id}${v.label ? ` (${JSON.stringify(v.label)})` : ""}`, ...(v.value ? { value: v.value } : {}) };
@@ -1082,11 +1116,6 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
     // WHAT THE NEXT MODEL CALL WAITED ON, for the request hint: a person at an approval gate outranks a tool
     // running, since the person is the long, unpredictable part of the gap. Cleared once a call carries it.
     let waited: "human" | "tool" | undefined = opts.after;
-    // Live token stats for the chat_metadata tool: promptLast = the last call's prompt tokens (current
-    // context occupancy), genTotal = completion tokens summed across the run. Accurate on both worlds since
-    // the loop is shared. `calls` = model turns so far.
-    let promptLast = 0, genTotal = 0, modelCalls = 0;
-    const usages: TokenUsage[] = [];   // every call's usage sample → runStats (cumulative in/out spend + tok/s) for chat_metadata
     /** Mint the pointer to a task result's stored whole as it arrives through the inbox, and the line that names it
      *  (empty when tool tokens are off, or the whole is no longer than what the model reads). `kind` "json" is the tool's
      *  word that the whole it kept was kept as JSON (fetch_url's textKind): the pointer is typed json as the call's own
@@ -1118,12 +1147,12 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // A cut one carries its stored whole, which gets the pointer the call's own step would have minted, named on it.
             // A line the worker says (a write that was discarded unsaved) is no one's typing either: no surface, no client.
             if (typeof queued !== "string" && queued.notice) {
-                pushed(() => deps.pushUser?.(messages, text), { surface: null, client: null });
+                pushed(() => deps.pushUser?.(messages, text, undefined, "worker"), { surface: null, client: null });
                 continue;
             }
             if (typeof queued !== "string" && queued.task) {
                 const said = queued.value ? `${text}${taskPointer(queued.task, queued.value, queued.chars ?? 0, text, step, queued.kind)}` : text;
-                pushed(() => deps.pushUser?.(messages, said, queued.images), { surface: null, client: null, task: queued.task });
+                pushed(() => deps.pushUser?.(messages, said, queued.images, "worker"), { surface: null, client: null, task: queued.task });
                 continue;
             }
             if (typeof queued !== "string" && queued.origin) lastOrigin = queued.origin;
@@ -1139,7 +1168,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
         waited = undefined;
         turnReturnedAt = Date.now();
         if (signal?.aborted) return cancelled(step - 1);
-        if (msg.usage) { const u = usageTokens(msg.usage); modelCalls++; if (u.prompt) promptLast = u.prompt; genTotal += u.completion; usages.push(msg.usage as TokenUsage); }
+        callUsages.push(usageSample(msg.usage));
         if (!msg.tool_calls || !msg.tool_calls.length) {
             // Final-answer step: emit its usage (the run's peak context) + any reasoning so the sidebar's
             // gauge/think-section match the page-side loop even on a content-less final turn.
@@ -1222,7 +1251,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 // and message list, so the numbers are accurate on both the page and background paths with no
                 // extra plumbing. Never gated, never delegated to runTool (it only reads its own run's state).
                 const cm = deps.chatMeta ? await deps.chatMeta() : null;
-                result = formatChatMeta(cm, { promptLast, genTotal, calls: modelCalls, sub: deps.subcallTokens?.() }, runStats(usages), messages, tools, lastOrigin);
+                result = formatChatMeta(cm, usageOf(callUsages), deps.subcallTokens?.(), messages, tools, lastOrigin);
             } else if (meta.requiresApproval) {
                 // Read-only try FIRST: the mediated interpreter can't mutate, so if the call is in its
                 // dialect it's already run safely — auto-approve with its result, no gate, no runTool.
@@ -1363,6 +1392,11 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 try { tr = { ...tr, shCalls: await deps.scrubStored(tr.shCalls) }; }
                 catch { tr = { ...tr, shCalls: undefined }; }
             }
+            // So are the calls a policy refused (argv, the policy's label).
+            if (tr?.shRefused && deps.scrubStored) {
+                try { tr = { ...tr, shRefused: await deps.scrubStored(tr.shRefused) }; }
+                catch { tr = { ...tr, shRefused: undefined }; }
+            }
             // The copy a `| view:` embed over this step draws against: off the loop's own dereference, or beside a JSON
             // whole the host passed for a tool the worker ran itself, never off anything else a tool returned. It crosses
             // the same scrub as the Out render; one the scrub cannot take is dropped, and the embed falls back.
@@ -1485,8 +1519,11 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 // `capture` when the panel's copy dropped a middle part: the pointer keeps one contiguous piece (contract-render.ts).
                 // An exec that printed nothing and RETURNED a long value has only `value`: without it, a cut return value
                 // got a pointer holding exactly the clipped part the model already had, and no note saying it was cut.
+                // The sentence for an empty answer is said to the model; the pointer holds the value itself. An exec's
+                // text can carry a heading or a note beside it, so there the cell's own value tells.
+                const empty = !!tr?.saidEmpty || (r?.type === "exec-out" && r.value === "" && !r.stdout && !r.error);
                 const fuller = fullerOutCopy(r);
-                const full = fuller && fuller.length > result.length ? fuller : undefined;
+                const full = fuller && fuller.length > (empty ? 0 : result.length) ? fuller : undefined;
                 if (full) heldChars = full.length;
                 // A stored whole (fetch_url past its preview, a cut `task tail`) is not in the render capture, so its own length is what the cut line names.
                 if (!tbl && value && value === tr?.textValue && typeof tr.textChars === "number" && tr.textChars > result.length) heldChars = Math.max(heldChars ?? 0, tr.textChars);
@@ -1495,7 +1532,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 const image = tr?.image
                     ?? (r?.type === "image" ? r.src : r?.type === "look" ? r.image : r?.type === "python-out" ? r.image : undefined);
                 const latex = r?.type === "python-out" && r.latex && r.value != null ? String(r.value) : undefined;
-                tokenStore.note({ id: tokenId, tool: call.name, kind, out: result, ...(full ? { full } : {}), ...(image ? { image } : {}), ...(latex ? { latex } : {}), ...(label ? { label } : {}), ...(cite ? { citeKey: cite } : {}), in: JSON.stringify(args), t: Date.now(), step, seq: (opts.seqBase ?? 0) + s, ...(tbl ? { table: tbl } : {}), ...(value ? { value } : {}) });
+                tokenStore.note({ id: tokenId, tool: call.name, kind, out: empty ? "" : result, ...(full ? { full } : {}), ...(image ? { image } : {}), ...(latex ? { latex } : {}), ...(label ? { label } : {}), ...(cite ? { citeKey: cite } : {}), in: JSON.stringify(args), t: Date.now(), step, seq: (opts.seqBase ?? 0) + s, ...(tbl ? { table: tbl } : {}), ...(value ? { value } : {}) });
                 const drawn: TokenRender = { id: tokenId, tool: call.name, render: tr?.renderOut, result };
                 tokenRenders.push(drawn);   // → res.outputs (only if CITED)
                 keepRender(drawn, siteAtStart);
@@ -1534,7 +1571,16 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             if (deps.cellFacts && (call.name === "exec" || call.name === "python_exec")) {
                 try { cell = await deps.cellFacts(call.name, s, approval); } catch { cell = undefined; }
             }
-            deps.emit?.({ step, seq: s, tool: call.name, arguments: args, result, ...(tokenId ? { token: tokenId } : {}), ...(forModel !== result ? { modelResult: forModel } : {}), approval, renderIn: renderInWithDiff, renderOut: tr?.renderOut, feedback: tr?.feedback, elements: tr?.elements, reused: tr?.reused, ...(lastToolMs != null ? { toolMs: lastToolMs } : {}), ...(lastApproveMs != null ? { approveMs: lastApproveMs } : {}), ...(lastDispatchMs ? { dispatchMs: lastDispatchMs } : {}), ...(tr?.remoteMs ? { remoteMs: tr.remoteMs } : {}), ...(tr?.shCalls?.length ? { shCalls: tr.shCalls } : {}), ...(redactions ? { redactions } : {}), ...(tr?.strippedInside ? { strippedInside: tr.strippedInside } : {}), ...(tr?.edits ? { edits: tr.edits } : {}), ...(cell ? { cell } : {}), ...(tr?.views?.length ? { views: tr.views } : {}), ...(viewCopy !== undefined ? { viewCopy } : {}), ...(viewCopyChars !== undefined ? { viewCopyChars } : {}) });   // DONE (patches the START)
+            // The printed lines of a call Stop landed on stay on its step: no result came to replace them.
+            let kept: { streamOutput?: string; streamMarks?: [number, number][] } | undefined;
+            const printed = stoppedMidCall ? fan?.printed() : undefined;
+            if (printed) {
+                let text: string | undefined = printed.text;
+                try { if (deps.keepOutput) text = await deps.keepOutput(printed.parts); } catch { text = undefined; }
+                // The marks are offsets into the view's own text, so they go with that text only.
+                if (text) kept = { streamOutput: text, streamMarks: text === printed.text ? printed.marks : [] };
+            }
+            deps.emit?.({ step, seq: s, ...(stoppedMidCall ? { stoppedMidCall: true as const, ...kept } : {}), tool: call.name, arguments: args, result, ...(tokenId ? { token: tokenId } : {}), ...(forModel !== result ? { modelResult: forModel } : {}), approval, renderIn: renderInWithDiff, renderOut: tr?.renderOut, feedback: tr?.feedback, elements: tr?.elements, reused: tr?.reused, ...(lastToolMs != null ? { toolMs: lastToolMs } : {}), ...(lastApproveMs != null ? { approveMs: lastApproveMs } : {}), ...(lastDispatchMs ? { dispatchMs: lastDispatchMs } : {}), ...(tr?.remoteMs ? { remoteMs: tr.remoteMs } : {}), ...(tr?.shCalls?.length ? { shCalls: tr.shCalls } : {}), ...(tr?.shRefused?.length ? { shRefused: tr.shRefused, ...(tr.shRefusedMore ? { shRefusedMore: tr.shRefusedMore } : {}) } : {}), ...(redactions ? { redactions } : {}), ...(tr?.strippedInside ? { strippedInside: tr.strippedInside } : {}), ...(tr?.edits ? { edits: tr.edits } : {}), ...(cell ? { cell } : {}), ...(tr?.views?.length ? { views: tr.views } : {}), ...(viewCopy !== undefined ? { viewCopy } : {}), ...(viewCopyChars !== undefined ? { viewCopyChars } : {}) });   // DONE (patches the START)
             pushed(() => deps.pushToolResult(messages, call, forModel), { seq: s, tool: call.name, truncated: cutBeforeModel(tr?.renderOut) });
             if (crashedNow) crashNote = crashedNow;
             if (tr?.image) pendingImages.push({ image: tr.image, label: tr.imageLabel || "screenshot" });

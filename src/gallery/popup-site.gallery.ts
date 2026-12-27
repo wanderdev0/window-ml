@@ -157,7 +157,7 @@ const CSS = /* css */ `
 .icon-btn svg { width:16px; height:16px; }
 .pm-card { border:1px solid var(--card-border); border-radius:var(--radius); padding:11px 12px; margin-bottom:10px; }
 .pm-card-h { color:var(--fg-dim); margin:0 0 8px; }
-.pm-hint { font-size:11px; color:var(--fg-faint); }
+.pm-hint { font-size:11px; color:var(--fg-dim); }
 .pm-k { color:var(--fg); font-weight:600; }
 .pm-btn { padding:6px 12px; border:none; border-radius:6px; background:var(--panel-2); white-space:nowrap; transition:background .15s; }
 .pm-btn:hover { background:var(--panel-2-hover); }
@@ -239,7 +239,7 @@ const CSS = /* css */ `
 
 /* the VRAM block: a head (label, use of capacity, refresh, Free), a bar split by model, one row per model */
 .vr-head { display:flex; align-items:center; gap:6px; }
-.vr-head .vr-use { flex:1; font-size:11px; color:var(--fg-faint); font-variant-numeric:tabular-nums; }
+.vr-head .vr-use { flex:1; font-size:11px; color:var(--fg-dim); font-variant-numeric:tabular-nums; }
 .vr-head .icon-btn svg { width:14px; height:14px; }
 .vr-bar { display:flex; height:6px; border-radius:3px; background:var(--panel-2); overflow:hidden; margin:8px 0 4px; }
 .vr-bar span { height:100%; transition:width .4s ${EASE}; }
@@ -248,7 +248,7 @@ const CSS = /* css */ `
 .vr-row { display:flex; align-items:center; gap:7px; padding:4px 0; font-size:12px; }
 .vr-sw { width:8px; height:8px; border-radius:2px; flex:none; }
 .vr-name { flex:0 1 auto; font:12px ui-monospace,SFMono-Regular,Menlo,monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
-.vr-chip { font-size:10px; padding:0 5px; border-radius:999px; border:1px solid var(--border); color:var(--fg-faint); white-space:nowrap; line-height:15px; }
+.vr-chip { font-size:10px; padding:0 5px; border-radius:999px; border:1px solid var(--border); color:var(--fg-dim); white-space:nowrap; line-height:15px; }
 .vr-chip.warn { color:var(--warn); border-color:color-mix(in srgb, var(--warn) 45%, transparent); }
 .vr-end { position:relative; margin-left:auto; display:inline-flex; align-items:center; justify-content:flex-end; }
 .vr-size { color:var(--fg-dim); font-variant-numeric:tabular-nums; white-space:nowrap; transition:opacity .12s; }
@@ -311,7 +311,7 @@ const CSS = /* css */ `
 .st-id .ic { color:var(--fg-faint); }
 /* never cut short: the end of a host says whose it is */
 .st-origin { flex:1; min-width:0; overflow-wrap:anywhere; font-weight:600; }
-.st-origin .st-scheme { color:var(--fg-faint); font-weight:400; }
+.st-origin .st-scheme { color:var(--fg-dim); font-weight:400; }
 .st-pill { display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:999px; font-size:11px;
   background:var(--panel); color:var(--fg-dim); white-space:nowrap; transition:color .25s; }
 .st-pill i { width:6px; height:6px; border-radius:50%; background:currentColor; }
@@ -327,7 +327,8 @@ const CSS = /* css */ `
 .seg button { position:relative; border:none; background:transparent; color:var(--fg-dim) !important; font-size:12px;
   font-weight:600; padding:4px 0; border-radius:7px; transition:color .2s; }
 .seg button:hover, .seg button[aria-checked=true] { color:var(--fg) !important; }
-.st-note { grid-column:2; font-size:11px; color:var(--fg-faint); line-height:1.4; }
+.pm:not([data-theme=light]) :is(.seg button, .corners button) { color:var(--fg) !important; }
+.st-note { grid-column:2; font-size:11px; color:var(--fg-dim); line-height:1.4; }
 .st-note:not(:empty) { padding-top:5px; }
 .st-note.swap { animation:st-fade .25s ease; }
 @keyframes st-fade { from { opacity:0; transform:translateY(-2px); } }
@@ -386,7 +387,7 @@ const CSS = /* css */ `
 .sv-sec + .sv-sec { border-top:1px solid var(--border); }
 .sv-row { display:flex; align-items:center; gap:8px; width:100%; padding:10px 0; border:none; background:none; text-align:left; line-height:16px; }
 .sv-row .sv-t { flex:1; font-weight:600; }
-.sv-row .sv-v { font-size:12px; color:var(--fg-faint); }
+.sv-row .sv-v { font-size:12px; color:var(--fg-dim); }
 .sv-row .sv-v.ok { color:var(--ok); }
 .sv-row .ic { color:var(--fg-faint); }
 .sv-row .st-chev { transition:transform .22s ${EASE}; }

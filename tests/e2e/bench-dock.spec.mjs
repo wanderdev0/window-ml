@@ -649,7 +649,26 @@ test("Stop interrupts a running bench script, and its kept variables survive", a
     } finally { await ext.context.close(); await fake.stop(); }
 });
 
-// THE FALLBACK, AT THE SHIPPED SECOND. A script that blocks the interrupt deterministically — `time.sleep` runs in C
+// A sleep is made of slices (sleep.ts), so the same Stop ends it inside the shipped second.
+test("Stop ends a sleeping bench script inside the shipped 1 s, and the kept variables survive", async () => {
+    const { fake, ext, frame } = await setup();
+    try {
+        await frame.locator('[aria-label="Python bench"]').click();
+        await runInBench(frame, "kept_before = 41\nprint('SET')");
+        await fillCodeMirror(frame.locator(".bench-code .cm-content"), "import time\nprint('SLEEPING')\nt = time.monotonic()\ntry:\n    time.sleep(12)\nfinally:\n    slept = time.monotonic() - t");
+        await frame.locator(".bench-play").click();
+        await expect(frame.locator(".bench-outbody")).toContainText("SLEEPING", { timeout: 20000 });
+        await frame.locator('.bench-play[aria-label="Stop"]').click();
+        const at = Date.now();
+        await expect(frame.locator(".bench-lost", { hasText: "Stopped" }), "it answered the interrupt").toBeVisible({ timeout: 5000 });
+        console.log(`the sleeping script's Stop showed ${Date.now() - at} ms after the click`);
+        await expect(frame.locator(".bench-lost", { hasText: "restarted" }), "so nothing was restarted").toHaveCount(0);
+        await runInBench(frame, "print(kept_before + 1, slept < 12)");
+        await expect(frame.locator(".bench-outbody")).toContainText("42 True");
+    } finally { await ext.context.close(); await fake.stop(); }
+});
+
+// THE FALLBACK, AT THE SHIPPED SECOND. A script that blocks the interrupt deterministically — one `sum` over a range runs in C
 // with no bytecode to check the flag at — must be restarted, and the restart must SAY the variables are gone rather
 // than surfacing later as a NameError. This is the other half of the row above: no seam, no lengthened grace.
 test("a bench script that cannot answer the interrupt is restarted at the shipped 1 s, and says so", async () => {
@@ -657,13 +676,13 @@ test("a bench script that cannot answer the interrupt is restarted at the shippe
     try {
         await frame.locator('[aria-label="Python bench"]').click();
         await runInBench(frame, "kept_before = 41\nprint('SET')");
-        await fillCodeMirror(frame.locator(".bench-code .cm-content"), "import time\nprint('SLEEPING')\ntime.sleep(30)");
+        await fillCodeMirror(frame.locator(".bench-code .cm-content"), "print('SUMMING')\nsum(range(10**12))");
         await frame.locator(".bench-play").click();
         const stop = frame.locator('.bench-play[aria-label="Stop"]');
         await expect(stop, "the running script's button is Stop").toBeVisible({ timeout: 20000 });
-        await expect(frame.locator(".bench-outbody")).toContainText("SLEEPING", { timeout: 20000 });
+        await expect(frame.locator(".bench-outbody")).toContainText("SUMMING", { timeout: 20000 });
         await stop.click();
-        // No bytecode runs inside `time.sleep`, so the interrupt can never land and the 1 s grace ends the worker.
+        // No bytecode runs inside `sum`, so the interrupt can never land and the 1 s grace ends the worker.
         await expect(frame.locator(".bench-lost", { hasText: "The sandbox restarted" }), "the restart is said where the person is looking").toBeVisible({ timeout: 15000 });
         await expect(frame.locator(".bench-lost", { hasText: "Stopped" }), "not the interrupt's own word: nothing answered it").toHaveCount(0);
         // And the variables really are gone: the next run fails on the name the restart took with it.

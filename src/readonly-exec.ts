@@ -60,6 +60,7 @@ export type { PrintSwap } from "./readonly-exec/print";
  *   does not cost seconds per case.
  * @param opts.globals Plain data bound as root names (a watch's `inspector`). Copied, so the script's assignments stay
  *   in its copy; a name the environment already has (`document`, `ml`, `Math`…) or a denied one is skipped.
+ * @param opts.asking Members of `ml` a survey is never given, whose reach puts the script to the person
  * @param opts.hidden Members of `ml` this run does not have, to the sentence a script reaching one gets
  *   (ml-member-tools.ts): left off the facade, and a runtime error rather than a refusal.
  * @param opts.onLog Called with each console line as it is printed, the SAME string that goes into `logs` (abridged by
@@ -72,7 +73,7 @@ export type { PrintSwap } from "./readonly-exec/print";
  */
 export async function evalReadonly(code: string, doc: Document | null, ml?: unknown, answerFacade?: unknown,
     opts: { checkpoint?: () => () => void; stepBudget?: number; realm?: ReadonlyRealm; current?: CurrentSnapshot; onLog?: (line: string) => void; signal?: AbortSignal;
-        globals?: Record<string, unknown>; hidden?: ReadonlyMap<string, string>; shell?: boolean;
+        globals?: Record<string, unknown>; hidden?: ReadonlyMap<string, string>; asking?: ReadonlySet<string>; shell?: boolean;
         /** Filled with what the cell spent, for its recorded facts (docs/spec/CELL_FACTS.md), whether it answers or throws. */
         meter?: CellMeter } = {}): Promise<{ value: unknown; logs: string[]; dropped: number; reused: string[]; prints: { console: PrintSwap[]; value: PrintSwap[] } }> {
     const realm: ReadonlyRealm = opts.realm ?? "page";
@@ -101,7 +102,7 @@ export async function evalReadonly(code: string, doc: Document | null, ml?: unkn
     let charge: (steps: number) => void = () => {};
     let facade = mlFacade(ml, reused, answerFacade, { charge: (n) => charge(n) }, realm);
     // A member this run does not have is not on the facade, so `"answer" in ml` reads false as it would for any other.
-    if (facade) for (const k of opts.hidden?.keys() ?? []) delete facade[k];
+    if (facade) for (const k of [...(opts.hidden?.keys() ?? []), ...(opts.asking ?? [])]) delete facade[k];
     if (!facade && opts.current) facade = Object.create(null);
     const root: Record<string, unknown> = Object.create(null);
     Object.assign(root, {
@@ -145,6 +146,7 @@ export async function evalReadonly(code: string, doc: Document | null, ml?: unkn
     // The DOMTokenList brand: this realm's own, or (only where this realm has none) the document's, read before the script runs.
     if (realm !== "worker") ev.isTokenList = tokenListBrand(doc?.defaultView);
     if (opts.hidden) ev.hidden = opts.hidden;
+    if (opts.asking) ev.asking = opts.asking;
     if (opts.shell) ev.shell = true;
     if (opts.meter) ev.meter = opts.meter;
     charge = (n) => ev.spend(n);

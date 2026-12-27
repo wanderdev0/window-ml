@@ -11,6 +11,7 @@
 // what the host already decided to run.  (exec's read-only fast-path is deliberately NOT here — exec is
 // page-context, so a forged "it's read-only" gains nothing the page couldn't already do; it stays a
 // page-side concern of the delegated exec path. See principle-adding-a-privileged-tool.)
+import type { AuthoredMessage } from "./message-author";
 import type { InFlightCall } from "./cut-call";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
 import type { AgentResult, ApprovalDecision } from "../contract/contract-agent";
@@ -45,6 +46,7 @@ export interface RunAgentConfig {
     stream?: boolean;              // opt-in live streaming: the model's thinking AND each tool's live output (ctx.stream)
     runId?: string;                // the run's hash — seeds the deterministic tool-token ids
     seqBase?: number;              // per-turn seq offset so a multi-turn run mints globally-unique token ids (see AgentLoopOptions.seqBase)
+    callUsages?: import("./current-usage").UsageSample[];   // this turn's calls so far, which the loop adds to — see AgentLoopOptions.callUsages
     tokenStore?: import("../pointers/token-pipe").TokenStore;
     labelMatch?: import("../contract").LexicalMetric;   // which lexical metric ranks a near-miss on a pointer label   // the SESSION's `@tool:` pointer store, so pointers span a handle's turns
     renderSite?: () => string | undefined;   // the site the run's tab is on (see AgentLoopOptions.renderSite)
@@ -72,6 +74,8 @@ export interface RunAgentHostDeps {
     scrubText?: AgentLoopDeps["scrubText"];
     /** The same crossing for the Out render and a pointer's fuller capture (agent-loop.ts `scrubStored`). */
     scrubStored?: AgentLoopDeps["scrubStored"];
+    /** What a stopped call had printed, as its step may keep it (agent-loop.ts `keepOutput`). */
+    keepOutput?: AgentLoopDeps["keepOutput"];
     /** What an exec or python_exec cell did, once its step is final (agent-loop.ts `cellFacts`). */
     cellFacts?: AgentLoopDeps["cellFacts"];
     /** Whether a page call of this turn met a crashed renderer (agent-loop.ts `pageCrashed`). */
@@ -90,7 +94,7 @@ export interface RunAgentHostDeps {
     tokenSink?(resolve: (ref: string, pipe?: string | string[], limits?: PipeLimits, mask?: (v: import("../pointers/token-pipe").TokenValue) => import("../pointers/token-pipe").TokenValue) => DerefRead): void;
     /** Receives the run's context snapshot function (agent-loop.ts `contextSink`), for `ml.current` in a read-only
      *  survey evaluated in the worker (sw-readonly.ts). */
-    contextSink?(snapshot: (extra?: { model?: string | null; log?: readonly import("../log/run-log").RunLogEvent[] }) => import("./current-context").CurrentSnapshot): void;
+    contextSink?(snapshot: (extra?: import("./current-context").CurrentExtra) => import("./current-context").CurrentSnapshot): void;
     /** Hold a stored value for this run's session (the value store; see AgentLoopOptions.claimValue). */
     claimValue?(key: string): void;
     /** The whole of a stored text this run holds (see AgentLoopOptions.readText). */
@@ -223,7 +227,8 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
             role: "user",
             content: shotTurnMessage(images.map(p => p.label).join(", "), images.length),
             images: images.map(p => p.image),
-        });
+            by: "worker",
+        } satisfies AuthoredMessage as NeutralMessage);
     };
 
     const loopDeps: AgentLoopDeps = {
@@ -240,6 +245,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         forModel: deps.forModel,
         scrubText: deps.scrubText,
         scrubStored: deps.scrubStored,
+        keepOutput: deps.keepOutput,
         cellFacts: deps.cellFacts,
         pageCrashed: deps.pageCrashed,
         renderFor: deps.renderFor,
@@ -330,7 +336,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         pushToolImages: pushToolImages as AgentLoopDeps["pushToolImages"],
         // Mid-run steering: drain the SW-side inbox (a.say() → INJECT_MESSAGE) and inject as user turns.
         drainInbox: deps.drainInbox,
-        pushUser: (messages, text, images) => (messages as NeutralMessage[]).push({ role: "user", content: text, ...(images?.length ? { images } : {}) }),
+        pushUser: (messages, text, images, by) => (messages as NeutralMessage[]).push({ role: "user", content: text, ...(images?.length ? { images } : {}), ...(by ? { by } : {}) } satisfies AuthoredMessage as NeutralMessage),
         // Wrap emit to checkpoint the live history at the step's thought (an emit with no seq: the reply is not pushed yet).
         // The call in flight is named by `runTool`, once the call runs; a result's checkpoint is `pushToolResult`'s. The
         // START, the DONE and a stream delta (all carry a seq) write nothing.
@@ -343,7 +349,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         toolThrew: deps.toolThrew,
         subcallTokens: deps.subcallTokens,   // this turn's delegated vision sub-call tally (background-accumulated)
     };
-    return runAgentLoop(cfg.task, { tools: cfg.tools, maxSteps: cfg.maxSteps, signal: deps.signal, unattended: cfg.unattended, toolTokens: cfg.toolTokens, runHash: cfg.runId, seqBase: cfg.seqBase, after: cfg.after, stream: cfg.stream, ...(cfg.origin ? { origin: cfg.origin } : {}), tokenStore: cfg.tokenStore, renderSite: cfg.renderSite, labelMatch: cfg.labelMatch, tokenSink: deps.tokenSink, contextSink: deps.contextSink, claimValue: deps.claimValue, readText: deps.readText, pipeMask: deps.pipeMask, renderPages: deps.renderPages }, loopDeps)
+    return runAgentLoop(cfg.task, { tools: cfg.tools, maxSteps: cfg.maxSteps, signal: deps.signal, unattended: cfg.unattended, toolTokens: cfg.toolTokens, runHash: cfg.runId, seqBase: cfg.seqBase, callUsages: cfg.callUsages, after: cfg.after, stream: cfg.stream, ...(cfg.origin ? { origin: cfg.origin } : {}), tokenStore: cfg.tokenStore, renderSite: cfg.renderSite, labelMatch: cfg.labelMatch, tokenSink: deps.tokenSink, contextSink: deps.contextSink, claimValue: deps.claimValue, readText: deps.readText, pipeMask: deps.pipeMask, renderPages: deps.renderPages }, loopDeps)
         .then(result => ({ result, messages: built }), (err) => { throw withTurnHistory(err, built); });
 }
 

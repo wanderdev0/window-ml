@@ -292,20 +292,20 @@ export class TokenStore {
     }
 
     /** Resolve `@tool:<id>`, a bare id, a tool-name alias, or the model's own LABEL — quoted
-     *  (`@tool:"the sales table"`, unambiguous) or, as a last resort, bare. Null when nothing matches.
+     *  (`@tool:"the sales table"`). Null when nothing matches.
      *
      *  A label is the most reliable handle a model has, because it CHOSE it at the moment it knew what the
      *  output was for: it is recalled rather than transcribed, so it degrades gracefully where a hex id
      *  degrades into garbage. Before this, a labelled output could be named in a fault's candidate list but
      *  not actually resolved — the store knew the name and still refused it.
      *
-     *  Order matters. A QUOTED ref is a label lookup and nothing else. An UNQUOTED one tries id, then tool
-     *  name, then label — label last, so a label can never shadow a real id or a tool alias. */
+     *  The form decides, and nothing falls through: a QUOTED ref is a label, an UNQUOTED one with an id's shape is
+     *  an id, any other unquoted one is a tool name. A label written without quotes resolves to nothing, and
+     *  {@link memoryFault} answers with the quoted form. */
     get(ref: string): TokenValue | null { return this.resolveRef(ref).value; }
 
-    /** {@link get}, plus HOW it resolved — so a caller can hand back the canonical handle. An unquoted label
-     *  works but teaches nothing; the reply says what the quoted form would have been, the same way reading
-     *  through a tool-name alias hands over the stable id. */
+    /** {@link get}, plus HOW it resolved, so a caller can hand back the canonical handle: reading through a
+     *  tool-name alias hands over the stable id, and a near match on a label names the label it matched. */
     resolveRef(ref: string, metric?: LexicalMetric): { value: TokenValue | null; via: "id" | "tool" | "label"; matched?: string; score?: number } {
         const { label, id } = parseRef(ref);
         const touch = (v: TokenValue | null): TokenValue | null => { if (v) this.used.set(v.id, ++this.clock); return v; };
@@ -335,7 +335,7 @@ export class TokenStore {
     }
 
     /** The captured pointers most similar to a reference that didn't resolve. Models hallucinate token-SHAPED
-     *  ids — six plausible hex characters that were never minted — so a bare "no such pointer" just invites
+     *  ids — seven plausible hex characters that were never minted — so a bare "no such pointer" just invites
      *  another guess. Ranked by edit distance over the id, with the tool name considered too (a model that
      *  half-remembers "the python one" gets steered there). */
     nearest(ref: string, limit = 3): TokenValue[] {

@@ -126,6 +126,14 @@ test("a dead mark is added only to an hljs-link span, in any language", () => {
     assert.equal(linkifyHtml(html), html);
 });
 
+test("markdown raw view: the ** that closes a bold link is outside the anchor", () => {
+    const out = linkifyHtml(highlight("The **[Guest Pass Terms](https://www.example.com/legal/guest-pass-terms)** apply.", "markdown"), known);
+    assert.deepEqual([...new Set(raws(out))], ["https://www.example.com/legal/guest-pass-terms"]);
+    assert.match(out, /href="https:\/\/www\.example\.com\/legal\/guest-pass-terms"/);
+    assert.doesNotMatch(out.match(/<a [^>]*>[^]*?<\/a>/g).join(""), /[)*]/);
+    assert.equal(text(out), text(highlight("The **[Guest Pass Terms](https://www.example.com/legal/guest-pass-terms)** apply.", "markdown")));
+});
+
 // --- the real components draw the links (wiring: each surface must pass `links`) ---
 
 import { before } from "node:test";

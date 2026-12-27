@@ -124,8 +124,9 @@ test("PDF/HTML sink TYPESETS math (prose $…$/$$…$$ + a | latex / auto-latex 
     const html = sessionToHtml(s, "run");
     // KaTeX ran: rendered spans present, and the raw TeX source is NOT sitting as literal text in the body.
     assert.match(html, /class="katex/, "the PDF/HTML sink renders KaTeX for prose math + latex citations");
-    const bodyText = html.slice(html.indexOf('<div class="doc"')).replace(/<[^>]+>/g, "");
-    assert.ok(!bodyText.includes("$$y_h(x)"), "the raw $$…$$ prose is typeset, not shown literally");
+    const [answer, raw] = html.slice(html.indexOf('<div class="doc"')).split("raw (as the model wrote it)").map((h) => h.replace(/<[^>]+>/g, ""));
+    assert.ok(!answer.includes("$$y_h(x)"), "the raw $$…$$ prose is typeset, not shown literally");
+    assert.ok(raw.includes("$$y_h(x) = C_1 x^2$$"), "the raw view beside it shows what the model wrote");
     // The .md sink keeps the math notation literal (a coding assistant reads raw TeX).
     const { md } = serializeSession(s);
     assert.match(md, /\$\$y_h\(x\) = C_1 x\^2\$\$/, ".md keeps the display-math source literal");
@@ -342,11 +343,29 @@ test("an ml.sh call that ran without asking exports a note with the argv the hos
     const s = { hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t",
         steps: [{ step: 1, seq: 1, ts: 1, tool: "exec", arguments: { js: "x" }, result: "0", approval: "user", shCalls }], answers: [] };
     const { md } = serializeSession(s);
-    assert.match(md, /ran without asking \(sh\): \["rg","-n","a b"\]/, "the raw argv, its quoting intact");
+    assert.match(md, /ran without asking \(sh\): `\["rg","-n","a b"\]`/, "the raw argv, its quoting intact");
     assert.match(md, /Allowed by: the policy "search freely"/);
     assert.match(md, /Sandbox applied: write none, exec program-only/);
     assert.match(md, /Protected names: none changed during this call/);
     assert.equal(md.match(/ran without asking/g).length, 1, "a span with no unasked record is not a line");
+});
+
+test("an ml.sh call a policy refused exports a note that names it and the policy, and one allowed first does not read as allowed", () => {
+    const at = (steps) => ({ hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t", steps, answers: [] });
+    const one = { step: 1, seq: 1, ts: 1, tool: "exec", arguments: { js: "x" }, result: "0", approval: "user",
+        asks: [{ id: "a1", kind: "sh", state: "allowed", raisedAt: 0, answeredAt: 2000, facts: { argv: ["git", "push"] } }] };
+    const shRefused = [{ call: "ml.sh", argv: ["rm", "a b"], policy: "Never delete", id: "pid-1", scope: "global", at: 1 }, { call: "ml.sh", argv: ["git", "push"], policy: "No pushes", at: 3, ask: "a1" },
+        { call: "ml.sh.put", argv: ["ml.sh.put", "@file:abc", "sub/.env"], policy: "No files", at: 4 }];
+    const { md } = serializeSession(at([{ ...one, shRefused, shRefusedMore: 12 }]));
+    assert.match(md, /refused by the policy "Never delete" \(sh\): `\["rm","a b"\]`/);
+    assert.match(md, /refused by the policy "No files" \(put\): `\["ml\.sh\.put","@file:abc","sub\/\.env"\]`/);
+    assert.match(md, /asked \(sh: git push\): allowed, then refused by the policy "No pushes"/);
+    assert.equal(md.match(/refused by the policy/g).length, 3, "the ask's call has one line");
+    assert.doesNotMatch(md, /pid-1/, "the note names the policy by its label alone");
+    assert.match(md, /and 12 more ml\.sh calls refused by a policy/);
+    const before = serializeSession(at([one])).md;
+    assert.match(before, /asked \(sh: git push\): allowed by user after 2 s/, "a step without the field reads as it did");
+    assert.doesNotMatch(before, /refused by/);
 });
 
 test("an ml.sh call that ran without asking exports a Held line for each file the sandbox held unreadable", () => {

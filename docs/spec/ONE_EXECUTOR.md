@@ -120,6 +120,9 @@ This removes fact 1. One script reads a page global and calls `ml.sh` with it.
 
 How a value gets from JS to Python and back, and from one script to a later one.
 
+Narrowed by [`SPECIAL_OBJECTS.md`](SPECIAL_OBJECTS.md), section 6: keeping a value for a later cell is what top-level
+names do (section 9 below), and `ml.vars` is for crossing between the two executors.
+
     await ml.vars.set("rows", rows)             // JS
     const rows = await ml.vars.get("rows")
 
@@ -221,7 +224,8 @@ The proposal is C on top of A and B. A name is live while its context lives, and
 store after that; a name that could not be saved is reported BY NAME at the next cell's start ("`rows` was kept;
 `el` and `fn` were not: the page reloaded"), so the model never reads a stale or silently undefined variable. The
 store is then the one mechanism under both languages, and `ml.vars` is the explicit form of what top-level names do
-implicitly.
+implicitly. The two have different jobs ([`SPECIAL_OBJECTS.md`](SPECIAL_OBJECTS.md), section 6): names keep a value for
+later cells, `ml.vars` crosses between the two executors.
 
 Costs to settle in the plan, before any code: B changes what runs (a source rewrite of approved code: the card must
 show the form that RUNS); a redeclared `const` must not throw across cells; the read-only dialect gains assignment

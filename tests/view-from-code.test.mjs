@@ -8,7 +8,7 @@ import vm from "node:vm";
 import { runOn } from "./isolated-harness.mjs";
 
 const { isolatedWrapper, isolatedMembers, unquotedJsx, ISOLATED_ML_MEMBERS } = await import("../src/sw/sw-isolated-exec.ts");
-const { isoServer, ISO_REFUSED, ISO_ASK_MAX, ISO_VIEW_TEMPLATE_MAX, ISO_VIEW_HANDLE_MAX } = await import("../src/sw/iso-channel.ts");
+const { isoServer, ISO_REFUSED, ISO_ASK_MAX, ISO_VIEW_TEMPLATE_MAX, ISO_VIEW_HANDLE_MAX, ISO_VIEW_REFUSALS } = await import("../src/sw/iso-channel.ts");
 
 const QUIET = { log() {}, info() {}, warn() {}, error() {}, debug() {} };
 const TPL = "({ data }) => <Text>{data.a}</Text>";
@@ -94,12 +94,12 @@ test("one object, as compile_view takes it, crosses as the same request; tokens,
     }
 });
 
-test("a list with no handle or with two is refused in the world with the sentence saying one, and nothing is asked", async () => {
+test("a list with no handle or with two is refused in the world with the sentence saying one, and only which refusal it was crosses", async () => {
     const T = JSON.stringify(TPL);
     for (const l of ["[]", '["@tool:a1b2c3d", "@tool:b1b2c3d"]']) for (const call of [`${T}, ${l}`, `{ template: ${T}, tokens: ${l} }`]) {
         const { out, asked } = await inWorld(`(await ml.view.compile(${call}))`);
         assert.equal(out.threw, `TypeError: ${ISO_REFUSED.viewOneHandle}`, call);
-        assert.deepEqual(asked, [], call);
+        assert.deepEqual(asked, [{ op: "view", call: "refused", args: ["viewOneHandle"] }], call);
     }
 });
 
@@ -121,12 +121,12 @@ test("in the object form the data itself and no handle cross as null, and no get
     }
 });
 
-test("a template that is not a string is refused in the world with the sentence saying so, and nothing is asked", async () => {
+test("a template that is not a string is refused in the world with the sentence saying so, and only which refusal it was crosses", async () => {
     for (const a of ['({ data }) => "x", "@tool:a1b2c3d"', '{ template: ({ data }) => "x", tokens: ["@tool:a1b2c3d"] }', '{ tokens: ["@tool:a1b2c3d"] }', '7, "@tool:a1b2c3d"', "undefined",
         '{ get template() { return "x"; }, tokens: ["@tool:a1b2c3d"] }']) {
         const { out, asked } = await inWorld(`(await ml.view.compile(${a}))`);
         assert.equal(out.threw, `TypeError: ${ISO_REFUSED.viewTemplate}`, a);
-        assert.deepEqual(asked, [], a);
+        assert.deepEqual(asked, [{ op: "view", call: "refused", args: ["viewTemplate"] }], a);
     }
 });
 
@@ -236,4 +236,70 @@ test("HOST: a compile that throws with the server URL, the API key and the model
         RealmObject.keys = function (o) { if (o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, "__boom")) throw new Error(`boom at http://host/api/chat/completions with ${KEY} under ${FILTER}`); return keys(o); };
     } });
     assert.deepEqual(answerOf(r.results[0]), { threw: true, boom: true, url: false, key: false, filter: false }, r.results[0]);
+});
+
+test("the worker answers a reported refusal with its own sentence for a key on its list, and any other key, count or field as malformed, never compiling", async () => {
+    let compiles = 0;
+    const serve = isoServer("run1", [], { deref: () => undefined, holders: async () => [], columns: async () => ({}), view: async () => { compiles++; return { ok: {} }; } });
+    const ask = (args, more) => serve({ op: "view", call: "refused", args, ...more });
+    assert.deepEqual([...ISO_VIEW_REFUSALS], ["viewTemplate", "viewOneHandle"]);
+    for (const k of ISO_VIEW_REFUSALS) assert.deepEqual(await ask([k]), { error: ISO_REFUSED[k] });
+    const bad = [["viewSize"], ["malformed"], ["constructor"], ["__proto__"], ["SENTINEL"], [["viewTemplate"]], [{ toString: () => "viewTemplate" }], [0], [], ["viewTemplate", "SENTINEL"], "viewTemplate", null, undefined];
+    for (const args of bad) assert.deepEqual(await ask(args), { error: ISO_REFUSED.malformed }, JSON.stringify(args));
+    assert.deepEqual(await ask(["viewTemplate"], { text: "SENTINEL" }), { error: ISO_REFUSED.malformed }, "one field more");
+    assert.equal(compiles, 0);
+});
+
+test("HOST: a script that drops a failed compile's answer is told in its result; one that returns the answer is not", HT, async () => {
+    const T = "({ data }) => <Text>{data.missing}</Text>";
+    const r = await overView({ a: "x" }, [
+        (at) => `await ml.view.compile(${JSON.stringify(T)}, "@tool:${at.id}", { name: "one" }); return "compiled";`,
+        (at) => `return await ml.view.compile(${JSON.stringify(T)}, "@tool:${at.id}");`,
+        (at) => `await ml.view.compile("({ data }) => <Text>{data.a}</Text>", "@tool:${at.id}"); return "compiled";`,
+    ]);
+    assert.match(r.results[0], /^compiled\n[^]*\n\(An ml\.view\.compile call in this exec did not compile and made no view: L1:\d+ [^\n]*missing[^\n]*\)$/);
+    assert.ok(answerOf(r.results[1]).errors.length, r.results[1]);
+    for (const k of [1, 2]) assert.doesNotMatch(r.results[k], /made no view/, r.results[k]);
+});
+
+test("HOST: several dropped failures are counted in one line, and an exec that compiled nothing has none", HT, async () => {
+    const r = await overView({ a: "x" }, [
+        (at) => `for (const k of ["one", "two"]) await ml.view.compile("({ data }) => <Text>{data." + k + "}</Text>", "@tool:${at.id}"); return "made both";`,
+        () => 'return "nothing compiled";',
+    ]);
+    const lines = r.results[0].split("\n").filter((l) => /made no view/.test(l));
+    assert.equal(lines.length, 1, r.results[0]);
+    assert.match(lines[0], /^\(2 ml\.view\.compile calls in this exec did not compile and made no view: [^\n]*"one"[^\n]*; [^\n]*"two"[^\n]*\. Use return await ml\.view\.compile\(\.\.\.\) to see its answer\.\)$/);
+    assert.doesNotMatch(r.results[1], /ml\.view\.compile/);
+});
+
+test("HOST: a registered value in a field's name reads in the line as it does in the answer the script returns", HT, async () => {
+    // Registered after the fetch, so the stored body keeps the name as written.
+    const SECRET = "orchid-lantern-meridian-4471", T = "({ data }) => <Text>{data.missing}</Text>";
+    const r = await overView({ plain: 1, [SECRET]: 2 }, [
+        (at) => `await ml.view.compile(${JSON.stringify(T)}, "@tool:${at.id}"); return "compiled";`,
+        (at) => `return await ml.view.compile(${JSON.stringify(T)}, "@tool:${at.id}");`,
+    ], { between: (i, { bg }) => { if (i === 0) bg.setLocal({ ml_secret_registry: [{ name: "GH", value: SECRET }] }); } });
+    const line = r.results[0].split("\n").find((l) => /made no view/.test(l)), [error] = answerOf(r.results[1]).errors;
+    assert.match(error.text, /keys: .*plain/, "control: the answer names the fields");
+    assert.ok(line.includes(error.text), `${line} / ${error.text}`);
+    for (const text of r.results) assert.ok(!text.includes(SECRET), text);
+});
+
+test("HOST: a call that is not awaited is told in the result when it was refused or did not compile, and a view it made is kept", HT, async () => {
+    const T = "({ data }) => <Text>{data.a}</Text>";
+    const calls = [
+        ["rows as the handle", (at) => `ml.view.compile(${JSON.stringify(T)}, [["x"]]); return "made it";`, ISO_REFUSED.viewHandle],
+        ["a function as the template", (at) => `ml.view.compile(() => 1, "@tool:${at.id}").catch(() => {}); return "made it";`, ISO_REFUSED.viewTemplate],
+        ["two handles", (at) => `ml.view.compile(${JSON.stringify(T)}, ["@tool:${at.id}", "@tool:${at.id}"]).catch(() => {}); return "made it";`, ISO_REFUSED.viewOneHandle],
+        ["a wrong field", (at) => `ml.view.compile("({ data }) => <Text>{data.missing}</Text>", "@tool:${at.id}"); return "made it";`, "missing"],
+        ["one that compiles", (at) => `ml.view.compile(${JSON.stringify(T)}, "@tool:${at.id}"); return "made it";`, null],
+    ];
+    const r = await overView({ a: "x" }, calls.map(([, f]) => f));
+    calls.forEach(([what, , text], i) => {
+        assert.match(r.results[i], /^made it\n/, what);
+        if (text === null) return assert.doesNotMatch(r.results[i], /made no view/, what);
+        const line = r.results[i].split("\n").at(-1);
+        assert.ok(line.startsWith("(An ml.view.compile call in this exec did not compile and made no view: ") && line.includes(text.replace(/\.$/, "")), `${what}: ${line}`);
+    });
 });

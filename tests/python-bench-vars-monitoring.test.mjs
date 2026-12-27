@@ -104,11 +104,14 @@ function timedList(body, name = "v", count = 1) {
 test("a repr that swallows its deadline in a loop gets the grace before it is raised in again", { skip, timeout: 180000 }, () => {
     // The loop is in a method it calls, so the except is in the caller's frame. A stop raised at a loop jump skipped the handlers
     // of the jump's own frame on a core without the fix for CPython gh-152375 (python-bench-values.test.mjs); a caller's ran on either.
-    const { v, ms, marks } = timedList("    @staticmethod\n    def spin():\n        while True: pass\n    def __repr__(self):\n        t0 = time.perf_counter()\n        for _ in range(2):\n            try:\n                self.spin()\n            except BaseException: marks.append((time.perf_counter() - t0) * 1000)\n        return 'drawn'");
+    // Each mark is the loop's last clock reading before the raise, and the time it was caught. The grace runs from the raise, so it
+    // is measured from the reading: a machine that pauses between the raise and the except would shorten a gap taken from there.
+    const { v, ms, marks } = timedList("    @staticmethod\n    def spin():\n        while True: C.seen = time.perf_counter()\n    def __repr__(self):\n        t0 = time.perf_counter()\n        for _ in range(2):\n            try:\n                self.spin()\n            except BaseException: marks.append([(C.seen - t0) * 1000, (time.perf_counter() - t0) * 1000])\n        return 'drawn'");
     assert.equal(v.v00.repr, PY_VAR_REPR_FAILED, "its deadline fired");
     assert.equal(marks.length, 2, "positive control: both loops were raised out of: " + JSON.stringify(marks));
-    assert.ok(marks[0] >= EACH * 0.9 && marks[0] < EACH + SLACK, `the first raise came at the deadline: ${marks[0]} ms`);
-    assert.ok(marks[1] - marks[0] >= GRACE * 0.9, `nothing raised for the grace (${GRACE} ms): ${marks[1] - marks[0]} ms`);
+    const [[seen, first], [, second]] = marks;
+    assert.ok(first >= EACH * 0.9 && first < EACH + SLACK, `the first raise came at the deadline: ${first} ms`);
+    assert.ok(second - seen >= GRACE * 0.9, `nothing raised for the grace (${GRACE} ms): ${second - seen} ms`);
     assert.ok(ms < EACH + GRACE + SLACK, `ended within the deadline and the grace: ${ms} ms`);
 });
 

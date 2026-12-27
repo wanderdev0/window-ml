@@ -217,7 +217,8 @@ a rebind the restart match missed, or a close the worker slept through (the red 
 2. Whether privacy mode covers a RUN is judged by the run, not by its tab alone (`runCovered`, `run-covered.ts`): its
    tab is covered, or ANY page URL recorded for the run is one the switch holds, bound to a tab or pending. The recorded
    URLs are where the run started or was last moved (`p.pageUrl`), its session row's page and current page, and what its
-   tab last showed. It is read at gate 6 (`ml.current.env`), at gate 1 (a page tool's call, and the send itself in
+   tab last showed. It is read at gate 6 (`ml.current.env`), at gate 4 (an approved exec in an isolated world: before it
+   runs, at each call it makes to the worker, and on its result), at gate 1 (a page tool's call, and the send itself in
    `delegateSend`: the call, its answer, a verify, the turn's finish), at the state inspector's page read and its
    `site.levels`, in the task list, at the adopt (`ADOPT_RUN_NOW`, `adoptOnTab`, at each send and on its answer) and at
    a navigate from no tab. A turn start refused at the adopt tells the person why with the placement sentence, and the
@@ -258,6 +259,11 @@ client, and the saved row is stored. Judged by the worker's own switch at the mo
   replaced. With "this tab", so is a row whose page or current page is a URL the switch holds (by hash), whatever tab
   it names. With "all tabs", so is every row, on a tab or not. Nothing stored changes: the index and the saved row keep
   the page, so the run's own judge (`runCovered`, above, rule 2) still reads where the run was.
+- **A page's event that is indexed after its tab was covered names no page.** The worker reads its switch again where it
+  indexes the event and drops it, as the router drops a covered tab's. A run a page started before its tab was covered
+  still starts; its row names no page, and what it does on the tab meets the cover like any run's. Its
+  own start names no page either, in the tab's panels and in the history a new document's card is sent.
+- **A note about a covered tab names no site.**
 - **When the cover ends**, every row is sent again naming its page. A page a covered tab moved to while covered was
   never recorded (above), and a row an older version of the extension rewrote stays with no page.
 - **A restarted worker** lists no row naming a page until its start pass has judged the switch over the rows it

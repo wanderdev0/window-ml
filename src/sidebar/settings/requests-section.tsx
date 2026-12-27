@@ -1,6 +1,6 @@
 // requests-section.tsx — the Settings "Waiting for an answer" section: every site asking for access (ml.requestAccess), with the same buttons as the toolbar popup's rows.
 
-// docs/spec/SITE_ACCESS_SLICE3.md, 1.3, 1.4 and 1.6. The popup (popup.ts `requestRow`) shows these for the current tab's
+// docs/spec/SITE_ACCESS_SLICE3.md, 1.3, 1.4 and 1.6. The popup (src/popup/waiting.tsx) shows these for the current tab's
 // site; this is the same list for every site, and appears only while something waits. The worker's side is
 // `ACCESS_REQUESTS` (background.ts); its store is `ml_site_requests` (`REQUESTS_KEY` in src/sw/sw-access-requests.ts,
 // worker code, not imported into this bundle).
@@ -9,6 +9,7 @@ import { cursorTipOn } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 import { requestAge, type RequestDecision, type WaitingRequest } from "../../site-requests";
 import { saysMade } from "../made";
+import { SelfApprovalWhat } from "../../self-approval-words";
 
 /** The storage key the request store lives under, re-read on change. */
 const REQUESTS_STORAGE_KEY = "ml_site_requests";
@@ -64,7 +65,7 @@ function SelfApprovalConfirm({ r, onDecide }: { r: WaitingRequest; onDecide: (an
     return (
         <div class="set-note req-confirm" role="alertdialog" aria-label={`${r.origin} wants to approve its own actions.`}>
             <b>{r.origin} wants to approve its own actions.</b>
-            <div>If you allow this, the site can run code, click and type on your behalf, run Python with network access, fetch pages using your logins, and reach addresses on your machine and local network, without asking you each time. Only allow this for a site you control or fully trust.</div>
+            <div><SelfApprovalWhat /></div>
             {r.reason ? <div class="req-says">The site says: “<VisibleText text={r.reason} />”</div> : null}
             <div class="perm-add">
                 <button class="test-btn req-deny" onClick={() => onDecide("deny")}>Deny</button>

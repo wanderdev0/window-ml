@@ -19,6 +19,7 @@ import { addPin, dropPin, pinned } from "./view-mode";
 import { forgetDraft } from "../sidebar/drafts";
 import { forgetInGroups, GroupPage, GroupRows } from "./session-groups-ui";
 import { services } from "../sidebar/services";
+import { copyText } from "../sidebar/clipboard";
 import { useDismissAt } from "../sidebar/use-dismiss";
 
 /** Which row's menu is open, and where: ONE for the whole list, so opening a second closes the first. Local state per
@@ -106,7 +107,7 @@ export function SessionActions({ store, s, rt, title, onExport, onPicked, withGr
             <MenuItem icon={<IconCamera />} label="Look at the page" off={!!peek.why} note={peek.why}
                 onPick={act(peek.peek)} />
             {onExport ? <MenuItem icon={<IconExport />} label="Export chat…" onPick={act(onExport)} /> : null}
-            <MenuItem icon={<IconCopy />} label="Copy session id" onPick={act(() => void navigator.clipboard?.writeText(s.id.hash).catch(() => {}))} />
+            <MenuItem icon={<IconCopy />} label="Copy session id" onPick={act(() => void copyText(s.id.hash).catch(() => {}))} />
             {mayDelete(rt) ? <MenuItem icon={<IconTrash />} label="Delete…" onPick={act(() => { confirming.value = { s, rt, title }; })} /> : null}
         </>
     );
@@ -121,14 +122,20 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
     const setAt = (v: { top: number; left: number; up: boolean; max?: number } | null) => { openMenu.value = v ? { key, ...v } : (openMenu.value?.key === key ? null : openMenu.value); };
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
+    // Escape is heard from the step that draws the menu. The listeners below wait for the frame after it: a scroll still
+    // queued from before the menu opened would close it at once.
+    useLayoutEffect(() => {
+        if (!at) return;
+        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setAt(null); btn.current?.focus(); } };
+        document.addEventListener("keydown", onKey);
+        return () => document.removeEventListener("keydown", onKey);
+    }, [!!at]);
     useEffect(() => {
         if (!at) return;
         const close = () => setAt(null);
         // Anywhere but this menu and its own button closes it; another row's `⋮` then opens its own.
         const onDown = (e: Event) => { const t = e.target as Node; if (!menu.current?.contains(t) && !btn.current?.contains(t)) close(); };
-        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); btn.current?.focus(); } };
         document.addEventListener("pointerdown", onDown);
-        document.addEventListener("keydown", onKey);
         window.addEventListener("resize", close);
         // The list scrolling under an open menu would leave it pointing at a different row.
         // The menu's own scrolling (a long list of groups) is not the list scrolling away from under it.
@@ -136,7 +143,6 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
         document.addEventListener("scroll", onScroll, true);
         return () => {
             document.removeEventListener("pointerdown", onDown);
-            document.removeEventListener("keydown", onKey);
             window.removeEventListener("resize", close);
             document.removeEventListener("scroll", onScroll, true);
         };
@@ -190,7 +196,11 @@ export function deleteFolderNote(archive: ArchiveCapability | undefined): string
 
 /** The one confirmation a delete goes through, mounted once by the page. Deleting cannot be undone — the runtime drops
  *  the transcript from its own storage — so it asks, names the session, and puts the focus on Cancel. */
-export function DeleteConfirm({ store }: { store: ChatStore }) {
+export function DeleteConfirm({ store, onDeleted }: {
+    store: ChatStore;
+    /** told once the runtime has accepted a delete, for a surface that draws the session from somewhere else than the store */
+    onDeleted?: (s: SessionSummary) => void;
+}) {
     const c = confirming.value;
     const [busy, setBusy] = useState(false);
     const cancel = useRef<HTMLButtonElement>(null);
@@ -204,6 +214,7 @@ export function DeleteConfirm({ store }: { store: ChatStore }) {
         // A failure is already a notice (ChatStore.send); the dialog closes either way rather than sitting on an error.
         if (r.ok) { dropPin(key); forgetInGroups(key); forgetDraft(key); }
         confirming.value = null;
+        if (r.ok) onDeleted?.(c.s);
     };
     return (
         <Dialog onClose={() => (confirming.value = null)} labelledBy="chat-del-h" describedBy="chat-del-p" alert initialFocus={cancel}>

@@ -385,9 +385,11 @@ export class HubConnection {
         return this.client;
     }
 
+    /** End the connection. A command still waiting is answered now: the reader stops here, so nothing else would answer it before its timeout. */
     close(): void {
         this.stopped = true;
         this.client.close();
+        for (const settle of [...this.waiting.values()]) settle(fail("unavailable", "the connection is closed"));
     }
 
     /** The one reader. Every consumer is fed from here, because `next()` is a single queue. */

@@ -519,14 +519,14 @@ export function VramPanel() {
             style={vramH.value ? { height: `${Math.max(vramH.value, minH)}px`, minHeight: `${minH}px` } : undefined}>
             {/* The header row goes into the dock's tab bar when the panel is docked (the chat page), so there is
                 one bar rather than tabs over a second row of controls. */}
-            <PanelHead><div class="vram-head">
+            <PanelHead><div class="vram-headbox"><div class="vram-head">
                 {/* WHAT IS IN USE, not what /api/ps happened to attribute. The two are the same number almost
                     always and wildly different for the seconds of a load: ps has no runner object yet, so
                     attribution is zero while the card is already 92% full — and the header read "0 B in use"
                     directly beside a track saying 88.28 GiB. Measured occupancy is the honest figure there,
                     and it says whose it is not yet known to be. */}
-                {total > 0 || !boxUsed ? <span class="vram-total">{formatBytes(total)} in use</span> : (
-                    <span class="tt vram-total">{formatBytes(boxUsed)} in use
+                {total > 0 || !boxUsed ? <span class="vram-total">{formatBytes(total)}<span class="vram-unit"> in use</span></span> : (
+                    <span class="tt vram-total">{formatBytes(boxUsed)}<span class="vram-unit"> in use</span>
                         <span class="tt-pop wrap" role="tooltip">The box reports this much memory in use, and nothing is attributed to a model yet — which is what a load looks like from outside: Ollama has no runner object until it finishes, so /api/ps cannot name what is holding it.</span>
                     </span>
                 )}
@@ -585,7 +585,7 @@ export function VramPanel() {
                         <span class="tt-pop" role="tooltip">Choose which series each track shows</span>
                     </button>
                 ) : null}
-            </div></PanelHead>
+            </div></div></PanelHead>
             {/* Kept MOUNTED so it can animate both ways: unmounting on close would snap it out of existence,
                 and a collapse has nothing to animate if the content is already gone. */}
             {latestSample ? <div class={`rc-editor-wrap${editorOpen.value ? " open" : ""}`}

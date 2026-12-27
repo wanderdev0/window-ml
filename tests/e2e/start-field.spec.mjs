@@ -68,8 +68,18 @@ test("a press on the box focuses it and stirs nothing; nor does a press on one o
     expect(await stirring(page)).toBe(false);
     await page.mouse.up();
     await expect(box).toBeFocused();
-    const pill = await page.locator(".chat-start-row .tp-pill").first().boundingBox();
+    const pill = await page.locator(".chat-start-tray .tp-pill").first().boundingBox();
     await page.mouse.move(pill.x + 8, pill.y + pill.height / 2);
+    await page.mouse.down();
+    expect(await stirring(page)).toBe(false);
+    await page.mouse.up();
+    await page.close();
+});
+
+test("a press on the tray's bare ground, beside its pickers, stirs nothing", async () => {
+    const { page } = await startPage();
+    const tray = await page.locator(".chat-start-tray").boundingBox();
+    await page.mouse.move(tray.x + tray.width - 8, tray.y + tray.height - 8);
     await page.mouse.down();
     expect(await stirring(page)).toBe(false);
     await page.mouse.up();

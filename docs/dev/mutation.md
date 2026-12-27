@@ -2,7 +2,8 @@
 
 A mutation run breaks the code on purpose and asks whether the named tests notice. `scripts/mutate-box.mjs` sends one or
 more patches against a pushed commit to the test box's `mutate` job and prints one line per patch: killed, survived or no
-result. It never runs a mutant on the laptop. A real mutation call needs the owner's approval.
+result. It never runs a mutant on the laptop. The owner has allowed real runs for pushed commits of public work
+(2026-12-26); a PR marked private stays off the box.
 
 The pure rules (patches, ids, reading the log) are in `scripts/mutate-rules.mjs`, the command is `scripts/mutate-box.mjs`,
 the box transport is shared with the test queue (`scripts/test-slot-box.mjs`), and the tests are `tests/mutate-box.test.mjs`.
@@ -28,10 +29,16 @@ remote's branches cannot be read (the message says which).
 ## What the job does
 
 It prepares the unpatched tree once and packs it. The control runs first: a fresh copy, no patch, the named files. Only a
-green control opens the mutants. Each patch is then applied to its own fresh copy, built, and run by `node` directly with
-the options of the unpatched `scripts/test.mjs`, so that file and what it imports may be mutated. A mutant that would be
-killed has its failing files run again without the patch; if they fail there too, the kill does not count. The job's
-environment holds no key and never sets `USE_ENV`, `E2E_BACKEND`, `E2E_MODEL`, `E2E_KEY` or `LIVE`.
+green control opens the mutants. Each patch is then applied to its own fresh copy, built, and run by `node --test`
+directly with the preloads of the unpatched `scripts/test.mjs`, so that file and what it imports may be mutated. A mutant
+that would be killed has its failing files run again without the patch; if they fail there too, the kill does not count.
+The copies are deleted after the job; the scheduler's run history keeps the patches for 3 days, with the run's state and log.
+The job's environment holds no key and never sets `USE_ENV`, `E2E_BACKEND`, `E2E_MODEL`, `E2E_KEY` or `LIVE`.
+
+The job does not use `scripts/run-test-files.mjs`, so name `tests/run-test-files.test.mjs` for a mutant of that file. It
+gives no result at all (`control-no-result`) when one of these texts changes at the commit, so the box's copy is updated
+before such a change merges: in `scripts/test.mjs` the line of `NO_CDN`, the line of `IMPORTS`, and the start of the runner
+up to its `--jobs` argument; in `scripts/run-test-files.mjs` the call `run({ files, concurrency, signal: stop.signal })`.
 
 ## What may be patched
 
@@ -42,8 +49,9 @@ client reads it at the commit, the job reads its own copy, and the two hashes mu
 A patch may not add, delete, rename or copy a file, change a mode, touch a symlink or a binary, or name a path that is
 absolute or has a dot component. Limits: 64 KiB, 16 files and 1000 changed lines per patch, 100 test files and a request of
 120,000 bytes per run. The client refuses all of this before it sends anything, and refuses a patch made from another version
-of a file and the same patch
-given twice (exit 2). The job checks again on every copy.
+of a file and the same patch given twice (exit 2). It also refuses when `testslot.box` is `never` in the checkout the script
+is in, in the folder the run is started from, or in the folder a patch lies in. The job checks the patches again on every
+copy.
 
 ## Outcomes
 

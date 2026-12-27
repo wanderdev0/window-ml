@@ -245,7 +245,10 @@ Changes elsewhere in the popup:
 
 This section changes from chips to rows, one row per allowed origin:
 
-`{origin}` · `[Always | This session]` · `Agents: [Off | Ask each time | Always | Denied]` · ✕
+`{origin}` · `Access [Always | This session]` · `Agents [Off | Ask each time | Always | Denied]` · ✕
+
+Where a site approves its own actions, a sentence saying so stands in place of each choice that fact fixes, and names
+the section that changes it.
 
 | Element | Text |
 | --- | --- |
@@ -560,7 +563,7 @@ entry says "(owner, 2026-10-13)" and keeps the reasoning that applies. Entries t
 
 - 1-second button arming;
 - 12-line fold;
-- at most 3 start asks waiting across the browser;
+- at most 3 start asks of one origin waiting;
 - the 7-day request expiry and the 5-request cap, both already decided in the spec;
 - `ml.current.env.page` gains `agents: "off" | "ask" | "always"` beside `approved`.
 
@@ -595,8 +598,11 @@ Residual:
 For start cards, the counterpart is:
 
 - one waiting per origin per tab;
-- 3 across the browser;
+- 3 per origin, over all its tabs;
 - quieting after 3 denials (Q8).
+
+There is no limit over all origins: what an origin is answered depends on its own cards only, and a tab shows at most one
+card of its origin.
 
 A START_RUN arriving while its origin's start ask is waiting is refused at once (1.7). It is not queued.
 
@@ -926,7 +932,7 @@ request before an allow):
 - **Floods:**
   - a second START_RUN while waiting is refused;
   - 3 denials quiet the origin;
-  - 3 asks across the browser is the cap.
+  - 3 asks of one origin is the cap, and another origin's start still raises its card.
 - **Routing:** `approvalRouting: "external"` never puts the start ask on `__mlApprovals`.
 - **The decision message:**
   - `SET_START_APPROVAL` from a page (window message, the relay, a forged `__mlSidebarApp` post) resolves nothing;

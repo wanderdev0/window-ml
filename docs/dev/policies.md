@@ -280,10 +280,18 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
   session's, the built-in default as code, and why any broke. EXTENSION PAGES ONLY (`isExtensionSender`, the sender the
   browser reports): a page, or a content script relaying for one, that could add or widen a policy would be approving
   itself. A run policy is added only by an approval card's "remember", never from the page.
-- **The page** is the `Policies` section of DevTools Settings, Permissions tab (`settings.tsx`): one `PolicyRow` per
-  policy (effect, label, source as code, an inline editor, remove), the reason a broken one decides nothing, the
-  built-in default read-only, and each session's run policies under its hash. It re-reads on `chrome.storage.onChanged`
+- **The page** is the `Policies` section of Settings, Permissions tab (`settings.tsx`), on the chat page and in DevTools:
+  one `PolicyRow` per policy (effect, label, source as code, Edit, remove), the reason a broken one decides nothing, the
+  built-in default read-only, each session's run policies under its hash, and then the global hiding rules under their own
+  subheading (a run's hiding rules stay under their run). It re-reads on `chrome.storage.onChanged`
   for the store's keys, which it duplicates rather than import worker code (a test holds the two lists together).
+- **Adding and editing are dialogs** (`policy-dialog.tsx`, in the shared `Dialog`). "Add policy" opens the plain one; a
+  page tool card's "Make a policy from this" opens it filled, or plain where the literals make no source (`draftOf`). No
+  message opens or refills it: the draft is a signal only that click sets (`fillPolicyDraft`). Focus starts on the card,
+  and Add answers a pointer only when the press began on it, so a held key, a press begun before the dialog drew and a
+  double click's second press do nothing. A refused add or edit stays in its dialog with what was typed, and Save or Add
+  can be pressed again; a refused remove is said at the top of the section. The dialog is drawn outside the settings
+  body, so its fields are styled by `.pol-field` (`sidebar.css`). Rows: `tests/settings-policy-dialog.test.mjs`, `tests/e2e/settings-forms.spec.mjs`.
 - **The effective view** (`sessionPolicies(hash)`, `removeFromSession`; rows in `sw-policy-view.ts`, pure) answers `POLICIES`
   `{ op: "session", hash }` and `{ op: "removeChecked", hash, id, confirm? }`. A row's `wins`, `overrides` and `removal` are computed
   from strictness (the same order `judgeCall` applies), never from the layer; `tests/policy-effective-view.test.mjs` enumerates
@@ -405,7 +413,7 @@ The model never adds a policy; it asks for one, and the person answers a card (`
   closes the card with `source: "worker"`, a denial no one gave.
 - **The write** is the tool's own `run` (`changeSettingApproved`): a compare-and-set of the held change, then a
   `setting`/`changed` run-log record whose reason is who answered. A held change is consumed by its write.
-- **The policy page** offers `setting` in the add form's consumer select; `ADD` accepts it (`background.ts`).
+- **The policy page** offers `setting` in the add dialog's "Applies to"; `ADD` accepts it (`background.ts`).
 
 ## The policy corpus
 

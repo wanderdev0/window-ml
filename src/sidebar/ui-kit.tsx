@@ -5,7 +5,7 @@
 // small click-to-copy chips (Hash / CopyBtn / Stamp / TagBadge / SheetChip / …).
 import { useGoneOnScrollOrBlur, underPointer } from "./pointer-gone";
 import type { ComponentChildren } from "preact";
-import { useState, useEffect, useRef } from "preact/hooks";
+import { useState, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { AnswerMedia, PkgRow } from "../contract/contract-render";
 import type { Status, AgentStep } from "./store";
@@ -20,7 +20,7 @@ import { hhmmss, fmtDur } from "./timestamps";
 import { services } from "./services";
 import { useTipPlacement } from "./use-tip";
 import { watchTrigger } from "./tooltip-layer";
-import { IconCopy, IconCheck, IconSheet, IconChevron } from "./icons";
+import { IconCopy, IconCheck, IconPin, IconSheet, IconChevron } from "./icons";
 import { useCopy } from "./copy-hash";
 import { afterOwnAnimations } from "./after-animations";
 import { CodeProps, CodeBlock } from "./code-block";
@@ -76,6 +76,9 @@ export const Dot = ({ status, warn, hollow, tip, ts, ms, bare, onOpen, onLook }:
         ? <button type="button" class="tt dot-btn" aria-label={warn ?? tip ?? DOT_TIP[status]} onPointerEnter={onLook} onFocus={onLook} onClick={(e) => { e.stopPropagation(); onOpen(); }}>{body}</button>
         : <span class="tt">{body}</span>;
 };
+
+/** The mark a pinned session's row carries where no Pinned group says it. */
+export const PinMark = () => <span class="chat-row-pin" aria-label="Pinned"><IconPin /></span>;
 
 /** What makes an address or `@tool:` pointer in code clickable in the panel: an address opens a tab through
  *  `services().openLink`, a pointer scrolls to the step of run `hash` that it names (none, with no `hash`; a tool's name means its last call by step `atStep`, `citedCalls`), and the tip is
@@ -190,7 +193,8 @@ export const openCtxMenu = (e: MouseEvent, items: CtxItem[], opts?: { mark?: Ele
  */
 export function ContextMenu() {
     const m = ctxMenu.value;
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!m) return;
         const close = () => (ctxMenu.value = null);
         const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
@@ -449,6 +453,23 @@ export const decidedSteps = new Set<string>();
 export const stepKey = (hash: string, seq: number) => `${hash}:${seq}`;
 /** The key a NESTED ask inside step `seq` is remembered under in {@link decidedSteps}. */
 export const askKey = (hash: string, seq: number, id: string) => `${stepKey(hash, seq)}#${id}`;
+
+/**
+ * Forget this surface's answers to what `s` still shows waiting: its history was sent again without them, so the runtime did
+ * not take them (it restarted first), and the controls come back.
+ * @param s the session as the new history gives it
+ */
+export function forgetUntakenAnswers(s: Session): void {
+    for (const st of s.steps ?? []) {
+        if (st.seq == null || !st.pending) continue;
+        if (st.awaitingApproval) decidedSteps.delete(stepKey(s.hash, st.seq));
+        for (const a of st.asks ?? []) if (a.state === "pending") decidedSteps.delete(askKey(s.hash, st.seq, a.id));
+    }
+    for (const a of s.taskAsks ?? []) {
+        const seq = taskSeqOf(a);
+        if (a.state === "pending" && seq !== undefined) decidedSteps.delete(askKey(s.hash, seq, a.id));
+    }
+}
 
 /** What a session showed before a message's send flipped it to working. */
 const before = new WeakMap<Session, Pick<Session, "status" | "ended" | "lastTs">>();   // state: ui

@@ -18,7 +18,9 @@ import type { PreRead } from "../pointers/named-reads";
 import type { RenderDescriptor } from "../contract";
 import { currentForExec, type CurrentSnapshot, type ExecCurrent } from "../agent/current-context";
 import { splitStages } from "../pointers/text-pipe";
-import { execCodeIn, expandPointers } from "../pointers/pointer-macro";
+import { execIn, execSource, TEMPLATE_AS_STRING_NOTE } from "./exec-source";
+import { viewCallArgs } from "../view/view-call";
+import { EMPTY_TEXT } from "../tools/tool-answer";
 import { OUTPUT_CEILING, clipHeadTail, panelHead, ceilingNote, clampedNote, CONSOLE_FORWARDS } from "../agent/output-clip";
 import { UI_OUT_CAP } from "../contract/contract-chat";
 import { resolveOutputCap } from "../contract/contract-pointers";
@@ -30,6 +32,7 @@ import { siteDecision } from "./sw-site-access";
 import { ISOLATED_KIT_SOURCE } from "../isolated-kit.gen";
 import { ISO_REFUSED, type IsoAnswer } from "./iso-channel";
 import { coveredNow, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
+import { runCovered } from "./run-covered";
 import { execSourceUrl } from "./sw-exec-task";
 import { TURN_STOPPED } from "./sw-call-dispatch";
 import { EXEC_FS_WRITES } from "./sw-current-mounts";
@@ -167,15 +170,9 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
     // ml.fs: Node's fs/promises over the session's files (ml-fs.ts), each call sent over the call's channel to the worker,
     // which forwards it to the reader of the run's own session (its writes only when its own switch is on too).
     const __fs = __B.members.includes("fs") && __chanAsk ? __mlIsoKit.mlFs((op, args) => __chanAsk({ op: "fs", call: op, args }), { writes: ${EXEC_FS_WRITES} }) : undefined;
-    // ml.view: compile a view against a handle, in the worker, which reads the value under the run's own claim. Only the
-    // handle crosses: a string as written, or a result object's own \`token\` data field (ShOut today); anything else
-    // crosses as null and the worker says what it takes. No other field of the object is read.
-    const __handleOf = (d) => {
-        if (typeof d === "string") return d;
-        if (!d || typeof d !== "object") return null;
-        const p = Object.getOwnPropertyDescriptor(d, "token");
-        return p && "value" in p && typeof p.value === "string" ? p.value : null;
-    };
+    // ml.view: compile a view against a handle, in the worker, which reads the value under the run's own claim. The call is
+    // read by the one function the worker's survey reads it with too (view-call.ts), and only the strings it answers cross.
+    const __viewCall = (${viewCallArgs.toString()});
     // ml.dynamicTools: \`ml.dynamicTools.<bundle>.<fn>(args)\`, each call ONE request carrying the bundle, the function and the
     // arguments as data; the worker holds it to the run's own tools and asks the person (sw-ml-dynamic.ts). A function is
     // frozen and has nothing under it, so a second dot reaches nothing.
@@ -196,30 +193,14 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
         }, set() { return false; } });
     }, set() { return false; } }) : undefined;
     const __view = __B.members.includes("view") && __chanAsk ? Object.freeze({
-        // The name is read off its own data field once, as a handle's token is, so a getter never runs; only text crosses, and
-        // whole: a cut here would hide a registered value from the worker's scrub of the name as written.
-        // One object is compile_view's own arguments, { template, tokens, name } (\`token\` and \`data\` name the handle too), each
-        // read off its own data field in the same way.
         compile(template, data, opts) {
-            const own = (o, k) => { const p = o !== null && typeof o === "object" ? Object.getOwnPropertyDescriptor(o, k) : undefined; return p && ("value" in p ? p.value : false); };
-            if (template !== null && typeof template === "object") {
-                const o = template;
-                const h = ["tokens", "token", "data"].map((k) => own(o, k)).find((v) => v !== undefined);
-                template = own(o, "template");
-                if (h !== undefined) data = h;
-                if (own(o, "name") !== undefined) opts = o;
-            }
-            // A list of exactly one handle string is that handle; any other list of strings is refused by name, and a list
-            // holding anything else is data, which crosses as null.
-            let many = false;
-            if (Array.isArray(data)) {
-                const len = own(data, "length"), first = own(data, "0");
-                many = len === 0 || (len > 1 && typeof first === "string");
-                data = len === 1 && typeof first === "string" ? first : null;
-            }
-            const n = own(opts, "name");
-            const name = n === undefined || n === null ? [] : [typeof n === "string" ? n : typeof n === "number" ? String(n) : false];
-            const r = typeof template !== "string" ? Promise.reject(new TypeError(${JSON.stringify(ISO_REFUSED.viewTemplate)})) : many ? Promise.reject(new TypeError(${JSON.stringify(ISO_REFUSED.viewOneHandle)})) : __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data), ...name] });
+            const c = __viewCall(template, data, opts);
+            // A refusal made here is reported to the worker too, by its key alone: a script that does not await the call never sees it.
+            if (c.refused) __chanAsk({ op: "view", call: "refused", args: [c.refused] }).catch(() => {});
+            const r = c.refused ? Promise.reject(new TypeError(${JSON.stringify({ viewTemplate: ISO_REFUSED.viewTemplate, viewOneHandle: ISO_REFUSED.viewOneHandle })}[c.refused])) : __chanAsk({ op: "view", call: "compile", args: c.args });
+            // A call nobody awaited is told in the exec's result (sw-view-compile.ts unreadErrorsNote), so it raises no
+            // uncaught rejection as well; a script that awaits it still gets the refusal.
+            r.catch(() => {});
             // A promise prints as {}, which reads as an empty view.
             return Object.defineProperty(r, "toJSON", { value: () => ${JSON.stringify(ISO_REFUSED.viewAwait)} });
         },
@@ -288,14 +269,15 @@ export function returnLastExpression(code: string): string {
     return `${code.slice(0, last.start)}return (${code.slice(last.expression.start, last.expression.end)});${code.slice(last.end)}`;
 }
 
-/** What a script that writes a view's template as bare JSX is told beside the engine's syntax error. */
-export const VIEW_JSX_HINT = "JSX is not JavaScript here. ml.view.compile takes the template as a string, so put quotes or backticks around the whole ({ data }) => ... .";
+/** What a script that writes a view's template as bare JSX, in a form {@link execSource} does not read as a string, is told
+ *  beside the engine's syntax error. */
+export const VIEW_JSX_HINT = "JSX is not JavaScript here. ml.view.compile takes the template as a string, so put quotes or backticks around the whole arrow function.";
 
 /** Whether a script failed to parse because of JSX outside quotes: the engine's error is a syntax error, which one path
  *  reports by its message alone ("Unexpected token '<'"), and the source stops parsing at a `<`. */
 export function unquotedJsx(code: string, error: string): boolean {
     if (!/syntax ?error|unexpected token/i.test(error)) return false;
-    const src = expandPointers(code).code;
+    const src = execSource(code, false).code;   // the script as written, its pointers expanded
     try { parse(src, { ecmaVersion: "latest", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true }); return false; }
     catch (e) { const at = (e as { pos?: number }).pos; return typeof at === "number" && src[at] === "<"; }
 }
@@ -486,6 +468,7 @@ const WHY: Record<ExecReason, string> = {
     tasks: "it reads or ends tasks through ml.tasks",
     fs: "it reads the session's files through ml.fs",
     view: "it compiles views through ml.view",
+    "dynamic-tools": "it calls tools through ml.dynamicTools",
     pointer: "it reads pointer values",
     requested: "you asked for it",
     default: "it is the default here",
@@ -530,10 +513,11 @@ export async function runIsolatedExec(o: {
     /** The call's record of page tool answers cut before the script received them, told after the result's own cut. */
     cuts?: AnswerCuts;
 }): Promise<{ result: string; renderIn: RenderDescriptor; renderOut?: RenderDescriptor }> {
-    const renderIn = execCodeIn(o.js);
-    // Privacy mode (PRIVACY_MODE.md, gate 4): refused before anything is read for the world or sent to the tab.
+    const renderIn = execIn(o.js, true);
+    // Privacy mode (PRIVACY_MODE.md, gate 4), judged by the run and not by its tab alone: refused before anything is read
+    // for the world or sent to the tab.
     const refused = async (): Promise<{ result: string; renderIn: RenderDescriptor } | null> =>
-        await tabCovered(o.tabId) ? { result: privacyRefusal("isolated-exec", { tabId: o.tabId, runId: o.runId }), renderIn } : null;
+        await runCovered(o.runId, o.tabId) ? { result: privacyRefusal("isolated-exec", { tabId: o.tabId, runId: o.runId }), renderIn } : null;
     const before = await refused();
     if (before) return before;
     const b: IsolatedBindings = { reads: o.reads, ...(o.sh && o.serve ? { sh: true } : {}), ...(o.tasks && o.serve ? { tasks: true } : {}), ...(o.fs && o.serve ? { fs: true } : {}), ...(o.view && o.serve ? { view: true } : {}), ...(o.dynamicTools && o.serve ? { dynamicTools: true } : {}) };
@@ -545,18 +529,21 @@ export async function runIsolatedExec(o: {
             if (c && "error" in c) b.currentError = c.error; else if (c) b.current = c.value;
         } catch (e) { b.currentError = `ml.current could not be read (${(e as Error)?.message || e}).`; }
     }
-    const code = expandPointers(o.js).code;
+    const { code, templates } = execSource(o.js, true);
     const serve = o.reads.some((r) => r.error === undefined) || b.sh || b.tasks || b.fs || b.view || b.dynamicTools ? o.serve : undefined;
+    // Each call the script makes to the worker is judged by the run too, on both routes.
+    const judged = serve && (async (req: unknown): Promise<IsoAnswer> => await runCovered(o.runId, o.tabId) ? { error: PRIVACY_REFUSAL } : serve(req));
     const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.stopped ? { stopped: o.stopped } : {}) };
-    const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks);
+    const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, judged, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, judged, hooks);
     // A tab covered while the world ran: its result is dropped. The script itself is not stopped (a user-scripts world
     // cannot be, from outside; the CDP world ends when gate 2 lets go of the debugger), but nothing it found reaches the run.
     const after = await refused();
     if (after) return after;
-    const note = `(Ran in an isolated world because ${WHY[o.reason]}: it shares the page's DOM (clicks and reads work), but the page's own scripts and globals are not visible there; ml has only ${isolatedMembers(b).map((m) => `ml.${m}`).join(", ")}, and ml.queryAll does not cross closed shadow roots. If the page behaved differently, read what you need in a read-only exec and act in the next.)`;
+    const note = `${templates.length ? `${TEMPLATE_AS_STRING_NOTE}\n` : ""}(Ran in an isolated world because ${WHY[o.reason]}: it shares the page's DOM (clicks and reads work), but the page's own scripts and globals are not visible there; ml has only ${isolatedMembers(b).map((m) => `ml.${m}`).join(", ")}, and ml.queryAll does not cross closed shadow roots. If the page behaved differently, read what you need in a read-only exec and act in the next.)`;
     // A page global's miss, where the call could have run in the page's world: the one line that says how.
     const hint = "error" in r ? pageGlobalHint({ where: "isolated", reason: o.reason }, r.error) : "";
-    const jsx = "error" in r && b.view && unquotedJsx(o.js, r.error) ? `\n${VIEW_JSX_HINT}` : "";
+    // Not where the templates were read as strings: such a script parsed, and an error like this one is its own.
+    const jsx = "error" in r && b.view && !templates.length && unquotedJsx(o.js, r.error) ? `\n${VIEW_JSX_HINT}` : "";
     const cuts = o.cuts?.text();
     const cutLines = cuts ? `\n\n${cuts}` : "";
     if ("error" in r) return { result: `Error: ${r.error}${hint ? `\n${hint}` : ""}${jsx}${cutLines}\n\n${note}`, renderIn, renderOut: { type: "exec-out", error: r.error } };
@@ -564,7 +551,7 @@ export async function runIsolatedExec(o: {
     const kept = r.logs.join("\n");
     const v = clipValue(r.value, cap, UI_OUT_CAP, o.cut);
     const stdout = r.dropped ? `${kept}\n${ceilingNote(r.dropped)}` : kept;
-    const text = r.logs.length ? `console:\n${clipOut(kept, cap, o.cut)}${r.dropped ? `\n${ceilingNote(r.dropped)}` : ""}\n\nvalue: ${v.model}` : v.model;
+    const text = r.logs.length ? `console:\n${clipOut(kept, cap, o.cut)}${r.dropped ? `\n${ceilingNote(r.dropped)}` : ""}\n\nvalue: ${v.model}` : v.model || EMPTY_TEXT;
     return {
         result: `${text}${clamped ? `\n\n${clampedNote(cap)}` : ""}${cutLines}\n\n${note}`, renderIn,
         // No console, no `stdout`: an empty one would stand before `value` as the copy the pointer keeps (`fullerOutCopy`).

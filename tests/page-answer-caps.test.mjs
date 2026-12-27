@@ -8,7 +8,8 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 
-const { capPageAnswer, capPageTable, pageResultCap, droppedNote } = await import("../src/sw/page-answer-caps.ts");
+const { capPageAnswer, pageResultCap, droppedNote } = await import("../src/sw/page-answer-caps.ts");
+const { capPageTable } = await import("../src/table/table-fit.ts");
 const { checkPageTable, PAGE_TABLE_CAPS, PAGE_HTML_MAX } = await import("../src/sw/worker-page-read.ts");
 const { UI_OUT_CAP } = await import("../src/contract/contract-chat.ts");
 const { OUTPUT_CAP } = await import("../src/contract/contract-pointers.ts");
@@ -76,6 +77,12 @@ test("a cut is reported once per kind, with its size before and after", () => {
         ["renderOut", "rows", "rows", C.rows + 2, C.rows],
         ["renderOut", "rows", "cell", 2, C.cell],
     ]);
+});
+
+test("a column name past the cell cap is cut, and reported as a cut cell is", () => {
+    const C = PAGE_TABLE_CAPS.cell, { out, cuts } = capTable(["x".repeat(C + 1), "ok"], [[1, 2]]);
+    assert.deepEqual(out.renderOut.columns.map((c) => c.length), [C, 2]);
+    assert.deepEqual(cuts, [{ slot: "renderOut", field: "columns", what: "cell", from: 1, to: C }]);
 });
 
 test("an object or list cell survives capping with its content: a python frame's dict and list cells are values, never null", () => {

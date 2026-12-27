@@ -70,6 +70,20 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
   with the run (`valueBudget`, since that document cannot read settings), and returns `valueKey`.
 - `pythonExec` puts `value` and `rowCount` on `resultTable`, so the `python-out` render's `df` carries both. The loop's
   pointer then has the whole `shape` and claims the value, and a later cell's `ml.table("@tool:…")` reads it.
+- What comes back is used only when it has a table's shape (`pythonTable`, `src/table/table-fit.ts`): string columns, rows
+  as wide as the columns, and a `rowCount` no smaller than the rows. Otherwise the cell's text stays and there is no
+  table. Only those three fields are read; the stored value's key is added by whoever stored it.
+- A Python table has no column limit; a page's has 2,000. Both are held to 4,000,000 cells and 100,000 characters a cell,
+  and a cut is a `python`/`table-capped` record in the run's execution log. A run a page built has no execution log;
+  there a cut shows only as a `rowCount` above the rows, and its table also passes the page's own limits on the way back.
+
+**A returned Series is a table too.** The model reads its printed text, as for a frame. Its table is one column of values
+(named by the Series, else `value`), after a column per index level when the index holds data (anything but the default
+0, 1, 2, …): named by the level, else `index`, or `level_0`, `level_1` for several, and renamed `index`, `index_1` when it
+would repeat a name. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result
+is a JSON list of its values, and a Series whose index holds data a list of `[label, value]` pairs. The Python for
+this is in `py-result.ts` and runs in the points module, so a name the cell binds does not reach it. A frame's own index
+is still dropped, from the preview and the stored whole alike.
 
 **A Google Sheets URL** or **`'current'`** (the sheet you're on) is fetched as CSV. Numeric columns are **auto-cast**
 (`castTableColumns`: a column ≥90%-numeric after stripping currency/commas/%/accounting-parens → `number|null`, else
@@ -411,7 +425,8 @@ covers the page's own loop, a page-started cell, a grant's prefix and the run's 
 A grant keeps the old prefixes (`full:` outside, `readonly:` inside), so a stored `full:` grant still covers its code
 and a stored `readonly:` one no longer does.
 Config `autoApprovePython`
-(ON by default, Advanced settings) lets the inside try run (badge provenance `sandbox`). A cell with hidden/bidi
+(off by default, Advanced settings) lets the inside try run (badge provenance `sandbox`). With it off every cell asks, and
+the card and the model are told that and nothing about the dialect (`pythonAutoOffWhy`, cause `auto-approval-off`). A cell with hidden/bidi
 characters (`suspiciousChars`, the same check the manual prompt shows), an unapproved external sheet or a raised
 output cap is never tried: it goes to the prompt. Cost: one inside run measured against the same cell on the full
 path in Node on the fork core (`tests/python-dialect-inside.test.mjs`, COST) differs by about a millisecond. The background
@@ -492,6 +507,24 @@ a Stop; before, it queued behind a runaway run on the worker's chain.
   `own` principal (`interruptBench`). No message can reach another namespace, a model's `python_exec` cell included.
   A model's cell is stopped by its own id (`PY_CANCEL`, `interruptCell`, docs/dev/async-calls.md "Mode 1 on
   `python_exec`"), over this same buffer.
+
+**A sleep is made of slices** (`SLEEP_INSTALL`, sleep.ts). An interrupt is seen between bytecodes, and one `time.sleep(30)`
+has none, so a Stop used to outlast the grace and cost the run its names. At boot, before the packages load, the worker
+replaces `time.sleep` with one that calls Pyodide's own for at most `SLEEP_SLICE_S` (50 ms) at a time against a monotonic
+deadline. `asyncio.sleep` is untouched: it yields already. In Chromium, a bench script's `time.sleep(12)` showed as stopped
+82 ms after the click (one sample on one machine, 2026-12-25).
+- **A Stop that arrives while a sleep hands its wait to the browser** ends the cell as a Stop. Pyodide raises it as a
+  `ConversionError`, mostly with no trace of the interrupt in its chain, so the wrapper turns every `ConversionError` of
+  Pyodide's own sleep into `KeyboardInterrupt`: that conversion failing for another reason would read as a Stop too (none
+  seen in 12,000 sleeps with no Stop). Only the sleep is covered: another wait that goes through Pyodide's `run_sync` is not.
+- **What ends a sleeping cell** is the cap that ends any cell, since a sleep costs no steps: `PY_TIMEOUT_MS` (15 s), or, for a
+  worker-hosted run's leased cell, the person's `detachedTaskMaxMin` (it detaches at its lease first). A cell run
+  unasked has no other bound on sleeping; today `import time` asks, so none sleeps.
+- **Arguments** give CPython's results, its errors included, but for one: infinity and a number past what C holds sleep until
+  the cap or a Stop, where CPython raises `OverflowError`.
+- **Which names are left** is said wherever a stop is reported (docs/spec/ASYNC_CALLS.md, ruling (b)). This build never
+  produces the sentence for a cell the sandbox says nothing of; it is the fallback.
+- **What still loses the names** is a C call that runs past the grace, and a cell that catches `KeyboardInterrupt` and goes on.
 
 **The bench editor's COMPLETION is Jedi, in the sandbox (`COMPLETE_HELPER`/`completeIn`, python-runtime.ts).**
 Static analysis of the script being typed — it is never RUN — so a sandbox that holds no state is no limit for

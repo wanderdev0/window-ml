@@ -93,8 +93,8 @@ export interface FilesPreviewDeps {
     readTimeoutMs?: number;
 }
 
-/** Do these bytes start as a zip's first entry does. */
-const isZip = (b: Uint8Array): boolean => b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4;
+/** Do these bytes start as a zip's first entry does: what a file named `.xlsx` must, to be read as a workbook. */
+export const isZip = (b: Uint8Array): boolean => b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4;
 
 /** Thrown by a channel wait that ran past the read cap. */
 class ReadTimeout extends Error {}

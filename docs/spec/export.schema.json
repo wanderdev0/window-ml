@@ -201,6 +201,13 @@
             "$ref": "#/$defs/ExportResume"
           }
         },
+        "notes": {
+          "description": "The lines the runtime said about the session, oldest first: a write that failed, Python state that was lost, a message that was not sent. No message: the model never read one. Absent when there are none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportNote"
+          }
+        },
         "taskAsks": {
           "description": "A detached task's asks: one per ask id, the latest, in first-arrival order, each as a step's nested ask is written (ExportedAsk), with `task` naming its task and the step it was detached from. On the session, never on a step. A waiting one (`state` \"pending\") has its facts withheld; whether it can still be answered is the reader's to decide, from `expiresAt` and whether the run is live, and an export is read with no live run.",
           "type": "array",
@@ -1343,6 +1350,11 @@
             "maxItems": 2
           }
         },
+        "stoppedMidCall": {
+          "description": "Present, and `true`, when the person's Stop landed while this call ran and its result was not waited for. The call may still have been running then. `result` is what the model was told; `streamOutput` is what the call had printed, which the person saw and the model was not given. Absent otherwise, and in every step stored before it was recorded (2026-12-26), where such a step has neither this nor a result.",
+          "type": "boolean",
+          "const": true
+        },
         "token": {
           "description": "The `@tool:<id>` token minted for this output, when one was, so a citation in an answer can be resolved back to the step that produced it. Volatile.",
           "type": "string"
@@ -1393,6 +1405,17 @@
           "items": {
             "$ref": "#/$defs/ShCallSpan"
           }
+        },
+        "shRefused": {
+          "description": "The `ml.sh` calls of this step a policy refused, in the order they were refused. Absent when there were none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShPolicyRefusal"
+          }
+        },
+        "shRefusedMore": {
+          "description": "How many more were refused than `shRefused` lists. Absent when it lists them all.",
+          "type": "number"
         },
         "cell": {
           "description": "What the cell (exec / python_exec) did, recorded by the worker: where it ran, why it was not inside the dialect, the step meter, the functions it called. Never model-facing. Absent means unknown, never inside nor outside (docs/spec/CELL_FACTS.md).",
@@ -1445,6 +1468,29 @@
                   "type": "string"
                 },
                 "marks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "start": {
+                        "type": "number"
+                      },
+                      "end": {
+                        "type": "number"
+                      },
+                      "from": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "from"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                "templates": {
                   "type": "array",
                   "items": {
                     "type": "object",
@@ -2221,6 +2267,29 @@
                   "type": "string"
                 },
                 "marks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "start": {
+                        "type": "number"
+                      },
+                      "end": {
+                        "type": "number"
+                      },
+                      "from": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "from"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                "templates": {
                   "type": "array",
                   "items": {
                     "type": "object",
@@ -3166,7 +3235,7 @@
     },
     "AskWhy": {
       "type": "object",
-      "description": "Why a call asks: a policy that used to cover it is gone, or a Python cell is outside the read-only dialect. `line` for the approval card, `detail` the sentence the model read in the tool result (so the tooltip and the export show what the model saw).",
+      "description": "Why a call asks: a policy that used to cover it is gone, or a Python cell is outside the read-only dialect or in a run with auto-approval of Python off. `line` for the approval card, `detail` the sentence the model read in the tool result (so the tooltip and the export show what the model saw).",
       "properties": {
         "line": {
           "type": "string"
@@ -3175,7 +3244,7 @@
           "type": "string"
         },
         "cause": {
-          "description": "Why it asks, as a slug: why the policy is gone (`archived`, `removed`, `narrowed`), `outside-dialect`, `ask-policy` (an `ask` policy matched, and the card offers no \"remember\"), `nav-only` (a read of an origin a policy lets the run go to, not read), `start-left` (a read of the start origin once the tab has left it), or `reveals` (a call whose program shows other processes and is not in `shellRevealsAllow`, and would otherwise run unasked), `sandbox-marked` (a python_exec cell not tried inside the dialect because an earlier cell ran outside it in the same worker), or `broken-policy` (a `deny` or an `ask` policy would not run, so the call asks and the card offers no \"remember\" but an edit of that policy).",
+          "description": "Why it asks, as a slug: why the policy is gone (`archived`, `removed`, `narrowed`), `outside-dialect`, `ask-policy` (an `ask` policy matched, and the card offers no \"remember\"), `nav-only` (a read of an origin a policy lets the run go to, not read), `start-left` (a read of the start origin once the tab has left it), or `reveals` (a call whose program shows other processes and is not in `shellRevealsAllow`, and would otherwise run unasked), `sandbox-marked` (a python_exec cell not tried inside the dialect because an earlier cell ran outside it in the same worker), `auto-approval-off` (a python_exec cell of a run with auto-approval of Python off, where every cell asks), or `broken-policy` (a `deny` or an `ask` policy would not run, so the call asks and the card offers no \"remember\" but an edit of that policy).",
           "type": "string"
         },
         "policy": {
@@ -3191,7 +3260,7 @@
           "type": "string"
         },
         "bridged": {
-          "description": "`outside-dialect` only: an earlier cell of the run ran with the JavaScript bridges lifted, so this cell's namespace can hold what it took (the card shows `JS_BRIDGE_KEPT_LINE`).",
+          "description": "`outside-dialect` and `auto-approval-off` only: an earlier cell of the run ran with the JavaScript bridges lifted, so this cell's namespace can hold what it took (the card shows `JS_BRIDGE_KEPT_LINE`).",
           "type": "boolean",
           "const": true
         }
@@ -3536,6 +3605,56 @@
         "by",
         "argv",
         "outcome"
+      ],
+      "additionalProperties": true
+    },
+    "ShPolicyRefusal": {
+      "type": "object",
+      "description": "One `ml.sh` call of a step that a policy refused, so it never ran: drawn as a denied line under the step in the sidebar and both exports. Kept beside the step's ShCallSpans and never among them, since every reader takes a span for a call that ran. Never sent to the model.",
+      "properties": {
+        "call": {
+          "type": "string",
+          "enum": [
+            "ml.sh",
+            "ml.sh.put"
+          ]
+        },
+        "argv": {
+          "description": "What was judged: the argv as the host resolved it, or for a put `ml.sh.put`, the file's reference and the path.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "policy": {
+          "description": "The policy's label.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The policy's id, and whether it held for every session (`global`) or for this run: what finds the policy, since two can share a label and one can be renamed or removed later. Absent from a step stored before they were kept.",
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "global",
+            "run"
+          ]
+        },
+        "at": {
+          "description": "When it was refused, in epoch milliseconds (the worker's clock).",
+          "type": "number"
+        },
+        "ask": {
+          "description": "The ask (`StepAsk.id`) that had allowed the call before the policy refused it. Absent when no one was asked.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "call",
+        "argv",
+        "policy",
+        "at"
       ],
       "additionalProperties": true
     },
@@ -4467,6 +4586,28 @@
         "at",
         "afterMs",
         "dropped"
+      ],
+      "additionalProperties": true
+    },
+    "ExportNote": {
+      "type": "object",
+      "description": "One line the runtime said about a session, with registered secrets masked.",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "atStep": {
+          "description": "The newest step that had happened when it was said; 0 is before the first. Agent runs only.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "text",
+        "at"
       ],
       "additionalProperties": true
     },

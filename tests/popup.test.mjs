@@ -1,22 +1,38 @@
 // popup.test.mjs — what the toolbar popup shows and sends today, area by area: connection, VRAM, stop all, permissions,
 // appearance, the gear, the "Open panel" rows, a change made elsewhere and the clicks in "This site". (What "This site" and
-// "Waiting for you" draw is in popup-whitelist.test.js.) It pins the CURRENT behaviour so a rebuild of the popup is checked against what it replaces.
+// "Waiting for you" draw is in popup-whitelist.test.js.) It pins the behaviour so a change to the popup is checked against it.
 //
-// The popup bundle runs in jsdom over the real popup.html with the scriptable mock `chrome` of helpers-popup-fixture.mjs.
-// A test titled `KNOWN BUG, the redesign flips this` pins behaviour nobody wants: it asserts what the popup does, not what it
-// should do, and its `NOTE:` line says why.
+// The popup bundle runs in jsdom over the real popup.html with the scriptable mock `chrome` of helpers-popup-fixture.mjs,
+// which also says where things are in its DOM.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sameNode } from "./same-node.mjs";
-import { CHAT_URL, loadPopup, loadedModel, loadedModel2, ollamaWorld, presets } from "./helpers-popup-fixture.mjs";
+import { byId, CHAT_URL, chosen, click, listedModels, loadPopup, loadedModel, loadedModel2, modelValue, ollamaWorld, pickModel, presets, radio, siteShows, statusCard, statusLine, tipOf, type } from "./helpers-popup-fixture.mjs";
 
 const SHEETS = ["https://docs.google.com/*", "https://accounts.google.com/*", "https://*.googleusercontent.com/*"];
 /** The element with this id. */
-const el = (p, id) => p.doc.getElementById(id);
+const el = byId;
 /** The text of the element with this id. */
 const text = (p, id) => el(p, id).textContent;
-/** The status line under Save / Save & Test: its text and its class (`ok`, `err`, `busy`). */
-const status = (p) => [text(p, "status"), el(p, "status").className];
+/** The status line: its words and its kind. */
+const status = statusLine;
+/** The Connection row as a glance reads it: the call to set it up alone, or its name and the host. */
+const summary = (p) => { const row = el(p, "connStatus"), says = row.querySelector(".sv-v"); return says.classList.contains("todo") ? says.textContent : `${row.querySelector(".sv-t").textContent} ${says.textContent}`; };
+/** Whether a settings group is open. */
+const isOpen = (p, id) => p.doc.querySelector(`[data-sec="${id}"]`).getAttribute("aria-expanded") === "true";
+/** Which view shows. */
+const view = (p) => p.doc.querySelector(".pm-track").dataset.view;
+/** The VRAM block as lines: the use, then a line per resident model. */
+const vram = (p) => [p.doc.querySelector(".vr-use").textContent, ...[...p.doc.querySelectorAll(".vr-row")].map((r) => {
+    const ctx = r.querySelector(".vr-chip:not(.warn)")?.textContent;
+    return `• ${r.querySelector(".vr-name").textContent}${ctx ? ` (${ctx})` : ""} — ${r.querySelector(".vr-size").textContent}`;
+})].join("\n");
+/** A grant's switch. */
+const grantSwitch = (p, name) => p.doc.querySelector(`input[data-grant="${name}"]`);
+/** The HUD-beside-DevTools switch. */
+const hudSwitch = (p) => p.doc.querySelector('input[data-setting="agentHudInDevtools"]');
+/** What the appearance controls show. */
+const appearance = (p) => [chosen(p, "theme"), chosen(p, "debugMode"), chosen(p, "agentHud"), chosen(p, "cardCorner"), hudSwitch(p).checked];
 /** Wait long enough for the popup's fixed-delay work (the 500 ms VRAM poll runs at 5 ms with `fastTimers`). */
 const settle = (p) => p.flush(12);
 
@@ -25,7 +41,7 @@ const settle = (p) => p.flush(12);
 test("popup: opening it asks the worker for the model list, the loaded models, this site, its waits, and nothing else", async () => {
     const p = await loadPopup({ preset: presets.connected() });
     const types = [...new Set(p.sent.map((m) => m.type))].sort();
-    assert.deepEqual(types, ["ACCESS_REQUESTS", "LIST_MODELS", "OLLAMA_PS", "PANEL_WAITS", "SITE_ACCESS", "START_ASKS"]);
+    assert.deepEqual(types, ["ACCESS_REQUESTS", "LIST_MODELS", "OLLAMA_INFO", "OLLAMA_PS", "PANEL_WAITS", "SITE_ACCESS", "START_ASKS"]);
     assert.deepEqual(p.payloads("LIST_MODELS"), [{ chatUrl: CHAT_URL, apiKey: "", kinds: true }]);
 });
 
@@ -36,13 +52,12 @@ const ORIGIN = "https://site.example";
 /** A SITE_ACCESS answer whose decision is `before`, then `after()` once that returns one: what an edit or an answer changed. */
 const siteAnswers = (before, after) => (pl) => ({ data: { lists: { always: [], session: [], denied: [], agents: {}, selfApprove: [] }, origin: pl.origin, decision: after(pl) ?? before } });
 
-/** Open the popup over a site at `before`, click the button with this id, and return the popup; an edit moves it to `then`. */
-const clickSite = async (before, id, then) => {
+/** Open the popup over a site at `before`, click the control `find` gives, and return the popup; an edit moves it to `then`. */
+const clickSite = async (before, find, then) => {
     let edited = false;
     const p = await loadPopup({ answers: { SITE_ACCESS: siteAnswers(before, (pl) => { edited ||= !!pl.edit; return edited ? then : null; }) } });
-    assert.equal(el(p, id).hidden, false, `${id} is offered for ${before}`);
-    el(p, id).click();
-    await p.flush();
+    assert.notEqual(find(p), null, `the control is offered for ${before}`);
+    await click(p, find(p), 5);
     return p;
 };
 
@@ -50,35 +65,35 @@ const clickSite = async (before, id, then) => {
 const siteEdits = (p) => p.payloads("SITE_ACCESS").filter((pl) => pl.edit);
 
 test("popup: Allow this session allows this site until the browser restarts, and the line says so", async () => {
-    const p = await clickSite("unknown", "siteAllowSession", "session");
+    const p = await clickSite("unknown", (p) => radio(p, "access", "session"), "session");
     assert.deepEqual(siteEdits(p), [{ origin: ORIGIN, edit: { op: "allow", origin: ORIGIN, scope: "session" } }]);
-    assert.equal(text(p, "siteState"), "is allowed to use window.ml until the browser restarts.");
+    assert.deepEqual([siteShows(p).pill, siteShows(p).access, siteShows(p).note], ["This session", "session", "Until the browser restarts."]);
 });
 
 test("popup: Always allow allows this site for good, and the line says so", async () => {
-    const p = await clickSite("unknown", "siteAllowAlways", "always");
+    const p = await clickSite("unknown", (p) => radio(p, "access", "always"), "always");
     assert.deepEqual(siteEdits(p), [{ origin: ORIGIN, edit: { op: "allow", origin: ORIGIN, scope: "always" } }]);
-    assert.equal(text(p, "siteState"), "is allowed to use window.ml.");
+    assert.deepEqual([siteShows(p).pill, siteShows(p).access, siteShows(p).note], ["Allowed", "always", ""]);
 });
 
 test("popup: Deny refuses this site, and the line says so", async () => {
-    const p = await clickSite("unknown", "siteDeny", "denied");
+    const p = await clickSite("unknown", (p) => el(p, "siteDeny"), "denied");
     assert.deepEqual(siteEdits(p), [{ origin: ORIGIN, edit: { op: "deny", origin: ORIGIN } }]);
-    assert.equal(text(p, "siteState"), "is denied: its calls are refused.");
+    assert.deepEqual([siteShows(p).pill, siteShows(p).access, siteShows(p).note], ["Denied", null, "Refused, and it can't ask again. Stop denying"]);
 });
 
-test("popup: Revoke on an allowed site takes the grant away", async () => {
-    const p = await clickSite("always", "siteRevoke", "unknown");
+test("popup: Off on an allowed site takes the grant away", async () => {
+    const p = await clickSite("always", (p) => radio(p, "access", "unknown"), "unknown");
     assert.deepEqual(siteEdits(p), [{ origin: ORIGIN, edit: { op: "revoke", origin: ORIGIN } }]);
-    assert.equal(el(p, "siteRevoke").hidden, true);
+    assert.equal(chosen(p, "access"), "unknown");
 });
 
-test("popup: on a denied site the same button reads Stop denying and lifts the denial", async () => {
+test("popup: a denied site reads Stop denying, which lifts the denial", async () => {
     const before = await loadPopup({ site: { decision: "denied" } });
-    assert.equal(text(before, "siteRevoke"), "Stop denying");
-    const p = await clickSite("denied", "siteRevoke", "unknown");
+    assert.equal(text(before, "siteUndeny"), "Stop denying");
+    const p = await clickSite("denied", (p) => el(p, "siteUndeny"), "unknown");
     assert.deepEqual(siteEdits(p), [{ origin: ORIGIN, edit: { op: "undeny", origin: ORIGIN } }]);
-    assert.equal(text(p, "siteState"), "is not allowed to use window.ml. Its calls are refused.");
+    assert.deepEqual(siteShows(p), { pill: "Off", access: "unknown", note: "Its calls are refused, and it sees nothing of window.ml. Let it ask · Deny", agents: null });
 });
 
 test("popup: answering a site's request for access redraws This site with what the answer changed", async () => {
@@ -88,11 +103,11 @@ test("popup: answering a site's request for access redraws This site with what t
         accessRequests: (pl) => { answered ||= !!pl.decision; return { requests: answered ? [] : [request] }; },
         answers: { SITE_ACCESS: siteAnswers("unknown", () => (answered ? "session" : null)) },
     });
-    assert.equal(text(p, "siteState"), "is not allowed to use window.ml. Its calls are refused.");
+    assert.equal(siteShows(p).pill, "Off");
     [...p.doc.querySelectorAll(".req-buttons button")].find((b) => b.textContent === "Allow this session").click();
     await p.flush();
     assert.deepEqual(p.payloads("SITE_ACCESS"), [{ origin: ORIGIN }, { origin: ORIGIN }], "read again after the answer");
-    assert.equal(text(p, "siteState"), "is allowed to use window.ml until the browser restarts.");
+    assert.deepEqual([siteShows(p).pill, siteShows(p).access], ["This session", "session"]);
 });
 
 test("popup: This site is about the active tab of the current window", async () => {
@@ -104,35 +119,33 @@ test("popup: This site is about the active tab of the current window", async () 
 
 test("popup: the connection summary is a call to action with no URL, and a green host once one is set", async () => {
     const f = await loadPopup({ preset: presets.fresh() });
-    assert.equal(text(f, "connStatus"), "① Set up your connection");
+    assert.equal(summary(f), "① Set up your connection");
     assert.equal(f.doc.querySelector("#connStatus .todo").textContent, "① Set up your connection");
-    assert.equal(el(f, "conn").open, true, "the block is open while unconfigured");
+    assert.equal(isOpen(f, "connection"), true, "the block is open while unconfigured");
 
     const c = await loadPopup({ preset: presets.connected() });
-    assert.equal(text(c, "connStatus"), "Connection ✓ localhost:3000");
+    assert.equal(summary(c), "Connection ✓ localhost:3000");
     assert.equal(c.doc.querySelector("#connStatus .ok").textContent, "✓ localhost:3000");
-    assert.equal(el(c, "conn").open, false, "collapsed once a URL is set");
+    assert.equal(isOpen(c, "connection"), false, "collapsed once a URL is set");
     assert.equal(el(c, "chatUrl").value, CHAT_URL);
-    assert.equal(el(c, "model").value, "qwen3:14b");
+    assert.equal(modelValue(c), "qwen3:14b");
 });
 
 test("popup: typing a URL updates the summary as you type; a string that is no URL is shown as typed; clearing it goes back to the call to action", async () => {
     const p = await loadPopup({ preset: presets.fresh() });
-    const type = (v) => { el(p, "chatUrl").value = v; el(p, "chatUrl").dispatchEvent(new p.win.Event("input")); };
-    type("https://api.example.com:8443/v1/chat/completions");
-    assert.equal(text(p, "connStatus"), "Connection ✓ api.example.com:8443");
-    type("not a url");
-    assert.equal(text(p, "connStatus"), "Connection ✓ not a url");
-    type("   ");
-    assert.equal(text(p, "connStatus"), "① Set up your connection");
+    const typed = async (v) => { type(p, el(p, "chatUrl"), v); await p.flush(1); return summary(p); };
+    assert.equal(await typed("https://api.example.com:8443/v1/chat/completions"), "Connection ✓ api.example.com:8443");
+    assert.equal(await typed("not a url"), "Connection ✓ not a url");
+    assert.equal(await typed("   "), "① Set up your connection");
 });
 
 test("popup: Save writes the form's seven fields, trimmed, to sync storage and says Saved.", async () => {
     const p = await loadPopup({ preset: presets.connected() });
-    const set = { chatUrl: "  https://api.example.com/v1/chat/completions ", apiKey: " sk-test ", model: " llama3.2:3b ", apiFormat: "ollama", defaultModelVision: "yes", theme: "dark", debugMode: "devtools" };
-    for (const [k, v] of Object.entries(set)) el(p, k).value = v;
-    el(p, "save").click();
-    await p.flush();
+    type(p, el(p, "chatUrl"), "  https://api.example.com/v1/chat/completions ");
+    type(p, el(p, "apiKey"), " sk-test ");
+    await pickModel(p, "llama3.2:3b");
+    for (const [name, v] of [["apiFormat", "ollama"], ["vision", "yes"], ["theme", "dark"], ["debugMode", "devtools"]]) await click(p, radio(p, name, v));
+    await click(p, el(p, "save"), 5);
     assert.deepEqual(p.syncStore, { chatUrl: "https://api.example.com/v1/chat/completions", apiKey: "sk-test", model: "llama3.2:3b", apiFormat: "ollama", defaultModelVision: "yes", theme: "dark", debugMode: "devtools" });
     assert.deepEqual(status(p), ["Saved.", "ok"]);
 });
@@ -141,7 +154,7 @@ test("popup: Save & Test saves, shows the busy line while the test runs, then th
     const preset = presets.connected();
     preset.answers.FETCH_LLM = () => ({ data: "OK", delay: 60 });
     const p = await loadPopup({ preset });
-    el(p, "model").value = "llama3.2:3b";
+    await pickModel(p, "llama3.2:3b");
     el(p, "test").click();
     await p.flush(2);
     assert.deepEqual(status(p), ["Saved. Testing chat endpoint…", "busy"]);
@@ -157,31 +170,33 @@ test("popup: Save & Test names the worker's error, or the runtime's lastError, o
     const p = await loadPopup({ preset: e });
     el(p, "test").click();
     await p.flush();
-    assert.deepEqual(status(p), ["Test failed: HTTP 401 from the server", "err"]);
+    assert.deepEqual(status(p), ["HTTP 401 from the server", "err"]);
+    assert.equal(statusCard(p).title, "Problem: the connection test failed");
 
     const l = presets.connected();
     l.answers.FETCH_LLM = () => ({ lastError: "Extension context invalidated." });
     const q = await loadPopup({ preset: l });
     el(q, "test").click();
     await q.flush();
-    assert.deepEqual(status(q), ["Test failed: Extension context invalidated.", "err"]);
+    assert.deepEqual(status(q), ["Extension context invalidated.", "err"]);
+    assert.equal(statusCard(q).title, "Problem: the connection test failed");
 });
 
-test("popup: the model list fills the datalist without embedding models, and an empty Model field takes the first", async () => {
+test("popup: the model list offers every chat model without embedding models, and an empty Model field takes the first", async () => {
     const p = await loadPopup({ preset: presets.connected(), sync: { model: "" } });
-    assert.deepEqual([...p.doc.querySelectorAll("#modelList option")].map((o) => o.value), ["qwen3:14b", "llama3.2:3b"]);
-    assert.equal(el(p, "model").value, "qwen3:14b");
-    assert.deepEqual(status(p), ["2 model(s) loaded — pick one in the Model field.", "ok"]);
+    assert.deepEqual(await listedModels(p), ["llama3.2:3b", "qwen3:14b"]);
+    assert.equal(modelValue(p), "qwen3:14b");
+    assert.deepEqual(status(p), ["", ""], "a list that loaded says nothing");
 
     const kept = await loadPopup({ preset: presets.connected(), sync: { model: "my-own:1b" } });
-    assert.equal(el(kept, "model").value, "my-own:1b", "a chosen model is never replaced");
+    assert.equal(modelValue(kept), "my-own:1b", "a chosen model is never replaced");
 });
 
 test("popup: a model the server could not interrogate stays in the list", async () => {
     const preset = presets.connected();
     preset.answers.LIST_MODELS = () => ({ data: ["mystery:7b", "nomic-embed-text"], kinds: { "nomic-embed-text": ["embedding"] } });
     const p = await loadPopup({ preset });
-    assert.deepEqual([...p.doc.querySelectorAll("#modelList option")].map((o) => o.value), ["mystery:7b"]);
+    assert.deepEqual(await listedModels(p), ["mystery:7b"]);
 });
 
 test("popup: a failed model load says why, and leaves the list and the field alone", async () => {
@@ -189,8 +204,8 @@ test("popup: a failed model load says why, and leaves the list and the field alo
     preset.answers.LIST_MODELS = () => ({ error: "connection refused" });
     const p = await loadPopup({ preset, sync: { model: "" } });
     assert.deepEqual(status(p), ["Failed to load models: connection refused", "err"]);
-    assert.equal(p.doc.querySelectorAll("#modelList option").length, 0);
-    assert.equal(el(p, "model").value, "");
+    assert.deepEqual(await listedModels(p), []);
+    assert.equal(modelValue(p), "");
     const l = presets.connected();
     l.answers.LIST_MODELS = () => ({ lastError: "Could not establish connection." });
     assert.deepEqual(status(await loadPopup({ preset: l })), ["Failed to load models: Could not establish connection.", "err"]);
@@ -203,14 +218,12 @@ const loadNoModels = () => {
     return loadPopup({ preset, sync: { model: "" } });
 };
 
-test("popup: a list with no chat model says 0 model(s) loaded", async () => {
-    assert.deepEqual(status(await loadNoModels()), ["0 model(s) loaded — pick one in the Model field.", "ok"]);
+test("popup: a list with no chat model says nothing", async () => {
+    assert.deepEqual(status(await loadNoModels()), ["", ""]);
 });
 
-test('popup: KNOWN BUG, the redesign flips this: a model list with no chat model puts the text "undefined" in an empty Model field', async () => {
-    const p = await loadNoModels();
-    // NOTE: models[0] of an empty list is assigned unchecked, so the field reads "undefined" (popup.ts:121).
-    assert.equal(el(p, "model").value, "undefined");
+test("popup: a model list with no chat model leaves an empty Model field empty", async () => {
+    assert.equal(modelValue(await loadNoModels()), "");
 });
 
 // --- VRAM ---
@@ -218,16 +231,16 @@ test('popup: KNOWN BUG, the redesign flips this: a model list with no chat model
 test("popup: the VRAM readout for nothing loaded, one model and two models, in exact binary units", async () => {
     const none = await loadPopup({ preset: presets.connected({ loaded: [] }) });
     assert.equal(el(none, "vramSection").style.display, "block");
-    assert.equal(text(none, "vram"), "Nothing loaded.");
+    assert.equal(vram(none), "Nothing loaded");
 
     const one = await loadPopup({ preset: presets.connected() });
-    assert.equal(text(one, "vram"), "11.00 GiB in use\n• qwen3:14b (8K ctx) — 11.00 GiB");
+    assert.equal(vram(one), "11.00 GiB in use\n• qwen3:14b (8K ctx) — 11.00 GiB");
 
     const two = await loadPopup({ preset: presets.connected({ loaded: [loadedModel(), loadedModel2()] }) });
-    assert.equal(text(two, "vram"), "14.50 GiB in use\n• qwen3:14b (8K ctx) — 11.00 GiB\n• llama3.2:3b (4K ctx) — 3.50 GiB");
+    assert.equal(vram(two), "14.50 GiB in use\n• qwen3:14b (8K ctx) — 11.00 GiB\n• llama3.2:3b (4K ctx) — 3.50 GiB");
 
     const bare = await loadPopup({ preset: presets.connected({ loaded: [loadedModel({ contextLength: null, vramBytes: null })] }) });
-    assert.equal(text(bare, "vram"), "0 B in use\n• qwen3:14b — —", "no context and no bytes: nothing invented");
+    assert.equal(vram(bare), "0 B in use\n• qwen3:14b — —", "no context and no bytes: nothing invented");
 });
 
 test("popup: the VRAM section is hidden when the server is not Ollama, and Refresh reads again", async () => {
@@ -243,7 +256,7 @@ test("popup: the VRAM section is hidden when the server is not Ollama, and Refre
 test("popup: Free VRAM sends OLLAMA_UNLOAD, names what it unloaded, and re-reads until the model is gone", async () => {
     const preset = presets.connected({ staleReads: 2 });
     const p = await loadPopup({ preset, fastTimers: true });
-    assert.match(text(p, "vram"), /qwen3:14b/);
+    assert.match(vram(p), /qwen3:14b/);
     el(p, "unload").click();
     await settle(p);
     assert.deepEqual(p.payloads("OLLAMA_UNLOAD"), [{}]);
@@ -251,7 +264,7 @@ test("popup: Free VRAM sends OLLAMA_UNLOAD, names what it unloaded, and re-reads
     // The load read, the read right after the unload (stale), one poll (stale), one poll (gone).
     assert.equal(p.payloads("OLLAMA_PS").length, 4);
     assert.deepEqual(p.timers.filter((t) => t === 500), [500, 500]);
-    assert.equal(text(p, "vram"), "Nothing loaded.");
+    assert.equal(vram(p), "Nothing loaded");
 });
 
 test("popup: Free VRAM gives up after four polls when the server keeps listing the model", async () => {
@@ -260,24 +273,26 @@ test("popup: Free VRAM gives up after four polls when the server keeps listing t
     await settle(p);
     assert.equal(p.payloads("OLLAMA_PS").length, 1 + 1 + 4);
     assert.deepEqual(p.timers.filter((t) => t === 500), [500, 500, 500, 500]);
-    assert.match(text(p, "vram"), /qwen3:14b/, "the readout shows what the server last said");
+    assert.match(vram(p), /qwen3:14b/, "the readout shows what the server last said");
 });
 
-test("popup: Free VRAM with nothing loaded says so and does not poll", async () => {
-    const p = await loadPopup({ preset: presets.connected({ loaded: [] }), fastTimers: true });
+test("popup: with nothing loaded there is no Free all; an unload that finds nothing says so and does not poll", async () => {
+    const empty = await loadPopup({ preset: presets.connected({ loaded: [] }) });
+    sameNode(el(empty, "unload"), null);
+    let reads = 0;
+    const p = await loadPopup({ preset: presets.connected(), fastTimers: true, answers: { OLLAMA_UNLOAD: () => ({ data: [] }), OLLAMA_PS: () => ({ data: reads++ ? [] : [loadedModel()] }) } });
     el(p, "unload").click();
     await settle(p);
     assert.deepEqual(status(p), ["Nothing was loaded.", "ok"]);
     assert.equal(p.payloads("OLLAMA_PS").length, 2);
 });
 
-test("popup: KNOWN BUG, the redesign flips this: Free VRAM saves the whole form first, so an unsaved edit is saved", async () => {
-    const p = await loadPopup({ preset: presets.connected({ loaded: [] }), fastTimers: true });
-    el(p, "model").value = "llama3.2:3b";
+test("popup: Free VRAM leaves an unsaved edit unsaved", async () => {
+    const p = await loadPopup({ preset: presets.connected(), fastTimers: true });
+    await pickModel(p, "llama3.2:3b");
     el(p, "unload").click();
     await settle(p);
-    // NOTE: Free VRAM writes the whole form to storage before unloading, so an unsaved edit is saved by it (popup.ts:158).
-    assert.equal(p.syncStore.model, "llama3.2:3b");
+    assert.equal(p.syncStore.model, "qwen3:14b");
 });
 
 test("popup: Free VRAM names the worker's error, or lastError, when the unload fails", async () => {
@@ -306,7 +321,7 @@ test("popup: unloading two models names both", async () => {
 test("popup: a partly offloaded model is counted by what it holds in VRAM, in the total and in its own line", async () => {
     const offloaded = loadedModel({ sizeGB: 16, sizeBytes: 16 * 1024 ** 3 });
     const p = await loadPopup({ preset: presets.connected({ loaded: [offloaded] }) });
-    assert.equal(text(p, "vram"), "11.00 GiB in use\n• qwen3:14b (8K ctx) — 11.00 GiB");
+    assert.equal(vram(p), "11.00 GiB in use\n• qwen3:14b (8K ctx) — 11.00 GiB");
 });
 
 test("popup: Refresh that gets no answer from the worker hides the VRAM section", async () => {
@@ -325,7 +340,7 @@ test("popup: after a failed unload the VRAM readout is still read again", async 
         el(p, "unload").click();
         await settle(p);
         assert.deepEqual(status(p), [`Unload failed: ${failure.error ?? failure.lastError}`, "err"]);
-        assert.equal(text(p, "vram"), "Nothing loaded.", JSON.stringify(failure));
+        assert.equal(vram(p), "Nothing loaded", JSON.stringify(failure));
     }
 });
 
@@ -354,82 +369,83 @@ test("popup: Stop all names the runtime's failure", async () => {
     assert.deepEqual(status(p), ["Failed: worker went away", "err"]);
 });
 
-test('popup: KNOWN BUG, the redesign flips this: Stop all shows the green "No agent runs were active." when the worker answers with an error', async () => {
+test("popup: Stop all shows the worker's error as a failure", async () => {
     const preset = presets.connected();
     preset.answers.CANCEL_ALL_RUNS = () => ({ error: "cancel failed" });
     const p = await loadPopup({ preset });
-    el(p, "stopAllRuns").click();
-    await p.flush();
-    // NOTE: only lastError is checked, so a worker error is shown as a green "No agent runs were active." (popup.ts:187).
-    assert.deepEqual(status(p), ["No agent runs were active.", "ok"]);
+    await click(p, el(p, "stopAllRuns"), 5);
+    assert.deepEqual(status(p), ["Failed: cancel failed", "err"]);
 });
 
 // --- permissions: Google Sheets ---
 
 test("popup: Google Sheets access is offered while the three hosts are not all granted", async () => {
     const p = await loadPopup({ preset: presets.connected(), origins: [SHEETS[0]] });
-    assert.equal(text(p, "sheetsAccess"), "Enable");
-    assert.equal(el(p, "sheetsAccess").disabled, false);
-    assert.equal(text(p, "permsStatus"), "Permissions Google Sheets access off");
-    assert.equal(el(p, "perms").open, true);
-    assert.match(text(p, "sheetsHint"), /^Lets python_exec load a Google Sheet/);
+    assert.equal(grantSwitch(p, "sheets").checked, false);
+    assert.equal(grantSwitch(p, "sheets").disabled, false);
+    assert.equal(text(p, "sheetsHint"), "Google Sheets. Lets python_exec load a sheet as a DataFrame.");
 });
 
-test("popup: with all three hosts granted Google Sheets reads Enabled, green, and the block is collapsed", async () => {
+test("popup: with all three hosts granted the Google Sheets switch is on, and the hosts are not in the host list", async () => {
     const p = await loadPopup({ preset: presets.connected(), origins: SHEETS });
-    assert.equal(text(p, "sheetsAccess"), "Enabled ✓");
-    assert.equal(el(p, "sheetsAccess").disabled, true);
-    assert.equal(text(p, "permsStatus"), "Permissions ✓ Google Sheets");
-    assert.equal(el(p, "perms").open, false);
-    assert.equal(text(p, "sheetsHint"), "Google Sheets access granted.");
-    sameNode(el(p, "hostList").querySelector(".perm-chip"), null, "the Sheets hosts are not in the host list");
+    assert.equal(grantSwitch(p, "sheets").checked, true);
+    sameNode(el(p, "hostList").querySelector(".fh-chip"), null, "the Sheets hosts are not in the host list");
 });
 
-test("popup: Enable requests the three Sheets hosts, and a grant flips the row; a refusal says where to allow it", async () => {
+test("popup: the Sheets switch requests the three hosts, and a grant turns it on; a refusal says where to allow it", async () => {
+    const WHERE = "You can allow it in the browser's Extensions manager (Site access → On all sites).";
+    const TITLE = "Problem: Google Sheets access was not granted";
     const yes = await loadPopup({ preset: presets.connected(), grant: true });
-    el(yes, "sheetsAccess").click();
-    await yes.flush();
+    await click(yes, grantSwitch(yes, "sheets"), 5);
     assert.deepEqual(yes.calls.permRequested, [{ origins: SHEETS }]);
-    assert.equal(text(yes, "sheetsAccess"), "Enabled ✓");
-    assert.equal(text(yes, "permsStatus"), "Permissions ✓ Google Sheets");
+    assert.equal(grantSwitch(yes, "sheets").checked, true);
     assert.deepEqual(status(yes), ["Google Sheets access granted.", "ok"]);
 
     const no = await loadPopup({ preset: presets.connected(), grant: false });
-    el(no, "sheetsAccess").click();
-    await no.flush();
-    assert.equal(text(no, "sheetsAccess"), "Enable");
-    assert.deepEqual(status(no), ["Access not granted — you can also allow it via the browser's Extensions manager (Site access → On all sites).", "err"]);
+    await click(no, grantSwitch(no, "sheets"), 5);
+    assert.equal(grantSwitch(no, "sheets").checked, false);
+    assert.deepEqual(status(no), [WHERE, "err"]);
+    assert.equal(statusCard(no).title, TITLE);
 
     const boom = await loadPopup({ preset: presets.connected(), grant: () => { throw new Error("no gesture"); } });
-    el(boom, "sheetsAccess").click();
-    await boom.flush();
-    assert.deepEqual(status(boom), ["Couldn't request access: no gesture. Allow it manually: Extensions manager → this extension → Site access → On all sites.", "err"]);
+    await click(boom, grantSwitch(boom, "sheets"), 5);
+    assert.deepEqual(status(boom), [WHERE, "err"]);
+    assert.deepEqual(statusCard(boom), { title: TITLE, note: "no gesture", address: null });
+});
+
+test("popup: turning the Sheets switch off removes the three hosts' grant", async () => {
+    const p = await loadPopup({ preset: presets.connected(), origins: SHEETS });
+    await click(p, grantSwitch(p, "sheets"), 5);
+    assert.deepEqual(p.calls.permRemoved, [{ origins: SHEETS }]);
+    assert.equal(grantSwitch(p, "sheets").checked, false);
+});
+
+test("popup: a browser with no permissions API has no Sheets row and no fetch-host row", async () => {
+    const p = await loadPopup({ preset: presets.connected(), permissions: "missing" });
+    sameNode(el(p, "sheetsSection"), null);
+    sameNode(el(p, "hostSection"), null);
 });
 
 // --- permissions: incognito ---
 
-test("popup: the incognito hint says what is on, and Open settings opens the extension's details page and closes the popup", async () => {
-    const off = await loadPopup({ preset: presets.connected(), incognito: false });
-    assert.equal(text(off, "incognitoAccess"), "Open settings");
-    assert.equal(el(off, "incognitoAccess").disabled, false);
-    assert.match(text(off, "incognitoHint"), /^Lets a rendered:true fetch load a page's JS PRIVATELY .* flip “Allow in Incognito”\.$/);
-    el(off, "incognitoAccess").click();
-    await off.flush();
-    assert.deepEqual(off.calls.tabsCreated, [{ url: "chrome://extensions/?id=test" }]);
-    assert.equal(off.closed.value, true);
-
-    const on = await loadPopup({ preset: presets.connected(), incognito: true });
-    assert.equal(text(on, "incognitoAccess"), "Enabled ✓");
-    assert.equal(el(on, "incognitoAccess").disabled, true);
-    assert.equal(text(on, "incognitoHint"), "Incognito access on — a private (no-session) rendered fetch works.");
+test("popup: the incognito row says what is on, and its switch opens the extension's details page and closes the popup", async () => {
+    for (const allowed of [false, true]) {
+        const p = await loadPopup({ preset: presets.connected(), incognito: allowed });
+        assert.equal(text(p, "incognitoHint"), `Incognito rendering. ${allowed ? "On: a rendered fetch can load a page privately." : "Lets a rendered fetch load a page privately."} Set in the browser's extension page`);
+        assert.equal(grantSwitch(p, "incognito").checked, allowed);
+        await click(p, grantSwitch(p, "incognito"), 5);
+        assert.equal(grantSwitch(p, "incognito")?.checked, allowed, "only the browser changes it");
+        assert.deepEqual(p.calls.tabsCreated, [{ url: "chrome://extensions/?id=test" }]);
+        assert.equal(p.closed.value, true);
+    }
 });
 
-test("popup: Open settings that cannot open a tab says so with the address to open by hand, and stays open", async () => {
+test("popup: a details page that cannot open in a tab says so with the address to open by hand, and stays open", async () => {
     const p = await loadPopup({ preset: presets.connected() });
     p.win.chrome.tabs.create = async () => { throw new Error("blocked"); };
-    el(p, "incognitoAccess").click();
-    await p.flush();
-    assert.deepEqual(status(p), ["Couldn't open the extensions page (blocked). Open chrome://extensions/?id=test manually and turn on “Allow in Incognito”.", "err"]);
+    await click(p, grantSwitch(p, "incognito"), 5);
+    assert.deepEqual(status(p), ["Open this address yourself and turn on “Allow in Incognito”.", "err"]);
+    assert.deepEqual(statusCard(p), { title: "Problem: the extensions page did not open", note: "blocked", address: "chrome://extensions/?id=test" });
     assert.equal(p.closed.value, false);
 });
 
@@ -442,7 +458,9 @@ test("popup: a browser with no incognito API loses the row, and one that throws 
 
 // --- permissions: the agent's fetch hosts ---
 
-const chips = (p) => [...p.doc.querySelectorAll("#hostList .perm-chip .perm-host")].map((c) => c.textContent);
+const chips = (p) => [...p.doc.querySelectorAll("#hostList .fh-chip .fh-host")].map((c) => c.textContent);
+/** Type a host and press Add. */
+const addHost = async (p, host) => { type(p, el(p, "hostDomain"), host); await click(p, el(p, "hostAdd"), 5); };
 
 test("popup: with no hosts granted the list says the agent asks the first time", async () => {
     const p = await loadPopup({ preset: presets.connected() });
@@ -451,17 +469,14 @@ test("popup: with no hosts granted the list says the agent asks the first time",
 
 test("popup: Add requests the typed host as an https pattern, lists it on a grant and clears the box; the chip's x revokes it", async () => {
     const p = await loadPopup({ preset: presets.connected(), grant: true });
-    el(p, "hostDomain").value = "  HTTPS://Example.com/some/path?x=1 ";
-    el(p, "hostAdd").click();
-    await p.flush();
+    await addHost(p, "  HTTPS://Example.com/some/path?x=1 ");
     assert.deepEqual(p.calls.permRequested, [{ origins: ["https://example.com/*"] }]);
     assert.deepEqual(status(p), ["Granted example.com.", "ok"]);
     assert.equal(el(p, "hostDomain").value, "");
     assert.deepEqual(chips(p), ["example.com"]);
-    const x = p.doc.querySelector("#hostList .perm-x");
-    assert.equal(x.title, "Revoke example.com");
-    x.click();
-    await p.flush();
+    const x = p.doc.querySelector("#hostList .fh-x");
+    assert.equal(await tipOf(p, x), "Revoke example.com");
+    await click(p, x, 5);
     assert.deepEqual(p.calls.permRemoved, [{ origins: ["https://example.com/*"] }]);
     assert.deepEqual(chips(p), []);
     assert.match(text(p, "hostList"), /^No sites granted yet/);
@@ -469,7 +484,7 @@ test("popup: Add requests the typed host as an https pattern, lists it on a gran
 
 test("popup: Enter in the host box adds it, a bare host with a port is cut to the hostname, and a refusal keeps the text", async () => {
     const p = await loadPopup({ preset: presets.connected(), grant: false });
-    el(p, "hostDomain").value = "example.com:8443";
+    type(p, el(p, "hostDomain"), "example.com:8443");
     el(p, "hostDomain").dispatchEvent(new p.win.KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
     await p.flush();
     assert.deepEqual(p.calls.permRequested, [{ origins: ["https://example.com/*"] }]);
@@ -486,25 +501,28 @@ test("popup: Enter in the host box is used up by the popup, and other keys are n
 
 test("popup: a host that is not a hostname is refused before anything is requested", async () => {
     const p = await loadPopup({ preset: presets.connected(), grant: true });
-    for (const bad of ["", "exa mple.com", "-a.example.com"]) {
-        el(p, "hostDomain").value = bad;
-        el(p, "hostAdd").click();
-        await p.flush(1);
+    for (const bad of ["", "exa mple.com", "-a.example.com", "::1", "[::1]", "http://[::1]/"]) {
+        await addHost(p, bad);
         assert.deepEqual(status(p), ["Enter a valid hostname, e.g. raw.githubusercontent.com", "err"], JSON.stringify(bad));
     }
     assert.deepEqual(p.calls.permRequested, []);
 });
 
-test("popup: KNOWN BUG, the redesign flips this: the fetch-host list refuses a dotless host such as localhost, though the browser would grant it", async () => {
-    const p = await loadPopup({ preset: presets.connected(), grant: true });
-    for (const host of ["localhost", "nodots"]) {
-        el(p, "hostDomain").value = host;
-        el(p, "hostAdd").click();
-        await p.flush(1);
-        assert.deepEqual(status(p), ["Enter a valid hostname, e.g. raw.githubusercontent.com", "err"], host);
+test("popup: a host that is this machine or a local network is granted with a warning that says so; a public one is granted plainly", async () => {
+    for (const host of ["localhost", "127.0.0.1", "printer.local", "nodots"]) {
+        const p = await loadPopup({ preset: presets.connected(), grant: true });
+        await addHost(p, host);
+        assert.deepEqual(p.calls.permRequested, [{ origins: [`https://${host}/*`] }], host);
+        assert.deepEqual(status(p), [`This reaches your machine or local network: ${host} is not a public address.`, "warn"], host);
+        assert.equal(statusCard(p).title, "Warning: a local address", host);
+        assert.deepEqual(chips(p), [host]);
     }
-    // NOTE: the hostname pattern demands a dot (popup.ts:327), so nothing is even requested.
-    assert.deepEqual(p.calls.permRequested, []);
+    const p = await loadPopup({ preset: presets.connected(), grant: true });
+    await addHost(p, "example.com");
+    assert.doesNotMatch(p.doc.body.textContent, /reaches your machine or local network/);
+    const refused = await loadPopup({ preset: presets.connected(), grant: false });
+    await addHost(refused, "localhost");
+    assert.deepEqual(status(refused), ["Not granted.", "err"], "nothing was added, so nothing is reached");
 });
 
 test("popup: the host list shows the granted hosts, hides the Sheets hosts, and says so when all sites are granted", async () => {
@@ -517,9 +535,7 @@ test("popup: the host list shows the granted hosts, hides the Sheets hosts, and 
 
 test("popup: a request that throws names the error and leaves the list alone", async () => {
     const p = await loadPopup({ preset: presets.connected(), grant: () => { throw new Error("needs a gesture"); } });
-    el(p, "hostDomain").value = "example.com";
-    el(p, "hostAdd").click();
-    await p.flush();
+    await addHost(p, "example.com");
     assert.deepEqual(status(p), ["Couldn't request access: needs a gesture.", "err"]);
     assert.equal(el(p, "hostDomain").value, "example.com");
 });
@@ -530,9 +546,7 @@ test("popup: choosing a theme sets data-theme and saves only the theme at once",
     const p = await loadPopup({ preset: presets.connected() });
     assert.equal(p.doc.documentElement.dataset.theme, "light", "auto with a light system");
     for (const [v, shown] of [["dark", "dark"], ["light", "light"], ["auto", "light"]]) {
-        el(p, "theme").value = v;
-        el(p, "theme").dispatchEvent(new p.win.Event("change"));
-        await p.flush(1);
+        await click(p, radio(p, "theme", v));
         assert.equal(p.doc.documentElement.dataset.theme, shown, v);
         assert.equal(p.syncStore.theme, v, v);
     }
@@ -543,7 +557,7 @@ test("popup: choosing a theme sets data-theme and saves only the theme at once",
 
 test("popup: under auto a dark system draws the popup dark", async () => {
     const p = await loadPopup({ preset: presets.connected(), dark: true });
-    assert.equal(el(p, "theme").value, "auto");
+    assert.equal(chosen(p, "theme"), "auto");
     assert.equal(p.doc.documentElement.dataset.theme, "dark");
 });
 
@@ -568,58 +582,55 @@ test("popup: a chosen light or dark theme stays whatever the system does", async
 
 test("popup: the debug panel, the HUD and its corner, and the HUD beside DevTools each save at once", async () => {
     const p = await loadPopup({ preset: presets.connected() });
-    const change = async (id, set) => { set(el(p, id)); el(p, id).dispatchEvent(new p.win.Event("change")); await p.flush(1); };
-    await change("debugMode", (e) => { e.value = "overlay"; });
-    await change("agentHud", (e) => { e.value = "quiet"; });
-    await change("cardCorner", (e) => { e.value = "top-left"; });
-    await change("agentHudInDevtools", (e) => { e.checked = true; });
+    for (const [name, v] of [["debugMode", "overlay"], ["agentHud", "quiet"], ["cardCorner", "top-left"]]) await click(p, radio(p, name, v));
+    await click(p, hudSwitch(p));
     assert.deepEqual(p.syncStore, { chatUrl: CHAT_URL, model: "qwen3:14b", debugMode: "overlay", agentHud: "quiet", cardCorner: "top-left", agentHudInDevtools: true });
-    await change("agentHudInDevtools", (e) => { e.checked = false; });
+    await click(p, hudSwitch(p));
     assert.equal(p.syncStore.agentHudInDevtools, false);
 });
 
 test("popup: the appearance controls open showing what is stored, with the defaults for what is not", async () => {
     const d = await loadPopup({ preset: presets.connected() });
-    assert.deepEqual([el(d, "theme").value, el(d, "debugMode").value, el(d, "agentHud").value, el(d, "cardCorner").value, el(d, "agentHudInDevtools").checked], ["auto", "off", "progress", "bottom-right", false]);
+    assert.deepEqual(appearance(d), ["auto", "off", "progress", "bottom-right", false]);
     const s = await loadPopup({ preset: presets.connected(), sync: { theme: "dark", debugMode: "devtools", agentHud: "quiet", cardCorner: "top-right", agentHudInDevtools: true } });
-    assert.deepEqual([el(s, "theme").value, el(s, "debugMode").value, el(s, "agentHud").value, el(s, "cardCorner").value, el(s, "agentHudInDevtools").checked], ["dark", "devtools", "quiet", "top-right", true]);
+    assert.deepEqual(appearance(s), ["dark", "devtools", "quiet", "top-right", true]);
 });
 
 // --- the gear and the pending dot ---
 
 test("popup: with nothing configured the settings are open and the gear carries a pending dot", async () => {
     const p = await loadPopup({ preset: presets.fresh() });
-    assert.equal(el(p, "config").hidden, false);
+    assert.equal(view(p), "settings");
     assert.equal(el(p, "openConfig").getAttribute("aria-expanded"), "true");
     assert.equal(el(p, "configPending").hidden, false);
 });
 
 test("popup: once configured the settings are closed behind the gear, which opens and closes them", async () => {
     const p = await loadPopup({ preset: presets.connected() });
-    assert.equal(el(p, "config").hidden, true);
-    assert.equal(el(p, "openConfig").getAttribute("aria-expanded"), "false");
+    const shows = () => [view(p), el(p, "openConfig").getAttribute("aria-expanded")];
+    assert.deepEqual(shows(), ["main", "false"]);
     assert.equal(el(p, "configPending").hidden, true);
-    el(p, "openConfig").click();
-    assert.equal(el(p, "config").hidden, false);
-    assert.equal(el(p, "openConfig").getAttribute("aria-expanded"), "true");
-    el(p, "openConfig").click();
-    assert.equal(el(p, "config").hidden, true);
-    assert.equal(el(p, "openConfig").getAttribute("aria-expanded"), "false");
+    await click(p, el(p, "openConfig"));
+    assert.deepEqual(shows(), ["settings", "true"]);
+    await click(p, el(p, "openConfig"));
+    assert.deepEqual(shows(), ["main", "false"]);
+    await click(p, el(p, "openConfig"));
+    await click(p, el(p, "configBack"));
+    assert.deepEqual(shows(), ["main", "false"], "Back returns too");
 });
 
 test("popup: the pending dot follows the URL field as you type, and typing does not open or close the settings", async () => {
     const p = await loadPopup({ preset: presets.fresh() });
-    const type = (v) => { el(p, "chatUrl").value = v; el(p, "chatUrl").dispatchEvent(new p.win.Event("input")); };
-    type("https://api.example.com/v1/chat/completions");
+    const typed = async (q, v) => { type(q, el(q, "chatUrl"), v); await q.flush(1); };
+    await typed(p, "https://api.example.com/v1/chat/completions");
     assert.equal(el(p, "configPending").hidden, true);
-    assert.equal(el(p, "config").hidden, false);
-    type("");
+    assert.equal(view(p), "settings");
+    await typed(p, "");
     assert.equal(el(p, "configPending").hidden, false);
     const c = await loadPopup({ preset: presets.connected() });
-    el(c, "chatUrl").value = "";
-    el(c, "chatUrl").dispatchEvent(new c.win.Event("input"));
+    await typed(c, "");
     assert.equal(el(c, "configPending").hidden, false, "the dot is for the hidden settings");
-    assert.equal(el(c, "config").hidden, true);
+    assert.equal(view(c), "main");
 });
 
 // --- the header: chat page and backup ---
@@ -653,9 +664,13 @@ test("popup: Backup opens the chat page's backup settings", async () => {
 
 // --- the self-approval confirmation's words ---
 
-test("popup: the self-approval confirmation names reaching this machine and the local network", async () => {
-    const p = await loadPopup();
-    assert.match(el(p, "selfApproveDialog").querySelector("p.hint").textContent, /reach addresses on your machine and local network, without asking you each time/);
+test("popup: the self-approval confirmation names reaching this machine and the local network, with what it gives in bold", async () => {
+    const request = { origin: ORIGIN, domain: "site.example", kind: "selfApprove", agents: false, at: Date.now(), state: "pending", asks: 1, allowed: true };
+    const p = await loadPopup({ accessRequests: () => ({ requests: [request] }) });
+    await click(p, p.doc.querySelector(".req-buttons button"));
+    const what = el(p, "selfApproveDialog").querySelector("p.hint");
+    assert.match(what.textContent, /reach addresses on your machine and local network, without asking you each time/);
+    assert.deepEqual([...what.querySelectorAll("strong")].map((s) => s.textContent), ["run code", "click and type", "network access", "your logins", "your machine and local network", "without asking"]);
 });
 
 // --- "Open panel" rows ---
@@ -671,7 +686,7 @@ test("popup: a tab whose closed side panel has something waiting is a row naming
         "window.ml is waiting for you in the side panel of https://other.example.",
     ]);
     assert.deepEqual(rows.map((r) => r.querySelector("button").textContent), ["Open panel", "Open panel"]);
-    assert.equal(rows[0].querySelector("button").title, "Open window.ml's side panel on that tab");
+    assert.equal(await tipOf(p, rows[0].querySelector("button")), "Open window.ml's side panel on that tab");
     assert.deepEqual(p.payloads("PANEL_WAITS"), [undefined]);
 });
 
@@ -718,27 +733,32 @@ test("popup: a start ask's Show also tries to open the side panel of this tab, f
 test("popup: a sync change made while it is open updates the fields shown, theme and summary included", async () => {
     const p = await loadPopup({ preset: presets.fresh() });
     p.changeSync({ model: "llama3.2:3b", apiKey: "sk-new", apiFormat: "ollama", defaultModelVision: "no", debugMode: "overlay" });
-    for (const [k, v] of [["model", "llama3.2:3b"], ["apiKey", "sk-new"], ["apiFormat", "ollama"], ["defaultModelVision", "no"], ["debugMode", "overlay"]]) assert.equal(el(p, k).value, v, k);
+    await p.flush(1);
+    assert.deepEqual([modelValue(p), el(p, "apiKey").value, chosen(p, "apiFormat"), chosen(p, "vision"), chosen(p, "debugMode")], ["llama3.2:3b", "sk-new", "ollama", "no", "overlay"]);
     p.changeSync({ theme: "dark" });
-    assert.equal(el(p, "theme").value, "dark");
+    await p.flush(1);
+    assert.equal(chosen(p, "theme"), "dark");
     assert.equal(p.doc.documentElement.dataset.theme, "dark");
     p.changeSync({ chatUrl: "https://api.example.com/v1/chat/completions" });
+    await p.flush(1);
     assert.equal(el(p, "chatUrl").value, "https://api.example.com/v1/chat/completions");
-    assert.equal(text(p, "connStatus"), "Connection ✓ api.example.com");
+    assert.equal(summary(p), "Connection ✓ api.example.com");
     assert.equal(el(p, "configPending").hidden, true);
 });
 
 test("popup: a change in another storage area, or a removed key, changes nothing", async () => {
     const p = await loadPopup({ preset: presets.connected() });
     p.changeSync({ model: "ignored:1b" }, "local");
-    assert.equal(el(p, "model").value, "qwen3:14b");
+    await p.flush(1);
+    assert.equal(modelValue(p), "qwen3:14b");
     p.changeSync({ model: undefined });
-    assert.equal(el(p, "model").value, "qwen3:14b", "a deleted key keeps what is shown");
+    await p.flush(1);
+    assert.equal(modelValue(p), "qwen3:14b", "a deleted key keeps what is shown");
 });
 
-test("popup: KNOWN BUG, the redesign flips this: the HUD settings (agentHud, cardCorner, agentHudInDevtools) are not refreshed by a change made elsewhere while the popup is open", async () => {
+test("popup: the HUD settings (agentHud, cardCorner, agentHudInDevtools) follow a change made elsewhere while the popup is open", async () => {
     const p = await loadPopup({ preset: presets.connected() });
     p.changeSync({ agentHud: "quiet", cardCorner: "top-left", agentHudInDevtools: true });
-    // NOTE: only the FIELDS list is mirrored, so the HUD controls keep their old values until the popup reopens (popup.ts:17, :130).
-    assert.deepEqual([el(p, "agentHud").value, el(p, "cardCorner").value, el(p, "agentHudInDevtools").checked], ["progress", "bottom-right", false]);
+    await p.flush(1);
+    assert.deepEqual([chosen(p, "agentHud"), chosen(p, "cardCorner"), hudSwitch(p).checked], ["quiet", "top-left", true]);
 });

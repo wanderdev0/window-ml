@@ -1,16 +1,19 @@
 // sw-scrub.ts — the worker's crossings for text that leaves it: a page's answer (its error strings: the config's secrets, and each registered value as a bare `[REDACTED]`), a page-started model request (every message, bare `[REDACTED]`), a run's model input, a script's input, the run's stored renders and pointers (the config's secrets and each registered value as `[REDACTED:<NAME>]`), the live output and the run log's key (registered values only), and what a person or a page sends where it becomes a turn (`forTurn`: registered values and the extension's own key). `GET_CONFIG`'s data is not among them (SECRET_HANDLES.md, Known limits).
 
+import { isSentTurn, type AuthoredMessage } from "../agent/message-author";
 import { getConfig } from "./sw-llm";
 import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, secretFieldsOf, secretsOf, type SecretField, type SecretSub } from "../secret-scrub";
 import type { MlConfig } from "../contract/contract-config";
 import type { SourceMask } from "../contract/contract-agent";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
-import { findSpans, heldCut, heldTail, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
-import { registryIsReady, registryNeedsRepair, registryReady, registrySubsNow } from "./sw-secret-registry";
+import { bareMarkers, findSpans, heldCut, heldTail, missingFront, REGISTRY_FORM_MAX, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
+import { onRegistryChanged, registryIsReady, registryNeedsRepair, registryReady, registryStateNow, registrySubsNow, type RegistryState } from "./sw-secret-registry";
 import { maskName, type SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
 import type { SessionSummary } from "../session/session-host";
 import type { RawCut } from "../dom/dom";
+import type { PrintedOutput } from "../agent/agent-loop";
+import { gapNote, tailStart } from "../agent/output-clip";
 
 /** The settings `secretsOf` reads. With the legacy site list, exactly the `secret` class of
  *  setting-class.ts (tests/setting-class.test.mjs holds the two together). */
@@ -109,20 +112,44 @@ export function shownNameNow(name: string): string | undefined {
 }
 
 /**
- * A response bound for a page, with every `error` string scrubbed: the config's secrets, then each registered value as
- * a bare `[REDACTED]`, so a page never learns a name. Applied by the router to every answer to a page-started message
- * and to the streaming port's error. Fails closed: a config or a registry that cannot be read leaves an error carrying
- * nothing but that the request failed.
+ * A response bound for a page, scrubbed as {@link forRunError} does, and with a marker an earlier mask wrote made bare
+ * too, so a page never learns a name. Applied by the router to every answer to a page-started message and to the
+ * streaming port's error.
  * @param response what the handler answered
  * @returns the response a page may read
  */
-export async function forPage<T>(response: T): Promise<T> {
+export const forPage = <T>(response: T): Promise<T> => errorsScrubbed(response, bareMarkers);
+
+/**
+ * An error answering the run's own cell, or the model: every `error` string scrubbed of the config's secrets, then of each
+ * registered value as a bare `[REDACTED]`. A marker an earlier mask wrote keeps its name, which the run may read. Fails
+ * closed: a config or a registry that cannot be read leaves an error carrying nothing but that the request failed, or,
+ * for exactly that sentence of ours, that it was not sent ({@link REQUEST_HELD}).
+ * @param response what the call answered
+ * @returns the response the run may read
+ */
+export const forRunError = <T>(response: T): Promise<T> => errorsScrubbed(response, (s) => s);
+
+/**
+ * An error thrown into a script by its code: a refusal (`Denied`) as {@link forPage} gives it, since it may name a policy,
+ * and a policy's label reads the same in every refusal a script catches; any other as {@link forRunError} does.
+ * @param response what the call answered
+ * @param code the error's code, if it has one
+ * @returns the response the script may read
+ */
+export const forCodeError = <T>(response: T, code: unknown): Promise<T> => code === "Denied" ? forPage(response) : forRunError(response);
+
+/** What {@link forPage} and {@link forRunError} share; `last` is applied to each scrubbed string. */
+async function errorsScrubbed<T>(response: T, last: (s: string) => string): Promise<T> {
     try {
         const secrets = await configSecrets();
         await registryReady();
         const subs = bareSubs();
-        return mapErrorStrings(response, (s) => scrubAll(s, secrets, subs).text);
-    } catch { return (response && typeof response === "object" && "error" in response ? { error: "The request failed." } : response) as T; }
+        return mapErrorStrings(response, (s) => last(scrubAll(s, secrets, subs).text));
+    } catch {
+        if (!response || typeof response !== "object" || !("error" in response)) return response;
+        return { error: response.error === REQUEST_HELD ? REQUEST_HELD : "The request failed." } as T;
+    }
 }
 
 /** The keys of a render whose strings are image data, which the scrub leaves alone. */
@@ -287,6 +314,40 @@ export async function clipSnapshot(): Promise<(raw: string, n: number, side: "he
     };
 }
 
+/** The secrets as one read of a task's output for the person uses them ({@link personSnapshot}). */
+export interface PersonSnapshot {
+    /** opaque; another one whenever the secrets are not what they were at the last snapshot, or could not be read */
+    gen: string;
+    /** the characters never shown at the start of an output whose front is gone (`missingFront`) */
+    hidden: number;
+    /** the text to answer instead when the secrets could not be read */
+    failed?: string;
+    /** the last `cap` characters of `raw`, masked as {@link forModel} masks, and where they start in it */
+    clip: (raw: string, cap: number, dropped: boolean) => { text: string; from: number; changed: boolean };
+}
+
+/** The secrets {@link personSnapshot} last read and the name it gave them, compared by value and never sent. */
+let personSecrets: { gen: string; subs: readonly RegistrySub[]; secrets: readonly SecretSub[] } | null = null;   // state: cache
+
+/**
+ * The secrets read once for the person's read of a running task's output (task-person-read.ts).
+ * @returns the snapshot; when they cannot be read, one that shows nothing of any text
+ */
+export async function personSnapshot(): Promise<PersonSnapshot> {
+    let secrets: SecretSub[];
+    try { secrets = await configSecrets(); await registryReady(); }
+    catch { personSecrets = null; return { gen: crypto.randomUUID(), hidden: REGISTRY_FORM_MAX, failed: UNCHECKED, clip: () => ({ text: UNCHECKED, from: 0, changed: true }) }; }
+    const subs = registrySubsNow(), was = personSecrets;
+    const alike = (a: readonly { find: string; put: string }[], b: readonly { find: string; put: string }[]): boolean => a.length === b.length && a.every((x, i) => x.find === b[i].find && x.put === b[i].put);
+    const gen = was && alike(was.subs, subs) && alike(was.secrets, secrets) ? was.gen : crypto.randomUUID();
+    personSecrets = { gen, subs, secrets };
+    const hidden = missingFront(subs, secrets);
+    return { gen, hidden, clip: (raw, cap, dropped) => {
+        const m = scrubClip(raw, dropped ? Math.max(0, Math.min(cap, raw.length - hidden)) : cap, "tail", secrets, subs);
+        return { text: m.text, from: m.from, changed: m.text !== raw.slice(m.from, m.to) };
+    } };
+}
+
 /**
  * Where a clip of a text the worker holds whole should cut it, with the config and the registry read ONCE: the end (a
  * head) or the start (a tail) of the raw span {@link clipForModel}'s text covers, so the cut never falls inside a value (a value straddling it is
@@ -447,7 +508,7 @@ export interface ScanSpan { start: number; end: number; name: string; token: str
  */
 export async function scanTurn(texts: readonly string[]): Promise<{ spans: ScanSpan[][]; off?: true }> {
     let cfg: MlConfig;
-    try { cfg = await getConfig(); } catch { throw new TurnUnreadable(true); }
+    try { cfg = await getConfig(); } catch { throw new TurnUnreadable(true, false, true); }
     if (cfg.scrubPersonInput === false) return { spans: texts.map(() => []), off: true };
     try { await registryReady(); } catch { throw new TurnUnreadable(true, registryNeedsRepair()); }
     const subs = turnSubs(cfg, (n) => `[REDACTED:${n}]`);
@@ -482,7 +543,7 @@ export async function scanTurn(texts: readonly string[]): Promise<{ spans: ScanS
 export async function forTurn(opts: { site?: boolean; off?: boolean; asIs?: readonly string[] } = {}): Promise<TurnScrub> {
     const site = !!opts.site;
     let cfg: MlConfig;
-    try { cfg = await getConfig(); } catch { throw new TurnUnreadable(!site); }
+    try { cfg = await getConfig(); } catch { throw new TurnUnreadable(!site, false, true); }
     if (!site && (opts.off || cfg.scrubPersonInput === false)) return AS_IS;
     try { await registryReady(); } catch { throw new TurnUnreadable(!site, registryNeedsRepair()); }
     const all = turnSubs(cfg, (name) => (site ? "[REDACTED]" : `[REDACTED:${name}]`));
@@ -562,6 +623,33 @@ export function forPerson(text: string, loose = false): string {
     return scrubRegistry(text, registrySubsNow(), loose).text;
 }
 
+/**
+ * One line the worker says about a session (an `agent-note`), masked before any surface, store or client has it: the
+ * registered values taken out, as {@link forPerson} does. Said in this tick once the registry is read, so the line keeps
+ * its place among the session's events; before that it waits for the read rather than being stored as a placeholder, and
+ * a registry that cannot be read drops it.
+ * @param text the line as composed
+ * @param say what to do with the masked line
+ */
+export function forNote(text: string, say: (masked: string) => void): void {
+    if (registryIsReady()) { say(forPerson(text)); return; }
+    void registryReady().then(() => { if (registryIsReady()) say(forPerson(text)); }).catch(() => {});
+}
+
+/**
+ * A session event as it leaves the worker, live, held, replayed or paged: an `agent-note`'s text by registered value once
+ * more, so a note kept from before a value was registered leaves masked too, as a row does ({@link forRow}). Synchronous
+ * and fails closed ({@link forPerson}). Every other kind is returned as it is: its text is masked where it is written.
+ * @param event the event as a ring or the store holds it, left unchanged
+ * @returns the event a client may read
+ */
+export function forEventEgress<T>(event: T): T {
+    const e = event as { kind?: unknown; text?: unknown } | null;
+    if (!e || e.kind !== "agent-note" || typeof e.text !== "string") return event;
+    const text = forPerson(e.text);
+    return text === e.text ? event : { ...event, text };
+}
+
 /** What a crossing that cannot wait shows in place of its text before the registry is read. */
 const REGISTRY_NOT_READ = "[held back: the registered secrets are not read yet]";
 
@@ -578,6 +666,28 @@ export function forLive(text: string): string {
     if (!subs.length) return text;
     const t = scrubRegistry(text, subs).text;
     return t.slice(0, t.length - heldTail(t, subs));
+}
+
+/**
+ * What a call Stop landed on had printed, as its step, the exports and the stored session keep it: masked as a finished
+ * result is ({@link forStored}: the config's secrets, the registered values, the GitHub token's shape), over the whole text.
+ * @param p the printed output as the fan held it (agent-loop.ts)
+ * @returns the text, in the live view's shape (the head, a line for what is missing, the latest lines); undefined when the
+ *  secrets cannot be read, so nothing is kept
+ */
+export async function forKeptOutput(p: PrintedOutput): Promise<string | undefined> {
+    let secrets: SecretSub[];
+    try { secrets = await configSecrets(); await registryReady(); } catch { return undefined; }
+    const subs = registrySubsNow();
+    const ended = (raw: string): string => raw.slice(0, heldCut(raw, secrets, subs));
+    const shown = p.head.length + p.room;
+    if (p.total <= shown) return scrubAll(ended(p.head + p.tail), secrets, subs).text;
+    const { clip } = await personSnapshot();
+    const tail = ended(p.tail), t = clip(tail, Math.max(0, p.room - (p.tail.length - tail.length)), true);
+    const j = tailStart(t.text, tail[t.from - 1] === "\n");
+    const head = p.missing ? ended(p.head) : scrubClip(p.head + tail, p.head.length, "head", secrets, subs);
+    const front = typeof head === "string" ? { text: scrubAll(head, secrets, subs).text, to: head.length } : head;
+    return `${front.text}${gapNote(Math.max(0, p.total - front.to - (tail.length - t.from) + j - (p.tail.length - tail.length)))}${t.text.slice(j)}`;
 }
 
 /** The registry's substitutions with the bare marker: a page-started request names no secret to the model it drives. */
@@ -707,6 +817,137 @@ export async function forModelHistory(messages: NeutralMessage[], users?: TurnSc
         if (r.changed) { messages[i] = { ...m, content: r.text }; changed++; }
     }
     return changed;
+}
+
+/** What runs right before each send of a live history: masks `messages` in place when the registry is another than the one
+ *  they were last masked under, and answers whether any message changed; it throws when they cannot be masked, and nothing
+ *  is sent. Synchronous, so a sender that calls it and then sends has nothing between the two. */
+export interface SendCheck {
+    (messages: NeutralMessage[]): boolean;
+    /** hear the registry become one that holds the next send, so a retry's wait ends; answers with what stops it */
+    onHeld(f: () => void): () => void;
+}
+
+/** What a held request says where nothing longer may be said: to a page. */
+export const REQUEST_HELD = "The request was not sent.";
+/** What the person reads when a run's step is held: what to repair, or, with nothing unreadable stored (the read itself
+ *  failed), that a retry reads them again. */
+export const stepHeld = (): string => registryNeedsRepair() ? STEP_HELD : STEP_HELD_UNREAD;
+/** {@link stepHeld} for a chat's turn. */
+export const turnHeld = (): string => registryNeedsRepair() ? TURN_HELD : TURN_HELD_UNREAD;
+/** A held step after a read that failed. */
+export const STEP_HELD_UNREAD = "The run stopped before its next step: the registered secrets could not be read to check what it would send. Press Retry to read them again.";
+/** A held chat turn after a read that failed. */
+export const TURN_HELD_UNREAD = "This turn stopped: the registered secrets could not be read to check what it would send. Try sending your message again.";
+/** A held step, over a stored list only the person can repair. */
+export const STEP_HELD = "The run stopped before its next step: the registered secrets could not be read to check what it would send. Repair them in Settings, Secrets, then press Retry.";
+/** A held chat turn, over a stored list only the person can repair. */
+export const TURN_HELD = "This turn stopped: the registered secrets could not be read to check what it would send. Repair them in Settings, Secrets, then send your message again.";
+
+/** What a message says of itself rather than of its text, and pictures, whose bytes are not read. */
+const UNMASKED_FIELDS = new Set(["role", "by", "images"]);
+/** Fields a server checks as an identifier (`[A-Za-z0-9_-]`, where the marker's brackets would have the request refused),
+ *  and the most characters it takes there. */
+const IDENTIFIER_FIELDS = new Map([["id", 40], ["tool_call_id", 40], ["name", 64]]);
+/** The field names the code reads on a message and on one of its calls: these are never renamed, any other own name is
+ *  masked as text is. A `Record` over the types, so a field added to either does not compile until it is named here. */
+const MESSAGE_FIELDS: Record<keyof AuthoredMessage, true> = { role: true, content: true, images: true, tool_calls: true, tool_call_id: true, reasoning: true, sources: true, by: true };
+const CALL_FIELDS: Record<keyof ToolCall, true> = { id: true, name: true, arguments: true };
+
+/**
+ * A masked identifier: the marker `[REDACTED:<NAME>]` as `REDACTED_<NAME>`, and past the field's limit (or its own length
+ * before, which the server took) cut and ended in a short hash of the MASKED text, so two that differ still do and the
+ * hash says nothing of the value.
+ * @param was the text before
+ * @param masked the text scrubbed
+ * @param limit the field's limit
+ * @returns the identifier
+ */
+function maskedIdentifier(was: string, masked: string, limit: number): string {
+    if (masked === was) return was;
+    const out = masked.replace(/\[REDACTED:([^\]]*)\]/g, "REDACTED_$1"), max = Math.max(limit, was.length);
+    if (out.length <= max) return out;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < out.length; i++) h = Math.imul(h ^ out.charCodeAt(i), 0x01000193) >>> 0;
+    return `${out.slice(0, max - 9)}_${h.toString(16).padStart(8, "0")}`;
+}
+
+/**
+ * One message with every registered value masked in every string it holds, at any depth, field names included, so a field
+ * added later is covered without an edit here. The names the code reads are kept ({@link MESSAGE_FIELDS}); when two names of
+ * one object mask to one text, the later one's value is kept. A masked name holds the marker's brackets, which no kept name
+ * has, so no other field can take a kept one's place. A call's arguments are matched decoded ({@link scrubArgs}). The same text
+ * always gives the same masked one, so a call still pairs with its result ({@link maskedIdentifier}).
+ * @param m the message
+ * @param scrub the text scrub
+ * @returns the message, the same one when nothing changed
+ */
+function maskMessage(m: NeutralMessage, scrub: (t: string) => string): NeutralMessage {
+    const fields = <T extends object>(o: T, kept: object | null, each: (k: string, v: unknown) => unknown): T => {
+        let changed = false;
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(o)) {
+            const key = kept && Object.hasOwn(kept, k) ? k : scrub(k), to = each(k, v);
+            if (key !== k || to !== v) changed = true;
+            own(out, key, to);   // as scrubDecoded: an own `__proto__` key stays a key
+        }
+        return changed ? out as T : o;
+    };
+    const walk = (v: unknown, field: string, kept: object | null): unknown => {
+        if (field === "arguments") return scrubArgs(v, scrub);
+        if (typeof v === "string") { const max = IDENTIFIER_FIELDS.get(field); return max ? maskedIdentifier(v, scrub(v), max) : scrub(v); }
+        if (Array.isArray(v)) { const out = v.map((x) => walk(x, field, kept)); return out.some((x, i) => x !== v[i]) ? out : v; }
+        return v && typeof v === "object" ? fields(v, kept, (k, x) => walk(x, k, null)) : v;
+    };
+    return fields(m, MESSAGE_FIELDS, (k, v) => UNMASKED_FIELDS.has(k) ? v : walk(v, k, k === "tool_calls" ? CALL_FIELDS : null));
+}
+
+/**
+ * The {@link SendCheck} of one live history (SECRET_HANDLES.md, "a live run's or worker chat's history"). It masks by
+ * registered value every string of every message ({@link maskMessage}) but a turn a person or a page sent
+ * ({@link isSentTurn}), which stays as its own scrub left it. Changed messages are replaced, never edited, so a copy of
+ * the array keeps what it held; images are not read. A registry that changed to one that cannot be read holds the send,
+ * and every later one until it can be; the one that was already unreadable when the history was last masked holds nothing.
+ * @param under the registry the history was last masked under (`registryStateNow`); null when that is not known, which
+ *  masks at the first send
+ * @param on `masked` is told how many messages one check changed, when any did; `held` is told of a held send and answers
+ *  with the sentence it fails with ({@link REQUEST_HELD} without it)
+ * @returns the check
+ */
+export function historyCheck(under: RegistryState | null, on: { masked?: (count: number) => void; held?: () => string } = {}): SendCheck {
+    // Never read at all (`bad` null) is not "the same as before": no value is known to have been masked.
+    const holds = (now: RegistryState): boolean => !now.ready && !(now.bad !== null && under?.bad === now.bad);
+    const check = (messages: NeutralMessage[]): boolean => {
+        const now = registryStateNow();
+        if (holds(now)) throw new Error(on.held?.() ?? REQUEST_HELD);
+        const subs = now.subs;
+        if (subs === under?.subs) return false;
+        const scrub = (t: string): string => scrubRegistry(t, subs).text;
+        let count = 0;
+        for (let i = 0; i < messages.length; i++) {
+            const m = messages[i];
+            if (isSentTurn(m)) continue;
+            const next = maskMessage(m, scrub);
+            if (next === m) continue;
+            messages[i] = next;
+            count++;
+        }
+        under = now;
+        if (count) on.masked?.(count);
+        return count > 0;
+    };
+    return Object.assign(check, { onHeld: (f: () => void) => onRegistryChanged(() => { if (holds(registryStateNow())) f(); }) });
+}
+
+/**
+ * A queued line as it joins a live run's history (the run's `drainInbox`): a task's result and a notice are masked by
+ * registered value; what a person or a page sent is left as its own scrub left it. Synchronous, as the drain is; a
+ * registry that cannot be read is the next send's to hold ({@link historyCheck}).
+ * @param item the queued item
+ * @returns the item to push
+ */
+export function forHistory<T extends { text: string; task?: string; notice?: string }>(item: T): T {
+    return item.task || item.notice ? { ...item, text: scrubRegistry(item.text, registrySubsNow()).text } : item;
 }
 
 /**

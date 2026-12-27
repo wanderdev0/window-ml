@@ -297,22 +297,6 @@ html, body, #root { height: 100%; }
 /* What a resume will NOT carry over, said in the form BEFORE it happens rather than in the transcript after. */
 .chat-resume-lost { margin: 2px 0 0; color: var(--fg-faint); font-size: .92em; line-height: 1.45; }
 
-/* Notices: a stack at the bottom, above the composer's reach but never over the send button for long. */
-/* `left` is the reading column's middle, set by `Notices` from the column itself; 50% is the fallback before it has. */
-.chat-notices { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; z-index: 50; width: min(92vw, 460px); }
-/* A notice RISES into place. It arrives unannounced, over whatever is being read, and at the bottom of the window
-   where nothing else moves — appearing fully formed in one frame reads as a glitch rather than as something new, and
-   the eye has nothing to follow to it. Fourteen pixels and a fade is enough to say "this just came in" without the
-   message being unreadable while it travels. It is not animated OUT, because the only thing that would buy is a
-   prettier departure for something the reader has already finished with. */
-.chat-notice { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3);
-    animation: chat-notice-in .24s cubic-bezier(0, 0, .2, 1) both; }
-@keyframes chat-notice-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .chat-notice { animation: none; } }
-.chat-notice.error { border-color: var(--err); }
-.chat-notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.chat-notice-x { background: none; border: none; color: var(--fg-dim); font-size: 1.2em; cursor: pointer; min-width: 32px; min-height: 32px; }
-
 /* The web adapter's full-size image. */
 .chat-lightbox { position: fixed; inset: 0; background: rgb(0 0 0 / .85); display: flex; align-items: center; justify-content: center; z-index: 60; cursor: zoom-out; }
 .chat-lightbox img { max-width: 96vw; max-height: 96vh; object-fit: contain; }
@@ -424,33 +408,36 @@ html, body, #root { height: 100%; }
    IS the reply, which is what every product that people read for pleasure does and no panel does. */
 .chat.calm .msg.user {
     background: var(--user-bg); border: none; border-radius: 18px; padding: 9px 15px;
-    margin: 4px 0 14px auto; max-width: min(84%, 34rem); width: fit-content; position: relative;
+    margin: 4px 0 var(--msg-gap) auto; max-width: min(84%, 34rem); width: fit-content; position: relative;
 }
 /* Focus mode floats this row into the bubble's top-right corner, where in a bubble it would sit on the words. It
-   goes UNDER instead: the stamp is the transcript's one clock, and it is worth having without being worth a line
-   of its own above every prompt. */
-/* `pointer-events` goes back to AUTO here, undoing the panel's. That `none` is right where the row floats over the
-   bubble's own words (it must not eat a click meant for the text); moved out from under them it covers nothing, and
-   leaving it transparent meant the pointer crossing the timestamp — a third of the row — counted as leaving, so the
-   copy and edit buttons beside it went out. The gap under the bubble is the row's own breathing room: at -1.35em it
-   sat against the words it belongs to. Its width is its own (`max-content`): held to the bubble's, a short message
-   wrapped the time and pushed it up over the words. */
-.chat.calm .msg.user .mrow { top: auto; bottom: -1.55em; right: 6px; width: max-content; margin: 0; opacity: .6; pointer-events: auto; }
+   goes UNDER instead, ending on the bubble's right edge, the edge a reply's time ends on too. */
+/* `pointer-events` goes back to AUTO here, undoing the panel's: moved out from under the words it covers nothing. The
+   row starts AT the bubble's bottom edge (its `padding-top` is the air under the words) and is at least as wide as the
+   bubble, so the pointer going from any word down to copy or edit never leaves the message, which would hide the row
+   on the way. Its width is otherwise its own (`max-content`): held to the bubble's, a short message wrapped the time. */
+.chat.calm .msg.user .mrow { top: 100%; bottom: auto; right: 0; width: max-content; min-width: 100%; justify-content: flex-end; margin: 0; padding-top: 3px; opacity: .6; pointer-events: auto; }
+/* `.sp` pushes to the end inside a reply's header; here the row is already set from its end. */
+.chat.calm .msg.user .mrow > .sp { display: none; }
 .chat.calm .msg.user .utext { line-height: 1.55; }
-/* Your images line up under your bubble, on your side, at its width. */
-.chat.calm .sent-tiles { justify-content: flex-end; margin: -6px 0 16px auto; max-width: min(84%, 34rem); }
-.chat.calm .sent-ctx { justify-content: flex-end; margin: -6px 0 16px auto; max-width: min(84%, 34rem); }
+/* Your images line up under your bubble, on your side, at its width, and under the line the bubble's time is drawn in:
+   what follows a bubble directly takes back the gap, down to that line's height. */
+.chat.calm .sent-group { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; position: relative; width: fit-content; max-width: min(84%, 34rem); margin: 4px 0 var(--msg-gap) auto; }
+/* The bubble gives up being the row's anchor, so the row hangs under the LAST thing in the group. */
+.chat.calm .sent-group > .msg.user { position: static; margin: 0; max-width: 100%; }
+.chat.calm .sent-group > .msg.user.no-text { margin-bottom: -8px; }
+.chat.calm .sent-group > .sent-tiles, .chat.calm .sent-group > .sent-ctx { justify-content: flex-end; margin: 0; max-width: 100%; }
 
 /* THE REPLY'S HEADER ROW — a dot, a collapse chevron, a copy button, a timestamp — is provenance, and provenance is
    what you go looking for rather than what you read. Where there is a pointer it fades in under it (see the
-   `hover` block below); where there is not, it simply sits quiet, because a touch screen cannot hover and an
+   `hover` block below); where there is not, it stays drawn, because a touch screen cannot hover and an
    affordance that only a mouse can summon is one a phone does not have at all. */
 .chat.calm .msg.asst > .mrow { opacity: .55; margin-bottom: 1px; }
 .chat.calm .msg.asst { padding: 0; margin-bottom: 18px; }
 /* A run that stopped at its step cap (or was cancelled) is ONE LINE of news, not a reply: an amber dot, what happened,
    and Continue beside it. The reply's machinery goes: no rail, no fold chevron, no model chip, no empty body. When the
    run did leave a summary, it follows on its own line and the chevron stays to fold it. */
-.chat.calm .msg.asst.capped { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 14px; border-left: none; padding: 0 0 0 10px; margin: 12px 0 20px; }
+.chat.calm .msg.asst.capped { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 14px; border-left: none; padding: 0 0 0 10px; margin: 12px 0 var(--msg-gap); }
 /* 10px in: level with the tool steps' dots above it (their rail and its padding), so the run reads as one column. */
 /* The line reads first here: a reply's provenance moves under it (below), but this row IS the news. */
 .chat.calm .msg.asst.capped > .mrow { order: 0; margin: 0; gap: 8px; opacity: 1; }
@@ -464,7 +451,7 @@ html, body, #root { height: 100%; }
 .chat.calm .msg.asst.capped .who { color: var(--fg-dim); font-weight: 500; font-size: 1em; }
 .chat.calm .msg.asst.capped .mrow .tt:has(> .model-name),
 .chat.calm .msg.asst.capped .mrow .sp { display: none; }
-.chat.calm .msg.asst.capped .mrow .time { color: var(--fg-faint); font-size: .85em; }
+.chat.calm .msg.asst.capped .mrow .time { font-size: .85em; }
 .chat.calm .msg.asst.capped:has(.asst-body > .md:empty) .who-toggle,
 .chat.calm .msg.asst.capped .asst-body:has(> .md:empty) { display: none; }
 .chat.calm .msg.asst.capped .asst-body { flex-basis: 100%; order: 1; }
@@ -478,6 +465,10 @@ html, body, #root { height: 100%; }
 .chat .continue-more svg { width: 15px; height: 15px; }
 .chat .continue-run svg { width: 15px; height: 15px; }
 .chat.calm .msg.asst .asst-body > .md { padding: 0; }
+/* With no padding the last paragraph's margin would fall out under the reply and widen that one gap. */
+.chat.calm .msg.asst .asst-body > .md > :last-child { margin-bottom: 0; }
+/* The line waiting for a reply takes the height of the one-line reply that replaces it, so nothing jumps. */
+.chat.calm .msg.asst .pending-note { padding-top: 0; padding-bottom: 0; }
 
 /* An agent turn's box: the border earns its keep in a 360px panel, where a turn and its steps need telling apart at
    a glance. At page width the left rail on the steps already says it, and eight bordered cards down a column do
@@ -641,30 +632,31 @@ html, body, #root { height: 100%; }
 /* WHERE THERE IS A POINTER, the quiet things above go further: all the way out until it comes looking. This is the
    whole of the hover behaviour, in one place and behind `hover: hover`, because the same rules on a touch screen
    would hide the timestamps, the copy button, the token counters and the hash with no gesture that brings any of
-   them back. A phone gets them dimmed; a mouse gets them on demand. */
+   them back. A phone keeps a message's row drawn in full (below) and the rest dimmed; a mouse gets them on demand. */
 @media (hover: hover) and (pointer: fine) {
-    .chat.calm .msg.asst > .mrow,
     .chat.calm .composer-foot { opacity: 0; transition: opacity .15s ease; }
-    /* Your own bubble keeps its TIME at the row's quiet resting opacity and hides only the copy and edit buttons: a
-       prompt without a clock beside replies that show theirs read as inconsistent. The buttons go by opacity, never
-       `display`, because taking them out of the layout would slide the time sideways each time they came back. They
-       stay in the tab order, and `:focus-within` below lights them for a keyboard. */
-    .chat.calm .msg.user .mrow .umsg-acts { opacity: 0; transition: opacity .15s ease; }
+    /* A MESSAGE'S ROW (its time, copy, edit) is drawn only under the pointer: on the message, on the row, or between
+       them, or while something in the message has the keyboard's focus. By opacity, never `display`, so it keeps its
+       space and nothing moves. The row itself stays hoverable and only what is IN it goes: a hidden button takes no
+       click, and reaching for where it is brings it back. What says something other than when stays: the run's status
+       dot and its words ("cancelled", "run failed"), a live dot, a message the run has not picked up yet. */
+    .chat.calm .msg > .mrow > :not(:where(.live-dot, .who, .steer-seen.wait, .tt:has(> .dot))),
+    .chat.calm .aturn-prose > .prose-meta > * { opacity: 0; pointer-events: none; transition: opacity .15s ease; }
+    /* sidebar.css gives a bubble's actions their clicks back by name, above the rule just stated. */
+    .chat.calm .msg.user:not(:hover, :has(:focus-visible)) > .mrow > .umsg-acts { pointer-events: none; }
+    .chat.calm .msg:is(:hover, :has(:focus-visible)) > .mrow > *,
+    .chat.calm .sent-group:is(:hover, :has(:focus-visible)) > .msg > .mrow > *,
+    .chat.calm .aturn-prose:is(:hover, :has(:focus-visible)) > .prose-meta > * { opacity: 1; pointer-events: auto; }
+    .chat.calm .aturn-prose:is(:hover, :has(:focus-visible)) > .prose-meta { opacity: 1; }
     /* A block (a run's options, its raw request) is a thing you OPEN, so it stays findable at calm's faint .6 and only
        brightens under the pointer: at 0 it was a control nobody could see until they happened to cross it. */
     .chat.calm .block { transition: opacity .15s ease; }
-    .chat.calm .msg.user:hover .mrow .umsg-acts, .chat.calm .msg.user:focus-within .mrow .umsg-acts { opacity: .75; }
-    /* The row hangs BELOW the bubble, outside it, so reaching the copy/edit buttons takes the pointer out of
-       `.msg.user` and faded them to nothing on the way — they stayed clickable, invisibly, which reads as the
-       buttons running away. Hovering the row is its own reason to keep it up, and fully lit: it is being used now,
-       not merely looked at. */
-    .chat.calm .msg.user .mrow:hover { opacity: 1; }
-    .chat.calm .msg.user .mrow:hover .umsg-acts { opacity: 1; }
-    .chat.calm .msg.asst:hover > .mrow, .chat.calm .msg.asst:focus-within > .mrow { opacity: 1; }
-    /* …but never while the row is saying something that is not provenance. */
-    .chat.calm .msg.asst.streaming > .mrow,
-    .chat.calm .msg.asst.err > .mrow,
-    .chat.calm .msg.asst.capped > .mrow { opacity: 1; }
+    /* Your own row is drawn in full once it is drawn, its copy and edit as strongly as its time. */
+    .chat.calm .msg.user:is(:hover, :has(:focus-visible)) > .mrow,
+    .chat.calm .sent-group:is(:hover, :has(:focus-visible)) > .msg.user > .mrow { opacity: 1; }
+    .chat.calm .msg.user:is(:hover, :has(:focus-visible)) > .mrow .umsg-acts,
+    .chat.calm .sent-group:is(:hover, :has(:focus-visible)) > .msg.user > .mrow .umsg-acts { opacity: 1; }
+    .chat.calm .msg.asst > .mrow { opacity: 1; }
     .chat.calm .composer:hover .composer-foot, .chat.calm .composer:focus-within .composer-foot { opacity: .8; }
     /* A row's time is not drawn at all: hovering a row brings its `⋮` into that corner instead, so a time that came
        with the pointer would only ever be seen for the instant before the menu covered it — while its invisible
@@ -673,7 +665,7 @@ html, body, #root { height: 100%; }
     .chat.calm .chat-row-wrap .chat-row { padding-right: 36px; }
     .chat.calm .block:hover, .chat.calm .block:focus-within { opacity: 1; }
     @media (prefers-reduced-motion: reduce) {
-        .chat.calm .msg.user .mrow .umsg-acts, .chat.calm .msg.asst > .mrow,
+        .chat.calm .msg > .mrow > *, .chat.calm .msg.user .mrow .umsg-acts, .chat.calm .aturn-prose > .prose-meta > *,
         .chat.calm .composer-foot, .chat.calm .block { transition: none; }
     }
 }
@@ -1042,6 +1034,11 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    to the LEFT of the reply where it does not cost a row. */
 .chat.calm .msg.asst { display: flex; flex-direction: column; position: relative; }
 .chat.calm .msg.asst > .mrow { order: 2; margin: 6px 0 0; }
+/* A reply's row, and a remark's, start under the words: the status first where there is one, then the time, then the
+   buttons, so the time stays put when a button is absent. Your own bubble's row stays on the right. */
+.chat.calm .msg.asst > .mrow > .sp, .chat.calm .aturn-prose > .prose-meta > .sp { display: none; }
+.chat.calm .msg.asst > .mrow > .tt:has(> .time), .chat.calm .aturn-prose > .prose-meta > .tt:has(> .time) { order: 1; }
+.chat.calm .msg.asst > .mrow > :is(.tt:has(> .icon-btn), .raw-btn), .chat.calm .aturn-prose > .prose-meta > :is(.tt:has(> .icon-btn), .icon-btn) { order: 2; }
 /* The dot rides inside its own tooltip wrapper, so hiding the dot alone would leave the shell holding a gap —
    the same shape the panel's focus mode has to handle for the model pill. */
 .chat.calm .msg.asst:not(.err):not(.capped):not(.streaming) > .mrow > .tt:has(> .dot) { display: none; }
@@ -1050,11 +1047,14 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    either side, so a chevron alone on the left was the one control in the transcript that did not line up with
    anything, sitting under the text's first character as though it belonged to the paragraph. */
 .chat.calm:not(.narrow) .msg.asst > .mrow > .who-toggle { position: absolute; top: 7px; left: -20px; margin: 0; }
-.chat.calm.narrow .msg.asst > .mrow > .who-toggle { order: 1; }
+/* At a phone's width the chevron is in the row, and keeps to its right end. */
+.chat.calm.narrow .msg.asst > .mrow > .who-toggle { order: 3; margin-left: auto; }
 /* It centres on the FIRST LINE (a 25.5px line, an 11px glyph), and in the gutter it is a thing you reach for, not
    something to read past: it arrives with the pointer over the reply and leaves with it. A touch screen keeps it. */
 @media (hover: hover) and (pointer: fine) {
-    .chat.calm:not(.narrow) .msg.asst > .mrow > .who-toggle { opacity: 0; transition: opacity .18s ease; }
+    /* It takes the pointer while hidden, unlike the rest of the row: it stands outside the reply with a gap between, so a
+       slow hand has left the reply before it gets here, and only pointing AT it brings it back. */
+    .chat.calm:not(.narrow) .msg.asst > .mrow > .who-toggle { opacity: 0; pointer-events: auto; transition: opacity .18s ease; }
     .chat.calm:not(.narrow) .msg.asst:hover > .mrow > .who-toggle,
     .chat.calm:not(.narrow) .msg.asst > .mrow > .who-toggle:focus-visible { opacity: 1; }
     @media (prefers-reduced-motion: reduce) { .chat.calm:not(.narrow) .msg.asst > .mrow > .who-toggle { transition: none; } }
@@ -1092,6 +1092,12 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat.calm .astep.handed:not(.closing) .astep-body { animation: none; }
 /* A held live call whose step does not open folds away (live-hold.tsx) on the step body's own close keyframes, rather than vanishing. */
 .chat.calm .live-hold.live-leaving { overflow: hidden; pointer-events: none; animation: chat-step-close calc(var(--calm-flow-ms) * 2ms) cubic-bezier(.4, 0, .2, 1) forwards; }
+/* A FINISHED THINKING BLOCK that was on screen live folds away when its turn settles (thinking-quiet.tsx), gap and all.
+   `.joined`: the rest of its turn is drawn right under it, so it has no turn's gap of its own to give up. */
+.chat.calm .thought-leaving { margin-bottom: 16px; overflow: hidden; pointer-events: none; animation: chat-thought-leave calc(var(--calm-flow-ms) * 2ms) cubic-bezier(.4, 0, .2, 1) forwards; }
+.chat.calm .thought-leaving.joined { margin-bottom: 0; }
+@keyframes chat-thought-leave { from { height: auto; opacity: 1; } to { height: 0; margin-bottom: 0; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .chat.calm .thought-leaving { animation: none; } }
 /* One cell of several folding away while the others stay (its step is a row, not a body): the same keyframes, on the cell. */
 .chat.calm .live-call.live-leaving { overflow: hidden; pointer-events: none; animation: chat-step-close calc(var(--calm-flow-ms) * 2ms) cubic-bezier(.4, 0, .2, 1) forwards; }
 /* A call WRITTEN IN FULL sends its "writing… 155 chars" readout away, to the left and out: there is no more arriving to count. */
@@ -1167,8 +1173,9 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     .chat.calm .msg-arrive.growing { display: flow-root; overflow: clip; animation: chat-msg-room .3s cubic-bezier(.2, .8, .2, 1); }
     @keyframes chat-msg-room { from { height: 0; } }
     .chat.calm .msg-arrive.growing > .msg.user { margin-top: 0; }
+    .chat.calm .msg-arrive.growing > .sent-group { margin-top: 0; }
     .chat.calm .msg-arrive.growing + *, .chat.calm .msg-arrive.growing + .msg.asst { margin-top: 0; }
-    .chat.calm .msg-arrive.growing > .msg.user { transform-origin: 100% 100%; animation: chat-msg-pop .3s cubic-bezier(.2, .8, .2, 1); }
+    .chat.calm .msg-arrive.growing > .sent-group > .msg.user, .chat.calm .msg-arrive.growing > .msg.user { transform-origin: 100% 100%; animation: chat-msg-pop .3s cubic-bezier(.2, .8, .2, 1); }
     @keyframes chat-msg-pop { from { opacity: 0; transform: scale(.9); } }
 }
 /* A TOOL CALL ARRIVES ON ITS OWN CLOCK. A turn's drift carries a batch that landed together, but a call added to
@@ -1203,6 +1210,8 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* The request itself, in the approval card: room around it, so it reads as the card's sentence rather than a line
    pressed against the grant summary above it and the card's edge. */
 .chat.calm .action-sentence { padding: 8px 10px 4px; }
+/* The line drawn in place of the answers starts where the sentence above it starts. */
+.chat.calm .action-sentence ~ .appr-dead { padding-inline: 10px; }
 .chat.calm .appr-grant {
     background: color-mix(in srgb, var(--fg) 4%, transparent);
     border-color: var(--border);
@@ -1282,6 +1291,9 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    at arm's length wants more air between one thing and the next than a panel docked beside a page does, and the
    step rows were the worst of it — a run read as a dense block rather than as a sequence of things that happened. */
 .chat.calm .aturn { margin-bottom: 26px; }
+/* A turn that opens on its call: that row's own top margin falls out of a lone turn and not out of one inside a group,
+   which moved what follows by 3px as the group formed. A thought above the call used to hide it. */
+.chat.calm .aturn > .astep:first-child, .chat.calm .aturn > .aturn-head:first-child + .astep { margin-top: 0; }
 /* COLLAPSED steps are a LIST — one line each, and a list is read as a group, so they sit close together. An OPEN
    one is a thing you are reading, and it gets the room that goes with that. */
 .chat.calm .astep.tool { margin: 3px 0; transition: margin .2s cubic-bezier(.4, 0, .2, 1), padding .2s cubic-bezier(.4, 0, .2, 1); }
@@ -1306,7 +1318,15 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    width, with no gutter, the chevron joins the time at the right end of the row beneath. */
 .chat.calm .aturn-prose, .chat.calm .aturn-prose.no-toggle { position: relative; flex-direction: column; align-items: stretch; gap: 0; padding-left: 0; }
 .chat.calm .aturn-prose .prose-meta { margin: 6px 0 0; opacity: .55; }
-@media (hover: hover) and (pointer: fine) { .chat.calm .aturn-prose:hover > .prose-meta, .chat.calm .aturn-prose:focus-within > .prose-meta { opacity: 1; } }
+/* A MESSAGE'S ROW (its time, copy, edit, collapse arrow) is one grey, `--fg-dim`: at `.time`'s own `--fg-faint` it was
+   under 4.5:1 on the page in both themes. A button or the arrow under the pointer still lights to `--fg`. */
+.chat.calm .msg > .mrow :is(.time, .icon-btn:not(:hover)), .chat.calm .msg > .mrow > .who-toggle:not(:hover) .tri,
+.chat.calm .aturn-prose > .prose-meta :is(.time, .icon-btn:not(:hover)) { color: var(--fg-dim); }
+/* A FINGER HAS NO POINTER TO BRING A ROW UP, so what a touch screen keeps drawn is drawn as strongly as a mouse draws it:
+   full strength. */
+@media not all and (hover: hover) and (pointer: fine) {
+    .chat.calm .msg.user .mrow, .chat.calm .msg.asst > .mrow, .chat.calm .aturn-prose .prose-meta { opacity: 1; }
+}
 .chat.calm:not(.narrow) .aturn-prose > .prose-tri { position: absolute; top: 4px; left: -20px; margin: 0; }
 .chat.calm.narrow .aturn-prose > .prose-tri { order: 3; align-self: flex-end; margin: 0; }
 @media (hover: hover) and (pointer: fine) {
@@ -1315,10 +1335,12 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     .chat.calm:not(.narrow) .aturn-prose > .prose-tri:focus-visible { opacity: 1; }
     @media (prefers-reduced-motion: reduce) { .chat.calm:not(.narrow) .aturn-prose > .prose-tri { transition: none; } }
 }
-.chat.calm .msg.user { margin-bottom: 22px; }
-/* …and room ABOVE it: a reply starting immediately under your own bubble reads as one block of text
-   with a shape in the middle, rather than as an answer to something. */
-.chat.calm .msg.asst { margin-bottom: 26px; margin-top: 14px; }
+/* ONE GAP between messages, seen the same from a bubble to its reply and from a reply to the next bubble. A time is
+   only drawn under the pointer (below), so at rest what is seen under a bubble is the whole margin, and under a
+   reply's words it is that reply's row (`--msg-row`: 6px and the row) plus the margin, which is therefore that much
+   smaller. Where there is no hover the rows are drawn and the two gaps hold them instead. */
+.chat.calm { --msg-gap: 40px; --msg-row: 30px; }
+.chat.calm .msg.asst { margin-bottom: calc(var(--msg-gap) - var(--msg-row)); margin-top: 14px; }
 
 /* CODE HAS ITS OWN SIZE on this page, `--code-fs` (the device's "Code size" setting, `codeSize` in view-mode.tsx),
    rather than a fraction of the prose's. The panel's `.code` is 0.92em of a 12px base — proportionate beside 12px
@@ -1408,10 +1430,9 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat.phone .chint { display: none; }
 
 /* THE RULE ABOUT WHAT HIDES. Anything you go LOOKING for stays put; only what belongs to a thing you are reading
-   arrives with the pointer. The reply's copy and the composer's counters are the first kind — quiet, but there —
-   and were on the wrong side of it. */
+   arrives with the pointer. A message's time and copy are the second kind (above); the composer's counters are the
+   first, quiet but there. */
 @media (hover: hover) and (pointer: fine) {
-    .chat.calm .msg.asst > .mrow { opacity: .45; }
     .chat.calm .composer-foot { opacity: .45; }
 }
 
@@ -1426,10 +1447,6 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    where a session lives but about whether it has stopped for you. The phone has had it since it had a list. */
 .chat-needs-label { color: var(--notice); }
 .chat-row-rt { color: var(--fg-faint); }
-/* The pin on a row OUTSIDE the Pinned group (a "Needs you" row): being in that group is the mark everywhere else,
-   and up here there is no group to be in — so the press that pinned it would otherwise have shown nothing. */
-.chat-row-pin { display: inline-flex; color: var(--fg-faint); }
-.chat-row-pin svg { width: 12px; height: 12px; }
 
 /** The foot of a runtime's group: how many sessions are older than the list reaches, and the way to the rest. */
 /* ONE LINE, LINED UP WITH THE TITLES ABOVE IT. This was a dashed panel with a glyph, a label and a right-aligned
@@ -1792,6 +1809,16 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 /* A button that reads as a link inside a sentence (opening Settings from a note). */
 .chat-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .chat-link:hover { color: var(--fg); }
+/* The search page's "Try again": padding gives the target its height (24px and more, 44px for a finger) and the equal
+   margin gives it back, so the sentence keeps its line height. */
+.chat-search-unanswered p { overflow-wrap: anywhere; }
+/* The search page's lines for devices it could not ask: plain dim lines, since being offline is no fault to repair. */
+.chat-search-unasked { display: grid; gap: 4px; margin-top: 14px; padding: 0 12px; }
+.chat-search-unasked p { margin: 0; color: var(--fg-dim); font-size: .92em; line-height: 1.5; overflow-wrap: anywhere; }
+.chat-search-retry { display: inline-block; white-space: nowrap; padding: 4px 6px; margin: -4px -6px; border-radius: 6px; }
+.chat-search-retry:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.chat-search-retry[aria-disabled="true"] { opacity: .5; cursor: default; }
+@media (pointer: coarse) { .chat-search-retry { padding: 12px 6px; margin: -12px -6px; } }
 /* The tasks page's one corner radius: its search, its buttons and a selected block. */
 .chat-tasks { --task-radius: 10px; }
 /* THE TASKS PAGE (`#/tasks`, task-list.tsx): the filters on a line of their own, then the search and Stop all, a header per session. */
@@ -1852,6 +1879,8 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 .chat-tasks-btn { position: relative; }
 .chat-tasks-n { margin-left: 3px; font-size: .8em; font-variant-numeric: tabular-nums; }
 .chat-search-empty { padding: 8px 12px; color: var(--fg-faint); }
+/* With no count between them, the sentence stands off from the note above it as the count does. */
+.chat-search-unanswered + .chat-search-empty { margin-top: 26px; }
 .chat-search-list { list-style: none; margin: 0; padding: 0; }
 .chat-search-row {
     display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 13px 12px; border: none; border-radius: 12px;
@@ -1887,9 +1916,6 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-set-sample { margin: 4px 12px 0; }
 /* A segmented choice: the options side by side in one pill, the chosen one filled. */
 .chat-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; background: var(--panel); }
-/* The kind's glyph in its list: a robot and a speech bubble, so the pair is told apart at a glance rather than by
-   reading two lines that differ in one word. Sized and dimmed like every other leading glyph here. */
-.tp-kind-icon { display: flex; flex: 0 0 auto; align-items: center; align-self: flex-start; margin-top: 2px; color: var(--fg-dim); }
 .chat-seg-opt {
     border: none; border-radius: 999px; padding: 6px 12px; background: none; color: var(--fg-dim); font: inherit;
     font-size: .92em; cursor: pointer;
@@ -1967,7 +1993,14 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-settings-body .set-note { margin: 0; padding: 12px 16px; border: none; border-radius: 14px; line-height: 1.5; }
 /* A warning card is the note's shape in its own red or amber: the tint says it, with no outline. */
 .chat-settings-body .warn-card { margin: 0; padding: 12px 16px; border: none; border-radius: 14px; font-size: .92em; line-height: 1.5; }
+/* The button box beside a secret's name (sidebar.css) is taller here: the x's, and the button of the row for names that
+   cannot be read. */
+.chat-settings-body .secrets-row:not(.secrets-bad) { --btn-box: 26px; }
+.chat-settings-body .secrets-unnamed { --btn-box: 33px; }
 .chat-settings-body .pol-row .warn-card { margin: 8px 0 0; }
+/* Under Site access's Add field, the hint for an ungranted host and the local-address warning: a gap above each. */
+.chat-settings-body .perm-local .warn-card { margin-top: 8px; }
+.chat-settings-body .perm-add + .set-hint { margin-top: 8px; }
 .chat-settings-body .warn-head { gap: 8px; }
 .chat-settings-body .warn-card .pol-actions { margin-top: 10px; gap: 8px; }
 .chat-settings-body .set-check { gap: 10px; margin: 0; }
@@ -1998,6 +2031,32 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-settings-body .perm-x:focus-visible { outline: none; }
 .chat-settings-body .perm-x:focus-visible::before { outline: 2px solid var(--fg-dim); }
 .chat-settings-body .perm-row .perm-x { --x-line: 34px; margin-right: -6px; }
+/* A site's rows (site-rows.tsx), at the chat page's sizes. */
+.chat-settings-body .perm-rows { gap: 8px; }
+.chat-settings-body .perm-row { border: none; border-radius: 12px; padding: 0 12px 10px; }
+.chat-settings-body .perm-top .perm-host { padding: 12px 0; }
+/* The revoke is level with the address's first line, 22px down (the 12px padding and half a 20px line). */
+.chat-settings-body .perm-top .perm-x { margin: calc(22px - var(--x-hit) / 2) -4px 0 0; }
+.chat-settings-body .perm-ctl { min-height: 44px; }
+.chat-settings-body .perm-ctl + .perm-ctl { margin-top: 6px; }
+.chat-settings-body .perm-row .perm-ctl select { width: 180px; min-height: 44px; font-size: 1em; background-color: var(--bg); }
+@container (min-width: 560px) {
+    .chat-settings-body .perm-rows { grid-template-columns: minmax(0, 1fr) 192px 192px 32px; column-gap: 16px; row-gap: 6px; }
+    .chat-settings-body .perm-row { min-height: 52px; padding: 4px 8px 4px 14px; }
+    .chat-settings-body .perm-top .perm-host { padding: 6px 0; }
+    .chat-settings-body .perm-top .perm-x { margin: 0; }
+    .chat-settings-body .perm-ctl { min-height: 36px; }
+    .chat-settings-body .perm-ctl + .perm-ctl { margin-top: 0; }
+    .chat-settings-body .perm-row .perm-ctl select { width: 140px; min-height: 36px; }
+    .chat-settings-body .perm-locked-agents { padding: 11px 0 8px; margin: 0; }
+}
+@media (pointer: coarse) {
+    .chat-settings-body .site-add .perm-input, .chat-settings-body .site-add .test-btn, .chat-settings-body .pol-open { min-height: 44px; }
+}
+/* The policy page's subheading and its buttons, spaced as the mock-ups have them. */
+.chat-settings-body .set-section > .pol-sub { margin: 30px 2px 0; }
+.chat-settings-body .set-section > .pol-sub + .set-hint { margin-top: 6px; }
+.chat-settings-body .set-section > .pol-open { margin-top: 12px; }
 .chat-settings-body .perm-chip .perm-x { --x-dot: 22px; --x-line: 22px; }
 @media (hover: none), (pointer: coarse) {
     .chat-settings-body .perm-x { --x-hit: 44px; --x-dot: 32px; }
@@ -2010,8 +2069,16 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
    What the page is with nothing open: one pill to start the next session in, a little above the middle, and nothing
    else — no greeting, because this is a place to put a thought down, not a product saying hello. */
 .chat-home { position: relative; }
-.chat-start-page { position: relative; flex: 1 1 auto; display: flex; align-items: center; justify-content: center; padding: 16px; min-height: 0; overflow: auto; }
-.chat-start-col { position: relative; z-index: 1; width: 100%; max-width: var(--read, 42rem); margin-bottom: 12vh; }
+.chat-start-page { position: relative; flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; padding: 16px; min-height: 0; overflow: auto; }
+/* The free height is shared 2 above the switch and 3 below the box, and what is under the box takes its share of the
+   lower part. So the switch and the box stand still whatever the tray holds, or with no tray at all; only where the
+   lower share is too small for it does the space above give way, and past that the page scrolls. */
+.chat-start-col { position: relative; z-index: 1; flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; max-width: var(--read, 42rem); }
+.chat-start-col::before { content: ""; flex: 2 1 0; }
+/* The tray and the key hint, under the box. */
+.chat-start-under { flex: 3 1 0; display: flex; flex-direction: column; }
+/* A short window (a phone with its keyboard up) starts at the top: every pixel under the box is the tray's. */
+@media (max-height: 560px) { .chat-start-col::before { flex-grow: 0; } }
 /* The dot field behind the start page (start-field.ts), which sets its own ink and opacity per theme. FIXED over the whole window rather than the start pane, so opening or closing the list slides
    the list over it instead of resizing it (which rebuilt the grid and stilled the water). It takes no pointer events;
    a press on the page's open ground stirs it. */
@@ -2036,59 +2103,54 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
     background: linear-gradient(to right, var(--bg) 0%, color-mix(in srgb, var(--bg) 88%, transparent) 45%, color-mix(in srgb, var(--bg) 55%, transparent) 100%);
     -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
 }
-/* The pill: the text on top, the choices a start needs on one row under it, the send at the end of that row. */
+/* The Agent | Chat switch (kind-switch.tsx), centred above the box. */
+.chat-start-kind { align-self: center; margin-bottom: 20px; }
+/* A segment of the switch: glyph and word. */
+.chat-start-kind .chat-seg-opt { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+/* The glyph in a segment. */
+.chat-start-kind-icon { display: inline-flex; color: var(--fg-dim); }
+/* The box: the text on top, `+`, the model and send on its bottom row. */
 .chat-start-box {
-    display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 10px 20px; border-radius: 26px;
-    background: var(--panel); border: 1px solid transparent;
+    position: relative; z-index: 1; display: flex; flex-direction: column; gap: 8px; padding: 14px 12px 10px 20px;
+    border-radius: 26px; background: var(--panel); border: 1px solid transparent;
 }
 .chat-start-box:focus-within { border-color: var(--panel-2-hover); }
-/* The attached images sit above the text, inside the pill, as the session composer's strip does. */
+/* The attached images sit above the text, inside the box, as the session composer's strip does. */
 .chat .chat-start-box .cthumbs, .chat .chat-start-box .cfiles { margin: 0; padding: 0; width: auto; max-width: none; background: none; border: none; border-radius: 0; }
-/* The "+" is the row's first control and keeps its size when the pills shrink around it. */
-.chat-start-attach { flex: 0 0 auto; border-radius: 50%; }
 .chat .chat-start-box .cthumb { width: 52px; height: 52px; border-radius: 9px; }
 .chat-start-box textarea {
     border: none; background: none; outline: none; resize: none; color: var(--fg); font: inherit; font-size: 1.05em;
-    line-height: 1.5; padding: 4px 0; min-height: 1.5em; max-height: 280px;
+    line-height: 1.5; padding: 4px 0; min-height: 3em; max-height: 280px;
 }
 .chat-start-box textarea::placeholder { color: var(--fg-faint); }
-/* ONE LINE, AT EVERY WIDTH, by SHRINKING rather than wrapping. A flex row wraps before it shrinks, so every control
-   added here used to be paid for out of the next one's cap — the device pill pushed send onto a second line while
-   three pills sat at their maximums, and on a phone three pills overflowed 398px by eleven and the third dropped to a
-   line of its own. Nowrap makes the caps mean "do not get greedy" rather than being load-bearing arithmetic, and each
-   pill's text ellipsizes (`.tp-pill-text`) with the whole of it one tap away in its popover. */
-.chat-start-row { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
-/* Send must stay whole: it is an icon, and an icon that shrinks is a smudge. */
-/* What a run with no tab can and cannot do, under the row where "No tab" is chosen: quiet text, as wide as the row. */
+/* The box's bottom row, ONE LINE AT EVERY WIDTH: only the model gives up room, so send is never pushed out. */
+.chat-start-foot { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 32px; }
+.chat-start-attach, .chat-start-send { flex: 0 0 auto; }
+.chat-start-attach { border-radius: 50%; }
+.chat-start-foot .tp-pill.tp-pill-model.tp-pill-quiet { font-size: .9em; max-width: 18rem; }
+.chat-start-foot .cmp-vis { flex: 0 0 auto; }
+@media (pointer: coarse) { .chat-start-foot .tp-pill.tp-pill-model.tp-pill-quiet { min-height: 40px; } }
+/* WHERE THE RUN HAPPENS: a narrower rounded shape tucked under the box, whose own corners stay round. */
+.chat-start-tray { display: flex; flex-direction: column; gap: 4px; margin: -22px 16px 0; padding: 25px 8px 3px; border-radius: 0 0 20px 20px; background: var(--panel-2); }
+/* A row of the tray: it never wraps, and each name in it gives up width and ends in an ellipsis. */
+.chat-start-tray-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.chat-start-tray .tp-pill { flex: 0 1 auto; min-width: 0; }
+/* Over the two pickers' own caps, which are declared further down: in the tray a name is cut only when the row is full. */
+.chat-start-tray .tp-pill.tp-pill-device, .chat-start-tray .tp-pill.tp-pill-tab { max-width: 100%; }
+.chat-start-tray .tp-pill:not(.tp-pill-wait) { background: transparent; }
+.chat-start-tray .tp-pill:not(.tp-pill-wait):hover, .chat-start-tray .tp-pill[aria-expanded="true"] { background: var(--panel); }
+/* The second row, for a new tab: the page to open, and the permission it may need, which takes a line of its own
+   where the two do not fit. */
+.chat-start-tray-page { flex-wrap: wrap; }
+.chat-start-tray .chat-pick-url { flex: 1 1 12rem; width: auto; max-width: none; background: var(--panel); }
+.chat-start-tray .chat-start-blocked { background: var(--panel); }
+/* What detaching a run from its tab leaves it, in the resume dialog. */
 .chat-pick-note { margin: 2px 4px 0; font-size: .82em; line-height: 1.4; color: var(--fg-dim); }
-.chat-start-send { flex: 0 0 auto; }
-/* NARROW: the choices sit above the box — outside it, across the full width — and send below the text, on a line of
-   its own at the end. The shape the phone app's own start screen has. */
-.chat-start-foot { display: flex; justify-content: space-between; align-items: center; }
-.chat-start-above { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-bottom: 10px; }
-/* THE PILLS FIT, OR THEY WRAP — they never scroll out of reach. Three came to 409px in a 398px row, and a sideways
-   scroller was the obvious fix until the touch probe (chat-web.spec.mjs) refused it: every control must be ON the
-   screen, because one parked past the edge is hidden behind a gesture nothing advertises. So the gaps and the pills
-   are tightened, which fits them on one line at the widths most phones have, and below that the row wraps — every
-   pill visible, every name whole, one line taller. */
-.chat-start-above .chat-start-row { flex-wrap: wrap; row-gap: 6px; gap: 6px; }
-.chat-start-above .tp-pill { padding-left: 8px; padding-right: 8px; gap: 6px; }
-.chat-start-above .chat-start-row > .tp-pill { flex: 0 0 auto; max-width: none; }
-   mask-image: linear-gradient(to right, transparent 0, #000 var(--fade), #000 calc(100% - var(--fade)), transparent 100%);
-}
-.chat-start-above .chat-pick-url { max-width: none; }
-/* The row's URL field reads as a quiet pill, not a form field. (The device beside it was a `<select>` styled to match
-   from a distance; it is a real pill now — `.tp-pill-device` — so the pair is down to one.) */
+/* A new tab's page: a quiet pill, not a form field. */
 .chat-pick-url {
     font: inherit; font-size: .88em; color: var(--fg); background: var(--panel-2); border: none; border-radius: 999px;
-    padding: 6px 12px; max-width: 22rem; min-width: 0; outline: none;
-    /* GIVES UP ROOM FIRST. It is the only item here that grows, so it took the space the pills needed and left them
-       reading "D…", "Ne…", "qwen3…" — three labels cut to nothing so a placeholder could keep its full width. The
-       high shrink factor means the row is paid for out of this box until it is at its basis, and only then out of
-       the names beside it. */
-    width: 100%;
+    padding: 6px 12px; max-width: 22rem; min-width: 0; outline: none; width: 100%;
 }
-.chat-start-send { flex: 0 0 auto; }
 /* Settings → Housekeeping: the log's output cell fills a fixed-height box, as it fills the DevTools view. */
 .chat-set-hk { display: flex; flex-direction: column; height: min(640px, calc(100vh - 220px)); min-height: 240px; }
 /* The log is the one thing on a sheet that is wide by nature, so it breaks out of the reading column to the pane's
@@ -2098,12 +2160,12 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-set-hk { width: calc(100cqw - 48px); margin-left: calc(50% - 50cqw + 24px); height: calc(100vh - 230px); }
 .chat.narrow .chat-set-hk { width: auto; margin-left: 0; }
 .chat-set-hk .hk-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; font-size: var(--panel-fs); }
-/* Said in the start pill's row while its runtime reconnects (the worker restarting): the form stays, sending waits. */
+/* Said in the start box's bottom row while its runtime reconnects (the worker restarting): the form stays, sending waits. */
 .chat-start-wait { color: var(--fg-faint); font-size: .85em; white-space: nowrap; }
 .chat-start-hint { margin-top: 10px; padding: 0 20px; color: var(--fg-faint); font-size: .84em; }
 /* RETIRED, once this device has shown it knows the keys (`knowsKeys`, view-mode.tsx): the line sinks a little as it
-   fades. It KEEPS its height: the column is centred, so a line folding away under the box would carry the box down
-   half a line while you type in it. The next load does not draw it at all. */
+   fades. It KEEPS its height: in a short window, where what is under the box fills its share, a line folding
+   away would move the box while you type in it. The next load does not draw it at all. */
 .chat-start-hint.retired {
     opacity: 0; transform: translateY(4px); visibility: hidden;
     transition: opacity .4s cubic-bezier(.4, 0, .2, 1), transform .4s cubic-bezier(.4, 0, .2, 1), visibility 0s .4s;
@@ -2140,12 +2202,12 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 }
 .tp-pill:hover, .tp-pill[aria-expanded="true"] { color: var(--fg); }
 .tp-pill-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The start row's two pickers, capped so the row fits the start box on one line at its full width (42rem): the kind
-   switch, both pills and the send. The text ellipsizes; the whole name is in the list. */
+/* The pickers, capped where one sits in a row with other things (the resume dialog). The text ellipsizes; the whole
+   name is in the list. */
 .tp-pill-tab, .tp-pill.tp-pill-tab { flex: 0 1 auto; max-width: 14rem; }
 .tp-pill.tp-pill-tab.tp-pill-wait { width: 12rem; }
 /* A pill still waiting for its list: the finished pill's size, a slow shimmer across it, nothing to read. Both the
-   model and the tab (tab-picker.tsx) fill in this way, so the start row settles as one thing rather than each pill
+   model and the tab (tab-picker.tsx) fill in this way, so the start page settles as one thing rather than each pill
    having its own idea of what "not ready" looks like. The tab's is wider because what lands in it is a page title. */
 .tp-pill.tp-pill-wait { width: 9rem; height: 30px; box-sizing: border-box; cursor: default; background: linear-gradient(90deg, var(--panel-2) 0%, var(--panel-2-hover) 50%, var(--panel-2) 100%); background-size: 200% 100%; animation: chat-pill-shimmer 1.2s ease-in-out infinite; }
 @keyframes chat-pill-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
@@ -2448,17 +2510,14 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    sat 8px above the ⋮ it is paired with. Centring is right in a row, and in a column it prevents the stretch just as
    well — only the sheet's column wants it at the start, and it says so itself below. */
 .chat-sheet-back { flex: 0 0 auto; align-self: center; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
-/* THE KIND PICKER's rows (kind-picker.tsx): the kind's name, and a line under it saying what it does. */
+/* A picker row with two lines (device-picker.tsx): a name, and a line under it saying what it is. */
 .tp-row.tp-kind { align-items: flex-start; }
-/* A kind row's text column: its name above, what it does below, wrapping rather than cut. */
+/* The row's text column: the name above, the line below, wrapping rather than cut. */
 .tp-kind-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; white-space: normal; }
-/* What a kind does, dim, under its name. */
+/* The line under the name, dim. */
 .tp-kind-detail { color: var(--fg-dim); font-size: .88em; line-height: 1.35; }
-/* THE START PAGE'S TOP BAR on a phone (start-page.tsx): the way back, then the model a new session starts on (a wide
-   page keeps the model in the box's row). Both are IN the row. The button used to be positioned absolutely over the
-   corner while this bar carried 60px of padding to dodge it, which is two mechanisms placing two things that belong
-   together — and it read as exactly that: a chevron adrift above a pill that had drifted the other way. */
-.chat-start-top { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 8px 12px; }
+/* THE START PAGE'S TOP BAR on a phone (start-page.tsx): the way back. */
+.chat-start-top { flex: 0 0 auto; display: flex; align-items: center; min-height: 56px; padding: 8px 12px; }
 /* The note at the top of a session's model list while its runtime cannot switch: why picking does nothing. */
 .tp-note.tp-switch-note { margin: 2px 4px 6px; padding: 8px 10px; border-radius: 8px; background: var(--panel-2); color: var(--fg-dim); white-space: normal; }
 /* A model that cannot be picked yet: listed, readable, visibly not a choice. */
@@ -2567,8 +2626,9 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .astreak-bad { color: var(--err); font-size: .88em; }
 /* THE CALM VIEW DRAWS NO FAILURE COUNT ON A FOLDED STREAK. The model often recovers from a failed call, so a red
    counter there asks for attention with nothing to act on; a failed call still draws red once the group is opened.
-   The dev view keeps the count. */
+   The dev view keeps the count. So too the count of calls the person stopped: the turn says it was cancelled. */
 .chat.calm .astreak-bad { display: none; }
+.chat.calm .astreak-stopped { display: none; }
 .astreak-ms { color: var(--fg-faint); font-size: .88em; font-style: italic; margin-left: auto; }
 .astreak.open > .astreak-head { margin-bottom: 4px; }
 /* THE SUMMARY LEAVES WHEN THE ROWS ARRIVE. Folded, the names and the failure count are the only account of what is
@@ -2788,6 +2848,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-body [data-sel] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .fp-body [data-sel]:hover { background: var(--panel-2); }
 .fp-body [data-sel]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Just cleared (X or Escape): the row keeps the focus, and its ring would read as still selected until the next key. */
+.fp-body [data-sel][data-quiet]:focus-visible { outline: none; }
 /* A selected row's tint is on the whole row (a list's name cell is a flex box, shorter than its row), and hovering keeps it. */
 .fp-level li[aria-selected="true"] > .fp-row, .fp-level li[aria-selected="true"] > .fp-row-wrap,
 .fp-lrow[aria-selected="true"], .fp-tilewrap[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
@@ -2887,7 +2949,7 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 /* The grid: one folder as tiles, a large icon for the kind of each file and its name under it. */
 .fp-grid { list-style: none; margin: 0; padding: 4px; display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 6px; }
 .fp-tilewrap { position: relative; min-width: 0; }
-.fp-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; box-sizing: border-box; padding: 10px 6px 8px; border: none; border-radius: 8px; background: none; color: var(--fg); font: inherit; font-size: .88em; text-align: center; min-width: 0; }
+.fp-tile { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px; width: 100%; height: 100%; box-sizing: border-box; padding: 10px 6px 8px; border: none; border-radius: 8px; background: none; color: var(--fg); font: inherit; font-size: .88em; text-align: center; min-width: 0; }
 .fp-tile.fp-dir:not(.fp-shared) { cursor: pointer; }
 .fp-tile.fp-dir:not(.fp-shared):hover, button.fp-tile.fp-file:hover { background: var(--panel-2); }
 button.fp-tile.fp-file { cursor: pointer; }
@@ -2912,6 +2974,10 @@ button.fp-tile.fp-file { cursor: pointer; }
 .fp-more-btn svg { width: 14px; height: 14px; }
 .fp-row-wrap:hover .fp-more-btn, .fp-row-wrap:focus-within .fp-more-btn, .fp-more-btn.on { opacity: 1; }
 @media (pointer: coarse) { .fp-more-btn { opacity: 1; } }
+/* A row just cleared draws no ⋮ either, as it draws no ring, unless the pointer is on it. Touch rows always show theirs. */
+@media not all and (pointer: coarse) {
+    :is(.fp-lrow, .fp-tilewrap, .fp-row-wrap):is([data-quiet], :has([data-quiet])):not(:hover) .fp-more-btn:not(.on) { opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) { .fp-more-btn { transition: none; } }
 .fp-menu { position: fixed; z-index: 60; }
 

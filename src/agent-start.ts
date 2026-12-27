@@ -22,8 +22,8 @@ export const START_REFUSED = {
     moreDeclined: (m: number): string => `Refused: the person declined to let this site send more than ${m} messages to this agent.`,
     openedByAgent: "Refused: this page was opened by a running agent, which cannot be started from here.",
     firstTurnHistory: "Refused: an agent's first turn cannot carry an earlier conversation.",
-    /** NEEDS OWNER APPROVAL: the spec caps the asks waiting across the browser at 3 but gives no text for the refusal. */
-    tooMany: "Refused: too many agent starts are waiting for an answer. Try again later.",
+    /** The origin's own cards only ({@link START_ASKS_MAX}): says nothing of another site's. */
+    get tooMany(): string { return `Refused: this site already has ${START_ASKS_MAX} agent starts waiting for an answer. Try again later.`; },
 } as const;
 
 /** The summary of a run cancelled because its site lost the agent level while it ran (Q9). */
@@ -35,7 +35,8 @@ export const OPENED_BY_AGENT_NOTE = "not started: this page was opened by a runn
 /** How long a start card waits for an answer before it counts as Deny (Q5). */
 export const START_ASK_TIMEOUT_MS = 3 * 60_000;
 
-/** At most this many start asks wait across the browser (3.1). */
+/** At most this many start asks of ONE origin wait, over all its tabs (3.1). There is no limit over all origins: what an
+ *  origin is answered depends on its own cards only. */
 export const START_ASKS_MAX = 3;
 
 /** After this many denials or timeouts in a browser session, an origin's starts are refused without a card (Q8). */

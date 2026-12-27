@@ -6,7 +6,7 @@
 // place, the edge where navigation lives on every product that does this well, and the canvas is left to the words.
 import { ThemeMenu } from "./theme-pick";
 import { signal } from "@preact/signals";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { RuntimeInfo, SessionKey } from "../session/session-host";
 import { IconBench, IconBrain, IconCompose, IconDock, IconFold, IconGear, IconLog, IconMenu, IconRows, IconSearch, IconVram } from "../sidebar/icons";
@@ -105,7 +105,8 @@ export function GearMenu({ graphsRt, benchRt, logRt, stateRt, labelled }: {
 }) {
     const [open, setOpen] = useState(false);
     const wrap = useRef<HTMLDivElement>(null);
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!open) return;
         // A flyout is drawn outside `wrap` (it has to escape the list's clip), so a press in one is still a press in the menu.
         const onDown = (e: Event) => { if (!wrap.current?.contains(e.target as Node) && !(e.target as Element).closest?.(".chat-menu-flyout")) setOpen(false); };
