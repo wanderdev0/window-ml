@@ -55,7 +55,7 @@ priced result only (the snapshot bodies are megabytes each, and only their price
 code("""
 RUNS = '''
 SELECT run, sweep, model, task, local::BOOLEAN AS local, scored, passed, "at" FROM scores ORDER BY "at"'''
-CALLS = '''SELECT run, call, kind, model, usage FROM calls'''
+CALLS = '''SELECT run, call, "at", kind, model, usage FROM calls'''
 SNAPSHOTS = '''SELECT hash, body FROM price_snapshots'''
 
 def priced_calls():
@@ -93,6 +93,10 @@ md("""
 `computed` is the call's tokens at its snapshot's prices; `reported` is what the provider said the call cost, where it
 said so. A call on a local model costs electricity, not tokens, and is counted apart. Each call's model is its run's
 driver when the call does not name one, as the scoreboard reads it.
+
+The rows pinned here (2026-10-21) count some delegated calls more than once: a log then held such a call again for every later
+step of its run. 2,097 of these 14,619 calls are repeats, all on local models. So both dollar sums are right, and without the
+repeats there are 12,522 calls, 3,430 of them local. The next refresh leaves the repeats out (`onceEach` in `spend.mjs`).
 """)
 
 code("""
