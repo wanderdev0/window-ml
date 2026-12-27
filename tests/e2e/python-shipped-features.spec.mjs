@@ -1,7 +1,9 @@
 // python-shipped-features.spec.mjs — shipped Python features through the built extension: what a scripted model receives for each cell, what the panel shows, and how many approvals were asked.
 //
-// Covered: Stop during one long time.sleep, pd.read_csv over /files and an io.StringIO, Decimal as a callback, a returned
-// numpy array with bare dir() and np.int64, and ml.fetch from a cell. Self-SKIPS without the fork core.
+// Covered: Stop during one long time.sleep and how the panel shows the stopped step, pd.read_csv over /files and an
+// io.StringIO, Decimal as a callback, a returned numpy array with bare dir() and np.int64, a returned Series and DataFrame
+// (the model's text, the panel's table, a column name cut at its cap and logged), and ml.fetch from a cell. A returned
+// ml.Point or ml.Box is python-ml-points.spec.mjs. Self-SKIPS without the fork core.
 import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
 import { existsSync, readFileSync } from "node:fs";
@@ -65,7 +67,9 @@ async function startRun(script, { task, agentFiles, stream = false }) {
         const modelAsked = (n, message) => expect.poll(() => fake.calls().filter((c) => c.tools?.length).length, { timeout: 90_000, message }).toBe(n);
         /** Wait until the worker holds no controller for the run, so the turn is over. */
         const turnOver = () => expect.poll(() => ext.sw.evaluate((h) => globalThis.__mlRunStateForTest().controllers.includes(h), hash), { timeout: 30_000, message: "the turn settled" }).toBe(false);
-        return { fake, page, asked, modelAsked, turnOver, end };
+        /** The execution log's records of one kind, without their times and ids. */
+        const logged = (kind) => ext.sw.evaluate(async (k) => (await globalThis.__mlRunLog.all()).filter((r) => r.kind === k).map(({ level, subsystem, reason, detail }) => ({ level, subsystem, reason, detail })), kind);
+        return { fake, page, asked, modelAsked, turnOver, logged, end };
     } catch (e) {
         await end();
         throw e;
@@ -82,8 +86,11 @@ async function showStep(frame, n, shows, file) {
     await step.screenshot({ path: file });
 }
 
-/** Run one cell per entry to the model's final answer, and check what the model read and what each step shows. */
-async function runCells(info, cells, o) {
+/**
+ * Run one cell per entry to the model's final answer, and check what the model read and what each step shows.
+ * `inspect(frame, run)` looks further while the panel is open, after every step has been opened.
+ */
+async function runCells(info, cells, o, inspect) {
     const run = await startRun([...cells.map((c) => py(c.code)), { content: "Done." }], o);
     try {
         await run.modelAsked(cells.length + 1, "every cell answered");
@@ -95,8 +102,17 @@ async function runCells(info, cells, o) {
         await expect(frame.locator(".astep.tool")).toHaveCount(cells.length, { timeout: 20_000 });
         for (let i = 0; i < cells.length; i++) await showStep(frame, i, cells[i].shows, info.outputPath(`cell-${i + 1}.png`));
         await run.page.screenshot({ path: info.outputPath("panel.png") });
+        await inspect?.(frame, run);
         return { out, asked: run.asked };
     } finally { await run.end(); }
+}
+
+/** Check the table step `n` of the panel draws: its headings and its rows, each row led by its position. */
+async function expectTable(frame, n, columns, rows) {
+    const table = frame.locator(".astep.tool").nth(n).locator(".r-py-val table.r-df-table");
+    await expect(table.locator("thead th"), `step ${n + 1}'s column headings`).toHaveText(["", ...columns]);
+    await expect(table.locator("tbody tr"), `step ${n + 1}'s rows`).toHaveCount(rows.length);
+    for (const [i, row] of rows.entries()) await expect(table.locator("tbody tr").nth(i).locator("td"), `step ${n + 1}, row ${i + 1}`).toHaveText([String(i), ...row]);
 }
 
 // --- Stop while a cell sleeps ---
@@ -125,6 +141,19 @@ test("Stop during one 90 s time.sleep ends the cell at once, and a later cell of
         await expect(stop, "the composer offers Send again").toHaveCount(0);
         await expect(frame.locator(".astep.tool.pending")).toHaveCount(0);
         await expect(frame.locator("body"), "the turn says it was cancelled").toContainText("Cancelled by the caller.");
+        // The stopped step says so, is not drawn as a success, and keeps what it had printed (the model was not given it).
+        const dot = sleeping.locator(".astep-head .dot");
+        await expect(dot).toHaveClass(/\bwarn\b/);
+        await expect(sleeping.locator(".astep-head .dot-tip-line")).toHaveText("You stopped the run while this call was running. It may still be running.");
+        await expect(sleeping).not.toContainText("Completed successfully");
+        await expect(sleeping).not.toContainText("(no output)");
+        await expect(sleeping.locator(".io-sent")).toHaveText("Printed before Stop (not given to the model)");
+        const printed = sleeping.locator(".io-sent + *");
+        await expect(printed).toBeVisible();
+        await expect(printed).toContainText("SLEEP START");
+        await expect(printed).not.toContainText("SLEEP-END");
+        await expect(sleeping.locator(".stopped-call")).toBeVisible();
+        await expect(sleeping.locator(".stopped-call")).toHaveText("The run was stopped while this call ran; its result was not waited for.");
         await sleeping.screenshot({ path: info.outputPath("cell-2-stopped.png") });
         expect(run.fake.calls().length, "the model was asked nothing after Stop").toBe(2);
 
@@ -147,6 +176,12 @@ test("Stop during one 90 s time.sleep ends the cell at once, and a later cell of
         await expect(frame.locator(".astep.tool")).toHaveCount(3);
         await showStep(frame, 0, ["41"], info.outputPath("cell-1.png"));
         await showStep(frame, 2, ["KEPT 42"], info.outputPath("cell-3.png"));
+        // The control for the stopped step's check: a call that did finish is the one that says it completed.
+        await expect(frame.locator(".astep.tool").nth(2).locator(".astep-head .dot-tip-line")).toContainText("Completed successfully.");
+        // Folded, the stopped step still says it, in the row's preview.
+        await sleeping.locator(".astep-head").first().click();
+        await expect(sleeping.locator(".astep-preview")).toHaveText("stopped");
+        await sleeping.screenshot({ path: info.outputPath("cell-2-folded.png") });
         await run.page.screenshot({ path: info.outputPath("panel.png") });
     } finally { await run.end(); }
 });
@@ -199,6 +234,46 @@ test("bare dir(), np.int64(3) and a returned numpy array, a list to the model, a
     expect(out[0].trim()).toBe("[]");
     expect(out[1].trim()).toBe("3");
     expect(out[2].trim()).toBe("[[10,20],[30,40]]");
+});
+
+// --- a returned Series and DataFrame ---
+
+test("a returned Series reaches the model as its printed text and the panel as a table that keeps its index; pd.Series asks", async ({}, info) => {
+    test.skip(!HAS_FORK, NO_FORK);
+    test.setTimeout(180_000);
+    // The `pd.Series` constructor is outside the read-only dialect, so the first cell asks, and the outside mark then makes
+    // the second ask too.
+    const cells = ["import pandas as pd\npd.Series([10, 20, 30], index=['ada', 'bo', 'cy'], name='units')", "import pandas as pd\npd.Series(['Oslo', 'Bergen', 'Oslo'], name='city').value_counts()"];
+    const { out, asked } = await runCells(info, cells.map((code) => ({ code, shows: ["value (DataFrame)"] })), { task: "return a series" }, async (frame) => {
+        await expectTable(frame, 0, ["index", "units"], [["ada", "10"], ["bo", "20"], ["cy", "30"]]);
+        await expectTable(frame, 1, ["city", "count"], [["Oslo", "2"], ["Bergen", "1"]]);
+    });
+    expect(asked.map((x) => [x.tool, x.what]), "two approvals, one a cell").toStrictEqual(cells.map((code) => ["python_exec", code]));
+    // Each result is the Series' printed text, then the line that tells the model why the cell asked.
+    expect(out[0].trim()).toBe("ada    10\nbo     20\ncy     30\nName: units, dtype: int64\nThis cell asked because it is outside the read-only Python dialect (attribute 'Series' of module (line 2)). A cell inside it runs without asking.");
+    expect(out[1].trim()).toBe("city\nOslo      2\nBergen    1\nName: count, dtype: int64\nAn earlier cell ran outside the read-only Python dialect in this sandbox, so every later cell asks until it restarts.");
+});
+
+test("a returned DataFrame is a table in the panel, and a column name past the cap is cut there and logged", async ({}, info) => {
+    test.skip(!HAS_FORK, NO_FORK);
+    test.setTimeout(180_000);
+    const CAP = 100_000;
+    let logged;
+    const { out, asked } = await runCells(info, [
+        { code: "import pandas as pd\npd.DataFrame({'city': ['Oslo', 'Bergen'], 'units': [3, 5]})", shows: ["value (DataFrame)"] },
+        { code: `import pandas as pd\npd.DataFrame({'n' * ${CAP + 1}: [7]})`, shows: ["value (DataFrame)"] },
+    ], { task: "return a frame" }, async (frame, run) => {
+        await expectTable(frame, 0, ["city", "units"], [["Oslo", "3"], ["Bergen", "5"]]);
+        const long = frame.locator(".astep.tool").nth(1).locator(".r-py-val table.r-df-table");
+        await expect.poll(() => long.locator("thead th").nth(1).evaluate((th) => [th.textContent.length, /^n+$/.test(th.textContent)]), { message: "the long name's length in the panel" }).toStrictEqual([CAP, true]);
+        await expect(long.locator("tbody tr td")).toHaveText(["0", "7"]);
+        logged = await run.logged("table-capped");
+    });
+    expect(asked, "no approval").toStrictEqual([]);
+    expect(out[0].trim()).toBe("city  units\n0    Oslo      3\n1  Bergen      5");
+    // The model's text is pandas' own print of the frame: the cap is the table's alone.
+    expect(out[1]).toContain("n".repeat(200));
+    expect(logged, "one record for the cut name, none for the short frame").toStrictEqual([{ level: "warn", subsystem: "python", reason: "cell", detail: { field: "columns", from: 1, to: CAP } }]);
 });
 
 // --- ml.fetch from a cell ---
