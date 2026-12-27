@@ -75,7 +75,7 @@ overflow. Not built; small-fixes builds it.
 **Admitted.** `(c) => <expression>`, or a block of leading `const` bindings and `for…of` statements ending in one
 `return <expression>`. An expression is built from literals (string, number, boolean, an array of strings, a regex
 literal), `===`, `!==`, `&&`, `||`, `!`, same-type `<` and `>`, the ternary, strict reads on `c`, indexing and
-`.length`, `.some` and `.every` with an inline arrow, `.includes`, `.startsWith`, `.endsWith`, `.slice`, `.join`, a
+`.length`, `c.now` compared with a time literal, `.some` and `.every` with an inline arrow, `.includes`, `.startsWith`, `.endsWith`, `.slice`, `.join`, a
 regex literal's `.test`, `c.effects.has` and `.uses`, `new Set(<array literal>)` read with `.has` and `.size` only,
 and `new URL(<string>)` read through its string properties only. A `for (const x of xs)` body holds only `if
 (<expression>) return <expression>;` and nested `for…of`: it is `.every` or `.some` spelled as a loop.
@@ -701,6 +701,16 @@ would miss; no public suffix list is needed), a path and a scheme variant
 of a matched URL, plus loopback and a private address, which stay fixed because reaching them is always past any site. A
 zero-stray result is reported as "matched none of the N unrelated sites it was tried on", never as "reaches no other
 site": outside the decidable fragment a measurement is a sample, and the card says so.
+
+**A rule that reads the time** (`c.now`, [`FILE_MANAGE.md`](FILE_MANAGE.md), "The current time is a fact"). What such a
+rule admits can grow after the card is answered: it may start later, widen later, or be uncovered when a stored `deny`
+ends. So its breadth is taken at the card's time and at every later time the rules name, and never understated. The
+rules are the proposal and every stored one that narrows its breadth. The times are the card's own, each later instant
+one of them compares `now` with, and one inside each interval that follows such an instant, since an answer can change
+at the instant itself and again just after it. The card shows the union over them, not the widest: what a rule admits at
+one time need not hold what it admits at another. When there is a later time the card says in one fixed line that what
+the rule covers changes with time, and names the instants in local time. Rules that together name more than 8 later
+instants are refused as a proposal, never sampled in part.
 
 **Every allowed call says which policy allowed it**, in the run log and on the call's row, and a run's policies are
 readable by the model without approval, since reading what you may do is not an escalation. Where that lands

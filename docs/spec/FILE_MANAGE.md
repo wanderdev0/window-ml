@@ -257,11 +257,19 @@ attached/" and grants deletes of exactly those files for the next hour. Until a 
 
 ### The current time is a fact
 
-Every policy may read `c.now`, the current time, set by the worker when it resolves the call's facts, in one form:
-UTC, to the second, `YYYY-MM-DDTHH:MM:SSZ`. The value judged is recorded with the verdict in the run log and the JSON
-export. A script reads `now` only by comparing it with a literal in that same form (`<`, `<=`, `>`, `>=`); any other
-read, or a literal in another form, makes the policy invalid at save. That is what makes the comparison a string
-compare that is also a time compare.
+Every policy may read `c.now`, the current time, in one form: UTC, to the second, `YYYY-MM-DDTHH:MM:SSZ`. The worker
+reads its clock once per judgement and gives that instant to every policy judged, so two policies never see two times. A
+call judged a second time gets a fresh one. The instant is recorded with the verdict in the run log and the JSON export
+when a policy read it.
+
+`now` is not a field of `c`. A script reads it only by comparing it (`<`, `<=`, `>`, `>=`) with a string literal in that
+same form that names a real instant, which is what makes a string compare a time compare. A name bound to the literal is
+not one, so the instants a rule names can be listed from its text. Any other read is a field the call does not have, and
+the policy is broken. A literal in another form is found when the policy is parsed, so it breaks the policy on every
+call and not only on the ones that reach it.
+
+A person's rule with a bad `now` is stored and shown as broken, with its reason, on the policies page and at the
+editor's save. It never allows, and as a `deny` or an `ask` it asks. `propose_policy` refuses a rule like that.
 
 A **time-bounded policy** is any `allow`, `deny` or `ask` whose script compares `now` with a literal. It needs no new
 field and no expiry: the row stays stored, and after its instant its condition is simply false, so it answers nothing.
@@ -312,7 +320,8 @@ the consumer exists is `propose_policy`'s description and its `consumer` enum (l
 refusal or prompt line points at it. A refused write carries its cause in the error (literal below); there is no card.
 
 **`propose_policy`** may propose a `files-edit` rule with a bound. Its card shows the bound as a local time with the
-date, and the rule's breadth is computed at the card's time.
+date. Its breadth is computed at the card's time and at every later time the rules name; it is never understated
+([`POLICIES.md`](POLICIES.md), "A rule that reads the time").
 
 **How the person writes one.** Presets on the policies page, each saving a visible policy whose rendered sentence is
 shown before Save, beside the editor for anything else. A preset's `from` is the save time; there are no future
@@ -526,7 +535,8 @@ As properties only; a red-team session writes them as tests, failing first, befo
   the new code, and the panel shows the result. No stored format changes.
 - Each refusal above, by its sentence; the inbox lines, by their text; the confirm's hidden count.
 - Download of a file over 512 KiB reads every range once and reproduces the bytes; of a masked file, the fakes.
-- The upgrade for `now`: a stored policy that reads no time judges as before; a `files-edit` row read by a build
+- `now`: a row per comparison operator one second before, at and one second after its instant.
+- The upgrade for `now`: a stored policy that reads no time judges as before, with the same record; a `files-edit` row read by a build
   without the consumer is dropped, and a script reading `now` on a facade without it is `broken`.
 - The commit judgement: a grant that runs out while a cell runs refuses its commit, by the refusal's text.
 - The cited-file slot, the model's sentence and the export line, by their text, after an allowed delete.
