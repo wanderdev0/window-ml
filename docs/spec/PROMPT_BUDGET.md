@@ -1030,3 +1030,15 @@ a numpy array, which is a list now, 17 characters less; the error of an `ml.tabl
 Nothing is added to a request. A `task` tail or `ml.tasks.tail` of a queued `python_exec` cell that was sent to the sandbox
 and has not started there says "It has not started yet." (23 characters), paid only by the call it answers. Nothing
 standing. Not measured against a bench.
+
+## 2026-12-27: a proposed rule that reads the time is refused in two cases (`src/sw/policy-proposal.ts`, POLICIES.md)
+
+Nothing is added to a request: `propose_policy`'s description and parameters do not change. Two answers, each paid once by
+the call that gets it. Characters, counted from the strings.
+
+| Answer | Characters |
+| --- | --- |
+| `c.now` read in a form that is not allowed: "Error: the policy does not run: not allowed in a policy: c.now can only be compared …" | 199 |
+| More later times than the measure can try: "Error: this rule names 9 later times; at most 8 are allowed. It is not proposed." | 80 |
+
+Not measured against a bench.

@@ -113,13 +113,14 @@ test("a setting rule at its limit of later times is measured within the budget, 
 test("the setting rule known to cost more than the budget at the limit is refused, not shown in part: eight keys and both compares on every instant", () => {
     const deps = { config: DEFAULT_CONFIG, models: ["a", "b", "c"] };
     const times = later(3).map((t) => `(c.now >= "${t}" && c.now <= "${t}")`).join(" || ");
-    const keys = ["theme", "model", "a1", "a2", "a3", "a4", "a5", "a6"].map((k) => `c.key === "${k}"`).join(" || ");
+    const keys = ["functionSurface", "shellEnabled", "shellRoots", "shellPath", "shellSandbox", "pierceClosedShadow", "cdp", "execDefaultWorld"].map((k) => `c.key === "${k}"`).join(" || ");
     const p = prop(`(c) => (${times}) && (${keys})`, { consumer: "setting" });
     assert.match(measureSettingRows([p], deps, [], undefined, NOW).error, /takes too long to measure over every setting/);
     const budget = { left: 1e9 };
     measureSettingBreadth(p, deps, [], budget, NOW);
-    const steps = 1e9 - budget.left;                           // 1,095,300 when this was written; some values are drawn, so it varies a little
-    assert.ok(steps > 1_040_000 && steps < 1_150_000, `the measure's cost changed: ${steps} steps`);
+    const steps = 1e9 - budget.left;
+    // 1,076,740 to 1,091,136 when this was written: some settings' `from` and `to` are drawn at random, so the band is 5% wide.
+    assert.ok(steps > 1_030_000 && steps < 1_139_000, `the measure's cost changed: ${steps} steps`);
 });
 
 // --- the tree ---
@@ -167,7 +168,7 @@ test("a breadth that leaves out what an sh rule admits only later is refused by 
     const { sh: { tree }, source } = SH(`(c) => ${GIT} || (c.argv[0] === "ls" && c.now >= "${T}")`);
     const narrow = deriveBreadth(liftPolicy(`(c) => ${GIT}`, "sh").tree, SHIPPED_MANIFESTS);
     assert.ok(judgeProbes(tree, source, "allow", narrow, SHIPPED_MANIFESTS, NOW), "the probes");
-    assert.equal(recordedDisagree(tree, narrow, [{ argv: ["ls"], program: { path: "/bin/ls" }, paths: [] }], NOW), true, "a call");
+    assert.equal(recordedDisagree(tree, narrow, [{ argv: ["ls"], program: { path: "/bin/ls" }, paths: [], effects: [], mode: "host", sandboxed: true, placement: "host-sandbox" }], NOW), true, "a call");
 });
 
 test("the sh card counts a call the rule matches only later, says the line, and says it for each effect", () => {

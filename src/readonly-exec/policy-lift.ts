@@ -226,7 +226,7 @@ function bool(n: Node, s: Scope, root: FieldType): PolicyTree {
     switch (n.type) {
         case "Clock":
             // Outside a quantifier only: no list has an element the time belongs to.
-            if (n.obj?.type !== "Ident" || n.obj.name !== s.c || s.elem) no("an expression the fragment does not have: the time of something other than the call");
+            if (n.obj?.type !== "Ident" || n.obj.name !== s.c || s.elem) no(`an expression the fragment does not have: ${n.type}`);
             return { op: "time", cmp: n.op, at: n.at };
         case "Lit":
             if (typeof n.value !== "boolean") no("a non-boolean literal as a condition");

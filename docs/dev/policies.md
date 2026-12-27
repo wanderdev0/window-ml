@@ -141,6 +141,30 @@ The read follows evaluation order: `c.argv[0] === "git" || c.repoConfigRunsCode 
 the fact; the same terms the other way round ask. Tested by `tests/readonly-policy.test.mjs`, "a fact that is null is
 unknown", including a red-team pass's routes; the tree evaluator obeys the same rule (`treeVerdict`, "The lifter").
 
+## A policy that reads the time
+
+`c.now` is the one input of a policy that is not a fact of the call (`POLICIES.md`, "A rule that reads the time"). All of
+it is in `src/readonly-exec/policy-time.ts`:
+
+- **One form.** `bindClock` rewrites `c.now < "2026-01-31T18:00:00Z"` (`<`, `<=`, `>`, `>=`, either side) to a `Clock`
+  node before the policy runs, and refuses every other read of `c.now` by its place in the text, reached or not. A
+  policy that misreads the time is therefore broken on every call: a broken `allow` is no opinion, a broken `deny` or
+  `ask` asks. `policyView` says it before any call meets the rule (`whyBroken`).
+- **One reading.** `judgeCall` reads the clock once per call, and every policy judged for that call gets the same
+  instant (`evalPolicy`'s `now`). The realm has no clock of its own: with no instant given, a policy that reads the time
+  is broken, and `evalTree` answers "cannot be judged".
+- **Recorded.** When a policy read the time, the verdict carries the instant (`now`), and so do the run log's `policy`
+  records, a step's `reused` grants and the shell's refusals: a verdict is only reproducible with it.
+- **Breadth.** Every measure runs at the card's time and at each later second from which a compare answers otherwise
+  (`measureTimes`), and shows the union. A new consumer's measure takes the times from there; one that measures only at
+  the card's time understates a rule that starts later. `laterMax` is the most later times a proposal may name, set by
+  the cost of the `setting` measure; `tests/policy-time-breadth.test.mjs` pins that cost.
+- **An ended rule stays stored.** Nothing removes it: `policyEnds` finds the bound the whole condition needs, and the
+  policy page says "No longer holds". A bound inside an `||` or a `?:` is not one, and no line is shown for it.
+
+The trap: do not let the clock into a quantifier. The tree holds a compare with the time only outside one, and
+`treeAt` and `treeClocks` rely on it.
+
 ## The `ask` answer
 
 `ask` is the third effect (`PolicyEffect`): across policies `deny` > `ask` > `allow` > nothing (`POLICIES.md`, "What a

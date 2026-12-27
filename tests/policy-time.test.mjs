@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 const { evalPolicy } = await import("../src/readonly-exec.ts");
-const { policyInstants, policyNow, isInstant } = await import("../src/readonly-exec/policy-time.ts");
+const { policyInstants, policyEnds, policyNow, isInstant } = await import("../src/readonly-exec/policy-time.ts");
 const { NOW_REFUSAL } = await import("../src/readonly-exec/limits.ts");
 
 const T = "2026-06-30T12:00:00Z", BEFORE = "2026-06-30T11:59:59Z", AFTER = "2026-06-30T12:00:01Z";
@@ -88,4 +88,19 @@ test("the instants of a rule are listed from its text, once each and in order", 
 test("the instant is UTC to the second", () => {
     assert.equal(policyNow(Date.UTC(2026, 5, 30, 12, 0, 0, 999)), T);
     assert.ok(isInstant(T) && !isInstant(null) && !isInstant([T]));
+});
+
+// --- when a rule ends ---
+
+test("a rule ends at the earliest bound its whole condition needs, and a bound any other part can do without is none", () => {
+    const LATE = "2026-07-30T12:00:00Z";
+    for (const [source, at] of [
+        [`(c) => c.now < "${T}"`, T], [`(c) => c.now <= "${T}"`, T], [`(c) => "${T}" > c.now`, T],
+        [`(c) => c.host === "a.com" && (c.now < "${LATE}" && c.now < "${T}")`, T],
+        [`(c) => !(c.now >= "${T}")`, T], [`(c) => !(c.host === "b.com" || c.now > "${T}")`, T], [`(c) => !!(c.now < "${T}")`, T],
+        [`const h = "a.com";\n(c) => c.host === h && c.now < "${T}"`, T],
+        [`(c) => c.now >= "${T}"`], [`(c) => !(c.now < "${T}")`], [`(c) => c.host === "a.com" || c.now < "${T}"`],
+        [`(c) => !(c.host === "a.com" && c.now >= "${T}")`], [`(c) => c.host === "a.com" ? c.now < "${T}" : true`],
+        [`(c) => { return c.now < "${T}"; }`], [`(c) => c.now < "soon"`], ["(c) => true"], ["(c) =>"],
+    ]) assert.equal(policyEnds(source), at, source);
 });

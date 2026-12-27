@@ -192,6 +192,17 @@ test("the policy page's view lists the global policies, each session's, the buil
     assert.ok(v.global.length >= 1);
 });
 
+test("the policy page's view says a rule that misreads the time is broken before any call meets it, and when a bounded one ends", () => {
+    const add = (source, label) => P.addRunPolicy("h-ends", { consumer: "fetch", effect: "allow", source, label, origin: "person" });
+    const bad = add('(c) => c.host === "a.example" && c.now < "tomorrow"', "bad"), until = add('(c) => c.host === "a.example" && c.now < "2026-01-31T18:00:00Z"', "until"), plain = add("(c) => true", "plain");
+    const v = P.policyView();
+    assert.match(v.broken[bad.id], /^not allowed in a policy: c\.now can only be compared/);
+    assert.equal(v.ends[until.id], "2026-01-31T18:00:00Z");
+    assert.deepEqual([bad.id in v.ends, plain.id in v.ends, until.id in v.broken, plain.id in v.broken], [false, false, false, false]);
+    const rows = P.sessionPolicies("h-ends").rows;
+    assert.match(rows.find((r) => r.entry.id === bad.id).entry.broken, /c\.now can only be compared/, "the session's own view too");
+});
+
 test("what the model reads lists the global and the run's policies, as written", () => {
     const seen = P.policiesForModel("h-old");
     const rows = seen.map((p) => `${p.scope} ${p.effect} ${p.label}`);
@@ -341,6 +352,25 @@ test("a call a REMOVED policy would have allowed asks with the cause removed, an
     assert.match(P.lapsedSentence(j.lapsed), /removed by the person/);
     assert.equal(P.judgeCall("h-lap-rm", "fetch", facts("https://rm.example/other")).lapsed, undefined, "a call it would not have covered gets no reason");
     assert.equal(P.judgeCall("h-lap-other", "fetch", facts("https://rm.example/a")).lapsed, undefined, "another run is not told about this one's policy");
+});
+
+test("a REMOVED policy that read the time puts a time on no decision: it is read only where nothing decided, for the reason", () => {
+    const run = "h-lap-now", later = '(c) => c.host === "lap.example" && c.now < "2999-01-01T00:00:00Z"';
+    for (const scope of ["global", "run"]) {
+        const add = (p) => scope === "global" ? P.addGlobalPolicy(p) : P.addRunPolicy(run, p);
+        const p = add({ consumer: "fetch", effect: "allow", source: later, label: "until then", origin: "person" });
+        assert.ok(P.judgeCall(run, "fetch", facts("https://lap.example/a")).now, "control: while it stands, the verdict holds for its instant");
+        P.removePolicy(p.id);
+        const asked = P.judgeCall(run, "fetch", facts("https://lap.example/a"));
+        // Its instant is on this judgement, and every record of a time is made for a decision: there is none here.
+        assert.deepEqual([asked.decision, asked.by, asked.lapsed.cause], [undefined, undefined, "removed"], scope);
+        for (const effect of ["allow", "deny", "ask"]) {
+            const live = add({ consumer: "fetch", effect, source: '(c) => c.host === "lap.example"', label: effect, origin: "person" });
+            const j = P.judgeCall(run, "fetch", facts("https://lap.example/a"));
+            assert.deepEqual([j.decision, "now" in j], [effect, false], `${scope}, ${effect}`);
+            P.removePolicy(live.id);
+        }
+    }
 });
 
 test("an ARCHIVED session's call asks with the cause archived; deleting the session drops the reason", () => {

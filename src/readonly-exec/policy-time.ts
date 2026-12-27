@@ -72,6 +72,26 @@ export const policyInstants = (source: string): string[] => [...new Set(clockAto
 /** The one instant from which a compare answers otherwise than before: T for `<` and `>=`, a second later for `<=` and `>`. */
 const turnsAt = ({ cmp, at }: ClockAtom): string => cmp === "<" || cmp === ">=" ? at : policyNow(Date.parse(at) + 1000);
 
+/**
+ * The last instant at which a policy can hold: the earliest `c.now < T` or `c.now <= T` that its whole condition needs, or
+ * undefined for one with no such bound. A bound inside an `||`, a `?:` or a function with statements is not one: the rest
+ * may hold after it.
+ * @param source the policy's source
+ */
+export function policyEnds(source: string): string | undefined {
+    const ends: string[] = [];
+    const needs = (n: Node, holds: boolean): void => {
+        if (n.type === "Logical" && n.op === (holds ? "&&" : "||")) { needs(n.left, holds); needs(n.right, holds); }
+        else if (n.type === "Unary" && n.op === "!") needs(n.arg, !holds);
+        else if (n.type === "Clock" && n.op.startsWith(holds ? "<" : ">")) ends.push(n.at);
+    };
+    try {
+        const last = (bindClock(new Parser(tokenize(source)).parseProgram()).body as Node[]).at(-1);
+        if (last?.type === "ExprStmt" && last.expr.type === "Arrow" && last.expr.body.type === "ExprBody") needs(last.expr.body.expr, true);
+    } catch { return undefined; }
+    return ends.sort()[0];
+}
+
 /** Whether `now` stands to `at` as the compare says; both are {@link policyNow}'s form, whose text order is time order. */
 export const clockIs = (now: string, op: string, at: string): boolean =>
     op === "<" ? now < at : op === "<=" ? now <= at : op === ">" ? now > at : now >= at;

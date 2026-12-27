@@ -56,6 +56,23 @@ test("an edit of an old record keeps writing the old shape: the same fields, an 
     assert.equal(written.effect, "allow");
 });
 
+// --- a rule that names the time, stored by a build that had no such fact: it was broken on every call there ---
+
+test("an old allow that compares the time in the one form holds only until its instant, and one in any other form stays broken", () => {
+    const add = (source, effect = "allow") => P.addRunPolicy("h-now", { consumer: "fetch", effect, source, label: source, origin: "person" });
+    const f = facts("https://t.example/");
+    add('(c) => c.host === "t.example" && c.now < "2001-01-01T00:00:00Z"');
+    assert.equal(P.judgeCall("h-now", "fetch", f).decision, undefined, "its time is over: it admits nothing");
+    add('(c) => c.host === "t.example" && new Date(c.now).getHours() < 24');
+    add('(c) => c.host === "t.example" && c.now < 9999999999999');
+    const j = P.judgeCall("h-now", "fetch", f);
+    assert.deepEqual([j.decision, j.broken.length], [undefined, 2], "no other form admits anything");
+    add('(c) => c.host === "t.example" && c.now < "2999-01-01T00:00:00Z"');
+    assert.equal(P.judgeCall("h-now", "fetch", f).decision, "allow");
+    P.addRunPolicy("h-now-deny", { consumer: "fetch", effect: "deny", source: "(c) => c.now.length > 0", label: "deny", origin: "person" });
+    assert.equal(P.judgeCall("h-now-deny", "fetch", f).decision, "ask", "a broken refusal asks, as it did");
+});
+
 // --- a label the new check would refuse, stored by the build before it ---
 
 test("a stored policy whose label holds a direction or invisible character still loads, lists, judges, edits and removes", async () => {
