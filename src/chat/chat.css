@@ -1429,8 +1429,11 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    keyboard is advice about a keyboard that is not there. */
 .chat.phone .chint { display: none; }
 
-/* A composer of a phone's width under a mouse: the hint would be cut and the counts squeezed onto two lines, so it goes
-   there too. A wider compact window keeps it. Every count stays on one line at any width. */
+/* The send hint is drawn whole or not at all. Its box is one line high, and words too wide to stand beside the empty
+   item before them wrap under it, out of sight. At a phone's width the box itself goes, so no blank is left before the
+   counts. Every count stays on one line at any width. */
+.chat .chint { display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; }
+.chat .chint::before { content: ""; height: 1lh; }
 .chat .composer-foot { container: composer-foot / inline-size; }
 .chat .composer-foot :is(.rstat, .usage-total, .usage-pct) { white-space: nowrap; }
 @container composer-foot (max-width: 399px) { .chat .composer-foot .chint { display: none; } }

@@ -8736,18 +8736,24 @@ test("a runtime restart that lost the person's answer brings the answers of the 
 
 // --- the line under the composer at a narrow width ---
 
-test("a phone-wide composer draws no keyboard hint, counts stay on one line, and a wide composer keeps the hint whole", async () => {
+/** A chat whose counts are long, open under a mouse at `vp`: the page, its errors and the line under its composer. */
+async function longCounts(vp) {
     const hash = "f0110413", key = `laptop:${hash}`;
+    const { page, errors } = await open(vp);
+    await page.evaluate(([k, h]) => globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash: h }, kind: "chat", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Long count" }), [key, hash]);
+    const emit = (e) => page.evaluate(([k, h, ev]) => globalThis.__chatFake.emit(k, { id: `${h}-0`, ts: Date.now(), save: true, session: { hash: h, turn: 0 }, ...ev }), [key, hash, e]);
+    await emit({ kind: "chat", streaming: false, request: { model: "a-cloud-model", extend: null, messages: [{ role: "user", content: "hello" }], images: null, toolIds: null, schema: false, think: null, maxTokens: null }, config: { system: null, model: "a-cloud-model", think: null, schema: false, toolIds: null, maxTokens: null, save: true } });
+    await emit({ kind: "chat-result", model: "a-cloud-model", content: "hi", extend: null, reasoning: null, sources: null, structured: false, usage: { promptTokens: 1180000, completionTokens: 30000, totalTokens: 1210000 } });
+    await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+    const foot = page.locator(".composer-foot");
+    await expect(foot.locator(".usage-total")).toContainText("tok");
+    return { page, errors, foot };
+}
+
+test("a phone-wide composer draws no keyboard hint, counts stay on one line, and a wide composer keeps the hint whole", async () => {
     for (const vp of [PHONE, { width: 761, height: 800 }, { width: 1100, height: 800 }]) {
         // A mouse throughout: a touch screen's phone layout drops the hint by itself.
-        const { page, errors } = await open(vp);
-        await page.evaluate(([k, h]) => globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash: h }, kind: "chat", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Long count" }), [key, hash]);
-        const emit = (e) => page.evaluate(([k, h, ev]) => globalThis.__chatFake.emit(k, { id: `${h}-0`, ts: Date.now(), save: true, session: { hash: h, turn: 0 }, ...ev }), [key, hash, e]);
-        await emit({ kind: "chat", streaming: false, request: { model: "a-cloud-model", extend: null, messages: [{ role: "user", content: "hello" }], images: null, toolIds: null, schema: false, think: null, maxTokens: null }, config: { system: null, model: "a-cloud-model", think: null, schema: false, toolIds: null, maxTokens: null, save: true } });
-        await emit({ kind: "chat-result", model: "a-cloud-model", content: "hi", extend: null, reasoning: null, sources: null, structured: false, usage: { promptTokens: 1180000, completionTokens: 30000, totalTokens: 1210000 } });
-        await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
-        const foot = page.locator(".composer-foot");
-        await expect(foot.locator(".usage-total")).toContainText("tok");
+        const { page, errors, foot } = await longCounts(vp);
         // The counts one line high: a count broken in two makes its group twice this.
         const tall = () => foot.locator(".run-stats, .usage-gauge").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)).filter((h) => h > 24));
         const at = `${vp.width}px`;
@@ -8758,6 +8764,23 @@ test("a phone-wide composer draws no keyboard hint, counts stay on one line, and
             await expect(hint).toBeVisible();
             expect(await hint.evaluate((e) => e.scrollWidth - e.clientWidth), `${at}: the whole hint`).toBeLessThanOrEqual(0);
         } else if (vp === PHONE) await expect(hint, at).toBeHidden();
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("the send hint is drawn whole or not at all, beside long counts", async () => {
+    for (const [width, want] of [[761, "not drawn"], [1100, "whole"]]) {
+        const { page, errors, foot } = await longCounts({ width, height: 800 });
+        // The words against their own box: inside it, or wholly under it, where the box clips them away.
+        const drawn = () => foot.locator(".chint").evaluate((hint) => {
+            const box = hint.getBoundingClientRect(), range = document.createRange();
+            range.selectNodeContents(hint);
+            const words = range.getBoundingClientRect();
+            if (!box.width || words.top >= box.bottom - 0.5) return "not drawn";
+            return words.left >= box.left - 0.5 && words.right <= box.right + 0.5 && words.bottom <= box.bottom + 0.5 ? "whole" : "cut";
+        });
+        await expect.poll(drawn, { message: `${width}px` }).toBe(want);
         expect(errors).toEqual([]);
         await page.close();
     }
