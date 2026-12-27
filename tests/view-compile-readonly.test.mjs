@@ -197,6 +197,7 @@ test("HOST: each script gets the same answer and the same step record from the s
         (h) => `return await ml.view.compile({ template: ${q(LIST)}, tokens: ["${h}"], name: "again" });`,
         (h) => `const r = await Promise.all([ml.view.compile(${q(TPL)}, "${h}"), ml.view.compile(${q(BAD)}, "${h}"), ml.view.compile(${q(LIST)}, "${h}", { name: "two" })]); return r;`,
         (h) => `return await ml.view.compile(({ data }) => <Text>{data.a}</Text>, "${h}", { name: "bare" });`,
+        (h) => `const made = await ml.view.compile(({ data }) => <Text>{data.a}</Text>, "${h}"); await ml.view.compile(${q(BAD)}, "${h}"); return made.view;`,
         () => `return await ml.view.compile(${q(TPL)}, "@tool:0000000");`,
         (h) => `await ml.view.compile(${q(BAD)}, "${h}"); return "made it";`,
         (h) => `ml.view.compile(${q(TPL)}, "${h}", { name: "unwaited" }); return "made it";`,
@@ -213,7 +214,7 @@ test("HOST: each script gets the same answer and the same step record from the s
         assert.equal(q(sameIds(valueIn(free.results[i]))), q(sameIds(valueIn(approved.results[i]))), at);
         assert.deepEqual(notes(free), notes(approved), at);
     });
-    assert.equal(q(free.steps.map((s) => (s.views ?? []).map((v) => [v.n, v.name ?? ""]))), q([[[0, ""]], [[0, "hotel-list"]], [[0, "again"]], [[0, ""], [2, "two"]], [[0, "bare"]], [], [], [[0, "unwaited"]], []]));
+    assert.equal(q(free.steps.map((s) => (s.views ?? []).map((v) => [v.n, v.name ?? ""]))), q([[[0, ""]], [[0, "hotel-list"]], [[0, "again"]], [[0, ""], [2, "two"]], [[0, "bare"]], [[0, ""]], [], [], [[0, "unwaited"]], []]));
 });
 
 test("HOST: a script that compiles and then leaves the dialect records nothing until it is approved, and then exactly one view", HT, async () => {
@@ -224,6 +225,24 @@ test("HOST: a script that compiles and then leaves the dialect records nothing u
     const only = await over("readonly", [(h) => leaves(h).replace('document.title = "x"; ', "")]);
     assert.equal(only.cards.length, 0);
     assert.equal(q(only.steps.map((s) => s.views?.map((v) => v.name))), q([["once"]]), "control: the same script without the write leaves one");
+});
+
+test("HOST: a survey that compiles keeps its names, its view and its note, and the next exec reads what the compile answered", HT, async () => {
+    const BAD = "({ data }) => <Text>{data.missing}</Text>";
+    const r = await over("readonly", [
+        (h) => `const made = await ml.view.compile(${q(TPL)}, "${h}", { name: "kept" }); await ml.view.compile(${q(BAD)}, "${h}"); return made.view;`,
+        () => "made.view",
+        () => "delete made; return 1;",
+        () => "made.view",
+    ]);
+    assert.deepEqual(r.cards.map((c) => c.arguments?.js), ["made.view"], "only the read of the deleted name asks");
+    assert.equal(q(r.steps.map((s) => s.views?.map((v) => v.name) ?? null)), q([["kept"], null, null, null]));
+    const id = r.steps[0].views[0].view;
+    assert.match(id, /^@view:/);
+    assert.ok(valueIn(r.results[0]).startsWith(id), r.results[0]);
+    assert.match(r.results[0], /An ml\.view\.compile call in this exec did not compile/);
+    assert.ok(valueIn(r.results[1]).startsWith(id), r.results[1]);
+    assert.match(r.results[3], /^Error: /, "control: a deleted name is gone");
 });
 
 test("HOST: a script a budget stopped leaves no view, though calls before the stop compiled", HT, async () => {
