@@ -251,7 +251,7 @@ test("the fake host refuses an answer without approve in the runtime's words, an
         const session = { runtime: "lab", hash: w.hash };
         for (const answer of [{ seq: 1 }, { seq: 1, ask: ASK_ID }, { seq: 7, ask: ASK_ID }]) {
             const r = await w.host.send({ type: "approval.answer", session, decision: "approve", ...answer });
-            assert.deepEqual(r, { ok: false, error: { code: "forbidden", message: "approval.answer needs `approve`" } });
+            assert.deepEqual(r, { ok: false, error: { code: "forbidden", message: "this device is no longer allowed `approve` on this account" } });
         }
         w.host.setRuntime("lab", { grants: grants("view", "approve") });
         assert.deepEqual(await w.host.send({ type: "approval.answer", session, seq: 1, decision: "approve" }), { ok: true, data: { resolved: true } }, "the gate was still waiting");
