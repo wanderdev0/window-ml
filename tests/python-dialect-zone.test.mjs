@@ -411,7 +411,10 @@ test("a flag of a parameter named after dtype is no dtype: it runs, and True as 
     for (const call of ["df.astype(True)", "s.astype(False)", "s.to_numpy(dtype=True)", 'str(pd.DataFrame({"a": []}, dtype=True))', "df.select_dtypes(include=[True])"]) {
         const inside = await cell(PRE + call);
         ran(inside, call);
-        assert.deepStrictEqual(inside, await cell(PRE + call, { full: true }), call);
+        const plain = await cell(PRE + call, { full: true });
+        // The frames above the pandas call differ between the two runs; the error a person reads is its last line.
+        const end = (r) => (r.error === undefined ? r : { error: r.error.trimEnd().split("\n").at(-1) });
+        assert.deepStrictEqual(end(inside), end(plain), call);
     }
 });
 
