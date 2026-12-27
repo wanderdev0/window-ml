@@ -86,8 +86,11 @@ A script goes through three passes, each of which can refuse it.
 ### 1. The pointer macro (`pointer-macro.ts`)
 
 Models write `@tool:abc1234` inline as though it were JavaScript, because that is how a captured output is named
-everywhere else they see it. It is not JavaScript, so no parser can find it: the macro is a lexical pass that runs
-first, the way the C preprocessor runs before the compiler.
+everywhere else they see it. It is not JavaScript, so the macro reads the script with acorn given one addition (a
+pointer in code is one name) and rewrites each before anything else reads the text. The dialect's own tokenizer,
+parser and whitelist do not know pointers: one the macro leaves as written is refused there ("not in the dialect").
+How the script is parsed, and what happens to one acorn refuses: [pointers.md](pointers.md), "The pointer macro's
+parser".
 
 - Every `@tool:` reference in CODE position becomes `ml.dereference("@tool:…")`. The three reference forms (quoted
   label, 7-hex id, bare tool name) come from the same grammar sources the rest of the pointer machinery uses.
