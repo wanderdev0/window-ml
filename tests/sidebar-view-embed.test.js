@@ -337,6 +337,24 @@ test("OWN VIEW: `view:<name>` and `@tool:<view id>` draw this run's view, counte
     assert.equal(answerEl(many).querySelectorAll(".view-fallback").length, 1);
 });
 
+test("OWN VIEW: while a reply streams `view:<name>` is shown as written, and the settled reply draws the view", async () => {
+    const r = { ...await record(2), name: "hotels" }, said = "![a](view:hotels)";
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(HASH, "hotels"));
+    await w.dispatch(agentStep(HASH, 1, { seq: 1, tool: "fetch_url", token: OUT, result: JSON.stringify(VALUE) }));
+    await w.dispatch(agentStep(HASH, 2, { seq: 2, tool: "compile_view", result: "compiled", views: [r] }));
+    await w.dispatch({ kind: "agent-stream", id: HASH, ts: Date.now(), save: false, session: { hash: HASH, turn: 1 }, step: 3, localStep: 3, content: `Here:\n\n${said}\n\nand more` });
+    await w.flush();
+    await openRun(w);
+    const live = [...w.shadow.querySelectorAll(".msg.asst.streaming")].at(-1);
+    assert.ok(live, "control: the reply is streaming");
+    assert.ok(live.textContent.includes(said), live.textContent);
+    sameNodeLoose(live.querySelector(".view-drawn, img, a"), null);
+    await w.dispatch(agentResult(HASH, said, 3));
+    await w.flush();
+    assert.equal(answerEl(w).querySelectorAll(".view-drawn").length, 1);
+});
+
 test("BARE: `![caption](@view:<id>)` draws the recorded view over the output the record names, with the same frame", async () => {
     const r = await record(2);
     const w = await viewRun(`The hotels:\n\n![the hotels](@view:${r.view.slice(6)})\n`, { views: [r] });
