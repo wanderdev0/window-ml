@@ -155,6 +155,14 @@ test("a grant the host refuses is the call's error, and it is not started again 
     assert.equal(starts.length, 1);
 });
 
+test("the reason of a refused grant reaches the script with a registered secret's value taken out", T, async () => {
+    const value = "s3cr3tgrant9f3k7q2x";
+    const { r, log } = await run(hostWith(LEFT, { startError: (_id, n) => n >= 1 ? { code: "GrantRefused", message: `"${value}" in the repository's .git/worktrees is not a directory` } : undefined }), ADD,
+        { secrets: [{ name: "PROBE_KEY", value }] });
+    assert.match(r.threw, /^GrantRefused: .*is not a directory$/);
+    assert.equal(JSON.stringify([r, log]).includes(value), false, r.threw);
+});
+
 test("a remove the host refuses deleted nothing: no list of ignored files is on the run log", T, async () => {
     const host = hostWith(LEFT, { list: { out: ".env\0" }, startError: (id) => host.calls.find((c) => c.call === "spawn" && c.id === id)?.args.argv.includes("remove") ? "GrantRefused" : undefined });
     const { r, log, order } = await run(host, REMOVE);

@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
  *   (default `"seatbelt"`); `landlockAbi`: the `hello.sandbox.landlockAbi` value (a number on Linux, `null` on
  *   macOS); absent = pre-K3 (the key is not sent); `facts(args)`: the spawn answer for a call (default: the argv
  *   resolved under /usr/bin, everything in the root); `done(id, spawnArgs)`: the done event (default exit 0 with
- *   "out\n"), sent `doneDelayMs` after the start when given; `refuse`: { call: code } answers that call with an error; `startError(id, n)`: an error code for the
+ *   "out\n"), sent `doneDelayMs` after the start when given; `refuse`: { call: code } answers that call with an error; `startError(id, n)`: an error code (or `{ code, message }`) for the
  *   n-th `start` (0-based), as `PinChanged` when a hashed script changed since its spawn; `fs`: the files in the roots, by
  *   absolute path to its sha256, which a path fact's `exists` and `sha256` read (absent: every path exists); a test's
  *   `done` changes it to make a call write; `peek`: true puts `peek: true` in hello (host 0.7.0+); `peekAnswer(args)`:
@@ -90,7 +90,7 @@ export function fakeNativeHost(opts = {}) {
                 }
                 if (call === "start") {
                     const code = opts.startError?.(args.id, calls.filter((c) => c.call === "start").length - 1);
-                    if (code) return reply({ seq, error: { code, message: `${call} refused` } });
+                    if (code) return reply({ seq, error: typeof code === "string" ? { code, message: `${call} refused` } : code });
                     reply({ seq, value: { id: args.id, pid: 4242 } });
                     const spawned = calls.find((c) => c.call === "spawn" && c.id === args.id);
                     const d = opts.done?.(args.id, spawned?.args) ?? { out: "out\n", err: "", code: 0 };
