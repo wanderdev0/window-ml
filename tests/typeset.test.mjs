@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import katex from "katex";
 
-const { typeset, typesetter, onlyDrawn, DEFINING, FORMULA_MAX_CHARS, MESSAGE_FORMULA_CHARS, MESSAGE_HTML_CHARS, KEPT_FORMULAS } = await import("../src/sidebar/typeset.ts");
+const { typeset, typesetter, onlyDrawn, DEFINING, FORMULA_MAX_CHARS, FORMULA_MAX_TOKENS, FORMULA_HTML_CHARS, FORMULA_DEPTH, MESSAGE_FORMULA_CHARS, MESSAGE_FORMULA_TOKENS, MESSAGE_HTML_CHARS, KEPT_FORMULAS } = await import("../src/sidebar/typeset.ts");
 const { markdown } = await import("../src/sidebar/format.ts");
 const { setAsideTokens } = await import("../src/sidebar/transcript/streaming-md.tsx");
 const { closeStreaming } = await import("../src/sidebar/transcript/stream-close.ts");
@@ -29,9 +29,12 @@ test("typeset.ts is the only source file that imports KaTeX", () => {
     assert.deepEqual(callers, ["src/sidebar/typeset.ts"]);
 });
 
-// --- a formula is typeset only when it is short and defines no command ---
+/** The defining commands that are counted, so a formula may use them. */
+const COUNTED = ["newcommand", "renewcommand", "providecommand", "def"];
 
-test("ENUMERATED: the defining commands are the ones KaTeX has", () => {
+// --- a formula is typeset while it stays within fixed limits of length and expansion ---
+
+test("ENUMERATED: the defining commands, counted and refused, are the ones KaTeX has", () => {
     assert.ok(COMMANDS.length > 800, `control: ${COMMANDS.length} commands read`);
     const uses = (c) => [`${c}\\zz{x}\\zz`, `${c}\\zz=x\\zz`, `${c}\\zz xy\\zz`, `${c}\\def\\zz{x}\\zz`];
     // `\zz` is no command of KaTeX's, so a formula using it is drawn only where the command before gave it a meaning.
@@ -40,24 +43,24 @@ test("ENUMERATED: the defining commands are the ones KaTeX has", () => {
     const prefixes = COMMANDS.filter((c) => !found.includes(c) && KATEX_SRC.includes(`"\\${c}"`) && /^\\(global|long|outer|protected)$/.test(c));
     // renewcommand takes only a name that has a meaning.
     assert.ok(drawn("\\renewcommand\\alpha{x}\\alpha"));
-    assert.deepEqual([...new Set([...found, ...prefixes, "\\renewcommand"])].map((c) => c.slice(1)).sort(), [...DEFINING].sort());
+    assert.deepEqual([...new Set([...found, ...prefixes, "\\renewcommand"])].map((c) => c.slice(1)).sort(), [...DEFINING, ...COUNTED].sort());
 });
 
-test("a formula that defines a command is not typeset, wherever the command stands; a line break before the word is no command", () => {
+test("a formula with a defining command that is not counted is not typeset, wherever the command stands; a line break before the word is no command", () => {
     for (const c of DEFINING) for (const t of [`\\${c}\\a{x}\\a`, `x + \\${c} \\a{x}`, `{\\${c}\\alpha{x}}`]) assert.equal(typeset(t, false), null, t);
-    assert.ok(typeset("\\begin{matrix}a\\\\def\\end{matrix}", true), "a line break and the letters def");
+    assert.ok(typeset("\\begin{matrix}a\\\\let\\end{matrix}", true), "a line break and the letters let");
     assert.ok(typeset("\\Delta + \\leftarrow", false));
 });
 
-test("ENUMERATED: a formula with \\verb in it that defines a command is not typeset, whatever \\verb's delimiter; one that defines none is", () => {
+test("ENUMERATED: a formula with \\verb in it and a defining command that is not counted is not typeset, whatever \\verb's delimiter; one without is", () => {
     for (const verb of ["\\verb", "\\verb*"]) {
-        for (const tex of [`${verb}\\x\\\\def\\a{ZQ}\\a`, `x %${verb}\n\\def\\a{ZQ}\\a\n`, `${verb}|x|\\def\\a{ZQ}\\a`, `${verb}\\x\\\\\\def\\a{ZQ}\\a`]) assert.equal(typeset(tex, false), null, JSON.stringify(tex));
+        for (const tex of [`${verb}\\x\\\\gdef\\a{ZQ}\\a`, `x %${verb}\n\\gdef\\a{ZQ}\\a\n`, `${verb}|x|\\gdef\\a{ZQ}\\a`, `${verb}\\x\\\\\\gdef\\a{ZQ}\\a`]) assert.equal(typeset(tex, false), null, JSON.stringify(tex));
         assert.ok(typeset(`${verb}|x|`, false), `${verb} alone`);
     }
 });
 
 test("a formula is typeset up to the length, and one character past it is not", () => {
-    const of = (n) => "x+".repeat(n).slice(0, n - 1) + "y";
+    const of = (n) => `\\text{${"x".repeat(n - 7)}}`;
     assert.ok(typeset(of(FORMULA_MAX_CHARS), false));
     assert.equal(typeset(of(FORMULA_MAX_CHARS + 1), false), null);
     assert.ok(typeset(`  ${of(FORMULA_MAX_CHARS)}  `, false), "the space around it does not count");
@@ -78,7 +81,7 @@ test("ENUMERATED: every formula of one KaTeX command that KaTeX draws is typeset
     let n = 0;
     for (const c of COMMANDS) for (const t of [`${c}`, `${c} x`, `${c}{x}`, `${c}{x}{y}`, `a${c}{x}^2_i`]) {
         const html = drawn(t);
-        if (html === null || html.includes("#c0dead") || DEFINING.has(c.slice(1))) continue;
+        if (html === null || html.includes("#c0dead") || DEFINING.has(c.slice(1)) || COUNTED.includes(c.slice(1))) continue;
         n++;
         assert.equal(typeset(t, false), html, t);
     }
@@ -89,6 +92,96 @@ test("only what KaTeX draws passes: another element, attribute or an address in 
     assert.ok(onlyDrawn(katex.renderToString("\\sqrt{\\vec{x}}\\cancel{y}\\text{a<b \"c\"}", { output: "html" })));
     for (const h of ["<img src=x>", "<a href='x'>x</a>", "<span onclick=\"x\">x</span>", "<span id=\"x\">x</span>", "<span style=\"background:url(x)\">x</span>", "<span style=\"width:expression(x)\">x</span>", "<span", "a < b", "<script>x</script>", "<svg><use href=\"#x\"/></svg>"])
         assert.equal(onlyDrawn(h), false, h);
+});
+
+// --- a formula's own commands ---
+
+/** KaTeX's own drawing of a formula, and how many tokens it writes while it expands the commands. */
+function counted(tex) {
+    let written = 0;
+    const html = katex.renderToString(`\\count@tokens ${tex}`, { output: "html", strict: "ignore", maxExpand: Infinity, macros: { "\\count@tokens": (ctx) => {
+        const push = ctx.pushTokens;
+        ctx.pushTokens = function (tokens) { written += tokens.length; push.call(this, tokens); };
+        return "";
+    } } });
+    return { html, written };
+}
+/** A formula that writes `n` tokens and draws little: its command's argument is dropped. */
+const writes = (n) => {
+    const each = 100, times = Math.floor(n / each), rest = n - times * each;
+    return `\\def\\b#1{}\\def\\a{\\b{${"x".repeat(each - 3)}}}\\def\\c{${"y".repeat(rest)}}${"\\a".repeat(times)}\\c z`;
+};
+
+test("ENUMERATED: a formula that defines commands is drawn as KaTeX draws it", () => {
+    for (const tex of ["\\newcommand{\\RR}{\\mathbb{R}} x \\in \\RR^n", "\\newcommand\\RR{\\mathbb{R}}\\RR", "\\newcommand{\\norm}[1]{\\left\\lVert #1 \\right\\rVert}\\norm{x+y} \\le \\norm{x}+\\norm{y}",
+        "\\newcommand{\\ip}[2]{\\langle #1, #2\\rangle}\\ip{a}{\\ip bc}", "\\renewcommand{\\epsilon}{\\varepsilon}\\epsilon", "\\providecommand{\\zz}{z}\\zz", "\\providecommand{\\alpha}{z}\\alpha",
+        "\\def\\d{\\mathrm{d}}\\int f\\,\\d x", "\\def\\p#1#2{\\frac{\\partial #1}{\\partial #2}}\\p fx", "\\def\\out{\\def\\in#1{[#1]}\\in{a}}\\out", "\\def\\a{x}{\\def\\a{y}\\a}\\a",
+        "\\def\\nine#1#2#3#4#5#6#7#8#9{#9#8#7#6#5#4#3#2#1}\\nine abcdefghi", "\\def\\a{\\frac}\\a{1}{2}", "\\def\\a{x}\\begin{aligned}\\a&=\\a\\end{aligned}"]) {
+        assert.equal(typeset(tex, false), counted(tex).html, tex);
+    }
+    assert.equal(typeset("\\def\\out{\\def\\in##1{[##1]}\\in{a}}\\out", false), counted("[a]").html, "the parameter of a definition in a body, doubled as LaTeX has it");
+    assert.equal(typeset("\\newcommand{\\alpha}{x}\\alpha", false).replace(/<[^>]*>/g, ""), "x", "a name that exists is defined again");
+});
+
+test("a definition that is not taken whole shows the source: a default, text between parameters, a parameter out of order or missing, a name that is none", () => {
+    for (const tex of ["\\newcommand{\\a}[1][d]{#1}\\a", "\\def\\a#1,{#1}\\a x,", "\\def\\a#2{x}\\a y", "\\def\\a{#1}\\a", "\\newcommand{\\a}[x]{y}\\a", "\\newcommand{ab}{y}", "\\def x{y}x", "\\def\\{{y}", "\\def\\a", "\\newcommand{\\a}", "{\\def\\a{x}}\\a"])
+        assert.equal(typeset(tex, false), null, tex);
+});
+
+test("ENUMERATED: a formula is drawn up to the bound on tokens and not one past it, by KaTeX's own count of them", () => {
+    const shapes = {
+        "a body": writes,
+        "arguments": (n) => `\\def\\b#1{}\\def\\a#1{\\b{${"#1".repeat(9)}}}${`\\a{${"y".repeat(48)}}`.repeat(Math.floor(n / 435))}z`,
+        "a definition in a body": (n) => `\\def\\b#1{}\\def\\a{\\def\\c{\\b{${"x".repeat(40)}}}\\c}${"\\a".repeat(Math.floor(n / 90))}\\b{}z`,
+        "KaTeX's own commands": (n) => "\\neq".repeat(Math.floor(n / 40)),
+    };
+    for (const [what, shape] of Object.entries(shapes)) {
+        let fits = 0, past = FORMULA_MAX_TOKENS * 2;
+        while (past - fits > 1) { const mid = (fits + past) >> 1; if (counted(shape(mid)).written <= FORMULA_MAX_TOKENS) fits = mid; else past = mid; }
+        for (const n of [fits, past]) {
+            const tex = shape(n), { html, written } = counted(tex);
+            if (tex.length > FORMULA_MAX_CHARS || html.length > FORMULA_HTML_CHARS) { assert.equal(what, "KaTeX's own commands", `control: ${what} meets another bound first`); continue; }
+            assert.equal(typeset(tex, false) !== null, written <= FORMULA_MAX_TOKENS, `${what}: ${written} tokens`);
+        }
+    }
+    assert.equal(counted(writes(FORMULA_MAX_TOKENS)).written, FORMULA_MAX_TOKENS, "control: the exact number");
+    assert.ok(typeset(writes(FORMULA_MAX_TOKENS), false));
+    assert.equal(typeset(writes(FORMULA_MAX_TOKENS + 1), false), null);
+});
+
+test("an expansion past the bound is refused before it is written: nothing is copied, and nothing is taken from the text", () => {
+    const { flat } = Array.prototype;
+    const third = Math.ceil((FORMULA_MAX_TOKENS + 1) / 3), nine = Math.ceil((FORMULA_MAX_TOKENS + 1) / 9);
+    for (const tex of [`\\def\\a#1{#1#1#1}\\a{${"x".repeat(third)}}`, `\\def\\a#1{${"#1".repeat(9)}}\\a{${"x".repeat(nine)}}`]) {
+        assert.ok(tex.length <= FORMULA_MAX_CHARS, "control");
+        const draw = typesetter();
+        let most = 0;
+        Array.prototype.flat = function (...a) { const r = flat.apply(this, a); most = Math.max(most, r.length); return r; };
+        try { assert.equal(draw(tex, false), null); } finally { Array.prototype.flat = flat; }
+        assert.equal(most, 0, "tokens copied");
+        const full = Array.from({ length: Math.floor(MESSAGE_FORMULA_TOKENS / FORMULA_MAX_TOKENS) }, (_, i) => draw(`${writes(FORMULA_MAX_TOKENS)}${i}`, false) !== null);
+        assert.deepEqual(full, full.map(() => true), "the text's tokens are all there");
+    }
+});
+
+test("ENUMERATED: a command that calls itself, or two that call each other, show the source", () => {
+    for (const tex of ["\\def\\a{\\a}\\a", "\\def\\a{x\\a}\\a", "\\def\\a{\\a\\a}\\a", "\\def\\a{\\b}\\def\\b{\\a}\\a", "\\def\\a#1{\\a{#1#1}}\\a x", "\\def\\a{\\def\\a{\\a}\\a}\\a", "\\newcommand{\\frac}{\\frac}\\frac"])
+        assert.equal(typeset(tex, false), null, tex);
+});
+
+test("a formula drawn in more HTML than its bound, or deeper, shows the source", () => {
+    const row = (n) => `\\begin{smallmatrix}${"&".repeat(n)}\\end{smallmatrix}`, cell = counted(row(200)).html.length / 200;
+    const n = Math.floor(FORMULA_HTML_CHARS / cell);
+    assert.ok(row(n + 50).length < FORMULA_MAX_CHARS && counted(row(n + 50)).html.length > FORMULA_HTML_CHARS, "control");
+    assert.ok(typeset(row(n - 50), false));
+    assert.equal(typeset(row(n + 50), false), null);
+    const deep = (k) => `${"\\sqrt{".repeat(k)}x${"}".repeat(k)}`;
+    const depth = (html) => { let d = 0, most = 0; for (const [t] of html.matchAll(/<[^>]*>/g)) { if (t[1] === "/") d--; else if (!t.endsWith("/>")) most = Math.max(most, ++d); } return most; };
+    let k = 1;
+    while (depth(counted(deep(k + 1)).html) <= FORMULA_DEPTH) k++;
+    assert.ok(k > 20, `control: ${k} roots inside one another`);
+    assert.ok(typeset(deep(k), false));
+    assert.equal(typeset(deep(k + 1), false), null);
 });
 
 // --- one text's formulas together ---
@@ -136,22 +229,65 @@ test("ENUMERATED: a formula that is drawn stays drawn as the text grows, whichev
     }
 });
 
+test("a command holds for the later formulas of its text, redefined from where it is redefined, and for no other text", () => {
+    const text = (html) => html?.replace(/<[^>]*>/g, "") ?? null, draw = typesetter();
+    assert.deepEqual(["\\a", "\\def\\a{p}\\a", "\\a", "{\\def\\a{q}\\a}", "\\a", "\\newcommand{\\a}{r}\\a", "\\a"].map((t) => text(draw(t, false))), [null, "p", "p", "q", "p", "r", "r"]);
+    assert.equal(typesetter()("\\a", false), null);
+    assert.equal(typeset("\\a", false), null);
+    const html = markdown("Let $\\newcommand{\\RR}{\\mathbb{R}}$ and\n\n$$x \\in \\RR^n$$", { math: true });
+    assert.equal(html.includes("tex-source"), false, html);
+    assert.ok(markdown("$\\RR$", { math: true }).includes("tex-source"), "the next text");
+});
+
+test("a formula that shows its source defines nothing", () => {
+    for (const tex of ["\\def\\a{x}\\nosuch", "\\def\\a{x}\\frac{1}", `\\def\\a{x}${writes(FORMULA_MAX_TOKENS + 1)}`,
+        `\\def\\a{x}\\begin{smallmatrix}${"&".repeat(FORMULA_MAX_CHARS / 2)}\\end{smallmatrix}`, `\\def\\a{x}${"\\sqrt{".repeat(250)}x${"}".repeat(250)}`]) {
+        const draw = typesetter();
+        assert.equal(draw(tex, false), null);
+        assert.equal(draw("\\a", false), null, tex.slice(0, 40));
+    }
+});
+
+test("a text's formulas are typeset while their tokens fit its bound; one that does not fit shows its source, and a plain one after it is drawn", () => {
+    const f = writes(FORMULA_MAX_TOKENS), fits = Math.floor(MESSAGE_FORMULA_TOKENS / FORMULA_MAX_TOKENS), draw = typesetter();
+    assert.ok(f.length * (fits + 1) < MESSAGE_FORMULA_CHARS, "control: the characters of the source do not bound it");
+    assert.deepEqual(Array.from({ length: fits + 1 }, () => draw(f, false) !== null), [...Array(fits).fill(true), false]);
+    assert.ok(draw("a^2", false));
+    assert.ok(typesetter()(f, false), "the next text has its own");
+    // In a group a formula leaves no command behind, so each of these is asked for under the same ones.
+    const kept = `{${f}}1`, fresh = `{${f}}2`, again = typesetter();
+    assert.deepEqual(Array.from({ length: fits + 1 }, () => again(kept, false) !== null), [...Array(fits).fill(true), false], "one drawn before counts too");
+    assert.equal(again(fresh, false), null);
+    assert.ok(typesetter()(fresh, false), "that refusal was the other text's");
+});
+
+test("ENUMERATED: no formula redefines what counts the tokens", () => {
+    const src = fs.readFileSync(new URL("../src/sidebar/typeset.ts", import.meta.url), "utf8");
+    const name = JSON.parse(src.match(/START = ("[^"]+")/)[1]);
+    for (const tex of [`\\def${name}{}`, `\\newcommand{${name}}{}`, `\\renewcommand${name}{}`, `\\providecommand{${name}}{}x`, name, name.repeat(50), "\\def\\def{}", "\\def\\newcommand{}", `\\def\\a{\\def${name}{}}\\a`]) {
+        const draw = typesetter();
+        draw(tex, false);
+        assert.equal(draw(`\\newcommand{\\a}{x}\\a ${writes(FORMULA_MAX_TOKENS + 1)}`, false), null, tex);
+        assert.equal(draw("\\neq".repeat(FORMULA_MAX_CHARS / 4), false), typesetter()("\\neq".repeat(FORMULA_MAX_CHARS / 4), false), `${tex}: KaTeX's own commands`);
+    }
+});
+
 // --- the source stands as it was written ---
 
 test("ENUMERATED: in each delimiter, the source of a formula that is not typeset stands as code, delimiters included, read by no later pass", () => {
-    const tex = "\\def\\a{x} **b** _c_ `d` [e](https://a.example) <img src=x onerror=y> &amp; https://b.example";
+    const tex = "\\gdef\\a{x} **b** _c_ `d` [e](https://a.example) <img src=x onerror=y> &amp; https://b.example";
     const text = tex.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     for (const [o, c] of [["$$", "$$"], ["\\[", "\\]"], ["\\(", "\\)"], ["$", "$"]])
         assert.equal(markdown(`say ${o}${tex}${c} end`, { math: true }), `<p>say <code class="tex-source">${o}${text}${c}</code> end</p>`, o);
     for (const [o, c] of [["$$", "$$"], ["\\[", "\\]"]]) {
         const block = `<pre class="code tex-source"><code class="hljs">${o}\n${text}\n${c}</code></pre>`;
         assert.ok(markdown(`say\n\n  ${o}\n${tex}\n${c} \n\nend`, { math: true }).includes(block), `${o} on its own lines is a code block`);
-        assert.equal(markdown(`| a | b |\n|---|---|\n| ${o}\\def\\a{x}${c} | 1 |`, { math: true }).includes("<pre"), false, `${o} in a table cell stays in it`);
+        assert.equal(markdown(`| a | b |\n|---|---|\n| ${o}\\gdef\\a{x}${c} | 1 |`, { math: true }).includes("<pre"), false, `${o} in a table cell stays in it`);
     }
 });
 
 test("ENUMERATED: a display formula that is not typeset is a block when only white space shares its line, and stands in the line otherwise", () => {
-    const f = "$$\\def\\a{x}$$";
+    const f = "$$\\gdef\\a{x}$$";
     for (const before of ["", "  ", "\t", "text\n", "text\n  ", "text ", "text"]) {
         for (const after of ["", "  ", "\t", "\ntext", "  \ntext", " text", "text"]) {
             const block = !before.split("\n").at(-1).trim() && !after.split("\n")[0].trim();
@@ -175,12 +311,12 @@ test("a line of display formulas past the text's bound is read in proportion to 
 });
 
 test("a formula inside a source that is not typeset is source too, and no placeholder shows", () => {
-    const html = markdown("\\( \\def\\a{x} $$y$$ \\)", { math: true });
-    assert.equal(html, "<p><code class=\"tex-source\">\\( \\def\\a{x} $$y$$ \\)</code></p>");
+    const html = markdown("\\( \\gdef\\a{x} $$y$$ \\)", { math: true });
+    assert.equal(html, "<p><code class=\"tex-source\">\\( \\gdef\\a{x} $$y$$ \\)</code></p>");
 });
 
 test("a fence inside a formula that is not typeset is its source, and no placeholder shows", () => {
-    const text = "$$\n\\def\\a{x}\n```js\nlet a = 1;\n```\n$$";
+    const text = "$$\n\\gdef\\a{x}\n```js\nlet a = 1;\n```\n$$";
     const html = markdown(text, { math: true });
     assert.ok(!/@@|undefined/.test(html), html);
     assert.ok(html.includes("```js\nlet a = 1;\n```"), html);
@@ -195,7 +331,7 @@ test("ENUMERATED: text that spells a placeholder stays text, wherever it stands"
     for (const kind of ["CODE", "MATH", "IS"]) for (const n of [0, 1, 2]) {
         const p = `@@${kind}${n}@@`;
         for (const [what, t] of [["prose", `say ${p} end`], ["bold", `**${p}**`], ["code", `\`${p}\``], ["a label", `[${p}](https://a.example/c)`], ["an address", `[c](https://a.example/${p})`],
-            ["a heading", `# ${p}`], ["an item", `- ${p}`], ["a quote", `> ${p}`], ["a cell", `| a |\n|---|\n| ${p} |`], ["a fence", `\`\`\`text\n${p}\n\`\`\``], ["a formula that is drawn", `$\\text{${p}}$`], ["one that is not", `$\\def\\a{${p}}$`]]) {
+            ["a heading", `# ${p}`], ["an item", `- ${p}`], ["a quote", `> ${p}`], ["a cell", `| a |\n|---|\n| ${p} |`], ["a fence", `\`\`\`text\n${p}\n\`\`\``], ["a formula that is drawn", `$\\text{${p}}$`], ["one that is not", `$\\gdef\\a{${p}}$`]]) {
             const html = markdown(set + t, { math: true });
             assert.ok(html.startsWith(rest), `${what}: ${p}`);
             const own = html.slice(rest.length);
@@ -247,6 +383,13 @@ test("a second draw of the same text calls KaTeX zero times, also for a formula 
     assert.equal(calls(() => { second = markdown(text, { math: true }); }), 0);
     assert.equal(second, first);
     assert.equal(calls(() => typeset("k_1", true)), 1, "on a line of its own it is another drawing");
+});
+
+test("the same formula under other commands is another drawing", () => {
+    const one = typesetter(), two = typesetter();
+    one("\\def\\k{1}", false);
+    two("\\def\\k{2}", false);
+    assert.deepEqual([one, two, one].map((d) => d("\\k", false).replace(/<[^>]*>/g, "")), ["1", "2", "1"]);
 });
 
 test("a streamed reply typesets each formula once", () => {
