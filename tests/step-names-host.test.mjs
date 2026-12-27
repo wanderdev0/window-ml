@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
+const { IDBFactory, IDBObjectStore } = require("fake-indexeddb");
 
 const T = { timeout: 30000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -21,21 +22,23 @@ const NAMES = { ns: NS, order: 0, set: ["zebra_total"], gone: [] };
 const OUTSIDE = "import os\nzebra_total = 1";
 
 /**
- * A worker-built run whose model makes `calls`, each a python_exec cell, then answers. `cell(msg, n)` plays the full path's
- * nth cell; `detach` keeps it past its lease until `end()`.
+ * A worker-built run whose model makes `calls`, each a python_exec cell (or `{ tool, times }`, that many calls of another tool), then answers. `cell(msg, n)`
+ * plays the full path's nth cell; `detach` keeps it past its lease until `whileHeld` is through; `store` keeps the
+ * session in a store; `stopIn` presses the run's Stop while a cell runs, before it answers.
  */
-async function run(calls, { cell = () => ({}), detach = false, inside, local, whileHeld } = {}) {
+async function run(calls, { cell = () => ({}), detach = false, inside, local, whileHeld, store = false, stopIn = false } = {}) {
     const bodies = [], events = [];
-    let bg, n = 0, id, release;
+    let bg, n = 0, id, release, stopped = false;
     const held = new Promise((r) => { release = r; });
     bg = loadBackground({
-        config: CONFIG, siteGate: true, openTabs: [SITE], ...(local ? { local } : {}),
+        config: CONFIG, siteGate: true, openTabs: [SITE], ...(local ? { local } : {}), ...(store ? { indexedDB: new IDBFactory() } : {}),
         pyInside: (msg) => msg.code === "pass" ? { ok: true, value: null, stdout: "" } : inside?.(msg) ?? { ok: false, stdout: "", notInDialect: "import 'os'" },
         onFetch: (c) => {
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
             bodies.push(JSON.stringify(c.body));
+            if (store && bodies.length === 1) bg.context.__mlKeepSessionForTest(id);
             const call = calls[bodies.length - 1];
-            return jsonResponse({ choices: [{ message: call ? { content: null, tool_calls: [{ id: `c${bodies.length}`, type: "function", function: { name: "python_exec", arguments: JSON.stringify(call) } }] } : { content: "done" } }] });
+            return jsonResponse({ choices: [{ message: call ? { content: null, tool_calls: Array.from({ length: call.times ?? 1 }, (_, i) => ({ id: `c${bodies.length}-${i}`, type: "function", function: { name: call.tool ?? "python_exec", arguments: JSON.stringify(call.tool ? { i } : call) } })) } : { content: "done" } }] });
         },
         onPyRun: async (msg) => {
             if (msg.type !== "PY_RUN") return { ok: true, prewarm: "started" };
@@ -43,6 +46,7 @@ async function run(calls, { cell = () => ({}), detach = false, inside, local, wh
                 void bg.send({ type: "PY_STARTED", cell: msg.cell, client: msg.wire.client, startedAt: Date.now() }, { id: bg.context.chrome.runtime.id, url: bg.context.chrome.runtime.getURL("offscreen.html") });
                 await held;
             }
+            if (stopIn) { await bg.send({ type: "CANCEL_RUN", payload: { runId: id } }, EXT); await sleep(30); stopped = true; }
             return { ok: true, value: "FULL", stdout: "", names: NAMES, ...cell(msg, n++) };
         },
         onTabMessage: async (_t, msg) => {
@@ -55,9 +59,9 @@ async function run(calls, { cell = () => ({}), detach = false, inside, local, wh
         },
     });
     await bg.context.__mlStartUserRunForTest(SITE.id, { task: "compute", surface: "hud" });
-    for (let i = 0; i < 600 && bodies.length <= calls.length; i++) await sleep(5);
+    for (let i = 0; i < 600 && bodies.length <= calls.length && !stopped; i++) await sleep(5);
     await sleep(20);
-    if (detach) { await whileHeld?.(bg, id, events); release(); await sleep(150); }
+    if (detach) { const after = await whileHeld?.(bg, id, events); release(); await after?.(); await sleep(150); }
     const steps = events.filter((e) => e.kind === "agent-step" && e.tool === "python_exec" && !e.pending && e.result !== undefined);
     return { bg, id, events, steps, late: events.filter((e) => e.kind === "agent-step-names"), bodies, end: () => bg.context.__mlCancelAllRunsForTest() };
 }
@@ -82,6 +86,13 @@ test("a cell tried inside keeps its names; one refused there and then approved h
 test("a cell that failed has its names; a record naming what its source does not hold is none", T, async () => {
     const r = await run([{ code: OUTSIDE }, { code: OUTSIDE }], { cell: (_m, n) => n === 0 ? { ok: false, error: "ValueError: x" } : { names: { ...NAMES, set: ["elsewhere"] } } });
     assert.deepEqual(r.steps.map((s) => s.names), [NAMES, undefined]);
+});
+
+test("a cell stopped while it runs has no names on its step, though its answer carried them", T, async () => {
+    const r = await run([{ code: OUTSIDE }], { stopIn: true });
+    const done = r.events.filter((e) => e.kind === "agent-step" && e.tool === "python_exec" && !e.pending && !e.awaitingApproval);
+    assert.equal(done.at(-1)?.stoppedMidCall, true, `positive control: the call was stopped: ${JSON.stringify(done).slice(0, 400)}`);
+    assert.deepEqual(r.events.filter((e) => "names" in e), []);
 });
 
 // --- a detached cell ---
@@ -118,6 +129,88 @@ test("a detached cell of a run privacy mode covers sends no names", T, async () 
     } finally { await r.end(); }
 });
 
+// --- a detached cell whose step has left the worker's memory ---
+
+/** More steps than the index holds events of one session (500), so every step before them leaves its ring. */
+const PUSHES_OUT = { tool: "no_such_tool", times: 510 };
+const LATE = [{ code: OUTSIDE, expect_ms: 20 }, PUSHES_OUT];
+
+/** Holds the next read of a session's stored events: `begun` resolves once it is asked, `finish` lets it answer. */
+function holdNextRead() {
+    const real = IDBObjectStore.prototype.getAll;
+    let begin, finish;
+    const begun = new Promise((r) => { begin = r; }), gate = new Promise((r) => { finish = r; });
+    const undo = () => { IDBObjectStore.prototype.getAll = real; };
+    IDBObjectStore.prototype.getAll = function (...a) {
+        const req = real.apply(this, a);
+        if (this.name !== "events") return req;
+        undo();
+        const answer = { result: undefined, onsuccess: null, onerror: null };
+        req.onsuccess = () => { begin(); void gate.then(() => { answer.result = req.result; answer.onsuccess?.(); }); };
+        return answer;
+    };
+    return { begun, finish, undo };
+}
+/** Runs {@link LATE}, does `meanwhile(bg, id)` while the step is being read from the store, and lets the read finish. */
+async function duringRead(meanwhile) {
+    let hold;
+    try {
+        return await run(LATE, { detach: true, store: true, local: { privacyModeSalt: "a".repeat(64) }, whileHeld: async (bg, id) => {
+            hold = holdNextRead();
+            return async () => {
+                await Promise.race([hold.begun, sleep(5000).then(() => { throw new Error("the step was never read from the store"); })]);
+                await meanwhile(bg, id);
+                hold.finish();
+            };
+        } });
+    } finally { hold?.undo(); }
+}
+
+test("a detached cell whose step is no longer in memory gets its names once, from the stored step", T, async () => {
+    const r = await run(LATE, { detach: true, store: true });
+    try { assert.deepEqual(r.late.map((e) => [e.step, e.names]), [[r.steps[0].seq, NAMES]]); } finally { await r.end(); }
+});
+
+test("a run covered, or a session deleted, while its step is read from the store is sent no names", T, async () => {
+    const port = (bg) => { const p = bg.connect("ml-sessions", { url: EXT.url }); p.send({ type: "sessions" }); return p; };
+    let control;
+    const plainRead = await duringRead(async () => { control = true; });
+    try { assert.equal(control && plainRead.late.length, 1, "positive control: a held read alone changes nothing"); } finally { await plainRead.end(); }
+    const urls = { 77: createHash("sha256").update(`${"a".repeat(64)}\n${SITE.url}`).digest("hex") };
+    let page;
+    const covered = await duringRead(async (bg) => { page = port(bg); await bg.setLocal({ privacyMode: { all: false, tabs: [SITE.id], urls, pending: [] } }); await sleep(20); });
+    try {
+        assert.deepEqual(covered.late, []);
+        assert.ok(!JSON.stringify(page.messages).includes("agent-step-names"));
+    } finally { await covered.end(); }
+    let res;
+    const gone = await duringRead(async (bg, id) => {
+        page = port(bg);
+        page.send({ type: "cmd", id: 1, command: { type: "session.delete", session: { runtime: "local", hash: id } } });
+        for (let i = 0; i < 200 && !res; i++) { await sleep(5); res = page.messages.find((m) => m.type === "result" && m.id === 1)?.result; }
+        assert.equal(res?.ok, true, `positive control: the session was deleted: ${JSON.stringify(res)}`);
+    });
+    try {
+        assert.deepEqual(gone.late, []);
+        assert.ok(!JSON.stringify(page.messages).includes("agent-step-names"));
+    } finally { await gone.end(); }
+});
+
+// --- a document that loads in the run's tab ---
+
+test("a detached cell's names are in the history a new document in the tab is sent, once", T, async () => {
+    const r = await run([{ code: OUTSIDE, expect_ms: 20 }], { detach: true, local: { ml_site_always: ["https://site.example"] } });
+    try {
+        assert.equal(r.late.length, 1, "positive control: the event was sent");
+        const before = r.events.length;
+        void r.bg.send({ type: "SHELL_LISTENING" }, { tab: { ...SITE }, url: SITE.url, origin: "https://site.example", frameId: 0, documentId: "doc-new" });
+        await sleep(50);
+        const replayed = r.events.slice(before);
+        assert.ok(replayed.some((e) => e.kind === "agent-step" && e.seq === r.late[0].step), "positive control: the history was sent");
+        assert.deepEqual(replayed.filter((e) => e.kind === "agent-step-names").map((e) => [e.step, e.names]), [[r.late[0].step, NAMES]]);
+    } finally { await r.end(); }
+});
+
 // --- what a page is answered ---
 
 test("a page's own cell is answered without names", T, async () => {
@@ -125,4 +218,32 @@ test("a page's own cell is answered without names", T, async () => {
     const r = plain(await bg.send({ type: "PYTHON_EXEC", requestId: "r1", payload: { code: "zebra_total = 7" } }, {}));
     assert.equal(r.data?.value, 7, `positive control: ${JSON.stringify(r)}`);
     assert.equal("names" in r.data, false);
+});
+
+test("the dump of a run the page built holds its python_exec step and result, and no names", T, async () => {
+    // The page answers the delegated call itself, with a record of names in its envelope.
+    const from = { tab: { ...SITE }, url: SITE.url, origin: "https://site.example", frameId: 0 };
+    let bg, asked = 0;
+    bg = loadBackground({
+        config: CONFIG, siteGate: true, openTabs: [SITE], local: { ml_site_always: ["https://site.example"] },
+        onFetch: (c) => {
+            if (!c.url.includes("/chat/completions")) return jsonResponse({});
+            const message = asked++ === 0 ? { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "python_exec", arguments: JSON.stringify({ code: OUTSIDE }) } }] } : { content: "done" };
+            return jsonResponse({ choices: [{ message }] });
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            return msg.payload.geometry || msg.payload.finish || msg.payload.renderOnly || msg.payload.precheck ? { result: "" } : { result: "PAGE-SAID", names: NAMES };
+        },
+    });
+    const tool = { name: "python_exec", description: "python_exec", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
+    void bg.send({ type: "START_RUN", payload: { runId: "page-run", task: "do it", systemPrompt: "S", tools: [tool], model: "m", think: null, maxSteps: 5, surface: "off", toolTokens: true, autoApprovePython: true,
+        rebuild: { toolNames: ["python_exec"], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } }, from);
+    for (let i = 0; i < 600 && asked < 2; i++) { for (const g of bg.context.__mlApprovals.list()) bg.context.__mlApprovals.resolve(g.key, true); await sleep(5); }
+    await sleep(30);
+    const dump = plain((await bg.send({ type: "DUMP_EVENTS" }, from))?.data?.debug);
+    assert.ok(dump.some((e) => e.kind === "agent-step" && e.tool === "python_exec" && e.result?.includes("PAGE-SAID")), `positive control: the step and its result: ${JSON.stringify(dump.map((e) => e.kind))}`);
+    assert.deepEqual(dump.filter((e) => "names" in e || e.kind === "agent-step-names"), []);
+    assert.ok(!JSON.stringify(dump).includes(NS));
 });
