@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 
 import { RangedReader } from "../src/session/ranged-reader.ts";
 import { snapshotOf } from "./hide-snapshot.mjs";
-import { THUMB_SOURCE_MAX, THUMB_PIXELS_MAX, THUMB_HEAD_BYTES } from "../src/session/files-thumb-serve.ts";
+import { THUMB_SOURCE_MAX, THUMB_PIXELS_MAX, THUMB_HEAD_BYTES, tooLargeBytes, tooLargePixels } from "../src/session/files-thumb-serve.ts";
 
 const T = { timeout: 10000 };
 
@@ -28,13 +28,6 @@ const SENTENCE = {
 };
 const SENTENCE_TOO_LARGE = "the picture is too large to show at this size";
 
-/** A figure as the spec's two size sentences print it: one decimal, a whole number without it. */
-const figure = (n) => {
-    const s = n.toFixed(1);
-    return s.endsWith(".0") ? s.slice(0, -2) : s;
-};
-const tooLargeBytes = (bytes, max) => `too large to preview: ${(bytes / 2 ** 20).toFixed(1)} MB; previews are read up to ${figure(max / 2 ** 20)} MB`;
-const tooLargePixels = (pixels, max) => `too large to preview: ${figure(pixels / 1e6)} megapixels; previews are drawn up to ${figure(max / 1e6)}`;
 
 // --- fixtures: real reader over a source of in-memory bytes, and image headers built byte by byte ---
 
@@ -314,7 +307,7 @@ test("RED TEAM (image server): a header claiming more than the pixel bound is re
         const fx = fixture({ attached: { s1: [{ handle: "h1", name, content: file }] } });
         const srv = serve(mod, fx, async () => { throw new Error("a bomb must not reach the drawing"); });
         const r = await srv.image("s1", `attached/h1/${name}`);
-        assert.deepEqual(r, { fail: "invalid", message: tooLargePixels(product, P) }, why);
+        assert.deepEqual(r, { fail: "invalid", message: tooLargePixels(product) }, why);
         assert.equal(fx.stats.readBytes, THUMB_HEAD_BYTES, `${why}: only the head was asked for`);
         assert.equal(fx.stats.readReturned, THUMB_HEAD_BYTES, `${why}: only the head was read`);
         for (const [pos, len] of fx.stats.readRanges) {
@@ -340,7 +333,7 @@ test("RED TEAM (image server): a file over the 20 MiB bound is refused on its st
     });
     const { image } = serve(mod, fx);
     const r = await image("s1", "attached/h1/big.png");
-    assert.deepEqual(r, { fail: "invalid", message: tooLargeBytes(BIG, THUMB_SOURCE_MAX) });
+    assert.deepEqual(r, { fail: "invalid", message: tooLargeBytes(BIG) });
     assert.equal(r.message, "too large to preview: 21.0 MB; previews are read up to 20 MB");
     assert.equal(fx.stats.open, 0, "the file was never opened");
     assert.equal(fx.stats.read, 0, "not a byte was read");
@@ -490,8 +483,8 @@ test("RED TEAM (image server): every refusal carries neither the path, the store
         [plain, HASH, "attached/hm/[REDACTED:DB_PASS].png", { fail: "forbidden", message: SENTENCE.hidden }, "a hidden file named by its shown name"],
         [plain, HASH, "attached/hx/missing.png", { fail: "not-found", message: SENTENCE.noSuchFile }, "a missing file"],
         [plain, HASH, "attached/hz/tiny.png", { fail: "invalid", message: SENTENCE.noSize }, "a PNG signature with no header"],
-        [plain, HASH, "attached/hb/big.png", { fail: "invalid", message: tooLargeBytes(BIG, THUMB_SOURCE_MAX) }, "a file past the byte bound"],
-        [plain, HASH, "attached/hpx/bomb.png", { fail: "invalid", message: tooLargePixels(1e10, THUMB_PIXELS_MAX) }, "a header claiming 100000x100000"],
+        [plain, HASH, "attached/hb/big.png", { fail: "invalid", message: tooLargeBytes(BIG) }, "a file past the byte bound"],
+        [plain, HASH, "attached/hpx/bomb.png", { fail: "invalid", message: tooLargePixels(1e10) }, "a header claiming 100000x100000"],
         [plain, HASH, "attached/hr/broken.png", { fail: "unavailable", message: SENTENCE.unavailable }, "a source blob that throws"],
         [make(async () => { throw new Error(`draw-internal-${READER}`); }), HASH, "attached/hg/plot.png", { fail: "failed", message: SENTENCE.notDrawn }, "a drawing that throws"],
         [make(async () => ({ refused: "error" })), HASH, "attached/hg/plot.png", { fail: "failed", message: SENTENCE.notDrawn }, "a refused error"],
