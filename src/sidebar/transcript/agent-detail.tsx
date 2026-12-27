@@ -44,7 +44,7 @@ import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft
 import type { PauseSite } from "../code-block";
 import { AskList, pausedSites } from "./ask-card";
 import { TaskAskStepLines } from "./task-ask-card";
-import { TaskAskDeck } from "./task-ask-deck";
+import { TaskAskDeck, useTaskPauseSites } from "./task-ask-deck";
 import { CrashedTurnEnd } from "./crash-note";
 import { ShCalls } from "./sh-calls";
 import { WhyText } from "../policy-name";
@@ -611,6 +611,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // reads the runtime's index signal, which would otherwise memoize the step on a `st` that is mutated in place.
     const stepRev = rev.value;
     const live = !hash || services().stillLive(hash);
+    const taskPauses = useTaskPauseSites(st, hash, live);
     // THE STEP THE RUN DIED ON: pending here, with nothing on the other side left to finish it. Every cue that means
     // "this is still happening" is then a claim from a clock that stopped — and the step was making three of them in
     // three vocabularies at once, beside a card that already said the run had ended. The amber gate rail, the
@@ -718,8 +719,9 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                             failLine={failLine}
                             ctx={codeCtx} toolsInHead={toolsInHead}
                             failed={stepFailed}
-                            /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`): drawn on python_exec's code. */
-                            pause={pausedSites(st, hash ?? undefined, live)}
+                            /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`), or a task it detached asks
+                               (task-ask-deck.tsx `taskPauseSites`): drawn on python_exec's code. */
+                            pause={[...pausedSites(st, hash ?? undefined, live), ...taskPauses]}
                             /* The names it takes from earlier scripts are not in its text, so they stand under it, in the raw view only. */
                             raw={<><RawArgs args={args || {}} schema={paramSchema} />{st.usesNames?.length ? <RawArgs args={{ usesNames: st.usesNames }} /> : null}</>} rawText={rawArgsText(args || {})} />
                         : null}
