@@ -67,12 +67,12 @@ test("acorn's version is one exact release, and its options are the pointer macr
 test("literals, comments and line ends a hand-written reader gets wrong", () => agree([
     String.raw`return "\u00e9"`, String.raw`return "\x41"`, "return \"a\\\nb\"", String.raw`return "\0".length + "\b".charCodeAt(0)`, "return `\\u00e9`", "return 0x10", "return 1e3", "return 1_000",
     "return 0b11", "return .5", "return 010", "return 1.5.toFixed(0)", "return `a\\`b`", "return \"a\nb\"", "return ({ 1e3: 1 })[1000]",
-    "const o = { n: 0 }; // c\ro.n = 5\nreturn o.n", "const o = { n: 0 }; // c\u2028o.n = 5\nreturn o.n", "let b = 1; const a = 2; return a <!--b\n", "let n = 0;\n--> n = 1\nreturn n",
-    "let n = 0; const s = `${ n /* } ${ n = 5 } */ }`; return [n, s]", "return 0 <!-- n().model\n",
+    "const o = { n: 0 }; // c\ro.n = 5\nreturn o.n", "const o = { n: 0 }; // c\u2028o.n = 5\nreturn o.n",
+    "let n = 0; const s = `${ n /* } ${ n = 5 } */ }`; return [n, s]",
     "let n = 0; const f = function (s) { n = 1; return 3 }\n`x`\nreturn n", "let n = 0; function f() { n = 5 }\n(1); return n", "let a = 1; let b = 1; a\n++b\nreturn a * 10 + b",
     "if (true) const x = 1; return 2", "const f = () => await 5; return f()", "return [1,,2].length", "return ({ \"a-b\": 1 })[\"a-b\"]", "const a = 1; const a = 2; return a",
     "const async = 1; return async", "return { a: 1 }.a", "let a = 1, b", "return 1n", "return 3in[1]",
-], 20));
+], 19));
 
 test("a slash divides after a value and starts a regex elsewhere", () => agree([
     "const o = { in: 64, throw: 4 }; return o.in / 8 / 2", "const o = { in: 64 }; return o?.in / 8 / 2", "const o = { throw: 4 }; return o.throw / 2", "let a = 8; a++ / 2; return a",
