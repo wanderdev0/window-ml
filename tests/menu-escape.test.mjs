@@ -13,6 +13,8 @@ const w = dom.window;
 Object.assign(globalThis, { window: w, document: w.document, getComputedStyle: w.getComputedStyle, HTMLElement: w.HTMLElement, Node: w.Node, Event: w.Event, KeyboardEvent: w.KeyboardEvent, ShadowRoot: w.ShadowRoot, MutationObserver: w.MutationObserver, localStorage: w.localStorage, innerWidth: 1000, innerHeight: 800 });
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+globalThis.requestAnimationFrame = w.requestAnimationFrame.bind(w);
+globalThis.cancelAnimationFrame = w.cancelAnimationFrame.bind(w);
 globalThis.addEventListener = w.addEventListener.bind(w);
 globalThis.removeEventListener = w.removeEventListener.bind(w);
 globalThis.chrome = {
@@ -29,8 +31,8 @@ for (const target of [w.document, w]) {
 }
 
 const { h, render } = createRequire(import.meta.url)("preact");
-const { RowMenu } = await import("../src/chat/row-menu.tsx");
-const { GroupMenuButton } = await import("../src/chat/session-groups-ui.tsx");
+const { RowMenu, RenameDialog } = await import("../src/chat/row-menu.tsx");
+const { GroupMenuButton, GroupDialog, openNewGroup } = await import("../src/chat/session-groups-ui.tsx");
 const { GearMenu } = await import("../src/chat/nav.tsx");
 const { DockFrame } = await import("../src/chat/dock.tsx");
 const { SessionPane } = await import("../src/chat/chat-app.tsx");
@@ -115,6 +117,48 @@ test("the open session's menu hears Escape in the step that draws it", async () 
     const store = new ChatStore(host);
     draw(h(SessionPane, { store, sessionKey: "r:a", narrow: false }));
     await escapeAtOnce({ sel: ".chat-head-menu", show: () => $(".chat-head-more").click() });
+});
+
+// --- a name typed in the step that draws its dialog ---
+
+/** Type into the field as a person does: over what is selected, or at the caret. */
+const type = (field, text) => {
+    field.setRangeText(text, field.selectionStart, field.selectionEnd, "end");
+    field.dispatchEvent(new w.Event("input", { bubbles: true }));
+};
+
+for (const renamed of [false, true]) test(`a session's new name typed at once is the one sent, over ${renamed ? "a name the person gave" : "the model's title"}`, async () => {
+    const sent = [];
+    const store = { send: async (c) => { sent.push(c); return { ok: true }; } };
+    const online = { ...rt, online: true, grants: [{ scope: "drive" }] };
+    draw(h("div", {}, h(RowMenu, { store, s: { ...session, renamed }, rt: online, title: "Old name" }), h(RenameDialog, { store })));
+    $(".chat-row-more").click();
+    await committed();
+    [...document.querySelectorAll('.chat-row-menu [role="menuitem"]')].find((b) => b.textContent.includes("Rename")).click();
+    await committed();
+    const field = $(".chat-dialog-field");
+    sameNode(document.activeElement, field);
+    assert.equal(field.value, renamed ? "Old name" : "");
+    type(field, "New");
+    await settled();
+    type(field, " name");
+    await settled();
+    assert.equal(field.value, "New name");
+    $("form.chat-dialog").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+    await settled();
+    assert.deepEqual(sent.filter((c) => c.type === "session.rename").map((c) => c.title), ["New name"]);
+    sameNode($(".chat-dialog"), null);
+});
+
+test("a group's name typed at once stays whole", async () => {
+    draw(h(GroupDialog, {}));
+    openNewGroup({}, "r:a");
+    await committed();
+    const field = $(".chat-dialog-field");
+    type(field, "New");
+    await settled();
+    type(field, " group");
+    assert.equal(field.value, "New group");
 });
 
 // --- the panels and what is in them ---

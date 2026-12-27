@@ -220,6 +220,12 @@ namespace is recreated, which is how a loss is noticed (`benchLost`).
 
 - **The Python namespace** (`python.run-namespace`, offscreen; `python-worker.ts` `runs` holds the dict): lifetime = the RUN, across its turns. **Lost** at session release, archive or delete (`PY_DELETE_RUN`), at the idle reap (30 min in a turn, `pythonIdleMinutes` between turns; told on the next cell and in the transcript), when its worker dies (kill, crash), and when the offscreen document closes. A turn's end does NOT lose it (`PY_END_TURN`); it drops only the shared `full` worker's dict for the run. A `keep` is turn-bound.
 
+- **The names comparison** (`last` in `name-record.ts`, in the Python worker): each kept namespace's names and object ids as its last
+  cell left them, for `unsure`. Lifetime = the namespace; **lost** with it and with the worker, after which the next
+  cell simply compares nothing. It holds numbers, so it keeps no value alive.
+- **A cell's name record** (`names` on the worker's result): made per cell and dropped in the offscreen document
+  (CELL_FACTS.md, "The names a cell set"). Nothing keeps it yet.
+
 The questions for persisting per run are in the spec's "Python state persists per run".
 
 ## A run's tab id: where it comes back, and who reads it

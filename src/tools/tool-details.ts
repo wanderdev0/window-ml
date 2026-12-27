@@ -33,6 +33,47 @@ export const PYTHON: typeof PYTHON_FULL = {
     verify: "Look at an image result (a chart) before citing it. Default false.",
 };
 
+/** What the short form says of keeping values, in a run a page drives: it has `state` and no names that persist. */
+const EXEC_STATE = "`state` (bare, not `ml.state`) keeps results and helpers for later calls until the page changes; using it asks the user. ";
+
+/** What it says in a run the worker drives, in its place ({@link withJsNames}; docs/spec/ONE_EXECUTOR.md, section 9). */
+const EXEC_NAMES = "Top-level names persist for later calls, as Python's do (`delete name` drops one), but not from a script run in the " +
+    "page's world. ";
+
+/** The details' paragraph on `state`, for a run a page drives. */
+const EXEC_STATE_DETAILS =
+    "`state` keeps values between exec calls on one page: for multi-step work define helpers and stash results " +
+    "ONCE, then reuse them (call 1: `state.rows = [...document.querySelectorAll('tr')].map(...)`; call 2: " +
+    "`state.rows.filter(r => r.total > 100).length`). Write it bare, not `ml.state`. A script that uses it asks the " +
+    "user, even to read it. A navigation or reload empties it. The page's `state` is shared by every run in the tab; " +
+    "a script that runs outside the page's world (the call or the settings ask for `isolated`, it names a pointer or " +
+    "a member the page never has, such as `ml.sh`, or the page is not approved for `window.ml`) gets another one, " +
+    "this run's own. A run with no tab has none, and in the page's world, on a page that blocks `eval`, the bare " +
+    "`state` is not bound.";
+
+/** The details' paragraph on names that persist, in its place in a run the worker drives. */
+const EXEC_NAMES_DETAILS =
+    "Names a script declares at its top level stay for later execs of this run: call 1 `const rows = " +
+    "[...document.querySelectorAll('tr')].map(r => r.innerText)`; call 2 `rows.filter(r => " +
+    "r.includes('total')).length`. Declare a name again to replace it; `delete rows` frees it; what is inside `{ }` " +
+    "is not kept. A read-only exec keeps data, not elements or functions, and one that uses elements or functions " +
+    "from an earlier exec asks the user. An exec that uses an earlier name runs outside the page's world; one that " +
+    "runs in the page's world keeps no names. A navigation or reload drops the names of execs that ran in an " +
+    "isolated world, and the next exec names what is gone. A run with no tab keeps only what read-only execs declare.";
+
+/** A text on exec as a run the worker drives reads it: the two passages on `state` say that names persist instead. */
+const namesFor = (text: string): string => text.replace(EXEC_STATE, () => EXEC_NAMES).replace(EXEC_STATE_DETAILS, () => EXEC_NAMES_DETAILS);
+
+/**
+ * A run's tool definitions with exec's text on `state` replaced by the one on names that persist. Only a run the worker
+ * drives keeps names, so a page-built run reads the text on `state` until the worker takes it over.
+ * @param tools the run's tool definitions, as the model is sent them
+ * @returns the same list, exec's description changed (a copy; the input is not changed)
+ */
+export function withJsNames<T extends { name: string; description: string }>(tools: T[]): T[] {
+    return tools.map((t) => (t.name === "exec" ? { ...t, description: namesFor(t.description) } : t));
+}
+
 /** `exec`'s short form: what to reach for and when; the mechanics are {@link TOOL_DETAILS}.exec. */
 export const EXEC_SHORT = (cap: number, ceiling: number): string =>
     "Escape hatch: run JS in the page, like one console cell. You get back what it console.logs AND its final " +
@@ -44,7 +85,7 @@ export const EXEC_SHORT = (cap: number, ceiling: number): string =>
     "`ml`: `ml.pipe(text, \"grep x | head\")` filters any string; `ml.queryAll('host >>> inner')` pierces shadow " +
     "roots and same-origin iframes; `ml.a11y(el)` gives a control's role, name and the selector for click/type; " +
     "`ml.fetch(url)` reads another URL inline, and re-reading an approved one from a read-only survey is free; " +
-    "`state` (bare, not `ml.state`) keeps results and helpers for later calls until the page changes; using it asks the user. " +
+    EXEC_STATE +
     EXEC_PREFER_TOOL;
 
 /** The last sentence of {@link EXEC_SHORT}: a dedicated tool first. A run that surveys in code swaps it (`withCodeSurvey`). */
@@ -196,14 +237,7 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "it from a read-only survey is then free (cached), like `python_exec` on a Google Sheet. Failures aren't " +
         "cached; `ml.fetch(url, { fresh: true })` skips the cache for a live re-fetch and needs approval, even for a " +
         "cached url.",
-        "`state` keeps values between exec calls on one page: for multi-step work define helpers and stash results " +
-        "ONCE, then reuse them (call 1: `state.rows = [...document.querySelectorAll('tr')].map(...)`; call 2: " +
-        "`state.rows.filter(r => r.total > 100).length`). Write it bare, not `ml.state`. A script that uses it asks the " +
-        "user, even to read it. A navigation or reload empties it. The page's `state` is shared by every run in the tab; " +
-        "a script that runs outside the page's world (the call or the settings ask for `isolated`, it names a pointer or " +
-        "a member the page never has, such as `ml.sh`, or the page is not approved for `window.ml`) gets another one, " +
-        "this run's own. A run with no tab has none, and in the page's world, on a page that blocks `eval`, the bare " +
-        "`state` is not bound.",
+        EXEC_STATE_DETAILS,
     ].join("\n\n"),
     fetch_url: [
         "Also works on pages that block the extension (e.g. raw.githubusercontent.com). GET only: no request body and " +
@@ -310,11 +344,12 @@ export function withToolDetails(toolset: MlTool[]): MlTool[] {
  * The `agent_api_docs({ tool })` section: a split tool's details, for a tool this run has.
  * @param name the tool asked about
  * @param hasTool whether the run has a tool by that name
+ * @param jsNames whether the worker drives the run, so its JavaScript names persist
  * @returns the section, or a line naming the tools that have one
  */
-export function toolDetailsSection(name: string, hasTool: (n: string) => boolean): string {
+export function toolDetailsSection(name: string, hasTool: (n: string) => boolean, jsNames = false): string {
     const have = Object.keys(TOOL_DETAILS).filter((n) => hasTool(n));
     const body = have.includes(name) ? TOOL_DETAILS[name] : undefined;
-    if (body) return `## Tool reference: \`${name}\`\n\n${body}`;
+    if (body) return `## Tool reference: \`${name}\`\n\n${jsNames ? namesFor(body) : body}`;
     return `No tool reference for \`${name}\`.${have.length ? ` These tools have one: ${have.map((n) => `\`${n}\``).join(", ")}.` : ""}`;
 }

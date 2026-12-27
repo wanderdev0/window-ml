@@ -39,7 +39,7 @@ const IDENTITY_FIELDS = ["kind", "id", "ts", "save", "session", "step", "localSt
 
 /** Everything an approval card (a tool gate, or a site's start card) needs to be answered from a phone: never dropped
  *  one at a time. */
-export const CARD_FIELDS: readonly string[] = [...IDENTITY_FIELDS, "awaitingApproval", "arguments", "askWhy", "asks", "argIssues"];
+export const CARD_FIELDS: readonly string[] = [...IDENTITY_FIELDS, "awaitingApproval", "arguments", "askWhy", "usesNames", "asks", "argIssues"];
 
 /** Fields a reader dereferences without a guard, today and in every phone app already installed: reduced to a skeleton
  *  of the same shape rather than removed. */
