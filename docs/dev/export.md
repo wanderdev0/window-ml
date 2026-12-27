@@ -171,6 +171,8 @@ deleted. The export writes a record only when every field of `ExportDeletedFile`
 whole number from 1, `size` a whole number from 0, `at` a time a date can hold, `by` "person"); any other is left out whole,
 never repaired, and with none left the key is absent.
 
+**Schema widening, 2026-12-26 (no version bump).** `askWhy.cause` may be `auto-approval-off`: a `python_exec` cell of a run with auto-approval of Python off, where every cell asks. It was `outside-dialect` before, and `askWhy.bridged` can go with either.
+
 **Schema widening, 2026-12-26 (no version bump).** `session.notes` is new and optional: the lines the worker said about the session (`agent-note`: a write that failed, Python state that was lost, a message that was not sent), each `{ text, at, atStep }`, `atStep` on an agent run only. Absent when there are none. The Markdown/PDF export writes each as a note line: after its step on a run, after the turns that had begun on a chat. The text arrives already masked. `session.notes[].at` is in `VOLATILE_FIELDS`. `tests/session-notes-export.test.mjs`.
 
 **Schema widening, 2026-12-26, kept names (no version bump).** `ExportStep.usesNames` is new and optional: on an `exec` step, the names from earlier execs its script uses, each `{ name, step }`, `step` the `seq` of the step that had last written it (null when unknown). Absent when it uses none and in a session from an older build. The Markdown/PDF export writes them as a note line under the step's heading.

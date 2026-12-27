@@ -1,6 +1,7 @@
 // exec-names-host.test.mjs — names that last across a run's execs, through the real worker on one worker-built run per
 // path (isolated-harness.mjs): the route, the refusals and what the model reads (docs/spec/ONE_EXECUTOR.md section 9).
 
+import { createHash } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
@@ -385,14 +386,14 @@ test("a step's result stays as it was when a later script changes the name it ca
 // --- a script stopped partway ---
 
 /** An exec that waits for good after its first names, detached (late enough that the script has started) and then cancelled;
- *  the scripts after it. */
-const cancelled = (path, js, after, opts = {}) => {
+ *  the scripts after it. `atDetach` runs between the detach and the cancel. */
+const cancelled = (path, js, after, { atDetach, ...opts } = {}) => {
     let task;
     return runOn(path, [
         { name: "exec", args: { js, world: "isolated", expect_ms: 300 } },
         { name: "task", args: () => ({ id: task, op: "cancel" }) },
         ...after.map(iso),
-    ], { ...NONE, ticks: 8000, onStep: (_bg, e) => { task ??= /detached as task (t\w+)/.exec(String(e.result))?.[1]; }, ...opts });
+    ], { ...NONE, ticks: 8000, onStep: (bg, e) => { if (!task && (task = /detached as task (t\w+)/.exec(String(e.result))?.[1])) atDetach?.(bg); }, ...opts });
 };
 
 for (const path of ["userScripts", "cdp"]) {
@@ -403,6 +404,21 @@ for (const path of ["userScripts", "cdp"]) {
         assert.equal(value(results[3]), "undefined");
         const { record } = JSON.parse(JSON.stringify({ record: (await bg.context.chrome.storage.session.get(`ml_js_names:${hash}`))[`ml_js_names:${hash}`] }));
         assert.deepEqual(Object.keys(record.names).sort(), ["done", "got"]);
+    });
+}
+
+for (const path of ["userScripts", "cdp"]) {
+    test(`a script cancelled while privacy mode covers its run by a recorded page alone leaves no name; one whose run is not covered does (${path})`, T, async () => {
+        const salt = "a".repeat(64);
+        const hold = (url) => ({ privacyModeSalt: salt, privacyMode: { all: false, tabs: [77], urls: { 77: createHash("sha256").update(`${salt}\n${url}`).digest("hex") }, pending: [] } });
+        for (const [url, left] of [[SITE_URL, "undefined"], ["https://other.example/x", "object"]]) {
+            const { results } = await cancelled(path, "const got = [1, 2]; await new Promise(() => {})", ["typeof got"], {
+                atDetach: (bg) => bg.setLocal(hold(url)),
+                between: (i, { bg }) => { if (i === 2) bg.setLocal({ privacyMode: { all: false, tabs: [], urls: {}, pending: [] } }); },
+            });
+            assert.match(results[0], /^Detached: exec detached as task t/);
+            assert.equal(value(results[2]), left, `${url}: ${results.join("\n---\n")}`);
+        }
     });
 }
 

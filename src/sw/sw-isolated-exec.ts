@@ -32,6 +32,7 @@ import { siteDecision } from "./sw-site-access";
 import { ISOLATED_KIT_SOURCE } from "../isolated-kit.gen";
 import { ISO_REFUSED, type IsoAnswer } from "./iso-channel";
 import { coveredNow, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
+import { runCovered } from "./run-covered";
 import { execSourceUrl } from "./sw-exec-task";
 import { TURN_STOPPED } from "./sw-call-dispatch";
 import { EXEC_FS_WRITES } from "./sw-current-mounts";
@@ -569,9 +570,10 @@ export async function runIsolatedExec(o: {
     atStop?: (end: () => Promise<void>) => void;
 }): Promise<{ result: string; renderIn: RenderDescriptor; renderOut?: RenderDescriptor }> {
     const renderIn = execIn(o.js, true);
-    // Privacy mode (PRIVACY_MODE.md, gate 4): refused before anything is read for the world or sent to the tab.
+    // Privacy mode (PRIVACY_MODE.md, gate 4), judged by the run and not by its tab alone: refused before anything is read
+    // for the world or sent to the tab.
     const refused = async (): Promise<{ result: string; renderIn: RenderDescriptor } | null> =>
-        await tabCovered(o.tabId) ? { result: privacyRefusal("isolated-exec", { tabId: o.tabId, runId: o.runId }), renderIn } : null;
+        await runCovered(o.runId, o.tabId) ? { result: privacyRefusal("isolated-exec", { tabId: o.tabId, runId: o.runId }), renderIn } : null;
     const before = await refused();
     if (before) return before;
     const b: IsolatedBindings = { reads: o.reads, ...(o.sh && o.serve ? { sh: true } : {}), ...(o.tasks && o.serve ? { tasks: true } : {}), ...(o.fs && o.serve ? { fs: true } : {}), ...(o.view && o.serve ? { view: true } : {}), ...(o.dynamicTools && o.serve ? { dynamicTools: true } : {}) };
@@ -586,10 +588,18 @@ export async function runIsolatedExec(o: {
     const { code, templates } = execSource(o.js, true);
     if (o.names) b.names = o.names;
     const serve = o.reads.some((r) => r.error === undefined) || b.sh || b.tasks || b.fs || b.view || b.dynamicTools ? o.serve : undefined;
+    // Each call the script makes to the worker is judged by the run too, on both routes.
+    const judged = serve && (async (req: unknown): Promise<IsoAnswer> => await runCovered(o.runId, o.tabId) ? { error: PRIVACY_REFUSAL } : serve(req));
+    // A stop's end of the names, judged by the run before the world is asked and before what it answered is kept.
+    const endAtStop = async (end: () => Promise<NamesReport | undefined>): Promise<void> => {
+        if (await runCovered(o.runId, o.tabId)) return;
+        const left = await end();
+        if (left && !await runCovered(o.runId, o.tabId)) await o.onNames?.(left);
+    };
     const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.stopped ? { stopped: o.stopped } : {}),
         // Undefined when the script had ended them itself: its own result brings them.
-        ...(o.atStop ? { onNamesEnd: (end) => o.atStop!(async () => { if (await tabCovered(o.tabId)) return; const r = await end(); if (r) await o.onNames?.(r); }) } : {}) };
-    const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks);
+        ...(o.atStop ? { onNamesEnd: (end) => o.atStop!(() => endAtStop(end)) } : {}) };
+    const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, judged, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, judged, hooks);
     // A tab covered while the world ran: its result is dropped. The script itself is not stopped (a user-scripts world
     // cannot be, from outside; the CDP world ends when gate 2 lets go of the debugger), but nothing it found reaches the run.
     const after = await refused();

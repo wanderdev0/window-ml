@@ -413,7 +413,7 @@ function waitAsTask<R>(o: QueuedCell<R>, me: WaitingCell, lostAt: number | undef
     let cancelled: CellCancelAnswer | null = null;
     let settle!: (out: TaskOutcome) => void;
     const settled = new Promise<TaskOutcome>((done) => { settle = done; });
-    const log = (kind: string, reason: string) => recordRunLog(o.runId, { subsystem: "python", kind, reason, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id: task, behind: me.holder } });
+    const log = (kind: string, reason: "not-run" | "kernel-held" | "kernel-free") => recordRunLog(o.runId, { subsystem: "python", kind, reason, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id: task, behind: me.holder } });
     const notRun = (text: string) => { log("queue-ended", "not-run"); settle({ status: "failed", text, result: null }); };
     const task: string = detachTask(o.runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: Math.min(o.expectMs ?? PY_LEASE_MS, PY_LEASE_MAX_MS), expectMs: o.expectMs, onAsk: onAskOf(o.onAsk), what: firstLine(o.code), queuedBehind: me.holder,
         ...(o.seq !== undefined ? { step: o.seq } : {}), cell: o.code, ref: { kind: "py", cell: o.cell, capMs: clampDetachedMs(capMs) }, exec: {

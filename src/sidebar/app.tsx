@@ -5,6 +5,7 @@
 // render a list ⇄ detail UI. Bundled (Preact + signals) into dist/sidebar.js only
 // — the core primitive stays dependency-free.
 import "./input-mark";   // first: a frame that is never hosted answers the worker's mark too
+import { answerWaits } from "./transcript/answer-hold";
 import { render } from "preact";
 import { useState, useEffect, useRef } from "preact/hooks";
 import type { ElementContext } from "../contract/contract-run";
@@ -13,11 +14,11 @@ import type { InvocationInfo } from "../contract/contract-server";
 import type { MlDebugEvent } from "../contract/contract-debug";
 import { DEFAULT_CONFIG } from "../contract/contract-config";
 import {
-    VISION_KEY, FONT_KEY, WRAP_KEY, LINES_KEY, CODE_THEME_KEY, CODE_THEME_VSCODE_KEY, CODE_THEME_UI_KEY, codeTheme, codeThemeCustom, codeThemeUi, STATS_TOKENS_KEY, STATS_TPS_KEY, OUTMAX_KEY, OUTMAX_DEFAULT, OUTTS_KEY, RESWIN_KEY, RESWIN_PREF_KEY, RESWIN_DEFAULT, VRAMH_KEY, LANE_HIDDEN_KEY, LANE_SCOPE_KEY, SECTIONS_KEY, LANEH_KEY, LANE_H_DEFAULT, SNAPDOT_KEY, PREDICT_KEY, TIMEGRID_KEY, FOCUS_KEY, focusMode,
-    benchOpen, benchDock, viewReturn, markReturn, openBench, BENCH_OPEN_KEY, BENCH_DOCK_KEY, BENCH_H_KEY, BENCH_SPLIT_KEY,
-    prefsSnapshot, restorePrefs,
-    sessionMap, rev, view, config,
-    vramOpen, sidebarOpen, backendError, backendLoading, surface, atBottom, hostTabId } from "./store";
+    CODE_THEME_KEY, CODE_THEME_VSCODE_KEY, CODE_THEME_UI_KEY, codeTheme, codeThemeCustom, codeThemeUi,
+    RESWIN_KEY, FOCUS_KEY, focusMode, benchOpen, benchDock, viewReturn, markReturn, openBench, BENCH_OPEN_KEY,
+    BENCH_DOCK_KEY, prefsRecord, prefsSnapshot, restorePrefs, sessionMap, rev, view, config, vramOpen,
+    sidebarOpen, backendError, backendLoading, surface, atBottom, hostTabId,
+} from "./store";
 import { installTooltipLayer } from "./tooltip-layer";
 import { trackPointer, pointerGone } from "./pointer-gone";
 import { ContextMenu, CursorTipLayer, highlightPos, answerNotTaken } from "./ui-kit";
@@ -30,7 +31,6 @@ import { Composer } from "./transcript/composer";
 import { VramPanel } from "./resource/vram";
 import { chartKey } from "./resource/resource-chart";
 import { keyRelay, VRAM_POLL_MS } from "./resource/panel-state";
-import { VRAM_PALETTE_KEY } from "./palette";
 import { ModelStatusDot } from "./resource/model-status";
 import { fetchModels, pollPs, connectResourceStream, pollBackendHealth, BACKEND_HEALTH_MS } from "./resource/resource-feed";
 import { PythonBench, BenchDrawer, BenchVer } from "./vram-bench";
@@ -337,7 +337,8 @@ function App() {
     const pinBottom = (smooth: boolean) => {
         const el = viewRef.current;
         if (!el) return;
-        if (smooth && el.scrollTo) { pinning.current = true; atBottom.v = true; el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); }
+        // While an approval card waits the follow lands in this same frame, so the card keeps its place.
+        if (smooth && el.scrollTo && !answerWaits(el)) { pinning.current = true; atBottom.v = true; el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); }
         else { pinning.current = false; el.scrollTop = el.scrollHeight; }   // instant (open jump / jsdom)
     };
     const detailKey = v.name === "detail" ? v.hash : "";
@@ -559,7 +560,7 @@ function mount(): void {
     // The snapshot goes out WITH the read: the callback can land after a click, and the restore must not
     // yank that click back (store.ts, the init restore).
     const prefsSnap = prefsSnapshot();
-    chrome.storage.local.get({ [VISION_KEY]: {}, [FONT_KEY]: 1, [WRAP_KEY]: true, [LINES_KEY]: false, [STATS_TOKENS_KEY]: true, [STATS_TPS_KEY]: false, [OUTMAX_KEY]: OUTMAX_DEFAULT, [OUTTS_KEY]: true, [RESWIN_KEY]: 0, [RESWIN_PREF_KEY]: RESWIN_DEFAULT, [VRAMH_KEY]: 0, [LANE_HIDDEN_KEY]: [], [LANE_SCOPE_KEY]: true, [SECTIONS_KEY]: null, [LANEH_KEY]: LANE_H_DEFAULT, [SNAPDOT_KEY]: false, [PREDICT_KEY]: false, [TIMEGRID_KEY]: false, [VRAM_PALETTE_KEY]: "", [FOCUS_KEY]: false, [BENCH_OPEN_KEY]: false, [BENCH_DOCK_KEY]: "drawer", [BENCH_H_KEY]: 280, [BENCH_SPLIT_KEY]: 0, [CODE_THEME_KEY]: DEFAULT_CODE_THEME, [CODE_THEME_VSCODE_KEY]: null, [CODE_THEME_UI_KEY]: true }, (d: any) => {
+    chrome.storage.local.get(prefsRecord(), (d: any) => {
         restorePrefs(d, prefsSnap);
         // The DOM renders whatever value won — the restore's, or the person's mid-read change the restore
         // skipped — so every apply* runs either way and nothing a signal holds goes undrawn.
