@@ -104,7 +104,7 @@ export function approveFilesRule(runId: string, card: FilesRuleCard, p: FilesPro
         outcomes.set(k, { error: /already holds/.test(r.refused) ? full : `Refused: ${r.refused}.` });
         return;
     }
-    recordRunLog(runId, { subsystem: "policy", kind: "added", reason: `${p.effect} ${p.pattern}`, detail: { policy: r.id, effect: p.effect, tool: "propose_files_rule", scope } });
+    recordRunLog(runId, { subsystem: "policy", kind: "added", detail: { policy: r.id, rule: p.pattern, effect: p.effect, tool: "propose_files_rule", scope } });
     outcomes.set(k, { effect: p.effect, pattern: p.pattern, scope });
 }
 

@@ -85,6 +85,12 @@ export function isCellName(s: unknown): s is string {
     return typeof s === "string" && s.length <= CELL_NAME_MAX && NAME_RE.test(s);
 }
 
+/** A marker standing where a name, or a part of one, was masked. */
+const NAME_MARKER = /\[REDACTED:[A-Z0-9_]{1,40}\]/g;
+
+/** Whether a string is a name a STORED fact may carry: a {@link isCellName} name, or one with a marker in place of a masked part. */
+const isStoredName = (s: unknown): s is string => typeof s === "string" && isCellName(s.replace(NAME_MARKER, "x"));
+
 /**
  * How a step's approval reads as what the cell did. `readonly` and `sandbox` ran inside; an approval that let it run
  * ran outside; a refusal, a skip, a cancel, or no approval at all (an argument error) ran none of it.
@@ -172,7 +178,7 @@ function bounded(f: CellFacts): CellFacts {
 const isCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
 
 /**
- * A `cell` object made safe to store, or null when it is not one: every key known and typed, the names identifiers, the
+ * A `cell` object made safe to store, or null when it is not one: every key known and typed, the names identifiers (or a mask's marker in place of one), the
  * lists within their row caps and the whole within {@link CELL_CHARS_MAX}. Nothing is passed through: an unknown key, a
  * wrong type or a field on the wrong language refuses the whole object, so a reader never meets a shape it does not know.
  * @param raw the candidate
@@ -192,7 +198,7 @@ export function sanitizeCellFacts(raw: unknown): CellFacts | null {
         const w = r.why as Record<string, unknown> | null;
         if (!w || typeof w !== "object" || Array.isArray(w) || Object.keys(w).some((k) => k !== "kind" && k !== "name")) return null;
         if (typeof w.kind !== "string" || !KINDS.has(w.kind)) return null;
-        if (w.name !== undefined && !isCellName(w.name)) return null;
+        if (w.name !== undefined && !isStoredName(w.name)) return null;
         out.why = w.name !== undefined ? { kind: w.kind as CellWhyKind, name: w.name as string } : { kind: w.kind as CellWhyKind };
     }
     if (r.steps !== undefined) {
@@ -204,7 +210,7 @@ export function sanitizeCellFacts(raw: unknown): CellFacts | null {
     if (r.stopped !== undefined) {
         const o = r.stopped as Record<string, unknown> | null;
         if (r.lang !== "js" || r.ran !== "inside" || r.realm !== "worker" || !o || typeof o !== "object" || Array.isArray(o) || Object.keys(o).some((k) => k !== "kind" && k !== "name")) return null;
-        if (o.kind !== "budget" || !isCellName(o.name)) return null;
+        if (o.kind !== "budget" || !isStoredName(o.name)) return null;
         out.stopped = { kind: "budget", name: o.name };
     }
     if (r.lifted !== undefined) {
@@ -213,7 +219,7 @@ export function sanitizeCellFacts(raw: unknown): CellFacts | null {
         for (const x of r.lifted as unknown[]) {
             const o = x as Record<string, unknown> | null;
             if (!o || typeof o !== "object" || Array.isArray(o) || Object.keys(o).some((k) => k !== "name" && k !== "calls" && k !== "charged")) return null;
-            if (!isCellName(o.name) || !isCount(o.calls) || !isCount(o.charged)) return null;
+            if (!isStoredName(o.name) || !isCount(o.calls) || !isCount(o.charged)) return null;
             rows.push({ name: o.name, calls: o.calls, charged: o.charged });
         }
         out.lifted = rows;
@@ -224,7 +230,7 @@ export function sanitizeCellFacts(raw: unknown): CellFacts | null {
         for (const x of r.wire as unknown[]) {
             const o = x as Record<string, unknown> | null;
             if (!o || typeof o !== "object" || Array.isArray(o) || Object.keys(o).some((k) => k !== "member" && k !== "calls")) return null;
-            if (!isCellName(o.member) || !isCount(o.calls)) return null;
+            if (!isStoredName(o.member) || !isCount(o.calls)) return null;
             rows.push({ member: o.member, calls: o.calls });
         }
         out.wire = rows;

@@ -6,7 +6,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, agentSay, agentSaySeen, streamConfig, openRun, hoverTip } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, agentSay, agentSaySeen, streamConfig, openRun, hoverTip, untilUnheld } = require("./sidebar-helpers");
 
 // Close every jsdom window after the file — the VRAM panel's setInterval keeps a
 // window's timers alive, which would otherwise hang the runner after all pass.
@@ -448,6 +448,7 @@ test("running footer swaps to 'waiting for your approval' when blocked, and back
     assert.match(note.textContent, /waiting for your approval/i);
 
     // Click Approve → the footer must drop 'blocked' immediately, WITHOUT waiting for the tool's DONE.
+    await untilUnheld(w.shadow);
     w.shadow.querySelector(".astep-approve .appr-btn.yes").click();
     await w.tick();
     note = w.shadow.querySelector(".pending-note");
