@@ -5,6 +5,7 @@ import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";
+import { PLAIN_ORIGIN_MAX } from "../../src/sidebar/transcript/fact-fold.ts";
 
 const ROOT = path.resolve(process.env.E2E_DIST_WEB || "dist-web");
 const CARD = ".astep-approve.ask:not(.leaving)";
@@ -87,6 +88,27 @@ for (const [where, detached] of [["a running step's card", false], ["the card of
         } finally { await page.close(); }
     });
 }
+
+test("at 280 px the longest origin that folds its host stands on one line, and one character more keeps the host's row", async () => {
+    for (const [detached, more] of [[false, 0], [false, 1], [true, 0]]) {
+        const host = `${"a".repeat(PLAIN_ORIGIN_MAX + more - "https://.com".length)}.com`, url = `https://${host}/a?b=c`;
+        const { page, card } = await waiting({ width: 280, height: 700 }, detached, { ...FACTS, url, host, effects: [{ op: "read", res: { kind: "net", host } }] });
+        try {
+            const facts = card.locator(".ask-facts").first();
+            await expect(facts.locator("dt")).toHaveText(more ? ["GET", "host"] : ["GET"]);
+            const lines = await facts.locator("dd").first().evaluate((dd, n) => {
+                const w = document.createTreeWalker(dd, NodeFilter.SHOW_TEXT), tops = new Set();
+                for (let left = n, t; left > 0 && (t = w.nextNode()); left -= t.length) {
+                    const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, Math.min(left, t.length));
+                    for (const b of r.getClientRects()) tops.add(Math.round(b.top));
+                }
+                return tops.size;
+            }, `https://${host}`.length);
+            if (process.env.DETAILS_SHOTS) { console.log("origin", detached, more, lines); await card.screenshot({ path: `${process.env.DETAILS_SHOTS}/w280-${detached}-${more}.png` }); }
+            if (!more) expect(lines, "the origin's lines").toBe(1);
+        } finally { await page.close(); }
+    }
+});
 
 test("in a transcript scrolled up, opening Details moves the answers: they are held, then the person scrolls to them and one press answers", async () => {
     const { page, card } = await waiting({ width: 1280, height: 800 }, false);

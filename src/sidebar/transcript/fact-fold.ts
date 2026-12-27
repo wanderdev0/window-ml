@@ -2,9 +2,11 @@
 
 import type { ShCardLine } from "../../shell/sh-call";
 
-/** The longest `https://host`, in characters, that stands whole on the address's first line beside "GET" on a phone 320 px
- *  wide; past it the address can break inside its host, and the host keeps a row of its own. */
-export const PLAIN_ORIGIN_MAX = 27;
+/** The longest `https://host`, in characters, that stands whole on the address's first line; past it the address can break
+ *  inside its host, and the host keeps a row of its own. Measured beside GET, the one method a fetch's ask has, on the chat
+ *  page 280 px wide, the narrowest of the three: the side panel dragged to its least (280 px, its tab included) holds 24,
+ *  the corner card at its least (260 px) 29. */
+export const PLAIN_ORIGIN_MAX = 21;
 
 /** An address part that can be read as another host: a userinfo mark, a second `//`, a backslash, or their escapes. */
 const SECOND_HOST = /[@\\]|\/\/|%(?:2f|40|5c|3a)/i;
@@ -66,7 +68,7 @@ export function foldFacts(kind: string, facts: Readonly<Record<string, unknown>>
         let line: ShCardLine | null = null, fold = false;
         if (name === "url" || name === "method") continue;
         else if (name === "kind") fold = v === "fetch";
-        else if (name === "host") fold = !stranger && addressSaysHost(url, v);
+        else if (name === "host") fold = !stranger && method === "GET" && addressSaysHost(url, v);
         else if (name === "credentials") { fold = v === false; if (v === true) line = said("Uses your sign-in on this site"); }
         else if (name === "rendered") { fold = v === false; if (v === true) line = said(`Opens the page in a tab${f.interactive === true ? " and acts in it" : ""}`); }
         else if (name === "interactive") { fold = v === false; if (v === true && f.rendered === true) continue; }

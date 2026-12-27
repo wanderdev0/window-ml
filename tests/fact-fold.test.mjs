@@ -83,6 +83,7 @@ test("without a method or an address the line can be made of, every fact keeps i
 
 test("another method is the line's own", () => {
     assert.deepEqual(foldFacts("fetch", facts({ method: "POST" })).shown[0], { label: "POST", value: URL_ });
+    assert.equal(row(foldFacts("fetch", facts({ method: "POST" })).shown, "host").value, "example.com");   // the limit was measured beside GET
 });
 
 test("any other kind of ask keeps every row", () => {
@@ -93,7 +94,7 @@ test("any other kind of ask keeps every row", () => {
 
 test("the host is folded only behind an address that says it plainly", () => {
     const long = (n) => `https://${"a".repeat(n - "https://.com".length)}.com`;   // an origin of n characters
-    for (const u of ["https://example.com/", "http://example.com/a/b", "https://a-b.example.com/x?y=1#z", "http://127.0.0.1/", `${long(PLAIN_ORIGIN_MAX)}/`, `https://example.com/${"a".repeat(3000)}`]) assert.equal(addressSaysHost(u, new URL(u).hostname), true, u);
+    for (const u of ["https://example.com/", "http://example.com/a/b", "https://a-b.sub.com/x?y=1#z", "http://127.0.0.1/", `${long(PLAIN_ORIGIN_MAX)}/`, `https://example.com/${"a".repeat(3000)}`]) assert.equal(addressSaysHost(u, new URL(u).hostname), true, u);
     for (const u of [
         "https://user@example.com/", "https://user:pw@example.com/", "https://other.example@example.com/", "https://example.com:8443/",
         "https://example.com./", "https://xn--exmple-cua.com/", "https://sub.xn--p1ai/", "https://exämple.com/", "https://EXAMPLE.com/", "http://[::1]/",
