@@ -1,7 +1,7 @@
 // Which facts of a fetch's card stay in sight and which its closed "Details" holds (src/sidebar/transcript/fact-fold.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { foldFacts, addressSaysHost, PLAIN_ADDRESS_MAX } from "../src/sidebar/transcript/fact-fold.ts";
+import { foldFacts, addressSaysHost, PLAIN_ORIGIN_MAX } from "../src/sidebar/transcript/fact-fold.ts";
 import { fetchFacts } from "../src/sw/sw-policies.ts";
 
 const URL_ = "https://example.com/a?b=c";
@@ -73,14 +73,14 @@ test("any other kind of ask keeps every row", () => {
 // --- the host ---
 
 test("the host is folded only behind an address that says it plainly", () => {
-    const pad = (n) => "https://example.com/".padEnd(n, "a");
-    for (const u of ["https://example.com/", "http://example.com/a/b", "https://a-b.example.com/x?y=1#z", "http://127.0.0.1/", pad(PLAIN_ADDRESS_MAX)]) assert.equal(addressSaysHost(u, new URL(u).hostname), true, u);
+    const long = (n) => `https://${"a".repeat(n - "https://.com".length)}.com`;   // an origin of n characters
+    for (const u of ["https://example.com/", "http://example.com/a/b", "https://a-b.example.com/x?y=1#z", "http://127.0.0.1/", `${long(PLAIN_ORIGIN_MAX)}/`, `https://example.com/${"a".repeat(3000)}`]) assert.equal(addressSaysHost(u, new URL(u).hostname), true, u);
     for (const u of [
         "https://user@example.com/", "https://user:pw@example.com/", "https://other.example@example.com/", "https://example.com:8443/",
         "https://example.com./", "https://xn--exmple-cua.com/", "https://sub.xn--p1ai/", "https://exämple.com/", "https://EXAMPLE.com/", "http://[::1]/",
         "https://example.com/@other.example", "https://example.com/%40other", "https://example.com/%2F%2Fother", "https://example.com//other.example/",
         "https://example.com/?u=https://other.example", "https://example.com/?u=https%3A", "https://example.com/\\other", "https://example.com/a b", "https://example.com/\u202Ea",
-        pad(PLAIN_ADDRESS_MAX + 1),
+        `${long(PLAIN_ORIGIN_MAX + 1)}/`,
     ]) assert.equal(addressSaysHost(u, new URL(u).hostname), false, u);
     for (const h of ["other.example", "example.com.", "EXAMPLE.com", "", null, undefined, ["example.com"]]) assert.equal(addressSaysHost("https://example.com/", h), false, String(h));
 });

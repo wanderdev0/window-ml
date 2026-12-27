@@ -2,8 +2,9 @@
 
 import type { ShCardLine } from "../../shell/sh-call";
 
-/** The longest address, in characters, that says its host plainly by itself; past it the host keeps a row of its own. */
-export const PLAIN_ADDRESS_MAX = 48;
+/** The longest `https://host`, in characters, that stands whole on the address's first line beside "GET" on a phone 320 px
+ *  wide; past it the address can break inside its host, and the host keeps a row of its own. */
+export const PLAIN_ORIGIN_MAX = 27;
 
 /** An address part that can be read as another host: a userinfo mark, a second `//`, a backslash, or their escapes. */
 const SECOND_HOST = /[@\\]|\/\/|%(?:2f|40|5c|3a)/i;
@@ -19,15 +20,18 @@ function hostOf(url: string): string | null {
 /**
  * Whether the visible address says its host by itself, so a row repeating the host adds nothing. Only the plainest
  * address does: printable ASCII, the host written right after the scheme and followed by the path, no port, no userinfo,
- * no `xn--` label, no trailing dot, nothing after the host that can be read as a second one, and short.
+ * no `xn--` label, no trailing dot, nothing after the host that can be read as a second one, and a host short enough to
+ * stand on one line.
  * @param url the address as the card shows it
  * @param host the host the facts name
  */
 export function addressSaysHost(url: string, host: unknown): boolean {
     if (typeof host !== "string" || !/^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(host) || host !== hostOf(url)) return false;
-    if (host.split(".").some((l) => l.startsWith("xn--")) || url.length > PLAIN_ADDRESS_MAX || !/^[!-~]+$/.test(url)) return false;
-    const rest = [`https://${host}`, `http://${host}`].filter((p) => url.startsWith(p)).map((p) => url.slice(p.length))[0];
-    return rest !== undefined && /^([/?#]|$)/.test(rest) && !SECOND_HOST.test(rest);
+    if (host.split(".").some((l) => l.startsWith("xn--")) || !/^[!-~]+$/.test(url)) return false;
+    const origin = [`https://${host}`, `http://${host}`].find((o) => url.startsWith(o));
+    if (origin === undefined || origin.length > PLAIN_ORIGIN_MAX) return false;
+    const rest = url.slice(origin.length);
+    return /^([/?#]|$)/.test(rest) && !SECOND_HOST.test(rest);
 }
 
 /** Whether effects say only "reads this address's host", which the visible line already says. */
