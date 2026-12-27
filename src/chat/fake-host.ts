@@ -16,7 +16,7 @@ import { capTitle } from "../session/session-title";
 import { b64Bytes, checkFilesField, frameFiles, isPdfFile, type FramedFile } from "../attached-files";
 import type { PromptDisplay, SentFile } from "../contract/contract-run";
 import type { DeletedFile } from "../pointers/file-pointer";
-import { holds } from "./grants";
+import { mayCommand } from "./grants";
 import { fakePng } from "./fake-png";
 import { MANAGE_SENTENCE, isAgentPath, isAttachedFilePath } from "../session/files-manage";
 import { READ_SENTENCE, isReadRange, tellsMasked } from "../session/files-read";
@@ -843,7 +843,8 @@ export class FakeHost implements SessionHost {
         if (!rt.online) return fail("unavailable", `${rt.name} is offline`);
         const key = "session" in c && c.session ? sessionKey(c.session) : undefined;
         const h = key ? this.held.get(key) : undefined;
-        if (!holds(rt, COMMAND_SCOPE[c.type], key ? { key, summary: h?.summary } : undefined, this.self)) return fail("forbidden", `this device may not ${c.type} on ${rt.name}`);
+        // An approval's answer is refused in the runtime's words (hub-runtime.ts).
+        if (!mayCommand(rt, c.type, key ? { key, summary: h?.summary } : undefined, this.self)) return fail("forbidden", c.type === "approval.answer" ? `${c.type} needs \`${COMMAND_SCOPE[c.type]}\`` : `this device may not ${c.type} on ${rt.name}`);
         const custom = (this.handlers as Record<string, ((x: Command) => CommandResult<Command["type"]> | undefined) | undefined>)[c.type]?.(c);
         if (custom) return custom;
         const ok = <T>(data: T) => ({ ok: true as const, data }) as CommandResult<Command["type"]>;

@@ -240,3 +240,19 @@ test("a grant list with no entry that covers the answer reads as mayCommand read
         w.store.dispose();
     }
 });
+
+// --- the fake host refuses an answer this device may not give, as the runtime does ---
+
+test("the fake host refuses an answer without approve in the runtime's words, and the gate stays", async () => {
+    for (const scopes of [["view"], ["view", "drive", "screen"]]) {
+        const w = world({ scopes });
+        const session = { runtime: "lab", hash: w.hash };
+        for (const answer of [{ seq: 1 }, { seq: 1, ask: ASK_ID }, { seq: 7, ask: ASK_ID }]) {
+            const r = await w.host.send({ type: "approval.answer", session, decision: "approve", ...answer });
+            assert.deepEqual(r, { ok: false, error: { code: "forbidden", message: "approval.answer needs `approve`" } });
+        }
+        w.host.setRuntime("lab", { grants: grants("view", "approve") });
+        assert.deepEqual(await w.host.send({ type: "approval.answer", session, seq: 1, decision: "approve" }), { ok: true, data: { resolved: true } }, "the gate was still waiting");
+        w.store.dispose();
+    }
+});
