@@ -161,6 +161,7 @@ test("HUD card: the template's box opens the model's source, and Enter or Escape
     await w.tick();
     sameNodeLoose(w.shadow.querySelector(".tpl-pop"), null);
     assert.equal(approvals().length, 0);
+    await untilUnheld(w.shadow);   // the preview stood over the card: its answers are held again from when it is gone
     key(box, "Escape");
     assert.equal(approvals()[0]?.decision, false, "with the preview closed, Escape is the card's deny again");
 });
