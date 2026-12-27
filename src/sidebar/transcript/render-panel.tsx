@@ -859,7 +859,7 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<
     // carried onto the reflowed text by its tokens. Nothing when it does not fit the code.
     const paused = useMemo(() => {
         const sites = pause ? (Array.isArray(pause) ? pause : [pause]) : [];
-        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...p, ...at }] : []; });
+        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...p, ...at, ...(p.at ? { at: siteInFormatted(d.code, fmt.text, p.at) ?? null } : {}) }] : []; });
     }, [d.code, fmt.text, pause]);
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
