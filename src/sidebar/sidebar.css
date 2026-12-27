@@ -5596,10 +5596,10 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-outwrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .task-out-head { display: flex; align-items: center; gap: 6px; }
 .task-out-head .task-detail-h { flex: 1 1 auto; margin: 0; }
-.task-out-times { margin: 0; }
-.task-out-find { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--fg-dim); cursor: pointer; }
-.task-out-find svg { width: 15px; height: 15px; }
-.task-out-find[aria-expanded="true"], .task-out-find:focus-visible { background: var(--panel-2); color: var(--fg); }
+/* The icon buttons of the output's head: line times, find, and on a phone the one that opens the pane. */
+.task-out-btn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--fg-dim); cursor: pointer; }
+.task-out-btn svg { width: 15px; height: 15px; }
+.task-out-btn[aria-expanded="true"], .task-out-btn:focus-visible { background: var(--panel-2); color: var(--fg); }
 /* The find bar takes a line of its own here, so it never stands over the output or the two controls. */
 .task-outwrap > .r-find { position: static; flex-wrap: wrap; justify-content: flex-end; }
 .task-outwrap > .r-find .r-find-q { flex: 1 1 90px; min-width: 0; }
@@ -5620,8 +5620,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-out-note { white-space: normal; font-family: inherit; color: var(--fg-dim); max-height: none; background: var(--panel-2); border-radius: 6px; }
 /* A finger: every control of the output is 44px. */
 @media (pointer: coarse) {
-    .task-out-find { width: 44px; height: 44px; }
-    .task-out-times { min-height: 44px; padding: 0 12px; }
+    .task-out-btn { width: 44px; height: 44px; }
     .task-outwrap > .r-find button { min-width: 44px; min-height: 44px; }
     /* Two rows: the query across the first, the controls under it. Beside five 44px buttons it has no width. */
     .task-outwrap > .r-find .r-find-q { min-height: 44px; flex-basis: 100%; }

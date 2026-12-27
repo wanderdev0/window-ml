@@ -18,6 +18,7 @@ const L = await import("../src/chat/task-list.tsx");
 const K = await import("../src/chat/keep-place.ts");
 const SV = await import("../src/sidebar/services.ts");
 const ST = await import("../src/sidebar/store.ts");
+const UK = await import("../src/sidebar/ui-kit.tsx");
 
 const NOW = 1_795_100_000_000;
 const KEY = "laptop:3f9a0c21";
@@ -268,6 +269,36 @@ test("output find: the times are not searched, and the current match stays it wh
         await t.tick(1000);
         assert.equal(counted(), "1 of 3", "x3's is gone: the next one");
     } finally { t.end(); }
+});
+
+// --- the two controls ---
+
+test("line times: an icon button the find's size, with its name, pressed state and tooltip", async () => {
+    await draw({ kind: "text", text: "one\ntwo", marks: [[0, NOW]] });
+    try {
+        const t = times(), find = root().querySelector(".task-out-find");
+        for (const b of [t, find]) {
+            assert.ok(b.classList.contains("hbtn") && b.classList.contains("task-out-btn"), b.className);
+            assert.equal(b.textContent, "", "an icon and no word");
+            assert.ok(b.querySelector("svg"));
+        }
+        const tip = async () => {
+            await act(async () => { t.dispatchEvent(new window.MouseEvent("pointermove", { bubbles: true })); });
+            const text = UK.cursorTip.value?.text ?? "";
+            UK.cursorTip.value = null;
+            return text;
+        };
+        const drawn = () => t.querySelector("svg").innerHTML;
+        const on = drawn();
+        assert.equal(t.getAttribute("aria-pressed"), "true");
+        assert.equal(t.getAttribute("aria-label"), "Hide the time each line was printed");
+        assert.match(await tip(), /Click to hide it/);
+        await act(async () => { t.click(); });
+        assert.equal(t.getAttribute("aria-pressed"), "false");
+        assert.equal(t.getAttribute("aria-label"), "Show the time each line was printed");
+        assert.match(await tip(), /Click to show/);
+        assert.notEqual(drawn(), on, "the glyph says it is off too");
+    } finally { ST.showOutTimes.value = true; render(null, root()); }
 });
 
 // --- finding a line again in replaced output ---

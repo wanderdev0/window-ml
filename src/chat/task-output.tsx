@@ -3,7 +3,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { readMarks, type TimeMark } from "../agent/kept-output";
 import { TaskTailText, type TaskRow, type TaskTailAnswer } from "../contract";
-import { IconEye, IconEyeOff, IconSearch } from "../sidebar/icons";
+import { IconSearch, IconTimer } from "../sidebar/icons";
 import { services } from "../sidebar/services";
 import { codeLineNumbers, OUTTS_KEY, showOutTimes } from "../sidebar/store";
 import { revealSideways, TimedOutput, useFind } from "../sidebar/transcript/render-panel";
@@ -144,15 +144,14 @@ export function OutputText({ text, marks, earlier = false, follow }: { text: str
             <div class="task-out-head">
                 <h4 class="task-detail-h">Output</h4>
                 {marks ? (
-                    <button type="button" class="tt bench-times task-out-times" aria-pressed={times}
+                    <button type="button" class="tt hbtn task-out-btn task-out-times" aria-pressed={times}
                         aria-label={times ? "Hide the time each line was printed" : "Show the time each line was printed"}
                         {...cursorTipOn(times ? "The time each line was **printed**. Click to hide it." : "Timestamps are **hidden**. Click to show when each line was printed.")}
                         onClick={() => { cursorTip.value = null; showOutTimes.value = !times; services().savePref(OUTTS_KEY, !times); }}>
-                        <span class="bench-times-icon" aria-hidden="true">{times ? <IconEye /> : <IconEyeOff />}</span>
-                        timestamps
+                        <IconTimer off={!times} />
                     </button>
                 ) : null}
-                <button type="button" class="tt hbtn task-out-find" aria-label="Find in output" aria-expanded={find.findOpen}
+                <button type="button" class="tt hbtn task-out-btn task-out-find" aria-label="Find in output" aria-expanded={find.findOpen}
                     {...cursorTipOn("Find in this output")} onClick={() => { cursorTip.value = null; if (find.findOpen) closeFind(); else find.open(); }}><IconSearch /></button>
             </div>
             {find.bar}
