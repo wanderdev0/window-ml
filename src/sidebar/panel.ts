@@ -108,7 +108,7 @@ window.addEventListener("message", (e: MessageEvent) => {
         for (const evt of queue.splice(0)) frame.contentWindow?.postMessage({ __mlDebug: evt }, "*");
         return;
     }
-    if (typeof d.__mlLightbox === "string") { showLightbox(d.__mlLightbox); return; }
+    if (typeof d.__mlLightbox === "string") { showLightbox(d.__mlLightbox, (m) => frame.contentWindow?.postMessage(m, "*")); return; }
     relayAppToWorker(d, tabId, "devtools", (m) => frame.contentWindow?.postMessage(m, "*"));
 });
 

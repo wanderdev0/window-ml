@@ -155,7 +155,7 @@ test("HOST: a pointer inside the template means no rewrite: original syntax erro
     }
     assert.equal(firstLine(results[3]), "1", "a pointer inside the template must not have run the script");
     const execCards = cards.filter((c) => c.tool === "exec");
-    assert.match(execCards[1].renderIn.text, /ml\.dereference\("@tool:[0-9a-f]{7}"\)/, "the card shows the expanded pointer inside the untouched script");
+    assert.equal(execCards[1].renderIn.text, execCards[1].arguments.js, "the card shows the script as written, the pointer inside the template unexpanded");
     assert.equal(execCards[1].renderIn.templates, undefined);
 });
 
@@ -646,18 +646,18 @@ test("RED TEAM: a local ml shadowing ours gets the template as a string, the sam
 // --- row 11: a pointer inside the template: no rewrite; a pointer outside keeps its place ---
 
 // guards: src/sw/exec-source.ts execSource (expansion overlapping a template range; `place` moves marks)
-test("RED TEAM: a pointer inside the template range stops the rewrite; the expanded script is the original error", () => {
+test("RED TEAM: a pointer inside the template range stops the rewrite; the script stays as written with its original error", () => {
     const inner = `ml.view.compile(() => <Text>{@tool:abc1234}</Text>, t)`;
     const s = execSource(inner, true);
     assert.deepEqual(s.templates, []);
-    assert.equal(s.code, `ml.view.compile(() => <Text>{ml.dereference("@tool:abc1234")}</Text>, t)`);
-    assert.equal(s.expansions.length, 1);
-    assert.deepEqual(s.code.slice(s.expansions[0].start, s.expansions[0].end), `ml.dereference("@tool:abc1234")`);
+    assert.equal(s.code, inner, "the pointer inside the template is left as written and the script is not rewritten");
+    assert.deepEqual(s.expansions, []);
     syntaxError(s.code);
     const attr = `ml.view.compile(() => <Text title={@tool:abc1234}>a</Text>, t)`;
     const a = execSource(attr, true);
     assert.deepEqual(a.templates, []);
-    assert.equal(a.code, `ml.view.compile(() => <Text title={ml.dereference("@tool:abc1234")}>a</Text>, t)`);
+    assert.equal(a.code, attr);
+    assert.deepEqual(a.expansions, []);
     syntaxError(a.code);
 });
 
@@ -822,12 +822,12 @@ test("RED TEAM: HTML-like comments — the rewrite and the macro read the script
     assertHandQuotedParity(`--> note\nml.view.compile(${T}, @tool:abc1234)`, `--> note\nml.view.compile(${literalOf(T)}, @tool:abc1234)`);
     assertHandQuotedParity(`<!-- @tool:abc1234\nml.view.compile(${T}, t)`, `<!-- @tool:abc1234\nml.view.compile(${literalOf(T)}, t)`);
     assertHandQuotedParity(`const a = 1; <!-- @tool:abc1234\nml.view.compile(${T}, t)`, `const a = 1; <!-- @tool:abc1234\nml.view.compile(${literalOf(T)}, t)`);
-    // a whole line the parser reads as one comment: no rewrite; the pointer is the macro's expansion inside that comment, and the line runs nothing
+    // a whole line the parser reads as one comment: no rewrite, and the pointer inside the comment is not expanded either
     const same = `<!-- ml.view.compile(${T}, t); const y = @tool:abc1234;`;
     const s = execSource(same, true);
     assert.deepEqual(s.templates, []);
-    assert.equal(s.code, expandPointers(same).code, "the whole line is a comment to acorn: the pointer is expanded where the macro sees it");
-    assert.equal(s.expansions.length, 1);
+    assert.equal(s.code, same, "the whole line is a comment to acorn: nothing to rewrite and nothing to expand");
+    assert.equal(s.expansions.length, 0);
     assert.doesNotThrow(() => vm.runInNewContext(s.code, { ml: { dereference() { throw new Error("the comment line ran"); } } }), "V8 runs no statement of the comment line");
     // a close marker at the start of a line is a comment to the parser: unchanged, and the macro expands nothing
     unchanged(`--> ml.view.compile(${T}, t)`);

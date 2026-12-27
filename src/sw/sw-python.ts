@@ -241,6 +241,9 @@ export interface PythonCaller {
     inside?: boolean;
     /** The caller's record of page tool answers cut before the cell received them (page-tool-text.ts), kept on its wire client. */
     cuts?: import("./page-tool-text").AnswerCuts;
+    /** The compiles of the step the cell runs in, kept on its wire client: what gives it `ml.view.compile` (sw-ml-view.ts).
+     *  Set only by worker code. */
+    views?: import("../readonly-exec/policy").SurveyViewHost;
     /** Told, once the cell has answered, what the worker saw of it: the `ml` members it called over the wire and whether
      *  it set the outside mark. For the cell's recorded facts (docs/spec/CELL_FACTS.md); set only by worker code, and
      *  never read by a decision. */
@@ -421,7 +424,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     const deadline = limitMs === undefined ? undefined : { at: Date.now() + limitMs, limitMs };
     // What a cell inside the dialect changes in `ml.vars` waits here: a cell refused part way is run again once approved.
     const vars = !complete && !outside && caller.wireRun ? new VarsBuffer() : undefined;
-    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", ...(vars ? { vars } : {}), tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}), ...(cell ? { waits: true } : {}) });
+    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", ...(vars ? { vars } : {}), tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(caller.views ? { views: caller.views } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}), ...(cell ? { waits: true } : {}) });
     if (wire) caller.onWire?.(wire.handle);
     if (wire && vars) vars.id = wire.handle;   // the offscreen document asks by it whether the changes were kept (cell-vars.ts)
     // A KEEP holds a worker-hosted run's sandbox through long idle gaps until the turn ends (py-reap.ts); it is told in

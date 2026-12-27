@@ -272,12 +272,16 @@ const GENRES = {
             "ml-vars-offscreen.test.mjs",
             "ml-vars-life.test.mjs",
             "ml-tasks-wire.test.mjs",
+            "ml-view-wire.test.mjs",
             "set-approval-between-turns.test.mjs",
             "sign-in-docs.test.mjs",
             "task-ask-card-lines.test.mjs",
             "task-ask-card.test.js",
             "task-ask-code-cut.test.mjs",
             "answer-hold.test.mjs",
+            "card-answer-covers.test.mjs",
+            "sidebar-answer-covers.test.js",
+            "shell-viewer-said.test.mjs",
             "task-ask-deck-rules.test.mjs",
             "task-ask-deck.test.js",
             "task-ask-detached-exec.test.mjs",
@@ -373,7 +377,9 @@ const GENRES = {
     readonly: {
         about: "the read-only exec dialect (src/readonly-exec.ts) and the free members a survey calls",
         files: [
+            "current-kept-names.test.mjs",
             "current-page-run.test.mjs",
+            "readonly-charges.test.mjs",
             "readonly-convert.test.mjs",
             "readonly-current.test.mjs",
             "readonly-dates.test.mjs",
@@ -523,6 +529,7 @@ const GENRES = {
     hub: {
         about: "the hub client (src/hub/): HPKE, seals, keyring, pairing, revocation, streams",
         files: [
+            "hub-chat-words.test.mjs",
             "hub-client.test.mjs",
             "hub-connection.test.mjs",
             "hub-host.test.mjs",
@@ -745,6 +752,8 @@ const GENRES = {
         "python-bench-values.test.mjs",
         "python-bench-vars-monitoring.test.mjs",
         "python-cell-names.test.mjs",
+        "python-name-record.test.mjs",
+        "python-name-recorder.test.mjs",
         "python-ctx-slot.test.mjs",
         "python-dialect-buffer-args.test.mjs",
         "python-dialect-callers.test.mjs",

@@ -24,6 +24,7 @@ import { shPut, shRead, shRun, type ShAnswer, type ShCallContext } from "./sw-sh
 import { forCodeError } from "./sw-scrub";
 import { tableMemberFor } from "./sw-ml-table";
 import { fetchMemberFor } from "./sw-ml-fetch";
+import { viewMemberFor } from "./sw-ml-view";
 import { dynamicMemberFor, DYNAMIC_MEMBER } from "./sw-ml-dynamic";
 import { getConfig } from "./sw-llm";
 import { isOffscreenSender } from "./sw-offscreen";
@@ -83,6 +84,9 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null, func
     // ml.dynamicTools: with the function surface on, a full client of a run the worker built (sw-ml-dynamic.ts).
     const dynamic = functionSurface ? dynamicMemberFor(client, meterOf(client).charge!, task) : undefined;
     if (dynamic) out[DYNAMIC_MEMBER] = dynamic;
+    // ml.view.compile: a cell whose step handed its client its views (sw-ml-view.ts), in either realm.
+    const view = viewMemberFor(client, meterOf(client).steps!);
+    if (view) out["view.compile"] = view;
     // ml.tasks: a run the worker built, for code whose opener settles what it read (`WireClient.cell`), or for the
     // read-only try of a cell, which only tails (`triedCell`).
     const cell = client.step && client.cell ? client.cell : triedCell(client);

@@ -57,6 +57,14 @@ const SKELETONS: Record<string, (v: unknown) => unknown> = {
     },
 };
 
+/** A chat's `request` with the person's own message still in it: the last user message, which is what a turn draws. The
+ *  rest is the conversation before it, sent again with every turn. Undefined when it holds no user message. */
+function requestWithWords(v: unknown): unknown {
+    const messages = (v as { messages?: unknown } | null)?.messages;
+    const last = Array.isArray(messages) ? messages.filter((m) => (m as { role?: unknown } | null)?.role === "user").pop() : undefined;
+    return last && { ...(SKELETONS.request(v) as object), messages: [last] };
+}
+
 /** Skeletons that leave something a person decides unanswerable here: the event then says it is answered on the computer. */
 const DECISION_SKELETONS = new Set(["ask"]);
 
@@ -138,11 +146,15 @@ export function fitEvent(ev: MlDebugEvent, maxBytes: number): MlDebugEvent | nul
     const card = new Set(CARD_FIELDS);
     const size = (k: string): number => jsonBytes(out[k]);
     const droppable = Object.keys(out).filter((k) => !card.has(k) && k !== "omitted" && out[k] !== undefined);
-    // Largest first, the text after everything else; ties by name, so the order never depends on how keys were added.
-    droppable.sort((a, b) => Number(TEXT_FIELDS.has(a)) - Number(TEXT_FIELDS.has(b)) || size(b) - size(a) || (a < b ? -1 : a > b ? 1 : 0));
+    // Largest first, then the files sent with a message (`display`), the text after everything else; ties by name, so the
+    // order never depends on how keys were added.
+    droppable.sort((a, b) => Number(TEXT_FIELDS.has(a)) - Number(TEXT_FIELDS.has(b)) || Number(a === "display") - Number(b === "display") || size(b) - size(a) || (a < b ? -1 : a > b ? 1 : 0));
     for (const k of droppable) {
         if (k in SKELETONS) {
-            out[k] = SKELETONS[k](out[k]);
+            const words = k === "request" ? requestWithWords(out[k]) : undefined;
+            // Kept when it fits beside what is never dropped and the files sent with it (`display`), so the words never cost those.
+            const least = { ...Object.fromEntries(Object.entries(out).filter(([f]) => card.has(f) || f === "display")), request: words, omitted: [...omitted, ...droppable] };
+            out[k] = words && jsonBytes(least) <= maxBytes ? words : SKELETONS[k](out[k]);
             if (DECISION_SKELETONS.has(k)) out.approvalOnComputer = true;
         } else delete out[k];
         omitted.push(k);
