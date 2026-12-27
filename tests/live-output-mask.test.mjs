@@ -83,7 +83,7 @@ test("a value longer than either part of the view, and one of several lines, is 
 test("a value whose front the sender left out is not shown by what follows", async () => {
     // guards: with the front gone, as many characters as a value can have are left out of the tail
     only(VALUE);
-    const texts = await live(["x".repeat(14000), [`${VALUE.slice(7)}${"-".repeat(11000)}END`, undefined, 50000]]);
+    const texts = await live(["x".repeat(14000), [`${VALUE.slice(7)}${"-".repeat(11000)}END`, undefined, 50000]], { tool: "slow" });   // no kept start: the tail begins at the skipped text
     assert.match(last(texts), /END$/);
     texts.forEach((x) => clean(x));
     R._setRegistryForTest([]);
