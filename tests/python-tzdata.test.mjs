@@ -195,14 +195,4 @@ test("a cell inside the dialect and a zone by name", { timeout: 120000 }, async 
     };
     assert.deepStrictEqual(await run("1 + 1"), { value: 2 }, "the control: a cell runs inside");
     assert.deepStrictEqual(await run(`from zoneinfo import ZoneInfo\nstr(ZoneInfo("US/Pacific"))`), { refused: "not in dialect: import 'zoneinfo' (line 1)" });
-    // pandas builds the zone itself from a name; which of its routes a cell may take is the dialect's to say.
-    for (const code of [
-        `import pandas as pd\npd.to_datetime(["2026-01-15 12:00"]).tz_localize("US/Pacific").hour.tolist()`,
-        `import pandas as pd\npd.to_datetime(["2026-01-15 12:00"], utc=True).tz_convert("US/Pacific").hour.tolist()`,
-        `import io, pandas as pd\nt = pd.read_csv(io.StringIO("d\\n2026-01-15 12:00"), parse_dates=["d"])\nt["d"].dt.tz_localize("US/Pacific").dt.hour.tolist()`,
-        `import pandas as pd\npd.date_range("2026-01-15 12:00", periods=1, tz="US/Pacific").hour.tolist()`,
-        `import pandas as pd\npd.Timestamp("2026-12-21 11:00", tz="US/Pacific").utcoffset().total_seconds()`,
-        `import pandas as pd\npd.Timestamp("2026-12-21 11:00").tz_localize("US/Pacific").utcoffset().total_seconds()`,
-        `import pandas as pd\npd.Series(pd.to_datetime(["2026-01-15 12:00"])).dt.tz_localize("US/Pacific").dt.hour.tolist()`,
-    ]) t.diagnostic(`${code.split("\n").pop()} => ${JSON.stringify(await run(code))}`);
 });
