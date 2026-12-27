@@ -211,7 +211,9 @@ Controls, 2, taken from the existing bench: tasks that use no survey tool.
 
 ### Repeats
 
-10 per cell, flat. For strong models only, if they land near parity: extend to about 30 and apply a 10-point
+10 per cell, in two halves of 5 (PROPOSED 2026-12-26, for Shane to confirm with the run; before that, 10 flat). A model gets
+the second half only when its two arms are at most 15 points apart in right answers over the headline tasks; the rule and its
+reason are in `tests/e2e/bench/specs/function-surface.bench.ts`. For strong models only, if they land near parity: extend to about 30 and apply a 10-point
 non-inferiority margin on success, tasks as blocks.
 
 ### Outputs
@@ -317,6 +319,7 @@ new path does not build on this one.
 - **(b) Where the exec runs.** `routeExec` (`src/sw/exec-routing.ts`) has no reason for `ml.dynamicTools`.
   - On an approved page the exec runs in the main world: by default when the build's world is `page`, with `world: "page"`, or when no isolated world exists.
   - On an unapproved page it is forced into an isolated world, which has no `dynamicTools` (`ISOLATED_ML_MEMBERS`), or refused when there is none. The router also refuses `SERVER_TOOL_REQUEST` from an unapproved origin (`pageRefusal`).
+  - Since then, an exec that names `ml.dynamicTools` is routed to an isolated world, and refused with no isolated world, as `ml.sh` is. This applies only with the switch on.
 - **(c) Privacy.** The two forms differ.
   - A top-level server call runs with a covered tab: `needsPage` is false for a remote tool (`src/sw/no-tab.ts`).
   - From code the exec is a page tool, so it is refused on a covered tab, and `SERVER_TOOL_REQUEST` from that tab gets the unapproved-origin refusal (`pageRefusal`, `src/sw/sw-site-access.ts`).
@@ -362,7 +365,7 @@ fake (ruling 133). `tests/dynamic-tools-run.test.mjs` pins both in one run.
 4. **Step 2: the offer and the listing, under the switch.**
    - With the switch on, `assembleRun` drops remote tools and handed-over site tools.
    - A listing names only what the run was given, one line per function, with the schema on `.schema`. Each claim has a named row, and the text goes to the coordinator with characters and tokens before the PR.
-   - An exec that names `ml.dynamicTools` is routed to an isolated world, and refused with no isolated world, as `ml.sh` is. This applies only with the switch on.
+   - An exec that names `ml.dynamicTools` is routed to an isolated world, and refused with no isolated world, as `ml.sh` is. This applies only with the switch on. The read-only survey does not answer a script that names `ml.dynamicTools`; it is put to the person. When the setting cannot be read, a script that names `ml.dynamicTools` is treated as if the switch were on. (All built.)
    - **Reserved page key.** The bundle key for page tools is `"@page"` (accepted 2026-12-19): not an identifier, so it is reached by subscript only (`ml.dynamicTools["@page"]`), and not a server id. A server bundle listed under that id is dropped and never shadows it; `"@Page"` and `" @page"` do not alias it; `dir`, `help` and `vars` print the key exactly as code writes it. Each has a row.
    - An upgrade row: a session stored with remote tools offered, resumed with the switch on.
 

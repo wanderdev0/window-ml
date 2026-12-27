@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const CHAT = "chrome-extension://abc/chat.html";
-let stored = {}, win = null, asked = 0;
+let stored = {}, win = null, asked = 0, own = [];
 const area = { get: async (d) => (d && typeof d === "object" && !Array.isArray(d) ? { ...d, ...stored } : { ...stored }), set: async () => {}, remove: async () => {} };
 const on = { addListener() {}, removeListener() {} };
 const storageHears = [];
@@ -12,20 +12,37 @@ const storageHears = [];
 const cover = (tabs) => { const privacyMode = { all: false, tabs, urls: {}, pending: [] }; stored = { privacyMode }; for (const f of storageHears) f({ privacyMode: { newValue: privacyMode } }, "local"); };
 globalThis.chrome = {
     storage: { sync: area, local: area, session: area, onChanged: { ...on, addListener: (f) => storageHears.push(f) } },
-    runtime: { getURL: (p) => `chrome-extension://abc/${p}`, onMessage: on, id: "abc" },
+    runtime: { getURL: (p) => `chrome-extension://abc/${p}`, onMessage: on, id: "abc", ContextType: { TAB: "TAB" }, getContexts: async () => { if (own instanceof Error) throw own; return own; } },
     windows: { getLastFocused: async () => { asked++; if (win instanceof Error) throw win; return win; } },
     tabs: { get: async (id) => win?.tabs?.find((t) => t.id === id), onRemoved: on, onUpdated: on },
 };
 const { focusWhere, userFocusLine } = await import("../src/sw/user-focus.ts");
 const { focusLineFor, namesFocus, withFocus } = await import("../src/sw/sw-focus.ts");
+const { formatRoute } = await import("../src/chat/route.ts");
 const { snapshotCurrent } = await import("../src/agent/current-context.ts");
 
 const at = new Date(2026, 8, 19, 11, 52, 3).getTime();
 const HASH = "5e6f7a80";
+/** The chat page's address for a route, as the page itself writes it. */
+const chatAt = (route) => CHAT + formatRoute(route);
 const snap = () => snapshotCurrent({ run: { id: HASH, model: "m", step: 1, maxSteps: 5, startedTs: 1 }, messages: [{ role: "user", content: "t" }], recorded: [], now: 2 });
 const window_ = (tab, over = {}) => ({ focused: true, incognito: false, tabs: [{ id: 9, active: true, url: "https://other.example/p?token=SECRET", title: "Other", ...tab }], ...over });
 
 // --- one decision, two forms ---
+
+const CHAT_WORDS = { "chat-this-session": "the chat page, reading this conversation", "chat-other": "the chat page, not on this conversation", "other-tab": "another tab" };
+/** The chat page's addresses, each with the place it gives. */
+const CHAT_PAGES = [
+    ["chat, this session", chatAt({ session: `local:${HASH}` }), "chat-this-session"],
+    ["chat, this session's summary", chatAt({ session: `local:${HASH}`, summary: "summary" }), "chat-this-session"],
+    ["chat, a tab of this session's summary", chatAt({ session: `local:${HASH}`, summary: "tasks" }), "chat-this-session"],
+    ["chat, this session under a key that needs encoding", chatAt({ session: `lab/box 2:${HASH}` }), "chat-this-session"],
+    ["chat, another", chatAt({ session: "local:deadbeef" }), "chat-other"],
+    ["chat, no session", CHAT, "chat-other"],
+    ["chat, its search", chatAt({ main: "search" }), "chat-other"],
+    ["chat, an address with a broken escape", `${CHAT}#/s/%E0%A4%A`, "chat-other"],
+    ["an extension page whose name starts like the chat page's", `${CHAT}x#/s/local%3A${HASH}`, "other-tab"],
+];
 
 /** Every focus state: the snapshot, the coarse line (null for none) and the field's value (null for no key). */
 const STATES = [
@@ -33,9 +50,7 @@ const STATES = [
     ["own tab", { browserFocused: true, tab: { tabId: 7, url: "https://a.example/", title: "", incognito: false }, at }, null, null],
     ["away", { browserFocused: false, at }, "away from the browser", "away"],
     ["no tab", { browserFocused: true, at }, "no tab in view", "no-tab"],
-    ["chat, this session", { browserFocused: true, tab: { tabId: 9, url: `${CHAT}#s=local%3A${HASH}`, title: "", incognito: false }, at }, "the chat page, reading this conversation", "chat-this-session"],
-    ["chat, another", { browserFocused: true, tab: { tabId: 9, url: `${CHAT}#s=local%3Adeadbeef`, title: "", incognito: false }, at }, "the chat page, not on this conversation", "chat-other"],
-    ["chat, no session", { browserFocused: true, tab: { tabId: 9, url: CHAT, title: "", incognito: false }, at }, "the chat page, not on this conversation", "chat-other"],
+    ...CHAT_PAGES.map(([name, url, where]) => [name, { browserFocused: true, tab: { tabId: 9, url, title: "", incognito: false }, at }, CHAT_WORDS[where], where]),
     ["another site", { browserFocused: true, tab: { tabId: 9, url: "https://b.example/", title: "B", incognito: false }, at }, "another tab", "other-tab"],
     ["a private window", { browserFocused: true, tab: { tabId: 9, url: "https://b.example/", title: "B", incognito: true }, at }, "another tab", "other-tab"],
     ["a browser page", { browserFocused: true, tab: { tabId: 9, url: "chrome://settings", title: "", incognito: false }, at }, "another tab", "other-tab"],
@@ -88,6 +103,29 @@ test("the run's own tab, the setting off, a covered tab and a browser that does 
     }
     cover([]); win = window_();
     assert.equal((await withFocus(base, HASH, 7, true)).focus.where, "other-tab", "the control: the same tab, uncovered, is told");
+});
+
+// --- a tab whose address the browser withholds ---
+
+test("a tab with no address is looked up among the extension's own pages; when that fails there is no key", async () => {
+    stored = {}; cover([]);
+    const base = snap(), page = (url) => ({ tabId: 9, documentUrl: url });
+    const elsewhere = { tabId: 12, documentUrl: chatAt({ session: `local:${HASH}` }) };
+    for (const [name, list, where, words] of [
+        ["listed, this session", [elsewhere, page(chatAt({ session: `local:${HASH}` }))], "chat-this-session", "the chat page, reading this conversation"],
+        ["listed, another session", [elsewhere, page(chatAt({ session: "local:deadbeef" }))], "chat-other", "the chat page, not on this conversation"],
+        ["answered, and the tab is not listed", [elsewhere], "other-tab", "another tab"],
+        ["the list is refused", new Error("unread"), null, null],
+    ]) {
+        win = window_({ url: undefined, title: undefined }); own = list;
+        assert.deepEqual(await withFocus(base, HASH, 7, true), where ? { ...base, focus: { where } } : base, name);
+        const line = await focusLineFor(HASH, 7, "coarse");
+        if (words) assert.ok(line.startsWith(`user focus: ${words} (as of `), `${name}: ${line}`); else assert.equal(line, null, name);
+    }
+    own = [page(chatAt({ session: `local:${HASH}` }))]; cover([9]);
+    assert.deepEqual(await withFocus(base, HASH, 7, true), base, "a covered tab is no key, whatever the list says");
+    assert.equal(await focusLineFor(HASH, 7, "coarse"), null, "and no line");
+    cover([]); own = [];
 });
 
 // --- a real run: a survey and an approved exec read the same fields ---

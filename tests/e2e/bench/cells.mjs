@@ -134,6 +134,7 @@ export function runConfig(cell, env, dir, extra = {}) {
         // The crash measurement: the arm is read from the cell's define, so run-once can refuse a build that is not it.
         ...(t.crashAt != null ? { crashAt: t.crashAt, crashHint: e.defines?.__CRASH_ERROR_HINT__ === JSON.stringify("on") } : {}),
         ...(t.maxSteps != null ? { maxSteps: t.maxSteps } : {}),
+        ...(e.config ? { config: e.config } : {}),
         ...((e.display ?? t.display) ? { display: e.display ?? t.display } : {}),
         backend: backend && isLocal(env.localModels, backend.model) ? { ...backend, agentStepMaxTokens: BENCH_STEP_MAX_TOKENS } : backend,
         dist: env.dist ?? null,

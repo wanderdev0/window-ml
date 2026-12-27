@@ -7,7 +7,7 @@ import http from "node:http";
 import path from "node:path";
 import { test, expect } from "./fake-log-fixture.mjs";
 import { registerNativeHost, tempProfile, tempWorkspace } from "./native-host.mjs";
-import { HAS_PYODIDE, NO_PYODIDE, WMLHOST, NO_WMLHOST, alive, chatPage, expectNothingRunning, sent, tabRun, taskRows, toolText } from "./background-helpers.mjs";
+import { HAS_PYODIDE, NO_PYODIDE, WMLHOST, NO_WMLHOST, chatPage, expectNothingRunning, markedJob, sent, tabRun, taskRows, toolText } from "./background-helpers.mjs";
 
 /** Output is compared across this long, to tell "stopped growing" from "between two lines": the loops print every 200 ms. */
 const WATCH_MS = 2000;
@@ -83,21 +83,20 @@ test("the composer's Stop on an attached Python cell: it ends at once, is never 
     } finally { await run.end(); }
 });
 
-/** A workspace with a script that writes its own pid and prints for two minutes, and what a run needs to reach it. */
+/** A workspace with a marked job that prints for two minutes, and what a run needs to reach it. */
 function shellJob() {
     const profile = tempProfile(), ws = tempWorkspace();
-    fs.writeFileSync(path.join(ws, "job.sh"), 'echo $$ > pid.txt\ni=0\nwhile [ $i -lt 600 ]; do i=$((i+1)); echo "line $i"; sleep 0.2; done\n');
-    const pid = () => { try { return Number(fs.readFileSync(path.join(ws, "pid.txt"), "utf8")); } catch { return 0; } };
+    const job = markedJob(ws);
     return {
-        pid,
+        ...job,
         options: {
             profile,
             config: { autoApproveReadonly: false, shellEnabled: true, shellRoots: [ws], shellSandbox: true },
             beforeStart: async (ext) => registerNativeHost(profile, ext.extensionId, WMLHOST),
         },
         remove() {
-            // Left running only when the row failed: the pid is the one this test's own script wrote.
-            if (pid() && alive(pid())) process.kill(pid(), "SIGKILL");
+            // Something is left to kill only when the row failed.
+            job.kill();
             fs.rmSync(profile, { recursive: true, force: true });
             fs.rmSync(ws, { recursive: true, force: true });
         },
@@ -109,13 +108,13 @@ test("the composer's Stop on a cell attached to an ml.sh command: the process is
     test.skip(!WMLHOST, NO_WMLHOST);
     test.setTimeout(120_000);
     const job = shellJob();
-    const run = await tabRun([python('await ml.sh.run(["bash", "job.sh"])'), { content: "never reached" }], job.options);
+    const run = await tabRun([python(`await ml.sh.run(${JSON.stringify(job.argv)})`), { content: "never reached" }], job.options);
     const { fake, tasksPage, errors } = run;
     try {
-        await expect.poll(() => job.pid() > 0 && alive(job.pid()), { timeout: 60_000, message: "the command is running" }).toBe(true);
+        await expect.poll(() => job.running(), { timeout: 60_000, message: "the command is running" }).toBe(true);
         const view = await sessionPage(run);
         await view.stop();
-        await expect.poll(() => alive(job.pid()), { timeout: 10_000, message: `process ${job.pid()} is gone from the operating system` }).toBe(false);
+        await expect.poll(() => job.processes(), { timeout: 10_000, message: "no process of the command is left on the operating system" }).toEqual([]);
         await expect(view.chat.locator(".chat-main"), "the turn reads as cancelled").toContainText(/cancelled/i);
         expect(await taskRows(tasksPage), "no task was made of it").toEqual([]);
         expect(fake.calls().length, "the model was asked nothing after Stop").toBe(1);
@@ -268,21 +267,21 @@ test("Stop all with a Python task and a shell task running: both end, the proces
     test.skip(!WMLHOST, NO_WMLHOST);
     test.setTimeout(120_000);
     const job = shellJob();
-    const js = 'try { await ml.sh.run(["bash", "job.sh"], { expectMs: 300 }); return "ENDED"; } catch (e) { return e.code; }';
+    const js = `try { await ml.sh.run(${JSON.stringify(job.argv)}, { expectMs: 300 }); return "ENDED"; } catch (e) { return e.code; }`;
     const run = await tabRun([python(tickLoop(600), 300), { tool: "exec", args: { js } }, { content: "Both are under way." }], job.options);
     const { fake, tasksPage, errors } = run;
     try {
         await expect.poll(() => fake.calls().length, { timeout: 60_000, message: "both detached and the turn ended" }).toBe(3);
         await run.turnOver();
         await expect(tasksPage.locator(".task-row.st-running")).toHaveCount(2);
-        expect(alive(job.pid()), "control: the command is running").toBe(true);
+        expect(job.running(), "control: the command is running").toBe(true);
         await tasksPage.getByRole("button", { name: "Stop all" }).click();
         const confirm = tasksPage.getByRole("alertdialog");
         await expect(confirm).toContainText("Stop 2 running tasks?");
         await expect(confirm).toContainText("1 of them may reset Python");
         await confirm.getByRole("button", { name: /^Stop/ }).click();
         await expect(tasksPage.locator(".task-row.st-cancelled")).toHaveCount(2);
-        await expect.poll(() => alive(job.pid()), { timeout: 10_000, message: `process ${job.pid()} is gone from the operating system` }).toBe(false);
+        await expect.poll(() => job.processes(), { timeout: 10_000, message: "no process of the command is left on the operating system" }).toEqual([]);
         await expectNothingRunning(tasksPage);
         expect(fake.calls().length, "a person's Stop starts no turn").toBe(3);
         expect(errors).toEqual([]);

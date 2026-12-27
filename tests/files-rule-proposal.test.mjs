@@ -110,3 +110,21 @@ test("a literal pattern's metacharacters are escaped for the host's glob; a glob
     assert.deepEqual(F.hostGlobArgs("/w/proj/sub/.env.local", "/w/proj"), { cwd: "/w/proj", pattern: "sub/.env.local" });
     assert.deepEqual(F.hostGlobArgs("/w/proj/*.env", "/w/proj"), { cwd: "/w/proj", pattern: "*.env" });
 });
+
+// --- the run log's record of an approved rule ---
+
+test("an approved files rule's record holds the pattern in detail, a registered value masked, and no reason", async () => {
+    const { approveFilesRule } = await import("../src/sw/sw-files-proposal.ts");
+    const { runLog } = await import("../src/sw/sw-run-log.ts");
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const value = "hunter2-Correct-horse", run = "f".repeat(64);
+    _setRegistryForTest([{ name: "DB_PASS", value }]);
+    try {
+        const p = { effect: "hide", pattern: `/files/agent/${value}/.env`, reason: "r" };
+        approveFilesRule(run, F.filesRuleCard(p, { reason: "r", globalFull: false, preview: { paths: [], more: 0, stopped: false } }), p, false);
+        const [rec] = (await runLog.forRun(run)).filter((e) => e.kind === "added");
+        assert.equal(rec.detail.rule, "/files/agent/[REDACTED:DB_PASS]/.env");
+        assert.equal(rec.detail.effect, "hide");
+        assert.ok(!("reason" in rec));
+    } finally { _setRegistryForTest([]); }
+});
