@@ -41,12 +41,16 @@ const taskAskEvent = (hash, ask) => ({ kind: "agent-task-ask", id: hash, ts: Dat
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const ticks = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)); };
+/** The page's clock: stopped, every hold keeps the time it has left however slowly the row runs. Timers go on. */
+const realNow = Date.now;
+const stopClock = () => { const at = realNow(); Date.now = () => at; };
+const startClock = () => { Date.now = realNow; };
 async function until(is, what, ms = 4000) {
-    const end = Date.now() + ms;
+    const end = performance.now() + ms;
     for (;;) {
         await ticks();
         if (is()) return;
-        if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
+        if (performance.now() > end) assert.fail(`timed out waiting for ${what}`);
         await wait(15);
     }
 }
@@ -69,7 +73,7 @@ function quietHost() {
     };
 }
 
-/** The chat page's session pane over a run fed the given events. */
+/** The chat page's session pane over a run fed the given events. The clock stands still from its first draw until `startClock`. */
 async function phone(events, HASH) {
     const { SessionPane } = await import("../src/chat/chat-app.tsx");
     sessionMap.clear();
@@ -83,10 +87,11 @@ async function phone(events, HASH) {
     await ticks();
     const root = document.createElement("div");
     document.body.appendChild(root);
+    stopClock();
     render(h(SessionPane, { store, sessionKey: key, narrow: true }), root);
     await ticks();
     const answers = () => host.sent.filter((c) => c.type === "approval.answer");
-    return { root, answers, cleanup: () => { render(null, root); root.remove(); store.dispose(); } };
+    return { root, answers, cleanup: () => { startClock(); render(null, root); root.remove(); store.dispose(); } };
 }
 
 // guards: on the chat page a deck's first card is held on appearing; a pointer press, a keyboard press and a press begun inside the hold all send nothing, and one press after the hold sends one approval.answer naming the ask.
@@ -112,11 +117,13 @@ test("guards: the chat page holds a deck's first card — Approve and Deny insid
             if (mode === "key") { clickOnly(b, 0); await ticks(); }
             else if (mode === "begun") {
                 b.dispatchEvent(ev("pointerdown", { detail: 1 }));
+                startClock();
                 await until(() => { const c = card().querySelector(sel); return c && isLive(c); }, "the deck card's answers to go live");
                 clickOnly(card().querySelector(sel));
                 await ticks();
             } else { press(b); await ticks(); }
             assert.deepEqual(p.answers(), [], `${mode}: nothing reaches the host inside the hold`);
+            startClock();
             await until(() => { const c = card().querySelector(sel); return c && isLive(c); }, `${mode}: the deck card's answers to go live`);
             press(card().querySelector(sel));
             await until(() => p.answers().length === 1, `${mode}: the answer to reach the host`);
@@ -144,11 +151,13 @@ test("guards: the chat page holds a step's approval card — Approve and Deny in
             if (mode === "key") { clickOnly(b, 0); await ticks(); }
             else if (mode === "begun") {
                 b.dispatchEvent(ev("pointerdown", { detail: 1 }));
+                startClock();
                 await until(() => { const c = card().querySelector(sel); return c && isLive(c); }, "the step card's answers to go live");
                 clickOnly(card().querySelector(sel));
                 await ticks();
             } else { press(b); await ticks(); }
             assert.deepEqual(p.answers(), [], `${mode}: nothing reaches the host inside the hold`);
+            startClock();
             await until(() => { const c = card().querySelector(sel); return c && isLive(c); }, `${mode}: the step card's answers to go live`);
             press(card().querySelector(sel));
             await until(() => p.answers().length === 1, `${mode}: the answer to reach the host`);
@@ -177,12 +186,15 @@ test("guards: on the chat page a step card older than the hold whose buttons mov
         const card = () => p.root.querySelector(".astep-approve:not(.ask)");
         const yes = () => card()?.querySelector(".appr-btn.yes");
         await until(() => yes(), "the step's approval card");
+        startClock();
         await until(() => isLive(yes()), "the answers to go live");
+        stopClock();
         dy = 40;
         await until(() => isHeld(yes()), "the hold to restart after the move", 2000);
         press(yes());
         await ticks();
         assert.deepEqual(p.answers(), [], "a press inside the restarted hold sends nothing");
+        startClock();
         await until(() => isLive(yes()), "the answers to go live again");
         press(yes());
         await until(() => p.answers().length === 1, "the answer to reach the host");

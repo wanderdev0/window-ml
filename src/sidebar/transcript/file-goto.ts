@@ -1,6 +1,7 @@
 // file-goto.ts — the one-shot "go to" signal: a step's edits row asks the chat page's files panel to open at a file.
 
 import { signal } from "@preact/signals";
+import { hideToast, showToast } from "../toast";
 
 /** One request to open the files panel at a file: the session's hash (the part of a session key after its last `:`), the
  *  entry path as the edits row shows it (session-relative, under /files/), and a counter so asking for the same file twice is two requests. */
@@ -32,6 +33,26 @@ export function takeFileGoTo(hash: string): FileGoTo | null {
     if (!r || r.hash !== hashOf(hash)) return null;
     fileGoTo.value = null;
     return r;
+}
+
+/** What opening the chat page at a file answered: `refused` when the worker said it will not, false when the open failed some other way. */
+export type FileOpenResult = { ok: true } | { ok: false; refused: boolean };
+
+/** What a person reads where the worker refused to open a file: it lists no such session. */
+export const FILE_OPEN_REFUSED = "This file can't be opened: its session was not saved, or it was deleted.";
+/** What a person reads where the open failed any other way: no answer, or another error. */
+export const FILE_OPEN_FAILED = "This file can't be opened right now. Try again.";
+
+/**
+ * Ask for a file to be opened, and when it was not, say why in the view's toast. A new ask takes the last one's note
+ * away. An opener that answers nothing (the chat page's own panel) says nothing.
+ * @param open what opens it
+ */
+export function askFileOpen(open: (hash: string, path: string) => Promise<FileOpenResult> | void, hash: string, path: string): void {
+    hideToast();
+    void Promise.resolve(open(hash, path)).then(
+        (r) => { if (r?.ok === false) showToast(r.refused ? FILE_OPEN_REFUSED : FILE_OPEN_FAILED); },
+        () => showToast(FILE_OPEN_FAILED));
 }
 
 /** Whether this is macOS, where the gesture's modifier is Cmd; elsewhere it is Ctrl. */

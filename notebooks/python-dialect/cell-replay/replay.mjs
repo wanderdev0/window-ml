@@ -4,7 +4,7 @@
 // with pyodide-core/ linked)
 //
 // Each run's cells replay IN ORDER in one namespace, as a worker-hosted run keeps them (python-worker.ts, ROOT C): the
-// cell's tables injected first (`tables` resolved by `tableSpecs`, a source that is the task's /sales.csv rebuilt from
+// cell's tables injected first (its old `tables` argument, read by `tableSpecs` below, a source that is the task's /sales.csv rebuilt from
 // examples/cross-page/sales.mjs as the worker's fetch cache holds it, `kind: "rows"`), then the cell inside the dialect
 // (`wrapUserScript(..., { nodes })`, as python-dialect-inside.test.mjs drives it). A cell refused inside is then run on
 // the full path, as an approved one would be, so a later cell sees what it left, unowned. On the full path only, a read
@@ -70,7 +70,6 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { wrapUserSetup, wrapUserScript, injectInputs } from "../../../src/python/python-runtime.ts";
 import { dialectSetup } from "../../../src/python/python-dialect-run.js";
-import { tableSpecs } from "../../../src/ml/ml-python.ts";
 import { tableFromDelimited } from "../../../src/table/table-data.ts";
 import { salesCsv } from "../../../examples/cross-page/sales.mjs";
 
@@ -302,7 +301,31 @@ def _replay_count_off():
 /** Does `src` name the task's table: its /sales.csv URL or a `@tool:` token (the fetch's pointer to it)? */
 const isSales = (src) => typeof src === "string" && (/sales\.csv\/?$/.test(src.trim()) || /^\s*@tool:/.test(src));
 
-/** The cell's tables as the worker injects them, or a reason they cannot be rebuilt. */
+/** The `[{name, src, alias}]` a recorded `tables` argument asked for: one source (`df`) or a map, the argument python_exec
+ *  took until `ml.table` replaced it. A key that is no Python name loads under one made from it. */
+function tableSpecs(tables) {
+    if (typeof tables === "string" && tables.trim().startsWith("{")) tables = JSON.parse(tables);
+    if (Array.isArray(tables)) { if (tables.length > 1) throw new Error("a list names no tables"); tables = tables[0]; }
+    if (tables == null) return [];
+    if (typeof tables === "string") return [{ name: "df", src: tables }];
+    return Object.entries(tables).map(([key, src]) => /^[A-Za-z_]\w*$/.test(key) ? { name: key, src }
+        : { name: (key.match(/([^/]+?)(\.\w+)?\/?$/)?.[1] ?? "df").replace(/\W/g, "_").replace(/^(?=\d)/, "_"), src, alias: key });
+}
+
+/** Bind a cell's tables in `ns` as the old wrapper did: each by name, all in `tables`, and one alone as `df`. */
+const BIND_TABLES = /* python */ `
+def _replay_tables(ns, text):
+    import json, pandas as pd
+    out = {}
+    for t in json.loads(text):
+        f = pd.DataFrame(t["data"]["rows"], columns=t["data"]["columns"])
+        ns[t["name"]] = out[t["name"]] = f
+        if t.get("alias"): out[t["alias"]] = f
+    if len(out) and "df" not in out: ns["df"] = next(iter(out.values()))
+    ns["tables"] = out
+_replay_tables`;
+
+/** The cell's tables as the worker injected them, or a reason they cannot be rebuilt. */
 function injected(tables) {
     if (tables == null || tables === "") return { json: null };
     let specs;
@@ -313,8 +336,9 @@ function injected(tables) {
 
 /** A cell's setup in `ns`: its tables injected (`df`/`tables` reset to them, as every python_exec does). */
 async function setup(ns, tablesJson) {
-    injectInputs(ns, null, tablesJson);
+    injectInputs(ns, null);
     await py.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
+    if (tablesJson) py.runPython(BIND_TABLES)(ns, tablesJson);
 }
 
 /** Run one cell in `ns`: setup, then the script inside (with `nodes`) or on the full path. */
@@ -326,7 +350,7 @@ async function run(ns, code, tablesJson, inside) {
 /** A cell's script alone, in a namespace its setup already ran in. With `--count-steps`, the cell's own counts too:
  *  `steps` inside, `count` (loops, calls, depth) on the full path. */
 async function script(ns, code, tablesJson, inside) {
-    injectInputs(ns, null, tablesJson);
+    injectInputs(ns, null);
     const real = inside ? null : py.globals.get("_replay_shim_on")(ns);
     const counting = countSteps && !inside && py.globals.get("_replay_count_on")(code);
     let count = null, capped = false;
