@@ -383,6 +383,8 @@ def _ml_names_check(restricted, _refused):
                 if _i.opname in ("LOAD_GLOBAL", "LOAD_NAME"):
                     yield _i.argval, (_i.positions.lineno or 0, _i.positions.col_offset or 0)
     _known, _data, _parts = restricted._ml_known, restricted._ml_data, restricted._ml_parts
+    # The scanning methods the cell now judged, or a function it was left, reads other than to call (python-dialect-scan.ts).
+    _scans = set()
     def _listed(_x):
         # Whether the dialect lists this very object, or it is one of numpy's own ufuncs.
         return id(_x) in _ml_lib["listed"] or id(_x) in _ml_lib["ufuncs"]
@@ -429,6 +431,7 @@ def _ml_names_check(restricted, _refused):
                 _base = next(_b for _b in (list, tuple, set, frozenset, collections.deque) if issubclass(_t, _b))
                 _stack.extend(_y for _y in _base.__iter__(_x) if not any(type(_y) is _k for _k in _scalar))
             elif _t is types.FunctionType:
+                _scans.update(restricted._ml_scan_values(_x.__code__))
                 if _sort_value(_x.__code__):
                     return "a function that reads .sort as a value"
                 _stack.extend(_x.__defaults__ or ()); _stack.extend((_x.__kwdefaults__ or {}).values())
@@ -520,6 +523,8 @@ def _ml_names_check(restricted, _refused):
             _co = restricted.compile_cell(_src, nodes=_nodes)
         except (SyntaxError, ValueError, RecursionError, restricted.NotInDialect):
             return None
+        _scans.clear()
+        _scans.update(restricted._ml_scan_values(_co))
         _ln = _sort_value(_co)
         if _ln:
             return "not in dialect: .sort read other than to call it, or called with * or ** (line " + str(_ln) + ")"
@@ -534,6 +539,7 @@ def _ml_names_check(restricted, _refused):
                     # What the value itself is says so after a comma; anything it holds is named as held.
                     _is = _why[_n] if _why[_n].startswith(", ") else ", which holds " + _why[_n]
                     return "not in dialect: the name " + _n + _is + " (line " + str(_pos[0]) + ")"
+        restricted._ml_scan_only(_scans)
         return None
     return _check
 `;

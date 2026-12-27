@@ -9,7 +9,9 @@
 //   - a deny gives policyRefusal unchanged; an allow raises no card, re-reads the tab and sends facts.args; the ask's
 //     why equals facts.why;
 //   - the page receives exactly the faked args on the asked and allow paths, {} with no args, and unshowable args are
-//     refused before the policy (an allow included) with the imported sentence.
+//     refused before the policy (an allow included) with the imported sentence;
+//   - an isolated exec's result is withheld when its run was covered at any moment while it ran, and the model reads
+//     the fixed text; the cell's own record stays in the world.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -265,13 +267,14 @@ test("row 13: unknown name is refused before any tab read, policy judgement, ask
     assert.equal(ptCalls(page).length, 0, "a handler ran");
 
     // privacy at call time comes before the ask (no policy here, so the default would ask). The tab is covered while
-    // the exec cell is already running, right before the dynamicTools call, so the exec itself is not what is refused.
+    // the exec cell is already running, right before the dynamicTools call.
     const n2 = `pt_${gen(6)}`;
     const js2 = jsonScript(`
         const out = {};
         await new Promise((r) => { globalThis.__go = r; });
         try { out.call = await ml.dynamicTools["@page"][${JSON.stringify(n2)}]({}); }
         catch (e) { out.call = { err: true, code: String(e && e.code), message: String(e && e.message) }; }
+        globalThis.out = out;
         await new Promise((r) => { globalThis.__after = r; });
         return JSON.stringify(out);
     `);
@@ -285,14 +288,14 @@ test("row 13: unknown name is refused before any tab read, policy judgement, ask
     await coverTab(w2, [7]);
     ctx2.__go();
     assert.ok(await until(() => typeof ctx2.__after === "function", 6000), "the covered call settled inside the cell");
-    // Uncover before the exec ends: a covered tab's exec result is dropped whole by sw-isolated-exec, which would hide
-    // the cell's own record of the refusal.
+    // guards: an isolated exec whose run was covered at any moment while it ran gives no result; the model reads the fixed text.
     await coverTab(w2, []);
     ctx2.__after();
     assert.ok(await until(() => w2.state.bodies.length >= 2 && w2.state.gates.length >= 1, 6000), "the covered call returned to the model");
-    const o2 = answerOf(toolMessages(w2).at(-1) ?? "");
+    const o2 = plain(ctx2.out);
     assert.ok(isErr(o2.call), `privacy call did not refuse: ${JSON.stringify(o2.call)}`);
     assert.equal(o2.call.message, PRIVACY_REFUSAL);
+    assert.equal(toolMessages(w2).at(-1), PRIVACY_REFUSAL, "the model read the privacy refusal for the exec");
     assert.deepEqual(w2.asks, [], "a covered call raised an ask");
     assert.equal(offeredSends(w2, n2).length, 0, "a covered call sent to the page");
     assert.equal(ptCalls(p2).length, 0, "a covered call ran a handler");
@@ -340,7 +343,8 @@ test("row 13: unknown name is refused before any tab read, policy judgement, ask
 
 test("row 14: a covered tab refuses with PRIVACY_REFUSAL and keeps pageTools (uncover works); de-approval, an origin change or an offer change drop it; de-approval between ask and approve is the drop", T, async () => {
     // privacy at call time: keeps pageTools; after uncovering, the next call works. The tab is covered and uncovered
-    // while one exec cell is running, at the two deferred call points, so the exec itself is not what is refused.
+    // while one exec cell is running, at the two deferred call points.
+    // guards: an isolated exec whose run was covered at any moment while it ran gives no result; the model reads the fixed text.
     const name = `pt_${gen(6)}`; const mark = marker("OK");
     const js = jsonScript(`
         const out = {};
@@ -350,6 +354,7 @@ test("row 14: a covered tab refuses with PRIVACY_REFUSAL and keeps pageTools (un
         await new Promise((r) => { globalThis.__go2 = r; });
         try { out.second = await ml.dynamicTools["@page"][${JSON.stringify(name)}]({}); }
         catch (e) { out.second = { err: true, code: String(e && e.code), message: String(e && e.message) }; }
+        globalThis.out = out;
         return JSON.stringify(out);
     `);
     const w = isoWorld({ script: [execIso(js)], decide: () => true });
@@ -371,12 +376,13 @@ test("row 14: a covered tab refuses with PRIVACY_REFUSAL and keeps pageTools (un
     assert.ok(await until(() => w.ended(hash), 6000), "run ends");
     await flush(12);
     const msgs = toolMessages(w);
-    const first = answerOf(msgs.at(-1) ?? "");
+    const first = plain(ctx1.out);
     assert.equal(first.first?.err === true ? first.first.message : null, PRIVACY_REFUSAL);
     assert.equal(first.second, mark, `the uncovered second call did not return its result: ${JSON.stringify(first.second)}`);
     assert.equal(ptCalls(p).length, 1, "the uncovered second call did not reach the page");
     assert.equal(ptCalls(p)[0].name, name);
-    assert.ok(JSON.stringify(msgs).includes(mark), "the uncovered call's result did not return");
+    assert.ok(!JSON.stringify(msgs).includes(mark), "the model's messages hold the mark");
+    assert.equal(msgs.at(-1), PRIVACY_REFUSAL, "the model read the privacy refusal for the exec");
 
     // privacy at the second check after approval: keeps pageTools, raises no send, and settles the ask.
     const n2 = `pt_${gen(6)}`;
@@ -384,6 +390,7 @@ test("row 14: a covered tab refuses with PRIVACY_REFUSAL and keeps pageTools (un
         const out = {};
         try { out.call = await ml.dynamicTools["@page"][${JSON.stringify(n2)}]({}); }
         catch (e) { out.call = { err: true, code: String(e && e.code), message: String(e && e.message) }; }
+        globalThis.out = out;
         await new Promise((r) => { globalThis.__after = r; });
         return JSON.stringify(out);
     `);
@@ -402,17 +409,18 @@ test("row 14: a covered tab refuses with PRIVACY_REFUSAL and keeps pageTools (un
     await flush(12);
     const ctx2 = await isoHook(w2, "__after");
     assert.ok(ctx2, "the covered-after-approval call settled inside the cell");
-    // Uncover before the exec ends so the cell's record of the refusal is not dropped whole with the result.
+    // Uncover before the exec ends; the cell's own record is read from the world.
     await coverTab(w2, []);
     ctx2.__after();
-    assert.ok(await until(() => w2.state.bodies.length >= 2 && w2.gates.length >= 1, 6000), "the refusal returned to the model");
+    assert.ok(await until(() => w2.state.bodies.length >= 2 && w2.state.gates.length >= 1, 6000), "the refusal returned to the model");
     assert.ok(w2.pageToolsOf(h2)?.tools?.some((t) => t.name === n2), "privacy at the second check dropped pageTools");
     w2.releaseAll();
     assert.ok(await until(() => w2.ended(h2), 6000), "run ends");
     await flush(12);
-    const o2 = answerOf(toolMessages(w2).at(-1) ?? "");
+    const o2 = plain(ctx2.out);
     assert.ok(isErr(o2.call), `covered-after-approval call did not refuse: ${JSON.stringify(o2.call)}`);
     assert.equal(o2.call.message, PRIVACY_REFUSAL);
+    assert.equal(toolMessages(w2).at(-1), PRIVACY_REFUSAL, "the model read the privacy refusal for the exec");
     assert.equal(offeredSends(w2, n2).length, 0, "a covered-after-approval call sent to the page");
     assert.equal(ptCalls(p2).length, 0, "a covered-after-approval call ran a handler");
     assert.ok(await w2.askSettled(a2.id), "the ask was settled");
@@ -443,6 +451,56 @@ test("row 14: a covered tab refuses with PRIVACY_REFUSAL and keeps pageTools (un
     assert.equal(o3.call.message, PAGE_REFUSAL.deApproved(n3, SITE_ORIGIN));
     assert.equal(offeredSends(w3, n3).length, 0, "a de-approved call sent to the page");
     assert.equal(ptCalls(p3).length, 0, "a de-approved call ran a handler");
+});
+
+test("row 14b: a cover of the run between an isolated exec's start and end withholds its result even with no worker call or console line under the cover; a control without the cover delivers it", T, async () => {
+    const mark = marker("COV");
+    const js = jsonScript(`
+        const out = { value: ${JSON.stringify(mark)} };
+        await new Promise((r) => { globalThis.__go = r; });
+        out.after = "resumed";
+        globalThis.out = out;
+        return JSON.stringify(out);
+    `);
+    // control: the same script with no cover delivers its result to the model.
+    const wc = isoWorld({ script: [execIso(js)], decide: () => true });
+    wc.join(7);
+    const hc = await wc.startHeld();
+    wc.gates.splice(0).forEach((f) => f());
+    const cctx = await isoHook(wc, "__go");
+    assert.ok(cctx, "control: the exec cell reached its deferred point");
+    cctx.__go();
+    assert.ok(await until(() => wc.state.bodies.length >= 2 && wc.state.gates.length >= 1, 6000), "control: the exec returned to the model");
+    wc.releaseAll();
+    assert.ok(await until(() => wc.ended(hc), 6000), "control run ends");
+    await flush(12);
+    const cmsgs = toolMessages(wc);
+    const cout = plain(cctx.out);
+    assert.equal(cout.value, mark);
+    assert.equal(cout.after, "resumed");
+    assert.equal(answerOf(cmsgs.at(-1) ?? "").after, "resumed", "control: the result reached the model");
+    assert.ok(JSON.stringify(cmsgs).includes(mark), "control: the result reached the model");
+
+    // guards: an isolated exec whose run was covered at any moment while it ran gives no result; the model reads the fixed text.
+    const w = isoWorld({ script: [execIso(js)], decide: () => true });
+    w.join(7);
+    const hash = await w.startHeld();
+    w.gates.splice(0).forEach((f) => f());
+    const ctx = await isoHook(w, "__go");
+    assert.ok(ctx, "the exec cell reached its deferred point");
+    await coverTab(w, [7]);
+    await coverTab(w, []);
+    ctx.__go();
+    assert.ok(await until(() => w.state.bodies.length >= 2 && w.state.gates.length >= 1, 6000), "the exec returned to the model");
+    w.releaseAll();
+    assert.ok(await until(() => w.ended(hash), 6000), "run ends");
+    await flush(12);
+    const msgs = toolMessages(w);
+    const out = plain(ctx.out);
+    assert.equal(out.value, mark);
+    assert.equal(out.after, "resumed");
+    assert.equal(msgs.at(-1), PRIVACY_REFUSAL, "the model read the privacy refusal for the exec");
+    assert.ok(!JSON.stringify(msgs).includes(mark), "the model's messages hold the result");
 });
 
 test("row 15: a deny gives policyRefusal unchanged with no card, send or handler; an allow raises no ask, re-reads the tab and sends facts.args; the ask's why equals facts.why", T, async () => {
