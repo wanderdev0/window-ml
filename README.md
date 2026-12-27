@@ -2,7 +2,7 @@
 
 > **Personal Side Experiment — Not a Product, Portfolio, or Research Agenda**
 >
-> This repository is the raw, uninspected output of an unattended LLM code-generation loop (~811,000 lines across 3,949 commits). It started strictly out of consumer annoyance: testing what happens when you point an agent at broken AI chat wrappers and tell it to build something less irritating.
+> This repository is the raw, uninspected output of an unattended LLM code-generation loop (~989,000 lines across 4,267 commits). It started strictly out of consumer annoyance: testing what happens when you point an agent at broken AI chat wrappers and tell it to build something less irritating.
 >
 > * **No human inspection or maintenance has ever been performed on this code.**
 > * **This is not a software product, engineering portfolio, or my actual research area.** I have no professional interest in browser tooling, sandboxes, or inference plumbing.
@@ -10,212 +10,183 @@
 
 This GitHub account is for experimental, model-generated things. It is not where my research work goes.
 
-## What this is
+## What this is now
 
-An experiment in which LLMs build their own wrapper and fix the consumer problems they run into. The idea was to
-hand models a few obvious, boring, canonical textbook primitives (a language subset that can only read and always
-halts, handles in place of values, a subset test over effects, the operating system's sandbox, a sealed relay) and
-have them assemble a solution. This repository is what they did with them, and
-[how their runs are set up](#how-the-runs-are-set-up).
+It started as a browser extension that puts `window.ml` on web pages. The extension is still where I look at it, but
+it is now one surface of something larger: a layer that sits on top of the operating system and the browser, in which
+a model's calls are described, judged, run somewhere bounded, and kept by name.
 
-Models write and maintain all of it; I don't read it. My part is using it and saying what annoys me. The plan is
-to use what comes out as a personal tool for other work that has nothing to do with wrappers, with the models doing
-all the engineering and maintenance on this.
+LLMs wrote all of it and maintain all of it; I don't read it. My part is using it and saying what annoys me. They were
+handed a few boring, canonical textbook ideas and told to assemble something from them.
 
-What I find surprising is that it holds together. A systems project of this size is kept working by the models
-themselves, with no orchestration framework and no engineer directing them: they were told to manage themselves and
-given hints. The whole workflow took only nudging and a consumer's feedback, so it could plausibly be added to
-models in post-training, as something they suggest setting up for themselves.
+| Piece | What it is |
+| --- | --- |
+| Browser extension | the `window.ml` API, a side panel, a DevTools panel, a popup and a chat page. Agent runs can be hosted in its background worker, with no tab at all |
+| Two interpreters | a mediated JavaScript evaluator, and a fork of CPython with a restricted mode, run under Pyodide |
+| Rules over calls | one algebra of effects, manifests that describe programs, and policies written as short scripts |
+| Process host | [window-ml-host](https://github.com/wanderdev0/window-ml-host), a native program the browser starts, which runs processes under the operating system's sandbox |
+| Relay and phone app | [window-ml-hub](https://github.com/wanderdev0/window-ml-hub), which passes sealed messages between devices, and a phone app around the chat page |
+| Storage | sessions, an archive, backups, and tool results held once and referred to by pointer |
+| Modified backends | forks of [Ollama](https://github.com/wanderdev0/ollama), [llama.cpp](https://github.com/wanderdev0/llama.cpp) and [OpenWebUI](https://github.com/wanderdev0/open-webui); all optional |
+| The agents' own tools | a test queue for the whole machine, code search, merge checks, a benchmark runner, 36 written skills |
 
-One known limit is the "auto" permission mode the sessions run under, which is a poor security wrapper. The
-higher-level ideas in this wrapper (a permission that is a property of the script, standing rules over a call's
-resolved facts, a described effect enforced as the sandbox) aim at that, among other things.
+The rest of this page is in two parts that should not be confused. [Part 1](#part-1-mildly-curious-observations) is
+what I found mildly curious. [Part 2](#part-2-plumbing-for-old-ideas) is the plumbing, which is most of the lines.
 
-A few empirical measurements fell out along the way (in `notebooks/`), mostly because once a bot builds a throwaway rig, checking whether an idea holds up is cheap. None of the rows below are a roadmap or planned features - just things I had an agent test out of curiosity, and where they would belong if anyone who actually cares about this domain ever implemented them properly.
+### Size
 
-## What they were handed, and how far each got
+From `node scripts/ecosystem.mjs --blame`, December 27, 2026:
 
-So far this is mostly glue. Few of the ideas have actually been tested; the middle column says which.
+| | Code | Tests | Docs | Commits | Merged PRs | Test cases |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| This repository | 288,474 | 520,767 | 74,492 | 4,077 | 2,906 | 23,924 |
+| Relay | 14,473 | 3,297 | 2,465 | 77 | 67 | 57 |
+| Process host | 28,382 | 25,013 | 2,025 | 113 | 103 | 667 |
+| **Total** | **331,329** | **549,077** | **78,982** | **4,267** | **3,076** | **24,648** |
 
-I looked for existing tools that do these things before starting and did not find any. A few rows have relatives
-that work on the same problem by a different mechanism; those rows say what the relative is and how this differs.
+The first three columns are lines. The four forks (the three backends and CPython) add another 29,719 lines to their
+upstreams. 98% of the commits in the table carry a Claude co-author trailer. 88% of the code and test lines ever added
+are still there. The first commit is from July 4, 2026.
 
-| Idea | Tried so far | Where it would end up if it works |
+## Part 1: mildly curious observations
+
+None of this is a research result. These are things that fell out along the way, mostly because once a bot has built a
+throwaway rig, checking an idea is cheap. The samples are small, the tasks are mine, and most rows are one sweep.
+
+### Models keeping a codebase working that nobody reads
+
+This is the one I find most interesting. Until recently it could not have been tried. There is no orchestration
+framework and no engineer directing the work: the sessions were told to manage themselves and given hints.
+
+- **How it is arranged.** Several agent sessions run at once, each in its own clone and on one topic, and they message
+  each other directly. Some have a role in plain words: a coordinator answers design questions and writes the rulings
+  into the specs, a desk handles routine traffic, some only review, some only write tests that try to break what the
+  others built, one looks after CI. A role is an instruction to an ordinary session.
+- **The rules are theirs.** The sessions wrote the rules they follow ([AGENTS.md](AGENTS.md),
+  [the coordinator's notes](docs/plan/repl/COORDINATOR.md), `.claude/skills/`), and turned what they kept doing by
+  rote into scripts.
+- **They trip over each other.** On November 8, nine test runners at once took 34 workers and 27 GB of swap, and a
+  40-second suite took ten minutes. The sessions then built a queue that every local test run goes through
+  ([notes](docs/dev/working-in-the-repo.md)).
+- **They pass on wrong explanations.** On November 28, one agent's cleanup command ended every session on the machine,
+  the browser and the editors included. Two confident wrong diagnoses were relayed, and a machine-wide limit was
+  imposed on the strength of them, before anyone read the system log
+  ([the case](docs/plan/repl/CASE_2026-11-28_PKILL.md)). That is one incident, not a rate.
+- **They write the same thing twice, sometimes sixteen times.** Redundant copies were 2.1% of the tokens in `src/` on
+  December 7, among them 16 separate implementations of turning bytes into base64
+  ([notebook](notebooks/clones/duplication.ipynb)).
+
+Whether it holds up I can only judge weakly: the parts I use daily keep working. A proper measure (regressions I
+notice, whether adding a piece gets more expensive as the code grows) is not defined yet.
+
+What I do is say what I want as a user, answer the questions the sessions bring, look at changes to the interface, and
+nudge when they get stuck or start sending each other busywork.
+
+### What models did when given these tools
+
+By October 21 the benchmark had 2,663 scored runs over 21 models, 23 tasks and 26 sweeps, for at least $7.01 of cloud
+spend ([notebook](notebooks/bench/spend-to-date.ipynb)). Some later sweeps are in the table.
+
+| Question | What was seen | Where |
 | --- | --- | --- |
-| You can see exactly what the model saw on every run, and where the time went | the sidebar, the exports, the serving layer's event stream | everywhere |
-| A tool's output is referred to by a short pointer instead of being copied back into the context. The closest relative is [code execution with MCP](https://www.anthropic.com/engineering/code-execution-with-mcp) (Cloudflare calls it Code Mode), where intermediate results stay in an execution environment unless the script returns them. Here the pointer is how the context itself refers to a tool's output, not something that exists only inside a script, and the end goal is a model trained to use it | a prompt and a dereference tool; one A/B pilot | post-training |
-| The agent manages its own context: it collapses stale tool outputs to their pointers with a projection it picks, and expands them when it needs them again. Pointers name typed objects (a table, not its text) that JavaScript and Python compute over | typed table pointers both runtimes read; collapse itself not started ([notes](docs/spec/AGENT_COMPACTION.md)) | the agent, then post-training |
-| Once every frame has an address, a context can be built from a chosen set of frames rather than only accumulated, which allows asking a fresh window what it makes of a conclusion without the turns that produced it ([below](#building-a-context-from-chosen-frames)) | not started | the agent |
-| Arithmetic in a thinking block is worked out exactly and the result spliced into the output | not started | the engine's decode loop, then post-training |
-| Where a model is loaded and how long it stays loaded is decided by the serving layer, learned from how models actually get used, with no knobs for the caller | in the serving layer; the routing a mixture of experts actually does is recorded in the engine | the serving layer |
-| The client tells the serving layer who is waiting on each request and which requests belong together | sent and recorded, as data for the placement and keep-alive predictor | the serving layer |
-| Each generation's decode speed is predicted and the prediction corrected from what is measured | in the serving layer; a median error of 1.4% over 8,613 generations (`notebooks/bench/serving-decode.ipynb`) | the serving layer |
-| Read-only work runs without asking me; everything else asks. The permission is whether the script is written in a dialect of the language that can only read, always halts, and leaves nothing behind when it refuses. Where the proof lives depends on the runtime: in JavaScript it is an interpreter beside V8, which cannot be touched; in Python it goes into the interpreter itself, as a restricted mode of CPython whose gates sit in the object layer, with the build's specialization switch part of the argument | [the JavaScript dialect](docs/dev/readonly-exec.md), in daily use; the Python one as a CPython fork that runs natively and under Pyodide, whose first slice costs about 6% on 684 real cells and 1.66x on pure-Python benchmarks, measured, and which bounds each cell's memory on both platforms with a cap that fails closed: about 4% at the upper quartile over 1,702 real cells, 1.36x only on a bare loop of approved C calls; the fork's Pyodide build is pinned as a release of the fork, with the fail-closed release pinned (#957). In the extension, `python_exec`'s `mode` is gone: a cell reaches `ml` over the same wire as JavaScript, matplotlib figures come back as images, and a cell inside the dialect runs unasked under the fork's gate while every other cell asks ([notes](docs/spec/PYTHON_DIALECT.md)) | the agent; for Python, the language runtime |
-| A standing permission is a function over a call's resolved facts, written in that same dialect so that it halts and can only answer. My rules and the built-in free tier are the same kind of object, listed on one page, and nothing widens a grant from a button on a card | the policy realm of the dialect, a store with global and run scopes, a policy page, and three consumers: remembered URLs, `ml.sh` calls, and a tool by which the model proposes a run policy that only the person's answer on a card adds; a call that asks says why when the policy that covered it is gone. A lifter turns a policy that fits a typed fragment into a tree, and covers 63% of the policies models write for `fetch` and 45% for `sh` (15 models), below what was predicted; not built: the tree as what a card leads with, and folding the older grant stores into the one page ([notes](docs/spec/POLICIES.md)) | the agent |
-| What a call can affect is one algebra of (operation, resource) pairs. A library, a program and a fetch describe themselves in it, and "runs without asking" is a subset test against what the sandbox at that placement bounds | the algebra as code; manifests for fifteen programs, with a root's top-level names outside the free tier and `write-names` a manifest word; under the host's sandbox the judged claims are sent as the envelope; the same corpus deciding which Python the dialect admits ([notes](docs/spec/EFFECTS.md)) | the agent, and the manifests that ship with tools |
-| Processes are a capability of the one executor, reached as `ml.sh` under the same rules, never a second world the model has to carry data between. The host is a separate program the browser attaches to, built with no relay code in it, and under its sandbox a manifest's description of a program is enforced as the envelope the program runs in, so a wrong manifest fails the command rather than granting an effect | [the host](https://github.com/wanderdev0/window-ml-host), v0.10.0, is reachable as `ml.sh` from JavaScript and from a full Python cell; a call a policy covers runs, a call whose effects stay inside what the sandbox bounds plus reads in its roots runs by default, and anything else asks on the running step, with a card showing the program's facts, never the script. Each call starts under the envelope its judged facts derive, enforced by bubblewrap and Landlock on Linux and by Seatbelt on macOS, with the root's top-level names and `.git` hooks and config held read-only from one list; every call reports what changed among those names, and the result says which envelope the host applied. The hub transport is built behind an optional feature the default build does not compile, and no client drives it yet ([notes](docs/spec/SHELL.md)) | the host, on the person's machine |
-| An agent uses my credentials without ever being able to read them: it holds a handle, and the secret stays in the client's background worker. Holding a handle while a broker keeps the secret is an old pattern in security; I have not found it done for a browser agent | not started; its place among policies, the effect algebra and processes is now written down ([notes](docs/spec/SECRET_HANDLES.md)) | the client's background worker, and the host for the secrets processes need |
-| I drive an agent at home from my phone through a relay designed so that it cannot drive the agent itself | [the relay](https://github.com/wanderdev0/window-ml-hub) carries sealed traffic and a connector republishes a box's telemetry through it, self-hosted. The client's own connector is not built, so nothing drives an agent through it yet ([notes](docs/spec/RUNTIME_HUB.md)) | a small relay server, and the client |
+| Does a model need separate tools, or is one code executor enough? | It depends on the job. Reading a page: the fetch tool got 15 of 15 in 2.3 steps, code 14 of 15 in 5.0. An exact total: the tool got 0 of 15, code 14 of 15. Given both, the local models opened with the tool in 29 of 30 runs and moved to code when they needed it | [tools into JS](notebooks/bench/tools-into-js.ipynb) |
+| If every result has a pointer, do models use it? | Some of the time. In 8,299 recorded sessions, of 1,112 pointers to a call's own result, 450 were used (40%). Of 358 minted inside a script, 14 were (4%) | [recorded sessions](docs/spec/SPECIAL_OBJECTS.md) |
+| Can a model say how long its own command will take? | Not well. In 13 runs of a 40 s build a model gave an estimate up front, mostly the same model; the median was 20 s, and 12 of the 13 ran past an estimate. How long the call was allowed to block (5, 15 or 60 s) did not change correctness | [lease sweep](notebooks/bench/sh-lease.ipynb) |
+| How much does one sentence of prompt do? | One sentence moved the share of links put in the right place from 51% to 69% over 160 runs. A shorter prompt left 7 of 11 models unchanged, 1 better and 3 worse at first look | [links](notebooks/bench/links-prompt.ipynb), [cuts](notebooks/bench/prompt-cuts2.ipynb) |
+| Do the rules models write fall into a small typed form? | Less often than predicted: 63% of their rules for fetching and 45% for shell commands, over 15 models, against predictions of 80 to 95% and 55 to 75% | [policies](docs/spec/POLICIES.md) |
+| What syntax do models invent for an interactive view? | Much the same one. In 60 replies from 4 local models, tabs were nearly always `<Tabs>` and `<Tab>`, and all four wrote `sortable` for a sortable table. One reply wrote explicit state | [view interaction](notebooks/view-interaction/view-interaction.ipynb) |
+| Can the decode speed of a generation be predicted? | Yes at the median, badly in the tail: 1.4% median error over 8,613 generations on 13 models, 43% at the 90th percentile. The correction from measured runs does the work | [serving decode](notebooks/bench/serving-decode.ipynb) |
 
-<!-- TODO: one flat sentence in the placement row on what the stock scheduler could not do without the caller tuning it. -->
+### Permission as a property of the script
 
-### Building a context from chosen frames
+Here a script written in a subset that can only read and always halts runs without asking, and anything outside it
+goes to a rule or to a person. In JavaScript the evaluator decides as it walks the script. In Python membership is
+decided by running the cell: it is tried inside the restricted mode, and if it is refused, the namespace is left as it
+was, the output is thrown away, and the ordinary permission check takes over.
 
-What the pointer mechanism then makes possible is itself the interesting part. Once every frame has an address, a
-context is something you build from a chosen set rather than only accumulate: from a run of turns 1..N, assemble a
-window holding only 1..N-K and ask it what it makes of the conclusion the dropped turns produced. It is seeded with
-the original frames rather than a summary of them, so unlike a subagent it can read that conclusion without having
-been told what to think of it, and sweeping K measures which turns the conclusion actually rested on.
+| Measured | Result |
+| --- | --- |
+| Cost of the restricted CPython on 684 cells that models wrote | about 6% ([figures](docs/plan/repl/LANE_3_RESULT_H.md)) |
+| The same on 14 pure-Python benchmarks | 1.66x, geometric mean |
+| Recorded cells that finished with no question asked | 39 of 129 (30%), one task, six models, November 20 ([replay](notebooks/python-dialect/cell-replay.ipynb)) |
+| The most common reason for asking, in that replay | `pd.read_csv`, 41 cells |
 
-Not started. Dropping a suffix is the sound case, since everything dropped is downstream of everything kept;
-masking an interior block is not, because the conclusions it produced stay behind.
+So in that replay most cells still had to ask. It ran on an older build of the fork, so it says little about today's.
 
-The closest relative is [ContextCite](https://github.com/MadryLab/context-cite) (Cohen-Wang et al., NeurIPS 2024),
-which includes and excludes parts of a context and fits a surrogate model to score which parts a response depended
-on. That attributes a single response to sources in a single prompt. This is a different object: an agent
-reassembling its own history from the original frames, and a fresh window judging a conclusion rather than a score
-being fitted. What it shares is the cost. One sample from a stochastic model says little, so each K needs several
-runs; for scale, ContextCite reports its results from 32 ablations per attribution.
+### Asked, not started
 
+- **A context built from chosen frames.** Once every step has an address, a context can be assembled instead of only
+  accumulated. From turns 1 to N, give a fresh window only 1 to N-K, and ask it what it makes of the conclusion the
+  dropped turns produced. Sweeping K should show which turns the conclusion rested on. Dropping a suffix is the sound
+  case; masking a block in the middle is not, because what it led to stays behind. The closest relative I know is
+  [ContextCite](https://github.com/MadryLab/context-cite), which fits a surrogate model to attribute one response to
+  parts of one prompt.
+- **An agent that manages its own context**, collapsing old results to their pointers and expanding them when needed
+  ([notes](docs/spec/AGENT_COMPACTION.md)). The nearest relative of the pointers themselves is
+  [code execution with MCP](https://www.anthropic.com/engineering/code-execution-with-mcp), where intermediate results
+  stay in the execution environment.
+- **Exact arithmetic in a thinking block**, worked out by the engine and spliced into the output.
 
-## How the runs are set up
+## Part 2: plumbing for old ideas
 
-- **Sessions.** Several agent sessions run at once, each in its own clone of the repository and each on one topic.
-  Most are Claude Code; a few run other models. Each keeps a checkpoint file, so its work survives the compaction
-  of its context.
-- **No program above them.** The sessions message each other directly. Some were given a role in plain words: one
-  rules on specs and on anything a model reads, one handles routing chores, a few only review other sessions'
-  changes, a few only write tests that try to break what the others build, one looks after CI. A role is an
-  instruction to an ordinary session, and the sessions wrote the rules that go with it ([AGENTS.md](AGENTS.md),
-  `docs/plan/repl/COORDINATOR.md`, `.claude/skills/`).
-- **Rote work becomes a script.** Whatever a session kept doing by rote, the sessions turned into a script:
-  `scripts/pr-intake.mjs` (the checklist for a change, and which reviewer to ask), `scripts/merge-when-green.mjs`,
-  `scripts/test-slot.mjs` (one test queue for the whole machine), `scripts/context-usage.mjs`.
-- **What I do.** Say what I want as a user, answer the questions the sessions bring (usually a yes or no on a
-  recommendation), look at changes to the interface, and nudge when they get stuck or start sending each other
-  busywork. I read no code and review no change.
+These are old textbook ideas. The middle column is what had to be generated so that each could be tried at all. It is
+an inventory of glue, and none of it is the point.
 
+| Old idea | What had to be generated for it | State |
+| --- | --- | --- |
+| A language subset that can only read and always halts | [a JavaScript evaluator](docs/dev/readonly-exec.md) that is itself the whitelist and never compiles a string; [a CPython fork](docs/spec/PYTHON_DIALECT.md) with the gates in the object layer, [its Pyodide build](docs/dev/pyodide-build.md), a release pin, and a memory cap per cell | both in use |
+| Undo | an undo log in the Python fork, so that a refused cell leaves the namespace as it was | for refused scripts only. There is no undo for effects on the world |
+| Handles in place of values | [pointers](docs/dev/pointers.md) to results, points and boxes on a page, files and views; one store that JavaScript and Python both read; a table type; a small pipe language for looking at part of a result | built |
+| A session that keeps its variables | [one Python namespace per run](docs/dev/python-sandbox.md), kept across cells and turns, and JavaScript names that last across a run's cells | built. Saving the namespace to disk is [proposed](docs/spec/PYTHON_SNAPSHOT.md) |
+| Effects as sets, permission as a subset test | [an algebra](docs/spec/EFFECTS.md) of (operation, resource) pairs, and manifests that describe 18 programs in it, from `awk` to `wc` | built |
+| Rules that are functions over a call's facts | [policies](docs/spec/POLICIES.md): short scripts that answer allow, deny, ask or nothing, for fetches, shell commands, page actions and settings; a store, a page listing them, and a way for a model to propose one | partly built |
+| The operating system's sandbox | [the process host](docs/spec/SHELL.md): Seatbelt on macOS, bubblewrap and Landlock on Linux, with a call's judged effects sent along as the envelope it runs in; `ml.sh` in JavaScript and Python | built, off by default |
+| Jobs that outlive the command that started them | [detached calls](docs/dev/async-calls.md): a call past its time limit becomes a task, and a finished task wakes its run | built for calls that run long. Waking on other events is planned |
+| Capabilities for secrets | a registry of secrets, encrypted storage, and masking of registered values | the registry is built. A [handle](docs/spec/SECRET_HANDLES.md) an agent can use without reading the secret is not started |
+| A relay that cannot read what it carries | [the hub](docs/spec/RUNTIME_HUB.md), its certificates and sealed commands, [the browser's side](docs/dev/hub-client.md), a connector that publishes a machine's telemetry, and [the phone app](docs/spec/NATIVE_SHELL.md) | built. Pairing the extension still goes through a development page, and there is no real push |
+| A log of what happened | the transcript with what the model actually saw, [exports](docs/dev/export.md), an execution log, a session store, [an SQLite archive](docs/dev/archive.md) and [backups](docs/dev/backup.md) | built. Ranged reads of long sessions are partly built |
+| Scheduling by predicted cost | [the Ollama fork](docs/FORKED-BACKENDS.md): what is loaded where, an event stream, hints about who is waiting, and decode-speed prediction | built. Learned placement is not measured |
 
-## Apparatus
+Permission is also a matter of where a call comes from. A page can use `window.ml` only once its site is approved, and
+the background worker decides that from the sender, never from what the page says ([rules](docs/dev/site-access.md)).
 
-The experiments need a client that produces real tasks, a chat server, a serving layer and an inference engine.
-Each is an existing tool, modified where an idea required it, because starting from them was cheaper than generating
-the equivalent from scratch. None of them is the point, and any could be swapped for something that does the same
-job.
+### Glue for the glue
 
-- **Client:** a browser extension that puts `window.ml` on web pages (this repository). A web page is an easy
-  source of real tasks with me watching.
-- **Chat server:** [a modified OpenWebUI](https://github.com/wanderdev0/open-webui), where the client needs a
-  route it does not have.
-- **Serving layer:** [a heavily modified Ollama](https://github.com/wanderdev0/ollama). The changes are in the
-  scheduler: what it reports about itself, and what it learns to predict from use.
-- **Engine:** [a modified llama.cpp](https://github.com/wanderdev0/llama.cpp), for what the serving layer cannot
-  see or change.
-- **Relay:** [window-ml-hub](https://github.com/wanderdev0/window-ml-hub), written for this, which lets devices
-  reach each other's runtimes.
-- **Host:** [window-ml-host](https://github.com/wanderdev0/window-ml-host), written for this, which runs processes
-  for the client on the machine it is attached to, under the operating system's sandbox. It is not the relay and the
-  relay is not it: either works without the other.
+Several agents changing one codebase on one laptop needed plumbing of their own:
 
-The modified tools are not kept in step with their upstreams, and nothing is written up in them: notes and findings
-land here, in `docs/`.
+- `scripts/test-slot.mjs`: one queue for every local test run, at most three at once under a memory budget.
+- CI split into three unit shards and four end-to-end shards.
+- `scripts/mutate-box.mjs`: deliberate breaks, run on a GPU box, to see which tests notice them
+  ([notes](docs/dev/mutation.md)).
+- `scripts/pr-intake.mjs` and `scripts/merge-when-green.mjs`: the checklist for a change, and merging it.
+- `scripts/index.mjs` and `scripts/find-clones.mjs`: finding what already exists before writing it again.
+- `scripts/move-symbols.mjs` and `scripts/context-usage.mjs`: moving code without retyping it, and reading how full a
+  session's context is.
+- The benchmark runner and `notebooks/`, where the numbers in Part 1 come from.
 
-<details>
-<summary>The pieces, what each one is asking, and what is measured there (open to see the map)</summary>
+The tests are not a quality claim. There are more lines of them than of code because they are how the agents avoid
+breaking the rest of the glue while they add the next piece.
 
-Every node is a question. An edge is how one piece reaches another. The line under each node is what has been
-measured or tested there so far; a piece with neither would not be on the map.
-
-```mermaid
-flowchart TB
-  subgraph client["Client: the browser extension"]
-    ml["window.ml on a page:<br/>can calling a model be as boring as fetch?"]
-    js["JS read-only dialect:<br/>can a subset be proven to only read and halt?"]
-    py["Python dialect (CPython fork):<br/>can the proof live in the interpreter itself?"]
-    ptr["Pointers and typed tables:<br/>can a context refer to a result instead of holding it?"]
-    pol["Policies + the effect algebra:<br/>is a standing permission a function over resolved facts?"]
-    sb["Sidebar, exports, run log:<br/>can you see exactly what the model saw?"]
-  end
-  host["Host (window-ml-host):<br/>can a manifest be enforced as the envelope a program runs in?"]
-  hub["Relay (window-ml-hub) + phone:<br/>can a relay carry a session it cannot read or drive?"]
-  subgraph stack["The serving column"]
-    owui["Chat server (OpenWebUI fork):<br/>the route the client needs"]
-    oll["Serving layer (Ollama fork):<br/>can placement and keep-alive be learned from use?"]
-    lcpp["Engine (llama.cpp fork):<br/>what the serving layer cannot see"]
-  end
-  bench["Bench + notebooks:<br/>which of the above held up, by number"]
-  frames["Context from chosen frames:<br/>which turns did a conclusion rest on?"]:::idea
-  arith["Exact arithmetic in a thinking block:<br/>can the decode loop splice a computed result?"]:::idea
-  sec["Secret handles:<br/>can an agent use a credential it can never read?"]:::idea
-  classDef idea stroke-dasharray: 5 5
-  ml --> js & py & ptr & sb
-  js --> pol
-  py --> pol
-  pol -- "judges ml.sh" --> host
-  pol -- "judges fetch" --> ml
-  ml --> owui --> oll --> lcpp
-  hub -. "sealed sessions" .-> ml
-  oll -- "telemetry" --> hub
-  bench --> js & py & pol & oll
-  ptr -.-> frames
-  lcpp -.-> arith
-  pol -.-> sec
-  host -.-> sec
-```
-
-- **window.ml**: the API, site access and the origin gate; `tests/redteam.test.js` and the site-access e2e are what a hostile page must not get.
-- **JS dialect**: in daily use; the whitelist, halting and the inert reference are the adversarial tests under `test:core` and `test:security`.
-- **Python dialect**: the fork's first slice costs about 6% on 684 real cells; the memory cap about 4% at the upper quartile on 1,702 real cells, 1.36x only on a bare loop of approved C calls (`notebooks/python-dialect/verify-cost/`); `test:python` runs real CPython; the fork's own `test_restricted` runs on the fork.
-- **Pointers**: one pilot of the identifier's form (2026-09-03, one model, 8 runs): the model retyped the data instead of dereferencing it in every run of both arms, so the form made no difference and the full sweep is not run; typed table pointers both runtimes read; collapse not started.
-- **Policies + effects**: the lifter covers 63% of model-written fetch policies and 45% of sh ones (15 models); the effect algebra's subset test and fifteen program manifests; `test:security` holds the chokepoints.
-- **Sidebar and exports**: the run log carries what the model saw; `test:panel` and `test:ext` draw it, the e2e demos narrate it.
-- **Host**: v0.10.0; every call reports what changed among a root's protected names; ownership of every spawned process up to three named residuals; a call past its lease detaches into a task whose tail reads the running call's latest output; an attached file's bytes reach the host's disk; a credentialed `gh` call reaches only the hosts its manifest names, on macOS, and on Linux through a forwarder, host v0.9.0.
-- **Relay + phone**: sealed traffic and a box's telemetry republished; nothing drives an agent through it yet; `test:mobile` and `test:chat` cover the phone app and the chat page.
-- **Serving column**: decode speed predicted per generation with a median error of 1.4% over 8,613 recorded generations on 13 models (75% within 10%, the 90th percentile 43%; `notebooks/bench/serving-decode.ipynb`); the correction is what does it, the 165 uncorrected predictions run 74% too fast; placement and keep-alive prediction not measured yet; the engine's routing record of a mixture of experts not measured yet.
-- **Dashed nodes**: posed, nothing measured. Chosen frames and secret handles have a spec each (`AGENT_COMPACTION.md`, `SECRET_HANDLES.md`); exact arithmetic has none yet.
-- **Bench + notebooks**: 2,635 scored runs over 21 models, 23 tasks and 26 sweeps in 13 days; $6.72 of cloud spend on the calls that recorded a price, a lower bound (`notebooks/bench/spend-to-date.ipynb`); every number above has a notebook under `notebooks/` with its raw rounds; `test:timings` keeps the harness honest.
-
-</details>
-
-## About the code
-
-Nearly all of it was generated by Claude Code. There is a lot of it because code got cheap, not because building
-it was the aim: until recently, trying ideas at this scale meant first employing people to write the code, and
-exploring what becomes possible once that cost is close to zero is part of the point. 
-
-Whether agents can keep a codebase this size working with no person reading or reviewing it is itself one of the
-experiments, and the most interesting one. Until recently it could not have been tried at all: no model could keep
-even a small codebase working on its own. In under six months this repository reached about 717,000 lines of code, tests and
-docs over 3,780 commits, and about 811,000 counting the relay, the host and what the modified tools add to their
-upstreams, in 2,758 merged pull requests with 19,141 test cases (December 23, 2026, from
-`node scripts/ecosystem.mjs`). 98% of the commits carry a Claude co-author trailer, and 87% of the code and test
-lines ever added are still there. So far they have, by the only measure I have: the parts I use daily keep working. That is a weak
-measure. A proper one (regressions I notice, whether adding a piece gets more expensive as the code grows) is not
-defined yet.
-
-It is glue: whatever an idea needed in order to be tried at all, and that turns out to be a lot. The tests are not
-a quality claim. They are there so the agents do not break the rest of the glue while they build the next piece.
-
-Expect everything here to be uneven and unstable. It is disposable scaffolding; don't borrow it for anything serious.
+There is a lot of code here because code got cheap, not because building it was the aim. Expect it to be uneven and
+unstable. It is disposable scaffolding; don't borrow it for anything serious.
 
 ## If you run it
 
-These are experimental research scripts, not a reviewed product. Nobody has reviewed the security either, including
-the parts meant to keep a hostile page away from your API key, so run it in a browser profile you would not mind
-losing. The same goes for the properties the table states, such as a dialect that can only read and a relay that
-cannot read or drive what it carries: those are what the design intends, and no person has verified that the code
-delivers them. If you want to review it or contribute, you are welcome to; I am not going to maintain it for anyone
-else.
+This is not a reviewed product. Nobody has reviewed the security either, including the parts meant to keep a hostile
+page away from your API key, so run it in a browser profile you would not mind losing. The same goes for the
+properties Part 2 states, such as a dialect that can only read and a relay that cannot read what it carries: those are
+what the design intends, and no person has verified that the code delivers them. If you want to review it or
+contribute, you are welcome to; I am not going to maintain it for anyone else.
 
-`window.ml` lives in the page's main world, so any page the extension is active on can call it, and a hostile page
-can subvert it. Keep its site access on "On click". See [the trust model](docs/API.md#security--trust-model).
+Keep the extension's site access on "On click", and approve `window.ml` only for sites you trust with it. See
+[the trust model](docs/API.md#security--trust-model).
 
-Against stock Ollama and OpenWebUI the agent works; the parts that need a modified backend say "not reported"
-instead.
+Against stock Ollama and OpenWebUI the agent works; the parts that need a modified backend say "not reported" instead.
+The process host and the relay are optional.
 
-Docs: [setup](docs/SETUP.md), [backend from scratch](docs/FULL-SETUP.md), [API](docs/API.md), [what a site gets](docs/PAGE-API.md),
-[what needs which modified backend](docs/FORKED-BACKENDS.md), [notes for the agent](AGENTS.md) and
-[docs/dev/](docs/dev/), [building and testing](CONTRIBUTING.md).
+Docs: [setup](docs/SETUP.md), [backend from scratch](docs/FULL-SETUP.md), [API](docs/API.md),
+[what a site gets](docs/PAGE-API.md), [what needs which modified backend](docs/FORKED-BACKENDS.md),
+[notes for the agents](AGENTS.md) and [docs/dev/](docs/dev/), [building and testing](CONTRIBUTING.md).
 
 ## License
 
