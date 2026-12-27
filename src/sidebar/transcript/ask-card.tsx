@@ -28,6 +28,9 @@ import { serverCardLines } from "../../tools/server-ask";
 import { PAGE_ASK_KIND, pageCardLines } from "../../page-ask";
 import { PageAskFacts, pageAskGuard } from "./page-ask-card";
 import { made } from "../made";
+import { Disclosure } from "../disclosure";
+import { TaskAskStepLines, taskAskStepCount } from "./task-ask-card";
+import type { HeldTaskAsk } from "../../task-asks";
 
 /** What each kind of ask is, said as the card's question. A kind this build does not know is asked about plainly. */
 const ASK_TITLE: Readonly<Record<string, string>> = {
@@ -154,26 +157,6 @@ const LEAVE_MS = 520;
 const ASK_HAS_ANSWER: ReadonlySet<string> = new Set<StepAsk["state"]>(["pending", "allowed", "denied", "moved"]);
 
 /**
- * A step's asks by where they are drawn: `waiting` for the person ({@link askWaiting}); `shownClosed`, whose line a closed
- * step still shows because nothing else on it says so (ended because nobody answered, in any state this build does not
- * know too, or denied in a step that did not fail); and `openOnly`, drawn in the opened step alone. Each list keeps the
- * order the asks were raised in.
- * @param asks the step's asks
- * @param hash the run, absent where the run cannot be answered from here
- * @param seq the step's seq
- * @param stepFailed whether the step is drawn as failed
- * @returns the three lists
- */
-export function splitAsks(asks: readonly StepAsk[], hash: string | undefined, seq: number | undefined, stepFailed: boolean): { waiting: StepAsk[]; shownClosed: StepAsk[]; openOnly: StepAsk[] } {
-    const out = { waiting: [] as StepAsk[], shownClosed: [] as StepAsk[], openOnly: [] as StepAsk[] };
-    for (const a of asks) {
-        const closed = !ASK_HAS_ANSWER.has(a.state) || (a.state === "denied" && !stepFailed);
-        out[askWaiting(a, hash, seq) ? "waiting" : closed ? "shownClosed" : "openOnly"].push(a);
-    }
-    return out;
-}
-
-/**
  * The lines of asks that no longer wait, one each. An ask of a call (`ml.sh`) draws none: it is a row of the step's footer
  * of calls (sh-calls.tsx).
  * @gallery an allowed and an unanswered ask {"asks":[{"id":"a0123456789abcdef01234567","kind":"fetch","state":"allowed","raisedAt":0,"answeredAt":7000,"facts":{"url":"https://site.example/a"}},{"id":"a1123456789abcdef01234567","kind":"fetch","state":"timeout","raisedAt":0,"facts":{"url":"https://site.example/b"}}]}
@@ -182,6 +165,32 @@ export function splitAsks(asks: readonly StepAsk[], hash: string | undefined, se
  */
 export function AskLines({ asks }: { asks: readonly StepAsk[] }) {
     return <>{asks.filter((a) => !isCallAsk(a.kind)).map((a) => <AskDone key={a.id} a={a} />)}</>;
+}
+
+/**
+ * What a step's opened body says of the approvals it asked for and no longer waits on: one fold, shut until asked for,
+ * holding the line of each ask ({@link AskLines}) and of each ask of a cell it detached (`TaskAskStepLines`). A closed step
+ * draws none of it, and a call's ask is a row of the step's footer of calls (sh-calls.tsx), so it is not counted here.
+ * Nothing when there is no line to hold.
+ * @gallery two answered asks {"asks":[{"id":"a0123456789abcdef01234567","kind":"fetch","state":"allowed","raisedAt":0,"answeredAt":7000,"facts":{"url":"https://site.example/a"}},{"id":"a1123456789abcdef01234567","kind":"fetch","state":"timeout","raisedAt":0,"facts":{"url":"https://site.example/b"}}],"taskAsks":[],"live":true}
+ * @group approval
+ * @param asks the step's asks that no longer wait
+ * @param taskAsks the run's held task asks at this step
+ * @param live whether the run is live on this surface
+ */
+export function StepApprovals({ asks, taskAsks, live }: { asks: readonly StepAsk[]; taskAsks: readonly HeldTaskAsk[]; live: boolean }) {
+    const count = asks.filter((a) => !isCallAsk(a.kind)).length + taskAskStepCount(taskAsks, live);
+    if (!count) return null;
+    return (
+        <div class="astep-asked">
+            <Disclosure label={`Approval requests from this step (${count})`}>
+                <div class="astep-asked-list">
+                    <AskLines asks={asks} />
+                    <TaskAskStepLines asks={taskAsks} live={live} />
+                </div>
+            </Disclosure>
+        </div>
+    );
 }
 
 /**
