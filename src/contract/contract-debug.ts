@@ -500,6 +500,11 @@ export interface DebugAgentResult extends DebugBase { kind: "agent-result"; summ
  *  "STEP x/N" display. */
 export interface DebugAgentCap extends DebugBase { kind: "agent-cap"; maxSteps: number; }
 
+/** The run's sub-call spend, when a call's own model calls were counted after its turn had ended. The worker writes it,
+ *  with the whole total and never the part that was added, so the same event twice changes nothing. Folded onto the run's
+ *  last step, where every surface and both exports read the total. */
+export interface DebugAgentSpend extends DebugBase { kind: "agent-spend"; subUsage: SubcallUsage; }
+
 /** The worker's record of what a page-built run sends the model: the system prompt and tools after its own rewrite (a
  *  tool named like a builtin gets the extension's texts), which the page's `agent` start event cannot know. Folded over
  *  the session's `agentConfig`, so the tool cards and both exports carry what the model saw. */
@@ -648,11 +653,11 @@ export interface DebugAgentCrashed extends DebugBase { kind: "agent-crashed"; cr
 export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: string; site?: string; }
 
 /** The events only the worker writes about a run: a site's agent (its start card, outcome, mark, turns, wait and notes)
- *  a detached call's result, a detached task's ask and a line the worker said to the model. Kept out of `MlDebugEvent`,
+ *  a detached call's result, a detached task's ask, a line the worker said to the model and a late sub-call total. Kept out of `MlDebugEvent`,
  *  since a page may never write one (event-admission.ts). The session index keeps `agent-site`, `agent-site-say`,
  *  `agent-task-say` and `agent-notice-say`, and the exports carry the three says; the rest are live notices for the
  *  surfaces that show the run. */
-export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote | DebugAgentCrashed;
+export type SiteRunEvent = DebugAgentSpend | DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote | DebugAgentCrashed;
 
 /** Window-bus envelopes between the core (main world) and the sidebar. */
 export interface MlDebugMessage { __mlDebug: MlDebugEvent; }
