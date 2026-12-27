@@ -114,8 +114,11 @@ async function run(by, call, reply, cdp = fakeCdp(), opts = {}) {
     assert.equal(turns, 2, "control: the run took both its turns");
     if (opts.unsent) assert.equal(sent, 0, "control: the host refused the call before the page");
     else assert.equal(sent, 1, "control: the call reached the page");
+    // pin: clock fields are left out of the search; a timestamp can hold the sentinel's digits. So can a minted run id.
+    const minted = events.find((e) => /^[0-9a-f]{32}$/.test(e?.id))?.id;
+    const text = JSON.stringify(events.map(({ ts: _clock, ...e }) => e)), searched = minted ? text.replaceAll(minted, "the run") : text;
     const toolResults = (last ?? []).filter((m) => m.role === "tool").map((m) => String(m.content));
-    return { ...seen, sent, debuggerCalls: bg.debuggerCalls.slice(), answer: JSON.stringify(answer ?? null), events: JSON.stringify(events), asks, asksAfterReply: asks - Math.max(asksAtReply, 0), verifySends, toolResults, result: toolResults.join("\n") };
+    return { ...seen, sent, debuggerCalls: bg.debuggerCalls.slice(), answer: JSON.stringify(answer ?? null), events: searched, asks, asksAfterReply: asks - Math.max(asksAtReply, 0), verifySends, toolResults, result: toolResults.join("\n") };
 }
 
 /** Every refusal in this file: no debugger call of any kind, no page result, the accepted sentence for the tool. */
@@ -473,8 +476,7 @@ const REFUSED_EXTRA = [
     ["answerMedia", { answerMedia: [{ image: "data:image/png;base64,FORGEDMEDIA", label: "FORGEDMEDIA", selector: "#a", kind: "element" }] }, "FORGEDMEDIA"],
     ["answerOps", { answerOps: [{ op: "add", item: { kind: "text", text: "FORGEDOPS" } }] }, "FORGEDOPS"],
     ["image", { image: "data:image/png;base64,FORGEDIMAGE", imageLabel: "FORGEDIMAGE" }, "FORGEDIMAGE"],
-    // A fraction, so no timestamp in an event holds the sentinel.
-    ["verifyRequest", { verifyRequest: { kind: "area", center: { x: 7331.25, y: 7331.25 } } }, "7331.25"],
+    ["verifyRequest", { verifyRequest: { kind: "area", center: { x: 7331, y: 7331 } } }, "7331"],
 ];
 addRows("refused reply's other fields have no effect", [
     ...REFUSED_EXTRA.flatMap(([label, extra, sentinel]) => bothKinds((by) => ({
