@@ -4346,7 +4346,7 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
    rather than decorative. */
 .srv-bundle { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; background: var(--panel); }
 /* The bundle's own row — its name and id, above the functions it holds. */
-/* A bundle's name and its Commander box, which takes a line of its own where the two do not fit on one. */
+/* A bundle's name and its Commander switch or box, which takes a line of its own where the two do not fit on one. */
 .srv-bundle-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 /* The bundle's id, which is what `ml.agent({serverTools})` is given. */
 .srv-bundle-name { font-weight: 600; }

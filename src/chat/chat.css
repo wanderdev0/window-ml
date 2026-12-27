@@ -2043,6 +2043,8 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-settings-body .req-buttons .test-btn { white-space: nowrap; }
 /* A server tool's functions are switch rows, set apart. */
 .chat-settings-body .srv-bundle > .srv-fn { margin-top: 10px; }
+/* The head's switch ends where the function rows' do, on the name's line or on one of its own. */
+.chat-settings-body .srv-bundle-head > .set-check { margin-left: auto; }
 /* Under a finger the settings' buttons, its radio rows and a request's tick row are 44px targets. */
 @media (pointer: coarse) {
     .chat-settings-body :is(.test-btn, .raw-btn, .stepper button, .req-check, .bk-choices > .set-check) { min-height: 44px; }

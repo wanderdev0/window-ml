@@ -240,7 +240,7 @@ function ServerToolsSection() {
                 ) : null}
                 {state.status === "done" && state.tools.length ? (
                     <div class="srv-curate">
-                        <div class="set-hint">Always on in Commander, when ticked: a run started from the Commander bar gets this bundle.</div>
+                        <div class="set-hint">Always on in Commander: a run started from the Commander bar gets this bundle.</div>
                         {matching.length === 0
                             ? <div class="hint">Nothing matches “{srvQuery}”.</div> : null}
                         {matching.map((b) => (
@@ -249,7 +249,7 @@ function ServerToolsSection() {
                                     <span class="srv-bundle-name"><VisibleText text={b.name || b.id} line /></span>
                                     <span class="sp" />
                                     <label class="set-check tt">
-                                        <input type="checkbox" checked={(c.commanderServerTools || []).includes(b.id)}
+                                        <OnOff checked={(c.commanderServerTools || []).includes(b.id)}
                                             onChange={(e: any) => setField("commanderServerTools",
                                                 toggled(c.commanderServerTools || [], b.id, e.target.checked))} />
                                         <span>Always on in Commander</span>
