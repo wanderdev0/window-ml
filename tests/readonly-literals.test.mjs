@@ -62,6 +62,28 @@ test("a property name written with escapes meets the same refusal as the plain n
     await assert.rejects(read(String.raw`return { "\u005f_proto__": [] };`), NotInDialect);
 });
 
+// --- comments and regex literals ---
+
+test("a comment inside a template's expression, a comment with no end and a line end in a regex are refused, each with its text", async () => {
+    const LINE_ENDS = ["\n", "\r", "\u2028", "\u2029"];
+    const rows = [
+        ...['${1/*}*/}', '${1 /* x */}', '${1//}\n}', '${`${1/**/}`}'].map((e) => [`return \`a${e}b\`;`, "a comment inside a template expression"]),
+        ...["return 1; /*", "return 1 /* x *", "return 1; /*/"].map((code) => [code, "unterminated comment"]),
+        ...LINE_ENDS.flatMap((nl) => [`/a${nl}b/`, `/a\\${nl}b/`, `/[a${nl}]/`]).map((re) => [`return ${re}.source;`, "unterminated regex"]),
+    ];
+    for (const [code, text] of rows) {
+        await assert.rejects(read(code), (e) => e instanceof NotInDialect && e.message.includes(text), JSON.stringify(code));
+        assert.match(evalPolicy(`(c) => { ${code} }`, {}, "allow").broken, new RegExp(text), JSON.stringify(code));
+    }
+});
+
+test("a line comment ends where JavaScript ends the line, and a division in a template's expression is read", async () => {
+    for (const nl of ["\n", "\r", "\r\n"]) assert.equal(await read(`let a = 1; // x${nl} a = 2; return a;`), 2, JSON.stringify(nl));
+    // The character itself is refused outside a string, so the script asks.
+    for (const nl of ["\u2028", "\u2029"]) await assert.rejects(read(`let a = 1; // x${nl} a = 2; return a;`), NotInDialect);
+    assert.ok(await agrees("`a${8 / 2 / 2}b${'//'}c${'/*'}`"));
+});
+
 // --- numbers ---
 
 test("a number is read as V8 reads it or refused, never read short", async () => {

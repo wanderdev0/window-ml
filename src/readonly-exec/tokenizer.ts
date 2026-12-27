@@ -47,6 +47,7 @@ function findExprEnd(src: string, start: number): number {   // start = just aft
         if (quote) { if (c === "\\") { j += 2; continue; } if (c === quote) quote = ""; j++; continue; }
         if (c === '"' || c === "'") { quote = c; j++; continue; }
         if (c === "`") { j = skipTemplateSpan(src, j); continue; }
+        if (c === "/" && (src[j + 1] === "/" || src[j + 1] === "*")) throw new NotInDialect("a comment inside a template expression");
         if (c === "{") { depth++; j++; continue; }
         if (c === "}") { if (--depth === 0) return j; j++; continue; }
         j++;
@@ -68,6 +69,9 @@ function scanTemplate(src: string, start: number): { quasis: string[]; exprs: st
     }
     throw new NotInDialect("unterminated template literal");
 }
+
+/** A character that ends a line in JavaScript, and so a line comment; a regex literal holds none. */
+const LINE_END = /[\n\r\u2028\u2029]/;
 
 const SIMPLE_ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", v: "\v" };
 
@@ -125,8 +129,13 @@ export function tokenize(src: string): Tok[] {
         const c = src[i];
         if (c === " " || c === "\t" || c === "\n" || c === "\r") { i++; continue; }
         // Line & block comments — the model sometimes annotates its surveys.
-        if (c === "/" && src[i + 1] === "/") { while (i < src.length && src[i] !== "\n") i++; continue; }
-        if (c === "/" && src[i + 1] === "*") { i += 2; while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) i++; i += 2; continue; }
+        if (c === "/" && src[i + 1] === "/") { while (i < src.length && !LINE_END.test(src[i])) i++; continue; }
+        if (c === "/" && src[i + 1] === "*") {
+            const end = src.indexOf("*/", i + 2);
+            if (end < 0) throw new NotInDialect("unterminated comment");
+            i = end + 2;
+            continue;
+        }
         // A REGEX LITERAL — only where an expression is expected (else `/` is division, handled by PUNCT
         // below). Scan the body honouring `\`-escapes and `[...]` char classes (where `/` is literal), then
         // the flags. The pattern is compiled to a real RegExp at eval time; a regex is a pure value, so this
@@ -135,7 +144,7 @@ export function tokenize(src: string): Tok[] {
             let j = i + 1, inClass = false, body = "";
             while (j < src.length) {
                 const ch = src[j];
-                if (ch === "\n") throw new NotInDialect("unterminated regex");
+                if (LINE_END.test(ch) || (ch === "\\" && LINE_END.test(src[j + 1] ?? ""))) throw new NotInDialect("unterminated regex");
                 if (ch === "\\") { body += ch + (src[j + 1] ?? ""); j += 2; continue; }
                 if (ch === "[") { inClass = true; body += ch; j++; continue; }
                 if (ch === "]") { inClass = false; body += ch; j++; continue; }
