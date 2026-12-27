@@ -12,7 +12,7 @@ const make = (o = {}) => {
     const values = new ValueStore({ idb: o.idb ?? new IDBFactory(), budgetBytes: () => budget, now: () => now });
     const vars = new VarsStore(values, () => now);
     let id = 0;
-    const set = async (run, name, text) => vars.commit(run, [{ op: "set", name, key: await vars.stage(run, new Blob([text]), "json"), kind: "json" }], `c${++id}`);
+    const set = async (run, name, text) => vars.applyOps(run, [{ op: "set", name, key: await vars.stage(run, new Blob([text]), "json"), kind: "json" }], `c${++id}`);
     const get = async (run, name) => { const n = (await vars.list(run)).names.find((x) => x.name === name); return n && (await vars.read(n)).text(); };
     return { values, vars, set, get, tick: (ms) => { now += ms; }, budget: (b) => { budget = b; } };
 };
@@ -35,7 +35,7 @@ test("two names on the same bytes: deleting one leaves the other readable", asyn
     await s.set("r1", "a", "same");
     await s.set("r1", "b", "same");
     assert.equal(await count(s.values, "blobs"), 1);
-    await s.vars.commit("r1", [{ op: "delete", name: "a" }], "d");
+    await s.vars.applyOps("r1", [{ op: "delete", name: "a" }], "d");
     assert.equal(await s.get("r1", "a"), undefined);
     assert.equal(await s.get("r1", "b"), "same");
 });
@@ -60,7 +60,7 @@ test("a commit with a row that is gone applies nothing of it", async () => {
     const s = make();
     await s.set("r1", "old", "1");
     const key = await s.vars.stage("r1", new Blob(["2"]), "json");
-    await assert.rejects(s.vars.commit("r1", [{ op: "set", name: "new", key, kind: "json" }, { op: "delete", name: "old" }, { op: "set", name: "lost", key: "v0", kind: "json" }], "c"), ValueMissing);
+    await assert.rejects(s.vars.applyOps("r1", [{ op: "set", name: "new", key, kind: "json" }, { op: "delete", name: "old" }, { op: "set", name: "lost", key: "v0", kind: "json" }], "c"), ValueMissing);
     assert.deepEqual(await names(s.vars, "r1"), ["old"]);
     assert.equal(await s.vars.applied("r1", "c"), false);
 });
@@ -69,9 +69,9 @@ test("the same commit id a second time changes nothing, and `applied` knows it",
     const s = make();
     const key = await s.vars.stage("r1", new Blob(["1"]), "json");
     const ops = [{ op: "set", name: "x", key, kind: "json" }];
-    await s.vars.commit("r1", ops, "c");
-    await s.vars.commit("r1", [{ op: "delete", name: "x" }], "d");
-    await s.vars.commit("r1", ops, "c");
+    await s.vars.applyOps("r1", ops, "c");
+    await s.vars.applyOps("r1", [{ op: "delete", name: "x" }], "d");
+    await s.vars.applyOps("r1", ops, "c");
     assert.deepEqual(await names(s.vars, "r1"), []);
     assert.equal(await s.vars.applied("r1", "c"), true);
     assert.equal(await s.vars.applied("r2", "c"), false, "another run's commit is not known by its id");
@@ -80,7 +80,7 @@ test("the same commit id a second time changes nothing, and `applied` knows it",
 test("a name set and deleted in one commit leaves no row", async () => {
     const s = make();
     const key = await s.vars.stage("r1", new Blob(["1"]), "json");
-    await s.vars.commit("r1", [{ op: "set", name: "x", key, kind: "json" }, { op: "delete", name: "x" }], "c");
+    await s.vars.applyOps("r1", [{ op: "set", name: "x", key, kind: "json" }, { op: "delete", name: "x" }], "c");
     assert.equal(await count(s.values, "rows"), 0);
     assert.equal(await count(s.values, "blobs"), 0);
 });
@@ -90,9 +90,9 @@ test("a name set and deleted in one commit leaves no row", async () => {
 test("a run cannot name, drop or see a row another run staged", async () => {
     const s = make();
     const key = await s.vars.stage("r1", new Blob(["mine"]), "json");
-    await assert.rejects(s.vars.commit("r2", [{ op: "set", name: "x", key, kind: "json" }], "c"), ValueMissing);
+    await assert.rejects(s.vars.applyOps("r2", [{ op: "set", name: "x", key, kind: "json" }], "c"), ValueMissing);
     await s.vars.drop("r2", [key]);
-    await s.vars.commit("r1", [{ op: "set", name: "x", key, kind: "json" }], "c");
+    await s.vars.applyOps("r1", [{ op: "set", name: "x", key, kind: "json" }], "c");
     assert.equal(await s.get("r1", "x"), "mine");
     assert.deepEqual(await names(s.vars, "r2"), []);
 });
@@ -100,7 +100,7 @@ test("a run cannot name, drop or see a row another run staged", async () => {
 test("a value of the store that is not a var cannot be given a name", async () => {
     const s = make();
     const { key } = await s.values.put(new Blob(["a\n1"]), { format: "csv", session: "r1" });
-    await assert.rejects(s.vars.commit("r1", [{ op: "set", name: "x", key, kind: "json" }], "c"), ValueMissing);
+    await assert.rejects(s.vars.applyOps("r1", [{ op: "set", name: "x", key, kind: "json" }], "c"), ValueMissing);
     await s.vars.drop("r1", [key]);
     await s.vars.forget("r1");
     assert.equal((await s.values.get(key)).row.key, key, "and neither drop nor forget takes it");
@@ -112,7 +112,7 @@ test(`a run holds ${VARS_NAMES} names; one more is refused, and setting one it h
     const s = make();
     const ops = [];
     for (let i = 0; i < VARS_NAMES; i++) ops.push({ op: "set", name: `n${i}`, key: await s.vars.stage("r1", new Blob(["v"]), "json"), kind: "json" });
-    await s.vars.commit("r1", ops, "all");
+    await s.vars.applyOps("r1", ops, "all");
     await assert.rejects(s.set("r1", "extra", "v"), (e) => e instanceof VarsFull && e.limit === "names" && e.wanted === VARS_NAMES + 1);
     await s.set("r1", "n0", "again");
     assert.equal(await s.get("r1", "n0"), "again");
@@ -121,7 +121,7 @@ test(`a run holds ${VARS_NAMES} names; one more is refused, and setting one it h
 test("a run holds 64 MiB: a shared blob counts whole for each name, an overwritten value does not count", async () => {
     const s = make();
     const half = new Blob([new Uint8Array(VARS_RUN_BYTES / 2)]);
-    const put = async (name, id) => s.vars.commit("r1", [{ op: "set", name, key: await s.vars.stage("r1", half, "bytes"), kind: "bytes" }], id);
+    const put = async (name, id) => s.vars.applyOps("r1", [{ op: "set", name, key: await s.vars.stage("r1", half, "bytes"), kind: "bytes" }], id);
     await put("a", "1");
     await put("b", "2");
     await assert.rejects(put("c", "3"), (e) => e instanceof VarsFull && e.limit === "bytes" && e.wanted === VARS_RUN_BYTES * 1.5);

@@ -113,5 +113,5 @@ test("a result held for a new worker says what was not kept, unless the commit l
     };
     assert.match((await held()).varsLine, /not kept: set "rows"\. Run them again\./);
     assert.equal((await held({ ok: false, stdout: "", notInDialect: "import 'os'" })).varsLine, undefined);
-    assert.equal((await held(undefined, async (c) => vars.commit(c.run, [{ op: "set", name: "rows", key: await vars.stage(c.run, new Blob(["1"]), "json"), kind: "json" }], c.client))).varsLine, undefined);
+    assert.equal((await held(undefined, async (c) => vars.applyOps(c.run, [{ op: "set", name: "rows", key: await vars.stage(c.run, new Blob(["1"]), "json"), kind: "json" }], c.client))).varsLine, undefined);
 });

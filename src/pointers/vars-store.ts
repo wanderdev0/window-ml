@@ -2,7 +2,7 @@
 //
 // The bytes are ordinary rows of the value store (value-store.ts), marked `vars`; this keeps `[run, name] -> row` in the
 // same database, so that one transaction moves a name to its new value and drops the old one. A write has two halves:
-// `stage` stores the bytes under no name, and `commit` applies a list of sets and deletes at once, or none of them. A
+// `stage` stores the bytes under no name, and `applyOps` applies a list of sets and deletes at once, or none of them. A
 // row that was staged and never committed is dropped by whoever staged it, else by `sweep`.
 //
 // It compares names as exact strings and knows nothing of registered secrets, of the sentences a script reads, or of who
@@ -65,7 +65,7 @@ export class VarsStore {
      * @param run the run that will name it
      * @param blob its bytes
      * @param kind what it is
-     * @returns its row's key, for a `set` of {@link commit} or for {@link drop}
+     * @returns its row's key, for a `set` of {@link applyOps} or for {@link drop}
      */
     async stage(run: string, blob: Blob, kind: VarKind): Promise<string> {
         const row = await this.values.put(blob, { format: kind === "json" ? "text" : kind === "bytes" ? "bytes" : "arrow-stream", session: run, vars: true });
@@ -122,7 +122,7 @@ export class VarsStore {
      * @param id the commit's id: one applied before is not applied again
      * @throws VarsFull past a limit, ValueMissing for a staged row that is gone; nothing is applied then
      */
-    commit(run: string, ops: readonly VarOp[], id: string): Promise<void> {
+    applyOps(run: string, ops: readonly VarOp[], id: string): Promise<void> {
         return this.write([ROWS, BLOBS, NAMES, RUNS], async (tx) => {
             const runs = tx.objectStore(RUNS), names = tx.objectStore(NAMES), rows = tx.objectStore(ROWS);
             const meta = await done(runs.get(run)) as VarRun | undefined ?? { run, commits: [] };

@@ -39,7 +39,7 @@ test("a table is stored for the cell's run before the call, and its row is delet
 
 test("an answer lost after the set landed deletes nothing: a name holds the row", async () => {
     const { cell, vars } = relay();
-    await assert.rejects(cell.setTable(1, arrow({ a: [1] }), async ({ key }) => { await vars.commit("r1", [{ op: "set", name: "t", key, kind: "table" }], "c"); throw new Error("gone"); }));
+    await assert.rejects(cell.setTable(1, arrow({ a: [1] }), async ({ key }) => { await vars.applyOps("r1", [{ op: "set", name: "t", key, kind: "table" }], "c"); throw new Error("gone"); }));
     assert.equal((await vars.list("r1")).names[0].held, true);
 });
 
@@ -81,7 +81,7 @@ test("changes a restarted worker held back are said once, by name; a commit that
     assert.equal(await cell.lost(), "");
     const landed = relay();
     landed.cell.heard("vars.set", "rows", ok(1));
-    await landed.vars.commit("r1", [{ op: "set", name: "rows", key: await landed.vars.stage("r1", new Blob(["1"]), "json"), kind: "json" }], "handle");
+    await landed.vars.applyOps("r1", [{ op: "set", name: "rows", key: await landed.vars.stage("r1", new Blob(["1"]), "json"), kind: "json" }], "handle");
     assert.equal(await landed.cell.lost(), "");
     const direct = relay({ waits: false });
     direct.cell.heard("vars.set", "rows", ok(1));
@@ -182,7 +182,7 @@ test("a stored list longer than a free script may build, alone or inside a value
     const put = async ({ vars, msg }) => {
         for (const [name, json] of Object.entries(values)) {
             const key = await vars.stage(msg.wire.run, new Blob([json]), "json");
-            await vars.commit(msg.wire.run, [{ op: "set", name, key, kind: "json" }], name);
+            await vars.applyOps(msg.wire.run, [{ op: "set", name, key, kind: "json" }], name);
         }
     };
     const r = await go({ put }, [cell("put"),

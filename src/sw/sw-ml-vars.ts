@@ -255,7 +255,7 @@ const letGo = (c: Pick<VarsCall, "store" | "run">, keys: readonly string[]): Pro
 
 /** Apply ops now, a limit passed said as its sentence. */
 async function apply(c: VarsCall, ops: readonly VarOp[], id: string): Promise<void> {
-    try { await c.store.commit(c.run, ops, id); }
+    try { await c.store.applyOps(c.run, ops, id); }
     catch (e) { throw e instanceof VarsFull ? full(e.limit, e.wanted) : e; }
 }
 

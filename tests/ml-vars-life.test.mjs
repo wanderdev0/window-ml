@@ -16,7 +16,7 @@ const T = { timeout: 30000 };
 const config = { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off" };
 const flush = async (n) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 const over = (idb, now = Date.now) => new VarsStore(new ValueStore({ idb, budgetBytes: () => 1e12, now }), now);
-const put = async (vars, run, name = "rows") => vars.commit(run, [{ op: "set", name, key: await vars.stage(run, new Blob(["[1]"]), "json"), kind: "json" }], `c-${run}-${name}`);
+const put = async (vars, run, name = "rows") => vars.applyOps(run, [{ op: "set", name, key: await vars.stage(run, new Blob(["[1]"]), "json"), kind: "json" }], `c-${run}-${name}`);
 const names = async (vars, run) => (await vars.list(run)).names.map((n) => n.name);
 const until = async (f, what) => { for (let i = 0; i < 300; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(`never: ${what}`); };
 

@@ -451,7 +451,7 @@ def _ml_table_arrow(_f, _cap, _charge=_ml_table_charge):
     except (_pa.ArrowException, ValueError, TypeError, OverflowError) as _e:
         raise _no("Arrow cannot hold it (" + (str(_e).splitlines() or [""])[0][:160] + ")") from None
     _b = _s.getvalue()
-    if _b.size > _cap: raise ValueError("ml.vars.set: this DataFrame is " + format(_b.size, ",") + " bytes as a table, past the " + format(_cap, ",") + " one session's ml.vars may hold. Nothing was set.")
+    if _b.size > _cap: raise ValueError("ml.vars.set: this DataFrame is " + "{:,}".format(_b.size) + " bytes as a table, past the " + "{:,}".format(_cap) + " one session's ml.vars may hold. Nothing was set.")
     return _b.to_pybytes()
 
 def _ml_table_thaw(_d, _charge=_ml_table_charge):
