@@ -869,6 +869,8 @@ of a read that is not one: `readFile` without a text encoding, or with a `flag` 
   byte is asked for. One script reads at most about 104 MiB, 13 files of the 8 MiB `readFile` allows, or lists about 30,000 names. Measured on
   the reader over a store in JavaScript, which is slower than the browser's: a whole budget is at most 5.5 s of CPU on 1,000 files.
 - **Unattended runs** are held to this dialect, so an `exec` there reads its own session's files.
+- **With no tab** the reads are answered too. A script outside the dialect that names `ml.fs` is refused there with no card: the JS sandbox an
+  approved script would run in has no `ml.fs`.
 
 ### ml.vars in a survey
 

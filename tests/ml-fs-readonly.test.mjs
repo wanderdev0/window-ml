@@ -237,3 +237,12 @@ test("an unattended run with exec alone reads its own session's files, and nothi
         assert.equal(cards.length, 0);
     } finally { await bg.context.__mlCancelAllRunsForTest(); }
 });
+
+test("with no tab the reads are answered, and a script that also writes is refused with no card and no write", HT, async () => {
+    const w = await runs([`return (await ml.fs.readFile("${NOTES}", "utf8")).length;`, `await ml.fs.writeFile("/files/agent/a.txt", "x"); return 1;`], { between: (i, { bg }) => { if (i === 0) bg.closeTab(7); } });
+    assert.doesNotMatch(w.results[0], /Error/);
+    assert.match(w.results[0], /\d/);
+    assert.match(w.results[1], /^Error: this run has no tab/);
+    assert.equal(w.state.cards, 0);
+    assert.ok(w.msgs.every((m) => m.type === "FS_END" || !["begin", "openWrite"].includes(m.op)));
+});

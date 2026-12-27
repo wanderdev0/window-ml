@@ -1914,8 +1914,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     const said = await withNames(files ? files.said(w.result) : w.result, inWorker?.left);
                     return { result: withVars(notes.length ? `${said}\n\n${notes.join("\n")}` : said), renderIn: w.renderIn, renderOut: w.renderOut, ...(made?.views.length && !abortCtl.signal.aborted ? { views: made.views } : {}) };
                 }
-                // Outside the dialect: to the gate, with a tab or without (with none, approved, it runs in the JS sandbox).
-                return null;
+                // Outside the dialect: to the gate, with a tab or without (with none, approved, it runs in the JS sandbox). But that
+                // sandbox has no `ml.fs`, so with no tab nothing is put to the person for a script that names it.
+                return files && isNoTab(tabId) ? noTabAnswer({ kind: "needs-page" }, args) : null;
             }
             // Nor a page leg with no tab.
             if (isNoTab(tabId)) return noTabAnswer({ kind: "needs-page" }, args);
