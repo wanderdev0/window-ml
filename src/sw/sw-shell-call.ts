@@ -513,7 +513,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                     f = shFacts(facts, version, place);
                     // Before the card, which carries the list; a call a policy refuses is not listed for.
                     if (removesWorktree(f) && judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement).decision !== "deny") {
-                        f.ignored = await ignoredFiles({ host: h, runId: ctx.runId, owner: ownerOf(ctx), over: () => ctx.signal.aborted || taskOver(ctx), place, version }, facts);
+                        f.ignored = await ignoredFiles({ host: h, runId: ctx.runId, owner: ownerOf(ctx), over: () => ctx.signal.aborted || taskOver(ctx), signal: ctx.signal, place, version }, facts, f);
                     }
                 }
                 catch (e) { await discard(); throw e; }

@@ -353,6 +353,22 @@ test("the listing starts only as the call's own git, under the host's sandbox: a
     }
 });
 
+test("a folder that looks secret, that a rule hides or that is outside the roots is not listed, though the person allows the remove", T, async () => {
+    const wt = { arg: 3, given: "wt", path: "/w/proj/wt", inRoot: true, secret: false, exists: true };
+    const facts = (over) => (args) => ({ argv: args.argv, program: { path: "/usr/bin/git", inRoot: false, fingerprint: "f1" }, cwd: { path: args.cwd ?? "/w/proj", inRoot: true }, env: { set: [], secrets: [], free: true },
+        repo: { root: "/w/proj", reasons: [], remotes: [] }, repoConfigRunsCode: false, effects: "unknown", mode: "host", sandboxed: true, placement: "host-sandbox", expiresInMs: 1800000,
+        paths: (args.pathArgs ?? []).map((a) => ({ ...wt, ...over, arg: typeof a === "number" ? a : a.arg })) });
+    const list = { out: ".env\0" };
+    assert.equal((await run(hostWith(LEFT, { list, facts: facts({}) }), REMOVE)).lists.length, 1, "control: these facts list");
+    for (const over of [{ secret: true }, { hiddenBy: "h1" }, { path: "/elsewhere/wt", inRoot: false }]) {
+        const { cards, lists, starts, log } = await run(hostWith(LEFT, { list, facts: facts(over) }), REMOVE);
+        const what = JSON.stringify(over);
+        assert.deepEqual([cards.length, starts.length, lists.length], [1, 1, 0], what);
+        assert.deepEqual([recs(log).map((x) => x.reason), named(log)], [["not-listed"], []], what);
+        assert.equal(shCardLines(cards[0].facts).find((l) => /^Ignored files/.test(l.label)).value, "could not be listed; the command deletes them too", what);
+    }
+});
+
 test("the listing names no option or variable of the call's", T, async () => {
     const { lists } = await run(hostWith(LEFT, { list: { out: "a\0" } }), REMOVE);
     assert.deepEqual(lists[0].argv.slice(1).filter((a) => a !== "--no-pager"), ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"]);

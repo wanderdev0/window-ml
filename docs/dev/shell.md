@@ -136,8 +136,10 @@ and `start`, and no policy can read it (`JUDGE_ONLY`, policy-realm.ts). `start` 
 is also what `asked` reports. The result's `grant` is the host's report, `null` when none came, absent for a call
 without one. The run log's `shell`/`run` record says `grant` (the kind, or `unknown`), and `shell`/`grant-left` at warn
 says what the command left that it should not have. Before a `remove` starts, `ignoredFiles` (sw-ignored-files.ts) lists
-the folder's ignored files with a `git ls-files` of its own: `null` means they could not be listed and never "none". The
-list goes to the card (`ShFacts.ignored`) and to `shell`/`ignored-files`; the script's result does not carry it.
+the folder's ignored files with a `git ls-files` of its own: `null` means they could not be listed and never "none". A
+folder outside the roots, secret-looking or held by a rule is not listed, whoever allowed the removal. The names are
+masked, then cut at `GRANT_NAME_CHARS`. The list goes to the card (`ShFacts.ignored`) and to `shell`/`ignored-files`; the
+script's result does not carry it.
 
 **A result's facts come before its streams** (`ShResult`, `shResult` in `sh-call.ts`): exec cuts what the model reads
 of a returned value, so a plain `return await ml.sh.run(...)` loses output, which has a pointer, before any fact (with

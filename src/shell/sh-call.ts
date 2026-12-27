@@ -784,7 +784,8 @@ export function protectedChangesText(changes: readonly HostProtectedChange[], mo
     return `changed during this call: ${items.length}${more ? "+" : ""} protected names, unlisted`.slice(0, maxLen);
 }
 
-/** The files git ignores in a worktree about to be removed: the first {@link IGNORED_SHOWN} by name, relative to it. */
+/** The files git ignores in a worktree about to be removed: the first {@link IGNORED_SHOWN} by name, relative to it, each
+ *  cut at {@link GRANT_NAME_CHARS}. */
 export interface IgnoredFiles {
     files: string[];
     count: number;
@@ -1045,9 +1046,13 @@ export const GRANT_NAMES_SHOWN = 64;
 export const GRANT_NAME_CHARS = 100;
 
 /** A name from the disk as a result carries it: control and direction characters shown, cut at {@link GRANT_NAME_CHARS}. */
-function grantName(n: string): string {
-    const shown = [...visibleControlsLine(n)];
-    return shown.length > GRANT_NAME_CHARS ? `${shown.slice(0, GRANT_NAME_CHARS - 1).join("")}…` : shown.join("");
+const grantName = (n: string): string => boundedName(visibleControlsLine(n));
+
+/** A name cut at {@link GRANT_NAME_CHARS} characters, the last of them then `…`. Mask registered secrets first: a cut
+ *  value is no longer found. */
+export function boundedName(n: string): string {
+    const chars = [...n];
+    return chars.length > GRANT_NAME_CHARS ? `${chars.slice(0, GRANT_NAME_CHARS - 1).join("")}…` : n;
 }
 
 /**

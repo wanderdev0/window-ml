@@ -1,7 +1,7 @@
 // sw-ignored-files.ts — the files git ignores in a worktree `git worktree remove` is about to delete, listed by a sandboxed call of its own.
 
 import { bytesOf, READ_CHUNK, type HostFacts } from "../shell/host-protocol";
-import { envelopeFor, GRANT_ENVELOPE, IGNORED_SHOWN, parseShRun, planSpawn, shFacts, type IgnoredFiles, type ShFacts, type ShFactsPlace } from "../shell/sh-call";
+import { boundedName, envelopeFor, GRANT_ENVELOPE, IGNORED_SHOWN, parseShRun, planSpawn, shFacts, type IgnoredFiles, type ShFacts, type ShFactsPlace } from "../shell/sh-call";
 import { judgeCall } from "./sw-policies";
 import { maskName } from "../secret-mask";
 import { secretFormsNow } from "./sw-scrub";
@@ -22,6 +22,8 @@ export interface IgnoredFor {
     owner: { run: string; seq: number };
     /** Whether the run was cancelled or its task ended: nothing starts then. */
     over: () => boolean;
+    /** The run's cancel: it cancels a listing the host is running. */
+    signal: AbortSignal;
     place: ShFactsPlace;
     /** git's version, as the call itself was described with. */
     version: string | null;
@@ -30,16 +32,20 @@ export interface IgnoredFor {
 /**
  * The files git ignores in the folder of a `git worktree remove`, as they are now, or null when they could not be
  * listed. The listing is a call like any other: described by git's manifest, judged by the policies, and started only
- * when it runs without asking, from the same program file and under the host's sandbox. It never raises a card.
+ * when it runs without asking, from the same program file and under the host's sandbox. It never raises a card. A folder
+ * outside the roots, one that looks secret and one a rule hides is not listed, whoever allowed the removal.
  * @param at the call it is for
  * @param facts that call's facts from the host
+ * @param call the same call as it is judged
  * @returns the list, or null: unknown, never "none"
  */
-export async function ignoredFiles(at: IgnoredFor, facts: HostFacts): Promise<IgnoredFiles | null> {
-    const folder = facts.paths[0]?.path;
-    if (!folder || at.over()) return null;
+export async function ignoredFiles(at: IgnoredFor, facts: HostFacts, call: Pick<ShFacts, "paths">): Promise<IgnoredFiles | null> {
+    const named = call.paths[0], folder = named?.path;
+    if (!folder || !named.inRoot || named.secret || named.hiddenBy !== undefined || at.over()) return null;
     let id: string | null = null;
-    const stop = setTimeout(() => { if (id) void at.host.client.cancel(id).catch(() => { /* already done */ }); }, LIST_TIMEOUT_MS);
+    const cancel = (): void => { if (id) void at.host.client.cancel(id).catch(() => { /* already done */ }); };
+    const stop = setTimeout(cancel, LIST_TIMEOUT_MS);
+    at.signal.addEventListener("abort", cancel);
     try {
         const plan = planSpawn(parseShRun([[facts.program.path, "ls-files", "--others", "--ignored", "--exclude-standard", "-z"], { cwd: folder, timeoutMs: LIST_TIMEOUT_MS }]),
             { cwd: folder, roots: at.place.roots, ...(at.place.stored ? { stored: at.place.stored } : {}), tilde: false });
@@ -76,23 +82,25 @@ export async function ignoredFiles(at: IgnoredFor, facts: HostFacts): Promise<Ig
             if (!cut && last !== 0) return null;
             // Masked whole, before anything cuts or quotes them. Secrets that cannot be read throw: no list is shown then.
             const forms = await secretFormsNow();
-            return { files: files.map((n) => maskName(n, forms)), count, ...(cut ? { atLeast: true as const } : {}) };
+            return { files: files.map((n) => boundedName(maskName(n, forms))), count, ...(cut ? { atLeast: true as const } : {}) };
         } finally { await at.host.client.release(ptr).catch(() => { /* gone with the session */ }); }
-    } catch { return null; } finally { clearTimeout(stop); }
+    } catch { return null; } finally { clearTimeout(stop); at.signal.removeEventListener("abort", cancel); }
 }
 
 /**
- * `done.grant` with the registered secrets taken out of its other names, whole, before `shResult` cuts them. Where the
+ * `done.grant` with the registered secrets taken out of every name in it, whole, before `shResult` cuts them. Where the
  * secrets cannot be read no name is said; how many there are still is.
  * @param grant what `done` carried
  * @returns the same report, its names masked
  */
 export async function maskedGrant(grant: unknown): Promise<unknown> {
-    const names = (grant as { unexpected?: unknown } | null | undefined)?.unexpected;
-    if (!Array.isArray(names) || !names.length) return grant;
+    if (typeof grant !== "object" || grant === null) return grant;
+    const g = grant as { entry?: unknown; folder?: unknown; unexpected?: unknown };
     let mask = (_n: string): string => "[REDACTED]";
     try { const forms = await secretFormsNow(); mask = (n) => maskName(n, forms); } catch { /* no name is said */ }
-    return { ...(grant as object), unexpected: names.map((n: unknown) => typeof n === "string" ? mask(n) : n) };
+    const text = (n: unknown): unknown => typeof n === "string" ? mask(n) : n;
+    const place = (p: unknown): unknown => typeof p === "object" && p !== null && "name" in p ? { ...p, name: text(p.name) } : p;
+    return { ...g, entry: place(g.entry), folder: place(g.folder), unexpected: Array.isArray(g.unexpected) ? g.unexpected.map(text) : g.unexpected };
 }
 
 /** One name from its pieces; bytes that are no UTF-8 show as U+FFFD. */
