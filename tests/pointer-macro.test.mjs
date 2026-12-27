@@ -221,8 +221,26 @@ test("pointers before a script's error are expanded, later ones stay, and the en
     assert.throws(() => new vm.Script(code), /Unexpected token ';'/);
 });
 
+test("a `/` after an anonymous async function divides, on its line and on the next", () => {
+    for (const fn of ["async function () { }", "async function* () { }", "async function (a, b) { return (a) }", "async function () { return async function () { } }"]) {
+        for (const gap of [" ", "\n", "\r\n", " /* c */\n"]) {
+            for (const open of ["x = ", "f(", "[", "y = async (a) => "]) {
+                const close = open === "f(" ? ")" : open === "[" ? "]" : "";
+                const code = `${open}${fn}${gap}/ ${PTR} / 2${close}`, text = `${open}${fn}${gap}/ ' / ${PTR} / '${close}`;
+                assert.ok(compiles(code.replaceAll(PTR, NAME)), code);
+                assert.equal(expandPointers(code).expansions.length, 1, code);
+                assert.equal(expandPointers(text).code, text, "the pointer in the string stays");
+                assert.ok(compiles(text), text);
+            }
+        }
+    }
+    // A declaration ends at its brace: a regex may follow it.
+    const after = `async function f() { }\n/ ${PTR} /.test(s)`;
+    assert.equal(expandPointers(after).code, after);
+});
+
 test("where acorn refuses what V8 runs, a pointer is left as written: V8 then refuses the script and none of it runs", () => {
-    for (const src of [`x = async function () { } / ${PTR} / 2`, `x = new.target; y = ${PTR};`, `f() = 1; ${PTR};`]) {
+    for (const src of [`x = new.target; y = ${PTR};`, `f() = 1; ${PTR};`]) {
         assert.ok(compiles(src.replaceAll(PTR, NAME)), src);
         assert.deepEqual(expandedPlaces(src), [], src);
         assert.ok(!compiles(expandPointers(src).code), src);

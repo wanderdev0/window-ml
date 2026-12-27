@@ -334,7 +334,9 @@ expanding pointers inside regex literals.
   there and goes to the async form with the same text.
 - **A script acorn refuses:** the pointers read before the error are expanded, those after it stay as written, and the
   engine reports the script's own error. We add no message.
-- **Acorn refuses a few scripts V8 runs** (acorn 8.18.0, `ecmaVersion: "latest"`): a division straight after an anonymous
-  `async function () { }`, a top-level `new.target`, an assignment to a call. A pointer after such a place stays as written.
+- **Acorn refuses a few scripts V8 runs** (acorn 8.18.0, `ecmaVersion: "latest"`): a top-level `new.target`, an
+  assignment to a call. A pointer after such a place stays as written.
+- **Two places where acorn takes a dividing `/` for a regex are corrected in `pointerParser`:** after a property read by
+  `?.` whose name is a keyword (`x?.in / 2`), and after an anonymous `async function () { }`.
 - **A missed pointer never runs as something else:** `@` is a syntax error in the engine wherever code stands, so the whole
   script is refused before any of it runs.

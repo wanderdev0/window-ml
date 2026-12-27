@@ -47,8 +47,11 @@ export function pointerEnd(src: string, at: number): number | null {
     return REF.test(src) ? REF.lastIndex : null;
 }
 
+/** One entry of acorn's context stack: the token that opened it. */
+interface Context { token: string }
+
 /** What the extension below uses of acorn's parser, which its published types leave out. */
-interface Reader { pos: number; input: string; getTokenFromCode(code: number): unknown; finishToken(type: unknown, value: unknown): unknown; updateContext(prev: unknown): void }
+interface Reader { pos: number; input: string; getTokenFromCode(code: number): unknown; finishToken(type: unknown, value: unknown): unknown; updateContext(prev: unknown): void; overrideContext(c: Context): void; context: Context[] }
 
 /**
  * Acorn's parser with a pointer in code read as one name. Only the parser knows where a regex literal, a template's text or
@@ -67,6 +70,13 @@ export function pointerParser(found?: (start: number, end: number) => void): typ
 
         /** Acorn reads the `/` in `x.in / 2` as a division and the one in `x?.in / 2` as a regex: both are properties. */
         override updateContext(prev: unknown): void { super.updateContext(prev === tokTypes.questionDot ? tokTypes.dot : prev); }
+
+        /** For an anonymous `async function (` acorn marks the open parenthesis as the function: the mark goes one below. */
+        override overrideContext(c: Context): void {
+            const top = this.context.length - 1;
+            if (c.token === "function" && this.context[top].token === "(") this.context[top - 1] = c;
+            else super.overrideContext(c);
+        }
     } as unknown as typeof Parser);
 }
 
