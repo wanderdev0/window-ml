@@ -74,7 +74,10 @@ export function AccessTab({ rows, focus, onAll }: { rows?: PolicyRow[] | null; f
     const found = focus ? rows?.filter((r) => r.entry.id === focus) : undefined;
     return (
         <div class="sum-access">
-            {focus ? <button type="button" class="test-btn sum-access-all" onClick={onAll}>Show all policies</button> : null}
+            {focus ? <p class="sum-access-count">
+                {found ? <span>{found.length} of {rows!.length} {rows!.length === 1 ? "policy" : "policies"}</span> : null}
+                <button type="button" class="sum-go sum-access-all" aria-label="Show all policies" onClick={onAll}>Show all</button>
+            </p> : null}
             {rows === undefined ? <p class="sum-empty">Reading the policies…</p>
                 : rows === null ? <p class="sum-empty">Not known. This session's policies could not be read.</p>
                 : !found ? <AccessList rows={rows} />
