@@ -14,7 +14,7 @@ import { CardDeck, cursorTipPlain } from "../ui-kit";
 import { extOf, renderFile } from "./file-renderers";
 import { services } from "../services";
 import { RawToggle } from "./user-text";
-import { fileGoToHere, hasGoToModifier, isMacPlatform, modHeld, requestFileGoTo, watchModifier } from "./file-goto";
+import { askFileOpen, fileGoToHere, hasGoToModifier, isMacPlatform, modHeld, requestFileGoTo, watchModifier } from "./file-goto";
 
 /** The highlighter's language for a file, from its name's extension, or plain text (no guessing over the rows). */
 const langOf = (path: string): string => languageOrText(extOf(path) || undefined);
@@ -47,7 +47,10 @@ function EditFile({ f, hash }: { f: StepEdits["files"][number]; hash?: string })
     const here = fileGoToHere.value, away = here ? null : services().openChatAtFile;
     const goto = !!hash && (here || !!away);
     useEffect(() => { if (goto) watchModifier(); }, [goto]);
-    const go = (e: Event) => { e.preventDefault(); e.stopPropagation(); (away ?? requestFileGoTo)(hash!, f.path); };
+    const go = (e: Event) => {
+        e.preventDefault(); e.stopPropagation();
+        askFileOpen(away ?? requestFileGoTo, hash!, f.path);
+    };
     const key = isMacPlatform() ? "\u2318-click" : "Ctrl-click";
     const tip = <>/files/{f.path}<span class="tt-note">{goto ? `${key} or Enter: open in the ${here ? "" : "chat page's "}files panel` : "Open this session in the chat page to see the file in its files panel."}</span></>;
     const lines = f.rows?.length ? <DiffLines rows={f.rows} lang={langOf(f.path)} class="stedits-diff" /> : null;
