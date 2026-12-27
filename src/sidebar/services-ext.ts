@@ -12,6 +12,7 @@ import { bareHash, type SidebarServices, type SideCallRequest, type SideCallResu
 import { residentNow } from "./resource/panel-facts";
 import { cancelTask, listTasks, taskTail, THIS_BROWSER_RUNTIME } from "./task-feed-client";
 import { onPoliciesChanged, readSessionPolicies } from "./session-policies";
+import { taskHost } from "./step-tasks";
 import { downloadBlob } from "./export/download";
 import { printInFrame } from "./export/print-frame";
 import { toHost } from "./parent-channel";
@@ -174,12 +175,15 @@ export const extensionServices: SidebarServices = {
         try { chrome.runtime.sendMessage({ ...saysMade(), type: "OPEN_CHAT_PAGE", payload: { address: formatAddress(route) } }); }
         catch { /* no runtime channel: the click does nothing */ }
     },
-    // The panel and the page's sidebar show one policy in Settings. The HUD card draws no Settings, and an address names no
-    // policy, so it has no opener.
-    policyOpener: () => (surface.value === "card" ? null : {
-        where: "settings",
-        open: (id) => { void import("./settings/settings").then((m) => m.openPanelRoute({ tab: "permissions", section: "policies", policy: id })); },
-    }),
+    // The panel and the page's sidebar open the session's Access tab, on the dialog their header mounts; a session the
+    // index does not list there is read in Settings. The HUD card draws neither, and an address names no policy, so it has
+    // no opener.
+    policyOpener: (session) => {
+        if (surface.value === "card") return null;
+        const listed = taskHost.value?.session(session);
+        if (listed?.openPolicy) return { where: "access", open: listed.openPolicy };
+        return { where: "settings", open: (id) => { void import("./settings/settings").then((m) => m.openPanelRoute({ tab: "permissions", section: "policies", policy: id })); } };
+    },
     // The worker opens the chat page at the session and hands it the path itself: a path is never in a URL.
     openChatAtFile: (hash, path) => {
         try { chrome.runtime.sendMessage({ ...saysMade(), type: "OPEN_CHAT_PAGE", payload: { file: { hash: hash.slice(hash.lastIndexOf(":") + 1), path } } }, () => void chrome.runtime.lastError); }

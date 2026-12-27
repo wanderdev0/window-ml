@@ -287,8 +287,9 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
   for the store's keys, which it duplicates rather than import worker code (a test holds the two lists together).
 - **One policy.** A policy's name in a transcript or card is a button (`policy-name.tsx`) where the record holds the
   policy's id and the surface has an opener (`services().policyOpener`): the chat page opens the session's Access tab
-  (`openSessionPolicy`), the DevTools panel and the page's sidebar show that one row here, with "Show all policies" back
-  (`showPolicy`; the same route "Edit policy" takes, with `edit`). Never looked up by label. Records with no id keep plain
+  (`openSessionPolicy`), and so do the DevTools panel and the page's sidebar for a session their leased index lists
+  (`taskHost`, session-menu.tsx). A session it does not list shows that one row here, with "Show all policies" back
+  (`showPolicy`; the same route "Edit policy" always takes, with `edit`). Never looked up by label. Records with no id keep plain
   text: an `ask` or lapsed `AskWhy`, a `reused` grant, an ask's `by`, an `ml.sh` call that ran unasked, a refusal stored
   before refusals kept the id. The HUD card has no opener.
 - **Adding and editing are dialogs** (`policy-dialog.tsx`, in the shared `Dialog`). "Add policy" opens the plain one; a

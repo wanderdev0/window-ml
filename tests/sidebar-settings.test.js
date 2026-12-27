@@ -1651,3 +1651,61 @@ test("leaving Settings drops the one-policy filter", async () => {
     await w.flush(); await w.flush();
     assert.deepEqual(shownIds(w), ["a", "b"]);
 });
+
+// --- a policy's name in the panel: the session's Access tab where the session index lists the session, else Settings ---
+
+/** A broken-policy card open in a panel whose sessions port answers: `listed` is the hash its index reports, on `runtime`. */
+async function listedCard(listed, runtime = "local") {
+    const view = twins();
+    const w = await loadSidebarWorld();
+    const deliver = [];
+    const chrome = w.window.chrome.runtime;
+    chrome.connect = () => ({ postMessage() {}, onMessage: { addListener: (f) => deliver.push(f) }, onDisconnect: { addListener() {} }, disconnect() {} });
+    const real = chrome.sendMessage;
+    chrome.sendMessage = (msg, cb) => {
+        if (msg?.type !== "POLICIES") return real(msg, cb);
+        const rows = view.global.map((p) => ({ consumer: p.consumer, layer: "global", wins: true, overrides: [], overriddenBy: [], entry: p }));
+        cb({ data: JSON.parse(JSON.stringify(msg.payload.op === "session" ? { rows } : view)) });
+    };
+    await w.dispatch(agentStart("brk3", "read the site"));
+    await w.dispatch(agentStep("brk3", 1, { seq: 0, pending: true, awaitingApproval: true, tool: "fetch_url", arguments: { url: "https://other.example/" }, askWhy: whyOf("b") }));
+    [...w.shadow.querySelectorAll(".row")].find((r) => /read the site/.test(r.textContent))?.click();
+    await w.flush();
+    // The port's own runtime is this browser; a session on any other is not this browser's.
+    const rt = { id: "local", name: "This browser", kind: "browser", online: true, contractVersion: 1, capabilities: {}, grants: [] };
+    for (const send of deliver) {
+        send({ type: "runtime", runtime: rt });
+        send({ type: "index", update: { type: "upsert", session: { id: { runtime, hash: listed }, kind: "agent", status: "waiting", createdTs: 1, lastTs: 2, pendingApprovals: 1, saved: true } } });
+    }
+    await w.flush(); await w.flush();
+    const press = async (selector) => { w.shadow.querySelector(selector).click(); await w.flush(); await w.flush(); await w.flush(); };
+    return { w, press };
+}
+const accessRows = (w) => [...w.shadow.querySelectorAll(".sum-access [data-policy-id]")].map((r) => r.dataset.policyId);
+
+test("in a listed session, a policy's name opens that session's Access tab on that policy, with the way back to all", async () => {
+    const { w, press } = await listedCard("brk3");
+    await press("button.policy-name");
+    assert.equal(w.shadow.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Access");
+    assert.deepEqual(accessRows(w), ["b"]);
+    sameNodeLoose(w.shadow.querySelector(".pol-one"), null, "Settings was not opened");
+    await press(".sum-access-all");
+    assert.ok(accessRows(w).includes("a"));
+});
+
+test("a session the index does not list here opens the name in Settings", async () => {
+    for (const [hash, runtime] of [["other", "local"], ["brk3", "laptop"]]) {
+        const { w, press } = await listedCard(hash, runtime);
+        await press("button.policy-name");
+        assert.deepEqual(shownIds(w), ["b"], runtime);
+        sameNodeLoose(w.shadow.querySelector(".sum-access"), null, runtime);
+    }
+});
+
+test("\"Edit policy\" goes to Settings with the editor open, in a listed session too", async () => {
+    const { w, press } = await listedCard("brk3");
+    await press("button.appr-askwhy-edit");
+    assert.deepEqual(shownIds(w), ["b"]);
+    assert.equal(field(w, "Rule").value, "(c) => c.hostt === 1");
+    sameNodeLoose(w.shadow.querySelector(".sum-access"), null);
+});
