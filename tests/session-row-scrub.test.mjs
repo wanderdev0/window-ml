@@ -85,7 +85,10 @@ test("a value that holds «» of its own is its marker in a snippet, whose marks
 test("ENUMERATED: values that overlap at a snippet's cut start leave no part of any, wherever the cut fell", () => {
     const three = registrySubs([{ name: "A", value: "rstuvwxyzabc" }, { name: "B", value: "zabcdefghijk" }, { name: "C", value: "ijklmnopqrst" }]);
     const run = "rstuvwxyzabcdefghijklmnopqrst";
-    for (let n = 1; n < 12; n++) assert.equal(snippetForEgress(`…${run.slice(n)} XX «needle»`, three), "… XX «needle»", `three values, ${n} characters in`);
+    // The order the values were registered in changes nothing.
+    for (const [order, subs] of [["A B C", three], ["C B A", [...three].reverse()]]) {
+        for (let n = 1; n < 12; n++) assert.equal(snippetForEgress(`…${run.slice(n)} XX «needle»`, subs), "… XX «needle»", `three values as ${order}, ${n} characters in`);
+    }
     const periodic = registrySubs([{ name: "P", value: "abcdabcdabcd" }]);
     for (let n = 1; n < 12; n++) assert.equal(snippetForEgress(`…${"abcd".repeat(6).slice(n)} XX «needle»`, periodic), "… XX «needle»", `one periodic value, ${n} characters in`);
 });

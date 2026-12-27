@@ -90,11 +90,11 @@ test("ENUMERATED: the title prompt made from a task cut at its cap holds no part
 // --- a utility call one of our own frames wrote: its quoted texts are read at their cuts ---
 
 /** A worker with one registered value, and `ask(sender, content, before)`: the user text the utility model got, asked by
- *  message or on the stream port, after the turns in `before`; `ask.last()` is the whole request. */
-async function utility(way = "message") {
+ *  message or on the stream port, after the turns in `before`; `ask.last()` is the whole request. `list` is what is registered. */
+async function utility(way = "message", list = LIST) {
     const bodies = [];
     const bg = loadBackground({
-        config: { chatUrl: "http://llm.test/api/chat/completions", apiKey: KEY_VALUE, model: "m", apiFormat: "openai", utilityModel: "tiny" }, local: { [KEY]: LIST },
+        config: { chatUrl: "http://llm.test/api/chat/completions", apiKey: KEY_VALUE, model: "m", apiFormat: "openai", utilityModel: "tiny" }, local: { [KEY]: list },
         onFetch: (call) => {
             if (call.body?.messages) bodies.push(plain(call.body));
             if (call.body?.stream) return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', { headers: { "content-type": "text/event-stream" } });
@@ -144,6 +144,16 @@ test("a frame's text in any other role is as it was written, and an ending that 
     await ask(FRAME, "XX", [{ role: "system", content: cut }, { role: "assistant", content: cut }]);
     assert.deepEqual(ask.last().messages.slice(0, 2).map((m) => m.content), [cut, cut]);
     for (const n of [4, KEY_VALUE.length - 1]) assert.equal(await ask(FRAME, `XX ${KEY_VALUE.slice(0, n)}…`), "XX …", `${n} characters of the key`);
+});
+
+test("a mark that ends a line inside a value is the value's, and the value is its marker", T, async () => {
+    const ask = await utility("message", [{ name: "A", value: "abcdefgh1234…\n5678ijklmnop" }]);
+    assert.equal(await ask(FRAME, "XX abcdefgh1234…\n5678ijklmnop YY"), "XX [REDACTED] YY");
+});
+
+test("a mark inside a value that starts inside another one is the value's too", T, async () => {
+    const ask = await utility("message", [{ name: "A", value: "pqrstuvw1234" }, { name: "B", value: "uvw1234…\n5678ijkl" }]);
+    assert.equal(await ask(FRAME, "XX pqrstuvw1234…\n5678ijkl YY"), "XX [REDACTED] YY");
 });
 
 test("on the stream port: a frame's utility call is read at its cuts, and a page's own leaves as it came", T, async () => {
