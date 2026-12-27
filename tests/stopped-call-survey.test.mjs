@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { fakeNativeHost } from "./fake-native-host.mjs";
 import { wireRun, SITE } from "./ml-wire-harness.mjs";
 
 const { streamResponse } = createRequire(import.meta.url)("./helpers");
@@ -176,3 +177,42 @@ test("a stopped try that declares a name writes nothing to a later call's live o
     const { live, tries } = await afterStoppedTry(true, "names");
     assert.match(live, /a live line/); assert.equal(tries, 0);
 });
+
+// --- a try that started a program and then needs the page ---
+
+/** The kinds of the run-log lines of a script that runs a program and then reads the page, with a Stop as the program ends. */
+async function linesOfProgramTry(stop, js) {
+    let bg, hash, ended = false;
+    const host = fakeNativeHost({ done: () => {
+        if (stop) void bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, { ...EXT });
+        ended = true;
+        return { out: "ok\n", err: "", code: 0 };
+    } });
+    ({ bg } = await wireRun(async () => {}, {
+        calls: [{ name: "exec", args: { js } }],
+        configExtra: { shellEnabled: true, shellRoots: ["/w/proj"] },
+        onNative: host.onNative,
+        beforeModel: (n, worker) => { bg ??= worker; },
+        onEvent: (e) => { hash ??= e?.id; },
+        stopped: () => ended,
+        pageAnswer: async () => ({ result: "", readonly: false }),
+    }));
+    try {
+        await until(() => ended, "the program ended");
+        await until(() => !bg.context.__mlRunStateForTest().controllers.includes(hash), "the run ended");
+        await sleep(100);
+        assert.equal(host.names().filter((n) => n === "start").length, 1, "the program started once");
+        return (await bg.context.__mlRunLog.all()).filter((e) => e.run === hash && e.subsystem === "routing" && /^readonly-/.test(e.kind)).map((e) => `${e.kind}:${e.reason}`);
+    } finally { await bg.context.__mlCancelAllRunsForTest(); }
+}
+
+const RUNS_THEN = { "reads the page": 'await ml.sh.run(["ls"]); return document.title', "reads the page whatever the program gave": 'try { await ml.sh.run(["ls"]); } catch {} return document.title' };
+for (const [what, body] of Object.entries(RUNS_THEN)) {
+    // guards: a call that was stopped writes nothing after its stop.
+    test(`a script stopped as its program ends, which then ${what}, writes no line`, T, async () => {
+        assert.deepEqual(await linesOfProgramTry(true, `(async () => { ${body}; })()`), []);
+    });
+    test(`control: with no Stop, a script whose program ended and which then ${what} writes the line that says why it ended`, T, async () => {
+        assert.deepEqual(await linesOfProgramTry(false, `(async () => { ${body}; })()`), ["readonly-sh-stopped:needs-page"]);
+    });
+}
