@@ -192,6 +192,12 @@ export interface CodeProps { text: string; lang?: string; format?: boolean; mark
     /** what makes an address or `@tool:` pointer in the code clickable; absent, none is (a page with no panel) */ links?: CodeLinks;
     /** show control, direction and invisible characters, in this form (visible-text.tsx): for text a person approves, and a returned value; absent, an `ApprovalSurface` round the block decides */ visible?: MarkForm }
 
+/** The style a numbered block's `code` takes so that its line-number column holds `last`, its highest number: nothing
+ *  under 1000, which the stylesheet's own width holds. Every cell of the block widens alike, so the code keeps one
+ *  column. */
+export const lnoWidth = (last: number): preact.JSX.CSSProperties | undefined =>
+    last < 1000 ? undefined : { "--lno-w": `calc(${String(last).length}ch + 9px)` };
+
 /** A CODE BLOCK — syntax-highlighted, optionally line-numbered, and the one place a line can be MARKED
  *  (a failure), ANNOTATED (a margin note from `explain`), or pointed at from elsewhere (`lineIds` makes
  *  each row addressable). Beautifies JS itself and hands back the line MAP through `onMap`, because
@@ -264,7 +270,7 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
     // A block with no gutter keeps none for a template's sake.
     if (plain) return withPreview(<pre class="code" ref={preRef}><code class="hljs" {...on} dangerouslySetInnerHTML={{ __html: tpls.length ? rows.map(boxRow).filter((_, i) => drawn(i + 1 + off)).map(lk).join("\n") : lk(html) }} /></pre>);
     return withPreview(
-        <pre class="code numbered" ref={preRef}><code class="hljs" {...on}>
+        <pre class={`code numbered${notes?.size ? " noted" : ""}`} ref={preRef}><code class="hljs" style={lnoWidth(rows.length + off)} {...on}>
             {rows.map(boxRow).map(lk).map((ln, i) => !drawn(i + 1 + off) ? null : [
                 // `lineIds` makes each row addressable, so a traceback elsewhere on the page can point AT a
                 // line rather than at the block containing it.
