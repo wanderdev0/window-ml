@@ -2778,6 +2778,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .chat.calm .task-ask-deck-foot > div { animation: chat-ask-in calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1) backwards; }
 @media (prefers-reduced-motion: reduce) {
     .chat.calm .task-ask-card, .chat.calm .task-ask-card.swap, .chat.calm .task-ask-deck > .task-ask-ghost, .chat.calm .task-ask-card:not(.swap) > .task-ask-deck-head, .chat.calm .task-ask-deck-foot > div { animation: none; }
+    .chat.calm .task-ask-deck.leaving { animation: none; }
+}
 /* DRAWN WITH THE CHAT, NOT ARRIVED (`.drawn`, history-paint.ts): a gate card, an open step's body and the composer's
    figures that were already there when the chat was opened, switched to or reloaded play no entrance. Their exits still
    play, so `closing` and `leaving` are left out. Last, so it wins over the entrances above at equal weight. */
@@ -2786,8 +2788,6 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .chat.calm .task-ask-card.drawn,
 .chat.calm .task-ask-card.drawn > .task-ask-deck-head,
 .chat.calm .composer-foot .drawn { animation: none; }
-    .chat.calm .task-ask-deck.leaving { animation: none; }
-}
 @keyframes chat-streak-bump {
     0% { transform: scale(1); }
     40% { transform: scale(1.14); }
