@@ -500,6 +500,7 @@ const WHY: Record<ExecReason, string> = {
     fs: "it reads the session's files through ml.fs",
     vars: "it uses the run's values through ml.vars",
     view: "it compiles views through ml.view",
+    "dynamic-tools": "it calls tools through ml.dynamicTools",
     pointer: "it reads pointer values",
     requested: "you asked for it",
     default: "it is the default here",

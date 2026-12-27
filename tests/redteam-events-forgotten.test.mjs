@@ -1,20 +1,24 @@
 // redteam-events-forgotten.test.mjs — what a page must NOT get from `ml.__events()` (DUMP_EVENTS) once the worker has
 // forgotten a session it built, and what a page, a frame or a second origin on the same tab must NOT read from the
 // tab's devtools ring at all. The events the worker emits for a session of its own stay in the tab's debug ring after
-// the session is gone from the index and from the worker's memory; the ring is also shared by every document and frame
-// the tab loads. So the dump's admission test is the only thing standing between those events and whoever the tab
-// shows now. Each row first shows the events ARE in the tab's ring (so the row is not vacuous), then asserts what the
-// approved page's dump answers. Where a property fails on main it fails first.
+// the session is gone from the index and from the worker's memory, except when the person deletes it: session.delete
+// takes a session's worker-written events out of the ring (forgetInRings). The ring is also shared by every document
+// and frame the tab loads, so for the paths that leave the events there the dump's admission test is the only thing
+// standing between them and whoever the tab shows now. Each row first shows the events ARE in the tab's ring (so the
+// row is not vacuous), then asserts what the approved page's dump answers. A delete row also asserts the events leave
+// the ring; the other forgetting paths leave them in the ring, where the dump's admission test holds them back. Where
+// a property fails on main it fails first.
 //
 // What the ring holds on main for a worker run the sidebar started on tab 7 (surface "hud", the model answers at once):
 // `agent` (the start), `agent-person` (worker-only), `agent-turn`, `agent-result`. A run a page started and the worker
 // hosts adds `agent-site` (worker-only) and holds the same others. No `agent-step`, `agent-stream` or `agent-say`
 // appears in either: this run calls no tool, streams nothing and says nothing.
-// On main, after `session.delete` of the worker run while its tab stays open, the page's dump answers the run's
-// `agent`, `agent-turn` and `agent-result` events; `agent-person` and `agent-site` are already held back by
-// WORKER_ONLY_KINDS. The same leak follows stop-then-delete, delete-then-new-run and a second document after a
-// navigation; an old origin's page-written events survive a cross-origin navigation while a run holds the tab, and a
-// page-written event that claims another origin is read back by that origin's page. Those rows fail first on main.
+// Before the dump had its admission test, the page's dump answered the deleted worker run's `agent`, `agent-turn` and
+// `agent-result` events; `agent-person` and `agent-site` were already held back by WORKER_ONLY_KINDS. The same leak
+// followed stop-then-delete, delete-then-new-run and a second document after a navigation; the delete-then-new-run and
+// second-document rows now assert that the delete leaves neither event in the ring. An old origin's page-written
+// events survive a cross-origin navigation while a run holds the tab, and a page-written event that claims another
+// origin is read back by that origin's page. Those rows failed first on main.
 //
 // Green guards on main, each with its one-line reason:
 //  · store eviction and archive on eviction: onEvict removes only the index row; bgRuns keeps the run with builtBy
@@ -281,11 +285,13 @@ test("a worker run stopped and deleted while still attached to its tab is absent
 test("after a worker session is deleted on a tab, a new run's start does not bring the deleted run's events into the page's dump", T, async () => {
     const w = await world();
     const gone = await settledRun(w);
+    await inRing(w, gone);
     const del = await w.cmd({ type: "session.delete", session: { runtime: "local", hash: gone } });
     assert.equal(del.ok, true, `the delete is accepted: ${JSON.stringify(del)}`);
+    assert.ok(!(await ringOf(w)).some((ev) => eventSession(ev) === gone), "the delete took the deleted run's events out of the tab's ring");
     const fresh = await settledRun(w);
     const ring = await ringOf(w);
-    assert.ok(ring.some((ev) => eventSession(ev) === gone), "fixture: the deleted run's events are still in the tab's ring");
+    assert.ok(!ring.some((ev) => eventSession(ev) === gone), "the deleted run's events are back in the tab's ring after a new run started");
     assert.ok(ring.some((ev) => eventSession(ev) === fresh), "fixture: the new run's events are in the tab's ring");
     const got = await ownThenDump(w);
     const leaked = sessionEvents(got, gone).map((ev) => ev.kind);
@@ -296,13 +302,16 @@ test("after a worker session is deleted on a tab, a new run's start does not bri
 test("a second document loaded in the tab after a navigation reads none of the deleted worker session's events", T, async () => {
     const w = await world();
     const gone = await settledRun(w);
+    await inRing(w, gone);
     const del = await w.cmd({ type: "session.delete", session: { runtime: "local", hash: gone } });
     assert.equal(del.ok, true, `the delete is accepted: ${JSON.stringify(del)}`);
     const keeper = await settledRun(w);   // a second run holds the tab, so the navigation's reset keeps the ring
     w.bg.commit?.(7, { documentId: "doc-7b", url: URL0 });
     void w.bg.send({ type: "ML_DEBUG_RESET" }, { tab: { id: 7 } });
     await flush(8);
-    assert.ok((await ringOf(w)).some((ev) => eventSession(ev) === gone), "fixture: the deleted run's events are still in the ring after the navigation");
+    const ring = await ringOf(w);
+    assert.ok(!ring.some((ev) => eventSession(ev) === gone), "the deleted run's events are still in the ring after the navigation");
+    assert.ok(ring.some((ev) => eventSession(ev) === keeper), "fixture: the holding run's events are in the ring");
     const got = await ownThenDump(w, page({ url: URL0, documentId: "doc-7b" }), { task: "SECOND DOC OWN", hash: "page0002" });
     const leaked = sessionEvents(got, gone).map((ev) => ev.kind);
     assert.ok(!leaked.length, `the second document reads the deleted run's events: ${JSON.stringify(leaked)}`);
