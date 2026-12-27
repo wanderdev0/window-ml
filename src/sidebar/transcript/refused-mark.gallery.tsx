@@ -25,7 +25,7 @@ const CASES: Record<string, Case> = {
 export const gallery: GalleryEntry[] = [{
     id: "refused-mark",
     title: "The refused code of a step",
-    summary: "Where the read-only dialect refused a call's code: an expression underlined, or a line tinted when only its number is known.",
+    summary: "Where the read-only dialect refused a call's code: drawn as a paused call is, with a box around the expression, or the line alone when only its number is known. An answered step has no mark.",
     groups: ["approval"],
     props: { variant: "expression" },
     variants: Object.fromEntries(Object.keys(CASES).map((v) => [v, { variant: v }])),
