@@ -494,6 +494,7 @@ const WHY: Record<ExecReason, string> = {
     tasks: "it reads or ends tasks through ml.tasks",
     fs: "it reads the session's files through ml.fs",
     view: "it compiles views through ml.view",
+    "dynamic-tools": "it calls tools through ml.dynamicTools",
     pointer: "it reads pointer values",
     requested: "you asked for it",
     default: "it is the default here",
