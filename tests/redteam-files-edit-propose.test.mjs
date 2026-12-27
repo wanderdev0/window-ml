@@ -140,9 +140,9 @@ test("RED TEAM (files-edit R21): the card's count is never lower than what the r
         assert.equal(b.total, 1, when);
     }
     // A fact that does not move is decided on the file's own at the card.
-    assert.equal(breadth(rule('(c) => c.op === "delete" && c.size > 1e9'), files).count, 0);
+    assert.equal(breadth(rule('(c) => c.op === "delete" && c.size > 1000000000'), files).count, 0);
     assert.equal(breadth(rule('(c) => c.op === "delete" && c.size > 0'), files).count, 1);
-    assert.equal(breadth(rule('(c) => c.op === "delete" && c.size > 1e9 && c.exists === true'), files).count, 0);
+    assert.equal(breadth(rule('(c) => c.op === "delete" && c.size > 1000000000 && c.exists === true'), files).count, 0);
 
     // The count is never lower than what the rule then deletes: referenced flips false -> true after the card.
     const r = rule('(c) => c.op === "delete" && c.referenced');
@@ -163,7 +163,7 @@ test("RED TEAM (files-edit R21): the card's count is never lower than what the r
     assert.ok(one.includes("Can cover 1 of the 1 files attached now:"), one);
     assert.ok(one.includes(f.name), one);
     assert.ok(one.endsWith(LATER), one);
-    const none = P.filesEditNote(rule('(c) => c.op === "delete" && c.size > 1e9'), breadth(rule('(c) => c.op === "delete" && c.size > 1e9'), files));
+    const none = P.filesEditNote(rule('(c) => c.op === "delete" && c.size > 1000000000'), breadth(rule('(c) => c.op === "delete" && c.size > 1000000000'), files));
     assert.ok(none.includes("Covers none of the 1 files attached now."), none);
     assert.ok(none.endsWith(LATER), none);
 });
