@@ -994,8 +994,9 @@ function HostAccess() {
                 ? <div class="set-hint">Access to <b>all sites</b> is granted (browser Site access → “On all sites”), so every fetch is allowed.</div>
                 : <>
                     <div>
+                        <label class="perm-label" for="hostaccess-add">Filter or add a site</label>
                         <div class="perm-add">
-                            <input class="perm-input" type="text" placeholder="Filter sites, or type a hostname to add…" value={query}
+                            <input id="hostaccess-add" class="perm-input" type="text" placeholder="example.com" value={query}
                                 onInput={(e: any) => { setQuery(e.target.value); setAdded(null); }}
                                 onKeyDown={(e: any) => { if (e.key === "Enter" && pat) { e.preventDefault(); add(); } }} />
                             <button class="test-btn" disabled={!pat} onClick={add}>Add</button>
@@ -1113,7 +1114,10 @@ function SelfApprovalList() {
     const shown = q ? entries.filter((d) => d.includes(q)) : entries;
     return (
         <Section id="whitelist" title="Sites that approve their own actions">
-            <div class="set-note">A site here may answer its own approval prompts: its page's <code>approve()</code> stands in for the extension's card. It can run code, click and type for you, run Python with network access, fetch pages with your logins, and reach addresses on your machine and local network, without asking you each time. Only add a site you control or fully trust. Each scheme and port is its own site. A bare host means <code>https://</code> on the default port, including <code>localhost</code> and other loopback hosts; type the full origin for <code>http://</code> or another port. Being here also allows the site to use window.ml and to start agents.</div>
+            <div class="set-note">A site here may answer its own approval prompts: its page's <code>approve()</code> stands in for the extension's card. It can run code, click and type for you, run Python with network access, fetch pages with your logins, and reach addresses on your machine and local network, without asking you each time. Only add a site you control or fully trust. Being here also allows the site to use window.ml and to start agents.</div>
+            <Disclosure label="How a site is matched">
+                <div class="set-note">Each scheme and port is its own site. A bare host means <code>https://</code> on the default port, including <code>localhost</code> and other loopback hosts; type the full origin for <code>http://</code> or another port.</div>
+            </Disclosure>
             {view.upgradeNotice
                 ? <div class="set-warn perm-upgrade">
                     Sites on this list now match one origin each. Each host you had became its <code>https://</code> origin. Add an <code>http://</code> origin or another port yourself if you need one.
@@ -1123,8 +1127,9 @@ function SelfApprovalList() {
                     {" "}<button class="test-btn" onClick={() => { void askSiteAccess({ dismissUpgradeNotice: true }).then((v) => { if (v) setView(v); }); }}>Dismiss</button>
                   </div>
                 : null}
+            <label class="perm-label" for="selfapprove-add">Add a site</label>
             <div class="perm-add">
-                <input class={`perm-input${invalid ? " err" : ""}`} type="text" placeholder="https://example.com" value={domainInput.value}
+                <input id="selfapprove-add" class={`perm-input${invalid ? " err" : ""}`} type="text" placeholder="https://example.com" value={domainInput.value}
                     onInput={(e: any) => (domainInput.value = e.target.value)}
                     onKeyDown={(e: any) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
                 <button class="test-btn" disabled={!parsed} onClick={add}>Add</button>
@@ -1132,7 +1137,8 @@ function SelfApprovalList() {
             {invalid ? <div class="set-err">Enter a site, e.g. <code>https://docs.google.com</code>.</div> : null}
             <UncoveredWhitelist lists={lists} onAdd={(o) => set(o, true)} />
             {entries.length > 6
-                ? <input class="perm-search" type="search" placeholder="Filter sites…" value={domainSearch.value} onInput={(e: any) => (domainSearch.value = e.target.value)} />
+                ? <><label class="perm-label" for="selfapprove-filter">Filter the list</label>
+                    <input id="selfapprove-filter" class="perm-search" type="search" value={domainSearch.value} onInput={(e: any) => (domainSearch.value = e.target.value)} /></>
                 : null}
             {entries.length
                 ? <div class="perm-list">
