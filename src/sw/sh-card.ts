@@ -5,7 +5,7 @@ import { visibleControls } from "../agent/security";
 import type { RenderDescriptor, RuleCard } from "../contract/contract-render";
 import { evalPolicy, type PolicyEffect } from "../readonly-exec";
 import type { PolicyTree } from "../readonly-exec/policy-lift";
-import { laterInstants, laterLine, measureTimes, policyNow } from "../readonly-exec/policy-time";
+import { policyNow, timeLine, timesOf } from "../readonly-exec/policy-time";
 import { renderSentence } from "../readonly-exec/policy-tree";
 import { cutText } from "../python/pkg-card";
 import { PROPOSED_SH_REACH, SETTING_TEXT } from "../setting-text";
@@ -153,7 +153,7 @@ function warning(w: BreadthWarning): string {
 
 /** How many of the run's recorded calls the rule matches, at any time it is measured at, and what the record is: counts only, never a call's facts. */
 function matches(p: Pick<PolicyProposal, "source" | "effect">, r: ShCallRecord, now: string): string {
-    const times = measureTimes(p.source, now);
+    const times = timesOf(p.source, now, "sh").times;
     const n = r.calls.filter((c) => times.some((at) => { const v = evalPolicy(p.source, c as Record<string, unknown>, p.effect, { now: at }); return !v.broken && v.decision === p.effect; })).length;
     const m = r.calls.length;
     if (!m) return r.whole ? "No ml.sh calls in this run yet." : "No ml.sh calls in this run since the extension last restarted.";
@@ -214,7 +214,7 @@ function unjudgedLine(tree: PolicyTree): string | undefined {
 }
 
 /** The lines under the first line. An allow: how far it reaches, and what still comes before it. An ask or a deny: the calls it cannot be judged on, which an allow has no opinion on, as on any call it does not match. */
-const reach = (p: PolicyProposal, now: string): string[] => [...reachLines(p), laterLine(laterInstants(p.source, now))].filter((x) => x !== undefined);
+const reach = (p: PolicyProposal, now: string): string[] => [...reachLines(p), timeLine(timesOf(p.source, now, "sh"))].filter((x) => x !== undefined);
 const reachLines = (p: PolicyProposal): string[] => p.effect !== "allow" ? [unjudgedLine(p.sh!.tree)].filter((x) => x !== undefined)
     : [...(maybeAnnotated(p.sh!.breadth) ? [SH_CARD.describedOnly] : []), SH_CARD.stricter];
 

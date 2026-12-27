@@ -1292,6 +1292,7 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
    editor has rather than the darker page behind it, and the cell's own code surface (`--code-bg`/`--bg`) does not
    paint a darker card over it. Scoped to the bench: the transcript's output cells keep theirs. */
 .bench-outbody .r-outcell.fill > .r-outscroll > .code, .bench-outbody .r-outcell.fill > .r-outscroll > .code > code.hljs { background: transparent; }
+.bench-outbody .r-outcell.fill > .r-outscroll > .code { --code-surface: var(--code-bg, var(--panel)); }   /* what shows through, for the line-number cell */
 /* Room to breathe around the grid: in the log a table is one block among many and its own border does the
    separating, but here it IS the pane, and butting against the edges reads as clipped. */
 .bench-outbody > .r-df { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 5px;
@@ -2798,7 +2799,8 @@ span.md-link:hover { text-decoration-style: solid; }
    the panel's; with the default they are unset and a block draws on the panel's colours as it always has. */
 .code, .md pre.code {
     margin: 0; white-space: pre-wrap; word-break: break-word;
-    background: var(--code-bg, var(--bg)); border: 1px solid var(--border); border-radius: 5px;
+    --code-surface: var(--code-bg, var(--bg));
+    background: var(--code-surface); border: 1px solid var(--border); border-radius: 5px;
     color: var(--code-fg, var(--fg)); font: 0.92em/1.45 var(--mono);
     /* A wide line (e.g. a giant one-line selector in scroll mode) scrolls inside
        its own box — never widening the panel. */
@@ -2831,11 +2833,20 @@ span.md-link:hover { text-decoration-style: solid; }
 pre.code.numbered code.hljs { display: block; padding-left: 0; }
 /* ONE LINE OF A NUMBERED CODE BLOCK — its line-number gutter cell, then the code. */
 .cline { display: flex; align-items: stretch; }
-:root[data-codewrap="off"] .cline { width: max-content; min-width: 100%; }
+/* WHERE LINES DO NOT WRAP (the file viewer never wraps them), every row is as wide as the longest: a sticky number
+   leaves with its row's right edge, so a short line's went off screen. One grid column does it; a diff has its own
+   rows, and a block with margin notes (`noted`) would be widened by a note, so there each row is as wide as its own. */
+:root[data-codewrap="off"] pre.code.numbered:not(.dlines, .noted) code.hljs, pre.code.numbered.chat-preview-lines code.hljs {
+    display: grid; grid-template-columns: minmax(max-content, 1fr); align-content: start;
+}
+:root[data-codewrap="off"] .noted .cline { width: max-content; min-width: 100%; }
+/* The number cell stays put while the code scrolls sideways UNDER it, so it paints the block's surface, opaque. The
+   dimming is in its colours: `opacity` would let the code through. A tinted row's cell mixes the same tint in. */
 .cline .lno {
-    flex: 0 0 auto; width: 2.2em; padding-right: 8px; margin-right: 8px;
-    text-align: right; color: var(--fg-faint); opacity: 0.75; user-select: none;
-    border-right: 1px solid var(--border); position: sticky; left: 0;
+    flex: 0 0 auto; width: var(--lno-w, 2.2em); padding-right: 8px; margin-right: 8px;
+    text-align: right; color: color-mix(in srgb, var(--fg-faint) 75%, transparent); user-select: none;
+    border-right: 1px solid color-mix(in srgb, var(--border) 75%, transparent); position: sticky; left: 0;
+    background: var(--code-surface, var(--code-bg, var(--bg)));
 }
 .cline .lcode { flex: 1 1 auto; min-width: 0; white-space: inherit; }
 
@@ -3622,7 +3633,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* A stored row's source wraps whatever the code-wrap setting says, so nothing a person is judging sits off to the side. */
 .pol-row pre.code { margin-top: 4px; }
 :root[data-codewrap] .pol-row pre.code { white-space: pre-wrap; word-break: break-word; }
-:root[data-codewrap] .pol-row .cline { width: auto; min-width: 0; }
+:root[data-codewrap] .pol-row pre.code.numbered code.hljs { display: block; }
 /* A program manifest's JSON tree on its row, on the code surface, wrapping at any width. */
 .pol-tree { margin-top: 4px; padding: 4px 6px; background: var(--code-bg, var(--bg)); color: var(--code-fg, var(--fg)); border-radius: 5px; overflow-wrap: anywhere; }
 /* Its rows flow as text, so a key stays whole where it fits and a long value runs on under it; the margin is the flex gap. */
@@ -3834,11 +3845,11 @@ html[data-focus] .action-verb { font-weight: 500; }
 .cline.cline-fail { background: color-mix(in srgb, var(--err) 13%, transparent); cursor: help; }
 /* The cursor-following tip. `.rc-tip` for the shared look; it only differs in following the pointer. */
 .cursor-tip { max-width: min(320px, 92vw); white-space: normal; }
-.cline.cline-fail .lno { color: var(--err); font-weight: 600; }
+.cline.cline-fail .lno { color: color-mix(in srgb, var(--err) 75%, transparent); font-weight: 600; background: color-mix(in srgb, var(--err) 13%, var(--code-surface)); }
 /* WHERE A CELL PAUSED, while its approval waits, as a debugger shows it: the awaiting-approval amber (`--warn`, as
    `.card-tab-dot`'s), no colour of its own. A row the paused expression covers is tinted. */
 .cline.cline-paused { background: color-mix(in srgb, var(--warn) 14%, transparent); }
-.cline.cline-paused .lno { color: var(--warn); opacity: 1; font-weight: 600; }
+.cline.cline-paused .lno { color: var(--warn); font-weight: 600; background: color-mix(in srgb, var(--warn) 14%, var(--code-surface)); }
 /* The arrow in the gutter of the line a paused cell is on (an img with its own label), drawn as a shape rather than a glyph so no
    font's metrics place it: centred on the row, whose `.lno` is the positioned ancestor. */
 .cline-pause-arrow { position: absolute; left: 2px; top: 50%; width: 5px; height: 7px; transform: translateY(-50%); background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
@@ -3966,9 +3977,17 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
                           100% { background: color-mix(in srgb, var(--err) 13%, transparent); } }
 /* The same flash in the failure colour, for the line a traceback names. */
 .cline-pulse-fail { animation: clinePulseFail 1.4s ease-out forwards; }
+/* The number cell is opaque, so it flashes on its own: the same colours, over the surface. */
+@keyframes lnoPulse { 0% { background: color-mix(in srgb, var(--cite) 40%, var(--code-surface)); } 100% { background: var(--code-surface); } }
+@keyframes lnoPulseFail { 0% { background: color-mix(in srgb, var(--err) 45%, var(--code-surface)); }
+                          100% { background: color-mix(in srgb, var(--err) 13%, var(--code-surface)); } }
+.cline-pulse .lno { animation: lnoPulse 1.4s ease-out forwards; }
+.cline-pulse-fail .lno { animation: lnoPulseFail 1.4s ease-out forwards; }
 @media (prefers-reduced-motion: reduce) {
     .cline-pulse { animation: none; background: color-mix(in srgb, var(--cite) 20%, transparent); }
     .cline-pulse-fail { animation: none; background: color-mix(in srgb, var(--err) 30%, transparent); }
+    .cline-pulse .lno { animation: none; background: color-mix(in srgb, var(--cite) 20%, var(--code-surface)); }
+    .cline-pulse-fail .lno { animation: none; background: color-mix(in srgb, var(--err) 30%, var(--code-surface)); }
 }
 
 /* HOW LONG IT RAN, under the output. Small, grey, italic: it is an annotation on the thing above it, not a

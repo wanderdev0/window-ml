@@ -20,6 +20,9 @@ test("agent_api_docs({ tool }) serves a tool's details only for a tool the run h
     const { toolDetailsSection, TOOL_DETAILS } = await import("../src/tools/tool-details.ts");
     const has = (n) => n === "exec" || n === "fetch_url";
     assert.equal(toolDetailsSection("fetch_url", has), `## Tool reference: \`fetch_url\`\n\n${TOOL_DETAILS.fetch_url}`);
+    const [page, worker] = [false, true].map((names) => toolDetailsSection("exec", (n) => n === "exec", names));
+    assert.ok(page.includes("`state` keeps values between exec calls") && !page.includes("Names a script declares"), "a run its page drives");
+    assert.ok(worker.includes("Names a script declares at its top level stay") && !worker.includes("`state`"), "a run the worker drives");
     assert.match(toolDetailsSection("fetch_url", (n) => n === "exec"), /^No tool reference for `fetch_url`\. These tools have one: `exec`\.$/);
     assert.equal(toolDetailsSection("click", () => false), "No tool reference for `click`.");
 });

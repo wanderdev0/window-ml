@@ -34,7 +34,8 @@ import { tokenize } from "./readonly-exec/tokenizer";
 import { Parser } from "./readonly-exec/parser";
 import { DENIED_PROPS, ReadonlyRealm, mlFacade, tokenListBrand } from "./readonly-exec/policy";
 import { PrintSwap, safeStr } from "./readonly-exec/print";
-import { Evaluator, runAsync, type CellMeter } from "./readonly-exec/evaluator";
+import { Evaluator, runAsync, type CellMeter, type GivenName } from "./readonly-exec/evaluator";
+import { COPY_MAX, COPY_RUN_MAX, takeCopy, type NameCopy, type NoCopy } from "./readonly-exec/name-copy";
 
 export { NotInDialect, Denied, NeedsPage, Stopped, ResourceStop, STOP_BOUND, STEP_BUDGET, MAX_COLLECTION, MAX_STORED_CELLS, MAX_STRING, MAX_CALL_DEPTH, PIPE_CHARS_PER_STEP, riskyRegex } from "./readonly-exec/limits";
 export { ML_READONLY_METHODS } from "./readonly-exec/policy";
@@ -44,6 +45,39 @@ export { ABRIDGE_OVER, describeSwaps } from "./readonly-exec/print";
 export { evalPolicy, POLICY_STEPS } from "./readonly-exec/policy-realm";
 export type { PolicyEffect, PolicyResult } from "./readonly-exec/policy-realm";
 export type { PrintSwap } from "./readonly-exec/print";
+
+/** A survey's part in the names that last across a run's execs (docs/spec/ONE_EXECUTOR.md section 9). */
+export interface SurveyNames {
+    /** The names it leaves, from the parse (js-names.ts): the script's top-level declarations. */
+    declared: readonly string[];
+    /** The earlier names it uses, each with its checked copy. */
+    given: ReadonlyMap<string, GivenName>;
+    /** The earlier names it may delete. */
+    deletes: readonly string[];
+    /** Filled when the script was answered, with a value or with its own error. A refused or stopped one leaves nothing. */
+    left?: SurveyLeft;
+}
+
+/** What a survey left: new or changed values, names it declared (or changed) that have no copy and why, names it deleted. */
+export interface SurveyLeft { put: Record<string, NameCopy>; not: Record<string, NoCopy>; deleted: string[] }
+
+/** The names a survey left, read from its own frame and the kept one. */
+function namesLeft(names: SurveyNames, top: Record<string, unknown>, kept: Record<string, unknown>, deleted: ReadonlySet<string>): SurveyLeft {
+    // No prototype: a name may be `constructor`.
+    const left: SurveyLeft = { put: Object.create(null), not: Object.create(null), deleted: [...deleted] };
+    let room = COPY_RUN_MAX;
+    const take = (name: string, value: unknown, was?: NameCopy): void => {
+        const c = takeCopy(value, Math.min(COPY_MAX, room));
+        room -= c.chars;
+        if ("why" in c) left.not[name] = c.why;
+        else if (!was || JSON.stringify(was) !== JSON.stringify(c.copy)) left.put[name] = c.copy;
+    };
+    // A declaration the script never reached has no binding in its frame.
+    for (const name of names.declared) if (Object.hasOwn(top, name)) take(name, top[name]);
+    // A read-only exec's name may have been changed in place, through any alias: compared, not tracked.
+    for (const [name, g] of names.given) if (!g.home && Object.hasOwn(kept, name)) take(name, kept[name], g.copy);
+    return left;
+}
 
 // -------------------------------------------------------------------- entry ---
 
@@ -75,7 +109,9 @@ export async function evalReadonly(code: string, doc: Document | null, ml?: unkn
     opts: { checkpoint?: () => () => void; stepBudget?: number; realm?: ReadonlyRealm; current?: CurrentSnapshot; onLog?: (line: string) => void; signal?: AbortSignal;
         globals?: Record<string, unknown>; hidden?: ReadonlyMap<string, string>; asking?: ReadonlySet<string>; shell?: boolean;
         /** Filled with what the cell spent, for its recorded facts (docs/spec/CELL_FACTS.md), whether it answers or throws. */
-        meter?: CellMeter } = {}): Promise<{ value: unknown; logs: string[]; dropped: number; reused: string[]; prints: { console: PrintSwap[]; value: PrintSwap[] } }> {
+        meter?: CellMeter;
+        /** The names earlier execs left and this one leaves. Absent: it has no part in them. */
+        names?: SurveyNames } = {}): Promise<{ value: unknown; logs: string[]; dropped: number; reused: string[]; prints: { console: PrintSwap[]; value: PrintSwap[] } }> {
     const realm: ReadonlyRealm = opts.realm ?? "page";
     // Bounded (output-clip.ts): past OUTPUT_CEILING a line is counted, not kept. The step budget bounds the WORK, and a
     // string may be 10 million characters, so without this 200 prints of one were 1.8 GB held and then an
@@ -135,7 +171,6 @@ export async function evalReadonly(code: string, doc: Document | null, ml?: unkn
     // must not declare INTO it, or its own top-level `let` would be indistinguishable from `document` and could
     // not be assigned to. (Shadowing a host name is then possible and harmless: `const document = …` writes to
     // the child, the host binding is untouched, and nothing outside the evaluator can see either.)
-    const top: Record<string, unknown> = Object.create(root);
     // A FAILED ATTEMPT LEAVES NOTHING BEHIND. That is what makes trying the interpreter first safe, and `ml.answer`
     // is the one thing a survey can change: an add before a fall-back would outlive it, and the human would then be
     // asked to approve a script whose first half had already run. The caller's checkpoint restores it.
@@ -145,6 +180,9 @@ export async function evalReadonly(code: string, doc: Document | null, ml?: unkn
     if (realm !== "worker" && typeof root.getComputedStyle === "function") ev.ownGetComputedStyle = root.getComputedStyle as Function;
     // The DOMTokenList brand: this realm's own, or (only where this realm has none) the document's, read before the script runs.
     if (realm !== "worker") ev.isTokenList = tokenListBrand(doc?.defaultView);
+    const kept: Record<string, unknown> = opts.names ? ev.bindKept(root, opts.names.given, opts.names.deletes) : root;
+    const top: Record<string, unknown> = Object.create(kept);
+    const leave = (): void => { if (opts.names) opts.names.left = namesLeft(opts.names, top, kept, ev.keptDeleted); };
     if (opts.hidden) ev.hidden = opts.hidden;
     if (opts.asking) ev.asking = opts.asking;
     if (opts.shell) ev.shell = true;
@@ -157,9 +195,11 @@ export async function evalReadonly(code: string, doc: Document | null, ml?: unkn
         // Every caller serialises the value (formatReadonlyExec, a watch, the console), outside any budget: one that would
         // expand without bound is refused here, once, for all of them.
         ev.checkExpands(value);
+        leave();
         return { value: ev.printable(value, prints.value, "the returned value"), logs, dropped: capture.dropped, reused, prints };
     } catch (e) {
         restore?.();
+        if (!(e instanceof NotInDialect) && !(e instanceof Denied)) leave();
         // WHERE it threw, for a RUNTIME error. A refusal is about the script's shape and needs no line; a
         // throw is about one statement, and "line 4" is the difference between a targeted fix and a rewrite
         // — which the model used to get for free, because a throwing survey escalated and the approved path

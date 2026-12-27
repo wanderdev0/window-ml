@@ -39,7 +39,7 @@
 import type { TokenUsage } from "./contract/contract-chat";
 import type { PersistGrant, ReusedGrant, ShCallSpan, ShPolicyRefusal } from "./contract/contract-agent";
 import type { RenderDescriptor, ToolFeedback } from "./contract/contract-render";
-import type { SubcallUsage, DebugAgentConfig, DebugSessionConfig, DebugPageTools, StepAsk, AskWhy } from "./contract/contract-debug";
+import type { SubcallUsage, DebugAgentConfig, DebugSessionConfig, DebugPageTools, StepAsk, AskWhy, UsedName } from "./contract/contract-debug";
 import type { CellFacts } from "./agent/cell-facts";
 import type { StepEdits } from "./session/step-edits";
 import type { PromptDisplay } from "./contract/contract-run";
@@ -331,6 +331,9 @@ export interface ExportMessage {
     /** User only: how `text` was SHOWN, when that is not what the person typed: their words and what they attached
      *  (a right-clicked element, whose content `text` has folded in). `text` stays what the model got. */
     display?: PromptDisplay;
+    /** User role only: the message was left out on its way over a hub (too large), so `text` is empty in this
+     *  export, though the session holds it on the computer that ran it. */
+    omitted?: true;
     /** User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run
      *  inbox carried to the model. No person typed it. */
     task?: string;
@@ -465,6 +468,8 @@ export interface ExportStep {
     grants?: PersistGrant[];
     /** Why the call asked when a policy that used to allow it was gone; `detail` is the sentence the model read. */
     askWhy?: AskWhy;
+    /** The names earlier `exec` calls left that this script used or deleted, each with the step that had last written it before this one ran. Absent when it used none, and in a session from an older build. */
+    usesNames?: UsedName[];
     reused?: ReusedGrant[];
     /** True when this step's `result` was written by the RESUME, not the tool: the run was stopped (a worker eviction, a restart) while the call ran, and `result` is the line the model was given instead. The call may or may not have taken effect. Absent on every other step. */
     resumeResult?: true;
@@ -504,7 +509,8 @@ export interface ExportStep {
      * per turn. That is what a run COST; it is not the count of distinct tokens.
      */
     usage?: TokenUsage;
-    /** Tokens spent by delegated sub-calls made DURING this step. */
+    /** Tokens spent by delegated sub-calls in the run SO FAR, this step's included: a tally, not this step's part. Adding
+     *  the steps' figures counts a sub-call once for every step after it; `session.totals.subcallTokens` is the total. */
     subUsage?: SubcallUsage;
 }
 

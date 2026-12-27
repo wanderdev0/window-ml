@@ -2,7 +2,7 @@
 //
 // docs/spec/POLICIES.md, "The policy realm". A policy runs on every gated call, in the approval path, so it must be pure,
 // must halt and must be unable to do anything but answer: it is a script of the read-only dialect, with no `ml`, no
-// DOM and no clock of its own (`c.now` is an instant the caller gives, policy-time.ts), whose only root is `c`. `c` refuses a field it does not have, and `==`/`!=` are refused, so the two
+// DOM and no clock of its own (`c.now` is an instant the caller gives), whose only root is `c`. `c` refuses a field it does not have, and `==`/`!=` are refused, so the two
 // quiet mistakes that turn a rule into a grant (a typo'd field, a coercing compare) are a BROKEN policy instead. Anything
 // that goes wrong is no opinion: a broken policy fails closed, and the caller stores the reason against it.
 
@@ -10,7 +10,6 @@ import { NotInDialect, Denied, ResourceStop } from "./limits";
 import { tokenize } from "./tokenizer";
 import { Parser, Node } from "./parser";
 import { Evaluator, runSync } from "./evaluator";
-import { bindClock } from "./policy-time";
 import { effectSet, EffectsData } from "../effects";
 
 /** What a policy says about a call when it holds: run it, refuse it, or put it to the person (`ask`, which never runs or
@@ -20,7 +19,7 @@ export type PolicyEffect = "allow" | "deny" | "ask";
 /** One evaluation: the decision, or `undefined` for no opinion, why the policy is broken when it is, and, for an ALLOW
  *  that held over a fact that is `null` (unknown) and so did not fire, which fact. `readCredential` is there when the
  *  evaluation decided and read `c.credential` by name, without which an allow does not answer a call that sends one.
- *  `readNow` is there when it compared `c.now`, whatever it answered: the verdict holds for that instant. */
+ *  `readNow` is there when it read `c.now`, whatever it answered: the verdict holds for that instant. */
 export type PolicyResult = { decision: PolicyEffect | undefined; broken?: string; unknown?: string; readCredential?: true; readNow?: true };
 
 /** The step budget of one policy evaluation. Policies run on every gated call, often several per call, so this is a
@@ -47,7 +46,7 @@ function parse(source: string): Node {
             // loops are `for…of` over what the call holds. Refused when parsed, whatever the test or the body.
             const loop = findNode(ast, (n) => n.type === "While" || n.type === "DoWhile");
             hit = loose ? { error: `not allowed in a policy: ${loose.op} coerces; compare with ${loose.op}=` }
-                : loop ? { error: LOOP_REFUSAL } : { ast: bindClock(ast) };
+                : loop ? { error: LOOP_REFUSAL } : { ast };
         } catch (e) { hit = { error: brokenReason(e) }; }
         parsed.set(source, hit);
         if (parsed.size > PARSE_CACHE_SIZE) parsed.delete(parsed.keys().next().value as string);
@@ -128,7 +127,8 @@ function buildFacade(ev: Evaluator, facts: Record<string, unknown>): Record<stri
     };
     const { effects, ...rest } = facts;
     const c = Object.create(null) as Record<string, unknown>;
-    for (const k of Object.keys(rest)) if (!JUDGE_ONLY.has(k)) c[k] = copy(rest[k], 1);
+    // `now` is the judgement's, never a fact a call can bring.
+    for (const k of Object.keys(rest)) if (!JUDGE_ONLY.has(k) && k !== "now") c[k] = copy(rest[k], 1);
     if (effects !== undefined) {
         const s = effectSet(effects as EffectsData);
         const view: Record<string, unknown> = Object.create(null);

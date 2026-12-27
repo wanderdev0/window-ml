@@ -8,7 +8,7 @@
 import type { NeutralMessage } from "../contract/contract-chat";
 import { markedParts } from "../agent/security";
 import { evalPolicy, type PolicyEffect } from "../readonly-exec";
-import { laterMax, clockRefusal, laterInstants, laterLine, measureTimes, policyNow } from "../readonly-exec/policy-time";
+import { laterLine, policyNow, timeLine, timesOf, type MeasureTimes } from "../readonly-exec/policy-time";
 import { POLICY_STEPS } from "../readonly-exec/policy-realm";
 import { policyLiterals, type PolicyLiterals } from "../readonly-exec/policy-literals";
 import { actFacts, fetchFacts, navigateFacts, type ActRecord, settingFacts } from "./sw-policies";
@@ -58,6 +58,8 @@ export interface ProposalBreadth {
     navigates: boolean;
     /** The later instants it compares the time with: it was measured at each, and the counts are over all of them. */
     later: string[];
+    /** Set when it can read the time in a way that is not measured: the counts are of the card's time alone. */
+    unmeasured?: true;
 }
 
 /** A host for a line of the card, or the URL itself when it has none. */
@@ -154,14 +156,10 @@ export function checkProposal(args: Record<string, unknown>, run: ProposalRun = 
     // words off as the worker's measure. The rest is the class the card would mark (security.ts), refused whole.
     if (label.includes('"') || markedParts(label, "prose", true).some((p) => p.mark))
         return { error: `Error: "label" may not hold a double quote, a line break, or a control, direction or invisible character.` };
-    // A read of the time in another form is said before any later instant is counted: a refused literal is not one.
-    const clock = clockRefusal(when), now = run.now ?? policyNow();
-    if (clock) return { error: `Error: the policy does not run: not allowed in a policy: ${clock}. It is not proposed.` };
-    const later = laterInstants(when, now).length, most = laterMax(consumer);
-    if (later > most) return { error: `Error: this rule names ${later} later times; at most ${most} are allowed. It is not proposed.` };
+    const now = run.now ?? policyNow();
     // An sh rule is lifted, measured, pinned and written back; the person approves the source written from its tree.
     if (consumer === "sh") {
-        const r = checkShRule(when, effect);
+        const r = checkShRule(when, effect, now);
         if ("error" in r) return r;
         return { proposal: { consumer, effect, source: r.source, label: label.trim(), ...(when !== r.source ? { written: 0 } : {}), sh: { tree: r.tree, breadth: r.breadth } } };
     }
@@ -171,7 +169,7 @@ export function checkProposal(args: Record<string, unknown>, run: ProposalRun = 
         : consumer === "setting" ? settingFacts({ key: "theme", from: "auto", to: "dark", class: "ordinary", widens: false })
         : files ? run.files?.find((f) => !f.hidden)?.facts ?? FILES_EDIT_PROBE
         : fetchFacts(FIXED_PROBE_URLS[0]);
-    for (const at of measureTimes(when, now)) {
+    for (const at of timesOf(when, now, consumer).times) {
         const r = evalPolicy(when, probe, effect, { now: at });
         if (r.broken) return { error: `Error: the policy does not run: ${r.broken}. It is not proposed.` };
     }
@@ -246,7 +244,7 @@ export function recordedFetches(messages: readonly NeutralMessage[]): RecordedFe
  * @returns the breadth
  */
 export function measureBreadth(p: PolicyProposal, calls: readonly RecordedFetch[], probes: readonly string[] = probeUrls(), now: string = policyNow()): ProposalBreadth {
-    const times = measureTimes(p.source, now);
+    const { times, ...rest } = timesOf(p.source, now, p.consumer);
     const holds = (facts: Record<string, unknown>): boolean => times.some((at) => evalPolicy(p.source, facts, p.effect, { now: at }).decision === p.effect);
     const hits = (url: string, o: { rendered?: boolean; credentials?: boolean } = {}): boolean => holds(fetchFacts(url, o));
     const navs = (url: string): boolean => holds(navigateFacts(url));
@@ -257,11 +255,11 @@ export function measureBreadth(p: PolicyProposal, calls: readonly RecordedFetch[
     const others = [...probes, ...siblings].filter((u) => !used.has(hostOf(u)));
     const strays = others.filter(any), widens = variants.filter(any);
     const navigates = [...matched.map((c) => c.url), ...strays, ...widens].some(navs);
-    return { calls: calls.length, matched, tried: others.length, strays, widens, navigates, later: laterInstants(p.source, now) };
+    return { calls: calls.length, matched, tried: others.length, strays, widens, navigates, ...rest };
 }
 
 /** The card's line on a rule that changes with time, as the end of a paragraph. */
-const changes = (later: readonly string[]): string => { const l = laterLine(later); return l ? ` ${l}` : ""; };
+const changes = (b: Pick<MeasureTimes, "later" | "unmeasured">): string => { const l = timeLine(b); return l ? ` ${l}` : ""; };
 
 /**
  * The card's first line: what the proposal does and how far it reaches, measured. Leads the card, so a broad proposal
@@ -286,7 +284,7 @@ export function breadthNote(p: PolicyProposal, b: ProposalBreadth): string {
         : p.effect === "allow" ? " It also lets the run go to those pages without asking and act on them."
         : p.effect === "ask" ? " It also asks before the run goes to those pages."
         : " It also stops the run going to those pages.";
-    return `${head} ${past} ${reach}${wide}${nav}${changes(b.later)} Measured, not proven: other URLs may match.`;
+    return `${head} ${past} ${reach}${wide}${nav}${changes(b)} Measured, not proven: other URLs may match.`;
 }
 
 export { measureFilesEditBreadth };
@@ -310,7 +308,7 @@ function cardFileName(name: string): string {
  */
 export function filesEditNote(p: PolicyProposal, b: FilesEditBreadth, now: string = policyNow()): string {
     const verb = p.effect === "allow" ? "delete attached files without asking" : "refuse to delete attached files";
-    const more = b.names.length - CARD_FILES_MAX, clocks = laterLine(laterInstants(p.source, now));
+    const more = b.names.length - CARD_FILES_MAX, clocks = laterLine(timesOf(p.source, now, p.consumer).later);
     return [
         `Proposed by the model for this session: ${verb} when this code returns true. "${p.label}".`,
         ...(b.count ? [`Can cover ${b.count} of the ${b.total} files attached now:`, ...b.names.slice(0, CARD_FILES_MAX).map((n) => `- ${cardFileName(n)}`), ...(more > 0 ? [`and ${more} more`] : [])]
@@ -332,6 +330,8 @@ export interface ActBreadth {
     strays: string[];
     /** As {@link ProposalBreadth.later}. */
     later: string[];
+    /** Set when it can read the time in a way that is not measured: the counts are of the card's time alone. */
+    unmeasured?: true;
 }
 
 /**
@@ -343,13 +343,13 @@ export interface ActBreadth {
  * @returns the breadth
  */
 export function measureActBreadth(p: PolicyProposal, acts: readonly ActRecord[], probes: readonly string[] = probeUrls(), now: string = policyNow()): ActBreadth {
-    const times = measureTimes(p.source, now);
+    const { times, ...rest } = timesOf(p.source, now, p.consumer);
     const hit = (url: string, action: "click" | "type", e: ActRecord["element"]): boolean => times.some((at) => evalPolicy(p.source, actFacts(url, action, e), p.effect, { now: at }).decision === p.effect);
     const matched = acts.filter((a) => hit(a.url, a.action, a.element));
     const used = new Set(acts.map((a) => hostOf(a.url)));
     const others = probes.filter((u) => !used.has(hostOf(u)));
     const strays = others.filter((u) => hit(u, "click", { tag: "button", href: null, name: "" }));
-    return { recorded: acts.length, matched, tried: others.length, strays, later: laterInstants(p.source, now) };
+    return { recorded: acts.length, matched, tried: others.length, strays, ...rest };
 }
 
 /**
@@ -368,7 +368,7 @@ export function actBreadthNote(p: PolicyProposal, b: ActBreadth): string {
         : `It matches ${b.matched.length} of this run's ${b.recorded} clicks and types (${b.matched.slice(0, 3).map(line).join("; ")}${b.matched.length > 3 ? `; and ${b.matched.length - 3} more` : ""}).`;
     const reach = b.strays.length ? `It ALSO matches a click on a nameless button of sites this run never used (${b.strays.map(hostOf).join(", ")}): it reaches past this run's sites.`
         : `It matched none of the ${b.tried} unrelated sites a click was tried on.`;
-    return `${head} ${past} ${reach}${changes(b.later)} Measured, not proven: other pages and buttons may match.`;
+    return `${head} ${past} ${reach}${changes(b)} Measured, not proven: other pages and buttons may match.`;
 }
 
 // --- a `setting` rule: measured over every setting the agent may change ---
@@ -412,6 +412,8 @@ export interface SettingBreadth {
     exhausted: boolean;
     /** As {@link ProposalBreadth.later}. */
     later: string[];
+    /** Set when it can read the time in a way that is not measured: the counts are of the card's time alone. */
+    unmeasured?: true;
 }
 
 /** What a setting measure reads: the stored config, and the server's model ids (null when they cannot be read). */
@@ -543,7 +545,7 @@ function guardedValues(key: string, current: unknown): unknown[] {
  */
 export function measureSettingBreadth(p: PolicyProposal, deps: SettingMeasureDeps, called: readonly string[] = [],
     budget: { left: number } = { left: SETTING_MEASURE_STEPS }, now: string = policyNow()): SettingBreadth {
-    const times = measureTimes(p.source, now);
+    const { times, ...rest } = timesOf(p.source, now, p.consumer);
     const keys: SettingKeyBreadth[] = [];
     let evaluations = 0;
     const lits = policyLiterals(p.source);
@@ -591,7 +593,7 @@ export function measureSettingBreadth(p: PolicyProposal, deps: SettingMeasureDep
         }
         keys.push({ key, class: decl.class, sampled: vals?.sampled ?? true, tried, matched, broken, ...(brokeWith ? { brokeWith } : {}) });
     }
-    return { keys, evaluations, called: [...new Set(called)], exhausted: budget.left <= 0, later: laterInstants(p.source, now) };
+    return { keys, evaluations, called: [...new Set(called)], exhausted: budget.left <= 0, ...rest };
 }
 
 /**
@@ -635,7 +637,8 @@ export function settingRefusal(p: PolicyProposal, b: SettingBreadth): string | n
     // A break is silent at judge time (no opinion), so a rule that breaks on any value it was tried on is refused here.
     const broke = b.keys.filter((k) => k.broken > 0);
     if (broke.length) return `Error: the rule breaks on ${broke.length} setting${broke.length === 1 ? "" : "s"} (${broke.slice(0, 3).map((k) => k.key).join(", ")}${broke.length > 3 ? ", …" : ""}: ${broke[0].brokeWith}); guard it by c.key or by typeof before reading c.from or c.to. It is not proposed.`;
-    if (p.effect !== "allow") return null;
+    // What a rule covers at other times is not known here, so covering nothing now is no reason to refuse it.
+    if (p.effect !== "allow" || b.unmeasured) return null;
     const ordinary = b.keys.filter((k) => k.class === "ordinary");
     if (ordinary.some((k) => k.matched > 0)) return null;
     const unmeasured = ordinary.filter((k) => settingCover(k) === "unmeasured");
@@ -673,7 +676,7 @@ export function settingBreadthNote(p: PolicyProposal, b: SettingBreadth): string
     const full = !all && covered.length > COVER_NAMED_MAX ? ` Every setting it covers: ${covered.map(coverWords).join(", ")}.` : "";
     const silent = scope.filter((k) => k.sampled && k.tried > 0 && k.matched === 0);
     const residual = silent.length ? ` ${silent.length} sampled setting${silent.length === 1 ? "" : "s"} showed no match and could still be covered at a value not tried: ${names(silent)}.` : "";
-    return `${lead}${lost}${apart}${run}${head}${full}${changes(b.later)} Measured over every setting the agent may change; values marked sampled were tried, not proven.${residual}`;
+    return `${lead}${lost}${apart}${run}${head}${full}${changes(b)} Measured over every setting the agent may change; values marked sampled were tried, not proven.${residual}`;
 }
 
 /**

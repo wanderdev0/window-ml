@@ -8,7 +8,7 @@
 
 import { tokenize } from "../readonly-exec/tokenizer";
 import { Parser, type Node } from "../readonly-exec/parser";
-import { bindClock, clockIs } from "../readonly-exec/policy-time";
+import { clockIs, instantCompare } from "../readonly-exec/policy-time";
 import type { FilesEditFacts } from "./sw-policies";
 
 /** One attached file as a proposal's breadth reads it. */
@@ -48,7 +48,6 @@ function say(n: Node, c: string, known: Readonly<Record<string, unknown>>, lists
             const v = Object.hasOwn(known, n.prop) ? known[n.prop] : undefined;
             return v === null || v === undefined ? MAY : { v };
         }
-        case "Clock": return now === undefined ? MAY : { v: clockIs(now, n.op, n.at) };
         case "Unary": {
             if (n.op !== "!") return MAY;
             const h = holds(at(n.arg));
@@ -61,6 +60,8 @@ function say(n: Node, c: string, known: Readonly<Record<string, unknown>>, lists
             return a === b ? { holds: a } : MAY;
         }
         case "Logical": case "Binary": {
+            const clock = now === undefined ? undefined : instantCompare(n, c);
+            if (clock) return { v: clockIs(now!, clock.cmp, clock.at) };
             const a = at(n.left), b = at(n.right);
             if (n.op === "&&" || n.op === "||") {
                 const ends = n.op === "||", h = holds(a);
@@ -90,7 +91,7 @@ function say(n: Node, c: string, known: Readonly<Record<string, unknown>>, lists
 /** Whether a rule may hold over `known`: false only when its code says so whatever the rest is. A source of another shape than `(c) => <expression>`, under const literals, may. */
 function mayHold(source: string, known: Readonly<Record<string, unknown>>, now?: string): boolean {
     try {
-        const body = bindClock(new Parser(tokenize(source)).parseProgram()).body as Node[], lists = new Map<string, unknown>();
+        const body = new Parser(tokenize(source)).parseProgram().body as Node[], lists = new Map<string, unknown>();
         const last = body.at(-1);
         if (last?.type !== "ExprStmt" || last.expr.type !== "Arrow" || last.expr.body.type !== "ExprBody" || last.expr.params.length !== 1 || typeof last.expr.params[0] !== "string") return true;
         for (const s of body.slice(0, -1)) {

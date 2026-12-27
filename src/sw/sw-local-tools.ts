@@ -18,6 +18,7 @@ import { workerMl } from "./worker-ml";
 import { dropAnswer } from "./worker-answer";
 import { dropVisionMemory } from "./worker-vision";
 import { dropRunPoints } from "./run-points";
+import { TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
 import { buildWorkerTools, dropWorkerTools, spendDelta, workerSpend, workerToolTexts, WORKER_TOOL_NAMES, type WorkerPyMedia } from "./worker-tools";
 import { modelFacing } from "../agent/run-assembly";
 
@@ -147,9 +148,10 @@ interface ToolSend { runId: string; name?: string; args?: Record<string, unknown
  * send (run-delegation.ts): a render-only preview, a precheck, a read-only try, or the call itself.
  * @param send the send, as it would have gone to the page
  * @param onStream the call's live-output sink, when the loop asked for one
+ * @param stopped whether the call's turn was stopped, read right before the tool starts
  * @returns the envelope, or null when the tool is not local and the send belongs to the page
  */
-export async function runLocalTool(send: ToolSend, onStream?: (text: string, ts?: number) => void): Promise<PageToolEnvelope | null> {
+export async function runLocalTool(send: ToolSend, onStream?: (text: string, ts?: number) => void, stopped?: StopCheck): Promise<PageToolEnvelope | null> {
     const set = localToolsets.get(send.runId);
     const tool = send.name ? set?.byName[send.name] : undefined;
     const args = send.args || {};
@@ -167,6 +169,8 @@ export async function runLocalTool(send: ToolSend, onStream?: (text: string, ts?
     // clip split would leave its prefix behind. Its pipe reads the text masked (`ToolContext.mask`, fetch_url's `pipe`).
     const cut = await cutSnapshot();
     const ctx = { ...toolContext(set.byName, set.model, null, set.driverSees, set.visionModel), ...(cut ? { cut } : {}), mask: maskSource };
+    // The last wait is above: a call whose turn was stopped does not start, and takes nothing given to the call after it.
+    if (stopped?.()) return { result: `Error: ${TURN_STOPPED}.` };
     const before = workerSpend(send.runId);
     const env = envelopeFrom(tool, args, await executeTool(tool, args, ctx, onStream));
     // What its own model calls spent (fetch_url's reader), as the page reports a delegated tool's: the delta.

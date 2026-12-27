@@ -1,0 +1,1026 @@
+{
+  "node": "v26.12.1",
+  "budget": 3000000,
+  "rows": [
+    {
+      "name": "array.map",
+      "us": 132500,
+      "steps": 1807042,
+      "budgetSeconds": 0.22
+    },
+    {
+      "name": "array.reduceRight",
+      "us": 126500,
+      "steps": 1800012,
+      "budgetSeconds": 0.211
+    },
+    {
+      "name": "array.findLastIndex",
+      "us": 212900,
+      "steps": 3600011,
+      "budgetSeconds": 0.177
+    },
+    {
+      "name": "array.indexOf",
+      "us": 185.3,
+      "steps": 3526,
+      "budgetSeconds": 0.158
+    },
+    {
+      "name": "array.join",
+      "us": 61330,
+      "steps": 56260,
+      "budgetSeconds": 3.27
+    },
+    {
+      "name": "array.reverse",
+      "us": 344.9,
+      "steps": 7041,
+      "budgetSeconds": 0.147
+    },
+    {
+      "name": "array.pop",
+      "us": 12.7,
+      "steps": 10,
+      "budgetSeconds": 3.81
+    },
+    {
+      "name": "array.keys",
+      "us": 9711,
+      "steps": 7041,
+      "budgetSeconds": 4.14
+    },
+    {
+      "name": "string.substr",
+      "us": 2.074,
+      "steps": 28136,
+      "budgetSeconds": 0.000221
+    },
+    {
+      "name": "string.trimStart",
+      "us": 2.109,
+      "steps": 28135,
+      "budgetSeconds": 0.000225
+    },
+    {
+      "name": "string.endsWith",
+      "us": 0.2936,
+      "steps": 28136,
+      "budgetSeconds": 3.13e-05
+    },
+    {
+      "name": "string.padEnd",
+      "us": 5.35,
+      "steps": 112511,
+      "budgetSeconds": 0.000143
+    },
+    {
+      "name": "string.codePointAt",
+      "us": 1.81,
+      "steps": 28136,
+      "budgetSeconds": 0.000193
+    },
+    {
+      "name": "string.matchAll",
+      "us": 2224,
+      "steps": 154699,
+      "budgetSeconds": 0.0431
+    },
+    {
+      "name": "string.lastIndexOf",
+      "us": 3641,
+      "steps": 28136,
+      "budgetSeconds": 0.388
+    },
+    {
+      "name": "set.has",
+      "us": 35.43,
+      "steps": 11,
+      "budgetSeconds": 9.66
+    },
+    {
+      "name": "set.keys",
+      "us": 2502,
+      "steps": 2353,
+      "budgetSeconds": 3.19
+    },
+    {
+      "name": "map.has",
+      "us": 56.77,
+      "steps": 11,
+      "budgetSeconds": 15.5
+    },
+    {
+      "name": "map.forEach",
+      "us": 25880,
+      "steps": 400011,
+      "budgetSeconds": 0.194
+    },
+    {
+      "name": "map.clear",
+      "us": 52.47,
+      "steps": 12,
+      "budgetSeconds": 13.1
+    },
+    {
+      "name": "Object.assign(array)",
+      "us": 103700,
+      "steps": 7043,
+      "budgetSeconds": 44.2
+    },
+    {
+      "name": "Object.entries(object)",
+      "us": 25890,
+      "steps": 1573,
+      "budgetSeconds": 49.4
+    },
+    {
+      "name": "Object.entries(string)",
+      "us": 191200,
+      "steps": 38685,
+      "budgetSeconds": 14.8
+    },
+    {
+      "name": "Array.from(set)",
+      "us": 372.8,
+      "steps": 4697,
+      "budgetSeconds": 0.238
+    },
+    {
+      "name": "Array.of",
+      "us": 335.7,
+      "steps": 7042,
+      "budgetSeconds": 0.143
+    },
+    {
+      "name": "new Set(array)",
+      "us": 3418,
+      "steps": 7041,
+      "budgetSeconds": 1.46
+    },
+    {
+      "name": "new Map(map)",
+      "us": 11150,
+      "steps": 1572,
+      "budgetSeconds": 21.3
+    },
+    {
+      "name": "JSON.stringify(string)",
+      "us": 483.9,
+      "steps": 42201,
+      "budgetSeconds": 0.0344
+    },
+    {
+      "name": "spread set",
+      "us": 1948,
+      "steps": 300010,
+      "budgetSeconds": 0.0195
+    },
+    {
+      "name": "destructure array",
+      "us": 23.27,
+      "steps": 15,
+      "budgetSeconds": 4.65
+    },
+    {
+      "name": "template",
+      "us": 42720,
+      "steps": 56260,
+      "budgetSeconds": 2.28
+    },
+    {
+      "name": "string ===",
+      "us": 2.555,
+      "steps": 84388,
+      "budgetSeconds": 9.08e-05
+    },
+    {
+      "name": "array.sort(cmp)",
+      "us": 258400,
+      "steps": 3656257,
+      "budgetSeconds": 0.212
+    },
+    {
+      "name": "array of arrays flat",
+      "us": 12910,
+      "steps": 62518,
+      "budgetSeconds": 0.62
+    },
+    {
+      "name": "console.log(array)",
+      "us": 12090,
+      "steps": 56261,
+      "budgetSeconds": 0.644
+    },
+    {
+      "name": "regexp.test",
+      "us": 2381,
+      "steps": 154699,
+      "budgetSeconds": 0.0462
+    },
+    {
+      "name": "replace fn",
+      "us": 24630,
+      "steps": 247671,
+      "budgetSeconds": 0.298
+    },
+    {
+      "name": "Object.keys(small)",
+      "us": 38.87,
+      "steps": 11,
+      "budgetSeconds": 10.6
+    },
+    {
+      "name": "Object.entries(small)",
+      "us": 39.59,
+      "steps": 11,
+      "budgetSeconds": 10.8
+    },
+    {
+      "name": "table.select",
+      "us": 5809,
+      "steps": 13,
+      "budgetSeconds": 1340
+    },
+    {
+      "name": "embedding.dot",
+      "us": 33.44,
+      "steps": 15,
+      "budgetSeconds": 6.69
+    },
+    {
+      "name": "BASE set.has small",
+      "us": 38.69,
+      "steps": 11,
+      "budgetSeconds": 10.6
+    },
+    {
+      "name": "array.filter",
+      "us": 168000,
+      "steps": 1807042,
+      "budgetSeconds": 0.279
+    },
+    {
+      "name": "array.find",
+      "us": 201500,
+      "steps": 3600011,
+      "budgetSeconds": 0.168
+    },
+    {
+      "name": "array.some",
+      "us": 241100,
+      "steps": 3600011,
+      "budgetSeconds": 0.201
+    },
+    {
+      "name": "array.lastIndexOf",
+      "us": 659.7,
+      "steps": 3526,
+      "budgetSeconds": 0.561
+    },
+    {
+      "name": "array.flat",
+      "us": 16130,
+      "steps": 63291,
+      "budgetSeconds": 0.764
+    },
+    {
+      "name": "array.at",
+      "us": 12.59,
+      "steps": 12,
+      "budgetSeconds": 3.15
+    },
+    {
+      "name": "array.shift",
+      "us": 135.4,
+      "steps": 7024.76,
+      "budgetSeconds": 0.0578
+    },
+    {
+      "name": "array.values",
+      "us": 10290,
+      "steps": 7041,
+      "budgetSeconds": 4.39
+    },
+    {
+      "name": "string.toLowerCase",
+      "us": 841.2,
+      "steps": 112510,
+      "budgetSeconds": 0.0224
+    },
+    {
+      "name": "string.trimEnd",
+      "us": 2.872,
+      "steps": 28135,
+      "budgetSeconds": 0.000306
+    },
+    {
+      "name": "string.replace",
+      "us": 8532,
+      "steps": 225012,
+      "budgetSeconds": 0.114
+    },
+    {
+      "name": "string.repeat",
+      "us": 2.571,
+      "steps": 112511,
+      "budgetSeconds": 6.85e-05
+    },
+    {
+      "name": "string.normalize",
+      "us": 4669,
+      "steps": 28135,
+      "budgetSeconds": 0.498
+    },
+    {
+      "name": "string.search",
+      "us": 2319,
+      "steps": 70324,
+      "budgetSeconds": 0.0989
+    },
+    {
+      "name": "string.slice",
+      "us": 2.34,
+      "steps": 28136,
+      "budgetSeconds": 0.00025
+    },
+    {
+      "name": "set.add",
+      "us": 36.22,
+      "steps": 11,
+      "budgetSeconds": 9.88
+    },
+    {
+      "name": "set.values",
+      "us": 3134,
+      "steps": 2353,
+      "budgetSeconds": 4
+    },
+    {
+      "name": "map.get",
+      "us": 50.04,
+      "steps": 11,
+      "budgetSeconds": 13.6
+    },
+    {
+      "name": "map.keys",
+      "us": 1720,
+      "steps": 1572,
+      "budgetSeconds": 3.28
+    },
+    {
+      "name": "Object.keys(array)",
+      "us": 16230,
+      "steps": 14073,
+      "budgetSeconds": 3.46
+    },
+    {
+      "name": "Object.assign(array into array)",
+      "us": 106800,
+      "steps": 14074,
+      "budgetSeconds": 22.8
+    },
+    {
+      "name": "Object.assign(object)",
+      "us": 49210,
+      "steps": 793,
+      "budgetSeconds": 186
+    },
+    {
+      "name": "Object.fromEntries",
+      "us": 73350,
+      "steps": 420327,
+      "budgetSeconds": 0.524
+    },
+    {
+      "name": "Array.from(map)",
+      "us": 13960,
+      "steps": 3135,
+      "budgetSeconds": 13.4
+    },
+    {
+      "name": "Array.isArray",
+      "us": 6.055,
+      "steps": 11,
+      "budgetSeconds": 1.65
+    },
+    {
+      "name": "new Set(objects)",
+      "us": 3231,
+      "steps": 791,
+      "budgetSeconds": 12.3
+    },
+    {
+      "name": "JSON.stringify(array)",
+      "us": 10760,
+      "steps": 56261,
+      "budgetSeconds": 0.573
+    },
+    {
+      "name": "JSON.parse",
+      "us": 4109,
+      "steps": 35173,
+      "budgetSeconds": 0.35
+    },
+    {
+      "name": "spread object",
+      "us": 20950,
+      "steps": 100010,
+      "budgetSeconds": 0.628
+    },
+    {
+      "name": "destructure rest",
+      "us": 380.1,
+      "steps": 15,
+      "budgetSeconds": 76
+    },
+    {
+      "name": "array + string",
+      "us": 46400,
+      "steps": 56261,
+      "budgetSeconds": 2.47
+    },
+    {
+      "name": "string <",
+      "us": 580.6,
+      "steps": 56263,
+      "budgetSeconds": 0.031
+    },
+    {
+      "name": "strings.sort",
+      "us": 51190,
+      "steps": 168760,
+      "budgetSeconds": 0.91
+    },
+    {
+      "name": "array.concat self",
+      "us": 944.5,
+      "steps": 14073,
+      "budgetSeconds": 0.201
+    },
+    {
+      "name": "console.log(string)",
+      "us": 100.8,
+      "steps": 11,
+      "budgetSeconds": 27.5
+    },
+    {
+      "name": "console.log(joined string)",
+      "us": 110.2,
+      "steps": 13,
+      "budgetSeconds": 25.4
+    },
+    {
+      "name": "console.log(two strings)",
+      "us": 729.8,
+      "steps": 12,
+      "budgetSeconds": 182
+    },
+    {
+      "name": "console.log(two joined strings)",
+      "us": 775.5,
+      "steps": 16,
+      "budgetSeconds": 145
+    },
+    {
+      "name": "regexp.exec",
+      "us": 2324,
+      "steps": 154699,
+      "budgetSeconds": 0.0451
+    },
+    {
+      "name": "new RegExp",
+      "us": 1.108,
+      "steps": 10,
+      "budgetSeconds": 0.333
+    },
+    {
+      "name": "Object.values(ints)",
+      "us": 2050,
+      "steps": 1573,
+      "budgetSeconds": 3.91
+    },
+    {
+      "name": "Object.assign(ints)",
+      "us": 8961,
+      "steps": 793,
+      "budgetSeconds": 33.9
+    },
+    {
+      "name": "table.records",
+      "us": 50430,
+      "steps": 1181,
+      "budgetSeconds": 128
+    },
+    {
+      "name": "embedding.rank",
+      "us": 244800,
+      "steps": 85033,
+      "budgetSeconds": 8.64
+    },
+    {
+      "name": "BASE string.at",
+      "us": 1.393,
+      "steps": 11,
+      "budgetSeconds": 0.38
+    },
+    {
+      "name": "array.forEach",
+      "us": 118900,
+      "steps": 1800011,
+      "budgetSeconds": 0.198
+    },
+    {
+      "name": "array.findIndex",
+      "us": 203800,
+      "steps": 3600011,
+      "budgetSeconds": 0.17
+    },
+    {
+      "name": "array.every",
+      "us": 122100,
+      "steps": 1800011,
+      "budgetSeconds": 0.203
+    },
+    {
+      "name": "array.slice",
+      "us": 258.9,
+      "steps": 7042,
+      "budgetSeconds": 0.11
+    },
+    {
+      "name": "array.flatMap",
+      "us": 141200,
+      "steps": 1863292,
+      "budgetSeconds": 0.227
+    },
+    {
+      "name": "array.fill",
+      "us": 284.2,
+      "steps": 7042,
+      "budgetSeconds": 0.121
+    },
+    {
+      "name": "array.unshift",
+      "us": 142.8,
+      "steps": 7057.75,
+      "budgetSeconds": 0.0607
+    },
+    {
+      "name": "array.entries",
+      "us": 109900,
+      "steps": 7041,
+      "budgetSeconds": 46.8
+    },
+    {
+      "name": "string.toUpperCase",
+      "us": 743.6,
+      "steps": 112510,
+      "budgetSeconds": 0.0198
+    },
+    {
+      "name": "string.split",
+      "us": 25410,
+      "steps": 118761,
+      "budgetSeconds": 0.642
+    },
+    {
+      "name": "string.replaceAll",
+      "us": 50900,
+      "steps": 259387,
+      "budgetSeconds": 0.589
+    },
+    {
+      "name": "string.charAt",
+      "us": 2.148,
+      "steps": 28136,
+      "budgetSeconds": 0.000229
+    },
+    {
+      "name": "string.localeCompare",
+      "us": 4643,
+      "steps": 140638,
+      "budgetSeconds": 0.099
+    },
+    {
+      "name": "string.includes",
+      "us": 124.3,
+      "steps": 28136,
+      "budgetSeconds": 0.0133
+    },
+    {
+      "name": "string.concat",
+      "us": 3.622,
+      "steps": 112511,
+      "budgetSeconds": 9.66e-05
+    },
+    {
+      "name": "set.delete",
+      "us": 35.98,
+      "steps": 11,
+      "budgetSeconds": 9.81
+    },
+    {
+      "name": "set.entries",
+      "us": 6159,
+      "steps": 2353,
+      "budgetSeconds": 7.85
+    },
+    {
+      "name": "map.set",
+      "us": 54.69,
+      "steps": 12,
+      "budgetSeconds": 13.7
+    },
+    {
+      "name": "map.values",
+      "us": 1621,
+      "steps": 1572,
+      "budgetSeconds": 3.09
+    },
+    {
+      "name": "Object.values(array)",
+      "us": 1456,
+      "steps": 14073,
+      "budgetSeconds": 0.31
+    },
+    {
+      "name": "Object.keys(object)",
+      "us": 16010,
+      "steps": 1573,
+      "budgetSeconds": 30.5
+    },
+    {
+      "name": "Object.assign(string)",
+      "us": 100800,
+      "steps": 31655,
+      "budgetSeconds": 9.55
+    },
+    {
+      "name": "Object.fromEntries(entries)",
+      "us": 24210,
+      "steps": 25011,
+      "budgetSeconds": 2.9
+    },
+    {
+      "name": "Array.from(string)",
+      "us": 2574,
+      "steps": 38685,
+      "budgetSeconds": 0.2
+    },
+    {
+      "name": "Array(n)",
+      "us": 912.5,
+      "steps": 10,
+      "budgetSeconds": 274
+    },
+    {
+      "name": "new Set(set)",
+      "us": 1628,
+      "steps": 2353,
+      "budgetSeconds": 2.08
+    },
+    {
+      "name": "JSON.stringify(objects)",
+      "us": 18450,
+      "steps": 20323,
+      "budgetSeconds": 2.72
+    },
+    {
+      "name": "JSON.parse(objects)",
+      "us": 3809,
+      "steps": 13298,
+      "budgetSeconds": 0.859
+    },
+    {
+      "name": "spread array into object",
+      "us": 232300,
+      "steps": 900010,
+      "budgetSeconds": 0.774
+    },
+    {
+      "name": "destructure set",
+      "us": 421.1,
+      "steps": 2358,
+      "budgetSeconds": 0.536
+    },
+    {
+      "name": "Number(string)",
+      "us": 1.807,
+      "steps": 112510,
+      "budgetSeconds": 4.82e-05
+    },
+    {
+      "name": "string +",
+      "us": 0.5851,
+      "steps": 11,
+      "budgetSeconds": 0.16
+    },
+    {
+      "name": "strings.join",
+      "us": 54660,
+      "steps": 168761,
+      "budgetSeconds": 0.972
+    },
+    {
+      "name": "length read",
+      "us": 0.5596,
+      "steps": 10,
+      "budgetSeconds": 0.168
+    },
+    {
+      "name": "Promise.all",
+      "us": 159500,
+      "steps": 7043,
+      "budgetSeconds": 67.9
+    },
+    {
+      "name": "split chars",
+      "us": 756.2,
+      "steps": 49231,
+      "budgetSeconds": 0.0461
+    },
+    {
+      "name": "new Date",
+      "us": 49470,
+      "steps": 56260,
+      "budgetSeconds": 2.64
+    },
+    {
+      "name": "Object.values(small)",
+      "us": 29.96,
+      "steps": 11,
+      "budgetSeconds": 8.17
+    },
+    {
+      "name": "Object.assign(small)",
+      "us": 18.97,
+      "steps": 12,
+      "budgetSeconds": 4.74
+    },
+    {
+      "name": "table.head",
+      "us": 117.9,
+      "steps": 11,
+      "budgetSeconds": 32.2
+    },
+    {
+      "name": "BASE nothing",
+      "us": 0.4478,
+      "steps": 9,
+      "budgetSeconds": 0.149
+    },
+    {
+      "name": "BASE i+i",
+      "us": 0.5964,
+      "steps": 11,
+      "budgetSeconds": 0.163
+    },
+    {
+      "name": "array.reduce",
+      "us": 147500,
+      "steps": 1800012,
+      "budgetSeconds": 0.246
+    },
+    {
+      "name": "array.findLast",
+      "us": 240900,
+      "steps": 3600011,
+      "budgetSeconds": 0.201
+    },
+    {
+      "name": "array.includes",
+      "us": 214.1,
+      "steps": 3526,
+      "budgetSeconds": 0.182
+    },
+    {
+      "name": "array.concat",
+      "us": 679.2,
+      "steps": 7043,
+      "budgetSeconds": 0.289
+    },
+    {
+      "name": "array.sort",
+      "us": 53350,
+      "steps": 56260,
+      "budgetSeconds": 2.84
+    },
+    {
+      "name": "array.push",
+      "us": 12.35,
+      "steps": 11,
+      "budgetSeconds": 3.37
+    },
+    {
+      "name": "array.splice",
+      "us": 233.2,
+      "steps": 7038.76,
+      "budgetSeconds": 0.0994
+    },
+    {
+      "name": "string.substring",
+      "us": 1.479,
+      "steps": 28136,
+      "budgetSeconds": 0.000158
+    },
+    {
+      "name": "string.trim",
+      "us": 2.274,
+      "steps": 28135,
+      "budgetSeconds": 0.000243
+    },
+    {
+      "name": "string.startsWith",
+      "us": 2.314,
+      "steps": 28136,
+      "budgetSeconds": 0.000247
+    },
+    {
+      "name": "string.padStart",
+      "us": 3.375,
+      "steps": 112511,
+      "budgetSeconds": 9e-05
+    },
+    {
+      "name": "string.charCodeAt",
+      "us": 1.266,
+      "steps": 28136,
+      "budgetSeconds": 0.000135
+    },
+    {
+      "name": "string.match",
+      "us": 2426,
+      "steps": 154699,
+      "budgetSeconds": 0.047
+    },
+    {
+      "name": "string.indexOf",
+      "us": 131.2,
+      "steps": 28136,
+      "budgetSeconds": 0.014
+    },
+    {
+      "name": "string.at",
+      "us": 1.146,
+      "steps": 28136,
+      "budgetSeconds": 0.000122
+    },
+    {
+      "name": "set.forEach",
+      "us": 39310,
+      "steps": 600011,
+      "budgetSeconds": 0.197
+    },
+    {
+      "name": "set.clear",
+      "us": 41.86,
+      "steps": 12,
+      "budgetSeconds": 10.5
+    },
+    {
+      "name": "map.delete",
+      "us": 59.14,
+      "steps": 11,
+      "budgetSeconds": 16.1
+    },
+    {
+      "name": "map.entries",
+      "us": 13060,
+      "steps": 1572,
+      "budgetSeconds": 24.9
+    },
+    {
+      "name": "Object.entries(array)",
+      "us": 93690,
+      "steps": 14073,
+      "budgetSeconds": 20
+    },
+    {
+      "name": "Object.values(object)",
+      "us": 23290,
+      "steps": 1573,
+      "budgetSeconds": 44.4
+    },
+    {
+      "name": "Object.keys(string)",
+      "us": 50900,
+      "steps": 38685,
+      "budgetSeconds": 3.95
+    },
+    {
+      "name": "Array.from(array)",
+      "us": 521.6,
+      "steps": 14073,
+      "budgetSeconds": 0.111
+    },
+    {
+      "name": "Array.from({length})",
+      "us": 17580,
+      "steps": 7043,
+      "budgetSeconds": 7.49
+    },
+    {
+      "name": "new Array(n)",
+      "us": 572.4,
+      "steps": 10,
+      "budgetSeconds": 172
+    },
+    {
+      "name": "new Set(string)",
+      "us": 62520,
+      "steps": 28135,
+      "budgetSeconds": 6.67
+    },
+    {
+      "name": "JSON.stringify(object)",
+      "us": 21520,
+      "steps": 6261,
+      "budgetSeconds": 10.3
+    },
+    {
+      "name": "spread array",
+      "us": 4955,
+      "steps": 900010,
+      "budgetSeconds": 0.0165
+    },
+    {
+      "name": "spread call",
+      "us": 1969,
+      "steps": 50404,
+      "budgetSeconds": 0.117
+    },
+    {
+      "name": "String(array)",
+      "us": 40330,
+      "steps": 56260,
+      "budgetSeconds": 2.15
+    },
+    {
+      "name": "parseInt",
+      "us": 4.287,
+      "steps": 112510,
+      "budgetSeconds": 0.000114
+    },
+    {
+      "name": "string key",
+      "us": 0.8595,
+      "steps": 28136,
+      "budgetSeconds": 9.16e-05
+    },
+    {
+      "name": "strings.indexOf",
+      "us": 1375,
+      "steps": 3526,
+      "budgetSeconds": 1.17
+    },
+    {
+      "name": "index read",
+      "us": 0.543,
+      "steps": 11,
+      "budgetSeconds": 0.148
+    },
+    {
+      "name": "Promise.allSettled",
+      "us": 245700,
+      "steps": 7043,
+      "budgetSeconds": 105
+    },
+    {
+      "name": "matchAll many",
+      "us": 2678,
+      "steps": 47670,
+      "budgetSeconds": 0.169
+    },
+    {
+      "name": "Object.keys(ints)",
+      "us": 3509,
+      "steps": 1573,
+      "budgetSeconds": 6.69
+    },
+    {
+      "name": "Object.entries(ints)",
+      "us": 5508,
+      "steps": 1573,
+      "budgetSeconds": 10.5
+    },
+    {
+      "name": "table.col",
+      "us": 996.7,
+      "steps": 1182,
+      "budgetSeconds": 2.53
+    },
+    {
+      "name": "table.copy",
+      "us": 47090,
+      "steps": 10,
+      "budgetSeconds": 14100
+    },
+    {
+      "name": "BASE array.at",
+      "us": 13.63,
+      "steps": 12,
+      "budgetSeconds": 3.41
+    }
+  ]
+}

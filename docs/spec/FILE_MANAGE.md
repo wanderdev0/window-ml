@@ -257,29 +257,32 @@ attached/" and grants deletes of exactly those files for the next hour. Until a 
 
 ### The current time is a fact
 
-Every policy may read `c.now`, the current time, in one form: UTC, to the second, `YYYY-MM-DDTHH:MM:SSZ`. The worker
-reads its clock once per judgement and gives that instant to every policy judged, so two policies never see two times. A
-call judged a second time gets a fresh one. The instant is recorded with the verdict in the run log and the JSON export
-when a policy read it.
+Every policy may read `c.now`, the current time, as a string in one form: UTC, to the second, `YYYY-MM-DDTHH:MM:SSZ`, in
+which the text's order is the time's. The worker reads its clock once per judgement and gives that instant to every
+policy judged, so two policies never see two times. A call judged a second time gets a fresh one. The instant is recorded
+with the verdict in the run log and the JSON export when a policy read it.
 
-`now` is not a field of `c`. A script reads it only by comparing it (`<`, `<=`, `>`, `>=`) with a string literal in that
-same form that names a real instant, which is what makes a string compare a time compare. A name bound to the literal is
-not one, so the instants a rule names can be listed from its text. Any other read is a field the call does not have, and
-the policy is broken. A literal in another form is found when the policy is parsed, so it breaks the policy on every
-call and not only on the ones that reach it.
+It is a fact like any other. Whatever a policy may do with a string it may do with `now`: compare it, `slice` it, test it
+with `startsWith` or a regex, bind it to a name. Nothing about it is refused when a rule is saved, proposed or judged that
+would not be refused for `c.host`; `c.now < 5` is broken because a string is not ordered against a number.
 
-A person's rule with a bad `now` is stored and shown as broken, with its reason, on the policies page and at the
-editor's save. It never allows, and as a `deny` or an `ask` it asks. `propose_policy` refuses a rule like that.
+It is read by its name and is not listed: `Object.keys(c)`, `JSON.stringify(c)`, a spread and a rest pattern do not carry
+it. A policy that reads the call as a whole therefore does not become one that reads the time.
 
-A **time-bounded policy** is any `allow`, `deny` or `ask` whose script compares `now` with a literal. It needs no new
-field and no expiry: the row stays stored, and after its instant its condition is simply false, so it answers nothing.
-The policies page draws a row whose top-level bound has passed as no longer holding, with Remove; a bound inside an
-`||` branch is drawn as written. The tree shows the comparison as its own atom, `until <local time>` (or `from <local
-time>`), with the date when it is not today.
+There is no kind of policy for it. A rule that compares `now` with an instant is a policy whose code does so: no field,
+flag or type says that it ends, the row stays stored, and after its instant its condition is false, so it answers
+nothing. What is shown about time is derived from the code, for display, where it can be, and no judgement reads it:
+
+- The policies page says that a rule no longer holds, with the instant, when its whole condition needs `c.now < T` or
+  `c.now <= T` and that bound has passed. A bound inside an `||` branch, or any other read of the time, gets no line.
+- The tree shows a compare with a literal instant as its own atom, `until <local time>` (or `from <local time>`), with
+  the date when it is not today.
+- The card for a proposed rule: [`POLICIES.md`](POLICIES.md), "A rule that reads the time".
 
 Old code meets new rows safely, checked in code: a `files-edit` row is dropped on read by a build that does not know
-the consumer (`validList`, `policy-valid.ts`), and a script reading `now` where the facade has no such field is
-`broken` (the strict facade), which never allows (`docs/dev/policies.md`, "A null fact is unknown").
+the consumer (`validList`, `policy-valid.ts`), and a script reading `now` in a build that has no such field is `broken`
+there (the strict facade), which never allows (`docs/dev/policies.md`, "A null fact is unknown"). The same row is judged
+as written once the build knows `now`.
 
 The known limit: there is no latch. A clock set back makes a bound hold again, but only for the span the person
 granted. Time passing re-judges nothing that is already showing; a card still showing is re-judged as today.

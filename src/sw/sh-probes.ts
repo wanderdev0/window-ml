@@ -8,7 +8,7 @@
 import { type PolicyTree, type TreeField } from "../readonly-exec/policy-lift";
 import { UNJUDGED, evalTree, treeAt, treeClocks, treeVerdict, type TreeFacts } from "../readonly-exec/policy-tree";
 import { evalPolicy, type PolicyEffect } from "../readonly-exec";
-import { policyNow, timesOver } from "../readonly-exec/policy-time";
+import { policyNow, timesFor } from "../readonly-exec/policy-time";
 import { effectSet, type EffectsData } from "../effects";
 import type { HostFacts, HostPathFact } from "../shell/host-protocol";
 import { describeCall, type CommandSpec, type FlagSpec, type PrimarySpec, type ProgramManifest } from "../shell/program-manifest";
@@ -550,7 +550,7 @@ export function judgeProbes(tree: PolicyTree, source: string, effect: PolicyEffe
 /** The tree at each time its rule is measured at, by that time; a time at which it stands as at an earlier one is left out. */
 function momentsOf(tree: PolicyTree, now: string): Map<string, PolicyTree> {
     const out = new Map<string, PolicyTree>(), seen = new Set<string>();
-    for (const at of timesOver(treeClocks(tree), now)) {
+    for (const at of timesFor(treeClocks(tree), now, "sh").times) {
         const t = treeAt(tree, at), k = JSON.stringify(t);
         if (!seen.has(k)) { seen.add(k); out.set(at, t); }
     }

@@ -92,7 +92,7 @@ import { FilesRefused, cleanFiles, isPdfFile, pdfToPageRun, textFiles } from "./
 import { adoptOnTab } from "./sw/adopt-run";
 import { pageRebuild } from "./agent/run-assembly";
 import { runControlPayloadError } from "./sw/run-payload-check";
-import { asIsTokens, forBackendFromPage, forEventEgress, forPage, forTurn, scanTurn, withAsIs } from "./sw/sw-scrub";   // error text bound for a page, without the config's secrets; a page's model request, without a registered secret
+import { asIsTokens, cutsHeld, forBackendFromPage, forEventEgress, forPage, forTurn, scanTurn, withAsIs } from "./sw/sw-scrub";   // error text bound for a page, without the config's secrets; a page's model request, without a registered secret
 import { TurnUnreadable } from "./secret-registry";
 import { registryFailure, secretRegistryOp } from "./sw/sw-secret-registry";
 import { addFilesRule, filesHideList, removeFilesRule, signalFilesHideChanges } from "./sw/sw-files-hide";
@@ -489,6 +489,11 @@ function storedSessionKey(sender: chrome.runtime.MessageSender, hash: string): {
 /** Judge a page's event now, or, when it woke this worker, once the runs whose ends are withheld are read back. Events
  *  that wait keep their order. */
 const onceEndsKnown = (judge: () => void): void => { if (endsKnown()) judge(); else void endsReady.then(judge); };
+
+/** A utility call one of our own frames wrote, as it leaves: its quoted texts read at their cuts, then masked. A page's
+ *  call never comes here: it would be told where a registered value begins. */
+const ownUtilityCall = async (payload: any): Promise<any> =>
+    forBackendFromPage(withoutWorkerSession({ ...payload, messages: await cutsHeld(payload.messages) }));
 
 /** The message router: every handler, behind the origin gate above. */
 function route(message: any, sender: chrome.runtime.MessageSender, sendResponse: (response?: any, onWithheld?: (refusal: string) => unknown) => void, gate?: AnswerGate): boolean | undefined {
@@ -1439,7 +1444,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // A page's request leaves for the backend with no registered secret in any message, and nothing about it said back.
         const fromPage = !!sender.tab && !isExtensionSender(sender);
         // The utility profile's calls (an extension frame's HUD summary included) leave with no registered secret too.
-        (fromPage || message.payload?.extend === "utility" ? forBackendFromPage(withoutWorkerSession(message.payload)) : Promise.resolve(sender.tab ? withoutWorkerSession(message.payload) : message.payload))
+        (fromPage ? forBackendFromPage(withoutWorkerSession(message.payload)) : message.payload?.extend === "utility" ? ownUtilityCall(message.payload) : Promise.resolve(sender.tab ? withoutWorkerSession(message.payload) : message.payload))
             .then((payload) => fetchLLM(payload, ctl.signal))
             // raw (ml.step) returns { content, tool_calls } as data; normal chat
             // returns the content string, with sources alongside only when present.
@@ -1829,7 +1834,7 @@ chrome.runtime.onConnect.addListener((port) => {
             if (closed) return;
             if (gate) gate.frame(() => { if (!closed) port.postMessage(m); }, refuse); else port.postMessage(m);
         };
-        (fromPage || message.payload?.extend === "utility" ? forBackendFromPage(withoutWorkerSession(message.payload)) : Promise.resolve(port.sender?.tab ? withoutWorkerSession(message.payload) : message.payload))
+        (fromPage ? forBackendFromPage(withoutWorkerSession(message.payload)) : message.payload?.extend === "utility" ? ownUtilityCall(message.payload) : Promise.resolve(port.sender?.tab ? withoutWorkerSession(message.payload) : message.payload))
             .then((payload) => streamLLM(payload, (delta) => post({ type: "chunk", delta }), ctl.signal))
             .then(({ content, sources, model, reasoning, usage }) => post({ type: "done", content, sources, model, reasoning, usage }))
             .catch((err) => {

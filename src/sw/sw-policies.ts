@@ -12,8 +12,7 @@
 import { coversDelete } from "./files-edit-breadth";
 import { evalPolicy, PolicyEffect } from "../readonly-exec";
 import type { PolicyResult } from "../readonly-exec/policy-realm";
-import { clockRefusal, policyEnds, policyNow } from "../readonly-exec/policy-time";
-import { NOW_REFUSAL } from "../readonly-exec/limits";
+import { policyEnds, policyNow } from "../readonly-exec/policy-time";
 import { fromFetch, free, boundFor, EffectsData } from "../effects";
 import { markerCut } from "../secret-registry";
 import { forPerson, shownNameNow } from "./sw-scrub";
@@ -423,13 +422,6 @@ export const BUILTIN_POLICY = Object.freeze({
     source: "(c) => c.effects ⊆ B(placement) ∪ { read(fs(p)) : p in a root, not secret }   // free(), src/effects.ts",
 });
 
-/** Why a policy does not run: what it broke on when it was last judged, or a read of the time no call could pass, which its
- *  text alone shows, so it is said before any call meets it. */
-const whyBroken = (p: StoredPolicy): string | undefined => {
-    const clock = p.consumer === "files" ? null : clockRefusal(p.source);
-    return brokenWhy.get(p.id) ?? (clock ? `not allowed in a policy: ${clock}` : undefined);
-};
-
 /** Everything the policy page lists: the global policies, each session's, the built-in default, why any broke, when any
  *  ends (policy-time.ts `policyEnds`), and the ids of the proposed "sh" rules whose source this version cannot lift: what
  *  they admit cannot be derived, so the page says so beside the code. They are still judged, by that source. */
@@ -440,7 +432,7 @@ export function policyView(): { global: StoredPolicy[]; runs: { hash: string; po
         global: globalPolicies(),
         runs: [...byRun].filter(([, l]) => l.length).map(([hash, l]) => ({ hash, policies: l.map((p) => ({ ...p })) })),
         builtin: BUILTIN_POLICY,
-        broken: Object.fromEntries(all.flatMap((p) => { const why = whyBroken(p); return why ? [[p.id, why]] : []; })),
+        broken: Object.fromEntries(all.flatMap((p) => { const why = brokenWhy.get(p.id); return why ? [[p.id, why]] : []; })),
         ends: Object.fromEntries(all.flatMap((p) => { const at = p.consumer === "files" ? undefined : policyEnds(p.source); return at ? [[p.id, at]] : []; })),
         notDerived: all.filter(underived).map((p) => p.id),
     };
@@ -484,7 +476,7 @@ function defaultRowOf(consumer: string): { effect: PolicyEffect; label?: string;
  * @param platform the connected host's `hello.platform`, which decides the limit lines of a `hide` row's label
  */
 export function sessionPolicies(hash: string, platform?: string): { rows: PolicyRow[]; builtin: typeof BUILTIN_POLICY } {
-    const input = (l: StoredPolicy[]): PolicyInput[] => l.map((p) => ({ id: p.id, consumer: p.consumer, label: p.label, source: p.source, effect: p.effect, origin: p.origin, created: p.created, ...(whyBroken(p) ? { broken: whyBroken(p) } : {}) }));
+    const input = (l: StoredPolicy[]): PolicyInput[] => l.map((p) => ({ id: p.id, consumer: p.consumer, label: p.label, source: p.source, effect: p.effect, origin: p.origin, created: p.created, ...(brokenWhy.has(p.id) ? { broken: brokenWhy.get(p.id) } : {}) }));
     const scripts = (l: StoredPolicy[]): StoredPolicy[] => l.filter((p) => p.consumer !== "files");
     const session = byRun.get(hash) ?? [];
     const viewed = (l: StoredPolicy[], layer: HideEntry["layer"]) => hideEntries(l, layer).map((e) => { const p = l.find((q) => q.id === e.id)!; return { ...e, label: p.label, origin: p.origin, created: p.created }; });
@@ -815,7 +807,6 @@ export function brokenPhrase(reason: string): string {
     if (/too much work|over \d+ steps|used its whole step budget|needs more than .* steps left/.test(reason)) return "it ran out of steps";
     if (/nested past the depth limit|nests too deeply|nested too deep|nested more than \d+ deep|Maximum call stack/.test(reason)) return "it is nested too deep";
     if (/^unexpected token|^not allowed in a policy: unexpected token/.test(reason)) return "its source does not parse";
-    if (reason.includes(NOW_REFUSAL)) return "it reads c.now in a form that is not allowed";
     const na = /^not allowed in a policy: (.*)$/s.exec(reason);
     if (na) { const what = saidLabel(na[1]); return `not allowed in a policy: ${what.slice(0, markerCut(what, 80))}`; }
     return "it fails when it runs";

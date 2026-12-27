@@ -11,3 +11,7 @@ Each notebook has a generator beside it (`make-<name>.py`, the file to edit) and
   500,000, `EMBED_SURVEY_CALLS` 32, `EMBED_CALL_INPUTS` 512): batched CPU throughput of the box's embedding models
   through the OpenWebUI passthrough, from `embed-bench.mjs` (`node notebooks/readonly/embed-bench.mjs`, needs `.env`).
   Generator: `make-embed-cost.py`.
+- [op-cost.ipynb](op-cost.ipynb): how many seconds of CPU a whole step budget of any one operation takes, before and
+  after the rates of 2026-12-27, and whether a recorded cell could be stopped by them. The timings come from
+  `op-cost-bench.mjs` over `tests/fixtures/dialect-ops.mjs`; the recount from `charge-recount.mjs`. Generator:
+  `make-op-cost.py`.
