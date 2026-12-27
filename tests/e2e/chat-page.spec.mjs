@@ -1911,6 +1911,15 @@ test("the extension's settings on the chat page: a switch row is a 44px tap targ
     try {
         // A utility model, so the two rows gated on one are enabled and can be tapped.
         await configureExtension(ext.sw, { utilityModel: "fake-model" });
+        // How much a minimum height adds to what the control's own words take. Measured with a mouse, where nothing may:
+        // the words wrap by the machine's fonts, so a fixed ceiling on the height says nothing.
+        const stretched = (loc) => loc.evaluate((e) => {
+            const h = e.getBoundingClientRect().height;
+            e.style.minHeight = "0";
+            const own = e.getBoundingClientRect().height;
+            e.style.minHeight = "";
+            return h - own;
+        });
         const open = async (touch) => {
             const page = await ext.context.newPage();
             await page.setViewportSize({ width: 390, height: 844 });
@@ -2027,6 +2036,15 @@ test("the extension's settings at a phone's width: nothing scrolls sideways, the
         await expect(chatting.locator(".chat-main")).toContainText("one one");
         await chatting.close();
         const height = (loc) => loc.evaluate((e) => e.getBoundingClientRect().height);
+        // How much a minimum height adds to what the control's own words take. Measured with a mouse, where nothing may:
+        // the words wrap by the machine's fonts, so a fixed ceiling on the height says nothing.
+        const stretched = (loc) => loc.evaluate((e) => {
+            const h = e.getBoundingClientRect().height;
+            e.style.minHeight = "0";
+            const own = e.getBoundingClientRect().height;
+            e.style.minHeight = "";
+            return h - own;
+        });
         const open = async (touch) => {
             const page = await ext.context.newPage();
             await page.setViewportSize({ width: 390, height: 844 });
@@ -2059,7 +2077,7 @@ test("the extension's settings at a phone's width: nothing scrolls sideways, the
             for (const [name, loc] of Object.entries(targets(page))) {
                 await loc.waitFor();
                 if (touch) expect.soft(await height(loc), `${name} on touch`).toBeGreaterThanOrEqual(44);
-                else expect.soft(await height(loc), `${name} with a mouse`).toBeLessThan(36);
+                else expect.soft(await stretched(loc), `${name} with a mouse`).toBeLessThan(0.5);
             }
 
             // Nothing sideways in the manifests section: the dropdown ends inside its form, and no box is wider than shown.
