@@ -175,6 +175,10 @@ const REFUSED = {
     "an https URL": "https://evil.test/a.png",
     "an SVG data URL": "data:image/svg+xml;base64,PHN2Zy8+",
     "a non-image data URL": "data:text/html;base64,PHNjcmlwdD4=",
+    "a PNG data URL whose bytes are an SVG": `data:image/png;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>')}`,
+    "a PNG data URL whose bytes are HTML": `data:image/png;base64,${btoa("<!doctype html><img src=x>")}`,
+    "a PNG data URL whose bytes are a bitmap's": `data:image/png;base64,${btoa("BM\0\0\0\0\0\0\0\0\0\0\0\0")}`,
+    "a PNG data URL cut inside its signature": "data:image/png;base64,iVBORw==",
     "a raster type a step's image does not admit": "data:image/bmp;base64,Qk0AAAAA",
     "a raster data URL with a second URL after the base64": `${PNG} https://evil.test/b.png`,
     "a raster data URL with markup after the base64": `${PNG}"><img src="https://evil.test/c.png">`,
@@ -266,10 +270,18 @@ test("in the JSON export a step keeps a refused shape as the data it held, and a
 });
 
 test("a task's picture is held to a step image's size: one at the cap passes and one past it does not", () => {
-    const head = "data:image/png;base64,";
+    const head = "data:image/png;base64,iVBORw0KGgoA";
     const at = head + "A".repeat(PAGE_TABLE_CAPS.html - head.length);
     assert.equal(rasterDataUrl(at), at);
     assert.equal(rasterDataUrl(`${at}A`), null);
+});
+
+test("each of the four formats passes by its first bytes, also when the declared type names another of them", () => {
+    const bytes = { png: "\x89PNG\r\n\x1a\n", jpeg: "\xff\xd8\xff\xe0", gif: "GIF89a", webp: "RIFF\0\0\0\0WEBP" };
+    for (const [format, head] of Object.entries(bytes)) for (const type of ["png", "jpg", "jpeg", "gif", "webp"]) {
+        const url = `data:image/${type};base64,${btoa(head)}`;
+        assert.equal(rasterDataUrl(url), url, `${format} bytes declared ${type}`);
+    }
 });
 
 test("UPGRADE: a stored event with no picture reads as before, and one with a picture still shows the same text to a reader of the old fields", () => {
