@@ -15,7 +15,7 @@
 // locked — that is why `self.name` is "readonly" or "full", set by the host when it spawns us.
 
 import { benchVarsScript } from "./bench-vars";
-import { startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment } from "./python-env";
+import { loadInOrder, startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
 import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
@@ -188,7 +188,7 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
             // Lazy tooling (jedi) loads BEFORE the lockdown too: `complete()` calls `py.loadPackage(PY_LAZY_LOADS)`
             // after the strip has removed `fetch`, and Pyodide's loader needs it to fetch the wheel. Only readonly
             // workers pay this at boot — a full worker still has `fetch` and can load it on demand.
-            if (READONLY && PY_LAZY_LOADS.length) await py.loadPackage(PY_LAZY_LOADS);
+            if (READONLY && PY_LAZY_LOADS.length) await loadInOrder(py, PY_LAZY_LOADS);
             // The installed packages move to `/shared/packages` before anything imports from them, so every module names
             // that path; in the readonly worker the tree is read-only to cells from here on (shared-packages.ts).
             packages = sharePackages(py, String(py.runPython("import site\nsite.getsitepackages()[0]")), READONLY);

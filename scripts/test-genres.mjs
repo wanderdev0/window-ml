@@ -744,6 +744,7 @@ const GENRES = {
         "python-bench-values.test.mjs",
         "python-bench-vars-monitoring.test.mjs",
         "python-cell-names.test.mjs",
+        "python-load-order.test.mjs",
         "python-name-record.test.mjs",
         "python-name-recorder.test.mjs",
         "python-ctx-slot.test.mjs",
