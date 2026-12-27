@@ -522,7 +522,8 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // re-rendering a child whose props are referentially unchanged, so a
         // turn we later update MUST become a new object or its (stateful)
         // AssistantBody won't re-render — the "stale …thinking" bug.
-        const turn: Turn = { id: ev.id, ts: ev.ts, user: lastUser(ev.request.messages), images: ev.request.images, ...(ev.display ? { display: ev.display } : {}), status: "pending", reqModel: ev.request.model, extend: ev.request.extend };
+        const user = lastUser(ev.request.messages);
+        const turn: Turn = { id: ev.id, ts: ev.ts, user, images: ev.request.images, ...(ev.omitted && !user && !ev.request.images?.length ? { omitted: true as const } : {}), ...(ev.display ? { display: ev.display } : {}), status: "pending", reqModel: ev.request.model, extend: ev.request.extend };
         s.turns = [...s.turns, turn];
         s.lastTs = ev.ts; s.status = "pending";
         drainOrphans(key, runtime);   // a tool call of this turn that a reconnect delivered ahead of it

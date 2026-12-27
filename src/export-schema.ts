@@ -331,6 +331,9 @@ export interface ExportMessage {
     /** User only: how `text` was SHOWN, when that is not what the person typed: their words and what they attached
      *  (a right-clicked element, whose content `text` has folded in). `text` stays what the model got. */
     display?: PromptDisplay;
+    /** User role only: the message was left out on its way over a hub (too large), so `text` is empty in this
+     *  export, though the session holds it on the computer that ran it. */
+    omitted?: true;
     /** User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run
      *  inbox carried to the model. No person typed it. */
     task?: string;
