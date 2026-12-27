@@ -378,9 +378,11 @@ A call that asks a model of its own counts what it spends in a counter of its ow
 (`subUsage`) is that counter, so it never holds what another call spent, and the run's total is the sum of the reports. A
 call that detaches reports what it had spent when it detached; what it spends after that is reported as it is spent. On
 the page, where a sub-call cannot be matched to a call, a report is what the page has counted since its last one: the
-total is right, and the figure is not that call's own. The line in which a finished `fetch_url` names its reader and its
-tokens is the person's: the worker takes both from the call's own counter, and the page shows them only when it counted
-exactly one model call during the read, else both are left out.
+total is right, and the figure is not that call's own. Two runs that delegate to one document at the same time share that
+count: the first of them to report carries what both have spent since the last report, so the sum over both runs is right
+and each run's own total may not be. The line in which a finished `fetch_url` names its reader and its tokens is the
+person's: the worker takes both from the call's own counter, and the page shows them only when it counted exactly one
+model call during the read, else both are left out.
 
 ### Mode 1 on `exec` (built 2026-12-03)
 
