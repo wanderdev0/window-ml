@@ -117,6 +117,27 @@ test("a cancel of the cell's task is thrown in where the cell waits, once, and t
     assert.match((await same("import asyncio\nasyncio.get_running_loop().call_later(.002, asyncio.current_task().cancel)\nawait asyncio.sleep(1)")).err, /CancelledError/);
 });
 
+/** One cell with a Stop written the way the offscreen document writes it, when the cell calls `press()`. */
+async function stoppedCell(code, driven) {
+    const flag = new Int32Array(new SharedArrayBuffer(8));
+    py.setInterruptBuffer(flag);
+    try { return await run(code, driven, [], (ns) => ns.set("press", () => { Atomics.store(flag, 0, 2); })); }
+    finally { Atomics.store(flag, 0, 0); py.setInterruptBuffer(undefined); }
+}
+
+test("a Stop is the same KeyboardInterrupt with the driver, its whole text included, and a cell that catches it goes on as before", { skip }, async () => {
+    // The spin is one line: the interpreter looks at the flag once in many turns, so only one line can be named.
+    const spin = "    while True: pass";
+    for (const [code, want] of [
+        [`import asyncio\nasync def f():\n    await asyncio.sleep(0)\n    press()\n${spin}\nawait f()`, /KeyboardInterrupt/],
+        [`import asyncio\nawait asyncio.sleep(0)\ntry:\n    press()\n${spin}\nexcept KeyboardInterrupt:\n    print('caught')\nfinally:\n    print('finally')\nawait asyncio.sleep(0)\nreturn 'after'`, null],
+    ]) {
+        const a = await stoppedCell(code, true), b = await stoppedCell(code, false);
+        assert.deepEqual([a.value, a.out, a.err], [b.value, b.out, b.err], code);
+        if (want) assert.match(a.err, want); else assert.deepEqual([a.value, a.out, a.err], ['"after"', "caught\nfinally\n", null]);
+    }
+});
+
 /** The driver around a coroutine of the test's own, driven by hand. */
 const byHand = async (body) => {
     const ns = py.globals.get("dict")(); injectInputs(ns, null, undefined);
@@ -169,6 +190,14 @@ await t
 return touched`, true, notes);
     assert.equal(r.err, null);
     assert.equal(r.value, "[]");
+});
+
+test("`cr_await` is read at one place in the wrapper, and that place holds the object to exactly a coroutine first", () => {
+    const src = fs.readFileSync(path.resolve(import.meta.dirname, "../src/python/ml-facade.ts"), "utf8");
+    const lines = src.split("\n").filter((l) => !/^\s*#/.test(l)), at = lines.flatMap((l, i) => (l.includes("cr_await") ? [i] : []));
+    assert.equal(at.length, 1);
+    assert.match(lines.slice(at[0] - 2, at[0]).join("\n"), /^\s*while type\(c\) is _CORO and /);
+    assert.match(src, /_CORO = type\(_co\)/);
 });
 
 // --- the restricted dialect has no await, so no driver is in its path ---
