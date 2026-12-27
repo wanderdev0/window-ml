@@ -237,6 +237,14 @@ export class Parser {
             this.i++;
             return { type: "Unary", op: t.v, arg: this.parseUnary() };
         }
+        // `delete rows`: a name an earlier exec left, and nothing else. A member (`delete o.k`, `delete rows[0]`) is refused
+        // here, whatever object it is on, so the evaluator never meets a delete that could touch one.
+        if (t.t === "name" && t.v === "delete") {
+            this.i++;
+            const arg = this.parseUnary();
+            if (arg.type !== "Ident") throw new NotInDialect("delete drops only a name an earlier exec left", { name: "delete" });
+            return { type: "DeleteName", name: arg.name };
+        }
         // `++n` / `--n`. The counter a model actually writes; the same mediated target as `n += 1`.
         if (t.t === "punct" && (t.v === "++" || t.v === "--")) {
             this.i++;

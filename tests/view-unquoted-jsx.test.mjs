@@ -9,6 +9,7 @@ import { runOn } from "./isolated-harness.mjs";
 import { execSource, execIn, TEMPLATE_AS_STRING_NOTE, MAX_UNQUOTED_TEMPLATES } from "../src/sw/exec-source.ts";
 import { extractGrants, tabGrantsForCall } from "../src/sw/grant-extract.ts";
 import { execNames } from "../src/sw/exec-routing.ts";
+import { expandPointers } from "../src/pointers/pointer-macro.ts";
 import { VIEW_MAX_CHARS } from "../src/view/view-node.ts";
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
@@ -94,6 +95,36 @@ test("pointers around a template are still marked where they stand", () => {
     const s = execSource(`const a = @tool:abc1234; await ml.view.compile(${TPL}, "x"); return @tool:def5678;`, true);
     assert.equal(s.templates.length, 1);
     assert.deepEqual(s.expansions.map((x) => s.code.slice(x.start, x.end)), ['ml.dereference("@tool:abc1234")', 'ml.dereference("@tool:def5678")']);
+});
+
+test("a handle in a string after a template stays that string, and a bare pointer beside it is expanded", () => {
+    const Q = JSON.stringify("({ data }) => <Text>{data.b}</Text>"), T1 = "({ data }) => <Text>{data.a}</Text>";
+    for (const js of [
+        `const m = await ml.view.compile(${T1}, "@tool:abc1234"); await ml.view.compile(${Q}, "@tool:abc1234"); return m;`,
+        `const p = @tool:def5678; await ml.view.compile(${T1}, '@tool:abc1234'); const q = @tool:"my label"; await ml.view.compile(() => <Text>b</Text>, "@tool:abc1234"); return [p, q, "@tool:abc1234"];`,
+        `await ml.view.compile(${T1}, @tool:abc1234); await ml.view.compile(${Q}, "@tool:abc1234"); // @tool:abc1234`,
+    ]) {
+        const s = execSource(js, true);
+        const wrote = s.templates.reduce((c, t) => c.replace(t.from, () => JSON.stringify(t.from)), js);
+        assert.ok(s.templates.length, js);
+        assert.equal(s.code.replace(/ +/g, " "), expandPointers(wrote).code.replace(/ +/g, " "), "the script with its templates quoted by hand");
+        assert.deepEqual(s.templates.map((t) => valueOf(s.code.slice(t.start, t.end))), s.templates.map((t) => t.from));
+        for (const x of s.expansions) assert.equal(s.code.slice(x.start, x.end), `ml.dereference(${JSON.stringify(x.from)})`);
+    }
+});
+
+test("a pointer written anywhere in a template means no rewrite, a comment or a string there included", () => {
+    for (const body of ["<Text>@tool:abc1234</Text>", "<Text>{/* @tool:abc1234 */}a</Text>", "<Text>// @tool:abc1234</Text>", '<Link href="@tool:abc1234">a</Link>', '<Text>{"@tool:abc1234"}</Text>', "<Text>it's @tool:abc1234</Text>"]) {
+        const js = `return ml.view.compile(({ data }) => ${body}, t)`, { code, expansions } = expandPointers(js);
+        assert.deepEqual(execSource(js, true), { code, expansions, templates: [] }, body);
+    }
+});
+
+test("a pointer never stands where a name may: the script keeps its own error", () => {
+    for (const js of ["let @tool:abc1234 = 1; ml.view.compile(() => <Text>a</Text>, t)", "ml.view.compile(() => <Text>a</Text>, { @tool:abc1234 })", "(@tool:abc1234) => 1; ml.view.compile(() => <Text>a</Text>, t)", "@tool:abc1234 = 1; ml.view.compile(() => <Text>a</Text>, t)"]) {
+        const { code, expansions } = expandPointers(js);
+        assert.deepEqual(execSource(js, true), { code, expansions, templates: [] }, js);
+    }
 });
 
 // --- every reader holds the same text ---
