@@ -70,9 +70,9 @@ test("the sidebar's detail header offers the session's actions, and Summary open
     } finally { await ext.context.close(); await fake.stop(); }
 });
 
-// --- the ⋮ menu's rows that reach outside the panel: the page's picture and the clipboard ---
+// --- the ⋮ menu's rows that reach outside the panel: the run's tab and the clipboard ---
 
-test("the sidebar's ⋮: Look at the page shows a picture, and Copy session id copies the whole hash", async () => {
+test("the sidebar's ⋮: Open current tab brings the run's tab forward, and Copy session id copies the whole hash", async () => {
     const fake = await startFakeLlm({ model: "fake-model" });
     // The clipboard is read from a page of ANOTHER origin, so no permission grant touches the page under test.
     const other = createServer((_req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<!doctype html><title>reader</title>"); });
@@ -101,10 +101,12 @@ test("the sidebar's ⋮: Look at the page shows a picture, and Copy session id c
             await frame.getByRole("button", { name: "Session options" }).click();
             await frame.getByRole("menu", { name: "Session options" }).getByRole("menuitem", { name }).click();
         };
-        await row("Look at the page");
-        const pictureWidth = () => inShell(page, (roots) => roots.sidebar.querySelector('[id*="lightbox"] img')?.naturalWidth ?? 0);
-        await expect.poll(pictureWidth, "the capture is shown full size").toBeGreaterThan(0);
-        await inShell(page, (roots) => roots.sidebar.querySelector('[id*="lightbox"]').click());
+        // This browser owns the run, so the row goes to its tab and takes no picture. The reader tab is put in front first.
+        const activeUrl = () => ext.sw.evaluate(async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.url ?? "");
+        await reader.bringToFront();
+        await expect.poll(activeUrl, "another tab is in front").toContain(readerOrigin);
+        await row("Open current tab");
+        await expect.poll(activeUrl, "the run's tab came forward").toContain("/api/version");
 
         await row("Copy session id");
         await reader.bringToFront();

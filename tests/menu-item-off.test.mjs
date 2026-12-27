@@ -90,6 +90,8 @@ test("pointer: keyboard focus on a disabled row raises its reason's tip, and lea
     setHover(false);
     const b = mount({ off: true, note: WHY });
     await wait();
+    // jsdom keeps no input modality, so say what a browser says of a keyboard's focus.
+    b.matches = (sel) => sel === ":focus-visible";
     b.focus();
     assert.equal(cursorTip.value?.text, WHY);
     assert.equal(cursorTip.value?.plain, true);
