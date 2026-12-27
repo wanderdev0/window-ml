@@ -13,7 +13,7 @@ import { delegateSend } from "./delegate-send";
 import { PageUnreachable } from "./page-reachable";
 import { topDocument } from "./worker-vision";
 import { isCurrentPage } from "../dom/dom";
-import { refuseIfCovered } from "./sw-privacy";
+import { refuseIfRunCovered } from "./run-covered";
 import { topFrame } from "./top-frame";
 import { isNoTab } from "./no-tab";
 import { maskThenCut } from "./sw-secret-registry";
@@ -58,11 +58,20 @@ export type PageTableData = { kind: "rows"; columns: string[]; rows: (string | n
  * @param stopped the check of the turn the question belongs to
  * @param expectUrl a URL the tab's top frame must be on, or undefined
  * @returns the page's answer, unchecked
- * @throws a sentence when the page cannot be asked, is too slow, or changed meanwhile
+ * @throws a sentence when privacy mode covers the run, before the question or once it is answered, or when the page cannot be asked, is too slow, or changed meanwhile
  */
 async function ask(runId: string, tabId: number, req: PageReadRequest, ms: number, stopped: StopCheck, expectUrl?: string): Promise<NonNullable<PageToolEnvelope["pageRead"]>> {
     // Privacy mode (gate 1) before the URL check below, whose refusal would say whether a covered tab is on a URL.
-    await refuseIfCovered("delegate", tabId, runId);
+    await refuseIfRunCovered("delegate", runId, tabId);
+    const got = await askPage(runId, tabId, req, ms, stopped, expectUrl).then((ok) => ({ ok }), (failed: unknown) => ({ failed }));
+    // And on what came back, a failure too: its sentence would say what a tab covered meanwhile did.
+    await refuseIfRunCovered("delegate", runId, tabId);
+    if ("failed" in got) throw got.failed;
+    return got.ok;
+}
+
+/** The question of {@link ask}, between its two privacy checks. */
+async function askPage(runId: string, tabId: number, req: PageReadRequest, ms: number, stopped: StopCheck, expectUrl?: string): Promise<NonNullable<PageToolEnvelope["pageRead"]>> {
     if (isNoTab(tabId)) throw new Error(PAGE_READ_NO_TAB);
     const frame = await topFrame(tabId) as { documentId?: unknown; url?: unknown } | null;
     const documentId = typeof frame?.documentId === "string" ? frame.documentId : null;
