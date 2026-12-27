@@ -5546,6 +5546,9 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; line-height: 1.5; }
 /* What a background task runs, model-written, cut to one line; whole in its tip and while the row is open. */
 .task-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The summary where it opens its step: the same text, underlined under the pointer. */
+.task-go { max-width: 100%; align-self: flex-start; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+.task-go:hover { text-decoration: underline; text-underline-offset: 2px; }
 /* A task row with its detail open shows the whole of what it runs: a phone has no hover for the tip. */
 .task-open .task-sum { white-space: normal; overflow-wrap: anywhere; }
 /* A background task's second line: its kind, where it stands, and whether it survives the browser closing. */

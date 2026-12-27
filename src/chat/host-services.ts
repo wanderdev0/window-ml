@@ -50,6 +50,17 @@ export interface HostReadings {
     detachCapMin?(): number | undefined;
 }
 
+/** Resolves once the page of earlier events now loading for a session has landed, failed, or been discarded. */
+function pageLanded(store: ChatStore, key: SessionKey): Promise<void> {
+    return new Promise((done) => {
+        const off = store.earlier.subscribe((all) => {
+            if (all.get(key)?.loading) return;
+            done();
+            queueMicrotask(() => off());
+        });
+    });
+}
+
 /** The services for a chat page over `store`'s host. `readings` is what the entry can tell about a runtime's box. */
 export function hostServices(store: ChatStore, platform: ClientPlatform, readings: HostReadings = {}): SidebarServices {
     const idOf = (key: SessionKey) => parseSessionKey(key);
@@ -230,7 +241,10 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         assetUrl: (path) => { try { return new URL(path, location.href).href; } catch { return path; } },
         // A reference into a part of the session this page has not loaded: the store pages back through the runtime.
         loadEarlier: async (session) => {
-            await store.loadEarlier(session as SessionKey);
+            // A page already on its way (the edge above the transcript asked) is waited for: the store would answer a second
+            // call at once, and a reference asking page after page would run out of tries and call the step gone.
+            if (store.earlier.peek().get(session as SessionKey)?.loading) await pageLanded(store, session as SessionKey);
+            else await store.loadEarlier(session as SessionKey);
             return { more: !!store.earlier.value.get(session as SessionKey)?.more };
         },
         earlierMore: (session) => !!store.earlier.peek().get(session as SessionKey)?.more,

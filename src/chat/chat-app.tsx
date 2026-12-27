@@ -22,7 +22,7 @@ import { SessionsDrawer } from "./sessions-drawer";
 import { Hash } from "../sidebar/copy-hash";
 import { benchOpen, openBench, rev, sessionMap, view } from "../sidebar/store";
 import { truncate } from "../sidebar/format";
-import { STEP_JUMP_EVENT, STEP_GONE_EVENT } from "../sidebar/transcript/step-scroll";
+import { scrollToStepSeq, STEP_JUMP_EVENT, STEP_GONE_EVENT } from "../sidebar/transcript/step-scroll";
 import type { ChatStore } from "./chat-store";
 import { mayCommand, resumableHere } from "./grants";
 import { noTabText, mayBringHere } from "./no-tab";
@@ -46,7 +46,7 @@ import { TasksPage, tasksPreset } from "./task-list";
 import { GearMenu, Rail, mainView, openSession } from "./nav";
 import { SearchPage } from "./search-page";
 import { SettingsPage, settingsAnchor, settingsPlace, settingsTab } from "./settings-page";
-import { addressWrite, parseRoute } from "./route";
+import { addressWrite, formatRoute, parseRoute } from "./route";
 import { DockFrame, type DockPanel } from "./dock";
 import type { ChatExtras } from "./extras";
 import { clientUi, lightboxSrc, type ClientPlatform } from "./platform";
@@ -76,6 +76,8 @@ let pushedEntry = false;
 /** The address as the router last READ or WROTE it. One that differs has been changed by someone else (a link, back,
  *  a typed address) and its `hashchange` is still on the way, so the writer leaves it alone for the reader. */
 let seenHash = "";
+/** A step address that was read and not yet scrolled to: its session's pane takes it once the transcript can be asked. */
+const pendingJump = signal<{ key: SessionKey; seq: number } | null>(null);   // state: ui
 
 /**
  * The page's ADDRESS mirrors what is on screen, both ways (route.ts): the open session, or a main view and its tab. So
@@ -84,10 +86,19 @@ let seenHash = "";
  */
 function useHashRoute(): void {
     useEffect(() => {
-        const read = () => {
+        const read = (changed?: Event) => {
             seenHash = location.hash;
             const r = parseRoute(location.hash);
             const key = r.session && parseSessionKey(r.session) ? r.session : null;
+            // A STEP'S ADDRESS is an instruction, not a place: taken here, and replaced at once by the session's, so a reload
+            // or Back does not jump again and the same one asked twice does. One that arrives in a running page has an entry
+            // of ours beneath it. Every other address drops a jump still waiting.
+            pendingJump.value = key && r.step !== undefined ? { key, seq: r.step } : null;
+            if (pendingJump.peek()) {
+                history.replaceState(null, "", formatRoute({ session: key! }));
+                seenHash = location.hash;
+                if (changed) pushedEntry = true;
+            }
             // One setting's row (`#/setting/<key>`) is drawn in the Extension tab of Settings, over whatever is open.
             const main = r.main ?? (r.setting ? "settings" : undefined);
             const v = view.value;
@@ -505,6 +516,18 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         document.addEventListener(STEP_GONE_EVENT, said);
         return () => document.removeEventListener(STEP_GONE_EVENT, said);
     }, [store]);
+    // A STEP ADDRESS's jump (`useHashRoute`) waits for the transcript to be drawn. A step already held is gone to at once;
+    // any other waits for the subscription to finish backfilling too, since a session opened again is drawn from what was
+    // held before, and a step that arrived since would be reported gone.
+    const jump = pendingJump.value;
+    const jumpNow = ready && jump?.key === sessionKey && (store.backfilled.value === sessionKey || !!s?.steps?.some((st) => st.seq === jump.seq));
+    useEffect(() => {
+        if (!jumpNow) return;
+        pendingJump.value = null;
+        scrollToStepSeq(jump!.seq, sessionKey);
+    }, [jumpNow, jump, sessionKey]);
+    // Leaving the session before it was drawn gives the jump up: coming back to it later is not that click.
+    useEffect(() => () => { if (pendingJump.peek()?.key === sessionKey) pendingJump.value = null; }, [sessionKey]);
 
     // NO HEADER BAND on a wide calm page: what it held has gone where each part belongs — the title into the
     // transcript (`Lede`), navigation and the page's tools to the left edge (the rail and the gear, `nav.tsx`). A
