@@ -3,11 +3,21 @@
 /** The attribute that marks an inner scroller whose CLIPPED part still counts as content. */
 export const FIT_SCROLLER = "data-fit-scroller";
 
+/** The `@keyframes` (sidebar.css) that slide the card's parts into place when they appear. */
+const SLIDE_IN = "card-in";
+
+/** Whether any part of `el` is still sliding in, its delay included. False where the browser cannot say. */
+const slidingIn = (el: HTMLElement): boolean => (el.getAnimations?.({ subtree: true }) ?? [])
+    .some((a) => (a as CSSAnimation).animationName === SLIDE_IN && a.playState === "running");
+
 /**
  * The natural height of the card's content, in px: the sum of `.card-app`'s children, where `.card-body` counts its own
  * children plus padding and border (never its clientHeight, which a user drag inflates) and any descendant marked
  * `data-fit-scroller` adds the part it clips (`scrollHeight - clientHeight`), so a list that scrolls only because the
  * card was capped still reports its full height and the card can grow back. No +slack: the caller adds it.
+ *
+ * A body child counts by its content (`scrollHeight`), except while one of its parts slides in: a part drawn below its
+ * place counts as overflow, so the child then counts as tall as it is laid out (`offsetHeight`).
  * @param app the `.card-app` element
  */
 export function cardContentHeight(app: HTMLElement): number {
@@ -18,7 +28,7 @@ export function cardContentHeight(app: HTMLElement): number {
             let inner = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth || "0") + parseFloat(cs.borderBottomWidth || "0");
             for (const kid of Array.from(c.children) as HTMLElement[]) {
                 const ks = getComputedStyle(kid);
-                inner += kid.scrollHeight + parseFloat(ks.marginTop) + parseFloat(ks.marginBottom);
+                inner += (slidingIn(kid) ? kid.offsetHeight : kid.scrollHeight) + parseFloat(ks.marginTop) + parseFloat(ks.marginBottom);
             }
             for (const s of Array.from(c.querySelectorAll<HTMLElement>(`[${FIT_SCROLLER}]`))) inner += Math.max(0, s.scrollHeight - s.clientHeight);
             h += inner;
@@ -29,7 +39,8 @@ export function cardContentHeight(app: HTMLElement): number {
 
 /**
  * Calls `onChange` (coalesced to one per frame) when the card's content changes size without the body resizing: a child
- * of `.card-app` or `.card-body` added or removed, or one of the body's children resized. The iframe body is
+ * of `.card-app` or `.card-body` added or removed, one of their children resized, or a part done sliding in (until then
+ * `cardContentHeight` leaves out what overflows). The iframe body is
  * height-pinned by the shell, so growth inside never fires a ResizeObserver on it. Watches direct children only
  * (`childList`, not the subtree): the expanded card streams a transcript and a per-mutation layout read would be costly.
  * @param app the `.card-app` element
@@ -50,7 +61,9 @@ export function watchCardContent(app: HTMLElement, onChange: () => void): () => 
         if (b) for (const k of Array.from(b.children)) ro?.observe(k);
         for (const k of Array.from(app.children)) ro?.observe(k);
     };
+    const slid = (e: AnimationEvent): void => { if (e.animationName === SLIDE_IN) schedule(); };
+    app.addEventListener("animationend", slid);
     mo?.observe(app, { childList: true });
     observeKids();
-    return () => { mo?.disconnect(); ro?.disconnect(); if (raf) cancelAnimationFrame(raf); };
+    return () => { app.removeEventListener("animationend", slid); mo?.disconnect(); ro?.disconnect(); if (raf) cancelAnimationFrame(raf); };
 }

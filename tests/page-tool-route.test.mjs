@@ -55,7 +55,7 @@ test("an ask left unanswered until the cell's time limit is near sends nothing, 
 
 test("a tab covered while the page's handler runs gets the privacy refusal, never the answer, and the run keeps its page tools", T, async () => {
     const mark = "ANSWER-FROM-A-COVERED-TAB";
-    const js = jsonScript(`const out = {}; ${record("call", "slow")} await new Promise((r) => { globalThis.__after = r; }); return JSON.stringify(out);`);
+    const js = jsonScript(`const out = globalThis.__out = {}; ${record("call", "slow")} await new Promise((r) => { globalThis.__after = r; }); return JSON.stringify(out);`);
     const w = isoWorld({ script: [execIso(js)], decide: () => true });
     const page = w.join(7);
     await offerInPage(page, [{ name: "slow", description: "d", body: `await new Promise((r) => { globalThis.__release = r; }); return ${JSON.stringify(mark)};` }]);
@@ -66,14 +66,15 @@ test("a tab covered while the page's handler runs gets the privacy refusal, neve
     page.context.__release();
     const ctx = await hook(w, "__after");
     assert.ok(ctx, "the call settled inside the cell");
-    // Uncovered before the cell ends: a covered tab's exec result is dropped whole.
+    assert.deepEqual(plain(ctx.__out.call), { err: true, message: PRIVACY_REFUSAL }, "what the cell was told");
+    // Uncovered before the cell ends: the result is dropped all the same, the tab having been covered while the cell ran.
     await coverTab(w, []);
     ctx.__after();
     assert.ok(await until(() => w.state.bodies.length >= 2 && w.state.gates.length >= 1, 6000), "the cell's result reached the model");
     assert.ok(w.pageToolsOf(hash)?.tools?.some((t) => t.name === "slow"), "the refusal dropped the run's page tools");
     await w.settle(hash);
     assert.deepEqual([sends(w), ptCalls(page).length], [1, 1], "control: the call was sent once and its handler ran");
-    assert.deepEqual(answerOf(toolMessages(w).at(-1) ?? "").call, { err: true, message: PRIVACY_REFUSAL });
+    assert.equal(toolMessages(w).at(-1), PRIVACY_REFUSAL, "what the model reads");
     assert.ok(!JSON.stringify(w.state.bodies).includes(mark), "the covered tab's answer is in a message");
 });
 

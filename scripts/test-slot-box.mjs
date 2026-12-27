@@ -674,6 +674,15 @@ export async function runBoxJob({
     return { ok: true, state, reply: lastReply, logText: logRes.text, abandon };
 }
 
+/** The parameters of one box job: the commit, and for a part its names and its compressed change. */
+const boxParams = ({ job, sha, shard = null, only = null, change = null }) => ({ commit: sha, ...(shard == null ? {} : { shard }), ...(job === "part" ? { only } : {}), ...(change ? { patchBr: change.packed, patchSha256: change.sha256 } : {}) });
+
+/** All of a job's parameters reach it as one value; past about 128 KiB the box cannot start the job, and says nothing. */
+export const BOX_PARAMS_MAX_BYTES = 120_000;
+
+/** Why these parameters are too long to send, or null. */
+export const boxParamsRefusal = (o) => (Buffer.byteLength(JSON.stringify(boxParams(o))) >= BOX_PARAMS_MAX_BYTES ? "the change and the names of the tests are together over the box's limit" : null);
+
 /**
  * Try a named box job for a full, clean, pushed window-ml commit at the checked-out HEAD. Returns `{ ok: true, state,
  * exit, summary, rawLogPath }`, or `{ refused }` (a local input refusal, before any request), or `{ cancelled: true }`
@@ -701,7 +710,8 @@ export async function attemptBoxJob({
     if (check.refused) return { refused: check.refused };
     if ((job === "part") !== (typeof only === "string" && only !== "")) return { refused: "test files or genres are for --box part, which needs them" };
     if (signal?.aborted) return { cancelled: true };
-    const full = check.sha;
+    const full = check.sha, tooLong = boxParamsRefusal({ job, sha: full, shard, only, change });
+    if (tooLong) return { refused: tooLong };
     const cfg = readBoxConfig(configDir);
     if (!cfg.ok) return { ok: false, fallback: true, reason: cfg.reason };
     if (signal?.aborted) return { cancelled: true };
@@ -724,7 +734,7 @@ export async function attemptBoxJob({
         if (!slot.free) return { ok: false, fallback: false, busy: true, reason: "busy" };
     }
     const run = await runBoxJob({
-        cfg, job, params: { commit: full, ...(shard == null ? {} : { shard }), ...(job === "part" ? { only } : {}), ...(change ? { patch: change.patch.toString("base64"), patchSha256: change.sha256 } : {}) }, pollMs, maxPolls, maxQueuedPolls, maxTransportFailures, requestTimeoutMs, fetchImpl, sleep, signal, makeRunId,
+        cfg, job, params: boxParams({ job, sha: full, shard, only, change }), pollMs, maxPolls, maxQueuedPolls, maxTransportFailures, requestTimeoutMs, fetchImpl, sleep, signal, makeRunId,
     });
     if (run.cancelled) return { cancelled: true };
     if (!run.ok) return { ok: false, fallback: run.fallback, reason: job === "part" && run.enqueueStatus === 400 ? "refused by the box" : run.reason };

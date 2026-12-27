@@ -30,7 +30,7 @@ The spec is [`docs/spec/CHAT_PAGE.md`](../spec/CHAT_PAGE.md) and the contract it
 
 **The sub-line says the device only when there are several, and holds the page pick** (`session-where.tsx`). The device's name ("This browser") is drawn when the store knows two or more runtimes, online or not (an offline second device still makes the first one's name worth reading), in the session header and in the transcript's first line alike. The page pick (`PagePick`, which opens the attach form) lives there and not in the composer: the sub-line holds at most one page element (`pageParts`): where `pagePickState` allows picking (between turns, this device may resume, the runtime can run or detach a tab) the pick is drawn alone, naming the page when there is one; a busy run, or a device that may not resume, shows the page's read-only chip alone. A run with no page has only the pick, or what it says (`page: none`, or that picking waits for the turn to end). The sub-line wraps instead of clipping, or at 390px the pick was cut off behind an ellipsis. The phone app asks the same question through `SessionChrome.pagePick` and is unchanged.
 
-The address is the hash (`route.ts`): `#/s/<runtime:hash>`, `#/search`, `#/attention`, `#/settings[/<tab>[/<anchor>]]`. An
+The address is the hash (`route.ts`): `#/s/<runtime:hash>[/step/<n>]`, `#/search`, `#/attention`, `#/settings[/<tab>[/<anchor>]]`. An
 anchor (`#/settings/extension/backup`) names a block inside a tab; `settingsAnchor` carries it to the settings view,
 which opens the section through its persisted collapsed state and scrolls to the block once. An unknown anchor is
 dropped.
@@ -650,7 +650,7 @@ panel closed is still told; `ChatStore.onSessionGone` drops it with a session th
 for one merely missing from a snapshot. The note is a card, `SavedNote`, in a live region that is always mounted
 (`SavedNotes`); it leaves after `SAVED_NOTE_MS` drawn in a
 visible document (not behind another tab of the dock; held under the pointer or focus), collapsing before it is removed;
-refusals, `PanelNote`, do not expire.
+refusals, `PanelNote`, do not expire. The clock and the collapse are `useLeavingNote` (`leaving-note.ts`).
 
 ### Attaching files
 
