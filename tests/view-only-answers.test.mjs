@@ -320,3 +320,103 @@ test("\"Always allow\" pressed as the grant goes writes no list and sends nothin
         assert.equal(sent(p).length, 1);
     } finally { p.done(); }
 });
+
+// --- an answer the runtime refused after it was sent: the card comes back and says so, once ---
+
+const fails = (p, code, message = "why not") => { p.host.handlers["approval.answer"] = () => ({ ok: false, error: { code, message } }); };
+const notices = (p) => p.store.notices.value.map((n) => n.text);
+const lines = (p) => [...p.root.querySelectorAll(".card-cmp-err")].map((e) => e.textContent);
+/** The pane or the deck over {@link world}, one per kind of card, this device holding `approve`. */
+const KINDS = [
+    ["a step's gate", () => pane({ scopes: MAY }), gate],
+    ["a nested ask", () => pane({ scopes: MAY, pending: nestedAsk }), askCard],
+    ["the task ask deck", () => deck({ scopes: MAY }), (r) => r.querySelector(".task-ask-card")],
+];
+async function press(p, card, button = ".appr-btn.yes") {
+    await untilUnheld(p.root);
+    card(p.root).querySelector(button).click();
+    await ticks();
+}
+
+for (const [what, draw, card] of KINDS) {
+    test(`${what}: a refused answer brings the card back with the reason on it and no notice`, async () => {
+        const p = await draw();
+        try {
+            fails(p, "forbidden");
+            await press(p, card);
+            answered(card(p.root));
+            assert.deepEqual(lines(p), ["Not allowed from this device: why not"]);
+            assert.deepEqual(notices(p), []);
+            delete p.host.handlers["approval.answer"];
+            await press(p, card);
+            assert.equal(sent(p).length, 2, "and can be answered again");
+        } finally { p.done(); }
+    });
+
+    test(`${what}: an answer that got no reply stays given, and the page's notice says so`, async () => {
+        const p = await draw();
+        try {
+            fails(p, "unavailable", "the box did not answer");
+            await press(p, card);
+            sameNodeLoose(card(p.root)?.querySelector(".appr-btn.yes") ?? null, null, "offered a second answer");
+            assert.deepEqual(lines(p), []);
+            assert.deepEqual(notices(p), ["The runtime is unreachable: the box did not answer"]);
+        } finally { p.done(); }
+    });
+
+    test(`${what}: an answer that was taken leaves no line and no notice`, async () => {
+        const p = await draw();
+        try {
+            // No event follows, so what is off the screen is off it for the press alone.
+            p.host.handlers["approval.answer"] = () => ({ ok: true, data: { resolved: true } });
+            await press(p, card);
+            sameNodeLoose(card(p.root)?.querySelector(".appr-btn.yes") ?? null, null, "offered a second answer");
+            assert.deepEqual(lines(p), []);
+            assert.deepEqual(notices(p), []);
+        } finally { p.done(); }
+    });
+}
+
+test("every code that says the answer was not taken brings the gate back; the others do not", async () => {
+    for (const [code, back] of [["forbidden", true], ["invalid", true], ["not-found", true], ["unsupported", true], ["conflict", true], ["unavailable", false], ["failed", false], ["aborted", false]]) {
+        const p = await pane({ scopes: MAY });
+        try {
+            fails(p, code);
+            await press(p, gate);
+            assert.equal(!!gate(p.root)?.querySelector(".appr-btn.yes"), back, code);
+            assert.equal(lines(p).length, back ? 1 : 0, `${code}: the card's line`);
+            assert.equal(notices(p).length, back || code === "aborted" ? 0 : 1, `${code}: the notice`);
+        } finally { p.done(); }
+    }
+});
+
+test("\"Always allow\" refused brings the ask back", async () => {
+    const why = { cause: REVEALS_CAUSE, program: "ps", line: "it reveals other processes", detail: "it reveals other processes" };
+    const p = await pane({ scopes: MAY, pending: { ...nestedAsk, asks: [{ ...nestedAsk.asks[0], why }] }, also: { revealsAllow: async () => {} } });
+    try {
+        fails(p, "conflict");
+        await press(p, askCard, ".appr-btn.appr-always");
+        answered(askCard(p.root));
+        assert.deepEqual(lines(p), ["Not possible right now: why not"]);
+    } finally { p.done(); }
+});
+
+test("of two asks of one step, only the refused one is offered again", async () => {
+    const OTHER = "a000000000000000000000002";
+    const p = await pane({ scopes: MAY, pending: { ...nestedAsk, asks: [nestedAsk.asks[0], { ...nestedAsk.asks[0], id: OTHER }] } });
+    try {
+        p.host.handlers["approval.answer"] = (c) => c.ask === OTHER ? { ok: false, error: { code: "forbidden", message: "why not" } } : { ok: true, data: { resolved: true } };
+        const cards = () => [...p.root.querySelectorAll(".astep-approve.ask:not(.leaving)")];
+        await untilUnheld(p.root);
+        assert.equal(cards().length, 2);
+        cards()[0].querySelector(".appr-btn.yes").click();
+        await ticks();
+        await untilUnheld(p.root);
+        cards()[0].querySelector(".appr-btn.yes").click();
+        await ticks();
+        assert.deepEqual(sent(p).map((c) => c.ask), [ASK_ID, OTHER]);
+        assert.equal(cards().length, 1);
+        assert.equal(decidedSteps.has(askKey(p.key, 1, ASK_ID)), true, "the taken answer stands");
+        assert.equal(decidedSteps.has(askKey(p.key, 1, OTHER)), false);
+    } finally { p.done(); }
+});

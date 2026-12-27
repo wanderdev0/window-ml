@@ -244,6 +244,10 @@ ask and the detached tasks' deck then keep what was asked and draw one line in p
 nothing. An offline runtime where the grant is held draws as before, and the extension's own surfaces do not define
 the member.
 
+An answer refused AFTER it was sent (`forbidden`, `invalid`, `not-found`, `unsupported`, `conflict`) brings its card back
+with the sentence the page's notice would say, and raises no notice (`answerNotTaken`). `unavailable`, `failed` and
+`aborted` may mean the answer arrived, so the card stays gone and the notice is raised.
+
 ## The web build
 
 `scripts/build-web.mjs` bundles `src/chat/web.tsx` into `dist-web/` (`chat.js`, `index.html`, `sidebar.css`,
