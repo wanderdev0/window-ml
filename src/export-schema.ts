@@ -41,6 +41,7 @@ import type { PersistGrant, ReusedGrant, ShCallSpan, ShPolicyRefusal } from "./c
 import type { RenderDescriptor, ToolFeedback } from "./contract/contract-render";
 import type { SubcallUsage, DebugAgentConfig, DebugSessionConfig, DebugPageTools, StepAsk, AskWhy, UsedName } from "./contract/contract-debug";
 import type { CellFacts } from "./agent/cell-facts";
+import type { StepNames } from "./session/step-names";
 import type { StepEdits } from "./session/step-edits";
 import type { PromptDisplay } from "./contract/contract-run";
 
@@ -485,6 +486,10 @@ export interface ExportStep {
      *  the step meter, the functions it called. Never model-facing. Absent means unknown, never inside nor outside
      *  (docs/spec/CELL_FACTS.md). */
     cell?: CellFacts;
+    /** Which names a python_exec cell set or removed, by object identity: `set` and `gone` are names of its source, `ns`
+     *  which kept namespace it ran in, `order` its place among the cells started there. Approved code can falsify it.
+     *  Never model-facing. Absent means unknown (docs/spec/CELL_FACTS.md, "The names a cell set"). */
+    names?: StepNames;
 
     /** A COUNT of matched DOM elements. Never the nodes: they cannot cross the bus. */
     elements?: number;
@@ -704,6 +709,7 @@ export const VOLATILE_FIELDS: readonly string[] = [
     "session.steps[].at",
     "session.steps[].durationMs",
     "session.steps[].streamMarks",
+    "session.steps[].names.ns",
     "session.steps[].token",
     "session.steps[].usage.genMs",
     "session.steps[].usage.evalMs",

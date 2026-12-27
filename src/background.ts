@@ -102,6 +102,8 @@ import { focusLineFor } from "./sw/sw-focus";
 import { chatFileHashFor, chatFileOf, chatHashFor, dropChatFile, holdChatFile, openChatPage } from "./sw/sw-open-chat";
 import { eventSession, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
 import { withoutStepEdits } from "./session/step-edits";   // a page's dump carries no step's `edits`
+import { withoutStepNames } from "./session/step-names";   // nor a cell's `names`
+import "./sw/sw-step-names";   // registers for a detached cell's names
 import { fetchUrlFor, pageFetchCaller } from "./sw/sw-fetch-url";
 import { watchRedirects } from "./sw/sw-redirects";
 import { fetchImageDataUrl } from "./sw/sw-image-fetch";
@@ -1579,7 +1581,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                 tabId: tabId ?? null,
                 // Nor a start card's notice: it names the ask a decision is keyed by, which is the person's to answer.
                 // Nor a step's `edits`, the person's diff rows of their files (step-edits.ts): a page gets nothing of them.
-                debug: tabId != null ? (await pageDebugDump(tabId, sender.origin)).map(withoutStepEdits) : [],
+                // Nor which names a cell set (step-names.ts): the panel's alone.
+                debug: tabId != null ? (await pageDebugDump(tabId, sender.origin)).map((e) => withoutStepNames(withoutStepEdits(e))).filter((e) => e !== null) : [],
                 frames: recentFrames(),
                 stream: resourceStreamStatus(),
                 ps: await listLoadedModels().catch(() => null),

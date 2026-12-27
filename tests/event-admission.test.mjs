@@ -15,7 +15,7 @@ const LIFECYCLE = new Set(["agent", "agent-result"]);
  *  detached call's result (`agent-task-say`, ASYNC_CALLS.md mode 1), which a page that could write would put words in, and
  *  a detached task's ask (`agent-task-ask`), which a page that could write would draw a card the worker never raised with;
  *  and a turn a page crash ended (`agent-crashed`), which a page that could write would draw a Reload for a tab it names. */
-const WORKER_ONLY = new Set(["agent-start-ask", "agent-start-decided", "agent-site", "agent-person", "agent-wait", "agent-site-say", "agent-task-say", "agent-notice-say", "agent-tasks", "agent-note", "agent-task-ask", "agent-crashed"]);
+const WORKER_ONLY = new Set(["agent-start-ask", "agent-start-decided", "agent-site", "agent-person", "agent-wait", "agent-site-say", "agent-task-say", "agent-notice-say", "agent-tasks", "agent-note", "agent-task-ask", "agent-crashed", "agent-step-names"]);
 
 // --- what a page may add ---
 

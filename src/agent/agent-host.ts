@@ -77,6 +77,8 @@ export interface RunAgentHostDeps {
     keepOutput?: AgentLoopDeps["keepOutput"];
     /** What an exec or python_exec cell did, once its step is final (agent-loop.ts `cellFacts`). */
     cellFacts?: AgentLoopDeps["cellFacts"];
+    /** Which names a python_exec cell set (agent-loop.ts `cellNames`). */
+    cellNames?: AgentLoopDeps["cellNames"];
     /** Whether a page call of this turn met a crashed renderer (agent-loop.ts `pageCrashed`). */
     pageCrashed?: AgentLoopDeps["pageCrashed"];
     // Self-introspection (chat_metadata): the run's model + its context window + capability list, from the
@@ -246,6 +248,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         scrubStored: deps.scrubStored,
         keepOutput: deps.keepOutput,
         cellFacts: deps.cellFacts,
+        cellNames: deps.cellNames,
         pageCrashed: deps.pageCrashed,
         renderFor: deps.renderFor,
         precheck: deps.precheck,

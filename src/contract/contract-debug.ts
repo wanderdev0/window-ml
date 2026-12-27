@@ -367,6 +367,9 @@ export interface DebugAgentStep extends DebugBase {
     shRefusedMore?: number;
     /** What the cell did (exec / python_exec), recorded by the worker; never model-facing (docs/spec/CELL_FACTS.md). */
     cell?: CellFacts;
+    /** Which names a python_exec cell set (docs/spec/CELL_FACTS.md, "The names a cell set"), checked by the worker; never
+     *  model-facing. A cell that detached gets them by {@link DebugAgentStepNames} instead. Absent means unknown. */
+    names?: import("../session/step-names").StepNames;
     /** A monotonic id per TOOL-call step in a run, so the sidebar can correlate the in-flight START
      *  (pending: true, no result yet) with the completed DONE and patch the row in place. Thoughts
      *  have no seq. `pending` marks the START (render "running…" until the DONE arrives). */
@@ -654,6 +657,10 @@ export interface DebugAgentTaskAsk extends DebugBase { kind: "agent-task-ask"; a
  *  exports. Sent again from the summary on each feed's init, since it is not kept. */
 export interface DebugAgentCrashed extends DebugBase { kind: "agent-crashed"; crashed: boolean; tabId?: number; }
 
+/** Which names a detached python_exec cell set, for the finished step with this `seq` and once: its result comes after the
+ *  step is final. Worker-only, as a step's own `names` are. It adds no step and changes nothing else of one. */
+export interface DebugAgentStepNames extends DebugBase { kind: "agent-step-names"; step: number; names: import("../session/step-names").StepNames; }
+
 /** One quiet line in a run's step list, written by the worker: a start a page this run opened asked for (Q17). */
 export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: string; site?: string; }
 
@@ -662,7 +669,7 @@ export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: st
  *  since a page may never write one (event-admission.ts). The session index keeps `agent-site`, `agent-site-say`,
  *  `agent-task-say` and `agent-notice-say`, and the exports carry the three says; the rest are live notices for the
  *  surfaces that show the run. */
-export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote | DebugAgentCrashed;
+export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentStepNames | DebugAgentNote | DebugAgentCrashed;
 
 /** Window-bus envelopes between the core (main world) and the sidebar. */
 export interface MlDebugMessage { __mlDebug: MlDebugEvent; }

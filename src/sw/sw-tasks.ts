@@ -64,6 +64,8 @@ export interface TaskOutcome {
     /** Where the executor's own scrub already cut in `text` (an `ml.sh` task's streams, `taskOutcomeOf`); after the end
      *  is recorded, where every scrub cut in the text the model reads. */
     cuts?: RedactionCut[];
+    /** A python_exec cell's record of the names it set, unread: told to {@link onTaskNames} and kept on no row. */
+    names?: unknown;
 }
 
 /** How a finished task is announced to the run's surfaces beside its text, so a short line never parses the text. */
@@ -773,6 +775,14 @@ const endListeners: ((runId: string, id: string, end: TaskEndKind) => void)[] = 
  */
 export function onTaskEnd(f: (runId: string, id: string, end: TaskEndKind) => void): void { endListeners.push(f); }
 
+let namesListener: ((runId: string, step: number, names: unknown) => void) | undefined;   // state: plumbing — one slot, filled once at load
+
+/**
+ * Hear the names record of each detached python_exec cell that ended on its own, done or failed: a cancelled one has none.
+ * @param f called with the run, the stored seq of the step that started the cell, and the record as it came
+ */
+export function onTaskNames(f: (runId: string, step: number, names: unknown) => void): void { namesListener = f; }
+
 /**
  * Tell each listener a task's end was decided.
  * @param runId the run
@@ -1082,7 +1092,9 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     else recordRunLog(runId, { ...(o.status === "done" ? {} : { level: "warn" as const }), subsystem: "task", kind: "ended", reason: o.status, ms: Date.now() - t.startedMs, detail: { id: t.id, tool: t.tool } });
     // The run ended first (release, archive, delete): no task is left to finish, and nothing starts.
     if (tasks.get(runId)?.get(t.id) !== t) { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "run-ended", detail: { id: t.id, tool: t.tool } }); return; }
-    if (release(runId, t, { ...o, text: t.text, cuts: t.cuts })) return;
+    if (o.names !== undefined && t.tool === "python_exec" && t.step !== undefined && (o.status === "done" || o.status === "failed")) namesListener?.(runId, t.step, o.names);
+    const { names: _names, ...told } = o;
+    if (release(runId, t, { ...told, text: t.text, cuts: t.cuts })) return;
     persist(runId);
     if (t.delivered) return;
     // No turn is live: the result stays in the table, undelivered, and the next turn's `openTasks` queues it. By default that

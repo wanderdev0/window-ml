@@ -76,6 +76,7 @@ import { nsResetLine } from "./python/ns-reset";
 import { makeHideRule } from "./session/files-hide-rule";
 import type { HideEntry } from "./files-hide";
 import { askSiteOf } from "./ask-site";
+import { placedNames } from "./session/step-names";
 
 // The value store, reached here rather than in the worker: stored bytes are TRANSFERRED to the worker (no copy), and the
 // one copy is the worker's, into Pyodide's memory. A returned frame's IPC comes back the same way and is written here,
@@ -288,7 +289,25 @@ type WireStamp = { client: string; run: string | null; worker?: true };
 // service worker, its cap is the detached ceiling, its output is kept in `ring` for `task tail`, and a cancel reaches it
 // by that id. `stopOnStart` is a cancel that came before the cell started, done when it does. `cancel` answers that
 // cancel early when the run ended on its own before the kill: the run's own result is still on its way and is kept.
-const pending = new Map<number, { resolve: (r: PyResult) => void; timer: ReturnType<typeof setTimeout>; streamId?: string; armOnStart?: boolean; principal: string; wire?: WireStamp; spending?: boolean; bench?: boolean; started?: boolean; stopping?: boolean; stopWhy?: CellCancelWhy; cell?: string; inside?: boolean; detachedMaxMs?: number; ring?: KeptOutput; stopOnStart?: () => void; markSet?: boolean; cancel?: (a: CellCancelAnswer) => void; edits?: boolean; scope?: string }>();   // state: plumbing
+const pending = new Map<number, { resolve: (r: PyResult) => void; timer: ReturnType<typeof setTimeout>; streamId?: string; armOnStart?: boolean; principal: string; wire?: WireStamp; spending?: boolean; bench?: boolean; started?: boolean; stopping?: boolean; stopWhy?: CellCancelWhy; cell?: string; inside?: boolean; detachedMaxMs?: number; ring?: KeptOutput; stopOnStart?: () => void; markSet?: boolean; cancel?: (a: CellCancelAnswer) => void; edits?: boolean; scope?: string; place?: { ns: string; order: number } }>();   // state: plumbing
+// WHERE A CELL RAN, for its names record (docs/spec/CELL_FACTS.md, "The names a cell set"): one id per worker and run, and the
+// cells started there so far. Given here as the cell starts, since what the sandbox says of itself can be forged. A new
+// worker (a restart, a reap) and a dropped namespace (`forgetPlaces`) get a new id.
+const cellPlaces = new WeakMap<Worker, Map<string, { ns: string; next: number }>>();   // state: plumbing — keyed by the Worker object, gone with it
+
+/** The next cell's place in the run's namespace on this worker. */
+function nextPlace(w: Worker, run: string): { ns: string; order: number } {
+    const byRun = cellPlaces.get(w) ?? cellPlaces.set(w, new Map()).get(w)!;
+    const at = byRun.get(run) ?? byRun.set(run, { ns: crypto.randomUUID(), next: 0 }).get(run)!;
+    return { ns: at.ns, order: at.next++ };
+}
+
+/** A run's namespace on a principal's worker is dropped: a later cell there starts another one. */
+function forgetPlaces(principal: string, run: string): void {
+    const w = workers.get(principal)?.w;
+    if (w) cellPlaces.get(w)?.delete(run);
+}
+
 /** One pending run, as `pending` holds it. */
 type PendingEntry = typeof pending extends Map<number, infer E> ? E : never;
 // THE `ml` WIRE (ML_WIRE.md): which worker a client handle's answers go back to. The handle is this
@@ -626,6 +645,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         if (e.data?.started) {
             const entry = own(e.data.id, "started");
             if (entry) entry.started = true;   // the one a bench Stop may interrupt (`PY_INTERRUPT`)
+            if (entry?.wire?.run && !entry.place) entry.place = nextPlace(w, entry.wire.run);
             // The cell's edit scope opens as its own code starts, on its run's channel: a worker runs one cell at a time.
             if (entry?.edits && entry.scope === undefined) entry.scope = beginCellEdits(principal);
             // Read BEFORE the kill timer is set below, so the cell is killed no earlier than `startedAt` + its limit: the
@@ -680,6 +700,10 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         delete result.markSet;
         delete result.valueKey;
         if (entry?.markSet) result.markSet = true;
+        // Which names the cell set, with the place given above: only the service worker's own cell of a run carries them.
+        const names = placedNames(result.names, entry?.wire?.worker ? entry.place : undefined);
+        delete result.names;
+        if (names) result.names = names as PyResult["names"];
         // THE KERNEL'S DEATH (ruling 26): the worker says its interpreter fatally failed. The cell is answered with that,
         // and the worker is ended, so the run's next cell starts a fresh one and opens with the loss line. An install's
         // candidate is not the run's interpreter: it keeps the cause alone (bounded), which installTest reports as a died candidate.
@@ -880,9 +904,9 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
     return new Promise((settle) => {
         // Every way the cell ends (its result, a kill, a refused post) closes its edit scope first, so its rows go
         // with it; the edits ride on the result.
-        // Which names the cell set (`names`, name-record.ts) goes no further than this document: nobody keeps it yet, and no
-        // page, model, step or export may be handed it.
-        const resolve = ({ names: _names, ...r }: PyResult): void => {
+        // Which names the cell set (`names`, name-record.ts) goes to the service worker alone, which takes it off the result
+        // before any caller reads one (sw-python.ts `onCellFacts`).
+        const resolve = (r: PyResult): void => {
             const scope = own.scope;
             if (scope === undefined) { settle(r); return; }
             void endCellEdits(principal, scope).then((e) => settle(e ? { ...r, edits: e } : r), () => settle(r));
@@ -1294,6 +1318,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // A worker's answer can carry callables the run's last cell handed to JavaScript that fired after its result
     // (cell-gate.ts): only the run's own locked-down worker has the gate, so at most one answer does.
     const asks: Promise<PyResult["dropped"] | undefined>[] = [];
+    for (const principal of principals) forgetPlaces(principal, run);
     for (const principal of principals) {
         const entry = workers.get(principal);
         if (!entry) continue;
@@ -1344,6 +1369,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     const others = [...(held ?? [])].filter((p) => p !== own);
     if (held) { for (const p of others) held.delete(p); if (!held.size) runPrincipals.delete(run); }
     for (const principal of others) {
+        forgetPlaces(principal, run);
         const entry = workers.get(principal);
         if (!entry) continue;
         try { entry.w.postMessage({ id: nextId++, deleteRun: run }); } catch { /* worker gone */ }
