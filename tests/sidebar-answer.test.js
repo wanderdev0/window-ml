@@ -877,10 +877,8 @@ test("answer render (sidebar): an embedded JSON value has the step's copy button
     const w = await loadSidebarWorld();
     const { embed } = await jsonEmbedRun(w, "ectl");
     assert.ok(embed.querySelector('button[aria-label="copy the value"]'), "a copy button is on the embed");
-    const toggle = [...embed.querySelectorAll("button.code-tool")].find((b) => b.textContent === "tree");
-    assert.ok(toggle, "the tree toggle is on the embed");
-    toggle.click(); await w.tick();
-    assert.equal(toggle.textContent, "text");
+    const toggle = [...embed.querySelectorAll("button.code-tool")].find((b) => b.textContent === "text");
+    assert.ok(toggle, "the view toggle is on the embed");
     const keys = [...embed.querySelectorAll(".jt-key")].map((k) => k.textContent);
     assert.deepEqual(keys, ['"n":', '"kinds":']);
     assert.ok(!embed.closest(".msg").querySelector('[data-astep-seq="1"]')?.classList.contains("astep-pulse"), "using the controls did not navigate");

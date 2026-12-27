@@ -72,6 +72,9 @@ test("A HUB RUNTIME'S SESSION, keyed `runtime:hash`, draws its embed: the view i
     assert.deepEqual([...a.querySelectorAll(".view-drawn .view-v")].map((e) => e.textContent), ["Ambra", "89", "Borgo", "120"]);
 });
 
+/** A cited JSON value opens as a folded tree; flip it to its text, which holds every member. */
+const asText = async (w, a) => { [...a.querySelectorAll("button.code-tool")].find((b) => b.textContent === "text").click(); await w.tick(); };
+
 test("an id no step recorded draws the output as it draws without the cast, with the not-in-session line", async () => {
     const r = await record(2);
     const id = r.view.slice(6);
@@ -80,6 +83,7 @@ test("an id no step recorded draws the output as it draws without the cast, with
     const a = answerEl(w);
     assert.ok(!a.querySelector(".view-drawn"));
     assert.equal(a.querySelector(".view-fallback").textContent, `view @view:${id} is not in this session, shown as plain output`);
+    await asText(w, a);
     assert.match(a.textContent, /Ambra/, "the output itself is still drawn");
 });
 
@@ -199,6 +203,7 @@ test("GONE VALUE: a step with no Out copy draws its result; past the cut that is
     const a = answerEl(w);
     assert.ok(!a.querySelector(".view-drawn"));
     assert.equal(a.querySelector(".view-fallback").textContent, `this output's saved copy is not one whole JSON value, so view ${r.view} is shown as plain output`);
+    await asText(w, a);
     assert.match(a.textContent, /Hotel A/, "the output is drawn as itself");
     // Positive control: the same step with a short whole result draws the view.
     const ok = await stepRun(`![h](@tool:${OUT} | view:${r.view.slice(6)})`, { tool: "fetch_url", result: JSON.stringify(VALUE) }, [r]);
