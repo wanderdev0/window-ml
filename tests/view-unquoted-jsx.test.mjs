@@ -113,6 +113,13 @@ test("a handle in a string after a template stays that string, and a bare pointe
     }
 });
 
+test("a pointer written anywhere in a template means no rewrite, a comment or a string there included", () => {
+    for (const body of ["<Text>@tool:abc1234</Text>", "<Text>{/* @tool:abc1234 */}a</Text>", "<Text>// @tool:abc1234</Text>", '<Link href="@tool:abc1234">a</Link>', '<Text>{"@tool:abc1234"}</Text>', "<Text>it's @tool:abc1234</Text>"]) {
+        const js = `return ml.view.compile(({ data }) => ${body}, t)`, { code, expansions } = expandPointers(js);
+        assert.deepEqual(execSource(js, true), { code, expansions, templates: [] }, body);
+    }
+});
+
 test("a pointer never stands where a name may: the script keeps its own error", () => {
     for (const js of ["let @tool:abc1234 = 1; ml.view.compile(() => <Text>a</Text>, t)", "ml.view.compile(() => <Text>a</Text>, { @tool:abc1234 })", "(@tool:abc1234) => 1; ml.view.compile(() => <Text>a</Text>, t)", "@tool:abc1234 = 1; ml.view.compile(() => <Text>a</Text>, t)"]) {
         const { code, expansions } = expandPointers(js);

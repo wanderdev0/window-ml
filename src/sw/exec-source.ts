@@ -111,8 +111,8 @@ const parses = (code: string): boolean => { try { Parser.parse(code, EXEC_PARSE)
 /**
  * An exec's script as it is judged, shown and run: its pointers are expanded, and a script that then parses is not touched
  * further. One that does not, in a run the worker built, has each unquoted JSX template of a direct `ml.view.compile`
- * call written as the string of its own source: all of them, or none when any JSX stands elsewhere, a pointer stands
- * inside a template, or the script with the strings still does not parse. Then the script is as it was, with its error.
+ * call written as the string of its own source: all of them, or none when any JSX stands elsewhere, a pointer is
+ * written anywhere in a template, or the script with the strings still does not parse. Then the script is as it was, with its error.
  * The strings are written before the pointers are expanded: the macro reads JavaScript, and a closing tag's `/` starts a
  * regex to it.
  * @param js the script as the model wrote it
@@ -126,7 +126,7 @@ export function execSource(js: string, byWorker: boolean): ExecSource {
     if (!byWorker || !/\bml\s*\.\s*view\s*\.\s*compile\b/.test(js) || !/=>\s*\(*\s*</.test(js) || parses(code)) return as;
     let ranges: { start: number; end: number }[] | null;
     try { const seen: Node[] = []; ranges = templateRanges(parseWithJsx(js, seen), seen); } catch { return as; }
-    if (!ranges?.length || ranges.some((r) => expandPointers(js.slice(r.start, r.end)).expansions.length)) return as;
+    if (!ranges?.length || ranges.some((r) => js.slice(r.start, r.end).includes("@tool:"))) return as;
     let out = "", at = 0;
     const written: StringTemplate[] = [];
     for (const r of ranges) {
