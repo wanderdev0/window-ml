@@ -116,3 +116,30 @@ test("a deny a person saved with a typo'd field, which the build before ignored 
     // It breaks on every call of its consumer, so it cannot say which calls it meant: every free sh call asks.
     assert.equal(R.judgeCall("h-x", "sh", { ...cat, argv: ["ls"] }, "host-sandbox").decision, "ask");
 });
+
+// --- a stored policy whose text holds a string escape ---
+
+test("a stored policy holding a string escape gives JavaScript's answer, and one with an unreadable escape is broken", async () => {
+    const before = stored;
+    const rec = (id, effect, source) => ({ id, scope: "global", consumer: "fetch", effect, source, label: id, origin: "person", created: 1760000000006 });
+    const old = [
+        rec("pol-esc-allow", "allow", String.raw`(c) => c.host.endsWith(".example") && c.host !== "\u0061.example"`),
+        rec("pol-esc-deny", "deny", String.raw`(c) => c.host === "\x62.test"`),
+    ];
+    const load = async (records, tag) => {
+        stored = { ml_policies_global: structuredClone(records) };
+        resetStateRegistry();
+        const R = await import(`../src/sw/sw-policies.ts?reload=${tag}`);
+        await R.policiesReady;
+        assert.deepEqual(R.globalPolicies(), records, "the records are read unchanged");
+        return (url) => R.judgeCall("h-x", "fetch", R.fetchFacts(url)).decision;
+    };
+    const judge = await load(old, "escape");
+    assert.equal(judge("https://a.example/"), undefined, "the host the text excludes is not allowed");
+    assert.equal(judge("https://b.example/"), "allow");
+    assert.equal(judge("https://b.test/"), "deny");
+    // Broken: an allow is no opinion, a deny asks.
+    assert.equal((await load([rec("pol-oct-allow", "allow", String.raw`(c) => c.host !== "\1"`)], "octal-allow"))("https://a.example/"), undefined);
+    assert.equal((await load([rec("pol-oct-deny", "deny", String.raw`(c) => c.host === "\1"`)], "octal-deny"))("https://a.example/"), "ask");
+    stored = before;
+});

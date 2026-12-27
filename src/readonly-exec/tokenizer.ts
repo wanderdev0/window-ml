@@ -60,12 +60,40 @@ function scanTemplate(src: string, start: number): { quasis: string[]; exprs: st
     let cur = "";
     while (i < src.length) {
         const c = src[i];
-        if (c === "\\") { const e = src[i + 1]; cur += e === "n" ? "\n" : e === "t" ? "\t" : e === "r" ? "\r" : e; i += 2; continue; }
+        if (c === "\\") { const e = readEscape(src, i); cur += e.text; i = e.end; continue; }
+        if (c === "\r") { cur += "\n"; i += src[i + 1] === "\n" ? 2 : 1; continue; }   // JavaScript reads CR and CRLF in a template as LF
         if (c === "`") { quasis.push(cur); return { quasis, exprs, end: i + 1 }; }
         if (c === "$" && src[i + 1] === "{") { quasis.push(cur); cur = ""; const end = findExprEnd(src, i + 2); exprs.push(src.slice(i + 2, end)); i = end + 1; continue; }
         cur += c; i++;
     }
     throw new NotInDialect("unterminated template literal");
+}
+
+const SIMPLE_ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", v: "\v" };
+
+/** Read the escape whose backslash stands at `at`, in a string or a template: the text it stands for, as JavaScript reads
+ *  it, and the index after it. A form JavaScript refuses in either place, or reads only in a sloppy string (a legacy octal
+ *  such as `\1`, `\8`), throws NotInDialect. */
+function readEscape(src: string, at: number): { text: string; end: number } {
+    const e = src[at + 1];
+    if (e === undefined) throw new NotInDialect("unterminated escape");
+    if (Object.hasOwn(SIMPLE_ESCAPES, e)) return { text: SIMPLE_ESCAPES[e], end: at + 2 };
+    // A line continuation adds nothing.
+    if (e === "\r" && src[at + 2] === "\n") return { text: "", end: at + 3 };
+    if (e === "\n" || e === "\r" || e === "\u2028" || e === "\u2029") return { text: "", end: at + 2 };
+    if (e === "x" || e === "u") {
+        const m = (e === "x" ? /x([0-9a-fA-F]{2})/y : /u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]+)\})/y);
+        m.lastIndex = at + 1;
+        const hit = m.exec(src), code = hit ? parseInt(hit[1] ?? hit[2], 16) : NaN;
+        if (!hit || code > 0x10ffff) throw new NotInDialect(`unreadable escape '\\${e}'`);
+        return { text: String.fromCodePoint(code), end: m.lastIndex };
+    }
+    if (e >= "0" && e <= "9") {
+        if (e !== "0" || /[0-9]/.test(src[at + 2] ?? "")) throw new NotInDialect(`unreadable escape '\\${e}'`);
+        return { text: "\0", end: at + 2 };
+    }
+    // Any other character stands for itself, a character outside the BMP by its first half: the scan copies the second.
+    return { text: e, end: at + 2 };
 }
 
 // Multi-char punctuators, longest first so greedy matching is correct.
@@ -124,16 +152,16 @@ export function tokenize(src: string): Tok[] {
         if (c >= "0" && c <= "9") {
             let j = i + 1;
             while (j < src.length && /[0-9.]/.test(src[j])) j++;
+            // Only the plain decimal form (and `00`, which is 0) is read; any other is refused, never read up to where it stops being one.
+            if (!/^(0+|(0|[1-9][0-9]*)\.[0-9]*|[1-9][0-9]*)$/.test(src.slice(i, j)) || isId(src[j] ?? "")) throw new NotInDialect("a number must be written as plain decimal digits");
             toks.push({ t: "num", v: src.slice(i, j), ln: ln(), at: i }); i = j; continue;
         }
         if (c === '"' || c === "'") {
             let j = i + 1, out = "";
             while (j < src.length && src[j] !== c) {
-                if (src[j] === "\\") {
-                    const e = src[j + 1];
-                    out += e === "n" ? "\n" : e === "t" ? "\t" : e === "r" ? "\r" : e;
-                    j += 2;
-                } else { out += src[j]; j++; }
+                if (src[j] === "\\") { const e = readEscape(src, j); out += e.text; j = e.end; }
+                else if (src[j] === "\n" || src[j] === "\r") throw new NotInDialect("unterminated string");
+                else { out += src[j]; j++; }
             }
             if (j >= src.length) throw new NotInDialect("unterminated string");
             toks.push({ t: "str", v: out, ln: ln(), at: i }); i = j + 1; continue;

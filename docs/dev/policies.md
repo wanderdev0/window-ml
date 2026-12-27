@@ -244,6 +244,8 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
 - A policy has no `while` or `do…while`: the loop forms are for exec scripts only (docs/dev/readonly-exec.md), and a
   policy containing one is broken when it is parsed (`not allowed in a policy`). They will stay out of policies when
   `break`, `continue` and the classic `for` join the exec dialect. A policy loops with `for (const x of …)`.
+- A string in a script or a policy is read as JavaScript reads it, or the script asks and the policy is broken
+  (docs/dev/readonly-exec.md, "Tokenizer and parser"). The same holds for a number: write `1000000`, not `1e6`.
 - A page-built run's "remember" does not skip its later cards. Its fetch runs in the page, and skipping the card would
   mean lending a run policy to the tab. It is still stored; a `deny` still applies to it.
 - Never lend a run policy to the tab (`consentFetch`, `fetchConsent`, `credFetchGrants`). The tab's grants belong to

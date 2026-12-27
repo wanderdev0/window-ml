@@ -119,7 +119,12 @@ passed.
 first whitelist: a shape the parser does not know throws `NotInDialect`, so the parser can be deliberately incomplete
 and stay safe.
 
-- Tokens: numbers (no exponent or hex), strings, template literals (each `${…}` is re-tokenized and parsed as an
+- **A string in a script or a policy is read as JavaScript reads it, or the script asks and the policy is broken.**
+  `readEscape` reads every escape of a string and of a template; a legacy octal (`\1`, `\8`), an incomplete `\x` or `\u`
+  and a raw line break in quotes are refused. A number is read in plain decimal form only: an exponent, a hex, octal or
+  binary prefix, a separator, a leading zero (`010`; `00` is 0), or a name character right after the digits is refused
+  (`tests/readonly-literals.test.mjs`, judged by V8).
+- Tokens: numbers, strings, template literals (each `${…}` is re-tokenized and parsed as an
   expression and must consume fully), regex literals (told from division by the previous token), identifiers,
   punctuators. Comments are skipped.
 - Expressions, by precedence climbing (the `BP` table): literals, identifiers, member access (`.x`, `?.x`, `[e]`,
