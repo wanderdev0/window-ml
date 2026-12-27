@@ -88,6 +88,8 @@ async function setup(tree) {
     await flush();
     if (root) render(null, root);
     if (over) render(null, over);
+    filePreviewOpen.value = null;
+    lightboxSrc.value = null;
     document.body.innerHTML = "";
     root = document.createElement("div");
     over = document.createElement("div");
