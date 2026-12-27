@@ -2330,11 +2330,12 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
 :root[data-codewrap="off"] .r-outtext { overflow-x: auto; white-space: pre; }
 /* A short CENTRED handle, not a full-width bar: a bar spanning the cell reads as an inert horizontal
    scrollbar track ("why is there a scrollbar with nothing to scroll?"). The hit area stays full-width and
-   9px tall so it is still easy to grab; only the pill is painted. */
+   9px tall so it is still easy to grab; only the pill is painted, in the scrollbar thumb's colour: it lies on a code
+   theme's surface, where the panel greys do not show. */
 .r-outgrip { height: 9px; margin-top: 1px; cursor: ns-resize; display: flex; align-items: center; justify-content: center; }
-.r-outgrip::after { content: ""; width: 34px; height: 3px; border-radius: 2px; background: var(--panel-2);
+.r-outgrip::after { content: ""; width: 34px; height: 3px; border-radius: 2px; background: var(--fg-faint);
                     opacity: .55; transition: width .12s ease, opacity .12s ease; }
-.r-outgrip:hover::after { width: 52px; opacity: 1; background: var(--panel-2-hover); }
+.r-outgrip:hover::after { width: 52px; opacity: 1; }
 
 /* The rendered/raw toggle held OPEN (but inert) while a step is still streaming — reserving its height so the
    block doesn't shift down when the descriptor lands. */
