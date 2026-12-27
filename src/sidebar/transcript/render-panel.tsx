@@ -1124,13 +1124,15 @@ function rangesFor(root: HTMLElement, query: string, caseSensitive: boolean): Ra
     // Where each node ends in the flattened text, so a match is placed by halving, not by a walk per match.
     const ends: number[] = [];
     for (const n of nodes) ends.push((ends[ends.length - 1] ?? 0) + n.data.length);
-    const at = (off: number): { node: Text; offset: number } | null => {
+    // On a boundary between two nodes a match STARTS in the later one and ENDS in the earlier one: the other way
+    // round, a match at the start of a line spans the skipped gutter before it, and the gutter is painted.
+    const at = (off: number, starts: boolean): { node: Text; offset: number } | null => {
         let lo = 0, hi = nodes.length - 1;
-        while (lo < hi) { const mid = (lo + hi) >> 1; if (off <= ends[mid]) hi = mid; else lo = mid + 1; }
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (starts ? off < ends[mid] : off <= ends[mid]) hi = mid; else lo = mid + 1; }
         return off <= ends[lo] ? { node: nodes[lo], offset: off - (ends[lo] - nodes[lo].data.length) } : null;
     };
     for (const [s, e] of findMatches(text, query, caseSensitive)) {
-        const a = at(s), b = at(e);
+        const a = at(s, true), b = at(e, false);
         if (!a || !b) continue;
         const r = document.createRange();
         try { r.setStart(a.node, a.offset); r.setEnd(b.node, b.offset); ranges.push(r); } catch { /* node went away mid-stream */ }

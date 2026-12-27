@@ -4427,7 +4427,12 @@ async function openTaskOutput(viewport, timed, text, touch = false) {
     /** Answer the next read with `next`, and wait until it is drawn. */
     const print = async (next) => {
         const full = `stdout (so far, read ${++rev}):\n${next}`;
-        await page.evaluate(([t, r, m]) => { globalThis.__chatTasks.outputs.t2 = { text: t, rev: r, ...(m ? { marks: [[0, Date.now()]] } : {}) }; }, [full, `r${rev}`, timed]);
+        await page.evaluate(([t, r, m]) => {
+            // A time of its own for every line, so every row prints one in its gutter.
+            let off = 0;
+            const marks = t.split("\n").map((line, i) => { const at = off; off += line.length + 1; return [at, Date.now() + i * 1000]; });
+            globalThis.__chatTasks.outputs.t2 = { text: t, rev: r, ...(m ? { marks } : {}) };
+        }, [full, `r${rev}`, timed]);
         await expect(page.locator(".task-out")).toContainText(`read ${rev}):`);
     };
     await page.evaluate(() => { globalThis.__chatTasks.outputs.t2 = { text: "starting", rev: "r0" }; });
@@ -4506,6 +4511,9 @@ for (const timed of [false, true]) {
         const marks = { 5: "needle", 30: "needle", 55: "needle" };
         const { page, errors, print } = await openTaskOutput(DESKTOP, timed, printed(0, 90, marks));
         await page.getByRole("button", { name: "Find in output" }).click();
+        // A match at the start of a line paints that line's text only, never the time gutter beside it.
+        await page.locator(".r-find-q").fill("line");
+        await expect.poll(() => page.evaluate(() => [...new Set([...CSS.highlights.values()].flatMap((h) => [...h].map(String)))])).toEqual(["line"]);
         await page.locator(".r-find-q").fill("needle");
         await expect(page.locator(".r-find-n")).toHaveText("1 of 3");
         await page.getByRole("button", { name: "Next match" }).click();
