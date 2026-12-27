@@ -120,3 +120,43 @@ test("control: two overlapping values registered before the record leave no part
         noPart(got, "before-record read");
     } finally { none(); }
 });
+
+// guards: a run reading its log at the record's cap reads no part of a value registered after the record that ends the string whole, nor of another value registered after the record whose first part is that value's last characters.
+test("a run reading its log at the cap sees no part of a registered value that ends the string whole or of a later value that begins inside its end", T, async () => {
+    const run = newRun("straddle");
+    none();
+    const C = "qzvmwkptlrhjdbfg";
+    const D = C.slice(-3) + "nyuaeiosc";
+    const stored = "X".repeat(MAX - C.length) + C;
+    assert.equal(stored.length, MAX);
+    assert.ok(stored.endsWith(C), "the value ends the string whole");
+    assert.ok(stored.endsWith(D.slice(0, 3)), "the later value's first part ends the string");
+    recordRunLog(run, { subsystem: "setting", kind: "changed", reason: "person", detail: { key: "k", from: stored, to: "t" } });
+    const recs = plain(await runLog.forRun(run));
+    assert.equal(recs.length, 1);
+    assert.equal(recs[0].detail.from, stored, "the record holds the string whole at exactly the cap before the values are registered");
+    reg([[NAME_A, C], [NAME_B, D]]);
+    try {
+        const got = await readString(run);
+        noPart(got, "straddle read", [C, D]);
+    } finally { none(); }
+});
+
+// guards: a run reading its log at the record's cap reads no part of a value registered after the record that is held whole inside the string.
+test("a run reading its log at the cap sees no part of a value registered after the record that is held whole inside the string", T, async () => {
+    const run = newRun("whole");
+    none();
+    const stored = "X".repeat(50) + A + "X".repeat(MAX - 50 - A.length);
+    assert.equal(stored.length, MAX);
+    assert.ok(stored.includes(A), "the value is held whole inside the string");
+    recordRunLog(run, { subsystem: "setting", kind: "changed", reason: "person", detail: { key: "k", from: stored, to: "t" } });
+    const recs = plain(await runLog.forRun(run));
+    assert.equal(recs.length, 1);
+    assert.equal(recs[0].detail.from, stored, "the record holds the string whole at exactly the cap before the value is registered");
+    reg([[NAME_A, A]]);
+    try {
+        const got = await readString(run);
+        noPart(got, "whole-value read", [A]);
+        assert.ok(got.includes("[REDACTED:"), "the mask replaces the value");
+    } finally { none(); }
+});
