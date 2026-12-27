@@ -2,6 +2,7 @@
 
 import { CALLERS_SETUP } from "./python-dialect-callers";
 import { SCANS_SETUP } from "./python-dialect-scan";
+import { TIMESTAMP_SETUP } from "./python-dialect-timestamp";
 
 /**
  * The cell INSIDE the read-only dialect (docs/spec/PYTHON_DIALECT.md, "Membership replaces `mode`"): checked and run by
@@ -442,7 +443,7 @@ eval(compile(${JSON.stringify(value)}, "<dialect>", "eval"), _ml_own)
  * leaves every cell outside (it asks).
  * @param files the dialect's data files by name (whitelist.json, manifest-*.json)
  */
-export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}${SCANS_SETUP}
+export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}${SCANS_SETUP}${TIMESTAMP_SETUP}
 def _ml_dialect_setup(_files):
     import importlib.util, json, os
     if importlib.util.find_spec("_restricted") is None or importlib.util.find_spec("restricted") is None:
@@ -470,6 +471,7 @@ def _ml_dialect_setup(_files):
             or _ml_buffer_args(_restricted, restricted)
             or _ml_out_args(_restricted, restricted)
             or _ml_read_csv_inside(_restricted, restricted, _done)
+            or _ml_timestamps(_restricted, restricted, _done["modules"])
             or _ml_os_reads(_restricted, restricted, _done["modules"])
             or _ml_callers_after(_restricted, restricted, {**_done["modules"], **${JSON.stringify(DIALECT_OS_READS)}},
                                  json.loads(_files["whitelist.json"])["refused_builtins"])

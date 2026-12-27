@@ -389,6 +389,8 @@ inside run. The rule has three layers, and none is another's substitute:
      `ml.python.restart()` ([ML_PYTHON.md](ML_PYTHON.md), ruling 116). Carrying a namespace's data into a fresh
      worker is later work and Shane's to want.
 
+   **`pd.Timestamp` and `pd.Timedelta`** (`src/python/python-dialect-timestamp.ts`). The gate admits their names, and `str()`, `repr`, hashing and `format` through a plain Python function the setup puts over each of those dunders, which calls the original: the gate runs a class's Python dunders lifted only for a kind that lists `__^`, looked up by the receiver's exact type, and the originals reach pandas' and `datetime`'s formatting and hashing code and the zone object's offset methods. `tz=` takes a fixed offset, an `Area/Name` text or an exact stock zone object; any other asks. A constructor reads ISO date texts only, so `pd.Timestamp("Dec 24 2026")` asks, and `now`, `today` and `utcnow` ask.
+
 A refused try leaves no output either: its captured stdout is discarded with its env, and whether text the tee already
 wrote to the real stdout reaches the model in a streamed call is measured before it is called closed (rule 8), not
 inferred. Each part is mutation-checked alone: revert it and the red team's test fails again.
