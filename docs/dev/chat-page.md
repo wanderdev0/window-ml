@@ -646,7 +646,7 @@ panel closed is still told; `ChatStore.onSessionGone` drops it with a session th
 for one merely missing from a snapshot. The note is a card, `SavedNote`, in a live region that is always mounted
 (`SavedNotes`); it leaves after `SAVED_NOTE_MS` drawn in a
 visible document (not behind another tab of the dock; held under the pointer or focus), collapsing before it is removed;
-refusals, `PanelNote`, do not expire.
+refusals, `PanelNote`, do not expire. The clock and the collapse are `useLeavingNote` (`leaving-note.ts`).
 
 ### Attaching files
 

@@ -10,8 +10,10 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliDecompressSync } from "node:zlib";
+import { CHANGE_MAX_PACKED } from "../scripts/box-patch.mjs";
 import {
-    BOX_JOBS, BOX_REASONS, BOX_STATES, boxLabel, boxRunId, boxStatus, boxState, boxFailureLine, boxRefusal,
+    BOX_PARAMS_MAX_BYTES, BOX_JOBS, BOX_REASONS, BOX_STATES, boxLabel, boxRunId, boxStatus, boxState, boxFailureLine, boxRefusal,
     attemptBoxJob, capTimedOut, boxExitCode, boxReplyExitCode, boxTimeStopped, boxMemoryStopped, boxMemoryStopLine, boxTimeStopLine, boxMemoryStopClause, boxTimeStopClause, defaultCleanTree, defaultHeadSha, defaultIsAncestor, defaultRemoteHeads, defaultRemoteUrl,
     formatBoxSummary, isWindowMlRemote, parseUnitCounts, readBoxConfig, validRunId,
     boxChromiumStatus, boxJobFor, loadExpectedSkipTitles, parseSkippedTitles, sameSkipTitles, unitContractOk,
@@ -2555,7 +2557,42 @@ test("the CLI refuses names it cannot send, and without a result exits 4 and que
     } finally { g.cleanup(); }
 });
 
-const CHANGE = { patch: Buffer.from("diff --git a/x b/x\n"), sha256: "ab".repeat(32), files: ["x"] };
+test("the params a run's reply repeats, its diff included, are never printed, saved or returned, whatever the outcome", async () => {
+    // The box answers a run's own state with the params it was started with, so every reply here carries the diff.
+    const diff = Buffer.from("PRIVATE-LINE of the change").toString("base64"), params = JSON.stringify({ commit: SHA, patchBr: diff });
+    const said = { params, dagRunDetails: { statusLabel: "running", params } };
+    const partial = (state, reply = {}) => ({ params, dagRunDetails: { statusLabel: state, params, ...reply } });
+    const outcomes = {
+        passed: [JSON.stringify(partial("succeeded")), PART_LOG], failed: [JSON.stringify(partial("failed", stepExit(1))), RED_PART_LOG],
+        "no counts": [JSON.stringify(partial("failed", stepExit(1))), ""], refused: [JSON.stringify(partial("failed", stepExit(81))), "PATCH REFUSED reason=base (x)\n"],
+        "out of time": [JSON.stringify(partial("failed", stepExit(124))), ""], "out of memory": [JSON.stringify(partial("failed", stepExit(80))), ""],
+        "stopped there": [JSON.stringify(partial("aborted")), PART_LOG], "unknown state": [JSON.stringify(partial(params)), PART_LOG],
+        "not JSON": [`<p>${params}`, PART_LOG], "an error page": [JSON.stringify(said), PART_LOG, 500], "a refused start": [JSON.stringify(said), PART_LOG, 200, 400],
+    };
+    const g = makeGitRepo(), saved = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => fs.readFileSync(path.join(f.parentPath, f.name), "utf8")).join("\n");
+    try {
+        for (const [what, [reply, log, status = 200, start = 200]] of Object.entries(outcomes)) {
+            const box = await fakeBox((r, res) => {
+                if (r.path.startsWith("/queues/")) return queueReply(res);
+                if (r.path.endsWith("/enqueue")) { if (start === 200) return replyRunId(r, res); res.statusCode = start; return res.end(reply); }
+                if (r.path.endsWith("/log/download")) return res.end(log);
+                res.statusCode = status; res.end(reply);
+            });
+            const home = tempHomeDecoy(), slot = TMP(), logDir = TMP();
+            try {
+                const returned = JSON.stringify(await attempt(box, { job: "part", only: "core", logDir }));
+                const cli = await runCli(["run", "--box", "part", "--commit", g.head, "--", "core"], { HOME: home, TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
+                assert.ok(box.requests.some((x) => x.path.endsWith("/enqueue")), `${what}: a run was started`);
+                assert.ok(cli.stdout + cli.stderr, `${what}: something was said`);
+                for (const [where, text] of Object.entries({ returned, stdout: cli.stdout, stderr: cli.stderr, logs: saved(logDir), queue: saved(slot), home: saved(home) })) {
+                    for (const part of [diff, "PRIVATE-LINE", '"patchBr"', '\\"patchBr']) assert.ok(!text.includes(part), `${what}: ${where} carries ${part}`);
+                }
+            } finally { await box.close(); }
+        }
+    } finally { g.cleanup(); }
+});
+
+const CHANGE = { patch: Buffer.from("diff --git a/x b/x\n"), packed: "cGFja2Vk", sha256: "ab".repeat(32), files: ["x"], deleted: [] };
 
 test("a part with an uncommitted change sends the diff and its hash, may start from an ancestor, and is named after the change", async () => {
     const said = `PATCH ${CHANGE.sha256} applied\n`;
@@ -2564,7 +2601,7 @@ test("a part with an uncommitted change sends the diff and its hash, may start f
     try {
         const r = await attempt(box, dirty);
         assert.deepEqual([r.exit, r.summary], [0, `box part with uncommitted change abababababab on ${SHA}: succeeded; tests 3, pass 3, fail 0, skipped 0`]);
-        assert.deepEqual(JSON.parse(JSON.parse(box.requests[1].body).params), { commit: SHA, only: "core", patch: CHANGE.patch.toString("base64"), patchSha256: CHANGE.sha256 });
+        assert.deepEqual(JSON.parse(JSON.parse(box.requests[1].body).params), { commit: SHA, only: "core", patchBr: CHANGE.packed, patchSha256: CHANGE.sha256 });
         const n = box.requests.length;
         assert.match((await attempt(box, { ...dirty, isAncestor: () => false })).refused, /HEAD or an ancestor/);
         assert.match((await attempt(box, { ...dirty, remoteHeads: () => [HEAD], isAncestor: (_c, _a, b) => b === HEAD && false })).refused, /HEAD or an ancestor/);
@@ -2587,6 +2624,20 @@ test("a part with an uncommitted change sends the diff and its hash, may start f
     }
 });
 
+test("parameters too long for the box to start the job are refused before any request, the names of the tests counted", async () => {
+    const box = await partBox("succeeded", `PATCH ${CHANGE.sha256} applied\n${PART_LOG}`);
+    const send = (packed, only = "core") => attempt(box, { job: "part", only, change: { ...CHANGE, packed }, cleanTree: () => false });
+    const rest = JSON.stringify({ commit: SHA, only: "core", patchBr: "", patchSha256: CHANGE.sha256 }).length, fits = "x".repeat(BOX_PARAMS_MAX_BYTES - 1 - rest);
+    try {
+        assert.match((await send(`${fits}x`)).refused, /over the box's limit/);
+        assert.match((await send(fits, "core panel")).refused, /over the box's limit/);
+        assert.equal(box.requests.length, 0);
+        assert.equal((await send(fits)).exit, 0);
+        assert.equal(JSON.parse(box.requests[1].body).params.length, BOX_PARAMS_MAX_BYTES - 1);
+    } finally { await box.close(); }
+    assert.ok(BOX_PARAMS_MAX_BYTES - CHANGE_MAX_PACKED >= 9_000, "the largest change leaves room for names");
+});
+
 test("the CLI lists the files of a change before it sends it, and refuses the flags anywhere else", async () => {
     const g = makeGitRepo(), box = await partBox("succeeded"), slot = TMP();
     const cli = (...args) => runCli(["run", ...args], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
@@ -2606,7 +2657,8 @@ test("the CLI lists the files of a change before it sends it, and refuses the fl
         assert.match(r.stderr, /sending the change of 2 file\(s\), \d+ bytes; nothing private may be in it:\n {2}file\.txt\n {2}new\.txt\n/);
         assert.equal(r.code, 4, "this box never says it applied the change");
         const sent = JSON.parse(JSON.parse(box.requests.find((x) => x.method === "POST").body).params);
-        assert.match(Buffer.from(sent.patch, "base64").toString(), /\+two[^]*\+new/);
+        assert.deepEqual(Object.keys(sent).sort(), ["commit", "only", "patchBr", "patchSha256"]);
+        assert.match(brotliDecompressSync(Buffer.from(sent.patchBr, "base64")).toString(), /\+two[^]*\+new/);
     } finally { await box.close(); g.cleanup(); }
 });
 

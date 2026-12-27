@@ -1004,6 +1004,13 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    them and the chip keeps a row of its own, which costs a line and covers nothing. */
 .chat.calm .astep-token { display: inline-flex; float: right; }
 .chat.calm .astep-body > .io:has(.r-python > .r-ranfor:last-child) + .astep-token { margin-top: -1.6em; }
+/* THE PULLED-UP CHIP MUST NOT LIE ON THE LINE. The line ends with an unseen item the size of the chip (`@tool:`, the
+   seven characters of a token, then its padding, mark and border). Where it does not fit beside the words it wraps to
+   a line of its own, a little below them, and the chip is pulled up onto that line instead. */
+.chat.calm .astep-body > .io:has(+ .astep-token) .r-python > .r-ranfor:last-child { display: inline-flex; flex-wrap: wrap; row-gap: .5em; }
+.chat.calm .astep-body > .io:has(+ .astep-token) .r-python > .r-ranfor:last-child::after {
+    content: "@tool:0000000"; visibility: hidden; padding-left: 36px; font: normal .878em/1.7 var(--mono);
+}
 
 /* A TABLE'S CONTROLS BELONG TO THE TABLE, so they appear when the pointer is on it instead of holding a row above
    it at all times. UNDER the grid, right-aligned: over it they cover the last row, and the top left is where the
@@ -1435,6 +1442,15 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* The send hint goes at a phone's width: there Enter makes a line and the button sends, so a line explaining the
    keyboard is advice about a keyboard that is not there. */
 .chat.phone .chint { display: none; }
+
+/* The send hint is drawn whole or not at all. Its box is one line high, and words too wide to stand beside the empty
+   item before them wrap under it, out of sight. At a phone's width the box itself goes, so no blank is left before the
+   counts. Every count stays on one line at any width. */
+.chat .chint { display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; }
+.chat .chint::before { content: ""; height: 1lh; }
+.chat .composer-foot { container: composer-foot / inline-size; }
+.chat .composer-foot :is(.rstat, .usage-total, .usage-pct) { white-space: nowrap; }
+@container composer-foot (max-width: 399px) { .chat .composer-foot .chint { display: none; } }
 
 /* THE RULE ABOUT WHAT HIDES. Anything you go LOOKING for stays put; only what belongs to a thing you are reading
    arrives with the pointer. A message's time and copy are the second kind (above); the composer's counters are the
@@ -1899,6 +1915,11 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 .chat-search-date { flex: 0 0 auto; color: var(--fg-faint); font-size: .92em; font-variant-numeric: tabular-nums; }
 .chat-search-more { height: 1px; }
 
+/* The sheet pages (Settings, Tasks, Search, Attention) keep the scrollbar's room on BOTH sides, so their column stays
+   centred whether or not it scrolls. Where a scrollbar takes no room (an overlay bar, the native app) neither side gets
+   any. Not the transcript: narrowed by the second side, an approval card's last button wraps at a phone's width. */
+.chat .view.chat-sheet-scroll { scrollbar-gutter: stable both-edges; }
+
 /* Settings as a sheet: this page's display settings, then the extension's own settings view, in the search page's
    column. A setting is a row: what it is and what it touches on the left, the choice on the right. */
 .chat-settings-body { padding: 0 12px; }
@@ -1920,7 +1941,7 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-set-row.stack .chat-set-label { flex: 0 0 auto; }
 .chat-set-label { flex: 1 1 240px; display: flex; flex-direction: column; gap: 3px; }
 .chat-set-hint { color: var(--fg-faint); font-size: .88em; }
-.chat-set-sample { margin: 4px 12px 0; }
+.chat-set-sample { margin: 4px 12px 0; padding: 0.75em; }
 /* A segmented choice: the options side by side in one pill, the chosen one filled. */
 .chat-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; background: var(--panel); }
 .chat-seg-opt {
@@ -2024,6 +2045,22 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
     .chat-settings-body .set-section > .set-check:has(> input.switch) + .set-check:has(> input.switch) { margin-top: var(--tap); }
 }
 .chat-settings-body .test-btn { padding: 8px 18px; border-radius: 999px; }
+/* A waiting request's answers each on one line, the row wrapping where they do not fit. */
+.chat-settings-body .req-buttons { flex-wrap: wrap; }
+.chat-settings-body .req-buttons .test-btn { white-space: nowrap; }
+/* A server tool's functions are switch rows, set apart. */
+.chat-settings-body .srv-bundle > .srv-fn { margin-top: 10px; }
+/* Under a finger the settings' buttons, its radio rows and a request's tick row are 44px targets. */
+@media (pointer: coarse) {
+    .chat-settings-body :is(.test-btn, .raw-btn, .stepper button, .req-check, .bk-choices > .set-check) { min-height: 44px; }
+    .chat-settings-body .stepper button { min-width: 44px; }
+    .chat-settings-body .req-check { display: flex; align-items: center; gap: 6px; }
+}
+/* The model status card's roles in one column where two would cut the model names. */
+@media (max-width: 500px) {
+    .chat-settings-body .test-grid { grid-template-columns: auto max-content minmax(0, 1fr); }
+    .chat-settings-body .test-row:nth-child(2n) { margin-left: 0; }
+}
 /* THE REMOVE X, thumb-sized. The button is the ROUND click area (--x-hit) and takes only --x-line of its row's height,
    reaching the rest into the row's padding; what is seen on hover and focus is the smaller circle inside it (--x-dot),
    which stays within the row. The gaps under a touch pointer keep two rows' click areas from overlapping. */
