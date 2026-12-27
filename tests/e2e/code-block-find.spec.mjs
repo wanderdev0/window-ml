@@ -144,7 +144,8 @@ async function stillUnderPointer(page, at, label) {
     }
 }
 
-/** A finished run of a Python cell, an exec, its revision, and an answer that embeds the Python cell's code. */
+/** A finished run of a Python cell, an exec, its revision, and an answer that embeds the Python cell's code. With `name`,
+ *  a step of the page's own tool of that name follows, then one of a tool named `sum` with a one-word title. */
 async function toolbarRun({ touch = false, name = "" } = {}) {
     const fake = await startFakeLlm({ model: "fake-model" });
     const site = await startPageServer({});
@@ -155,7 +156,7 @@ async function toolbarRun({ touch = false, name = "" } = {}) {
         { tool: "python_exec", args: { code: PY, mode: "readonly", title: TITLE } },
         { tool: "exec", args: { js: JS, title: TITLE } },
         { tool: "exec", args: { js: JS2, revises: "@tool:exec", changed: "the length" } },
-        ...(name ? [{ tool: name, args: { title: TITLE } }] : []),
+        ...(name ? [{ tool: name, args: { title: TITLE } }, { tool: "sum", args: { title: "Totals" } }] : []),
         { content: "The code:\n\n![the total](@tool:python_exec:in)" },
     ]);
     const page = await ext.context.newPage();
@@ -166,8 +167,8 @@ async function toolbarRun({ touch = false, name = "" } = {}) {
     approveGates(ext, "exec");
     await page.evaluate((name) => {
         window.__done = false;
-        // A tool of the page's own, under `name`, drawn with code as `exec` is.
-        const own = name ? [{ name, description: "Totals the orders.", summary: "Totals the orders.", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [], run: () => "ok", render: () => ({ type: "code", lang: "javascript", text: "orders.total()" }) }] : [];
+        // Tools of the page's own, drawn with code as `exec` is.
+        const own = (name ? [name, "sum"] : []).map((name) => ({ name, description: "Totals the orders.", summary: "Totals the orders.", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [], run: () => "ok", render: () => ({ type: "code", lang: "javascript", text: "orders.total()" }) }));
         window.ml.agent("total it", { approvalRouting: "both", extraTools: [window.ml.pythonTool(), ...own], toolTokens: true }).finally(() => { window.__done = true; });
     }, name);
     await expect.poll(() => page.evaluate(() => window.__done), { timeout: 40_000 }).toBe(true);
@@ -199,6 +200,23 @@ test("the toolbar in the panel is on the switch's row, the diff header or above 
         expect(await covered(frame), "no button over a character").toBe(0);
         await stillUnderPointer(run.page, frame, "panel");
         expect(await covered(frame), "nor with the pointer in the last block").toBe(0);
+
+        // The buttons act on the drawn code, so a view that does not draw it has none of them.
+        const bar = frame.locator(".io-bar").filter({ has: frame.locator(".code-tools") }).first();
+        const io = await bar.elementHandle();
+        const inBar = () => io.evaluate((el) => el.querySelectorAll(".code-tools").length);
+        const pick = (text) => io.evaluate((el, t) => [...el.querySelectorAll(".rr-toggle button")].find((b) => b.textContent === t).click(), text);
+        await pick("raw");
+        await expect.poll(inBar, { message: "no code buttons over the raw text" }).toBe(0);
+        await pick("rendered");
+        await expect.poll(inBar, { message: "back with the rendered code" }).toBe(1);
+
+        const revision = frame.locator(".r-diff").first(), view = (v) => revision.locator(".r-diff-segbtn").filter({ hasText: new RegExp(`^${v}$`) });
+        await view("diff").click();
+        await expect(revision).toHaveAttribute("data-view", "diff");
+        await expect(revision.locator(".r-diff-tools .code-tools"), "none in a diff view").toHaveCount(0);
+        await view("code").click();
+        await expect(revision.locator(".r-diff-tools > .code-tools"), "back with the code").toHaveCount(1);
     } finally { await run.close(); }
 });
 
@@ -341,7 +359,7 @@ test("buttons that wrapped to a row of their own are shown, buttons on the head'
             await chat.goto(`chrome-extension://${run.ext.extensionId}/chat.html`);
             await chat.reload();
             if (!(await chat.locator(".astep.tool, .astreak-head").count())) await chat.locator(".chat-row").first().click();
-            await openSteps(chat, 4);
+            await openSteps(chat, 5);
             await chat.mouse.move(0, 0);
             await sleep(400);
             return toolbars(chat);
@@ -353,7 +371,13 @@ test("buttons that wrapped to a row of their own are shown, buttons on the head'
         expect([mid[0].own, mid[0].opacity], "an ordinary title's wrapped row is drawn").toEqual([true, 1]);
         expect(mid.map((t) => t.opacity), "drawn exactly where it wrapped").toEqual(mid.map((t) => t.own ? 1 : 0));
 
+        // Under 37em the buttons are drawn wherever they are: a title of one word leaves them on the head's line.
+        const slim = await at(520);
+        expect([slim[3].own, slim[3].opacity], "a short title in a narrow step: on the head's line, drawn with no pointer near").toEqual([false, 1]);
+        expect(slim.map((t) => t.opacity), "every step's buttons are drawn").toEqual([1, 1, 1, 1]);
+
         const desk = await at(1280);
+        expect([desk[3].own, desk[3].opacity], "the same title in a wide step waits for the pointer").toEqual([false, 0]);
         expect(desk.slice(0, 2).map((t) => [t.own, t.opacity]), "an ordinary title: on the head's line, hidden until hover").toEqual([[false, 0], [false, 0]]);
         expect([desk[2].own, desk[2].opacity], "a very long name: a row of its own, drawn").toEqual([true, 1]);
         await chat.locator(".astep.tool").nth(2).evaluate((el) => el.scrollIntoView({ block: "center" }));
