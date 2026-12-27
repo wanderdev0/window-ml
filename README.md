@@ -31,7 +31,8 @@ handed a few boring, canonical textbook ideas and told to assemble something fro
 | The agents' own tools | a test queue for the whole machine, code search, merge checks, a benchmark runner, 36 written skills |
 
 The rest of this page is in two parts that should not be confused. [Part 1](#part-1-mildly-curious-observations) is
-what I found mildly curious. [Part 2](#part-2-plumbing-for-old-ideas) is the plumbing, which is most of the lines.
+the mildly curious part: things that were measured. [Part 2](#part-2-plumbing-for-old-ideas) is the plumbing, which is
+most of the lines. Ideas that were asked about and never run are [listed separately](#asked-not-run).
 
 ### Size
 
@@ -55,8 +56,10 @@ throwaway rig, checking an idea is cheap. The samples are small, the tasks are m
 
 ### Models keeping a codebase working that nobody reads
 
-This is the one I find most interesting. Until recently it could not have been tried. There is no orchestration
-framework and no engineer directing the work: the sessions were told to manage themselves and given hints.
+What I find surprising is that it holds together. A systems project of this size is kept working by the models
+themselves, with no orchestration framework and no engineer directing them: they were told to manage themselves and
+given hints. The whole workflow took only nudging and a consumer's feedback, so it could plausibly be added to
+models in post-training, as something they suggest setting up for themselves.
 
 - **How it is arranged.** Several agent sessions run at once, each in its own clone and on one topic, and they message
   each other directly. Some have a role in plain words: a coordinator answers design questions and writes the rulings
@@ -99,6 +102,10 @@ spend ([notebook](notebooks/bench/spend-to-date.ipynb)). Some later sweeps are i
 
 ### Permission as a property of the script
 
+One known limit is the "auto" permission mode the sessions run under, which is a poor security wrapper. The
+higher-level ideas in this wrapper (a permission that is a property of the script, standing rules over a call's
+resolved facts, a described effect enforced as the sandbox) aim at that, among other things.
+
 Here a script written in a subset that can only read and always halts runs without asking, and anything outside it
 goes to a rule or to a person. In JavaScript the evaluator decides as it walks the script. In Python membership is
 decided by running the cell: it is tried inside the restricted mode, and if it is refused, the namespace is left as it
@@ -112,20 +119,6 @@ was, the output is thrown away, and the ordinary permission check takes over.
 | The most common reason for asking, in that replay | `pd.read_csv`, 41 cells |
 
 So in that replay most cells still had to ask. It ran on an older build of the fork, so it says little about today's.
-
-### Asked, not started
-
-- **A context built from chosen frames.** Once every step has an address, a context can be assembled instead of only
-  accumulated. From turns 1 to N, give a fresh window only 1 to N-K, and ask it what it makes of the conclusion the
-  dropped turns produced. Sweeping K should show which turns the conclusion rested on. Dropping a suffix is the sound
-  case; masking a block in the middle is not, because what it led to stays behind. The closest relative I know is
-  [ContextCite](https://github.com/MadryLab/context-cite), which fits a surrogate model to attribute one response to
-  parts of one prompt.
-- **An agent that manages its own context**, collapsing old results to their pointers and expanding them when needed
-  ([notes](docs/spec/AGENT_COMPACTION.md)). The nearest relative of the pointers themselves is
-  [code execution with MCP](https://www.anthropic.com/engineering/code-execution-with-mcp), where intermediate results
-  stay in the execution environment.
-- **Exact arithmetic in a thinking block**, worked out by the engine and spliced into the output.
 
 ## Part 2: plumbing for old ideas
 
@@ -150,6 +143,24 @@ an inventory of glue, and none of it is the point.
 Permission is also a matter of where a call comes from. A page can use `window.ml` only once its site is approved, and
 the background worker decides that from the sender, never from what the page says ([rules](docs/dev/site-access.md)).
 
+### What exists only to get around the platform
+
+A good part of the plumbing serves no idea in the table. It is there because a browser extension is allowed very
+little, and each limit was met with another process, document or route:
+
+- A page cannot call a model server on another origin, so every request goes page, content script, background worker,
+  server, and back ([architecture](docs/dev/architecture.md)).
+- The browser ends the background worker after about 30 seconds idle, and its memory with it. Anything a run depends
+  on is therefore declared, stored and read back ([state](docs/dev/state.md)).
+- The worker has no DOM and no long-lived worker of its own, so a hidden offscreen document hosts the PDF reader and
+  the SQLite archive ([archive](docs/dev/archive.md)).
+- The browser has no Python, so CPython is compiled to WebAssembly, from a fork, and shipped with its packages
+  ([build](docs/dev/pyodide-build.md)).
+- The browser cannot start a process, so a native program is installed beside it and started over a port, and the
+  operating system's sandbox is driven from there ([shell](docs/dev/shell.md)).
+- A script the page must not see or alter runs in an isolated world, in places through the debugger's protocol
+  ([site access](docs/dev/site-access.md)).
+
 ### Glue for the glue
 
 Several agents changing one codebase on one laptop needed plumbing of their own:
@@ -169,6 +180,22 @@ breaking the rest of the glue while they add the next piece.
 
 There is a lot of code here because code got cheap, not because building it was the aim. Expect it to be uneven and
 unstable. It is disposable scaffolding; don't borrow it for anything serious.
+
+## Asked, not run
+
+These are ideas, not observations: nothing below has been run.
+
+- **A context built from chosen frames.** Once every step has an address, a context can be assembled instead of only
+  accumulated. From turns 1 to N, give a fresh window only 1 to N-K, and ask it what it makes of the conclusion the
+  dropped turns produced. Sweeping K should show which turns the conclusion rested on. Dropping a suffix is the sound
+  case; masking a block in the middle is not, because what it led to stays behind. The closest relative I know is
+  [ContextCite](https://github.com/MadryLab/context-cite), which fits a surrogate model to attribute one response to
+  parts of one prompt.
+- **An agent that manages its own context**, collapsing old results to their pointers and expanding them when needed
+  ([notes](docs/spec/AGENT_COMPACTION.md)). The nearest relative of the pointers themselves is
+  [code execution with MCP](https://www.anthropic.com/engineering/code-execution-with-mcp), where intermediate results
+  stay in the execution environment.
+- **Exact arithmetic in a thinking block**, worked out by the engine and spliced into the output.
 
 ## If you run it
 
