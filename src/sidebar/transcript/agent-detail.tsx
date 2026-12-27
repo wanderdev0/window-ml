@@ -71,7 +71,7 @@ import { groupTurns } from "../debug-reducer";
 import { EarlierInThread, tail } from "./transcript-window";
 import type { AgentTurnGroup } from "../debug-reducer";
 import { ApprovalRow, acceptWait, approvalWords } from "./approval-row";
-import { AnswerScope, answersHere } from "./answer-scope";
+import { AnswerScope, answersHere, mayAnswerNow } from "./answer-scope";
 import { unseenRules } from "../card/rule-seen";
 import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
 import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
@@ -555,7 +555,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // `decided` clears `awaiting` in the same render, so the body unmounted in one tick and a card you had just
     // been reading became a one-line row with no motion between the two. You are not told where it went.
     const decide = (ok: boolean, persist = false, feedback?: string) => {
-        if (ok && unseenRules(ruleGate, st.renderIn)) return;
+        if (!mayAnswerNow(hash) || (ok && unseenRules(ruleGate, st.renderIn))) return;
         setDecided(true);
         // `fading` keeps the GATE CARD mounted for the same beat. It is the biggest thing on the step and it is
         // what you were looking at, so animating only the body left the card itself blinking out. A flag of its
