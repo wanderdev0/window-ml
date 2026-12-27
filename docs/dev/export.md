@@ -68,6 +68,9 @@ neither a numbered item's start nor a `www.` address. Such a value makes no mark
 its span apart. Every other value gets a code block of its own, in both exports, so a value such as `a[0]` or `{"a":1}`
 leaves its sentence.
 
+A formula is typeset only when it is short and defines no command; otherwise its source is shown. `src/sidebar/typeset.ts`
+holds that rule and is the only caller of KaTeX, for the sidebar, the chat page, the phone app and the print document.
+
 A cited formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own. It is typeset only
 when every character is printable ASCII, so `x − y` with a typographic minus is shown as code. And one that Markdown
 could read as something else is a code block too (`citedMath`): it holds a character Markdown acts on, an address, a
