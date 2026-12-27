@@ -4,7 +4,7 @@
 // The answer is DISPLAY ONLY. Wherever the source and the records cannot decide, it claims less: "may" rather than "sure",
 // `incomplete` rather than a whole list, no site rather than a guess. A missing record means unknown, never "no definition".
 
-import { pythonLanguage } from "@codemirror/lang-python";
+import { parser } from "@lezer/python";
 
 /** What a cell's run recorded about its namespace, the part the source cannot tell. */
 export interface CellNames {
@@ -64,7 +64,7 @@ const MAX_RECORDED_NAME = 120;
 // state: fixed
 const DYNAMIC = new Set(["exec", "eval", "globals", "locals", "vars"]);
 
-type Node = ReturnType<typeof pythonLanguage.parser.parse>["topNode"];
+type Node = ReturnType<typeof parser.parse>["topNode"];
 type Span = readonly [from: number, to: number];
 
 interface Scope {
@@ -151,7 +151,7 @@ function analyse(source: string): Analysis | null {
     if (source.length > DEFINITION_LIMITS.cellChars) return null;
     const lineStarts = [0];
     for (const m of source.matchAll(/\r\n|\r|\n/g)) lineStarts.push(m.index + m[0].length);
-    const tree = pythonLanguage.parser.parse(source);
+    const tree = parser.parse(source);
     // The whole tree first: a repaired tree anywhere, or one past a bound, and the cell is not read at all.
     let nodes = 0;
     let depth = 0;
