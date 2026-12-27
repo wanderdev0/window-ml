@@ -320,7 +320,7 @@ test("opening a chat, switching to one and paging back in play no entrance anima
             if (asked) events.push(ev({ kind: "agent-task-ask", ask: { id: "a000000000000000000000001", kind: "sh", state: "pending", raisedAt: now, expiresAt: now + 300_000,
                 task: { id: "t1", step: 1, localStep: 1, seq: 1, detachedAt: now }, facts: { argv: ["git", "status"], program: { path: "/usr/bin/git", inRoot: false }, cwd: { path: "/w/proj", inRoot: true },
                     env: { set: [], free: true }, secrets: [], paths: [], repoConfigRunsCode: false, effects: "unknown", described: false, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" } } }, n + 2));
-            globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash }, kind: "agent", status: last?.awaitingApproval ? "waiting" : "done", createdTs: now, lastTs: now, pendingApprovals: last?.awaitingApproval ? 1 : 0, saved: true, title: hash, task: "read the page", model: "qwen3:32b" }, events);
+            globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash }, kind: "agent", status: last?.awaitingApproval ? "waiting" : asked ? "running" : "done", createdTs: now, lastTs: now, pendingApprovals: last?.awaitingApproval ? 1 : 0, saved: true, title: hash, task: "read the page", model: "qwen3:32b" }, events);
         };
         add("aaaa1111", 70);
         add("bbbb2222", 3, { pending: true, awaitingApproval: true });
