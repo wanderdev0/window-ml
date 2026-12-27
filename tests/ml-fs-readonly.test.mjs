@@ -10,6 +10,7 @@ import { FS_READONLY_METHODS, FS_READONLY_ROOTS } from "../src/readonly-exec/pol
 import { surveyFs } from "../src/sw/sw-fs-survey.ts";
 import { fsOver } from "./ml-fs-harness.mjs";
 import { runOn } from "./isolated-harness.mjs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 const FILES = [{ handle: "h1", name: "notes.txt", bytes: "alpha\nbeta\n" }, { handle: "h2", name: "data.csv", bytes: "a,b\n1,2\n" }];
@@ -179,6 +180,22 @@ test("a script that only reads files raises no card, and its channel is closed; 
     assert.deepEqual([keys.size, r.msgs.filter((m) => m.type === "FS_END").length], [2, 2], "one channel a script, each closed");
     const w = await runs([`await ml.fs.writeFile("/files/agent/a.txt", "x"); return 1;`, `return (await ml.fs.readFile("${NOTES}")).length;`]);
     assert.deepEqual([w.state.cards, w.msgs.filter((m) => m.type === "FS_CALL").length], [2, 0]);
+});
+
+test("each read the contract names as free is answered with no card, and readFile without an encoding asks", HT, async () => {
+    const free = {
+        readFile: `(await ml.fs.readFile("${NOTES}", "utf8")).length > 0`, readdir: `(await ml.fs.readdir("/files/attached")).length > 0`,
+        stat: `(await ml.fs.stat("${NOTES}")).isFile()`, access: `(await ml.fs.access("${NOTES}")) === undefined`,
+        realpath: `(await ml.fs.realpath("${NOTES}")) === "${NOTES}"`, statfs: `(await ml.fs.statfs("/files")).bsize > 0`,
+    };
+    // The members come from the text itself, so one it gains or loses has to be answered for here.
+    const said = readFileSync(new URL("../src/contract.ts", import.meta.url), "utf8").match(/script that only reads \(([^)]*)\) needs no/)[1];
+    assert.deepEqual([...said.matchAll(/`(\w+)`/g)].map((m) => m[1]), Object.keys(free));
+    const r = await runs(Object.values(free).map((js) => `return ${js};`));
+    assert.deepEqual(r.results.map((x) => /true/.test(x)), Object.keys(free).map(() => true), JSON.stringify(r.results));
+    assert.equal(r.state.cards, 0);
+    const bytes = await runs([`return (await ml.fs.readFile("${NOTES}")).length;`]);
+    assert.equal(bytes.state.cards, 1);
 });
 
 test("a registered secret in a file reaches a survey masked, split over two ranges or not", HT, async () => {
