@@ -84,3 +84,32 @@ test("the rows a search answered are remembered, so an archived one can be broug
     await ask("something else entirely");
     assert.equal(bridge.memory.row(key), undefined);
 });
+
+// --- what the search says of the devices it did not hear from ---
+
+test("a device left out is named above the results, and the empty list's words no longer speak for it", async () => {
+    const { ask } = await rig();
+    const said = (await ask("nothing here matches this at all")).at(-1);
+    assert.ok(said.notes.some((n) => /is offline, so its older sessions are missing here\.$/.test(n)), JSON.stringify(said.notes));
+    assert.equal(said.empty, "Nothing matches “nothing here matches this at all”.");
+});
+
+test("with no device that could be asked, or none that answered, the list says nothing matches nowhere", async () => {
+    const offline = await rig();
+    await offline.bridge.handle({ type: "search", id: "o", query: "fare", runtime: "old-mac" });
+    assert.equal(offline.out.at(-1).empty, "");
+    assert.equal(offline.out.at(-1).notes.length, 1);
+
+    const failing = await rig();
+    failing.store.send = async () => ({ ok: false, error: "gone" });
+    const last = (await failing.ask("nothing here matches this at all")).at(-1);
+    assert.equal(last.empty, "");
+    assert.ok(last.notes.some((n) => / could not answer, so its older sessions are missing here\.$/.test(n)), JSON.stringify(last.notes));
+});
+
+test("with every device heard from, a search says nothing of its own", async () => {
+    const { ask } = await rig();
+    const last = (await ask("")).at(-1);
+    assert.equal("notes" in last, false);
+    assert.equal("empty" in last, false);
+});
