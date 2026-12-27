@@ -25,7 +25,7 @@ globalThis.chrome = {
     },
 };
 const { _setRegistryForTest, _coldRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
-const { forModel, forPerson, forLive, forStored, maskSource } = await import("../src/sw/sw-scrub.ts");
+const { forModel, forPerson, forLive, forStored, maskSource, cutSnapshot, forModelMessages } = await import("../src/sw/sw-scrub.ts");
 const { TokenStore, derefPipe } = await import("../src/pointers/token-pipe.ts");
 const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
 const { fetchTool } = await import("../src/ml/ml-tool-factories.ts");
@@ -57,6 +57,9 @@ async function unreadable(f) {
     _coldRegistryForTest();
     try { return await f(); } finally { chrome.storage.local.get = real; register(); }
 }
+
+/** Past the reader's cap of 24,000 characters. */
+const FETCH_ASK_CAP = 24100;
 
 /** A body holding the value on one line among filler, `n` filler lines in all. */
 const bodyWith = (value = VALUE, n = 3) => `first line\nthe key is ${value} here\n${"filler\n".repeat(n)}`;
@@ -489,6 +492,19 @@ test("fetch_url, unpiped past its preview: secrets that cannot be read fail the 
     assert.equal(r.text, FAILED);
     assert.equal(r.out.textChars, undefined, "no length, so no cut line");
     assert.deepEqual(r.kept, [], "the value store was given nothing");
+});
+
+test("fetch_url: secrets that cannot be read give a clip no cut, and what it kept never leaves: the failure sentence for the asking model, no request to the reader", T, async () => {
+    const body = `${"X".repeat(590)}${VALUE}${"X".repeat(FETCH_ASK_CAP)}`;
+    await unreadable(async () => {
+        assert.equal(await cutSnapshot(), null, "control: no cut to give the tool");
+        const shown = await fetchRun(body, { schema: true });
+        assert.ok(shown.text.includes("isn't JSON") && shown.text.includes("[first 600 of"), "control: clipped at the cap");
+        assert.equal((await forModel(shown.text)).text, FAILED);
+        const { asked } = await fetchRun(body, { ask: "what is it?" });
+        assert.ok(asked[0]?.includes("XXXX"), "control: the reader was to be asked over the body");
+        await assert.rejects(forModelMessages([{ role: "user", content: asked[0] }]), (e) => !leaks(e.message) && /was not sent/.test(e.message));
+    });
 });
 
 // --- the worker wires both: the built worker, a run whose model pipes a page holding a registered value ---

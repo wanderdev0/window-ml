@@ -2000,6 +2000,8 @@ A run's waiting task asks are ONE container at the bottom of the run, not a list
   - A pointer press must begin and end on the same button, both while the answers are open. A keyboard press is on the
     button it belongs to and waits for the same hold.
   - The person's own move (previous, next, the arrow keys, a swipe) starts no hold.
+  - The corner card's own answer row and its keys are under the same hold. A card that takes the focus answers a key only
+    after the person has acted in it. A card does not take the focus from a field the person is typing in.
   - While a card waits and the view follows its bottom, the follow lands in the frame that grew instead of gliding, so the
     card keeps its place and its answers stay open while an answer streams.
 - Each card shows its time left from its own `expiresAt`, with one timer per deck; never negative, never "0 s left"
