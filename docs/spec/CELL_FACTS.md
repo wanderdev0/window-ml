@@ -158,6 +158,18 @@ object above: the step keeps it as its own `names`, and no page and no model is 
   kernel's namespace holds now, not which cell set it. A model runs a cell again, out of order or refused, so this records
   what each run set, and the source says where in the cell.
 
+## Where the refusal is
+
+A cell that asks because it is outside the read-only dialect records where the refused code is, on the step's `askWhy`: `at?: { line, col?, endLine?, endCol? }`. It is the one record of it, for both languages: the approval card marks it in the code, and `ml.current.meta.askedLine` is its `line`.
+
+- **Counting** is `AskSite`'s: lines from 1, columns from 0 in UTF-16 units, the end exclusive, in the cell's own text as the model wrote it. `col`, `endLine` and `endCol` come all three or not at all. Python gives all four numbers or no `at`; JavaScript gives the line alone until its evaluator records columns.
+- **Set from the refusal itself**, by the checker or the evaluator that refused, never by the cell or a page: a cell evaluated in the page has no `at`, as it has no `why.name`. The worker checks it against its own copy of the code and drops it when the line is past the code's end, a column is past its line, or the end is not after the start. A surface checks the shape again, since a stored event or one from a hub can carry anything.
+- **Absent means unknown**, and nothing is drawn or guessed. There is none for a refusal with no place in the cell: a memory cap, a refusal that library code caught, a value judged after the run, a cell that asks because an earlier one ran outside the dialect, an undo that did not replay. A refusal by a step budget, a depth limit or a size cap has none either, in both languages: the place where the count ran out is not what used it up.
+- **No decision reads it**: no verdict, hold, policy or routing.
+- **On the card** the code stays whole and unchanged. A span is marked as an error is in an editor, with a mark of its own, apart from the one that shows where a running cell is stopped (`StepAsk`). A line alone is tinted. A masked secret inside the span is drawn as the card masks it, and where the masked text no longer has the span's columns the line is tinted instead.
+- **In an editor.** VS Code underlines the range that fails, and the card does the same. The difference: this marks a refusal, made before the code ran or at the step that was refused, and is no diagnostic that updates while someone types; and a line alone is tinted when there are no columns.
+- **In the exports.** The JSON export carries `askWhy.at` as stored, after the same shape check, and the Markdown export gives its line beside the reason the call asked. The position of a nested ask (`AskSite`) is in neither, because no model reads that one.
+
 ## Half 2: the offline classifier
 
 **Built** (taxonomy 1; this table and `labels.json` agree): [notebooks/cell-labels/](../../notebooks/cell-labels/README.md), first used in

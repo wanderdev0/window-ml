@@ -42,6 +42,7 @@ import { eventsFrom } from "../resource/model-stats";
 import type { ResourceEvent } from "../../resource/resource-timeline";
 import { isTurn } from "../../session/deleted-slot";
 import { count, subTallies } from "../../session/sub-tallies";
+import { refusedAtOf, whyWithPlace } from "../../refused-at";
 
 /** Epoch ms → ISO 8601. Invalid/absent stamps are dropped rather than exported as an
  *  epoch-zero date, which would read as a real 1970 timestamp to a consumer. */
@@ -109,7 +110,7 @@ function stepToJson(st: AgentStep): ExportStep {
 
         approval: st.approval,
         grants: st.grants?.length ? st.grants : undefined,
-        askWhy: st.askWhy,
+        askWhy: st.askWhy ? whyWithPlace(st.askWhy, refusedAtOf) : undefined,
         usesNames: st.usesNames,
         reused: st.reused?.length ? st.reused : undefined,
         resumeResult: st.resumeResult ? true : undefined,
