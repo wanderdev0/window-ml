@@ -120,8 +120,8 @@ object above, and today it stops at the offscreen document: no step, export, pag
 - **What it is.** `set` lists the names that are new or hold another object; `gone` the names the cell removed. Objects
   are compared by identity, so a name set again to the same object (`x = x`, a small integer set to itself) is not listed, and a
   change inside an object (`xs.append(1)`) is not either. Names that start with `_`, and `result`, are never listed.
-- **Absent means unknown**: a refused inside try, a call of no run, a cell whose worker was killed, and a namespace of more than
-  20,000 names have none. It is never partial without saying so: at most 128 names and 4,096 characters, no name over
+- **Absent means unknown**: a cell the dialect refused to run without asking (its approved run, if there is one, has its
+  own record), a call of no run, a cell whose worker was killed, and a namespace of more than 20,000 names have none. It is never partial without saying so: at most 128 names and 4,096 characters, no name over
   120 characters, the rest counted in `cut`.
 - **Names from the source only.** A changed name that does not occur in the cell's source as a word (`globals()[k] = v`)
   is counted in `others` and never written down, so a name built from data is not recorded.
