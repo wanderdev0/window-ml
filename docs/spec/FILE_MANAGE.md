@@ -318,7 +318,8 @@ order of a delete"); the record's `by` is the run. A cited file goes too, as for
 **A second judgement at the commit.** A delete is judged when the call is made and again directly before the journal
 entry is written, in the task that starts that write, with a fresh `now`, the rows as stored then and the facts resolved
 again. Python and `ml.fs` commit each removal on its own, so a cell that removes many files gets both judgements for each:
-once a bound passes, the rest are refused and what is already gone stays gone. A removed `files-edit` row is seen the same
+once a bound passes, the rest are refused and what is already gone stays gone. A cell's removals are not one
+transaction, as a notebook cell's side effects are not; the refusal says how many files this call had already deleted. A removed `files-edit` row is seen the same
 way. This is for `files-edit` only; [`POLICIES.md`](POLICIES.md) ("A call already running is not stopped by a removal")
 stays as written for every other consumer. The check sits below every caller, in the one function that deletes for a run,
 so no path to a delete goes round it.
@@ -329,8 +330,8 @@ the one exception to "an `ask` asks" ([`POLICIES.md`](POLICIES.md)). So does a b
 says so on the row (literal below).
 
 **Not grantable**, whatever the script says: a hidden path stays hidden and undeletable, and is refused with the words
-for a path that is not there; a file of a mounted folder is refused in this version. While privacy mode covers the
-session's tab no `files-edit` grant holds.
+for a path that is not there; a file of a mounted folder is refused in this version. While privacy mode covers the run
+no `files-edit` grant holds ([`PRIVACY_MODE.md`](PRIVACY_MODE.md), "Over-cover").
 
 **What the model is told.** Only while a grant holds for its run, `ml.current.policies` carries one line per grant
 (literal below), with the bound in absolute time with its zone, in `ml.current`'s form. The one place the model learns
@@ -463,6 +464,7 @@ reason it is worth doing: on a mounted folder the person can use their own file 
   c.now with a UTC time.`, and the fields listed for `when` gain ` Files-edit: op, path, exists, referenced, attachedAt,
   size, lastRead.` No change to agent_api_docs.
 - The refusal of a delete no grant allows: `No grant allows delete on <path> now; attached/ is otherwise read-only.`
+  After earlier deletes by the same call it adds ` This call had already deleted <n> attached files.` (`1 attached file.`).
 - The refusal of any other operation: `<op> is not available under attached/; only a delete can be granted there.`
 - `propose_policy`'s refusals, each once per call: a rule that can only match other operations, `Error: this rule covers no delete, and
   only a delete can be granted under attached/. It is not proposed.`; a session with no attached file, `Error: this session

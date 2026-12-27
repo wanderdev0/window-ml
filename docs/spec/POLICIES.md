@@ -386,7 +386,8 @@ session summary's Access tab (`SESSION_SUMMARY.md`); this section is the worker'
   one row per consumer that has a policy), `global`, or `session`. `entry` is the policy's `id`, `label`, `source`, `effect`,
   `origin`, `created` and why it broke. NOTHING ELSE: the row type has no field for a value, a call's arguments or a result,
   so a consumer whose policies talk about files shows PATHS and nothing a file held.
-- **The layers never change a verdict.** For the consumers that exist (`fetch`, `sh`, `act`), `judgeCall` takes the strictest
+- **The layers never change a verdict.** Of the seven consumers (`fetch`, `sh`, `act`, `setting`, `files`, `page` and
+  `files-edit`), `files` is a hiding rule and never judged here. For the others `judgeCall` takes the strictest
   effect across every scope (`deny`, then `ask`, then `allow`), so a session `allow` does not override a global `deny`.
   `overrides` follows that order: a row beats the rows of the same consumer with a weaker effect, on a call both match; equal
   effects override nothing. `wins` is true when no row of the consumer beats it. The layer only decides which of two rows of the
