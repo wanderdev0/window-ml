@@ -48,17 +48,56 @@ export function pointerEnd(src: string, at: number): number | null {
     return REF.test(src) ? REF.lastIndex : null;
 }
 
-/** Is `/` at this offset starting a REGEX literal rather than a division? Decided by the previous
- *  significant character, which is the standard heuristic and wrong only for cases that do not arise here
- *  (`a++ /re/`). Getting it wrong would only mean skipping, or not skipping, a region — and a pointer inside
- *  a regex literal is not a thing anyone writes. */
-function regexAllowed(src: string, i: number): boolean {
-    for (let j = i - 1; j >= 0; j--) {
-        const c = src[j];
-        if (/\s/.test(c)) continue;
-        return "([{;,=:!&|?+-*%~^<>".includes(c);
+/** Words after which an expression begins, so a `/` starts a regex literal. */
+const BEFORE_EXPRESSION = new Set(["return", "typeof", "instanceof", "in", "void", "delete", "throw", "new", "case", "do", "else", "await", "yield"]);
+/** Words whose parenthesis is a head, with a statement after it: `if (x) /re/.test(s)`. */
+const HEADS = new Set(["if", "while", "for", "with"]);
+const WORD = /[\p{ID_Continue}$\u200c\u200d]+/uy;
+
+/**
+ * What the code before a `/` ends in, which decides whether it starts a regex literal or divides. Fed each token of the
+ * code in turn, comments and spacing left out. Where only a parser could tell, it answers division.
+ */
+class Before {
+    /** The last token: a punctuator, a word, or "value" for a literal. Empty at the start. */
+    private last = "";
+    /** Whether the last token ends a value, so a `/` after it divides. */
+    private value = false;
+    /** For each open parenthesis, whether it is the head of an `if`, `while`, `for` or `with`. */
+    private readonly heads: boolean[] = [];
+
+    /** Whether a `/` here starts a regex literal. */
+    get regex(): boolean { return !this.value && (this.last === "" || BEFORE_EXPRESSION.has(this.last) || "([{;,=:!&|?+-*%~^<>)}".includes(this.last)); }
+
+    /** A string, a template, a regex or an expanded pointer. */
+    literal(): void { this.last = "value"; this.value = true; }
+
+    word(w: string): void {
+        // `a.return / 2` reads a property.
+        const property = this.last === ".";
+        this.last = property ? "value" : w;
+        this.value = property || !BEFORE_EXPRESSION.has(w);
     }
-    return true;
+
+    /** Whether a `{` here opens a block rather than an object: a statement stands before it, or a head. */
+    get block(): boolean { return ["", ";", ")", "{", "}", "else", "do", "try", "finally"].includes(this.last); }
+
+    /**
+     * One character of punctuation.
+     * @param c the character
+     * @param block for a `}`, whether it closes a block
+     */
+    punctuator(c: string, block = false): void {
+        // `a++ / 2` divides: after a value, `++` and `--` leave one.
+        if ((c === "+" || c === "-") && this.last === c && this.wasValue) { this.literal(); return; }
+        this.wasValue = this.value;
+        if (c === "(") this.heads.push(HEADS.has(this.last));
+        this.value = c === ")" ? !this.heads.pop() : c === "}" ? !block : c === "]";
+        this.last = c;
+    }
+
+    /** Whether a value stood before the last punctuator. */
+    private wasValue = false;
 }
 
 /**
@@ -88,8 +127,10 @@ export function expandPointers(src: string): ExpandResult {
 
     let out = "";
     const expansions: PointerExpansion[] = [];
-    // Template-literal nesting: `${` pushes back into code, and the matching `}` returns to the template.
-    const stack: ("template")[] = [];
+    // What each open brace is: `${` pushes back into code and its own `}` returns to the template, so an object or a
+    // block inside it has to be counted too.
+    const stack: ("template" | "block" | "object")[] = [];
+    const before = new Before();
     let i = 0;
     while (i < src.length) {
         const c = src[i];
@@ -105,7 +146,7 @@ export function expandPointers(src: string): ExpandResult {
             out += src.slice(i, end); i = end; continue;
         }
         // --- regex literal ---
-        if (c === "/" && regexAllowed(src, i)) {
+        if (c === "/" && before.regex) {
             let j = i + 1, cls = false, closed = false;
             for (; j < src.length; j++) {
                 const d = src[j];
@@ -115,7 +156,7 @@ export function expandPointers(src: string): ExpandResult {
                 else if (d === "/" && !cls) { closed = true; break; }
                 else if (d === "\n") break;
             }
-            if (closed) { out += src.slice(i, j + 1); i = j + 1; continue; }
+            if (closed) { out += src.slice(i, j + 1); i = j + 1; before.literal(); continue; }
             // Unterminated → it was division after all; fall through and treat as ordinary code.
         }
         // --- quoted strings ---
@@ -125,7 +166,7 @@ export function expandPointers(src: string): ExpandResult {
                 if (src[j] === "\\") { j++; continue; }
                 if (src[j] === c || src[j] === "\n") break;
             }
-            out += src.slice(i, Math.min(j + 1, src.length)); i = j + 1; continue;
+            out += src.slice(i, Math.min(j + 1, src.length)); i = j + 1; before.literal(); continue;
         }
         // --- template literals, which re-enter CODE inside ${ } ---
         if (c === "`") {
@@ -133,22 +174,22 @@ export function expandPointers(src: string): ExpandResult {
             out += "`";
             for (; j < src.length; j++) {
                 if (src[j] === "\\") { out += src.slice(j, j + 2); j++; continue; }
-                if (src[j] === "`") { out += "`"; j++; break; }
-                if (src[j] === "$" && src[j + 1] === "{") { out += "${"; j += 2; stack.push("template"); break; }
+                if (src[j] === "`") { out += "`"; j++; before.literal(); break; }
+                if (src[j] === "$" && src[j + 1] === "{") { out += "${"; j += 2; stack.push("template"); before.punctuator("{"); break; }
                 out += src[j];
             }
             i = j;
             continue;
         }
-        if (c === "}" && stack.length) {
+        if (c === "}" && stack.at(-1) === "template") {
             // Back into the template that opened this `${`.
             stack.pop();
             out += "}";
             let j = i + 1;
             for (; j < src.length; j++) {
                 if (src[j] === "\\") { out += src.slice(j, j + 2); j++; continue; }
-                if (src[j] === "`") { out += "`"; j++; break; }
-                if (src[j] === "$" && src[j + 1] === "{") { out += "${"; j += 2; stack.push("template"); break; }
+                if (src[j] === "`") { out += "`"; j++; before.literal(); break; }
+                if (src[j] === "$" && src[j + 1] === "{") { out += "${"; j += 2; stack.push("template"); before.punctuator("{"); break; }
                 out += src[j];
             }
             i = j;
@@ -163,9 +204,20 @@ export function expandPointers(src: string): ExpandResult {
                 out += `ml.dereference(${JSON.stringify(m[0])})`;
                 expansions.push({ start, end: out.length, from: m[0] });
                 i += m[0].length;
+                before.literal();
                 continue;
             }
         }
+        // --- ordinary code, a word at a time ---
+        WORD.lastIndex = i;
+        const word = WORD.exec(src)?.[0];
+        if (word) {
+            before.word(word);
+            out += word; i += word.length;
+            continue;
+        }
+        if (c === "{") stack.push(before.block ? "block" : "object");
+        if (!/\s/.test(c)) before.punctuator(c, c === "}" && stack.pop() === "block");
         out += c; i++;
     }
     return { code: out, expansions };

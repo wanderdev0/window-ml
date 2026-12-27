@@ -76,6 +76,58 @@ test("division is not mistaken for a regex", () => {
         `const r = a / b; const v = ml.dereference("@tool:python_exec");`);
 });
 
+/* ------------------------- where a pointer is code, held to a real parser ------------------------- */
+
+const PTR = `@tool:${ID}`, NAME = "P".repeat(PTR.length);
+/** Where a script's pointers are code, as acorn reads it: each stands as a name of the same length, and the names are its answer. */
+const codePlaces = (src) => {
+    const at = [];
+    const walk = (n) => {
+        if (!n || typeof n !== "object") return;
+        if (n.type === "Identifier" && n.name === NAME) at.push(n.start);
+        for (const k in n) if (k !== "loc") walk(n[k]);
+    };
+    walk(acorn.parse(src.replaceAll(PTR, NAME), { ecmaVersion: "latest", allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true }));
+    return [...new Set(at)].sort((a, b) => a - b);
+};
+/** The same places, as the macro expanded them. */
+const expandedPlaces = (src) => {
+    let shift = 0;
+    return expandPointers(src).expansions.map((e) => { const at = e.start - shift; shift += e.end - e.start - e.from.length; return at; });
+};
+const agrees = (src) => assert.deepEqual(expandedPlaces(src), codePlaces(src), src);
+
+test("a regex literal is told from a division after every kind of code", () => {
+    // What stands before the `/`, and whether a statement or a value follows there.
+    const regex = ["", "return ", "typeof ", "void ", "throw ", "await ", "x in ", "x instanceof ", "if (x) ", "if (f(x)) ", "while (x) ", "for (;;) ", "with (x) ", "if (x) y(); else ",
+        "x = ", "f(", "[", "x && ", "x ? ", "!", "x + ", "x => ", "{ } ", "if (x) { } ", "if (x) { y = {}; } ", "for (const a of b) { } ", "a++; "];
+    const value = ["a ", "f(x) ", "(x) ", "a[0] ", "1 ", "1.5 ", '"s" ', "`t` ", "x.return ", "x.if(y) ", "x = {} ", "x = { a: {} } ", "x = [{}] ", "a++ ", "a-- ", "/r/ ", "/r/g.lastIndex ", `${PTR} `, "x.in ", "`${ {} }` ", "this "];
+    const close = (s) => (s.endsWith("(") ? ")" : s.endsWith("[") ? "]" : s.endsWith("? ") ? " : 0" : "");
+    for (const s of regex) agrees(`${s}/${PTR}/.test(s)${close(s)}; f(${PTR});`);
+    for (const s of value) {
+        agrees(`${s}/ ${PTR} / 2; f(${PTR});`);
+        agrees(`${s}/ 2; f("/ ${PTR}"); ${PTR};`);
+    }
+    // acorn takes the `/` here for a regex; `x?.in` is a property, so it divides.
+    assert.deepEqual(expandedPlaces(`x?.in / ${PTR} / 2`), [8]);
+});
+
+test("a comment between a value and its `/` changes nothing", () => {
+    for (const s of ["a /* c */ ", "a // c\n", "f(x) /* ( */ "]) agrees(`${s}/ ${PTR} / 2`);
+    for (const s of ["return /* a */ ", "if (x) // a\n"]) agrees(`${s}/${PTR}/.test(s)`);
+});
+
+test("an object or a block inside ${…} does not end it", () => {
+    for (const s of [
+        `\`\${ {a:1} + \`${PTR}\` } ${PTR}\`; ${PTR}`,
+        `\`\${ f({ a: { b: ${PTR} } }) } ${PTR}\``,
+        `\`\${ xs.map((x) => { return x + ${PTR}; }) } ${PTR}\`; f(${PTR})`,
+        `\`\${ \`\${ {a:${PTR}} } ${PTR}\` } ${PTR}\``,
+        `if (x) { y = \`\${z} ${PTR}\`; } ${PTR}`,
+        `/* } */ \`\${ "}" + ${PTR} } ${PTR}\``,
+    ]) agrees(s);
+});
+
 /* ------------------------- the bookkeeping ------------------------- */
 
 test("source with no pointer is returned UNCHANGED and untouched", () => {
