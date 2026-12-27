@@ -105,7 +105,7 @@ export function SearchScreen() {
                 onEndReachedThreshold={0.6}
                 // Above the results: what they are missing, in the page's own words.
                 ListHeaderComponent={said.notes?.length ? (
-                    <View style={s.notes}>{said.notes.map((n) => <Text key={n} style={[s.note, { color: p.fgDim }]}>{n}</Text>)}</View>
+                    <View style={s.notes}>{said.notes.map((n, i) => <Text key={i} style={[s.note, { color: p.fgDim }]}>{n}</Text>)}</View>
                 ) : null}
                 ListEmptyComponent={busy || said.empty === "" ? null : (
                     <Text style={[s.empty, { color: p.fgDim }]}>

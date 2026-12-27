@@ -57,7 +57,8 @@ export function searchBridge(store: ChatStore, post: (m: ToNative) => void): {
     const said = (s: Search): { notes?: string[]; empty?: string } => {
         const q = s.query.toLowerCase();
         const skipped = store.runtimes.value.filter((rt) => (s.runtime ? rt.id === s.runtime : !!q) && !(rt.online && mayCommand(rt, q ? "sessions.search" : "sessions.list")));
-        const failed = store.runtimes.value.filter((rt) => s.failed.has(rt.id));
+        // A device that failed and is left out by now is named once, as left out.
+        const failed = store.runtimes.value.filter((rt) => s.failed.has(rt.id) && !skipped.includes(rt));
         const notes = [
             ...failed.map((rt) => `${rt.name} ${COULD_NOT_ANSWER}`),
             ...leftOutLines(skipped.map((rt) => ({ name: rt.name, offline: !rt.online }))).map(lineText),
@@ -65,7 +66,7 @@ export function searchBridge(store: ChatStore, post: (m: ToNative) => void): {
         if (!notes.length) return {};
         if (s.failed.size === s.cursors.size) return { notes, empty: "" };
         if (!q) return { notes };
-        return { notes, empty: failed.length ? NO_MATCHES_ANSWERED : `Nothing matches “${truncate(s.query, 40)}”.` };
+        return { notes, empty: s.failed.size ? NO_MATCHES_ANSWERED : `Nothing matches “${truncate(s.query, 40)}”.` };
     };
 
     /** Send one page of rows, remembering them so an archived one can be opened later. */

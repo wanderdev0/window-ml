@@ -107,6 +107,23 @@ test("with no device that could be asked, or none that answered, the list says n
     assert.ok(last.notes.some((n) => / could not answer, so its older sessions are missing here\.$/.test(n)), JSON.stringify(last.notes));
 });
 
+test("a device that goes offline as its request fails is named in one note, and the empty list says not every device answered", async () => {
+    const { host, store, ask } = await rig();
+    const send = store.send.bind(store), laptop = store.runtimes.value.find((rt) => rt.id === "laptop");
+    store.send = async (cmd, opts) => {
+        if (cmd.runtime !== laptop.id) return send(cmd, opts);
+        host.setRuntime(laptop.id, { online: false });
+        while (store.runtimes.value.find((rt) => rt.id === laptop.id).online) await new Promise((r) => setTimeout(r, 1));
+        return { ok: false, error: "gone" };
+    };
+    const last = (await ask("nothing here matches this at all")).at(-1);
+    assert.equal(store.runtimes.value.find((rt) => rt.id === laptop.id).online, false);
+    const naming = last.notes.filter((n) => n.includes(laptop.name));
+    assert.equal(naming.length, 1, JSON.stringify(last.notes));
+    assert.match(naming[0], / are offline, so their older sessions are missing here\.$/);
+    assert.equal(last.empty, "No matches on the devices that answered.");
+});
+
 test("with every device heard from, a search says nothing of its own", async () => {
     const { ask } = await rig();
     const last = (await ask("")).at(-1);
