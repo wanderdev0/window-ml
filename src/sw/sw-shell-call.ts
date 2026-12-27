@@ -22,7 +22,7 @@ import { toolToken } from "../util";
 import { defineState } from "../state-registry";
 import { binaryKind } from "./body-read";
 import { noteShCall } from "./sh-calls";
-import { judgeCall, type PolicyJudgement, askWhyOf, askedByPolicy, revealsAskWhy, speakable, BROKEN_POLICY_CAUSE, UNDESCRIBED_CAUSE } from "./sw-policies";
+import { judgeCall, type PolicyJudgement, askWhyOf, askedByPolicy, revealsAskWhy, saidLabel, BROKEN_POLICY_CAUSE, UNDESCRIBED_CAUSE } from "./sw-policies";
 import { getConfig } from "./sw-llm";
 import { parseShPut, putFacts, putRefusalText, putTooLargeText, type PutFacts } from "../shell/sh-put";
 import { readStoredBytes, storeText } from "./sw-values";
@@ -30,7 +30,7 @@ import { noteAskOutcome, raiseAsk, type AskOutcome } from "./sw-asks";
 import { recordRunLog } from "./sw-run-log";
 import { MAX_DETAIL_STRING } from "../log/housekeeping";
 import { ASKED_TAIL_CHARS, PEEK_DEFAULT_BYTES, PEEK_MAX_BYTES, peekBytesFor, peekDetail, peekParts } from "../shell/sh-tail";
-import { configSecrets, cutSnapshot, forModel, forPerson, headCut } from "./sw-scrub";
+import { configSecrets, cutSnapshot, forModel, headCut } from "./sw-scrub";
 import { PERSON_STREAM_CHARS, type KeptRead } from "./task-person-read";
 import { registryReady, registrySubsNow } from "./sw-secret-registry";
 import { cutsInJson, margin, scrubRange, shiftCuts, type RedactionCut, type RegistrySub } from "../secret-registry";
@@ -202,8 +202,7 @@ const refusedByStep = new Map<string, { calls: ShPolicyRefusal[]; more: number }
 function noteRefusal(ctx: Pick<ShCallContext, "runId" | "seq">, call: ShPolicyRefusal["call"], argv: string[], by: PolicyJudgement["by"], ask?: string): void {
     // A deny always comes from a policy; one that named none would still leave its sign.
     const p = typeof by === "object" ? by : { id: "?", label: "?", scope: "global" };
-    // Masked before it is made speakable, which rewrites quotes and cuts: a value changed or cut first would not be found.
-    const label = speakable(forPerson(p.label));
+    const label = saidLabel(p.label);
     recordRunLog(ctx.runId, { subsystem: "policy", kind: "deny", detail: { policy: p.id, label, scope: p.scope, tool: call } });
     const k = `${ctx.runId}:${ctx.seq}`;
     const now = refusedByStep.get(k) ?? { calls: [], more: 0 };
@@ -602,7 +601,7 @@ const ownerOf = (ctx: Pick<ShCallContext, "runId" | "seq">): { run: string; seq:
 const asPolicyFacts = (f: ShFacts): Record<string, unknown> & { effects: EffectsData } => f as unknown as Record<string, unknown> & { effects: EffectsData };
 
 /** A policy's refusal in words. */
-const denyText = (by: unknown): string => `the policy "${speakable((by as { label?: string } | undefined)?.label ?? "?")}" refuses it`;
+const denyText = (by: unknown): string => `the policy "${saidLabel((by as { label?: string } | undefined)?.label ?? "?")}" refuses it`;
 
 /** How a refusal ends, by the call: what did not happen. */
 const NOT_DONE = { "ml.sh": "the program did not run", "ml.sh.put": "nothing was written" };
@@ -627,7 +626,7 @@ export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: stri
     if (j.decision === "deny") { noteRefusal(ctx, "ml.sh", [...f.argv], j.by); return { refused: policyRefusal("ml.sh", j.by) }; }
     if (j.decision === "allow") {
         if (j.by === "builtin") return { by: "builtin" };
-        const policy = (j.by as { label?: string } | undefined)?.label ?? "?";
+        const policy = saidLabel((j.by as { label?: string } | undefined)?.label ?? "?");
         return { by: `policy "${policy}"`, policy };
     }
     // No policy answers, an `ask` policy matched (it beats an allow and the built-in default), or the store is not loaded
@@ -691,7 +690,7 @@ export async function versionOf(ctx: Pick<ShCallContext, "runId" | "seq" | "sign
         : m?.version && m.version.range !== "*" && m.version.args.length ? m.version : null;
     if (!m || !spec) return null;
     const fp = facts.program.fingerprint;
-    const log = (reason: string, version?: string | null) => recordRunLog(ctx.runId, { subsystem: "shell", kind: "version-probe", reason, detail: { program: facts.program.path, ...(version !== undefined ? { version: version ?? "unread" } : {}) } });
+    const log = (reason: "program-in-root" | "not-sandboxed" | "no-fingerprint" | "changed" | "denied" | "would-ask" | "ran", version?: string | null) => recordRunLog(ctx.runId, { subsystem: "shell", kind: "version-probe", reason, detail: { program: facts.program.path, ...(version !== undefined ? { version: version ?? "unread" } : {}) } });
     // Refused BEFORE the cache: a hard link inside a root to a probed program shares its fingerprint, and must not
     // borrow its version (red-team finding A).
     if (facts.program.inRoot) { log("program-in-root"); return null; }
@@ -995,7 +994,7 @@ export async function decidePut(ctx: ShCallContext, f: PutFacts, ref: string): P
     if (j.decision === "deny") { noteRefusal(ctx, "ml.sh.put", line, j.by); return { refused: policyRefusal("ml.sh.put", j.by) }; }
     if (j.decision === "allow" && !f.put.exists) {
         if (j.by === "builtin") return { by: "builtin" };
-        const policy = (j.by as { label?: string } | undefined)?.label ?? "?";
+        const policy = saidLabel((j.by as { label?: string } | undefined)?.label ?? "?");
         return { by: `policy "${policy}"`, policy };
     }
     const why = askWhyOf(j);

@@ -262,6 +262,18 @@ test("agentStartPage is refused by a fetch deny policy covering its host", async
     } finally { P.removePolicy(p.id); }
 });
 
+test("both refusals quote the policy's label in its one form: a registered value as its marker, a double quote as a single one", async () => {
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const value = "hunter2-correct-horse", label = `say "no" to ${value}`, said = "say 'no' to [REDACTED:DB_PASS]";
+    const own = P.addGlobalPolicy({ consumer: "setting", effect: "deny", source: '(c) => c.key === "theme"', label });
+    const nav = P.addGlobalPolicy({ consumer: "fetch", effect: "deny", source: '(c) => c.host === "blocked.example"', label });
+    _setRegistryForTest([{ name: "DB_PASS", value }]);
+    try {
+        assert.deepEqual(await S.judgeSettingChange(run(), ordinary), { refused: `Refused by the policy "${said}", without asking: theme was not changed. Do not retry it; the person set this rule.` });
+        assert.deepEqual(await S.judgeSettingChange(run(), change("agentStartPage", "", "https://blocked.example/x", "guarded")), { refused: `Refused by the policy "${said}", without asking: every blank run would open that page. Do not retry it; the person set this rule.` });
+    } finally { _setRegistryForTest([]); P.removePolicy(own.id); P.removePolicy(nav.id); }
+});
+
 // --- a declined guarded change ---
 
 test("after a decline, a guarded change of that key is refused for that run only", async () => {

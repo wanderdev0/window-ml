@@ -217,7 +217,8 @@ a rebind the restart match missed, or a close the worker slept through (the red 
 2. Whether privacy mode covers a RUN is judged by the run, not by its tab alone (`runCovered`, `run-covered.ts`): its
    tab is covered, or ANY page URL recorded for the run is one the switch holds, bound to a tab or pending. The recorded
    URLs are where the run started or was last moved (`p.pageUrl`), its session row's page and current page, and what its
-   tab last showed. It is read at gate 6 (`ml.current.env`), at gate 1 (a page tool's call, and the send itself in
+   tab last showed. It is read at gate 6 (`ml.current.env`), at gate 4 (an approved exec in an isolated world: before it
+   runs, at each call it makes to the worker, and on its result), at gate 1 (a page tool's call, and the send itself in
    `delegateSend`: the call, its answer, a verify, the turn's finish), at the state inspector's page read and its
    `site.levels`, in the task list, at the adopt (`ADOPT_RUN_NOW`, `adoptOnTab`, at each send and on its answer) and at
    a navigate from no tab. A turn start refused at the adopt tells the person why with the placement sentence, and the

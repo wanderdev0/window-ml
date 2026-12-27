@@ -14,7 +14,7 @@ import type { PipeLimits } from "../pointers/text-pipe";
 import type { VarsStore } from "../pointers/vars-store";
 import { sessionFakeForms } from "./sw-fake-key";
 import { VarsBuffer, changesSaid, commitVars, dropVars, varsAnswer, varsTable } from "./sw-ml-vars";
-import { forModel, forPage } from "./sw-scrub";
+import { forCodeError, forModel } from "./sw-scrub";
 import { readStoredColumns, varsStore } from "./sw-values";
 import { asTable, type StoredColumnReader, type TableLike } from "../table/table-data";
 
@@ -38,7 +38,7 @@ export function varsForExec(run: string): ((call: VarsCallName, args: unknown[])
             if (stored) return { ok: { $table: stored }, table: { key: stored.key, like: stored.like } };
             return { ok: toWire(got) };
         } catch (e) {
-            const error = (await forPage({ error: (e as Error)?.message || String(e) })).error;
+            const error = (await forCodeError({ error: (e as Error)?.message || String(e) }, (e as { code?: unknown })?.code)).error;
             return e instanceof WireError ? { error, code: e.code } : { error };
         }
     };

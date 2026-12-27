@@ -70,6 +70,7 @@ import { groupTurns } from "../debug-reducer";
 import { EarlierInThread, tail } from "./transcript-window";
 import type { AgentTurnGroup } from "../debug-reducer";
 import { ApprovalRow, acceptWait, approvalWords } from "./approval-row";
+import { AnswerScope, answersHere } from "./answer-scope";
 import { unseenRules } from "../card/rule-seen";
 import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
 import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
@@ -447,7 +448,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // Design A: a background-hosted call blocked on the human gate. Render approve/deny here — the
     // decision is made in this (extension-origin) iframe, unforgeable by the page. Needs the run hash +
     // the step seq to correlate; without them (a page-loop run) fall back to the plain pending view.
-    const awaiting = !!(ownGateWaiting(st) && !decided && hash && st.seq != null);
+    // Decided here only while that answer stands: a history sent again that still shows the gate waiting forgets it (`forgetUntakenAnswers`).
+    const awaiting = !!(ownGateWaiting(st) && hash && st.seq != null && !(decided && decidedSteps.has(stepKey(hash, st.seq))));
     // This gate's answer handed back as not taken (a nested ask's is the ask card's to say): the controls come back.
     const refusal = hash && st.seq != null ? notTaken.get(stepKey(hash, st.seq)) : undefined;
     const handedBack = refusal?.ask ? undefined : refusal;
@@ -614,6 +616,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     const railed = focusMode.value;
     const sheetGrants = gate ? externalSheetGrant(st.arguments) : [];
     const showGrants = gate && hasPersistGrants(st.grants);
+    // A device that may only watch gets no Keep and no Accept, so nothing on the card speaks of them.
+    const mayAnswer = gate && answersHere(hash) === true;
     return (
         // A batch of calls from one model answer enters as a short cascade rather than as a block: `slot` sets
         // each row's entrance delay on the custom property below (not `animationDelay`, which would also delay
@@ -728,7 +732,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     <HostAccessNote st={st} />
                     <JsBridgeNote tool={st.tool} args={st.arguments} why={st.askWhy} />
                     <OutputRaiseNote tool={st.tool} args={st.arguments} />
-                    {showGrants ? <GrantCard grants={st.grants!} /> : null}
+                    {showGrants && mayAnswer ? <GrantCard grants={st.grants!} /> : null}
                     {/* WHAT is being approved, in the same sentence the off-mode card uses. "Approve running
                         `fetch_url`?" named the least interesting part of the call: a person says yes to a HOST or
                         an element, not to a tool. Where a tool has no deterministic intent the old wording stands
@@ -742,9 +746,9 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         does not refuse one it has forgotten — it resolves nothing and reports it — so the buttons sat
                         there and silently did nothing, which is worse than being told no. What was ASKED is still
                         worth reading, so only the row is replaced. */}
-                    {live && acceptWait(ruleGate, st.tool, st.renderIn) ? <span class="appr-wait">{acceptWait(ruleGate, st.tool, st.renderIn)}</span> : null}
+                    {live && mayAnswer && acceptWait(ruleGate, st.tool, st.renderIn) ? <span class="appr-wait">{acceptWait(ruleGate, st.tool, st.renderIn)}</span> : null}
                     {live
-                        ? <ApprovalRow wait={!!unseenRules(ruleGate, st.renderIn)} tool={st.tool} render={st.renderIn} grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} />
+                        ? <AnswerScope session={hash}><ApprovalRow wait={!!unseenRules(ruleGate, st.renderIn)} tool={st.tool} render={st.renderIn} grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} /></AnswerScope>
                         : <span class="appr-dead">This run ended before anyone answered, so there is nothing left to approve.</span>}
                     {handedBack ? <div class="card-cmp-err" role="status">{handedBack.text}</div> : null}
                 </div>

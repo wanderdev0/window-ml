@@ -46,7 +46,7 @@ bound it, and each call rides the exec's own channel (`iso-channel.ts`, op `sh`)
 and the step's seq the worker already knows (`delegateTool`'s `call`), never anything the script said.
 
 0. `parseShRun` checks the argv before the host sees it: an item that IS a pointer token (`@tool:…`, `@file:…`,
-   `@pt:…`, `@box:…`, the whole item) is refused as a held value, not a path (`heldValueRefusal`, SHELL.md's ruling of
+   `@pt:…`, `@box:…`, `@view:…`, the whole item) is refused as a held value, not a path (`heldValueRefusal`, SHELL.md's ruling of
    2026-10-28; one rule for every program, so no manifest repeats it). An item that only contains one (`--in=@file:x`)
    is the program's text. The prefixes come from `token-prefixes.ts`, a leaf, so the shell call's neutral bundle does
    not pull in the modules that mint them.
