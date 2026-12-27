@@ -103,6 +103,16 @@ const GENRES = {
             "archive-section.test.mjs",
         ],
     },
+    // The browser's tabs as the worker sees them: a tab's favicon, whether it is ready or was replaced, and the list of sends to one.
+    tab: {
+        about: "tabs as the worker sees them: favicons, readiness, a tab replaced under its id, and the list of every send by tab id",
+        files: [
+            "tab-favicons.test.mjs",
+            "tab-ready.test.mjs",
+            "tab-replaced.test.mjs",
+            "tab-send-sites.test.mjs",
+        ],
+    },
     // Reading a PDF (docs/dev/pdf.md): the page measurements and the classifier, the reader over pdf.js's legacy build and
     // the synthetic fixtures, the host over a fake worker.
     pdf: {
@@ -287,6 +297,7 @@ const GENRES = {
             "task-row.test.mjs",
             "task-say.test.mjs",
             "task-starts-turn.test.mjs",
+            "task-table-refused.test.mjs",
             "task-tail-pointer.test.mjs",
             "task-turn.test.mjs",
             "task-waits.test.mjs",
@@ -789,6 +800,10 @@ const GENRES = {
         "tool-empty-text.test.mjs",
         "tool-exec.test.mjs",
         "tool-protocol.test.mjs",
+    ] },
+    stopped: { about: "a call whose turn was stopped: it does not start, writes nothing after its stop, and gives up what it was given", files: [
+        "stopped-call-fetch.test.mjs", "stopped-call-local-tools.test.mjs", "stopped-call-mark.test.mjs", "stopped-call-turn.test.mjs", "stopped-call-order.test.mjs", "stopped-call-runs.test.mjs", "stopped-call-sheet.test.mjs", "stopped-call-slots.test.mjs", "stopped-call-writes.test.mjs", "stopped-turn-routes.test.mjs",
+        "redteam-stopped-call-state.test.mjs",
     ] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: [
         "page-tool-cut-line.test.mjs",
