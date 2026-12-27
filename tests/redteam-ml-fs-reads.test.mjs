@@ -10,6 +10,7 @@ import { evalReadonly, NotInDialect, Denied } from "../src/readonly-exec.ts";
 import { STEP_BUDGET, FS_CALL_STEPS, FS_PAGE_STEPS, FS_BYTES_PER_STEP, ResourceStop } from "../src/readonly-exec/limits.ts";
 import { FS_READONLY_METHODS } from "../src/readonly-exec/policy.ts";
 import { quotedPath } from "../src/python/files-reader.ts";
+import { resolveFsPath } from "../src/ml/ml-fs.ts";
 import { surveyFs } from "../src/sw/sw-fs-survey.ts";
 import { fsOver } from "./ml-fs-harness.mjs";
 import { runOn } from "./isolated-harness.mjs";
@@ -80,7 +81,10 @@ test("RED TEAM: no path leaves the run's own session's attached files: every esc
     // As Node's own fs.readFile refuses a NUL byte: a client-side TypeError, before the path reaches any reader.
     assert.equal(nul[0], "ERR_INVALID_ARG_VALUE", JSON.stringify(nul));
     assert.equal(nul[1], "TypeError", JSON.stringify(nul));
-    assert.deepEqual(h.ops(), Array(paths.length).fill("open"), "only the escapes' open reached the reader; the NUL path was refused before any op");
+    // A path that resolves outside `/files` (the two `..` escapes and `/etc/passwd`, `/shared/x`) is ENOENT before the reader, as is the NUL byte.
+    const reachesReader = paths.filter((p) => resolveFsPath(p).root === "files");
+    assert.deepEqual(reachesReader, ["/files/%2e%2e/x", "/files/attached/zz/other.txt", "/files/s2/attached/zz/other.txt", "/files/attached/h1\u2215notes.txt", "/files/attached\\h1\\notes.txt"], "the escape list no longer splits between paths under /files and paths outside it");
+    assert.deepEqual(h.ops(), reachesReader.map(() => "open"), "only the escapes' open reached the reader; the NUL path and the paths outside /files were refused before any op");
 });
 
 // --- hidden files and secrets ---
