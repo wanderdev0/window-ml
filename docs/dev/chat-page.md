@@ -165,8 +165,17 @@ runtime must not write into a record by mislabelling); an event from another epo
 rather than a high-water mark, because the contract allows reordering around a reconnect: a lower cursor after a
 higher one is new, not a repeat.
 
-- `reset` adopts the new epoch and the store drops the reduced session: the backfill that follows rebuilds it. Merely
-  appending would double every turn the client already had.
+- `reset` adopts the new epoch and the backfill that follows rebuilds the session; merely appending would double every
+  turn the client already had. For a session ON SCREEN the store does not drop it yet (`ChatStore.holding`): the old
+  transcript stays drawn, what arrives is held, and `backfilled` forgets the one and reduces the other in one signals
+  batch, so views with the same keys stay mounted (an open step, the scroll position) and nothing says "Loading…".
+  An event of the OLD epoch that arrives meanwhile is still dropped as stale: the feed (`session-feed.ts`) decides
+  that before anything is held. Paging is refused while it holds. A `backfilled` that never comes swaps anyway,
+  `LOADED_CEILING_MS` after the last held event or `WAIT_SILENT_MS` after the first. A `backfilled` that holds nothing
+  and is `truncated` keeps what is shown. The swap forgets this surface's answers to what the new history still shows
+  waiting (`forgetUntakenAnswers`): the runtime restarted before it took them, so the buttons come back. Leaving the
+  session mid-rebuild drops both histories and its feed, so the next open starts fresh. A session with nothing on
+  screen is dropped at the `reset`, as before.
 - `backfilled` with `truncated` under a NEW epoch and no `reset` (a runtime that lost the session's history) keeps
   what is shown and adopts the epoch. Keeping the old epoch was the first version, and it dropped every live event
   after the restart as stale.

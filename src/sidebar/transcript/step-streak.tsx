@@ -324,20 +324,21 @@ function foldHalves(groups: AgentTurnGroup[], { live = false, all = false, break
 }
 
 /** How many of a streak's calls came back an error, and how long they took in total — the two things the rows
- *  themselves could not say. `ms` is null when no call reported a time, so nothing is claimed. */
-export function streakFacts(s: ToolStreak, taskFailed?: ReadonlySet<number>): { failed: number; ms: number | null; calls: number; pending: boolean } {
-    let failed = 0, ms = 0, timed = 0, calls = 0, pending = false;
+ *  themselves could not say, and how many Stop landed on while they ran (never counted as failed). `ms` is null when no call reported a time, so nothing is claimed. */
+export function streakFacts(s: ToolStreak, taskFailed?: ReadonlySet<number>): { failed: number; stopped: number; ms: number | null; calls: number; pending: boolean } {
+    let failed = 0, stopped = 0, ms = 0, timed = 0, calls = 0, pending = false;
     for (const t of s.turns) {
         // Every call, not `tools[0]`: the "group all" rule sweeps up a turn whose one model call decided on
         // SEVERAL tools, and counting those as one would under-report the thing the row exists to report.
         for (const st of t.tools) {
             calls++;
-            if (toolFailed(st.result) || (st.seq != null && taskFailed?.has(st.seq))) failed++;
+            if (st.stoppedMidCall) stopped++;
+            else if (toolFailed(st.result) || (st.seq != null && taskFailed?.has(st.seq))) failed++;
             if (st.pending) pending = true;
             if (typeof st.toolMs === "number") { ms += st.toolMs; timed++; }
         }
     }
-    return { failed, ms: timed ? ms : null, calls, pending };
+    return { failed, stopped, ms: timed ? ms : null, calls, pending };
 }
 
 /** Does this streak hold the step a jump is trying to reach? The rule behind the sticky open below, pulled out so
@@ -371,7 +372,7 @@ export function StepStreak({ s, hash, render }: { s: ToolStreak; hash?: string; 
     const [open, setOpen] = useState(refolding);
     // A folded call that moved to the background may still run (step-tasks.ts): the row says so for the calls it hides.
     const tasks = useGroupTasks(hash ? sessionMap.get(hash) : undefined, s.turns.flatMap((t) => t.tools));
-    const { failed, ms, calls, pending } = streakFacts(s, tasks.failed);
+    const { failed, stopped, ms, calls, pending } = streakFacts(s, tasks.failed);
     // A CALL JOINING A LIVING GROUP is the one moment the fold's own motion cannot speak: the row is already
     // closed and nothing moves except a number. That number gets a pop — and only then. The counter is seeded
     // with the count it already shows, so a streak drawn into a transcript (or one that formed a moment ago and
@@ -452,6 +453,7 @@ export function StepStreak({ s, hash, render }: { s: ToolStreak; hash?: string; 
                         <span class="astreak-tools" {...cursorTipPlain(s.tools.join(", "), { delayMs: 300, onlyIf: (el) => el.scrollWidth > el.clientWidth })}>{s.tools.map((t, i) =>
                             <span key={t} class={`astreak-name${named.current.has(t) ? "" : " arrived"}`}>{i ? ", " : ""}{t}</span>)}</span></>}
                 {failed ? <span class="astreak-bad">{failed} failed</span> : null}
+                {stopped ? <span class="dim astreak-stopped">{stopped} stopped</span> : null}
                 {/* A GROUP THAT IS STILL GROWING SAYS SO. In "group all" the newest call joins a row that is already
                     closed, so without this the only sign of a run in progress would be the number changing. */}
                 {pending ? <span class="astreak-live">running…</span> : ms != null ? <span class="astreak-ms"><Ticking text={fmtDur(ms)} /></span> : null}
