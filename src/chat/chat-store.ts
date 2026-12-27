@@ -54,6 +54,19 @@ const FAILURE: Record<CommandError["code"], string> = {
     failed: "Failed",
 };
 
+/**
+ * The one sentence a failed command is told in: what the page's notice says, and an approval card whose answer was
+ * refused (host-services.ts).
+ * @param error the command's failure
+ * @returns the sentence, or null for a command abandoned, which says nothing
+ */
+export function failureText({ code, message }: CommandError): string | null {
+    if (code === "aborted") return null;
+    // A whole sentence of ours stands alone. Only the exact text: a runtime's own message keeps what its code means.
+    const bare = code === "conflict" && message !== undefined && WHOLE_REFUSALS.has(message);
+    return bare ? message : `${FAILURE[code as keyof typeof FAILURE] ?? "Failed"}${message ? `: ${message}` : ""}`;
+}
+
 let noticeSeq = 0;
 /** How many pages the store fetches on its own to find a session's start, before leaving it to the reader. */
 const AUTO_PAGES = 5;
@@ -733,12 +746,9 @@ export class ChatStore {
     }
 
     /** The page's notice for a failed command, for a caller that sent it quietly; a command abandoned says nothing. */
-    notifyFailure(error: { code: string; message?: string }): void {
-        const { code, message } = error;
-        if (code === "aborted") return;
-        // A whole sentence of ours stands alone. Only the exact text: a runtime's own message keeps what its code means.
-        const bare = code === "conflict" && message !== undefined && WHOLE_REFUSALS.has(message);
-        this.notify(bare ? message : `${FAILURE[code as keyof typeof FAILURE] ?? "Failed"}${message ? `: ${message}` : ""}`, "error");
+    notifyFailure(error: CommandError): void {
+        const text = failureText(error);
+        if (text !== null) this.notify(text, "error");
     }
 
     /** Show a notice. */
