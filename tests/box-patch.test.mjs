@@ -3,11 +3,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CHANGE_MAX_BYTES, CHANGE_MAX_FILES, changePathRefusal, uncommittedChange } from "../scripts/box-patch.mjs";
+import { brotliDecompressSync } from "node:zlib";
+import { CHANGE_MAX_BYTES, CHANGE_MAX_FILES, CHANGE_MAX_PACKED, changePathRefusal, uncommittedChange } from "../scripts/box-patch.mjs";
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
 /** A repository with a few committed files; `put` writes one in its tree, `change` reads the change against its commit. */
@@ -70,6 +71,41 @@ test("new files are listed and refused without the flag, go with it, and the che
     assert.equal(git(r.cwd, "status", "--porcelain"), before);
 });
 
+test("the form that is sent unpacks to the diff its hash names, and the largest change of one file fits", (t) => {
+    const r = repo(t);
+    r.put("src/a.ts", `${"line\n".repeat(CHANGE_MAX_BYTES / 6 - 100)}`);
+    const c = r.change();
+    assert.ok(c.patch.length > CHANGE_MAX_BYTES * 0.9);
+    assert.match(c.packed, /^[A-Za-z0-9+/]+=*$/);
+    assert.deepEqual(brotliDecompressSync(Buffer.from(c.packed, "base64")), c.patch);
+});
+
+test("a deleted file and a renamed one rebuild the tree, and the deleted names are listed", (t) => {
+    const r = repo(t);
+    git(r.cwd, "mv", "src/b.ts", "src/c.ts");
+    fs.rmSync(path.join(r.cwd, "src/a.ts"));
+    const c = r.change({ withUntracked: true });
+    assert.deepEqual([c.files, c.deleted], [["src/a.ts", "src/b.ts", "src/c.ts"], ["src/a.ts", "src/b.ts"]]);
+    const after = applied(r, c.patch);
+    assert.deepEqual(Object.keys(after).sort(), [".gitignore", "package.json", "src/c.ts"]);
+    assert.equal(after["src/c.ts"], "b\n");
+});
+
+test("a deleted file that could not be sent as an edit is refused too: a private name, a dependency file, a link, a binary", (t) => {
+    for (const [file, make, why] of [
+        [".env", (p) => fs.writeFileSync(p, "K=1\n"), /a private name/], ["package.json", () => {}, /the box installs/],
+        ["src/link", (p) => fs.symlinkSync("a.ts", p), /not a regular file/], ["src/x.bin", (p) => fs.writeFileSync(p, "a\0b"), /a binary file/],
+    ]) {
+        const r = repo(t), at = path.join(r.cwd, file);
+        make(at);
+        git(r.cwd, "add", "-f", "-A");
+        git(r.cwd, "commit", "-q", "--allow-empty", "-m", "holds it");
+        const commit = git(r.cwd, "rev-parse", "HEAD").trim();
+        fs.rmSync(at);
+        assert.match(uncommittedChange({ cwd: r.cwd, commit }).refused ?? "", why, file);
+    }
+});
+
 test("a person's git settings do not change the diff's form", (t) => {
     const r = repo(t);
     r.put("src/a.ts", "one\nedited\n");
@@ -91,8 +127,6 @@ test("a private name, a dependency file and a name the box does not take are ref
 
 test("a change of any other shape is refused and the file is named", (t) => {
     for (const [make, why] of [
-        [(r) => fs.rmSync(path.join(r.cwd, "src/b.ts")), /"src\/b\.ts": deleted files/],
-        [(r) => git(r.cwd, "mv", "src/b.ts", "src/c.ts"), /"src\/b\.ts": deleted files/],
         [(r) => fs.chmodSync(path.join(r.cwd, "src/b.ts"), 0o755), /"src\/b\.ts": its type or mode changed/],
         [(r) => { fs.rmSync(path.join(r.cwd, "src/b.ts")); fs.symlinkSync("a.ts", path.join(r.cwd, "src/b.ts")); }, /"src\/b\.ts": not a regular file/],
         [(r) => fs.symlinkSync("/etc/passwd", path.join(r.cwd, "src/link")), /"src\/link": not a regular file/],
@@ -100,8 +134,9 @@ test("a change of any other shape is refused and the file is named", (t) => {
         [(r) => r.put("package.json", "{\"a\":1}\n"), /"package\.json": the box installs/],
         [(r) => r.put(".env", "KEY=1\n"), /"\.env": a private name/],
         [(r) => { r.put("tmp/x.md", "x\n"); git(r.cwd, "add", "-f", "tmp/x.md"); }, /"tmp\/x\.md": a private name/],
-        [(r) => { for (let i = 0; i <= CHANGE_MAX_FILES; i++) r.put(`src/n${i}.ts`, "x\n"); }, /31 files changed; the limit is 30/],
-        [(r) => r.put("src/a.ts", `${"x".repeat(CHANGE_MAX_BYTES)}\n`), /the diff is \d+ bytes; the limit is 65536/],
+        [(r) => { for (let i = 0; i <= CHANGE_MAX_FILES; i++) r.put(`src/n${i}.ts`, "x\n"); }, /201 files changed; the limit is 200/],
+        [(r) => r.put("src/a.ts", `${"x".repeat(CHANGE_MAX_BYTES)}\n`), /the diff is \d+ bytes; the limit is 1048576/],
+        [(r) => r.put("src/a.ts", `${randomBytes(CHANGE_MAX_PACKED).toString("hex")}\n`), /the compressed diff is \d+ characters; the limit is 110000/],
         [() => {}, /no uncommitted change/],
     ]) {
         const r = repo(t);

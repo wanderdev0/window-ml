@@ -5,7 +5,9 @@
 // the multi-run tab strip, the working orb + drag, and the Commander composer. Extracted from app.tsx —
 // the top of the view tree (imports the run/composer/summary layers; nothing imports it but app).
 import { keyOwner } from "./card-keys";
-import { useState, useEffect, useRef } from "preact/hooks";
+import { cardActed, cardFocused, forgetActed, watchCardActs } from "./card-acted";
+import { CardAnswers, CardKeysLine, KeyHint, answersHeld } from "./card-answers";
+import { useState, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { isBackendUnreachable } from "../../contract/contract-server";
 import { sessionMap, rev, view, config, backendError, cardShowWorkHash, surface, notTaken } from "../store";
@@ -230,6 +232,9 @@ export function CardTabs({ runs, selected }: { runs: Session[]; selected?: strin
     );
 }
 
+/** Whether the key is on an answer button of the card, which the browser would press for it. */
+const onAnswer = (e: KeyboardEvent): boolean => !!(e.target as Partial<Element> | null)?.closest?.(".appr-btn");
+
 /** THE HUD CARD — the corner surface an off-mode run lives in: the composer, live progress, approval
  *  gates and the completion card, over the page rather than in a panel. Reuses the sidebar's own
  *  components, so what you read there is what you read here. */
@@ -350,7 +355,7 @@ export function CardApp() {
     // A start card asks the shell for a solid container while it is up: its occlusion check reads frost as cover.
     useEffect(() => { toHost({ __mlSidebarCardSolid: asking }); }, [asking]);
     // Report our natural CONTENT height so the shell can FIT the card (a cross-origin iframe can't
-    // auto-size). We sum the card's children — head + body(scrollHeight = full content) + foot — NOT
+    // auto-size). We sum the card's children — head + body (its full content) + foot — NOT
     // documentElement.scrollHeight: the app fills the iframe (height:100%), so measuring the container
     // would feed its own clamped height back (an oscillation). The shell caps this to the viewport and
     // the body scrolls. Measured after two frames (fonts/highlighting settle) + on later async growth.
@@ -429,9 +434,15 @@ export function CardApp() {
         for (const t of signs) window.addEventListener(t, seen, { capture: true, passive: true });
         return () => { for (const t of signs) window.removeEventListener(t, seen, { capture: true }); };
     }, [shownKey]);
+    useEffect(watchCardActs, []);
+    // Each approval starts over: what the person did in the card for the last one says nothing of this one.
+    const askedKey = pendingStep ? `${gateKey}:${pendingAsk?.id ?? ""}` : "";
+    useLayoutEffect(forgetActed, [askedKey]);
     // Keyboard: Enter presses the focused button, or approves with none focused; Esc denies — but ONLY from a real keydown INSIDE this trusted iframe (a
     // page-side global hotkey routed in would reopen the forgery hole, so we deliberately don't do that).
-    // We ask the shell to focus the card frame when an approval appears, so the keys work without a click.
+    // We ask the shell to focus the card frame when an approval appears; it does not take the focus from a field the person
+    // is typing in. A card that takes the focus answers a key only after the person has acted in it (card-acted.ts), and
+    // no key while its answers are held. Escape refuses, so it waits for the hold alone.
     useEffect(() => {
         // While the note field is open, Enter is a newline and Esc closes the field: the window keys stand down.
         if (!run || !pendingStep || pendingStep.seq == null || saying) return;
@@ -446,20 +457,24 @@ export function CardApp() {
             decidedSteps.add(stepKey(h, seq)); clearHighlight(); void decideGate(pendingStep, h, seq, ok, persist); rev.value++;
         };
         const onKey = (e: KeyboardEvent) => {
+            if (!e.isTrusted) return;
+            const held = answersHeld(), closed = held || !cardActed.value;
             // Enter approves (nothing focused); Esc denies; KEEP is a deliberate two-key combo (⌘/Ctrl+K) — intentionally NOT
             // Enter-adjacent, so granting a session-long fetch permission can't be a slip of the Approve key.
-            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { if (canKeep) { e.preventDefault(); if (!e.repeat) decideKey(true, true); } }
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { if (canKeep) { e.preventDefault(); if (!e.repeat && !closed) decideKey(true, true); } }
             else if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
                 // The key belongs to what has the focus: a text box takes it, and the browser presses a focused button.
                 const owner = keyOwner(e);
                 if (owner === "text") return;
                 // A held Enter presses a button once: its repeats could page a deck to the end and run on into Accept.
-                if (owner === "control") { if (e.repeat) e.preventDefault(); return; }
+                if (owner === "control") { if (e.repeat || (closed && onAnswer(e))) e.preventDefault(); return; }
                 e.preventDefault();
                 // Accepting takes a new press: a key held down from one card does not answer the next.
-                if (!e.repeat && !isRefusedPkgCard(pendingStep.renderIn)) decideKey(true);
+                if (!e.repeat && !closed && !isRefusedPkgCard(pendingStep.renderIn)) decideKey(true);
             }
-            else if (e.key === "Escape") { e.preventDefault(); decideKey(false); }
+            // Space presses a focused button when it comes up, so it is stopped on the way down.
+            else if (e.key === " ") { if (closed && onAnswer(e)) e.preventDefault(); }
+            else if (e.key === "Escape") { e.preventDefault(); if (!held) decideKey(false); }
         };
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
@@ -514,7 +529,7 @@ export function CardApp() {
     };
     const onClose = (e: Event) => {
         e.stopPropagation();
-        if (pendingStep) decide(false, false, saying ? draft.current.trim() || undefined : undefined);   // × on a pending gate = a fast Deny, with the note if one is open
+        if (pendingStep) { if (!answersHeld()) decide(false, false, saying ? draft.current.trim() || undefined : undefined); }   // × on a pending gate = a fast Deny, with the note if one is open
         else if (asking) { /* a start card is answered with its own buttons only (they arm after a second) */ }
         else dismissCardRun(run.hash);           // × on a finished card = dismiss (drops it from the tab strip)
     };
@@ -580,6 +595,7 @@ export function CardApp() {
                 {tabs ? null : <span class="card-bot" aria-hidden="true">🤖</span>}   {/* multi-run: the tab strip already IDs the run — drop the 🤖 to de-clutter */}
                 <span class={`card-head-txt${pending ? " pending" : ""}`} title={tabs ? headText : undefined}>{headText}</span>
                 <span class="sp" />
+                {pendingStep ? <CardKeysLine key={askedKey} /> : null}
                 {/* Maximise the finished-answer card into a near-full-page corner window (animated); toggles back.
                     Only for a single finished run (an approval/working card stays compact). */}
                 {done && !pending && !tabs
@@ -662,6 +678,7 @@ export function CardApp() {
                     // A hiding rule's card: Approve is "This session"; "Always" only where the card offers it, never on a key.
                     const filesRule = filesRuleAnswers(pendingStep.renderIn);
                     const words = approvalWords(pendingStep.tool, pendingStep.renderIn);
+                    const escKey = <KeyHint on={cardFocused.value}>esc</KeyHint>;   // a key hint only where the key works
                     const wait = pendingStep.seq == null ? undefined : acceptWait(stepKey(run.hash, pendingStep.seq), pendingStep.tool, pendingStep.renderIn);
                     return <div class="card-foot card-foot-appr">
                         {words ? <span class="appr-ask">{words.ask}</span> : null}
@@ -669,21 +686,21 @@ export function CardApp() {
                         {pendingStep.askWhy ? <AskWhyLine why={pendingStep.askWhy} session={run.hash} /> : null}
                         {showGrants ? <GrantCard grants={pendingStep.grants!} /> : null}
                         {isRefusedPkgCard(pendingStep.renderIn)
-                            ? <div class="card-foot-row"><button class="appr-btn no pkg-dismiss" aria-label="Dismiss" onClick={() => decide(false)}>Dismiss <kbd class="kb">esc</kbd></button></div>
+                            ? <CardAnswers key={gateKey}>{(button) => <><button {...button("no pkg-dismiss", () => decide(false))} aria-label="Dismiss">Dismiss {escKey}</button></>}</CardAnswers>
                             : saying
                             ? <DenyNote onCancel={() => setSayingFor("")} onInput={(t) => { draft.current = t; }} onSend={(t) => decide(false, false, t || undefined)} />
-                            : <div class="card-foot-row">
+                            : <CardAnswers key={gateKey}>{(button) => <>
                                 {/* Deny splits as the transcript's does: the chevron is "deny, and say why", which is
                                     how a person redirects the model (a proposed policy refined in words included). */}
                                 <span class="appr-deny-wrap">
-                                    <button class="appr-btn no" onClick={() => decide(false)}>Deny <kbd class="kb">esc</kbd></button>
-                                    <button class="appr-btn no appr-deny-more" aria-label="Deny with a message"
-                                        {...cursorTipOn("Deny with a message")} onClick={() => { draft.current = ""; setSayingFor(gateKey); }}><IconChevron /></button>
+                                    <button {...button("no", () => decide(false))}>Deny {escKey}</button>
+                                    <button {...button("no appr-deny-more", () => { draft.current = ""; setSayingFor(gateKey); })} aria-label="Deny with a message"
+                                        {...cursorTipOn("Deny with a message")}><IconChevron /></button>
                                 </span>
-                                <button class={`appr-btn yes${wait ? " held" : ""}`} {...(wait ? { "aria-disabled": "true" as const } : {})} onClick={() => decide(true)}>{filesRule ? "This session" : words?.yes ?? "Approve"} <kbd class="kb">⏎</kbd></button>
-                                {filesRule?.always ? <button class="appr-btn yes remember appr-always" onClick={() => decide(true, true)}>Always</button> : null}
-                                {showGrants ? <button class="appr-btn yes remember" title="Approve — and let the agent fetch these URLs WITHOUT approval for the rest of this session (results are cached)" onClick={() => decide(true, true)}>Keep <kbd class="kb">{KEEP_HINT}</kbd></button> : null}
-                            </div>}
+                                <button {...button("yes", () => decide(true), !!wait)}>{filesRule ? "This session" : words?.yes ?? "Approve"} <KeyHint on={cardActed.value}>⏎</KeyHint></button>
+                                {filesRule?.always ? <button {...button("yes remember appr-always", () => decide(true, true))}>Always</button> : null}
+                                {showGrants ? <button {...button("yes remember", () => decide(true, true))} title="Approve — and let the agent fetch these URLs WITHOUT approval for the rest of this session (results are cached)">Keep <KeyHint on={cardActed.value}>{KEEP_HINT}</KeyHint></button> : null}
+                              </>}</CardAnswers>}
                     </div>;
                   })()
                 : done && !(startAskExpired(run) && run.startAsk?.askOnly) ? <><SiteWaitPrompt s={run} /><CardReply hash={run.hash} /></>

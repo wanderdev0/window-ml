@@ -185,10 +185,16 @@ export const extensionServices: SidebarServices = {
         return { where: "settings", open: (id) => { void import("./settings/settings").then((m) => m.openPanelRoute({ tab: "permissions", section: "policies", policy: id })); } };
     },
     // The worker opens the chat page at the session and hands it the path itself: a path is never in a URL.
-    openChatAtFile: (hash, path) => {
-        try { chrome.runtime.sendMessage({ ...saysMade(), type: "OPEN_CHAT_PAGE", payload: { file: { hash: hash.slice(hash.lastIndexOf(":") + 1), path } } }, () => void chrome.runtime.lastError); }
-        catch { /* no runtime channel: the click does nothing */ }
-    },
+    // `ok` only for the worker's `{ data: true }`; `refused` only for its `{ error: "refused" }`.
+    openChatAtFile: (hash, path) => new Promise((resolve) => {
+        try {
+            chrome.runtime.sendMessage({ ...saysMade(), type: "OPEN_CHAT_PAGE", payload: { file: { hash: hash.slice(hash.lastIndexOf(":") + 1), path } } },
+                (r) => {
+                    const lost = chrome.runtime.lastError;
+                    resolve(!lost && r?.data === true ? { ok: true } : { ok: false, refused: !lost && r?.error === "refused" });
+                });
+        } catch { resolve({ ok: false, refused: false }); }   // no runtime channel
+    }),
     savePref: (key, value) => { try { chrome.storage.local.set({ [key]: value }); } catch { /* no chrome in a bare render */ } },
     saveFile: (name, data) => downloadBlob(name, data),
     // Print from a REAL browser tab via the background, NOT this frame: `window.print()` is suppressed for a frame
