@@ -394,6 +394,8 @@ export interface RunToolInPagePayload {
      *  produces the result, so the background can skip the human gate; out-of-dialect → falls through.
      *  Side-effect-free either way (the interpreter can't mutate), which is why it needn't be gated. */
     readonlyTry?: boolean;
+    /** With `readonlyTry`: the names of earlier execs the script may read here (page data of this page's site) and those it leaves. */
+    names?: import("../readonly-exec/names-wire").NamesToPage;
     /** Doomed-action precheck (design A, click/type): run the tool's side-effect-free precheck (resolve
      *  the target). A non-null error means the action can only fail → the background SKIPS the human gate
      *  and returns it. The tool's run() never fires; the precheck must not mutate the DOM. */
@@ -455,6 +457,8 @@ export interface PageToolEnvelope {
     remoteMs?: RemoteTiming;
     /** a readonlyTry that the mediated interpreter HANDLED (→ auto-approve) */
     readonly?: boolean;
+    /** what an answered survey left of the run's names; the page's word, which the worker rebuilds (names-wire.ts) */
+    names?: import("../readonly-exec/names-wire").NamesFromPage;
     /** prior grants a readonlyTry REUSED (cached ml.fetch URLs) — surfaced as the "reused a grant" note on
      *  the step, so a background-hosted run explains why it auto-ran, same as the page path. */
     reused?: ReusedGrant[];

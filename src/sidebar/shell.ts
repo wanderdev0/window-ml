@@ -583,6 +583,7 @@ function startCardResizeX(e: PointerEvent): void {
 const CARD_CORNERS: [string, string][] = [["bottom-right", "Bottom right"], ["bottom-left", "Bottom left"], ["top-right", "Top right"], ["top-left", "Top left"]];
 let cornerMenuEl: HTMLElement | null = null;
 function hideCornerMenu(): void {
+    if (cornerMenuEl) toApp({ __mlCornerMenuOpen: false });
     cornerMenuEl?.remove(); cornerMenuEl = null;
     window.removeEventListener("pointerdown", onCornerMenuOutside, true);
     window.removeEventListener("keydown", onCornerMenuKey, true);
@@ -638,6 +639,7 @@ function showCornerMenu(px: number, py: number, hash?: string, live?: boolean): 
     menu.style.left = `${Math.max(M, Math.min(px, window.innerWidth - mw - M))}px`;
     menu.style.top = `${Math.max(M, Math.min(py, window.innerHeight - mh - M))}px`;
     cornerMenuEl = menu;
+    toApp({ __mlCornerMenuOpen: true });   // it lies over the card: the card's answers count it as a cover (answer-covers.ts)
     setTimeout(() => {   // defer so the opening right-click doesn't immediately dismiss it
         window.addEventListener("pointerdown", onCornerMenuOutside, true);
         window.addEventListener("keydown", onCornerMenuKey, true);
@@ -655,6 +657,7 @@ function tip(text: string): HTMLElement {
 }
 
 function hideLightbox(): void {
+    if (lightbox) toApp({ __mlLightboxOpen: false });
     lightbox?.remove(); lightbox = null;
     window.removeEventListener("keydown", onLightboxKey);
 }
@@ -682,6 +685,7 @@ function showLightbox(src: string): void {
     x.addEventListener("click", hideLightbox);
     lightbox.append(x, img);
     root.append(lightbox);
+    toApp({ __mlLightboxOpen: true });   // it lies over the app: an approval card's answers count it as a cover (answer-covers.ts)
     window.addEventListener("keydown", onLightboxKey);
 }
 

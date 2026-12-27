@@ -260,6 +260,14 @@ test("an export with a resumeResult step and a neverStarted-only step validates"
     assert.deepEqual(errs, [], `export does not conform:\n${errs.join("\n")}`);
 });
 
+test("an exec step's usesNames validates, and the schema marks it optional", () => {
+    const s = agentSession();
+    s.steps[0].usesNames = [{ name: "rows", step: 4 }, { name: "gone", step: null }];
+    assert.deepEqual(validate(sessionToJson(s), buildSchema()), []);
+    assert.deepEqual(validate(sessionToJson(agentSession()), buildSchema()), []);
+    assert.ok(!(buildSchema().$defs.ExportStep.required || []).includes("usesNames"));
+});
+
 test("UPGRADE: an export of a session with neither field validates as before, and the schema marks both optional", () => {
     const errs = validate(sessionToJson(agentSession()), buildSchema());
     assert.deepEqual(errs, [], `export does not conform:\n${errs.join("\n")}`);
