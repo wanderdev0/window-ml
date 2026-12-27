@@ -450,6 +450,23 @@ export const stepKey = (hash: string, seq: number) => `${hash}:${seq}`;
 /** The key a NESTED ask inside step `seq` is remembered under in {@link decidedSteps}. */
 export const askKey = (hash: string, seq: number, id: string) => `${stepKey(hash, seq)}#${id}`;
 
+/**
+ * Forget this surface's answers to what `s` still shows waiting: its history was sent again without them, so the runtime did
+ * not take them (it restarted first), and the controls come back.
+ * @param s the session as the new history gives it
+ */
+export function forgetUntakenAnswers(s: Session): void {
+    for (const st of s.steps ?? []) {
+        if (st.seq == null || !st.pending) continue;
+        if (st.awaitingApproval) decidedSteps.delete(stepKey(s.hash, st.seq));
+        for (const a of st.asks ?? []) if (a.state === "pending") decidedSteps.delete(askKey(s.hash, st.seq, a.id));
+    }
+    for (const a of s.taskAsks ?? []) {
+        const seq = taskSeqOf(a);
+        if (a.state === "pending" && seq !== undefined) decidedSteps.delete(askKey(s.hash, seq, a.id));
+    }
+}
+
 /** What a session showed before a message's send flipped it to working. */
 const before = new WeakMap<Session, Pick<Session, "status" | "ended" | "lastTs">>();   // state: ui
 

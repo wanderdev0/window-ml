@@ -448,7 +448,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // Design A: a background-hosted call blocked on the human gate. Render approve/deny here — the
     // decision is made in this (extension-origin) iframe, unforgeable by the page. Needs the run hash +
     // the step seq to correlate; without them (a page-loop run) fall back to the plain pending view.
-    const awaiting = !!(ownGateWaiting(st) && !decided && hash && st.seq != null);
+    // Decided here only while that answer stands: a history sent again that still shows the gate waiting forgets it (`forgetUntakenAnswers`).
+    const awaiting = !!(ownGateWaiting(st) && hash && st.seq != null && !(decided && decidedSteps.has(stepKey(hash, st.seq))));
     // This gate's answer handed back as not taken (a nested ask's is the ask card's to say): the controls come back.
     const refusal = hash && st.seq != null ? notTaken.get(stepKey(hash, st.seq)) : undefined;
     const handedBack = refusal?.ask ? undefined : refusal;
