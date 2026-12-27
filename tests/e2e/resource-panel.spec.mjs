@@ -3857,6 +3857,14 @@ test("resource panel: where the header has no room for \"in use\", it reads the 
         await expect.poll(layout).toEqual({ figureWhole: true, unit: "whole", oneLine: true });
         await width(450);
         await expect.poll(layout).toEqual({ figureWhole: true, unit: "not drawn", oneLine: true });
+        // Narrower, the controls go under the figure, and the first line has room for its words again.
+        const twoLines = () => frame.locator(".vram-head").first().evaluate((h) =>
+            h.querySelector(".vram-controls").getBoundingClientRect().top >= h.querySelector(".vram-total").getBoundingClientRect().bottom);
+        expect(await twoLines(), "one line at 450 px").toBe(false);
+        await width(360);
+        await expect.poll(async () => ({ ...await layout(), twoLines: await twoLines() })).toEqual({ figureWhole: true, unit: "whole", oneLine: true, twoLines: true });
+        await width(450);
+        await expect.poll(layout).toEqual({ figureWhole: true, unit: "not drawn", oneLine: true });
         // Not drawn, and still read out: the text is whole.
         await expect(total).toHaveText("18.00 GiB in use");
 
