@@ -13,7 +13,7 @@ import { T, ui, STEP, GRANTS, gated, shAsk, approval, keydown, turns, until } fr
 
 const require = createRequire(import.meta.url);
 const { closeSidebarWorlds, FakeMessageChannel, FakeMessageEvent, loadBackground } = require("./helpers");
-const { agentStart, agentStep, agentResult } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, actInCard } = require("./sidebar-helpers");
 const { JSDOM } = require("jsdom");
 const { ts } = tsMorphCommon;
 
@@ -482,6 +482,7 @@ test("told that it may ask, the card asks again while its approval waits, and En
     const { u, asks, free } = await waiting();
     await free();
     assert.deepEqual(asks(), ["approval"]);
+    await actInCard(u.win);
     keydown(u.win, u.doc.body, "Enter");
     await until(() => approval(u), "the approval");
     assert.equal(u.toHost("approval").length, 1);
@@ -564,6 +565,7 @@ const CARD_KEYS = [["Enter", {}, true, false], ["Escape", {}, false, false], ["k
 async function pressed(u, key, how, want, person2) {
     u.posted.length = 0;
     u.doc.activeElement?.blur?.();
+    await actInCard(u.win);
     keydown(u.win, u.doc.body, key, how);
     await until(() => approval(u), `the answer to ${key}`);
     assert.deepEqual(u.toHost("approval").map((m) => [m.hash, m.seq, m.decision, !!m.persist]), [want], `${key}, second run ${person2 ? "the person's" : "a site's"}`);
@@ -611,7 +613,7 @@ test("the card says that an approval ended although another waits: answered else
     for (const used of [false, true]) {
         const { u, over } = await twoWaiting([0, 0], { pick: false });
         const first = [...u.doc.querySelectorAll(".card-tabs .card-tab")].findIndex((t) => t.classList.contains("on"));
-        if (used) { keydown(u.win, u.doc.body, "Enter"); await until(() => approval(u), "the answer"); await u.w.flush(); }
+        if (used) { await actInCard(u.win); keydown(u.win, u.doc.body, "Enter"); await until(() => approval(u), "the answer"); await u.w.flush(); }
         else await over(["g1", "g2"][first], 0);
         assert.deepEqual(dones(u), [{ used, own: used }]);
         u.win.close();
@@ -629,6 +631,7 @@ for (const [tool, args] of [["fetch_url", { url: "https://a.test/x" }], ["naviga
             await u.w.dispatch(agentStep("g1", 2, { ...gate, seq: 2 }));
             await u.w.flush();
             u.posted.length = 0;
+            await actInCard(u.win);
             keydown(u.win, u.doc.body, "Enter");
             await until(() => asked, "Chrome's prompt");
             await u.w.flush();
@@ -656,6 +659,7 @@ test("each ask inside one step is an approval of its own: the card says that the
     assert.deepEqual(dones(u), [], "control: the first waits");
     await step(ask(1, "approved"), ask(2, "pending"));
     assert.deepEqual(dones(u), [{ used: false, own: false }]);
+    await actInCard(u.win);
     keydown(u.win, u.doc.body, "Enter");
     await until(() => approval(u), "the answer");
     assert.deepEqual(u.toHost("approval").map((m) => m.ask), [`a${"2".repeat(24)}`]);
@@ -675,6 +679,7 @@ test("the card says that an approval is over when it goes to a run a site starte
 
 test("the card reports its own answer to a site's run too, since the person may have gone to the card by Steer", T, async () => {
     const u = await gated({ card: true });
+    await actInCard(u.win);
     keydown(u.win, u.doc.body, "Enter");
     await until(() => approval(u), "the answer");
     await u.w.flush();
@@ -705,6 +710,7 @@ test("the card of a run a site started says nothing of its approval's end", T, a
 const FOCUSERS = {
     "app-host.ts": 1,                      // the chat page's picture viewer, opened by a press; no tab of a run's
     "app.tsx": 1,                          // Steer, from the card's menu
+    "card/card-answers.tsx": 1,            // the command shortcut, which brings a person to a waiting approval
     "card/card-bring.tsx": 1,              // the search box of the list a press opened
     "card/card-composer.tsx": 2,           // the composer and its model list, opened by the hotkey, a menu or a press
     "card/hud-card.tsx": 5,                // the ask for an approval (held), and the note and steer boxes a press opened
