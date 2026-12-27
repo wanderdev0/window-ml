@@ -44,9 +44,9 @@ export const gallery: GalleryEntry[] = [{
     title: "Per-card tracks with their legends",
     summary: "CUDA0, CUDA1 and System RAM of a box holding two models, one split over both cards: each track's legend names the models in that pool.",
     groups: ["sidebar/resource"],
-    props: { width: 616 } satisfies Props,
-    variants: { wide: { width: 616 }, "long name": { width: 616, long: true }, narrow: { width: 230 }, "one switched off": { width: 616, off: [BIG] } },
-    notes: "Figures are invented, shaped on a two-card box. At 616 px the panel's own grid gives two columns; `narrow` and `long name` cut a name with an ellipsis, never a figure.",
+    props: { width: 640 } satisfies Props,
+    variants: { wide: { width: 640 }, "long name": { width: 640, long: true }, narrow: { width: 230 }, "one switched off": { width: 640, off: [BIG] } },
+    notes: "Figures are invented, shaped on a two-card box. At 640 px the panel's own grid gives two columns; `narrow` and `long name` cut a name with an ellipsis, never a figure.",
     mount(el: HTMLElement, props: unknown): MountedEntry {
         const draw = (p: unknown) => {
             const { width, off, long } = p as Props;
