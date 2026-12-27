@@ -79,6 +79,7 @@ test("a stored rule that a build before this one showed as broken for its read o
     stored = { ml_policies_global: [
         row("pol-day", "allow", '(c) => c.host === "day.example" && c.now.slice(0, 4) !== "1999"'),
         row("pol-date", "deny", '(c) => c.host === "date.example" && c.now > "2001-01-01"'),
+        row("pol-ask", "ask", '(c) => c.host === "ask.example" && c.now.startsWith("2")'),
         row("pol-to", "allow", '(c) => c.host === "to.example" && c.now <= "2001-01-01T00:00:00Z"'),
     ] };
     resetStateRegistry();
@@ -87,7 +88,7 @@ test("a stored rule that a build before this one showed as broken for its read o
     const page = R.policyView();
     assert.deepEqual([page.broken, page.ends], [{}, { "pol-to": "2001-01-01T00:00:01Z" }], "before any call meets them");
     const verdict = (host) => { const j = R.judgeCall("h-x", "fetch", R.fetchFacts(`https://${host}/`)); return [j.decision, j.broken.length, typeof j.now]; };
-    assert.deepEqual(["day.example", "date.example", "to.example"].map(verdict), [["allow", 0, "string"], ["deny", 0, "string"], [undefined, 0, "string"]]);
+    assert.deepEqual(["day.example", "date.example", "ask.example", "to.example"].map(verdict), [["allow", 0, "string"], ["deny", 0, "string"], ["ask", 0, "string"], [undefined, 0, "string"]]);
     assert.deepEqual(R.policyView().broken, {}, "and after");
     stored = before;
 });
