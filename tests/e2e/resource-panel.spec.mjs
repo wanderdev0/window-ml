@@ -2897,7 +2897,7 @@ test("resource panel: the residual is named process by process when the driver l
 
         const track = frame.locator(".rc-track").first();
         const legend = track.locator(".rc-legend");
-        await expect.poll(async () => (await legend.textContent()) || "", { timeout: 25000 }).toMatch(/gemma4:31b overhead 614\.4 MiB/);
+        await expect.poll(async () => (await legend.textContent()) || "", { timeout: 25000 }).toMatch(/\+ 614\.4 MiB overhead/);
         const text = await legend.textContent();
         expect(text).toMatch(/python3 \(pid 990\) 3\.00 GiB/);
         expect(text).toMatch(/\bother 2\.50 GiB/);
