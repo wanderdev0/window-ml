@@ -8966,10 +8966,102 @@ test("a call the approval card opened, and the person only answered, still folds
     await page.close();
 });
 
-// --- the session menu's page row in the browser that owns the run ---
+// --- the composer's "+": a menu where the session has a page to choose ---
 
-/** CAPPED put on a tab, between turns, with a title of the page's own words. */
+const plusBtn = (page) => page.locator(".composer .chat-plus-btn");
+const plusMenu = (page) => page.getByRole("menu", { name: "Add a file or change the page" });
+/** CAPPED put on a tab with a title of the page's own words, between turns. */
 const onFareTab = (page, over = {}) => page.evaluate(([k, o]) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search results for the cheapest flights from Lisbon to Reykjavik in March", tabId: 9 }, ...o }), [CAPPED, over]);
+/** The menu lies wholly inside the window, and no row is wider than the menu. */
+const inWindow = (page) => plusMenu(page).evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && el.scrollWidth <= el.clientWidth;
+});
+
+test("the + on a run with a tab: arrows move, Escape returns to it, Upload opens the chooser and the draft stays", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED)}`);
+    await onFareTab(page);
+    const box = page.locator(".composer .cinput");
+    await box.fill("half a sentence");
+    await plusBtn(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(plusMenu(page)).toBeVisible();
+    await expect(plusBtn(page)).toHaveAttribute("aria-expanded", "true");
+    const items = plusMenu(page).getByRole("menuitem");
+    await expect(items).toHaveCount(2);
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(items.last()).toBeFocused();
+    expect(await inWindow(page)).toBe(true);
+    // The long title is cut with an ellipsis, not wrapped.
+    expect(await items.last().locator(".chat-menu-val").evaluate((el) => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow)).toBe("ellipsis");
+    await page.keyboard.press("Escape");
+    await expect(plusMenu(page)).toHaveCount(0);
+    await expect(plusBtn(page)).toBeFocused();
+    await page.keyboard.press(" ");
+    await expect(items.first()).toBeFocused();
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.keyboard.press("Enter")]);
+    expect(chooser.isMultiple()).toBe(true);
+    await expect(plusMenu(page)).toHaveCount(0);
+    await expect(plusBtn(page)).toBeFocused();
+    await expect(box).toHaveValue("half a sentence");
+    await plusBtn(page).click();
+    await page.locator(".chat-transcript").click({ position: { x: 5, y: 5 } });
+    await expect(plusMenu(page)).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the + on a run with no tab: No page opens the attach form; a running turn greys the row and tips why", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED)}`);
+    await plusBtn(page).click();
+    await plusMenu(page).getByRole("menuitem", { name: "No page" }).click();
+    await expect(page.locator(".chat-dialog h2")).toHaveText("Pick a tab");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".chat-dialog")).toHaveCount(0);
+    await onFareTab(page, { status: "running" });
+    await plusBtn(page).click();
+    const row = plusMenu(page).getByRole("menuitem").last();
+    await expect(row).toHaveAttribute("aria-disabled", "true");
+    await expect(row).toHaveAccessibleDescription("Picking a tab waits for the turn to end.");
+    // One line: the reason is not drawn under the label.
+    expect((await row.boundingBox()).height).toBeLessThan(46);
+    await row.hover();
+    await expect(page.locator(".cursor-tip")).toHaveText("Picking a tab waits for the turn to end.");
+    await row.click({ force: true });
+    await expect(page.locator(".chat-dialog")).toHaveCount(0);
+    await expect(plusMenu(page)).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the + menu on a phone, and in a window 300px high, lies inside the window; touch draws the reason as words", async () => {
+    for (const [viewport, touch] of [[PHONE, true], [{ width: 1100, height: 300 }, false]]) {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CAPPED)}`, null, touch);
+        await onFareTab(page, { status: "running" });
+        await plusBtn(page).click();
+        await expect(plusMenu(page)).toBeVisible();
+        await expect.poll(() => inWindow(page), `${viewport.width}x${viewport.height}`).toBe(true);
+        const note = plusMenu(page).locator(".chat-menu-note");
+        if (touch) expect((await note.boundingBox()).height, "a drawn second line").toBeGreaterThan(10);
+        else expect((await note.boundingBox()).width, "kept for a reader only").toBeLessThanOrEqual(1);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("a plain chat's + opens the file chooser at once, with no menu", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    const plus = page.locator(".composer .composer-row").getByRole("button", { name: /^Attach (an image|a file)$/ });
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), plus.click()]);
+    expect(chooser).toBeTruthy();
+    await expect(plusBtn(page)).toHaveCount(0);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the session menu's page row in the browser that owns the run ---
 
 test("in the run's own browser the menu's row is Open current tab: tab.focus, a refusal said, one greyed line with no tab", async () => {
     const page = await browser.newPage({ viewport: DESKTOP });

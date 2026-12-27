@@ -850,11 +850,11 @@ are a row at its end, where the release's Stop will sit. The phone draws the sam
 part 4). There the "tab closed" bar is not drawn and the banner has no "Bring it here": a run whose tab closed keeps
 its composer, and its first send is `session.resume` with a `detached` target and then the `session.send`
 (`resumesOnSend`, in `sendToSession`). A refused resume returns `ok: false` before anything is sent, so `sendHeld` puts
-the text back in the composer. The page chip beside send (`PagePick`, page-chip.tsx, through `composerTools`) is the
-way to a tab: `page: none ▾` opens `ResumeSession` with `attach` ("Pick a tab": no step budget, no turn taken, the
-next message is the turn), and on a run with a tab it is that tab's title, read-only. It works between turns only:
-while the run is going it says that picking a tab waits for the turn to end. A device without the `session.resume`
-grant reads `page: none` with no picker. `detachedResume` is its own flag because `detached` shipped meaning
+the text back in the composer. The way to a tab is the page pick in the header's sub-line (`PagePick`, page-chip.tsx,
+through `sessionWhere`) and the page row of the composer's "+" menu (below): both open `ResumeSession` with `attach`
+("Pick a tab": no step budget, no turn taken, the next message is the turn). It works between turns only: while the run
+is going both say that picking a tab waits for the turn to end. A device without the `session.resume` grant reads
+`page: none` with no picker. `detachedResume` is its own flag because `detached` shipped meaning
 `agent.start` only, and a runtime from then refuses the resume; such a runtime keeps the bar and "Bring it here". The
 phone keeps the bar for now (`SessionChrome.canResume`).
 
@@ -1266,6 +1266,13 @@ says on which runtime it is fixed. The archive codes wait until the worker has r
 **The page chip brings its tab to the front** with `tab.focus`, a contract command (tab and window both), so a phone
 driving this browser over a hub gets the same button. It started as a device-local `ChatExtras.focusTab` stand-in
 and was deleted when the command landed (#183).
+
+**The composer's "+" is a menu where the session has a page to choose** (`plus-menu.tsx`, through `composerPlus`):
+"Upload a file" (or "Upload an image") and the page's row, "Page" with the tab's title or "No page", which opens the same
+attach form as the header's pick. The row is greyed, its reason in the row's tip, while a turn runs or for a device that
+may not resume. With no page to choose (`pagePickState` is null, or a run on a tab the runtime cannot detach) "+" opens
+the file chooser itself, so there is never a menu of one row. The composer knows nothing of pages: it takes a `plus`
+render prop, and the DevTools panel and the overlay give none.
 
 **The session menu's page row is by who shows it** (`usePeek`, row-menu.tsx). In the browser that owns the run
 (`store.isLocal`) it is "Open current tab" and sends `tab.focus`; from anywhere else it is "Look at the page", a
