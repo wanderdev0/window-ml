@@ -8,6 +8,7 @@
 //   node scripts/test-slot.mjs wait <ticket>                            block until it ends; its log's tail, its exit code
 //   node scripts/test-slot.mjs status                                   what runs, what waits, the last finished jobs
 //   node scripts/test-slot.mjs cancel <ticket>                          take a job out of the queue, or stop it
+//   node scripts/test-slot.mjs box never|changes|unset                   whether this worktree, and no other, may send its runs to the box
 //   node scripts/test-slot.mjs raise-floor                              write this copy's SCRIPT_VERSION as the queue's floor (never lowers; only from a copy equal to origin/main)
 //   node scripts/test-slot.mjs run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA] -- <command…>   wait for the slot in the FOREGROUND, then run it here
 //   node scripts/test-slot.mjs run --box e2e --shard 1..4 --commit SHA   one browser shard of a pushed commit on the box, never on the laptop
@@ -119,7 +120,7 @@ import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
 import { uncommittedChange } from "./box-patch.mjs";
-import { NEVER_LEAVES, NEVER_SENT, PART_COST, PART_MARGIN_MS, boxMark, partNames, partOnBox, partPlan, trackedClean } from "./test-slot-part.mjs";
+import { NEVER_LEAVES, NEVER_SENT, PART_COST, PART_MARGIN_MS, boxMark, partNames, partOnBox, partPlan, setBoxMark, sharedNever, trackedClean } from "./test-slot-part.mjs";
 import { autoPartsEnabled, autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxNoResultLine, endsWithoutLaptop, browserShardFits, partOnly, boxJobFor, boxLogDir, boxRefusal, defaultHeadSha, defaultRemoteHeads, readBoxQueue } from "./test-slot-box.mjs";
 import { HANDLERS, choose, durationOn, finishOn, remaining, slotWait } from "./test-slot-place.mjs";
 import { alive, availableMemory, fmtBytes, footprintTable, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treeFootprint, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
@@ -265,7 +266,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 12;
+export const SCRIPT_VERSION = 13;
 /** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
  *  while one queued before it keeps the cap it was queued under. */
 export const BATCH_CAP_VERSION = 3;
@@ -652,11 +653,44 @@ export function priceFor(footprints, { kind, shape = null, cls: given, files = n
 /** The price of a run of a kind and shape from this queue's footprints file (see `priceFor`). */
 export const priceIn = (kind, shape, dir = slotDir(), cls = undefined, files = null) => priceFor(readFootprints(dir), { kind, shape, cls, files });
 
-/** Every parsable line of the footprints file, oldest first. */
-function readFootprints(dir) {
-    let lines = [];
-    try { lines = fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").split("\n").filter(Boolean); } catch { /* none yet */ }
-    return lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+/** The footprints read so far, per file: what was parsed, up to which byte, and the bytes just before it. */
+// state: cache
+const footprintCache = new Map();
+/** How much of the footprints file is read at once, so a long history never sits in memory as one text. */
+const FOOTPRINT_CHUNK = 64 * 1024;
+const parseLine = (l) => { try { return JSON.parse(l) || null; } catch { return null; } };
+
+/** Every parsable line of the footprints file, oldest first. A waiting run asks for it once per queued job on every
+ *  poll, so what was parsed is kept and only lines added since are read; a file that was replaced, cut or rewritten is
+ *  read again from its start. The caller must not change what it is given. */
+export function readFootprints(dir) {
+    const file = path.join(dir, "footprints.jsonl");
+    let fd;
+    try { fd = fs.openSync(file, "r"); } catch { footprintCache.delete(file); return []; }
+    try {
+        const st = fs.fstatSync(fd), old = footprintCache.get(file);
+        if (old && old.ino === st.ino && old.size === st.size && old.mtimeMs === st.mtimeMs) return old.all;
+        const bytes = (from, to) => { const b = Buffer.alloc(to - from); return b.subarray(0, fs.readSync(fd, b, 0, b.length, from)); };
+        const added = old && old.ino === st.ino && st.size > old.size && bytes(old.at - old.before.length, old.at).equals(old.before);
+        const lines = added ? old.lines : [];
+        let at = added ? old.at : 0, rest = Buffer.alloc(0);
+        for (let pos = at; pos < st.size;) {
+            const got = bytes(pos, Math.min(st.size, pos + FOOTPRINT_CHUNK));
+            if (!got.length) break;
+            pos += got.length;
+            rest = Buffer.concat([rest, got]);
+            const end = rest.lastIndexOf(10) + 1;
+            for (const l of rest.toString("utf8", 0, end).split("\n")) { const f = l && parseLine(l); if (f) lines.push(f); }
+            at += end;
+            rest = Buffer.from(rest.subarray(end));
+        }
+        // A last line with no newline yet is given out but not kept: the next read takes it whole.
+        const last = rest.length ? parseLine(rest.toString("utf8")) : null;
+        const all = last ? [...lines, last] : lines;
+        footprintCache.set(file, { ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, at, before: bytes(Math.max(0, at - 64), at), lines, all });
+        return all;
+    } catch { return []; }
+    finally { fs.closeSync(fd); }
 }
 
 /** The last FOOTPRINTS_USED footprints of a kind. */
@@ -1723,6 +1757,7 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log 
  * none, after one line that says so. `onRefused` is told when asking again would get the same answer, `onBack` otherwise.
  */
 async function routePart({ plan, cwd, log, out, env, signal, onRefused, onBack, deps }) {
+    if (plan.change) log(`test-slot: sending the box this worktree's change on ${plan.sha.slice(0, 12)}, ${plan.change.files.length} file(s): ${plan.change.files.join(", ")}`);
     const boxed = await (deps.attemptBoxJob ?? attemptBoxJob)({
         job: "part", sha: plan.sha, only: plan.only, change: plan.change, cwd, configDir: deps.autoRouteConfigDir ?? autoRouteConfigDir(), logDir: boxLogDir(env), signal,
         ...(deps.boxAttemptOptions ?? {}), cleanTree: trackedClean,
@@ -2010,8 +2045,12 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
                 partSeen = { box, est: at.est };
                 if (at.chosen === "box") {
                     const names = partNames({ cmd, cwd, repo: REPO, kind }), seen = { ticket, est: at.est, free: box.free };
-                    const plan = (deps.partPlan ?? partPlan)({ names, cwd, table: genreTable(path.join(cwd, "scripts", "test-genres.mjs")) });
-                    const may = plan.stays ? { refused: plan.stays } : beforeLeaving({ job: "part", plan, cwd, deps });
+                    // The remote is asked once: the plan's base and the last check read the same branch heads.
+                    const o = deps.boxAttemptOptions ?? {};
+                    let read = null;
+                    const remoteHeads = (at) => (read ??= { heads: (o.remoteHeads ?? defaultRemoteHeads)(at) }).heads;
+                    const plan = (deps.partPlan ?? partPlan)({ names, cwd, table: genreTable(path.join(cwd, "scripts", "test-genres.mjs")), remoteHeads });
+                    const may = plan.stays ? { refused: plan.stays } : beforeLeaving({ job: "part", plan, cwd, deps: { ...deps, boxAttemptOptions: { ...o, remoteHeads } } });
                     if (may.refused) { partDone = true; onRefused(may.refused); decided("part", "laptop", may.refused, seen); }
                     else if (withdraw(ticket, dir)) {
                         const since = q.job.submittedAt;
@@ -2344,10 +2383,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     } else if (op === "cancel" && rest[0]) {
         const was = cancel(rest[0]);
         console.log(was ? `cancelled ${rest[0]} (was ${was})` : `no queued or running job ${rest[0]}`);
-    } else if (op === "status") printStatus();
-    else if (op === "raise-floor") {
+    } else if (op === "status") {
+        printStatus();
+        if (sharedNever(process.cwd())) console.log("testslot.box: this clone's shared config says never, so no worktree of it sends anything to the box; `git config --local --unset-all testslot.box` ends that");
+    } else if (op === "box") {
+        const r = setBoxMark(process.cwd(), String(rest[0] ?? ""));
+        if (r.refused) { console.error(`test-slot.mjs: box refused: ${r.refused}`); process.exit(2); }
+        const shared = r.mark === "never" && rest[0] !== "never" && sharedNever(process.cwd());
+        console.log(r.mark === "never" ? `testslot.box: nothing is sent from this worktree to the box${shared ? ", because the clone's shared config says never" : ""}` : "testslot.box: a waiting run of named tests may go to the box from this worktree, with its uncommitted and unpushed work");
+        if (shared) process.exit(1);
+    } else if (op === "raise-floor") {
         const r = raiseFloor();
         if (r.refused) { console.error(`test-slot.mjs: raise-floor refused: ${r.refused}`); process.exit(2); }
         console.log(raiseFloorLine(r));
-    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA (run only)] -- <command…> | run --box e2e --shard 1..4 --commit SHA | run --box part --commit SHA -- <test files or genres> | wait <ticket> | status | cancel <ticket> | raise-floor"); process.exit(2); }
+    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA (run only)] -- <command…> | run --box e2e --shard 1..4 --commit SHA | run --box part --commit SHA -- <test files or genres> | wait <ticket> | status | cancel <ticket> | box never|changes|unset | raise-floor"); process.exit(2); }
 }

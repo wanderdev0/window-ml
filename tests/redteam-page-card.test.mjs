@@ -38,7 +38,7 @@ import "./stub-css.mjs";
 
 const require = createRequire(import.meta.url);
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep } = require("./sidebar-helpers");
+const { agentStart, agentStep, actInCard, untilUnheld } = require("./sidebar-helpers");
 after(closeSidebarWorlds);
 
 const S = await import("../src/page-ask.ts");
@@ -639,12 +639,14 @@ test("row 13: with two approvals waiting at the same step and one shown, a key o
         await show(shown);
         u.posted.length = 0;
         u.doc.activeElement?.blur?.();
+        await actInCard(u.win);       // a card that took its approval's focus answers a key only after the person acted in it
         keydown(u.win, u.doc.body, "Enter");
         await until(() => approval(u), "the answer to the approval that is shown");
         assert.deepEqual(u.toHost("approval").map((m) => [m.hash, m.seq, m.decision]), [[hash[shown], 0, true]], "one key answers the approval that is shown and nothing else");
         await u.w.flush();
         assert.equal(u.toHost("approval").length, 1, "one key, one answer");
         await show(other);
+        await untilUnheld(u.doc);     // Escape waits for the answers' hold alone
         keydown(u.win, u.doc.body, "Escape");
         await until(() => u.toHost("approval").length === 2, "the answer to the other approval that stayed waiting");
         assert.deepEqual(u.toHost("approval").map((m) => [m.hash, m.seq, m.decision]), [[hash[shown], 0, true], [hash[other], 0, false]], "the other run's approval was still waiting, and only its own key answered it");
