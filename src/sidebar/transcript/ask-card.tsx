@@ -5,7 +5,7 @@
 // the chat page, the phone). The card shows the call's resolved FACTS, never the script that computed them: approving a
 // script is not approving every call it can build (docs/spec/SHELL.md, "Approval").
 
-import { JsonNode, jtOpenSet } from "./json-tree";
+import { AskJson } from "./ask-json";
 import type { AgentStep } from "../store";
 import { rev, focusMode, notTaken } from "../store";
 import { ARRIVAL_ASK, ARRIVAL_DENIED, type AskSite, type StepAsk } from "../../contract";
@@ -117,13 +117,10 @@ export function askLines(a: StepAsk): ShCardLine[] {
     return Object.entries(a.facts ?? {}).map(([label, v]) => ({ label, value: typeof v === "string" ? v : JSON.stringify(v) }));
 }
 
-/** How many rows of a folded fact's tree start open (`jtOpenSet`). */
-const TREE_ROWS = 8;
-
-/** The object or array a line's text is the JSON of, so it can be drawn as a tree; undefined for any other line. */
-function treeOf(l: ShCardLine, facts: Readonly<Record<string, unknown>> | undefined): object | undefined {
+/** The object or array a line's text is the JSON of, so it can be drawn as JSON; undefined for any other line. */
+function jsonOf(l: ShCardLine, facts: Readonly<Record<string, unknown>> | undefined): object | undefined {
     const v = facts && Object.hasOwn(facts, l.label) ? facts[l.label] : undefined;
-    return v && typeof v === "object" && Object.keys(v).length && JSON.stringify(v) === l.value ? v : undefined;
+    return v && typeof v === "object" && JSON.stringify(v) === l.value ? v : undefined;
 }
 
 /** The class of a fetch's list whose first line is the call itself (its method and address), drawn as the card's subject. */
@@ -142,9 +139,9 @@ export function ShownFacts({ a }: { a: StepAsk }) {
  *  @param cls the list's class, so a surface can size it its own way
  *  @param skipCommand leave the command out, where the caller has drawn it already */
 export function FactList({ lines, cls = "ask-facts", skipCommand, trees, folded }: { lines: ShCardLine[]; cls?: string; skipCommand?: boolean;
-    /** The facts the lines were made of: a line that is the JSON of an object or array among them is drawn as a tree. */
+    /** The facts the lines were made of: a line that is the JSON of an object or array among them is drawn by {@link AskJson}. */
     trees?: Readonly<Record<string, unknown>>;
-    /** The list is inside a fold: a tree may start with its deeper parts closed. Outside one, a tree draws every member. */
+    /** The list is inside a fold: a tree may start with its large parts closed. Outside one, a tree draws every member. */
     folded?: boolean }) {
     return (
         <ApprovalSurface.Provider value={true}>
@@ -155,11 +152,11 @@ export function FactList({ lines, cls = "ask-facts", skipCommand, trees, folded 
                 </div>
             ))}
             <dl class={`ask-facts ${cls}`}>
-                {lines.filter((l) => !l.command).map((l, i) => { const tree = treeOf(l, trees); return (
+                {lines.filter((l) => !l.command).map((l, i) => { const json = jsonOf(l, trees); return (
                     <div key={i} class={l.warn ? "warn" : undefined}>
                         <dt>{l.warn ? <IconWarn /> : null}<VisibleText text={l.label} line /></dt>
-                        <dd class={[l.tip && "has-tip", l.said && "said", tree && "tree"].filter(Boolean).join(" ") || undefined} {...(l.tip ? { tabIndex: 0, ...cursorTipPlain(visibleControls(l.tip)) } : {})}>
-                            {tree ? <JsonNode v={tree} inert {...(folded ? { opened: jtOpenSet(tree, TREE_ROWS) } : { allOpen: true })} /> : <VisibleText text={l.value} />}
+                        <dd class={[l.tip && "has-tip", l.said && "said", json && "json"].filter(Boolean).join(" ") || undefined} {...(l.tip ? { tabIndex: 0, ...cursorTipPlain(visibleControls(l.tip)) } : {})}>
+                            {json ? <AskJson v={json} text={l.value} folded={folded} /> : <VisibleText text={l.value} />}
                         </dd>
                     </div>
                 ); })}

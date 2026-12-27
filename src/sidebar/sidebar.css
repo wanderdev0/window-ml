@@ -1635,19 +1635,34 @@ html[data-calm] .appr-note svg { color: inherit; }
 .astep-approve .ask-facts dd, .astep-ask-done .ask-facts dd { margin: 0; color: var(--fg); font-family: var(--mono); overflow-wrap: anywhere; }
 .astep-approve .ask-facts dd.said { font-family: inherit; }
 .astep-approve .ask-facts .warn dd, .astep-ask-done .ask-facts .warn dd { color: var(--notice); }
-/* THE CALL ITSELF, a fetch's method and address: the card's subject, on a ground of its own. The ground reaches past the
-   text into the card's padding, so the address keeps the width its host rule was measured at (`PLAIN_ORIGIN_MAX`). */
+/* THE GROUND the card's subject stands on: a fetch's method and address, and each object or list among its facts
+   (ask-json.tsx). It reaches past the text into the card's padding, so the address keeps the width its host rule was
+   measured at (`PLAIN_ORIGIN_MAX`). One colour, one bleed, one corner for both. */
+.astep-approve { --ask-bleed: 6px; }
+.astep-approve .ask-call > div:first-child > :is(dt, dd), .astep-approve .ask-facts dd.json { background: color-mix(in srgb, var(--fg) 7%, transparent); padding-block: 6px; }
 .astep-approve .ask-call { column-gap: 0; }
-.astep-approve .ask-call > div:first-child > :is(dt, dd) { background: color-mix(in srgb, var(--fg) 7%, transparent); padding-block: 6px; margin-bottom: 2px; }
-.astep-approve .ask-call > div:first-child > dt { margin-left: -6px; padding: 6px 10px 6px 6px; border-radius: 6px 0 0 6px; color: var(--fg); font-family: var(--mono); font-weight: 700; align-items: flex-start; }
-.astep-approve .ask-call > div:first-child > dd { margin-right: -6px; padding-right: 6px; border-radius: 0 6px 6px 0; }
+.astep-approve .ask-call > div:first-child > :is(dt, dd) { margin-bottom: 2px; }
+.astep-approve .ask-call > div:first-child > dt { margin-left: calc(-1 * var(--ask-bleed)); padding: 6px 10px 6px var(--ask-bleed); border-radius: var(--ask-bleed) 0 0 var(--ask-bleed); color: var(--fg); font-family: var(--mono); font-weight: 700; align-items: flex-start; }
+.astep-approve .ask-call > div:first-child > dd { margin-right: calc(-1 * var(--ask-bleed)); padding-right: var(--ask-bleed); border-radius: 0 var(--ask-bleed) var(--ask-bleed) 0; }
 .astep-approve .ask-call > div:not(:first-child) > dt { padding-right: 10px; }
-/* A fact that is an object or an array, as the panel's JSON tree at the list's own size. */
-.astep-approve .ask-facts dd.tree .jt-row, .astep-ask-done .ask-facts dd.tree .jt-row { font-size: 1em; }
-/* A tree takes the card's whole width, under its name: beside it, a key breaks letter by letter at 246 px. How many
-   entries a closed node holds is in its preview's braces already, so the count after it is left out here. */
-.astep-approve .ask-facts dd.tree, .astep-ask-done .ask-facts dd.tree { grid-column: 1 / -1; padding-inline-start: 4px; min-width: 0; }
-.astep-approve .ask-facts dd.tree .jt-hidden, .astep-ask-done .ask-facts dd.tree .jt-hidden { display: none; }
+/* An object or a list: the whole width of the address's ground, under its name. */
+.astep-approve .ask-facts { grid-template-columns: max-content minmax(0, 1fr); }
+.astep-approve .ask-facts dd.json { grid-column: 1 / -1; min-width: 0; margin: 0 calc(-1 * var(--ask-bleed)) 2px; padding-inline: var(--ask-bleed); border-radius: var(--ask-bleed); }
+.astep-approve .ask-facts dd.json .jt-row { font-size: 1em; }
+/* A key is never broken to make room for its value: the value goes under it instead, and wraps there. */
+.astep-approve .ask-facts dd.json .jt-row { flex-wrap: wrap; }
+.astep-approve .ask-facts dd.json .jt-key { flex: 0 0 auto; max-width: 100%; }
+.astep-approve .ask-facts dd.json .jt-val { flex: 1 1 10ch; min-width: 0; overflow-wrap: anywhere; }
+/* How many entries a closed node holds is in its preview's braces already. */
+.astep-approve .ask-facts dd.json .jt-hidden { display: none; }
+/* The value on one line. `contain` keeps its length out of the list's own width, so what does not fit is measured, never
+   laid out. */
+.ask-json-line { display: block; white-space: nowrap; overflow: hidden; contain: inline-size; line-height: 1.55; }
+/* The line's own box, whose width is what is measured. */
+.ask-json-line > span { display: inline-block; }
+/* The fold clips what it holds: it takes the ground's bleed inside itself. */
+.astep-approve .ask-details .disc-body { margin-inline: calc(-1 * var(--ask-bleed)); }
+.astep-approve .ask-details .disc-body > div { padding-inline: var(--ask-bleed); min-width: 0; }
 /* The fold's header starts where the card's text does. */
 .astep-approve .ask-details .disc-head { margin-left: -3px; font-size: 0.82em; color: var(--fg-dim); }
 /* A card's title is the lead-in to its call, not its subject. */
@@ -1668,7 +1683,6 @@ html[data-calm] .appr-note svg { color: inherit; }
 .appr-time.near { color: var(--fg); }
 .appr-time.near .appr-ring-arc { stroke: var(--warn); }
 .appr-time.near .appr-ring-track { stroke: color-mix(in srgb, var(--warn) 28%, transparent); }
-.appr-time-line { display: flex; justify-content: flex-end; }
 /* Where the row cannot hold the words and both answers, the time takes a line of its own above them, so the answers
    stay together on one. The widths are the row's: 320 with a mouse's buttons, 360 with a finger's. */
 .astep-approve .appr-row:has(> .appr-time) { container-type: inline-size; }

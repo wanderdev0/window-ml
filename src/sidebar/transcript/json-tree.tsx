@@ -2,7 +2,7 @@
 // as a tree without importing agent-detail.tsx, which imports them. Moved here from agent-detail.tsx, which
 // re-exports it.
 import { useState } from "preact/hooks";
-import type { ComponentChildren } from "preact";
+import { Fragment, type ComponentChildren } from "preact";
 import { IconChevron, IconCopy } from "../icons";
 import { fmtAge } from "../timestamps";
 import { cursorTipOn, cursorTipPlain, openCtxMenu, type CtxItem } from "../ui-kit";
@@ -168,6 +168,24 @@ const copyMenu = (v: unknown, path: string): CtxItem[] => [
     { label: "Copy value", icon: <IconCopy />, run: () => { void copyText(copyableValue(v)).catch(() => {}); } },
     { label: "Copy path", run: () => { void copyText(path).catch(() => {}); } },
 ];
+
+/** A JSON value written on ONE line, never folded, in the tree's colours and with its marked characters: what a place
+ *  with room for the whole value draws instead of a {@link JsonNode}. The caller decides that there is room.
+ *  @group primitives
+ *  @gallery {"v": [{"op": "read", "res": {"kind": "net", "host": "exa\u200bmple.com"}}]}
+ *  @param v a value that came from JSON */
+export function JsonLine({ v }: { v: unknown }) {
+    const punct = (t: string) => <span class="jt-brace">{t}</span>;
+    if (v && typeof v === "object") {
+        const arr = Array.isArray(v);
+        return <>{punct(arr ? "[" : "{")}{Object.entries(v).map(([k, x], i) => (
+            <Fragment key={k}>{i ? punct(", ") : null}{arr ? null : <><JtKey name={k} />{" "}</>}<JsonLine v={x} /></Fragment>
+        ))}{punct(arr ? "]" : "}")}</>;
+    }
+    const t = v === null ? "null" : typeof v;
+    return <span class={`jt-val jt-${t} ${HLJS_OF[t] ?? ""}`}>{t === "string" ? <VisibleText text={JSON.stringify(v)} form="json" line />
+        : t === "boolean" || t === "null" ? <span class="hljs-keyword">{String(v)}</span> : String(v)}</span>;
+}
 
 /** A JSON TREE — the raw args, a tool's parameter schema. Control, direction and invisible characters in its keys, strings,
  *  previews and hover card are shown (visible-text.tsx); what a menu copies is the exact value. Collapsible by default; `allOpen` makes it
