@@ -6772,7 +6772,7 @@ test("a long detached cell: the whole code opens at the line it is stopped on, f
             task: { id: "t1", step: 3, localStep: 2, seq: 7, detachedAt: globalThis.__first - 60_000 }, expiresAt: globalThis.__first + 300_000 } }));
     }, [WAITING, lines.join("\n"), at(2, "ml.sh.run(['make', 'report'])"), stop]);
     await say(at(53, "await asyncio.sleep(5)"));
-    const card = page.locator(".task-ask-deck .task-ask-card"), pre = card.locator("pre.code"), arrow = card.locator(".cline-pause-arrow");
+    const card = page.locator(".task-ask-deck .task-ask-card"), pre = card.locator("pre.code.numbered"), arrow = card.locator(".cline-pause-arrow");
     await expect(card.locator(".site-box").first(), "the excerpt is round the call").toBeVisible();
     await expect(arrow, "the stop is outside the excerpt").toHaveCount(0);
     if (process.env.PAUSE_SHOTS) await card.screenshot({ path: `${process.env.PAUSE_SHOTS}/arrow-1-excerpt.png` });

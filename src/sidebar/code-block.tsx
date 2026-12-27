@@ -93,9 +93,9 @@ export const MARK_SCROLL_WAIT_MS = 3000;
  * transcript is never scrolled, and a block the person has just scrolled is left alone.
  * @param pre the block
  * @param line the marked line, or undefined for none
- * @param first the first line drawn, for a block that opens from a slice to the whole
+ * @param drawn which lines are drawn, for a block that opens from a slice to the whole: the two may start at the same line
  */
-function useMarkInView(pre: RefObject<HTMLPreElement>, line: number | undefined, first: number): void {
+function useMarkInView(pre: RefObject<HTMLPreElement>, line: number | undefined, drawn: string): void {
     const touched = useRef(-Infinity);   // state: plumbing (when the person last moved this block's scroll)
     useEffect(() => {
         const el = pre.current?.closest<HTMLElement>(".action-codeblk") ?? pre.current;
@@ -112,7 +112,7 @@ function useMarkInView(pre: RefObject<HTMLPreElement>, line: number | undefined,
         const seen = box.getBoundingClientRect(), at = row.getBoundingClientRect();
         if (at.top >= seen.top && at.bottom <= seen.bottom) return;
         box.scrollTop += at.top - seen.top - (box.clientHeight - at.height) / 2;
-    }, [line, first]);
+    }, [line, drawn]);
 }
 
 /** What a screen reader is told of a number on a paused call and on its card, ahead of "n of m": the pair that tie them. */
@@ -309,7 +309,7 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
     // A reformatted script that replaces a live call's packed text flies into its new layout (code-morph.ts), once, on mount.
     const preRef = useRef<HTMLPreElement>(null);
     useLayoutEffect(() => { if (format && preRef.current) morphInto(preRef.current); }, []);
-    useMarkInView(preRef, lineMarks[0]?.line, slice?.first ?? 1);
+    useMarkInView(preRef, lineMarks[0]?.line, slice ? `${slice.first}+${slice.cuts.length}` : "all");
     // An expansion is a single call and never contains a newline, so a marked span cannot straddle one —
     // which is what lets the line-number path below split this HTML as it always has.
     // The markers go in last: they add columns, and the pause boxes and links read the source's own.
