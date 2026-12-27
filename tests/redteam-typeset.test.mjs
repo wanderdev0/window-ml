@@ -10,7 +10,8 @@
 // Rows:
 //   D1 a command that would carry an address or an attribute is refused, directly or nested.
 //   D2 a text-like command's content is escaped text, never an element.
-//   D3 a defining command is refused however it is spelled (nested, through an expander, a prefix, an argument).
+//   D3 a defining command is refused however it is spelled (nested, through an expander, a prefix, an argument, inside
+//      or around a \verb span whose delimiter may be a backslash or a newline).
 //   D4 onlyDrawn refuses any other element, attribute or address spelling in a style.
 //   D5 onlyDrawn refuses an address in a style written with character references.
 //   K1 a formula's drawing is its own: the two display modes and lookalike sources each draw themselves.
@@ -31,6 +32,7 @@
 //   P3 while streaming, a half-written link unwrapped to its label cannot spell the citation placeholder either.
 //   P4 control: a reply that names TOK, or a placeholder with no token kept, stays text.
 //
+// guards: src/sidebar/typeset.ts defines
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -92,6 +94,41 @@ test("D3: a defining command is refused however it is spelled", () => {
         "\\long\\def\\a{x}\\a", "{\\global\\def\\a{x}}\\a", "x % \\def\\a{y}", "x \\% \\def\\a{y}", "x + \\gdef\\a{y}"];
     for (const t of hostile) assert.equal(typeset(t, true), null, t);
     assert.ok(typeset("\\begin{matrix}a\\\\def\\end{matrix}", true), "control: a line break and the letters def");
+});
+
+test("D3 a defining command hidden by \\verb (which takes any character as its delimiter: a backslash, a newline) is still refused: the formula is shown as source, not typeset", () => {
+    const hostile = [
+        "\\verb\\x\\\\def\\a{ZQ}\\a",           // \verb\x\ ends at the next backslash; the \\def after it is a real definition
+        "\\verb\\x\\\\gdef\\a{ZQ}\\a",
+        "\\verb\\x\\\\edef\\a{ZQ}",
+        "\\verb\\x\\\\xdef\\a{ZQ}",
+        "\\verb\\x\\\\newcommand\\a{ZQ}",
+        "\\verb\\x\\\\renewcommand\\alpha{ZQ}",
+        "\\verb\\x\\\\providecommand\\a{ZQ}",
+        "\\verb\\x\\\\futurelet\\a\\b\\c",
+        "\\verb\\x\\\\global\\def\\a{ZQ}\\a",
+        "\\verb\\x\\\\long\\def\\a{ZQ}\\a",
+        "\\verb|x|\\\\def\\a{ZQ}\\a",           // any delimiter of \verb: a pipe, a star, an at-sign
+        "\\verb*|x|\\\\def\\a{ZQ}\\a",
+        "\\verb@x@\\\\def\\a{ZQ}\\a",
+        "x %\\verb\n\\def\\a{ZQ}\\a\n",          // a comment ending in \verb: the newline ends it, the \def is real
+        "x %\\verb\n\\\\def\\a{ZQ}\\a\n",
+        "\\\\def\\a{ZQ}\\a \\verb|x|",          // the \verb is after the name it would hide
+    ];
+    for (const t of hostile) {
+        assert.equal(typeset(t, true), null, t);
+        const display = markdown(`say\n\n\\[${t}\\]\n\nend`, { math: true });
+        assert.ok(!display.includes('class="katex"'), `${t} was typeset: ${display.slice(0, 200)}`);
+        assert.ok(display.includes("tex-source") && display.includes("\\verb"), `${t} did not show its source: ${display.slice(0, 200)}`);
+    }
+    // Inline too, for the spellings that draw without \verb.
+    for (const t of ["\\verb\\x\\\\def\\a{ZQ}\\a", "\\verb|x|\\def\\a{ZQ}\\a"]) {
+        const inline = markdown(`say \\(${t}\\) end`, { math: true });
+        assert.ok(!inline.includes('class="katex"') && inline.includes('<code class="tex-source">'), `${t}: ${inline}`);
+    }
+    // Controls: \verb itself is not a definition; an even run with no \verb in the formula is a line break and a word.
+    for (const t of ["\\verb|x|", "\\verb*|x|", "\\text{\\verb|x|}", "\\begin{matrix}a\\\\def\\end{matrix}"])
+        assert.ok(typeset(t, true), `control: ${t} draws`);
 });
 
 test("D4: onlyDrawn refuses any other element, attribute or address spelling in a style", () => {
