@@ -276,7 +276,7 @@ test("drafts: unsent text stays with its chat across a switch and a reload, is m
         await expect(mark(two)).toHaveCount(0);
         await rowOf(chat, one).click();
         await expect(composer(chat)).toHaveValue("half a thought");
-        const stored = () => chat.evaluate((h) => localStorage.getItem(`wml-draft:${h}`), hashOf(one));
+        const stored = () => chat.evaluate((key) => localStorage.getItem(`wml-draft:${key}`), one);
         await expect.poll(stored).toBe(JSON.stringify("half a thought"));
         await expect.poll(() => decodeURIComponent(chat.url())).toContain(`#/s/${one}`);
 
@@ -354,7 +354,13 @@ test("approval: a gated call approved and one declined on the chat page; the pag
         await expect(steps).toHaveCount(2);
         await expect(steps.nth(0).locator(".appr")).toHaveText("approved");
         await expect(steps.nth(1).locator(".appr")).toHaveText("denied");
-        await expect(steps.nth(1).locator(".appr")).toBeVisible();
+        // Calm view draws no badge on the folded-out row, so the person reads each answer by opening the step.
+        for (const [i, said] of [[0, /first ran/], [1, /denied|declined/i]]) {
+            await steps.nth(i).locator("button.astep-head").click();
+            await expect(steps.nth(i).locator(".astep-body")).toBeVisible();
+            await expect(steps.nth(i).locator(".astep-body")).toContainText(said);
+        }
+        await expect(steps.nth(1).locator(".astep-body")).not.toContainText("second ran");
         expect(errors).toEqual([]);
     } finally { await close(); await site.stop(); }
 });
