@@ -240,7 +240,7 @@ test("the session's Tasks tab shows a running cell's new lines, its Stop ends it
     ]);
     const { fake, chat, errors } = run;
     try {
-        await start(chat, "count slowly", "none");
+        await start(chat, "count slowly");   // on a tab: a run with no tab gets no turn from a finished task, whatever a Stop does
         await approve(chat);
         await turnDone(run, 2, 90_000);
         const dialog = await tasksTab(chat);
@@ -259,6 +259,7 @@ test("the session's Tasks tab shows a running cell's new lines, its Stop ends it
         await say(chat, "what happened?");
         await turnDone(run, 3);
         await expect(chat.locator(".chat-transcript")).toContainText("You stopped it.");
+        expect(sent(fake, 2), "the third request is the person's message, not a turn the Stop started").toContain("what happened?");
         expect(sent(fake, 2)).toMatch(/\[task t[0-9a-f]+ cancelled after [^\]]*: the person stopped it from the task list/);
         expect(errors).toEqual([]);
     } finally { await run.end(); }
