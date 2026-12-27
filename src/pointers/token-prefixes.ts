@@ -15,3 +15,7 @@ export const POINT_PREFIX = "@pt:";
 
 /** The prefix of a viewport box `locate` minted (`BOX_RE`, util.ts): a region of the page, held per tab. */
 export const BOX_PREFIX = "@box:";
+
+/** The prefix of a compiled view (`compile_view`, `ml.view.compile`): a template only an answer's embed draws, which holds
+ *  no output of its own. */
+export const VIEW_PREFIX = "@view:";

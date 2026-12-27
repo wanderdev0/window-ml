@@ -13,7 +13,7 @@ import { CREDENTIAL_PROVIDERS, describeCall, flavourOf, hardenArgv, revealsRefus
 import { claimsTopLevelName, type EffectsData, type Resource } from "../effects";
 import type { HostDone, HostDoneEnvelope, HostEnvelope, HostFacts, HostPathArg, HostPlacement, HostProtectedChange, HostSpawn, HostStream, HostTilde, HostFilesMapped } from "./host-protocol";
 import { binaryKind } from "../sw/body-read";
-import { BOX_PREFIX, FILE_PREFIX, POINT_PREFIX, TOOL_TOKEN_PREFIX } from "../pointers/token-prefixes";
+import { BOX_PREFIX, FILE_PREFIX, POINT_PREFIX, TOOL_TOKEN_PREFIX, VIEW_PREFIX } from "../pointers/token-prefixes";
 import { applicable, storedMisses, type StoredManifest } from "./stored-manifests";
 import cat from "./manifests/cat.json";
 import cp from "./manifests/cp.json";
@@ -163,13 +163,15 @@ declare const __SH_LEASE_MS__: number | undefined;
  *  bench varies it per cell through `__SH_LEASE_MS__`; what ships is 15 s. */
 export const SH_LEASE_MS = typeof __SH_LEASE_MS__ === "number" ? __SH_LEASE_MS__ : 15_000;   // state: fixed
 
-/** The prefixes of a pointer token: a value window.ml holds, never a name on the host's disk. */
-const POINTER_PREFIXES = [TOOL_TOKEN_PREFIX, FILE_PREFIX, POINT_PREFIX, BOX_PREFIX] as const;
+/** The prefixes of a pointer token: a value window.ml holds (an output, an attachment, a place on the page, a compiled
+ *  view), never a name on the host's disk. */
+const POINTER_PREFIXES = [TOOL_TOKEN_PREFIX, FILE_PREFIX, POINT_PREFIX, BOX_PREFIX, VIEW_PREFIX] as const;
 
 /**
  * Why one argv item that is a pointer token is refused (SHELL.md, RULED 2026-10-28: one rule for every prefix, so a
  * manifest never repeats it). The program would be handed the token's characters as a path and open nothing, or a
  * file that happens to carry that name. An item that merely CONTAINS a token (`--in=@file:x`) is the program's text.
+ * `@focus` is ordinary text too: a fixed word with no id and no value behind it, which a program may well be given.
  * @param a the argument
  * @param i its index
  * @returns the sentence, or null when the item is not a pointer token
@@ -179,6 +181,7 @@ export function heldValueRefusal(a: string, i: number): string | null {
     if (!prefix) return null;
     const how = prefix === FILE_PREFIX ? `an attachment is not on the host's disk, so no program can open it by that name; write it there first with ml.sh.put(${JSON.stringify(a.slice(0, 80))}, "<folder>/<name>") into a folder that exists, and pass that path`
         : prefix === TOOL_TOKEN_PREFIX ? "read it with ml.dereference, or reduce it with ml.pipe, and pass the text"
+        : prefix === VIEW_PREFIX ? "it names a compiled view, which only an answer's embed can draw; to give a program the data, read the result the view was compiled over with ml.dereference and pass the text"
         : "it names a place on the page, which no program on the host can see";
     return `argv[${i}] is ${JSON.stringify(a.slice(0, 80))}, a held value, not a path: ${how}. A file that really has this name is ./${a.slice(0, 80)}`;
 }

@@ -71,6 +71,14 @@ export type RunLogReport = Omit<HousekeepingReport, "detail"> & { run: string; d
 /** What a worker-side emitter may say: {@link RunLogReport} without the `run`, which the log is given beside it. */
 export type RunLogBody = Omit<RunLogReport, "run">;
 
+declare const said: unique symbol;
+/** A policy's label as `saidLabel` (sw-policies.ts) gives it: masked, then made speakable. */
+export type SaidLabel = string & { readonly [said]: true };
+
+/** What an emitter hands the worker's log: {@link RunLogBody} whose `reason` is a fixed word of ours (a literal, or a union
+ *  of them) or a {@link SaidLabel}. A plain `string` does not compile: it may be text from outside. */
+export type RunLogEmit<R extends string> = Omit<RunLogBody, "reason"> & { reason?: R } & (string extends R ? { reason?: never } : unknown);
+
 /** The one `chrome.storage.session` key the whole log lives under — every run's records in one ring, so a run
  *  that has ended is still readable and a run's key cannot be guessed at from outside. */
 export const RUN_LOG_KEY = "ml_run_log";

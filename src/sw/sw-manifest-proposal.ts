@@ -158,7 +158,7 @@ export async function proposalOutcome(runId: string, args: Record<string, unknow
  * @returns what it measured, for the model
  */
 export async function evidenceRun(step: ProposalStep, entry: StoredManifest): Promise<string> {
-    const log = (reason: string, detail: Record<string, string | number> = {}) =>
+    const log = (reason: "not-sandboxed" | "cancelled" | "failed" | "none" | "passed" | "unavailable", detail: Record<string, string | number> = {}) =>
         recordRunLog(step.runId, { ...(reason === "failed" ? { level: "warn" as const } : {}), subsystem: "shell", kind: "manifest-evidence", reason, detail: { manifest: entry.id, ...detail } });
     try {
         return await withShell(async (h) => {
