@@ -28,12 +28,13 @@ const run = (script, opts) => runCell(shared, script, opts);
 const SECRET = "Zq9SecretValue7731";
 
 /** The built worker in a dedicated-worker-shaped vm: `self`, its location, the recording fetch, postMessage. */
-async function workerVm({ clock } = {}) {
+async function workerVm({ clock, globals } = {}) {
     const base = "chrome-extension://abcdefgh/";
     const fetched = [], posted = [];
     const ctx = {
         console, WebAssembly, URL, TextDecoder, TextEncoder, Promise, Response, performance, setTimeout, clearTimeout,
         ...(clock ? { Date: clock } : {}),
+        ...(globals ?? {}),
         fetch: async (u) => {
             fetched.push(String(u));
             if (String(u) === `${base}quickjs-ng.wasm`) return new Response(readFileSync("dist/quickjs-ng.wasm"), { headers: { "content-type": "application/wasm" } });
@@ -324,20 +325,40 @@ test("no global, prototype edit, pending job, unresolved promise or timer-like j
     assert.deepEqual([after.ok, after.value, after.broken], [true, "undefined", false]);
 });
 
-test("after a crash the built worker does not reuse the module: it loads the engine anew and the next cell is clean", async () => {
-    // A clock double fires the interrupt inside the job chain (threshold 100 checks), so the cell reaches the crash
-    // end in milliseconds instead of JS_CELL_MS (15 s).
+test("the built worker at its own bounds: a promise-job loop ends at the time bound, the module is kept (one load), the secret does not cross, and the next cell is clean", async () => {
+    // A clock double fires the interrupt inside the job chain (threshold 100 checks), so the cell reaches its end in
+    // milliseconds instead of JS_CELL_MS (15 s). The job grows wasm memory; ownsEveryJob (js-cell.ts) names the cell's
+    // one context for every job, so the module is not aborted at teardown and stays in use.
     let calls = 0;
     const clock = class { static now() { return ++calls > 100 ? 1e12 : 0; } };
     const w = await workerVm({ clock });
     await w.send(1, `globalThis.${SECRET} = '${SECRET}'; Promise.resolve().then(function f() { return Promise.resolve().then(f) }); await new Promise(() => {})`);
     await w.send(2, "return [1 + 1, typeof globalThis.leaked, typeof globalThis." + SECRET + "]");
     const [a, b] = JSON.parse(JSON.stringify(w.posted));
-    assert.deepEqual([a.id, a.ok, a.stop, a.broken], [1, false, "crashed", true]);
-    assert.equal(a.message, L.JS_BOUND_TEXT.crashed);
-    assert.ok(!JSON.stringify(a).includes(SECRET), "the crashed answer carried a secret");
+    assert.deepEqual([a.id, a.ok, a.stop, a.broken], [1, false, "time", false]);
+    assert.equal(a.message, L.JS_BOUND_TEXT.time);
+    assert.ok(!JSON.stringify(a).includes(SECRET), "the stopped answer carried a secret");
     assert.deepEqual([b.id, b.ok, b.value, b.broken, b.logs], [2, true, [2, "undefined", "undefined"], false, []]);
-    assert.deepEqual(w.fetched, ["chrome-extension://abcdefgh/quickjs-ng.wasm", "chrome-extension://abcdefgh/quickjs-ng.wasm"], "the broken module was reused rather than loaded anew");
+    assert.deepEqual(w.fetched, ["chrome-extension://abcdefgh/quickjs-ng.wasm"], "a cell that ended at the time bound kept the module: one load");
+    // pin: the crash end (`broken`) needs a wasm abort caught by runCell's hostFailure or thrown at teardown. In the
+    // built worker a script cannot force one at the worker's own bounds: JS_STACK_BYTES (32 KiB) keeps every deep
+    // native path inside QuickJS's own RangeError (rows above; 48 KiB aborted the parser), JS_MEMORY_BYTES ends as the
+    // engine's memory stop with broken false (rows above), and the one host-side abort, the binding's detached context
+    // array after wasm memory growth in a job, is held by ownsEveryJob. With ownsEveryJob off, a job that grows wasm
+    // memory aborts its module at teardown and that cell ends broken, and the next cell loads the engine anew (the row
+    // below). A broken cell's module is dropped (js-worker.ts `if (out.broken) engine = null`): with that line removed
+    // the next cell sends into the aborted module and the engine is never loaded again.
+});
+
+test("a cell that ends broken drops the built worker's module, and the next cell loads the engine anew", async () => {
+    // ownsEveryJob names the cell's one context for every job by setting `contextMap` at the undefined key; a Map that
+    // ignores the undefined key leaves it unnamed, so a job that grows wasm memory aborts the module at teardown.
+    const NoUndefinedKey = class extends Map { set(k, v) { return k === undefined ? this : super.set(k, v); } };
+    const w = await workerVm({ globals: { Map: NoUndefinedKey } });
+    await w.send(1, "await 0; const a = []; for (let i = 0; i < 20; i++) a.push(new Uint8Array(2e6).fill(1)); return a.length");
+    await w.send(2, "return 2");
+    const [a, b] = JSON.parse(JSON.stringify(w.posted));
+    assert.deepEqual([a.stop, a.broken, b.value, b.broken, w.fetched.length], ["crashed", true, 2, false, 2]);
 });
 
 // --- the end sentences are fixed text ---

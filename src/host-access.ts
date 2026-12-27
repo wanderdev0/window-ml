@@ -1,6 +1,6 @@
-// host-access.ts — the popup's typed fetch hosts: which text names a host, its permission pattern, and the sentence for one that is not a public address.
+// host-access.ts — a typed fetch host, for the popup and DevTools Settings: which text names a host, a granted pattern's label, and the warning for one that is not a public address.
 
-import { localHostOf } from "../local-address";
+import { localHostOf } from "./local-address";
 
 /** A typed host for the host-access grant: normalised to a bare hostname (strip scheme, path and port), or null. A name
  *  with no dot (`localhost`, a LAN machine's) is a host too. */
@@ -16,6 +16,9 @@ export function normDomain(input: string): string | null {
 export function hostLabelOf(origin: string): string {
     return origin.replace(/^https?:\/\//, "").replace(/\/\*?$/, "");
 }
+
+/** The title over {@link localNotice}'s sentence. */
+export const LOCAL_TITLE = "Warning: a local address";
 
 /** What is said when a granted host is this machine or a local network, by the approval card's own classifier; null for a public one. */
 export function localNotice(host: string): string | null {

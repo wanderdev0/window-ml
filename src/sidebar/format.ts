@@ -392,6 +392,12 @@ export function mdInline(src: string, addr?: (address: string) => string | null,
     return m ? m[1] : html;
 }
 
+/** What a step says to a person when Stop landed on its call while it ran (`stoppedMidCall`): the panel, the chat page and
+ *  both exports. */
+export const STOPPED_CALL_NOTE = "The run was stopped while this call ran; its result was not waited for.";
+/** The heading over the lines such a call had printed: the person saw them, the model was not given them. */
+export const STOPPED_CALL_PRINTED = "Printed before Stop (not given to the model)";
+
 /** Did this tool call FAIL, read off the model-facing result text. Biased toward "failed": a false
  *  positive withholds a citation token, a false negative would cite an ERROR as an answer. */
 export const toolFailed = (result?: string): boolean => !!result && /^(Error:|Denied)/.test(result.startsWith(PAGE_WORLD_HEAD + "\n") ? result.slice(PAGE_WORLD_HEAD.length + 1) : result);
