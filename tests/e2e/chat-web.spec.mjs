@@ -9192,7 +9192,7 @@ test("pause marks: the values wrap inside a narrow code block, widen no scroll, 
         }
         await page.evaluate(() => { window.__copied = []; Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { window.__copied.push(t); } } }); });
         await page.locator(".r-py-in .code-block").first().hover();
-        await page.locator('.r-py-in [aria-label="Copy this code"]').click();
+        await page.locator(".astep.tool", { has: values }).locator('.code-tools [aria-label="Copy this code"]').click();
         await expect.poll(() => page.evaluate(() => window.__copied)).toEqual([`${long}\nr = ml.fetch(urls[i])`]);
         await page.close();
         expect(errors).toEqual([]);
