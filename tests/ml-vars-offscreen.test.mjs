@@ -27,6 +27,7 @@ globalThis.chrome = { runtime: {
 await import("../src/offscreen.ts");
 const { ValueStore } = await import("../src/pointers/value-store.ts");
 const { VarsStore } = await import("../src/pointers/vars-store.ts");
+const { setFilesReader } = await import("../src/python/files-host.ts");
 const { WIRE_UNKNOWN_CLIENT } = await import("../src/sw/ml-wire-serve.ts");
 const vars = new VarsStore(new ValueStore({ budgetBytes: () => 1e12 }));
 
@@ -36,9 +37,9 @@ const arrow = () => { const u = tableToIPC(tableFromArrays({ a: [1, 2] }), "stre
 let n = 0, seq = 0;
 
 /** A run's cell that has begun, and `ml(call, args, table)`, one call from it to its answer. */
-async function begun(inside = true) {
+async function begun(inside = true, extra = {}) {
     const run = `r${++n}`, client = `c${n}`, cell = `wpy-${n}`;
-    const answer = send({ type: "PY_RUN", code: "x", hardened: true, tables: null, principal: `run:${run}`, wire: { client, run }, valueBudget: 1e9, cell, ...(inside ? { inside: true } : {}) });
+    const answer = send({ type: "PY_RUN", code: "x", hardened: true, tables: null, principal: `run:${run}`, wire: { client, run }, valueBudget: 1e9, cell, ...(inside ? { inside: true } : {}), ...extra });
     const [w, post] = await until(() => { for (const x of workers) { const p = x.posts.find((q) => typeof q.id === "number" && q.run === run); if (p) return [x, p]; } });
     w.reply({ id: post.id, started: true });
     const ml = async (call, args, table) => {
@@ -114,4 +115,33 @@ test("a result held for a new worker says what was not kept, unless the commit l
     assert.match((await held()).varsLine, /not kept: set "rows"\. Run them again\./);
     assert.equal((await held({ ok: false, stdout: "", notInDialect: "import 'os'" })).varsLine, undefined);
     assert.equal((await held(undefined, async (c) => vars.applyOps(c.run, [{ op: "set", name: "rows", key: await vars.stage(c.run, new Blob(["1"]), "json"), kind: "json" }], c.client))).varsLine, undefined);
+});
+
+// --- a cell that also edits files ---
+
+test("a cell that edits a file and sets a name answers with both, and its held result still knows the name, whichever copies the result went through", async () => {
+    const EDITS = { files: [{ path: "agent/a.txt", change: "new", after: 3, model: { added: 1, removed: 0 }, rows: [] }] };
+    let closed = 0;
+    setFilesReader(() => ({ home: "/files/agent", setSession() {}, dispose() {}, cellOpen: () => "scope", async cellClose() { closed++; return EDITS; } }));
+    // The document copies a result once to add the edits, and once more when it takes a returned table's bytes off it.
+    for (const [copies, r] of [["one copy", {}], ["two copies", { ipc: arrow() }]]) {
+        for (const kept of [false, true]) {
+            const at = `${copies}, ${kept ? "changes kept" : "changes lost"}`;
+            onCall = landed; closed = 0;
+            const c = await begun(true, { edits: true });
+            await c.ml("vars.set", ["rows", 1]);
+            if (kept) await vars.applyOps(c.run, [{ op: "set", name: "rows", key: await vars.stage(c.run, new Blob(["1"]), "json"), kind: "json" }], c.client);
+            c.end({ ok: true, value: "1", stdout: "out", ...r });
+            const { valueKey, ...told } = await c.answer;
+            assert.deepEqual(told, { ok: true, value: "1", stdout: "out", edits: EDITS }, at);
+            assert.equal(typeof valueKey, r.ipc ? "string" : "undefined", at);
+            assert.equal(closed, 1, `${at}: the edits were closed once`);
+            await new Promise((r) => realSetTimeout(r, 20));
+            const held = (await send({ type: "PY_RESULT", cell: c.cell })).result;
+            assert.deepEqual(held.edits, EDITS, at);
+            if (kept) assert.equal(held.varsLine, undefined, at);
+            else assert.match(held.varsLine, /not kept: set "rows"\. Run them again\./, at);
+            assert.equal((await send({ type: "PY_RESULT", cell: c.cell })).result ?? null, null, `${at}: told once`);
+        }
+    }
 });
