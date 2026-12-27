@@ -148,12 +148,12 @@ the background worker decides that from the sender, never from what the page say
 A good part of the plumbing serves no idea in the table. It is there because a browser extension is allowed very
 little, and each limit was met with another process, document or route:
 
-- A page cannot call a model server on another origin, so every request goes page, content script, background worker,
+- A page cannot call a model server on another origin, so a page's request goes page, content script, background worker,
   server, and back ([architecture](docs/dev/architecture.md)).
-- The browser ends the background worker after about 30 seconds idle, and its memory with it. Anything a run depends
-  on is therefore declared, stored and read back ([state](docs/dev/state.md)).
-- The worker has no DOM and no long-lived worker of its own, so a hidden offscreen document hosts the PDF reader and
-  the SQLite archive ([archive](docs/dev/archive.md)).
+- The browser ends the background worker after about 30 seconds idle, and its memory with it. What a run needs to
+  continue is therefore stored and read back; the rest is lost, and listed ([state](docs/dev/state.md)).
+- The worker has no DOM and no long-lived worker of its own, so a hidden offscreen document hosts the Python
+  sandbox, the PDF reader and the SQLite archive ([archive](docs/dev/archive.md)).
 - The browser has no Python, so CPython is compiled to WebAssembly, from a fork, and shipped with its packages
   ([build](docs/dev/pyodide-build.md)).
 - The browser cannot start a process, so a native program is installed beside it and started over a port, and the
