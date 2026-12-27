@@ -130,8 +130,8 @@ export const clockIs = (now: string, op: string, at: string): boolean =>
 
 /** The most later instants a proposed rule is measured at; a rule that names more is measured at the card's time, and the
  *  card says so. A `setting` rule is tried on every value of every setting at each time, under one step budget of
- *  1,000,000. Measured with two compares on every instant: at 3, one more condition spends 623,415 and three more 705,579;
- *  at 4, 992,118 and 1,102,484. */
+ *  1,000,000. Measured with two compares on every instant: at 3, one more condition spends 893,709 and three more 982,239;
+ *  at 4, 1,446,900 and 1,548,080. One compare on one instant spends 39,441. */
 export const laterMax = (consumer: string): number => consumer === "setting" ? 3 : 8;
 
 /** The instants a rule compares the time with whose compare will still answer otherwise after `now`, in order, once each. */

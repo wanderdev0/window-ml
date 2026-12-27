@@ -147,8 +147,8 @@ test("the setting rule known to cost more than the budget at the limit is refuse
     const budget = { left: 1e9 };
     measureSettingBreadth(p, deps, [], budget, NOW);
     const steps = 1e9 - budget.left;
-    // 1,076,740 to 1,091,136 when this was written: some settings' `from` and `to` are drawn at random, so the band is 5% wide.
-    assert.ok(steps > 1_030_000 && steps < 1_139_000, `the measure's cost changed: ${steps} steps`);
+    // 1,342,660 to 1,360,596 when this was written: some settings' `from` and `to` are drawn at random, so the band is 5% wide each way.
+    assert.ok(steps > 1_284_000 && steps < 1_420_000, `the measure's cost changed: ${steps} steps`);
 });
 
 // --- the tree ---
