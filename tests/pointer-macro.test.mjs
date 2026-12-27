@@ -1,14 +1,19 @@
 "use strict";
-// The `@tool:` pointer macro — fantasy syntax models already write, made real by a LEXICAL pass.
+// The `@tool:` pointer macro — fantasy syntax models already write, made real before the script is run.
 //
 // The tests that matter are the ones about what it must NOT touch. A macro that expands inside a string is
 // worse than no macro at all: it turns a working program into a syntax error, and the single most likely
 // place a model writes a pointer is inside a line it is logging.
 import { test } from "node:test";
 import assert from "node:assert";
+import vm from "node:vm";
 
 const { expandPointers } = await import("../src/pointers/pointer-macro.ts");
 const acorn = await import("acorn");
+const { asyncWrapper, evalWrapper } = await import("../src/tools/exec-trace.ts");
+const { isolatedWrapper } = await import("../src/sw/sw-isolated-exec.ts");
+const { runCell } = await import("../src/js-sandbox/js-cell.ts");
+const { evalReadonly, NotInDialect } = await import("../src/readonly-exec.ts");
 
 const x = (src) => expandPointers(src).code;
 const ID = "a39f599";   // 7 chars: 6 of payload plus the check character
@@ -76,19 +81,16 @@ test("division is not mistaken for a regex", () => {
         `const r = a / b; const v = ml.dereference("@tool:python_exec");`);
 });
 
-/* ------------------------- where a pointer is code, held to a real parser ------------------------- */
+/* ------------------------- where a pointer is code, held to the engine ------------------------- */
 
 const PTR = `@tool:${ID}`, NAME = "P".repeat(PTR.length);
-/** Where a script's pointers are code, as acorn reads it: each stands as a name of the same length, and the names are its answer. */
+/** Whether V8 takes a script as an exec runs it: a sloppy async function's body. */
+const compiles = (src) => { try { new vm.Script(`(async function () { {\n${src}\n} })`); return true; } catch { return false; } };
+/** Where a script's pointers are code, as V8 reads it: no place in code can hold an `@`, and a string, a comment, a regex or a template's text can. */
 const codePlaces = (src) => {
-    const at = [];
-    const walk = (n) => {
-        if (!n || typeof n !== "object") return;
-        if (n.type === "Identifier" && n.name === NAME) at.push(n.start);
-        for (const k in n) if (k !== "loc") walk(n[k]);
-    };
-    walk(acorn.parse(src.replaceAll(PTR, NAME), { ecmaVersion: "latest", allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true }));
-    return [...new Set(at)].sort((a, b) => a - b);
+    const places = [...src.matchAll(new RegExp(PTR, "g"))].map((m) => m.index), named = src.replaceAll(PTR, NAME);
+    if (!compiles(named)) throw new SyntaxError(src);
+    return places.filter((i) => !compiles(`${named.slice(0, i)}@${named.slice(i + 1)}`));
 };
 /** The same places, as the macro expanded them. */
 const expandedPlaces = (src) => {
@@ -108,8 +110,7 @@ test("a regex literal is told from a division after every kind of code", () => {
         agrees(`${s}/ ${PTR} / 2; f(${PTR});`);
         agrees(`${s}/ 2; f("/ ${PTR}"); ${PTR};`);
     }
-    // acorn takes the `/` here for a regex; `x?.in` is a property, so it divides.
-    assert.deepEqual(expandedPlaces(`x?.in / ${PTR} / 2`), [8]);
+    agrees(`x?.in / ${PTR} / 2`);
 });
 
 test("a comment between a value and its `/` changes nothing", () => {
@@ -163,7 +164,7 @@ const scripts = (seed) => {
     return () => stmt(3);
 };
 
-test("generated scripts: the macro and the parser agree on every pointer", () => {
+test("generated scripts: the macro and V8 agree on every pointer", () => {
     const next = scripts(7);
     let read = 0;
     for (let i = 0; i < 3000; i++) {
@@ -174,6 +175,70 @@ test("generated scripts: the macro and the parser agree on every pointer", () =>
         if (src.includes(PTR)) read++;
     }
     assert.ok(read > 1500, `only ${read} scripts were read`);
+});
+
+/* ------------------------- how each route runs the text ------------------------- */
+
+const WORLD = vm.createContext({ console: {} });
+vm.runInContext("globalThis.window = globalThis", WORLD);
+/** One reading on every route: `ml.dereference` answers 8, and the value the script returns there. */
+const FORMS = {
+    page: async (code) => asyncWrapper(["ml"], code)({ dereference: () => 8 }),
+    isolated: async (code) => JSON.parse((await vm.runInContext(isolatedWrapper(`{ { const ml = { dereference: () => 8 };\n${code}\n} }`, { reads: [] }, "N1", ""), WORLD)).v),
+    sandbox: async (code) => {
+        const { default: variant } = await import("@jitl/quickjs-ng-wasmfile-release-sync");
+        const { newQuickJSWASMModuleFromVariant } = await import("quickjs-emscripten-core");
+        return (await runCell(await newQuickJSWASMModuleFromVariant(variant), `const ml = { dereference: () => 8 };\n${code}`)).value;
+    },
+    dialect: async (code) => (await evalReadonly(code, null, { dereference: async () => 8 }, undefined, { realm: "worker" })).value,
+};
+
+test("every route runs a script as a sloppy async body: a top-level return and await are read as the engine reads them", async () => {
+    // `await` as a name, or `return` refused, would read each `/` the other way.
+    const src = `const r = await /${PTR}/; return [r.source, 16 / ${PTR} / 2];`;
+    const { code, expansions } = expandPointers(src);
+    assert.equal(expansions.length, 1);
+    for (const [route, run] of Object.entries(FORMS)) assert.deepEqual([...await run(code)], [PTR, 1], route);
+});
+
+test("each route with a JavaScript engine takes `yield` for a name: a `/` after it divides", async () => {
+    const { code } = expandPointers(`var yield = 32; return yield / ${PTR} / 2;`);
+    for (const route of ["page", "isolated", "sandbox"]) assert.equal(await FORMS[route](code), 2, route);
+});
+
+test("the page's first form has no await: what it cannot read goes to the async one with the same text", () => {
+    const { code } = expandPointers(`await /${PTR}/; ${PTR}`);
+    const w = evalWrapper(["ml"])({ dereference: () => 8 });
+    assert.throws(() => w.run(code), SyntaxError);
+    assert.equal(w.ran(), false);
+});
+
+/* ------------------------- a script the parser refuses ------------------------- */
+
+test("pointers before a script's error are expanded, later ones stay, and the engine reports the script's own error", () => {
+    const { code } = expandPointers(`f(${PTR}); let a = ; g(${PTR});`);
+    assert.equal(code, `f(ml.dereference("${PTR}")); let a = ; g(${PTR});`);
+    assert.throws(() => new vm.Script(code), /Unexpected token ';'/);
+});
+
+test("where acorn refuses what V8 runs, a pointer is left as written: V8 then refuses the script and none of it runs", () => {
+    for (const src of [`x = async function () { } / ${PTR} / 2`, `x = new.target; y = ${PTR};`, `f() = 1; ${PTR};`]) {
+        assert.ok(compiles(src.replaceAll(PTR, NAME)), src);
+        assert.deepEqual(expandedPlaces(src), [], src);
+        assert.ok(!compiles(expandPointers(src).code), src);
+    }
+});
+
+test("a pointer in a regex literal or a comment reaches the read-only dialect as text", async () => {
+    for (const [src, want] of [[`return /${PTR}/.test("${PTR}");`, true], [`// ${PTR}\nreturn 1; /* ${PTR} */`, 1]]) {
+        const { code, expansions } = expandPointers(src);
+        assert.equal(expansions.length, 0, src);
+        assert.equal(await FORMS.dialect(code), want, src);
+    }
+});
+
+test("a pointer the macro left as written is refused by the read-only dialect", async () => {
+    for (const src of [`return ${PTR};`, `const a = 16 / ${PTR}; return a;`]) await assert.rejects(FORMS.dialect(src), NotInDialect, src);
 });
 
 /* ------------------------- the bookkeeping ------------------------- */

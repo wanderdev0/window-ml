@@ -318,3 +318,23 @@ today's code does not fit it.
 - **`PIPE_CMDS` is the single source for every description of the pipe dialect.**
 - **The three reference forms (`@tool:"label"`, a 7-hex id, a bare tool name) are told apart by SHAPE, never tried
   in order.**
+
+## The pointer macro's parser
+
+`expandPointers` (`src/pointers/pointer-macro.ts`) finds the pointers that are code with acorn, extended so that a
+pointer where a token may start is one name (`pointerParser`, shared with `execSource`). A script with no `@tool:` is not
+parsed. Whether a `/` divides or starts a regex depends on the whole grammar before it, so a hand-written scan kept
+expanding pointers inside regex literals.
+
+- **One set of options (`EXEC_PARSE`), equal to how every route runs the text:** a sloppy script's code in the body of an
+  async function, so a top-level `await` is the operator, a top-level `return` is allowed and `yield` is a name. That is
+  the page's async form (`asyncWrapper`), both isolated worlds (`isolatedWrapper`), and the JS sandbox (`wrapScript`).
+  The read-only dialect takes the same top-level `await` and `return`, then reads the expanded text with its own
+  tokenizer. The page tries a direct `eval` first, where `await` is no operator: a script that uses it fails to parse
+  there and goes to the async form with the same text.
+- **A script acorn refuses:** the pointers read before the error are expanded, those after it stay as written, and the
+  engine reports the script's own error. We add no message.
+- **Acorn refuses a few scripts V8 runs** (acorn 8.18.0, `ecmaVersion: "latest"`): a division straight after an anonymous
+  `async function () { }`, a top-level `new.target`, an assignment to a call. A pointer after such a place stays as written.
+- **A missed pointer never runs as something else:** `@` is a syntax error in the engine wherever code stands, so the whole
+  script is refused before any of it runs.
