@@ -619,3 +619,12 @@ test("both production write switches are on, from one value: the exec sw-isolate
     for (const op of FS_WRITE_OPS) assert.ok(forwarded.has(op), `${op} was forwarded`);
     assert.ok(fsMsgs.some((m) => m.type === "FS_CALL" && m.op === "read"), "the read was forwarded");
 });
+
+test("a worker-hosted call's live output is masked as a whole, then cut", T, async () => {
+    // guards: the host hands the mask what the live view was cut from
+    const value = "hunter2-dbpass-9f31";
+    const { live } = await isoRun([`ml.current.env; console.log("-".repeat(490) + ${JSON.stringify(value)} + "-".repeat(20000)); return 1`], { us: true, stream: true, local: { ml_secret_registry: [{ name: "DB", value }] } });
+    const cut = live.filter((t) => /dropped here/.test(t));
+    assert.ok(cut.length, "control: the live view was cut");
+    for (const t of cut) assert.doesNotMatch(t, /hunter/);
+});

@@ -5,7 +5,7 @@
 // small click-to-copy chips (Hash / CopyBtn / Stamp / TagBadge / SheetChip / …).
 import { useGoneOnScrollOrBlur, underPointer } from "./pointer-gone";
 import type { ComponentChildren } from "preact";
-import { useState, useEffect, useRef } from "preact/hooks";
+import { useState, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { AnswerMedia, PkgRow } from "../contract/contract-render";
 import type { Status, AgentStep } from "./store";
@@ -193,7 +193,8 @@ export const openCtxMenu = (e: MouseEvent, items: CtxItem[], opts?: { mark?: Ele
  */
 export function ContextMenu() {
     const m = ctxMenu.value;
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!m) return;
         const close = () => (ctxMenu.value = null);
         const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
@@ -481,18 +482,21 @@ export function showWorking(s: Session): void {
 
 /**
  * Take in the shell's `__mlNotTaken`: keep its text for the card or session it belongs to, and make that answerable again.
- * @param n what was not taken: a step's answer (`hash` and `seq`), a start ask's (`requestId`), or a session action (`hash`, and `sent` for a message)
+ * @param n what was not taken: a step's answer (`hash` and `seq`; `ask` names the nested ask, null the step's own gate,
+ * absent where the refusal does not say), a start ask's (`requestId`), or a session action (`hash`, and `sent` for a message)
  */
-export function answerNotTaken(n: { hash?: string; seq?: number; requestId?: string; text: string; sent?: number }): void {
+export function answerNotTaken(n: { hash?: string; seq?: number; ask?: string | null; requestId?: string; text: string; sent?: number }): void {
     messageRefused(n.sent, n.text);
     const { hash, seq, requestId, text } = n;
     const s = hash ? sessionMap.get(hash) : undefined;
     if (requestId) notTaken.set(requestId, { text });
     else if (hash && seq !== undefined) {
-        // The refusal names the step alone: a nested ask of it that is answered here and still pending is the one.
-        const asks = [...(s?.steps?.find((st) => st.seq === seq)?.asks ?? []), ...(s?.taskAsks ?? []).filter((a) => taskSeqOf(a) === seq)];
         let ask = false;
-        for (const a of asks) if (a.state === "pending" && a.id && decidedSteps.delete(askKey(hash, seq, a.id))) ask = true;
+        if (n.ask === undefined) {
+            // The refusal names the step alone: a nested ask of it that is answered here and still pending is the one.
+            const asks = [...(s?.steps?.find((st) => st.seq === seq)?.asks ?? []), ...(s?.taskAsks ?? []).filter((a) => taskSeqOf(a) === seq)];
+            for (const a of asks) if (a.state === "pending" && a.id && decidedSteps.delete(askKey(hash, seq, a.id))) ask = true;
+        } else if (n.ask !== null) { decidedSteps.delete(askKey(hash, seq, n.ask)); ask = true; }
         if (!ask) decidedSteps.delete(stepKey(hash, seq));
         notTaken.set(stepKey(hash, seq), { text, ask });
     } else if (hash) {
