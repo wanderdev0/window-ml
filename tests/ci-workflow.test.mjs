@@ -102,6 +102,11 @@ test("hub-host runs both gates behind HUB/HOST and nothing else is in it", () =>
     const hostGate = steps.find((s) => s.includes("Run the ml.sh gate"));
     assert.ok(hostGate, "the ml.sh gate runs");
     assert.match(hostGate, /if: env\.HOST == 'true'/);
+    // The specs come from the list, and the step after them fails on a skipped test.
+    assert.match(hostGate, /PLAYWRIGHT_JSON_OUTPUT_NAME: host-specs\.json\n/);
+    assert.match(hostGate, /specs="\$\(node scripts\/host-specs\.mjs list\)"\n[^]*npm run test:e2e -- \$specs --reporter=list,json$/m);
+    assert.match(steps[steps.indexOf(hostGate) + 1], /run: node scripts\/host-specs\.mjs check host-specs\.json$/m);
+    assert.match(jobBlock("changes"), /host_specs="\$\(node scripts\/host-specs\.mjs list\)"\n\s*if echo "\$files" \| grep -qxF "\$host_specs" \|\| /, "a change of a listed spec runs the host half");
     const setup = steps.filter((s) => /^      - (uses: actions\/(checkout|setup-node)|run: npm ci)/.test(s));
     assert.equal(setup.length, 3, "one checkout, one setup-node, one npm ci");
     for (const s of setup) assert.doesNotMatch(s, /^\s*(?:- )?if:/m, "the shared setup runs whichever half matched");
