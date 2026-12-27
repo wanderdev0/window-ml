@@ -143,7 +143,7 @@ jobs:
           # that one equal) — a change outside those cannot alter the bundle. This drives `mobile-bundle`, which is about a
           # minute, so it is generous in the same direction as the filters above.
           if [ "${{ github.ref }}" = "refs/heads/main" ] \
-             || echo "$files" | grep -qE '^(mobile/|src/(native|pairing|chat|archive|contract)/|package(-lock)?\.json|build-web\.mjs|\.github/workflows/tests\.yml)'; then
+             || echo "$files" | grep -qE '^(mobile/|src/(native|pairing|chat|archive|contract)/|package(-lock)?\.json|build-web\.mjs|scripts/check-mobile-types\.mjs|\.github/workflows/tests\.yml)'; then
             echo "phone=true" >> "$GITHUB_OUTPUT"
           else
             echo "phone=false" >> "$GITHUB_OUTPUT"
@@ -889,6 +889,9 @@ jobs:
         run: node scripts/build-web.mjs
       - if: env.PHONE == 'true'
         run: node mobile/scripts/sync-embed.mjs
+      - name: Type-check the phone's own files
+        if: env.PHONE == 'true'
+        run: node scripts/check-mobile-types.mjs
       - name: Bundle the JS the release build would
         if: env.PHONE == 'true'
         run: npx expo export:embed --platform android --dev false --entry-file index.ts
