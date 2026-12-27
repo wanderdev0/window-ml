@@ -1987,7 +1987,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     const text = r.text + repair + withSecretsAtMark(r.text, withSecretsPointer(redactedNote(noted), modelTools), modelTools, name);
                     return { text: removed ? `${text}\n\n${removed}` : text, redactions: carryCuts(inner, result, r.text, r.cuts) };
                 },
-                scrubText: (text, live) => live ? forLive(text) : forPerson(text),
+                scrubText: (text, live, printed) => live ? forLive(text, printed) : forPerson(text),
                 scrubStored: forStored,
                 // Judged when the step is written: a tab covered while the call ran keeps none of its lines (PRIVACY_MODE.md).
                 keepOutput: async (printed) => await runCovered(runId, isNoTab(tabId) ? null : tabId) ? undefined : forKeptOutput(printed),

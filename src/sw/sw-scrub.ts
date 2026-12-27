@@ -655,15 +655,18 @@ const REGISTRY_NOT_READ = "[held back: the registered secrets are not read yet]"
 
 /**
  * A live output's text so far (`streamOutput`), for a crossing that cannot wait: the registered values replaced, and
- * any tail that begins one held back, so a value split across two deltas never shows its front.
- * @param text the output so far
+ * any tail that begins one held back, so a value split across two deltas never shows its front. A call's live output is
+ * masked as a whole, then cut ({@link clipPrinted}).
+ * @param text the output so far, as the fan's view drew it
+ * @param printed the parts that view was drawn from; absent when the text was never cut
  * @returns what the sidebar may show now
  */
-export function forLive(text: string): string {
+export function forLive(text: string, printed?: PrintedOutput): string {
     // Nothing is shown before the registry is read; the next delta carries the whole output so far.
     if (!registryIsReady()) { void registryReady().catch(() => {}); return ""; }
     const subs = registrySubsNow();
     if (!subs.length) return text;
+    if (printed && printed.total > printed.head.length + printed.room) return clipPrinted(printed, [], subs, false);
     const t = scrubRegistry(text, subs).text;
     return t.slice(0, t.length - heldTail(t, subs));
 }
@@ -679,15 +682,36 @@ export async function forKeptOutput(p: PrintedOutput): Promise<string | undefine
     let secrets: SecretSub[];
     try { secrets = await configSecrets(); await registryReady(); } catch { return undefined; }
     const subs = registrySubsNow();
-    const ended = (raw: string): string => raw.slice(0, heldCut(raw, secrets, subs));
-    const shown = p.head.length + p.room;
-    if (p.total <= shown) return scrubAll(ended(p.head + p.tail), secrets, subs).text;
-    const { clip } = await personSnapshot();
-    const tail = ended(p.tail), t = clip(tail, Math.max(0, p.room - (p.tail.length - tail.length)), true);
-    const j = tailStart(t.text, tail[t.from - 1] === "\n");
-    const head = p.missing ? ended(p.head) : scrubClip(p.head + tail, p.head.length, "head", secrets, subs);
-    const front = typeof head === "string" ? { text: scrubAll(head, secrets, subs).text, to: head.length } : head;
-    return `${front.text}${gapNote(Math.max(0, p.total - front.to - (tail.length - t.from) + j - (p.tail.length - tail.length)))}${t.text.slice(j)}`;
+    if (p.total > p.head.length + p.room) return clipPrinted(p, secrets, subs, true);
+    const raw = p.head + p.tail;
+    return scrubAll(raw.slice(0, heldCut(raw, secrets, subs)), secrets, subs).text;
+}
+
+/**
+ * A long printed output, masked and then cut to the live view's shape: the head, a line for what is missing, the latest
+ * lines. A cut never divides a registered secret's value: one that a cut falls in is dropped whole, and so is an end that
+ * begins one.
+ * @param p the printed output, longer than its view
+ * @param secrets the config fields' forms, or none
+ * @param subs the registered forms, from the same read
+ * @param tokens whether to match the GitHub token's shape
+ * @returns the text
+ */
+function clipPrinted(p: PrintedOutput, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens: boolean): string {
+    const ended = (raw: string): string => raw.slice(0, tokens ? heldCut(raw, secrets, subs) : raw.length - heldTail(raw, subs));
+    const tail = ended(p.tail), gone = p.tail.length - tail.length;
+    // With nothing missing between them, the two parts are one text, and both cuts are read on it.
+    const raw = p.missing ? tail : p.head + tail;
+    const room = Math.max(0, p.room - gone);
+    const t = scrubClip(raw, p.missing ? Math.min(room, Math.max(0, raw.length - missingFront(subs, secrets))) : room, "tail", secrets, subs, tokens);
+    const j = tailStart(t.text, raw[t.from - 1] === "\n");
+    const front = p.missing ? scrubEnd(ended(p.head), secrets, subs, tokens) : scrubClip(raw, p.head.length, "head", secrets, subs, tokens);
+    return `${front.text}${gapNote(Math.max(0, p.total - front.to - (raw.length - t.from) + j - gone))}${t.text.slice(j)}`;
+}
+
+/** A head cut where it stands, masked whole, with where it ends in the raw text. */
+function scrubEnd(raw: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens: boolean): { text: string; to: number } {
+    return { text: scrubAll(raw, secrets, subs, tokens).text, to: raw.length };
 }
 
 /** The registry's substitutions with the bare marker: a page-started request names no secret to the model it drives. */
