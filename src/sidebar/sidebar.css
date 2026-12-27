@@ -2844,7 +2844,7 @@ span.md-link:hover { text-decoration-style: solid; }
    overflow-x:auto on code.hljs, so flipping white-space is enough). */
 :root[data-codewrap="off"] .code, :root[data-codewrap="off"] .md pre.code { white-space: pre; word-break: normal; }
 
-/* A VALUE AS TEXT AND AS A TREE is one block drawn two ways, so nothing about its type or place moves on the flip.
+/* A VALUE AS TEXT AND AS A TREE is one block drawn two ways, so its type and line positions stay on the flip.
    The text of an output cell is its block's type: inside `.md` the inline-code rule (`.md code`) also matched the
    `code` of the block and drew a cited value at 0.92 of the size around it. */
 .r-outscroll > pre.code > code, .r-unseen > pre.code > code { font: inherit; }

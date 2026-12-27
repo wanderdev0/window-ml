@@ -3991,7 +3991,9 @@ test("a returned value drawn as a tree is the size its text is, at the page's co
 });
 
 /** How a value block's text is DRAWN, read off the elements that hold the glyphs (not the box around them): the key's
- *  computed type, the distance between two lines, and where the text starts inside the output cell. */
+ *  computed type, the distance between two lines, the first line's offset from the top of the output cell, the cell's width,
+ *  and the left edge of the content (the `{` in the text view, the root ROW's box in the tree, whose fold chevron puts
+ *  its `{` further right). */
 const valueType = (cell) => cell.evaluate((el) => {
     const textNode = (want) => {
         const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -4026,7 +4028,7 @@ for (const [where, viewport, touch, prefs] of [
     ["calm view, phone", PHONE, true, null],
     ["dev view", DESKTOP, false, { "view.calm": false }],
 ]) {
-    test(`a cited JSON value opens as the tree, and its text is drawn in the same type and place (${where})`, async () => {
+    test(`a cited JSON value opens as the tree, with the font, size, line height and line positions of its text (${where})`, async () => {
         const { page, errors } = await open(viewport, "#s=laptop%3A5e6f7a80", prefs, touch);
         const cell = (await citeJson(page)).locator(".r-outcell");
         await expect(cell.locator(".jt-value .jt-row").first()).toBeVisible();
@@ -4039,7 +4041,7 @@ for (const [where, viewport, touch, prefs] of [
     });
 }
 
-test("a step's returned value is drawn in the same type and place as text and as a tree", async () => {
+test("a step's returned value has one font, size, line height and line positions as text and as a tree", async () => {
     const { page, errors } = await open(DESKTOP, "#s=laptop%3A5e6f7a80", { "view.calm": false });
     await citeJson(page);
     const step = page.locator('[data-astep-seq="9"]');
