@@ -381,6 +381,7 @@ const GENRES = {
             "readonly-globals.test.mjs",
             "readonly-idioms.test.mjs",
             "readonly-jsonpath.test.mjs",
+            "readonly-literals.test.mjs",
             "readonly-ml-table.test.mjs",
             "readonly-names.test.mjs",
             "readonly-owned-result.test.mjs",

@@ -141,16 +141,16 @@ export class UnseenConstant extends Error {
     constructor() { super("a tree that cannot be written as a source: a constant with a character that is not visible"); }
 }
 
-/** A character drawn as nothing, as a line break or as a change of text order, other than the three the dialect can escape. */
+/** A character drawn as nothing, as a line break or as a change of text order, other than the three {@link quote} writes as an escape. */
 const UNSEEN = /(?![\n\r\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
-/** Refuse a constant holding an {@link UNSEEN} character: the dialect has no `\u`, so it could only be written raw, where a reader cannot see it. */
+/** Refuse a constant holding an {@link UNSEEN} character, so that the person can read the whole source. */
 function seen(s: string): string {
     if (UNSEEN.test(s)) throw new UnseenConstant();
     return s;
 }
 
-/** A string in the dialect's own escapes, which read `\n`, `\t`, `\r` and `\<c>` as `<c>`, and nothing else; refused if {@link seen} refuses it. */
+/** A string as a literal of the dialect, its backslash, double quote, line feed, carriage return and tab written as escapes; refused if {@link seen} refuses it. */
 function quote(s: string): string {
     seen(s);
     return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t") + '"';
