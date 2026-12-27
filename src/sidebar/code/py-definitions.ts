@@ -3,8 +3,11 @@
 // Pure: the cells' stored sources and their `names` records in, sites out. It reads Lezer's syntax tree and runs nothing.
 // The answer is DISPLAY ONLY. Wherever the source and the records cannot decide, it claims less: "may" rather than "sure",
 // `incomplete` rather than a whole list, no site rather than a guess. A missing record means unknown, never "no definition".
+// Code that can write a name no syntax shows is known by the words in DYNAMIC, as a name, an attribute or an import. One
+// spelled only in a string (`getattr(f, "__globals__")`) is not seen.
 
 import { parser } from "@lezer/python";
+import { PY_RESERVED_NAMES } from "../../python/python-env";
 
 /** What a cell's run recorded about its namespace, the part the source cannot tell. */
 export interface CellNames {
@@ -60,9 +63,16 @@ export const DEFINITION_LIMITS = {
 /** The longest name a record can hold, so a longer one is unknown to every record. */
 const MAX_RECORDED_NAME = 120;
 
-/** Names whose use means a cell can write names no syntax shows. */
+/** Words whose use, as a name or an attribute, means a cell can write names no syntax shows. */
 // state: fixed
-const DYNAMIC = new Set(["exec", "eval", "globals", "locals", "vars"]);
+const DYNAMIC = new Set(["exec", "eval", "globals", "locals", "vars", "__globals__", "f_globals", "f_locals"]);
+
+/** Names the setup binds again before every cell, so what an earlier cell set one to may be gone. */
+// state: fixed
+const HOST_BOUND = new Set(PY_RESERVED_NAMES);
+
+/** A name no record can hold (name-record.ts leaves it out), so what a record does not say of it means nothing. */
+const unrecordable = (name: string): boolean => name.length > MAX_RECORDED_NAME || name.startsWith("_") || name === "result";
 
 type Node = ReturnType<typeof parser.parse>["topNode"];
 type Span = readonly [from: number, to: number];
@@ -108,8 +118,10 @@ interface Read { name: string; from: number; to: number; seq: number; scope: Sco
 interface Analysis {
     reads: Read[];
     module: Scope;
-    /** The offsets at which names may be written that no syntax shows. */
-    dynamic: number[];
+    /** Names may be written that no syntax shows. */
+    dynamic: boolean;
+    /** The same, and what does it (a function, a kept `globals()`) can do it again in a later cell. A star import cannot. */
+    lasting: boolean;
     lineStarts: number[];
 }
 
@@ -168,7 +180,8 @@ function analyse(source: string): Analysis | null {
     const module = newScope("module", null, top, false);
     const scopes: Scope[] = [module];
     const reads: Read[] = [];
-    const dynamic: number[] = [];
+    let dynamic = false;
+    let lasting = false;
     const written: { scope: Scope; binding: Binding }[] = [];
 
     let seq = 0;
@@ -185,10 +198,12 @@ function analyse(source: string): Analysis | null {
         written.push({ scope: ctx.scope, binding });
     };
 
+    const note = (word: string): void => { if (DYNAMIC.has(word)) dynamic = lasting = true; };
+
     const read = (ctx: Ctx, node: Node): void => {
         const name = text(node);
         reads.push({ name, from: node.from, to: node.to, seq: ++seq, scope: ctx.scope });
-        if (DYNAMIC.has(name)) dynamic.push(node.from);
+        note(name);
     };
 
     const under = (ctx: Ctx, region: Node | null, loop?: Span): Ctx => ({
@@ -287,11 +302,13 @@ function analyse(source: string): Analysis | null {
         const list = childrenOf(node);
         const keyword = list.findIndex((c) => c.name === "import");
         if (keyword < 0) throw new Unreadable();
-        if (list.some((c) => c.name === "*")) { dynamic.push(node.from); return; }
+        if (list.some((c) => c.name === "*")) { dynamic = true; return; }
         for (const group of commaGroups(list.slice(keyword + 1).filter((c) => c.name !== "(" && c.name !== ")"))) {
             const as = group.findIndex((c) => c.name === "as");
             const name = as >= 0 ? group[as + 1] : group[0];
             if (name?.name !== "VariableName") throw new Unreadable();
+            // `from builtins import exec as run`: the word is here only.
+            for (const part of group) note(text(part));
             bind(ctx, name);
         }
     };
@@ -301,6 +318,9 @@ function analyse(source: string): Analysis | null {
         switch (node.name) {
             case "VariableName":
                 read(ctx, node);
+                return;
+            case "PropertyName":
+                note(text(node));
                 return;
             case "AssignStatement": {
                 const ops = list.filter((c) => c.name === "AssignOp");
@@ -498,6 +518,10 @@ function analyse(source: string): Analysis | null {
                 for (const c of list) visit(clause, c);
                 return;
             }
+            case "OrPattern":
+                // One alternative matches, and one that failed may have bound its names first.
+                for (const c of list) visit(under(ctx, c), c);
+                return;
             case "CapturePattern": {
                 const name = list[0];
                 if (name?.name === "VariableName" && text(name) !== "_") bind(ctx, name);
@@ -560,7 +584,7 @@ function analyse(source: string): Analysis | null {
         for (const name of s.globals) s.locals.delete(name);
         for (const name of s.nonlocals) s.locals.delete(name);
     }
-    return { reads, module, dynamic, lineStarts };
+    return { reads, module, dynamic, lasting, lineStarts };
 }
 
 /** A candidate site inside one cell. */
@@ -704,7 +728,7 @@ export function definitionResolver(cells: readonly DefinitionCell[]): (position:
         const local = resolveIn(a, read);
         const sites: (DefinitionSite & { firm: boolean })[] = [];
         // A cell that writes names no syntax shows may have written this one.
-        let incomplete = local.open || a.dynamic.length > 0;
+        let incomplete = local.open || a.dynamic;
 
         /** Adds one cell's sites, the latest in its text first. */
         const add = (i: number, found: readonly Found[]): void => {
@@ -723,7 +747,7 @@ export function definitionResolver(cells: readonly DefinitionCell[]): (position:
         add(position.cell, local.found);
         if (local.module) {
             const record = recordOf(cell);
-            const tooLong = name.length > MAX_RECORDED_NAME;
+            const unknown = unrecordable(name);
             if (record?.unsure) incomplete = true;
             // The cell changed the name and no syntax here says how.
             if (record && has(record.set, name) && !moduleSites(position.cell)?.length) incomplete = true;
@@ -733,22 +757,28 @@ export function definitionResolver(cells: readonly DefinitionCell[]): (position:
             const earlier = record ? linked.filter((o) => o.record!.order < record.order)
                 .sort((x, y) => y.record!.order - x.record!.order || y.i - x.i) : [];
 
-            /** A function that writes the name through `global` can be called at any later time. */
-            const helperWrites = (i: number): boolean => !!moduleSites(i)?.some((b) => b.remote);
+            /** The cell may have left code that writes the name when a later cell calls it. */
+            const helperWrites = (i: number): boolean => {
+                const other = analysis(i);
+                if (other) return other.lasting || moduleSites(i)!.some((b) => b.remote);
+                // Not read. One that is known to have changed no name (a syntax error, say) left none.
+                const r = recordOf(cells[i]);
+                return !r || !!(r.set.length || r.gone.length || r.others || r.cut || r.unsure);
+            };
 
             if (!local.stops) {
                 let floor = -1;
                 const passed: { i: number; found: Found[] }[] = [];
                 if (!record) incomplete = true;
                 else {
-                    if (record.cut || tooLong) incomplete = true;
+                    if (record.cut || unknown) incomplete = true;
                     if (linked.some((o) => o.record!.order === record.order)) incomplete = true;
                     for (const { i, record: r } of earlier) {
                         // Two cells with one order cannot be told apart in time.
                         if (earlier.some((o) => o.i !== i && o.record!.order === r!.order)) incomplete = true;
                         const found = moduleSites(i);
-                        const set = !tooLong && has(r!.set, name);
-                        const gone = !tooLong && has(r!.gone, name);
+                        const set = !unknown && has(r!.set, name);
+                        const gone = !unknown && has(r!.gone, name);
                         const stop = !r!.unsure && set !== gone;
                         if (r!.unsure || r!.cut || !found || (set && gone)) incomplete = true;
                         // Names it changed that its source does not hold: a cell passed by may have set this one that way.
@@ -757,7 +787,7 @@ export function definitionResolver(cells: readonly DefinitionCell[]): (position:
                         passed.push({ i, found: (found ?? []).map((b) => ({ at: b.at, firm: stop && !b.remote && !b.regions.length })) });
                         if (stop) {
                             floor = i;
-                            if (!found?.length || analysis(i)!.dynamic.length) incomplete = true;
+                            if (!found?.length || analysis(i)!.dynamic) incomplete = true;
                             break;
                         }
                     }
@@ -792,6 +822,8 @@ export function definitionResolver(cells: readonly DefinitionCell[]): (position:
                 const after = others.filter((o) => o.record
                     ? !!record && o.record.ns === record.ns && o.record.order > record.order
                     : o.i > position.cell);
+                // A record says nothing of such a name, and the setup before a later cell binds its own again.
+                if (after.length && (unknown || HOST_BOUND.has(name))) incomplete = true;
                 for (const { i, record: r } of after) {
                     const found = moduleSites(i);
                     if (!r || r.unsure || r.cut || r.others || has(r.set, name) || has(r.gone, name) || !found || found.length) {
@@ -800,6 +832,9 @@ export function definitionResolver(cells: readonly DefinitionCell[]): (position:
                 }
             }
         }
+
+        // The value read may be the setup's own, bound again since that cell.
+        if (local.module && HOST_BOUND.has(name) && sites.some((s) => s.cell !== position.cell)) incomplete = true;
 
         const sure = sites.length === 1 && !incomplete && sites[0].firm;
         return {

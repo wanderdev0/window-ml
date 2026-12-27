@@ -242,7 +242,7 @@ test("match captures may have bound, and are sure inside their case", () => {
     assert.deepEqual(one(src + "§px"), only(may("0:6:13")));
     assert.deepEqual(one(src + "§pt"), only(may("0:6:20")));
     assert.deepEqual(one("match v:\n    case [a] if §a:\n        pass"), only(sure("0:2:10")));
-    assert.deepEqual(one("match v:\n    case _:\n        §_"), only());
+    assert.deepEqual(one("match v:\n    case _:\n        §_"), partly());
 });
 
 // --- functions, classes and comprehensions ---
@@ -287,6 +287,59 @@ test("a global writer in an earlier cell leaves a later jump incomplete", () => 
     const helper = rec("def f():\n    global x\n    x = 2", { set: ["f"] });
     assert.deepEqual(ask(helper, rec("x = 1\nf()", { set: ["x"] }), rec("§x")), partly(may("1:1:0")));
     assert.deepEqual(ask(helper, rec("x = 1\nf()\n§x")), partly(may("1:1:0")));
+    assert.deepEqual(ask(bare("def f():\n    global x\n    x = 2"), rec("x = 1\nf()", { set: ["x"] }), rec("§x")), partly(may("1:1:0")));
+});
+
+test("an earlier cell that can write names no syntax shows leaves every later jump incomplete", () => {
+    for (const body of ["globals()['x'] = 2", "exec('x = 2', globals())"]) {
+        const source = `def h():\n    ${body}`;
+        assert.deepEqual(ask(rec(source, { set: ["h"] }), rec("x = 1\nh()", { set: ["x"] }), rec("§x")), partly(may("1:1:0")), body);
+        assert.deepEqual(ask(bare(source), rec("x = 1\nh()", { set: ["x"] }), rec("§x")), partly(may("1:1:0")), body);
+        assert.deepEqual(ask(rec(source, { set: ["h"] }), rec("x = 1\nh()\n§x")), partly(may("1:1:0")), body);
+    }
+    // A star import writes when it runs and never again.
+    assert.deepEqual(ask(rec("from m import *", { others: 3 }), rec("x = 1", { set: ["x"] }), rec("§x")), only(sure("1:1:0")));
+});
+
+test("an earlier cell that cannot be read may hold such a writer, unless its record says it changed nothing", () => {
+    const next = [rec("x = 1", { set: ["x"] }), rec("§x")];
+    assert.deepEqual(ask(rec("def f(:", { set: ["f"] }), ...next), partly(may("1:1:0")));
+    assert.deepEqual(ask(bare("def f(:"), ...next), partly(may("1:1:0")));
+    assert.deepEqual(ask(rec("def f(:"), ...next), only(sure("1:1:0")));
+});
+
+test("a dynamic write is known as an attribute and in an import too", () => {
+    for (const line of ["builtins.exec('x=2')", "f.__globals__['x'] = 2", "sys._getframe().f_globals['x'] = 2", "from builtins import exec as run"]) {
+        assert.deepEqual(one(`x = 1\n${line}\n§x`), partly(may("0:1:0")), line);
+    }
+});
+
+test("a name the setup binds again before every cell is never sure of an earlier cell's site", () => {
+    for (const name of ["np", "pd", "Image", "img", "img_np", "H", "W", "ml", "INJECTED_IMAGE_B64"]) {
+        const set = rec(`${name} = 3`, { set: [name] });
+        assert.deepEqual(ask(set, rec(`§${name}`)), partly(may("0:1:0")), name);
+        // Its own cell set it after the setup.
+        assert.deepEqual(one(`${name} = 3\n§${name}`), only(sure("0:1:0")), name);
+        // A body can run in a later cell, after the setup.
+        assert.deepEqual(ask(rec(`${name} = 3\ndef f():\n    return §${name}`), rec("f()")), partly(may("0:1:0")), name);
+    }
+});
+
+test("a name no record holds is unknown to every record", () => {
+    assert.deepEqual(ask(rec("exec('_y = 1')"), rec("§_y")), partly());
+    assert.deepEqual(ask(rec("exec('result = 1')"), rec("§result")), partly());
+    assert.deepEqual(ask(rec("1"), rec("§_y")), partly());
+    assert.deepEqual(ask(rec("1"), rec("§result")), partly());
+    assert.deepEqual(one("_y = 1\n§_y"), only(sure("0:1:0")));
+    assert.deepEqual(ask(rec("_y = 1\ndef f():\n    return §_y"), rec("1")), partly(may("0:1:0")));
+});
+
+test("every alternative of an or-pattern may have bound the name", () => {
+    assert.deepEqual(one("def f(v):\n    match v:\n        case [a] | (a, 1): return §a"), only(may("0:3:20"), may("0:3:14")));
+});
+
+test("a cell with the reader's own order cannot be placed before or after it", () => {
+    assert.equal(ask(rec("x = 1", { set: ["x"], order: 5 }), rec("§x", { order: 5 })).incomplete, true);
 });
 
 test("a class body reads its own names first, and its methods do not see them", () => {
@@ -394,7 +447,10 @@ test("a name too long to be recorded is unknown to every record", () => {
 });
 
 test("__proto__ and constructor are ordinary names", () => {
-    assert.deepEqual(ask(rec("__proto__ = 1", { set: ["__proto__"] }), rec("§__proto__")), only(sure("0:1:0")));
+    // It starts with "_", so no record holds it.
+    assert.deepEqual(ask(rec("__proto__ = 1"), rec("§__proto__")), partly(may("0:1:0")));
+    assert.deepEqual(one("__proto__ = 1\n§__proto__"), only(sure("0:1:0")));
+    assert.deepEqual(ask(rec("constructor = 1", { set: ["constructor"] }), rec("§constructor")), only(sure("0:1:0")));
     assert.deepEqual(one("§constructor"), only());
 });
 

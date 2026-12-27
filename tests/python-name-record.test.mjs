@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
 import { armFileGuard } from "./helpers-fileguard.mjs";
+import { PY_RESERVED_NAMES } from "../src/python/python-env.ts";
 
 // The same gap python-bench-stop's header names: `before()` boots real Pyodide and can block this thread, where
 // no test timeout can fire. Armed at module load so the boot is covered (helpers-fileguard.mjs).
@@ -114,6 +115,23 @@ test("a refused inside try gives no record, and its approved run is recorded wit
     assert.deepEqual(sorted((await records(run, [code]))[0]), { set: ["b", "socket"], gone: [] });
 });
 
+test("the names the setup binds are the reserved list, and it binds them again before the next cell", T, async () => {
+    // Everything a cell can be given: an image (one pixel) and the wire `ml` calls through.
+    const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+    const found = await cell("','.join(k for k in globals() if k[:1] != '_')", { run: "bound", image, wire: true });
+    assert.equal(found.ok, true, found.error);
+    assert.deepEqual(String(found.value).split(",").sort(), [...PY_RESERVED_NAMES].sort());
+    const run = "rebound";
+    assert.deepEqual((await records(run, ["pd = 3\nnp = 4"])).map(sorted), [{ set: ["np", "pd"], gone: [] }]);
+    const next = await cell("type(pd).__name__ + type(np).__name__", { run });
+    assert.equal(next.value, "modulemodule", JSON.stringify(next));
+    assert.deepEqual(next.names, { set: [], gone: [] });
+    // The image's names are bound again only by a cell that has one.
+    await records(run, ["H = 3"]);
+    assert.equal((await cell("H", { run })).value, 3);
+    assert.equal((await cell("H", { run, image })).value, 1);
+});
+
 test("a cell of no run has no record", T, async () => {
     const r = await cell("a = 1");
     assert.equal(r.ok, true, r.error);
@@ -134,6 +152,8 @@ test("past 128 names or 4,096 characters the rest are counted in cut; past the w
     assert.ok(JSON.stringify([...chars.set, ...chars.gone]).length <= 4_096 + 2);
     assert.equal(chars.set.length + chars.cut, 61);
     assert.ok(!chars.set.some((n) => n.startsWith("y")), "a name past 120 characters is left out");
+    const [alone] = await records("cut-one", [`${"y".repeat(121)} = [1]`]);
+    assert.deepEqual(alone, { set: [], gone: [], cut: 1 });
     const [past, after] = await records("walk", ["for i in range(20001): globals()['k%d' % i] = i", "z = [1]"]);
     assert.equal(past, undefined);
     assert.equal(after, undefined);
