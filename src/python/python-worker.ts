@@ -31,6 +31,7 @@ import { OTHER_TEXT, repiece } from "./py-traceback";
 import { cutText, shownText } from "./pkg-card";
 import { unpackWheel } from "./pkg-archive";
 import { sharePackages, type SharedPackages } from "./shared-packages";
+import { stoppedNotes } from "./stopped-note";
 import { pythonTable, type PythonTable, type PythonTableCut } from "../table/table-fit";
 
 // Captured BEFORE the lockdown's strip removes `postMessage` from `self` (`STRIPPED_NAMES`). Every reply
@@ -404,7 +405,11 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // THE `ml` WIRE TRANSPORT: a leading-underscore global the wrapper folds into `_ml_make` and drops.
         // The worker never sees the client handle (the offscreen document stamps it); this only posts
         // `{ seq, call, args }` and resolves when the answer comes back (LANE_1_PR2_DESIGN.md).
-        if (wire) ns.set("_ml_send", makeWireSend(msgId, (buffer, name) => { bindTableBytes(py, ns, buffer, name); tableBufs.push(name); }));
+        if (wire) {
+            ns.set("_ml_send", makeWireSend(msgId, (buffer, name) => { bindTableBytes(py, ns, buffer, name); tableBufs.push(name); }));
+            // Beside it, where the cell is stopped while a call waits: the position alone, stamped outside like a call.
+            ns.set("_ml_stopped", stoppedNotes({ send: (at) => post({ id: msgId, mlStopped: { at } }), waiting: () => pendingWire.size > 0, now: () => performance.now(), setTimer: (fn, ms) => { setTimeout(fn, ms); } }));
+        }
         // LIVE stdout tee (opt-in streaming): Pyodide's JS-side setStdout wraps the interpreter's real stdout,
         // which the prelude's _MlTee writes through to. No callback object lands in the namespace — a JsProxy
         // of one is a JS `Function` constructor to a hostile cell. Cleared in finally.
@@ -504,7 +509,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         watch?.close();
         if (at !== ns) at.destroy();
         if (!kept) injectInputs(ns, null, harness);
-        if (wire) { try { ns.delete("_ml_send"); } catch { /* the wrapper dropped it */ } }
+        if (wire) for (const name of ["_ml_send", "_ml_stopped"]) { try { ns.delete(name); } catch { /* the wrapper dropped it */ } }
         if (onStdout) { try { py.setStdout({}); } catch { /* ignore */ } }
         for (const name of tableBufs) { try { ns.delete(name); } catch { /* the frame builder already took it */ } }
         try { ns.delete("_ipc_result"); } catch { /* not set */ }
