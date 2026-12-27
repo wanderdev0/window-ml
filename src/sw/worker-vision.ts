@@ -18,7 +18,7 @@ import type { ShotRects } from "../sidebar/shell-shot";
 import type { VisionMemory } from "../contract/contract-render";
 import type { GroundCache } from "../tools/builtin-tools";
 import { defineState } from "../state-registry";
-import { refuseIfCovered } from "./sw-privacy";
+import { refuseIfRunCovered } from "./run-covered";
 import { topFrame } from "./top-frame";
 import { refuseIfStopped, type StopCheck } from "./sw-call-dispatch";
 
@@ -49,14 +49,14 @@ const cdpFailedNotShowing = (err: string): string => `Can't screenshot this tab:
  * shoots that tab even in the background, bounded by `cdpTimeoutMs`; when it fails or runs out, and with the setting
  * off, `captureOwnTab` shoots it only while it is the one showing, and refuses otherwise. Never switches tabs.
  * @param tabId the run's tab
- * @param opts `cdpTimeoutMs`: the debugger shot's bound ({@link CDP_SHOT_MS}); `stopped`: the check of the shot's turn, read before each capture
+ * @param opts `runId`: the run the shot is for, by whose recorded pages privacy mode is judged too; `cdpTimeoutMs`: the debugger shot's bound ({@link CDP_SHOT_MS}); `stopped`: the check of the shot's turn, read before each capture
  * @returns the PNG data URL and its pixel size, read from its header
  * @throws {@link NOT_SHOWING} (or its debugger-failed variant) for a tab not showing; the browser's error otherwise
  */
-export async function captureRunTab(tabId: number, opts: { cdpTimeoutMs?: number; stopped?: StopCheck } = {}): Promise<Required<Shot>> {
+export async function captureRunTab(tabId: number, opts: { runId?: string; cdpTimeoutMs?: number; stopped?: StopCheck } = {}): Promise<Required<Shot>> {
     // Privacy mode (gates 2 and 3) first: a refusal is the fixed text, never folded into "the debugger failed, and the
     // tab is not showing", which would say whether the covered tab is in front.
-    await refuseIfCovered("capture", tabId);
+    await refuseIfRunCovered("capture", opts.runId, tabId);
     const cfg = await getConfig();
     let cdpErr = "";
     if (cfg.cdp) {
@@ -124,13 +124,22 @@ async function askRects(tabId: number, documentId: string, ms: number, watch: { 
  * to the top frame's document: a commit during the shot, or a different document after it, refuses the shot.
  * @param tabId the run's tab
  * @param opts `rectsMs`: the bound on each of the shell's answers ({@link SHOT_RECTS_MS}); `cdpTimeoutMs` as
- *   {@link captureRunTab}; `documentId`: the document the shot must be of (refused when the tab holds another); `stopped`: the check of its turn
+ *   {@link captureRunTab}; `documentId`: the document the shot must be of (refused when the tab holds another); `stopped`: the check of its turn; `runId`: as {@link captureRunTab}
  * @returns the masked capture
- * @throws when the document changed, the shell did not answer in time or unreadably, or the mask covers most of the shot
+ * @throws when privacy mode covers the run before the shot or once it is taken, the document changed, the shell did not answer in time or unreadably, or the mask covers most of the shot
  */
-export async function workerShot(tabId: number, opts: { rectsMs?: number; cdpTimeoutMs?: number; documentId?: string; stopped?: StopCheck } = {}): Promise<Required<Shot>> {
+export async function workerShot(tabId: number, opts: { runId?: string; rectsMs?: number; cdpTimeoutMs?: number; documentId?: string; stopped?: StopCheck } = {}): Promise<Required<Shot>> {
     // Privacy mode, before the shell of a covered tab is asked anything (SHOT_RECTS is a send of its own, outside gate 1).
-    await refuseIfCovered("capture", tabId);
+    await refuseIfRunCovered("capture", opts.runId, tabId);
+    const shot = await maskedShot(tabId, opts).then((ok) => ({ ok }), (failed: unknown) => ({ failed }));
+    // And on what came back, a failure too: a shot takes seconds, and the switch may have been turned on meanwhile.
+    await refuseIfRunCovered("capture", opts.runId, tabId);
+    if ("failed" in shot) throw shot.failed;
+    return shot.ok;
+}
+
+/** The capture of {@link workerShot}, between its two privacy checks. */
+async function maskedShot(tabId: number, opts: NonNullable<Parameters<typeof workerShot>[1]>): Promise<Required<Shot>> {
     const doc = await topDocument(tabId);
     if (!doc) throw new Error("Can't screenshot this tab: the browser does not say which page it holds.");
     // A shot asked for one document (a vision call whose geometry came from it) is of that document or of nothing.
