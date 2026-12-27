@@ -314,6 +314,8 @@ export class ChatStore {
                     break;
                 }
                 case "reset":
+                    // What follows replaces the history: not all here until the next `backfilled`.
+                    this._backfilled.value = null;
                     this.setEmpty(key, false);
                     // On screen: keep drawing it until the new history is all here ({@link swap}). A second `reset`
                     // drops what the first one sent.

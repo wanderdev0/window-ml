@@ -10,7 +10,7 @@ import { parseSessionKey } from "../session/session-host";
 import type { SidebarServices } from "../sidebar/services";
 import { view } from "../sidebar/store";
 import { taskHost } from "../sidebar/step-tasks";
-import type { ChatStore } from "./chat-store";
+import { WAIT_SILENT_MS, type ChatStore } from "./chat-store";
 import { mayCommand, resumesOnSend } from "./grants";
 import { claimsVision } from "./sees-images";
 import { fileViewers } from "./file-preview";
@@ -50,14 +50,22 @@ export interface HostReadings {
     detachCapMin?(): number | undefined;
 }
 
-/** Resolves once the page of earlier events now loading for a session has landed, failed, or been discarded. */
-function pageLanded(store: ChatStore, key: SessionKey): Promise<void> {
+/** Resolves true once the page of earlier events now loading for a session has landed, failed, or been discarded, and
+ *  false after WAIT_SILENT_MS of none of them (a reset while it loaded leaves it marked loading). */
+function pageLanded(store: ChatStore, key: SessionKey): Promise<boolean> {
     return new Promise((done) => {
-        const off = store.earlier.subscribe((all) => {
-            if (all.get(key)?.loading) return;
-            done();
-            queueMicrotask(() => off());
-        });
+        let over = false;
+        let off: (() => void) | undefined;
+        const end = (landed: boolean) => {
+            if (over) return;
+            over = true;
+            clearTimeout(limit);
+            done(landed);
+            // Released a tick later: `subscribe` calls back once before it has returned the way to stop.
+            queueMicrotask(() => off?.());
+        };
+        const limit = setTimeout(() => end(false), WAIT_SILENT_MS);
+        off = store.earlier.subscribe((all) => { if (!all.get(key)?.loading) end(true); });
     });
 }
 
@@ -243,8 +251,10 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         loadEarlier: async (session) => {
             // A page already on its way (the edge above the transcript asked) is waited for: the store would answer a second
             // call at once, and a reference asking page after page would run out of tries and call the step gone.
-            if (store.earlier.peek().get(session as SessionKey)?.loading) await pageLanded(store, session as SessionKey);
-            else await store.loadEarlier(session as SessionKey);
+            if (store.earlier.peek().get(session as SessionKey)?.loading) {
+                // One that never lands ends the asking: more calls would each wait the whole limit again.
+                if (!await pageLanded(store, session as SessionKey)) return { more: false };
+            } else await store.loadEarlier(session as SessionKey);
             return { more: !!store.earlier.value.get(session as SessionKey)?.more };
         },
         earlierMore: (session) => !!store.earlier.peek().get(session as SessionKey)?.more,

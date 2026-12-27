@@ -27,13 +27,17 @@ const require = createRequire(import.meta.url);
 const { h, render } = require("preact");
 const { agentStart, agentStep, agentResult } = require("./sidebar-helpers.js");
 const { FakeHost } = await import("../src/chat/fake-host.ts");
-const { ChatStore } = await import("../src/chat/chat-store.ts");
+const { ChatStore, WAIT_SILENT_MS } = await import("../src/chat/chat-store.ts");
 const { hostServices } = await import("../src/chat/host-services.ts");
 const { installServices, services } = await import("../src/sidebar/services.ts");
 const { ChatApp } = await import("../src/chat/chat-app.tsx");
 const { openSession, mainView } = await import("../src/chat/nav.tsx");
 const { fixtureTaskService } = await import("../src/chat/task-fixture.ts");
 const { sessionMap, view } = await import("../src/sidebar/store.ts");
+const { markdown } = await import("../src/sidebar/format.ts");
+const { linkTipFor } = await import("../src/sidebar/links.ts");
+const { parseViewAddress, parseAddress } = await import("../src/link-address.ts");
+const { SESSION_CONTRACT_VERSION } = await import("../src/session/session-host.ts");
 
 const GONE = "That step is no longer in this session's history.";
 const RT = "local", HASH = "a1b2c3d4", OTHER = "0ther000";
@@ -56,12 +60,21 @@ const task = (id, owner) => ({ id, kind: "sh", lifetime: "background", summary: 
     owner: { session: KEY, run: "r1", gone: false, title: null, ...owner } });
 
 let host, store;
+/** the open subscription's listener, and what `boot({ silent })` has kept from it */
+let listener, kept;
 /** the chat page over a fake runtime, opened at `hash` */
-async function boot({ hash = "#/tasks", events = twoTurns(HASH), rows = [], latency = 0, ring, archived, extra = [] } = {}) {
+async function boot({ hash = "#/tasks", events = twoTurns(HASH), rows = [], latency = 0, ring, archived, extra = [], silent } = {}) {
     sessionMap.clear(); view.value = { name: "list" }; mainView.value = null;
     host = new FakeHost({ runtimes: [{ id: RT, name: "This browser", kind: "browser", online: true, contractVersion: 1, capabilities: { persistence: true }, grants: [{ scope: "view" }, { scope: "drive" }, { scope: "control" }] }],
         sessions: [{ summary: summary(HASH), events }, { summary: summary(OTHER), events: twoTurns(OTHER) }, ...extra], ...(archived ? { archived } : {}) });
     host.ringLimit = ring;
+    // `silent` keeps messages from the page until `release()`: "backfilled" alone, or "all" of them.
+    const subscribe = host.events.bind(host);
+    kept = [];
+    host.events = (id, fn, o) => {
+        listener = fn;
+        return subscribe(id, (m) => { if (silent === "all" || (silent === "backfilled" && m.type === "backfilled")) kept.push(() => fn(m)); else fn(m); }, o);
+    };
     store = new ChatStore(host); store.start();
     await until(() => store.index.value.has(KEY), "the sessions");
     host.latencyMs = latency;
@@ -79,6 +92,21 @@ const stepRow = (seq) => document.querySelector(`[data-astep-seq="${seq}"]`);
 const notices = () => [...document.querySelectorAll(".chat-notice")].map((n) => n.textContent.replace("×", ""));
 const drawn = () => store.loaded.value.has(view.value.hash) && !!document.querySelector(".chat-transcript [data-astep-seq]");
 const go = (hash) => { location.hash = hash; };
+const release = () => kept.splice(0).forEach((f) => f());
+/** Hold back the page's long timers (the ceiling on loading, the end of a wait) so a test passes them by hand. */
+function longTimers(t) {
+    const set = globalThis.setTimeout, clear = globalThis.clearTimeout, live = new Map();
+    let n = 0;
+    globalThis.setTimeout = (fn, ms, ...args) => { if (!(ms >= 4000)) return set(fn, ms, ...args); const id = { long: ++n }; live.set(id, { fn, ms }); return id; };
+    globalThis.clearTimeout = (id) => (id?.long ? void live.delete(id) : clear(id));
+    t.after(() => { globalThis.setTimeout = set; globalThis.clearTimeout = clear; });
+    return {
+        /** run every held timer of `ms` or less */
+        pass: (ms) => { for (const [id, x] of [...live]) if (x.ms <= ms && live.delete(id)) x.fn(); },
+        count: (ms) => [...live.values()].filter((x) => x.ms === ms).length,
+    };
+}
+const chat = () => document.querySelector(".chat-transcript");
 
 // --- a task's row, and the step it opens ---
 
@@ -147,6 +175,38 @@ test("step address: while rows are selected, a finger's tap on a summary selects
     await quiet();
     assert.equal(location.hash, "#/tasks");
     assert.equal(document.querySelectorAll(".task-row.task-selected").length, 2);
+});
+
+test("step address: on touch, with no row selected, a tap on a summary opens its step", async () => {
+    const running = (id) => ({ ...task(id, { step: 3 }), status: "running", end: undefined });
+    await boot({ rows: [running("t1"), running("t2")] });
+    await until(() => rowButton("t2"), "the rows");
+    for (const t of ["pointerdown", "pointerDown", "pointerup", "pointerUp"]) rowButton("t2").dispatchEvent(Object.assign(new window.Event(t, { bubbles: true }), { pointerType: "touch", clientX: 0, clientY: 0 }));
+    rowButton("t2").dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    await until(() => scrolled.includes(3), "the jump");
+    assert.equal(location.hash, BASE);
+});
+
+// --- a step address a model writes ---
+
+test("step address: a model's link naming a step draws no link, only its words", () => {
+    const draw = (to) => {
+        const el = document.createElement("div");
+        // The product's resolver, and the wider one a surface resolving view addresses would use.
+        el.innerHTML = markdown(`see [the step](window-ml:${to}) now`, { addr: (a) => linkTipFor(a) ?? (parseAddress(a) || parseViewAddress(a) ? "tip" : null) });
+        return el;
+    };
+    // An address the link form holds is drawn as its label.
+    const bare = draw("s/laptop/step/4");
+    assert.equal(bare.textContent.trim(), "see the step now");
+    sameNode(bare.querySelector("a, button, [data-addr]"), null);
+    // A real session key has a ':' (or %3A), which the link form does not hold: it stays as written, like every session address.
+    for (const key of ["laptop:3f9a0c21", "laptop%3A3f9a0c21"]) {
+        const el = draw(`s/${key}/step/4`);
+        assert.equal(el.textContent.trim(), `see [the step](window-ml:s/${key}/step/4) now`);
+        sameNode(el.querySelector("a, button, [data-addr]"), null);
+    }
+    assert.ok(draw("tasks").querySelector("[data-addr]"), "the resolver does draw an address it takes");
 });
 
 // --- the jump, and what it waits for ---
@@ -220,6 +280,103 @@ test("step address: a step that is nowhere says so, in words that hold nothing f
     await until(() => notices().length, "the notice");
     assert.deepEqual(notices(), [GONE]);
     assert.deepEqual(scrolled, []);
+});
+
+// --- the end of the wait ---
+
+test("step address: after a reset, a jump waits for the new history, and never calls the step gone", async () => {
+    await boot({ hash: BASE });
+    await until(drawn, "the chat");
+    const session = { runtime: RT, hash: HASH };
+    listener({ type: "reset", session, epoch: "e2" });
+    go(`${BASE}/step/4`);
+    await quiet();
+    assert.deepEqual([notices(), scrolled], [[], []], "waiting");
+    let cursor = 0;
+    for (const event of [...twoTurns(HASH), { ...call(HASH, 4, { step: 2 }), session: { hash: HASH, turn: 1 } }]) listener({ type: "event", v: SESSION_CONTRACT_VERSION, session, epoch: "e2", cursor: ++cursor, event });
+    listener({ type: "backfilled", session, epoch: "e2", cursor, truncated: false, from: 0 });
+    await until(() => scrolled.includes(4), "the jump");
+    assert.deepEqual(notices(), []);
+});
+
+test("step address: with no `backfilled` ever, the limit says the step is gone, and nothing jumps when it does arrive", async (t) => {
+    const timers = longTimers(t);
+    await boot({ hash: `${BASE}/step/4`, silent: "backfilled" });
+    await until(() => view.value.hash === KEY && sessionMap.has(KEY), "the events");
+    timers.pass(4000);   // the ceiling on loading: drawn without `backfilled`
+    await until(drawn, "the chat");
+    await quiet();
+    assert.deepEqual([notices(), scrolled], [[], []], "still waiting before the limit");
+    timers.pass(WAIT_SILENT_MS);
+    await until(() => notices().includes(GONE), "the notice");
+    host.emit(KEY, { ...call(HASH, 4, { step: 2 }), session: { hash: HASH, turn: 1 } });
+    release();
+    await until(() => stepRow(4), "the step arrives");
+    await quiet();
+    assert.deepEqual(scrolled, []);
+});
+
+test("step address: with nothing drawn at the limit, the notice is said and the transcript that arrives later is not moved", async (t) => {
+    const timers = longTimers(t);
+    const jumps = [];
+    const seen = (e) => jumps.push(e);
+    document.addEventListener("ml-step-jump", seen);
+    t.after(() => document.removeEventListener("ml-step-jump", seen));
+    await boot({ hash: `${BASE}/step/2`, silent: "all" });
+    await until(() => view.value.hash === KEY, "the address is read");
+    await sleep(30);
+    timers.pass(WAIT_SILENT_MS);
+    await until(() => notices().includes(GONE), "the notice");
+    release();
+    await until(drawn, "the chat");
+    await quiet();
+    assert.deepEqual([scrolled, jumps.length], [[], 0]);
+});
+
+for (const [what, act] of [
+    ["wheels", (el) => el.dispatchEvent(new window.Event("wheel", { bubbles: true }))],
+    ["drags with a finger", (el) => el.dispatchEvent(Object.assign(new window.Event("touchmove", { bubbles: true }), { touches: [{ clientY: 40 }] }))],
+    ["presses a scroll key", (el) => el.dispatchEvent(new window.KeyboardEvent("keydown", { key: "PageUp", bubbles: true }))],
+    ["presses on the scrollbar", (el) => { for (const t of ["pointerdown", "pointerDown"]) el.dispatchEvent(Object.assign(new window.Event(t, { bubbles: true }), { clientY: 1 })); }],
+]) test(`step address: a person who ${what} before the jump is not moved`, async (t) => {
+    const timers = longTimers(t);
+    await boot({ hash: `${BASE}/step/4`, silent: "backfilled" });
+    await until(() => view.value.hash === KEY && sessionMap.has(KEY) && chat(), "the pane");
+    await sleep(20);
+    act(chat());
+    host.emit(KEY, { ...call(HASH, 4, { step: 2 }), session: { hash: HASH, turn: 1 } });
+    release();
+    await until(() => store.loaded.value.has(KEY), "loaded");
+    await until(() => stepRow(4), "the step is drawn");
+    timers.pass(WAIT_SILENT_MS);
+    await quiet();
+    assert.deepEqual([scrolled, notices()], [[], []]);
+});
+
+test("step address: a page that never lands is given up at the limit, leaving no subscription or timer", async (t) => {
+    await boot({ hash: BASE });
+    const timers = longTimers(t);
+    let subscribed = 0;
+    const state = new Map([[KEY, { loading: true, more: true }]]);
+    const stub = (landsAtOnce) => ({
+        earlier: {
+            value: state, peek: () => state,
+            subscribe(fn) { subscribed++; fn(state); if (landsAtOnce) fn(new Map()); return () => { subscribed--; }; },
+        },
+        loadEarlier: async () => {},
+    });
+    const ask = (s) => hostServices(s, { kind: "web", prefs: { get: () => undefined, set() {} } }, {}).loadEarlier(KEY);
+    let answer;
+    void ask(stub(false)).then((r) => { answer = r; });
+    await sleep(10);
+    assert.deepEqual([answer, subscribed, timers.count(WAIT_SILENT_MS)], [undefined, 1, 1], "waiting");
+    timers.pass(WAIT_SILENT_MS);
+    await sleep(10);
+    assert.deepEqual([answer, subscribed, timers.count(WAIT_SILENT_MS)], [{ more: false }, 0, 0]);
+    // One that lands takes its timer with it.
+    assert.deepEqual(await ask(stub(true)), { more: true });
+    await sleep(10);
+    assert.deepEqual([subscribed, timers.count(WAIT_SILENT_MS)], [0, 0]);
 });
 
 // --- sessions the plain address does something else with ---

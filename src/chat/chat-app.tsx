@@ -22,8 +22,8 @@ import { SessionsDrawer } from "./sessions-drawer";
 import { Hash } from "../sidebar/copy-hash";
 import { benchOpen, openBench, rev, sessionMap, view } from "../sidebar/store";
 import { truncate } from "../sidebar/format";
-import { scrollToStepSeq, STEP_JUMP_EVENT, STEP_GONE_EVENT } from "../sidebar/transcript/step-scroll";
-import type { ChatStore } from "./chat-store";
+import { announceGone, scrollToStepSeq, STEP_JUMP_EVENT, STEP_GONE_EVENT } from "../sidebar/transcript/step-scroll";
+import { WAIT_SILENT_MS, type ChatStore } from "./chat-store";
 import { mayCommand, resumableHere } from "./grants";
 import { noTabText, mayBringHere } from "./no-tab";
 import { pagePickState } from "./page-pick-state";
@@ -69,6 +69,9 @@ const USER_SCROLL_MS = 1200;
  *  to cover a reload (the summary arrives before the transcript's events) and short enough that a gate genuinely
  *  further back than the transcript draws is still announced at once. */
 const GATE_WAIT_FRAMES = 30;
+
+/** The keys that scroll a transcript: one of them is a person moving through it, where another is them acting on a row. */
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
 /** Whether this page pushed the history entry the open session sits on. Back then pops it (so the phone's own back
  *  gesture and the button agree); a session opened from a link has no entry of ours beneath it to go back to. */
@@ -400,6 +403,9 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     const byTap = useRef(0), tapY = useRef(0);
     const markTap = (e: PointerEvent | KeyboardEvent) => {
         markUser(e);
+        // A person moving through the transcript gives up a step address's jump still waiting, so it cannot move them later:
+        // a scroll key, or a press on the scroller itself (its scrollbar). `markScroll` is the wheel and the finger.
+        if ("key" in e ? SCROLL_KEYS.has(e.key) : e.target === scroller.current) pendingJump.value = null;
         if (e.target === scroller.current) return;
         if ("key" in e) { if (e.key === "Enter" || e.key === " ") byTap.current = Date.now(); return; }
         byTap.current = Date.now();
@@ -407,6 +413,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     };
     const markScroll = (e: WheelEvent | TouchEvent) => {
         markUser(e);
+        pendingJump.value = null;
         const t = "touches" in e ? e.touches[0] : null;
         if (!t || Math.abs(t.clientY - tapY.current) > 10) byTap.current = 0;
     };
@@ -526,6 +533,21 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         pendingJump.value = null;
         scrollToStepSeq(jump!.seq, sessionKey);
     }, [jumpNow, jump, sessionKey]);
+    // THE WAIT ENDS. With the runtime offline, or no `backfilled` ever, the jump is tried after WAIT_SILENT_MS, so it lands
+    // or says the step is gone rather than moving the reader minutes later. With nothing drawn there is nothing to scroll,
+    // and telling the transcript to stop following would leave it at its top when it does arrive: only the notice.
+    const readyNow = useRef(ready);
+    readyNow.current = ready;
+    useEffect(() => {
+        if (jump?.key !== sessionKey) return;
+        const t = setTimeout(() => {
+            if (pendingJump.peek() !== jump) return;
+            pendingJump.value = null;
+            if (readyNow.current) scrollToStepSeq(jump.seq, sessionKey);
+            else announceGone();
+        }, WAIT_SILENT_MS);
+        return () => clearTimeout(t);
+    }, [jump, sessionKey]);
     // Leaving the session before it was drawn gives the jump up: coming back to it later is not that click.
     useEffect(() => () => { if (pendingJump.peek()?.key === sessionKey) pendingJump.value = null; }, [sessionKey]);
 
