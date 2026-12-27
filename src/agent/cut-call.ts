@@ -94,3 +94,6 @@ export function repairCut(messages: NeutralMessage[], inFlight?: Pick<InFlightCa
     }
     return { messages, neverStarted: open };
 }
+
+/** What the model reads for a read-only survey Stop landed on: its interpreter was halted, so this one did end. */
+export const STOPPED_SURVEY = "Error: the user cancelled the run while this survey was running, and it was stopped. Stop here and wait for their next instructions — do not retry this call.";
