@@ -2,6 +2,7 @@
 // (5), a covered tab's URL and env (6), run placement (7) and the person's session (8), each under a mocked chrome that spies on what it must not reach.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { IDBFactory } from "fake-indexeddb";
 
@@ -273,9 +274,9 @@ for (const how of Object.keys(TALKING)) {
 
 test("gate 4: once a call has ended, by a result or a throw, neither a change of the switch nor of the address is judged for it", async () => {
     L[P.PRIVACY_SALT_KEY] = "a".repeat(64);
-    const digest = crypto.subtle.digest;
     const judged = [];
-    crypto.subtle.digest = function (algo, data) { judged.push(new TextDecoder().decode(data).split("\n")[1]); return digest.call(crypto.subtle, algo, data); };
+    // Hashed here, not on the pool's threads: `heard` waits a fixed number of turns, and the address is judged after the page.
+    crypto.subtle.digest = async function (_algo, data) { judged.push(new TextDecoder().decode(data).split("\n")[1]); return new Uint8Array(createHash("sha256").update(data).digest()).buffer; };
     const RECORDED = "https://bank.example/recorded", ADDRESS = "https://bank.example/next";
     bgRuns.set("r1", { p: { pageUrl: RECORDED } });
     /** Whether a change of the switch, and one of the tab's address, is judged for the run now. */
