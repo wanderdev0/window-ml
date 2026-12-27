@@ -150,6 +150,8 @@ export const shownLines = (a: StepAsk): ShCardLine[] => a.kind === "fetch" ? fol
  * ABOVE the answers: a deck stands on its bottom and a transcript is kept at its end, so what opens above them leaves them
  * where they are. Nothing for an ask that folds nothing.
  * @param a the ask
+ * @gallery {"a":{"id":"a0123456789abcdef01234567","kind":"fetch","state":"pending","raisedAt":0,"facts":{"kind":"fetch","url":"https://example.com/a?b=c","host":"example.com","method":"GET","credentials":false,"rendered":false,"interactive":false,"effects":[{"op":"read","res":{"kind":"net","host":"example.com"}}]}}}
+ * @group approval
  */
 export function AskDetails({ a }: { a: StepAsk }) {
     const { folded } = foldFacts(a.kind, a.facts);
