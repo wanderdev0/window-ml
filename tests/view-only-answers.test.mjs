@@ -5,18 +5,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
-import { sameNodeLoose } from "./same-node.mjs";
+import { sameNode, sameNodeLoose } from "./same-node.mjs";
 import "./stub-css.mjs";
 
 const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event });
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event, ShadowRoot: dom.window.ShadowRoot });   // the answer hold reads ShadowRoot at a press
 const require = createRequire(import.meta.url);
 const { h, render } = require("preact");
-const { agentStart, agentStep } = require("./sidebar-helpers.js");
+const { agentStart, agentStep, untilUnheld } = require("./sidebar-helpers.js");
 
 const { ChatStore } = await import("../src/chat/chat-store.ts");
 const { FakeHost } = await import("../src/chat/fake-host.ts");
 const { sessionMap } = await import("../src/sidebar/store.ts");
+const { decidedSteps, stepKey, askKey } = await import("../src/sidebar/ui-kit.tsx");
+const { REVEALS_CAUSE } = await import("../src/shell/sh-call.ts");
 const { installServices } = await import("../src/sidebar/services.ts");
 const { extensionServices } = await import("../src/sidebar/services-ext.ts");
 const { hostServices } = await import("../src/chat/host-services.ts");
@@ -40,7 +42,7 @@ const ASK_ID = "a000000000000000000000001";
 
 /** Each drawing is a run of its own: an answered or shown gate is remembered by run. */
 let runs = 0;
-function world({ scopes = ["view"], online = true, status = "waiting", pending = {}, list } = {}) {
+function world({ scopes = ["view"], online = true, status = "waiting", pending = {}, list, also } = {}) {
     const hash = `beef${String(++runs).padStart(4, "0")}`, id = { runtime: "lab", hash }, key = `lab:${hash}`;
     const step = agentStep(hash, 1, { seq: 1, pending: true, awaitingApproval: true, tool: "exec", arguments: { js: "location.href" }, ...pending });
     const host = new FakeHost({
@@ -48,7 +50,7 @@ function world({ scopes = ["view"], online = true, status = "waiting", pending =
         sessions: [{ summary: { id, kind: "agent", status, task: "look", createdTs: 1000, lastTs: 1000, pendingApprovals: 1, saved: true }, events: [agentStart(hash, "look"), step] }],
     });
     const store = new ChatStore(host);
-    installServices(hostServices(store, platform));
+    installServices({ ...hostServices(store, platform), ...also });
     return { hash, key, host, store };
 }
 
@@ -255,4 +257,66 @@ test("the fake host refuses an answer without approve in the runtime's words, an
         assert.deepEqual(await w.host.send({ type: "approval.answer", session, seq: 1, decision: "approve" }), { ok: true, data: { resolved: true } }, "the gate was still waiting");
         w.store.dispose();
     }
+});
+
+// --- an answer pressed just as the grant goes: nothing decided, nothing folded, nothing sent ---
+
+/** Take `approve` away in the store's own signal and press in the same tick: the buttons are still the ones drawn with it. */
+function pressAsGrantGoes(p, card, button = ".appr-btn.yes") {
+    const pressed = card().querySelector(button);
+    assert.ok(pressed, `no ${button}`);
+    p.store.runtimes.value = p.store.runtimes.value.map((r) => ({ ...r, grants: grants("view") }));
+    sameNode(card().querySelector(button), pressed, "not redrawn yet");
+    pressed.click();
+}
+const sent = (p) => p.host.commands.filter((c) => c.type === "approval.answer");
+const MAY = ["view", "approve"];
+
+for (const [what, draw, card, asked, keyOf] of [
+    ["a step's gate", () => pane({ scopes: MAY }), gate, ASKED, (p) => stepKey(p.key, 1)],
+    ["a nested ask", () => pane({ scopes: MAY, pending: nestedAsk }), askCard, /start a program/, (p) => askKey(p.key, 1, ASK_ID)],
+    ["the task ask deck", () => deck({ scopes: MAY }), (r) => r.querySelector(".task-ask-card"), /git/, (p) => askKey(p.key, 7, ASK_ID)],
+]) {
+    for (const button of [".appr-btn.yes", ".appr-btn.no"]) {
+        test(`${what}: a press on ${button} as the grant goes leaves the card, which says why`, async () => {
+            const p = await draw();
+            try {
+                await untilUnheld(p.root);
+                pressAsGrantGoes(p, () => card(p.root), button);
+                await ticks();
+                watching(card(p.root), asked);
+                assert.equal(decidedSteps.has(keyOf(p)), false, "marked decided");
+                assert.deepEqual(sent(p), []);
+                // Nothing was taken: with the grant back the same call is answerable.
+                await regrant(p, ...MAY);
+                answered(card(p.root));
+                await untilUnheld(p.root);
+                card(p.root).querySelector(button).click();
+                await ticks();
+                assert.equal(sent(p).length, 1, "a press with the grant is sent");
+            } finally { p.done(); }
+        });
+    }
+}
+
+test("\"Always allow\" pressed as the grant goes writes no list and sends nothing", async () => {
+    const listed = [];
+    const why = { cause: REVEALS_CAUSE, program: "ps", line: "it reveals other processes", detail: "it reveals other processes" };
+    const also = { revealsAllow: async (program) => { listed.push(program); } };   // the chat host writes no list: given here
+    const p = await pane({ scopes: MAY, pending: { ...nestedAsk, asks: [{ ...nestedAsk.asks[0], why }] }, also });
+    try {
+        await untilUnheld(p.root);
+        pressAsGrantGoes(p, () => askCard(p.root), ".appr-btn.appr-always");
+        await ticks();
+        assert.deepEqual(listed, []);
+        assert.deepEqual(sent(p), []);
+        assert.equal(decidedSteps.has(askKey(p.key, 1, ASK_ID)), false);
+        watching(askCard(p.root), /start a program/);
+        await regrant(p, ...MAY);
+        await untilUnheld(p.root);
+        askCard(p.root).querySelector(".appr-btn.appr-always").click();
+        await ticks();
+        assert.deepEqual(listed, ["ps"]);
+        assert.equal(sent(p).length, 1);
+    } finally { p.done(); }
 });
