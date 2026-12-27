@@ -225,6 +225,27 @@ test("the slices add up to the time asked for, short sleeps included", T, async 
     assert.ok(r.value >= 0.69 && r.value < 1.5, `0.7 s asked, ${r.value} s slept`);
 });
 
+test("a sleep lasts at least the time asked for when the timer under it ends early", T, async () => {
+    const real = globalThis.setTimeout;
+    let early = 0;
+    // Every timer of 4 ms or more ends 3 ms early, as a coarse clock can make one do.
+    globalThis.setTimeout = (fn, ms, ...rest) => real(fn, ms >= 4 ? (early++, ms - 3) : ms, ...rest);
+    let r;
+    try {
+        r = await cell(`import time
+short = []
+for s in (0.01, 0.02, 0.05, 0.06):
+    for _ in range(5):
+        t = time.monotonic()
+        time.sleep(s)
+        took = time.monotonic() - t
+        if took < s: short.append([s, took])
+short`, { run: "early" });
+    } finally { globalThis.setTimeout = real; }
+    assert.ok(early >= 20, `control: ${early} timers were cut short`);
+    assert.deepStrictEqual(r.value, [], JSON.stringify(r));
+});
+
 test("a wrong argument raises what CPython raises, and an object that gives an index is one", T, async () => {
     const r = await cell(`
 import time, numpy as np
