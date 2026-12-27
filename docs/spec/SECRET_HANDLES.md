@@ -1135,7 +1135,9 @@ A cut never divides a registered secret's value. The index cuts a task and a tit
 cut one is read on the kept string, before the mask; a text cut to fit a title's or a summary's prompt, before it goes
 to the utility model. A text cut to fit such a prompt ends with `…`, and what begins a value right before that mark is
 left out. An archived search's snippet is cut by the database at either end: an end that is part of a value is
-dropped, and a snippet wholly inside one is withheld.
+dropped, and a snippet wholly inside one is withheld. A fetched answer's clip, for the reading model or the asking one, is
+cut on the text as it came, where no value is divided, and then masked; a body longer than a fetch reads ends where it
+divides none. A fetched body's end is placed by the values registered when it arrives.
 
 **Fails closed.** The scrub is synchronous, since the index is sent from synchronous code. Before the registry's first
 read, a row's text is withheld: a client reads the field as absent, and a page whose URL is withheld is dropped whole.

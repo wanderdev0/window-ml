@@ -3047,6 +3047,15 @@ html[data-surface="card"] ::-webkit-scrollbar-thumb:hover { background: var(--pa
 /* the APPROVAL footer stacks (an optional grant note above the button row); the composer footer stays a row. */
 .card-foot-appr { flex-direction: column; }
 .card-foot-row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+/* The line in a waiting approval card's header naming the shortcut that brings the keyboard to it: one line, however long the key's name. */
+/* With too little room for the title, the words after the key drop to a second line, which is not drawn: the key stays whole. */
+.appr-keys { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 1em .3em; flex: 0 1000000 auto; min-width: min-content; height: 17px; overflow: hidden; color: var(--fg-dim); font-size: .84em; white-space: nowrap; }
+.appr-keys > .kb { line-height: 11px; }
+.appr-keys > span { line-height: 17px; }
+/* A key's hint on an answer button, kept in its place while the key does not work, so that no answer moves. */
+.appr-btn .kb.off { visibility: hidden; }
+/* What a screen reader is told when an approval card appears: read, never seen. */
+.appr-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .card-foot .appr-btn { padding: 6px 18px; font-size: 1em; }
 /* 3-button approval footer (Deny · Approve · Keep): tighten padding so all three — WITH their kbd hints —
    fit ONE line in the card. */
@@ -3643,6 +3652,14 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* A second, quieter block of a warning card. */
 .warn-note { color: var(--fg-dim); }
 .warn-card .pol-actions { margin-top: 6px; }
+/* The toast's slot (toast.tsx): a row of no height above a view's composer, which the note stands on. */
+.toast-slot { position: relative; flex: 0 0 0; height: 0; z-index: 2147481000; }
+/* The toast's clipping box, whose height is animated as it opens and collapses. In a slot it grows up from the row. */
+.toast-box { overflow: hidden; pointer-events: none; }
+.toast-slot > .toast-box { position: absolute; left: 0; right: 0; bottom: 0; }
+/* The toast's place in its box: the margin is inside the box and holds the shadow. */
+.toast { max-width: 34em; margin: 8px auto; padding: 0 8px; pointer-events: auto; }
+.toast .chat-notice { animation: none; box-shadow: 0 4px 14px rgb(0 0 0 / .18); }
 /* The chips of a stored entry's row, one shape: what it does (`.pol-effect`, in its tone) and facts about it (`.pol-tag`). */
 .pol-effect, .pol-tag { font-size: 0.8em; line-height: 1.5; padding: 0 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg-dim) 40%, transparent); }
 /* The chip saying whether a policy allows or refuses ("allows" / "asks" / "refuses"). */
@@ -3985,6 +4002,10 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 .appr-btn.held { opacity: 0.45; cursor: default; }
 /* Held for a moment (answer-hold.ts): lighter than an answer that waits for something, and the dimming's own start. */
 .appr-btn.held.hold { opacity: 0.6; }
+/* A split Deny is dimmed as one control, by its wrapper, so the outline and the divider dim with the words. */
+.appr-deny-wrap:has(> .held) { opacity: 0.45; }
+.appr-deny-wrap:has(> .hold) { opacity: 0.6; }
+.appr-deny-wrap > .appr-btn.held { opacity: 1; }
 /* The deck's foot: one line per card that left without an answer, so its count never changes unexplained. */
 .task-ask-deck-foot { color: var(--fg-dim); font-size: 0.84em; }
 /* The deck's screen-reader announcement of an arrival: read, never seen. */

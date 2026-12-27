@@ -49,6 +49,7 @@ import { registerFake } from "./fake-log.mjs";
  *   (`{"error": {"message": text}}`, OpenAI's shape) and ends it, nothing after it sent
  * @property {string} [text] the text, for `think` / `answer`
  * @property {number} [ms] how long a `pause` holds the stream
+ * @property {Promise<unknown>} [until] holds a `pause` until this settles, in place of `ms`, so a spec decides when the stream goes on
  *
  * @typedef {FakeStep | ((req: any) => FakeStep | Promise<FakeStep>)} StepOrFn
  */
@@ -195,7 +196,7 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
             const nCall = step.emit.filter((b) => b.kind === "call").length;
             let sent = 0;
             for (const beat of step.emit) {
-                if (beat.kind === "pause") { await sleep(beat.ms || 0); continue; }
+                if (beat.kind === "pause") { await (beat.until ?? sleep(beat.ms || 0)); continue; }
                 if (beat.kind === "drop") { res.socket?.destroy(); return; }
                 if (beat.kind === "close") return res.end();
                 if (beat.kind === "error") { res.write(`data: ${JSON.stringify({ error: { message: beat.text || "scripted error" } })}\n\n`); return res.end(); }
