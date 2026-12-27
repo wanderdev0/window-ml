@@ -433,7 +433,7 @@ test("a page that joins MID-STREAM is served the accumulated reply, not the delt
 // --- the files tree across a worker restart: a page that resumes is told to list again ---
 
 test("a files tree open across a worker restart lists again when the page resumes, so a file hidden meanwhile is drawn hidden with no refresh", T, async () => {
-    const { FilesTree } = await import("../src/chat/files-panel.tsx");
+    const { FilesTree } = await import("../src/chat/files-tree.ts");
     const hidden = { now: false };
     const lister = (spawn) => {
         const w = worker(spawn);

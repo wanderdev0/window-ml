@@ -21,7 +21,7 @@ import { VisibleText } from "../sidebar/visible-text";
 import type { ChatStore } from "./chat-store";
 import { downloadName } from "./file-download";
 import { FILE_DIALOG_SAYS, FilesDeleteDialog, FilesMoveDialog, type DeleteRow } from "./files-dialogs";
-import type { DirState, FilesTree } from "./files-panel";
+import type { DirState, FilesTree } from "./files-tree";
 import { join, rowLabel, rowOf } from "./files-rows";
 
 /** The open folders of the panel, by shown path. */
