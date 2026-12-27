@@ -380,6 +380,19 @@ signals. Removing a policy is not built: the row says whether a removal widens, 
   in a layout effect of the commit that adds the items, never from a timer. On the chat page the window drains
   before the store is asked for older pages (`onWindowDrained`), so two holders never restore the position at once.
   The measurements, and why `content-visibility: auto` is NOT shipped: `docs/dev/chat-page.md`, "A long transcript".
+- **The follow and a press** (`app.tsx`, `press-hold.ts`; the panel and the overlay only). The view follows its bottom
+  while `atBottom`, and holds still while a pointer is down in it, pinning again once the click has been dispatched: a
+  line arriving between press and release moved what was pressed, and the click went to nothing. The chat page's own
+  follow (`pin-glide.ts`) has no such hold.
+- **The toast** (`toast.tsx`, `leaving-note.ts`): `showToast(text)` puts a plain note, the chat page's `.chat-notice`, at the foot of the view,
+  for a click that did not happen (today: a file that cannot be opened, `askFileOpen`, from an edits row and from a
+  reply's link alike). `ToastSlot` is a row of NO HEIGHT just above the composer (`app.tsx`: the panel and the
+  overlay) and the card stands on it, so nothing moves and the composer is never under it. It covers no part of a
+  waiting approval card (`clearOfApprovals`): it is raised above the card (for a card inside a step, above the whole
+  step, its code included), and with no room there it stands at the
+  top edge of the transcript, clear of the buttons. One at a time. It leaves after `TOAST_MS` through
+  `useLeavingNote`, the same clock and collapse as the files panel's saved note. The chat page has no slot: its own
+  files panel answers these clicks, so nothing is refused there.
 - **The prompt pin** (`prompt-pin.tsx`, the panel and the overlay only; `app.tsx` mounts it first in `.view`): the
   message the transcript is answering, as a zero-height sticky row once it has scrolled out. It names the message ABOVE
   where you read, not the newest, and that message may be held back by the window, so the ORDER comes from the

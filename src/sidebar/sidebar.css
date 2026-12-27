@@ -3643,6 +3643,14 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* A second, quieter block of a warning card. */
 .warn-note { color: var(--fg-dim); }
 .warn-card .pol-actions { margin-top: 6px; }
+/* The toast's slot (toast.tsx): a row of no height above a view's composer, which the note stands on. */
+.toast-slot { position: relative; flex: 0 0 0; height: 0; z-index: 2147481000; }
+/* The toast's clipping box, whose height is animated as it opens and collapses. In a slot it grows up from the row. */
+.toast-box { overflow: hidden; pointer-events: none; }
+.toast-slot > .toast-box { position: absolute; left: 0; right: 0; bottom: 0; }
+/* The toast's place in its box: the margin is inside the box and holds the shadow. */
+.toast { max-width: 34em; margin: 8px auto; padding: 0 8px; pointer-events: auto; }
+.toast .chat-notice { animation: none; box-shadow: 0 4px 14px rgb(0 0 0 / .18); }
 /* The chips of a stored entry's row, one shape: what it does (`.pol-effect`, in its tone) and facts about it (`.pol-tag`). */
 .pol-effect, .pol-tag { font-size: 0.8em; line-height: 1.5; padding: 0 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg-dim) 40%, transparent); }
 /* The chip saying whether a policy allows or refuses ("allows" / "asks" / "refuses"). */
