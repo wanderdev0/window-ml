@@ -371,6 +371,7 @@ const GENRES = {
         files: [
             "current-kept-names.test.mjs",
             "current-page-run.test.mjs",
+            "readonly-charges.test.mjs",
             "readonly-convert.test.mjs",
             "readonly-current.test.mjs",
             "readonly-dates.test.mjs",
