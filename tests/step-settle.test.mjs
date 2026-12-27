@@ -89,6 +89,22 @@ test("a call the person opened is never grouped after that, and no redraw is sch
     assert.ok(!isSettling(run(), done(1)), "only in that run");
 });
 
+test("two calls opened by hand are both left out, not only the last one", () => {
+    const hash = run();
+    noteOpenedByPerson(hash, 1);
+    noteOpenedByPerson(hash, 2);
+    assert.ok(isSettling(hash, done(1)), "the first is still left out");
+    assert.ok(isSettling(hash, done(2)));
+});
+
+test("a call that ran, was opened by hand and settled schedules no redraw", () => {
+    const hash = run(), t0 = 30_000;
+    noteSteps(hash, [st({ pending: true })], t0);                // seen moving, so it has a time to wait from
+    noteOpenedByPerson(hash, 1);
+    assert.equal(noteSteps(hash, [done(1)], t0 + 10), 0);
+    assert.equal(noteSteps(hash, [done(1)], t0 + 5000), 0);
+});
+
 test("group all: the calls before and after an opened one group among themselves, each group under its own first step", () => {
     const hash = run(), turns = turnsOf(1, 2, 3, 4, 5), opts = { all: true, live: true };
     noteOpenedByPerson(hash, 3);

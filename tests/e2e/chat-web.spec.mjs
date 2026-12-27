@@ -8579,6 +8579,24 @@ for (const [name, prefs, calls, later, grouped] of [
     });
 }
 
+test("a call opened inside a group stays in that group", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const run = await liveRun(page);
+    await run.call(1);
+    await run.call(2);
+    await page.locator(".astreak-head").click();
+    const step = page.locator('.astreak .astep.tool[data-astep-seq="1"]');
+    await step.locator(".astep-head").click();
+    await expect(step).toHaveClass(/\bopen\b/);
+    await run.call(3);
+    await expect(page.locator('.astep.tool[data-astep-seq="3"]')).toHaveCount(1);
+    await stillTranscript(page);
+    await expect(page.locator(".astreak .astep.tool")).toHaveCount(3);
+    await expect(step).toHaveClass(/\bopen\b/);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("a call the person opened and closed again does not jump into a group", async () => {
     const { page, errors } = await open(DESKTOP);
     const run = await liveRun(page);
