@@ -142,7 +142,9 @@ const { registerRun, runDelegatedTool, endRun } = await import("../src/agent/run
 const { emitDebug, enterAgentRun, exitAgentRun, enterHostedTurn, exitHostedTurn, resetSubcallUsage } = await import("../src/bus.ts");
 const { defineTool, fetchTool } = await import("../src/ml/ml-tool-factories.ts");
 /** What a model call made in the page tells the meter as it ends. */
-const chatted = (promptTokens, completionTokens) => emitDebug({ kind: "chat-result", id: "c", ts: 1, model: "reader", usage: { promptTokens, completionTokens } });
+const started = (id) => emitDebug({ kind: "chat", id, ts: 1, session: { hash: id, turn: 1 } });
+const ended = (id, promptTokens, completionTokens) => emitDebug({ kind: "chat-result", id, ts: 2, session: { hash: id, turn: 1 }, model: "reader", usage: { promptTokens, completionTokens } });
+const chatted = (promptTokens, completionTokens) => { started("c"); ended("c", promptTokens, completionTokens); };
 /** A tool of the page that makes one model call when it is let go. */
 const reader = (name, prompt, completion) => {
     let go; const held = new Promise((r) => { go = r; });
@@ -228,13 +230,14 @@ test("what a run hosted in the page spent in its own steps is not reported again
 
 /**
  * The built page script with one run held by the worker, whose delegated `ask` makes `calls` model calls of 700/30 that
- * each wait to be let go (`llm[i]()`). `leave` starts one and does not wait for it, `quiet` makes none. `chats` are the chat
+ * each wait to be let go (`llm[i]()`). `leave` starts one and does not wait for it, `quiet` makes none. `before` runs ahead of the run; `nextRun` is the run
+ * that starts next. `chats` are the chat
  * events the page has sent.
  */
-async function heldByWorker(calls) {
-    let steps = 0; const w = { llm: [], chats: [] };
+async function heldByWorker(calls, { before } = {}) {
+    let steps = 0; const w = { llm: [], chats: [], runs: [] };
     w.world = loadPageWorld({ config: { pageApprovalAllowed: false }, onRuntimeMessage: (m) => {
-        if (m.type === "START_RUN") return new Promise((release) => { w.held = { runId: m.payload.runId, release }; });
+        if (m.type === "START_RUN") return new Promise((release) => { w.runs.push({ runId: m.payload.runId, release }); });
         if (m.type !== "FETCH_LLM") return undefined;
         if (m.payload.tools?.length) return { data: ++steps % 2 ? { content: "", tool_calls: [{ id: `c${steps}`, name: "quiet", arguments: {} }] } : { content: "done", tool_calls: [] } };
         return new Promise((r) => w.llm.push(() => r({ data: "answer", model: "reader", usage: { promptTokens: 700, completionTokens: 30 } })));
@@ -243,9 +246,12 @@ async function heldByWorker(calls) {
     w.tools = [tool("ask", async () => { for (let i = 0; i < calls; i++) await w.world.ml.chat(`q${i}`); return "ok"; }), tool("leave", async () => { void w.world.ml.chat("left"); return "ok"; }), tool("quiet", async () => "ok")];
     w.world.fromInjected(({ data }) => { if (data?.__mlDebug?.kind.startsWith("chat")) w.chats.push(data.__mlDebug.kind); });
     w.world.asContent({ __mlSidebar: "present" }); w.world.asContent({ __mlSidebar: "ready" });
+    await before?.(w);
     const hosted = w.world.ml.agent("held by the worker", { tools: w.tools });
-    await until(() => w.held);
-    w.ask = async (name = "ask") => { const u = (await w.world.fireRuntimeMessage({ type: "RUN_TOOL_IN_PAGE", payload: { runId: w.held.runId, name, args: {} } })).subUsage; return u && [u.prompt, u.completion, u.calls]; };
+    w.nextRun = async () => { const n = w.runs.length; await until(() => w.runs.length > n); return w.runs.at(-1); };
+    await until(() => w.runs.length);
+    w.held = w.runs[0];
+    w.ask = async (name = "ask", run = w.held) => { const u = (await w.world.fireRuntimeMessage({ type: "RUN_TOOL_IN_PAGE", payload: { runId: run.runId, name, args: {} } })).subUsage; return u && [u.prompt, u.completion, u.calls]; };
     w.end = async () => { w.held.release({ data: { summary: "", cancelled: true, steps: 1, transcript: [] } }); await hosted; };
     return w;
 }
@@ -261,17 +267,143 @@ for (const ended of [false, true]) test(`a delegated call whose model answers ${
     if (!ended) await w.end();
 });
 
-// pin: the page counts for a call only until it answers, or its turn ends (docs/spec/ASYNC_CALLS.md)
-test("a model call that a tool left running is not counted when it answers after the turn has ended", T, async () => {
+test("a model call that a tool left running and that answers after the turn has ended is no chat event, and the next report holds its count", T, async () => {
     const w = await heldByWorker(1);
     assert.equal(await w.ask("leave"), undefined);
     await until(() => w.llm.length === 1);
+    const other = w.world.ml.agent("a second run", { tools: w.tools }), next = await w.nextRun();
     await w.end();
     w.llm[0]();
-    await until(() => w.chats.length);
-    assert.deepEqual(w.chats, ["chat-result"]);
-    assert.equal(await w.ask("quiet"), undefined);
+    await sleep(20);
+    assert.deepEqual(w.chats, []);
+    assert.deepEqual(await w.ask("quiet", next), [700, 30, 1]);
+    next.release({ data: { summary: "", steps: 1, transcript: [] } }); await other;
 });
+
+// pin: a count that no later report takes goes with the next session's start (docs/spec/ASYNC_CALLS.md)
+test("a model call that answers after its call and its turn is lost from the reports when a new session starts first", T, async () => {
+    const w = await heldByWorker(1);
+    await w.ask("leave");
+    await until(() => w.llm.length === 1);
+    await w.end();
+    w.llm[0]();
+    await sleep(20);
+    const other = w.world.ml.agent("a new session", { tools: w.tools }), next = await w.nextRun();
+    assert.equal(await w.ask("quiet", next), undefined);
+    next.release({ data: { summary: "", steps: 1, transcript: [] } }); await other;
+});
+
+// pin: a call still out makes a second model call after the turn has ended: a chat of its own (docs/spec/ASYNC_CALLS.md)
+test("a model call that starts after the last turn has ended is shown and not counted, though its delegated call is still out", T, async () => {
+    const w = await heldByWorker(2);
+    const out = w.ask();
+    await until(() => w.llm.length === 1);
+    await w.end();
+    w.llm[0]();
+    await until(() => w.llm.length === 2);
+    w.llm[1]();
+    assert.deepEqual(await out, [700, 30, 1]);
+    await until(() => w.chats.length === 2);
+    assert.deepEqual(w.chats, ["chat", "chat-result"]);
+});
+
+test("the page's own chat after the turn has ended is shown and in no report, while a delegated call never answers", T, async () => {
+    const w = await heldByWorker(1);
+    void w.ask();
+    await until(() => w.llm.length === 1);
+    await w.end();
+    const own = w.world.ml.chat("the page's own");
+    await until(() => w.llm.length === 2); w.llm[1](); await own;
+    assert.deepEqual(w.chats, ["chat", "chat-result"]);
+    const other = w.world.ml.agent("a second run", { tools: w.tools }), next = await w.nextRun();
+    assert.equal(await w.ask("quiet", next), undefined);
+    next.release({ data: { summary: "", steps: 1, transcript: [] } }); await other;
+});
+
+test("a chat that starts before any turn and ends during one is shown and not counted", T, async () => {
+    const w = await heldByWorker(1, { before: (w) => { w.own = w.world.ml.chat("the page's own"); return until(() => w.llm.length === 1); } });
+    w.llm[0](); await w.own;
+    assert.deepEqual(w.chats, ["chat", "chat-result"]);
+    assert.equal(await w.ask("quiet"), undefined);
+    await w.end();
+});
+
+// pin: the page cannot tell its own chat from a sub-call during a turn (docs/spec/ASYNC_CALLS.md)
+test("a chat the page itself starts during a turn is no chat event, and the next report counts it", T, async () => {
+    const w = await heldByWorker(1);
+    const own = w.world.ml.chat("the page's own");
+    await until(() => w.llm.length === 1); w.llm[0](); await own;
+    assert.deepEqual(w.chats, []);
+    assert.deepEqual(await w.ask("quiet"), [700, 30, 1]);
+    await w.end();
+});
+
+test("of two turns that overlap, the end of the last one is what a chat's start is judged by", T, async () => {
+    const w = await heldByWorker(1);
+    const other = w.world.ml.agent("a second run", { tools: w.tools }), next = await w.nextRun();
+    await w.end();
+    const during = w.world.ml.chat("one turn is left");
+    await until(() => w.llm.length === 1); w.llm[0](); await during;
+    assert.deepEqual(w.chats, []);
+    next.release({ data: { summary: "", steps: 1, transcript: [] } }); await other;
+    const after = w.world.ml.chat("no turn is left");
+    await until(() => w.llm.length === 2); w.llm[1](); await after;
+    assert.deepEqual(w.chats, ["chat", "chat-result"]);
+});
+
+// --- a document the run moved to, which holds the run and no turn of its own ---
+
+/** A page that took over run `moved`, whose `fetch_url` asks a reader, one model call that waits to be let go (`llm[i]()`). */
+async function movedTo() {
+    const w = { llm: [], chats: [] };
+    w.world = loadPageWorld({ config: { pageApprovalAllowed: false }, onRuntimeMessage: (m) => {
+        if (m.type === "FETCH_URL") return { data: { url: m.payload.url, status: 200, ok: true, type: "text", contentType: "text/plain", text: "REPORT" } };
+        return m.type === "FETCH_LLM" ? new Promise((r) => w.llm.push(() => r({ data: "answer", model: "reader", usage: { promptTokens: 700, completionTokens: 30 } }))) : undefined;
+    } });
+    w.world.fromInjected(({ data }) => { if (data?.__mlDebug?.kind.startsWith("chat")) w.chats.push(data.__mlDebug.kind); });
+    w.world.asContent({ __mlSidebar: "present" }); w.world.asContent({ __mlSidebar: "ready" });
+    w.adopt = async () => { w.world.asContent({ type: "ADOPT_RUN", runId: "moved", rebuild: { toolNames: ["fetch_url", "pageInfo"], model: "m" } }); await sleep(20); };
+    w.send = (payload) => w.world.fireRuntimeMessage({ type: "RUN_TOOL_IN_PAGE", payload: { runId: "moved", ...payload } });
+    w.ask = async () => { const env = await w.send({ name: "fetch_url", args: { url: "https://data.example/x", ask: "what" } }); const u = env.subUsage; return u ? [u.prompt, u.completion, u.calls] : env.result; };
+    w.end = () => w.send({ finish: true, ifLeft: true });
+    await w.adopt();
+    return w;
+}
+
+test("a delegated call in a document the run moved to reports its model call, which is no chat event, also when the turn ends first", T, async () => {
+    for (const ended of [false, true]) {
+        const w = await movedTo();
+        const out = w.ask();
+        await until(() => w.llm.length === 1);
+        if (ended) await w.end();
+        w.llm[0]();
+        assert.deepEqual(await out, [700, 30, 1]);
+        assert.deepEqual(w.chats, []);
+    }
+});
+
+test("in a document the run moved to, a chat that starts after the run has ended is shown, though a call never answered", T, async () => {
+    const w = await movedTo();
+    void w.ask();
+    await until(() => w.llm.length === 1);
+    await w.end();
+    const own = w.world.ml.chat("the page's own");
+    await until(() => w.llm.length === 2); w.llm[1](); await own;
+    assert.deepEqual(w.chats, ["chat", "chat-result"]);
+});
+
+test("a run whose own caller waits in the document keeps its record at an `ifLeft` end, also once it was sent the run again", T, async () => {
+    const w = await heldByWorker(1);
+    for (const again of [false, true]) {
+        if (again) { w.world.asContent({ type: "ADOPT_RUN", runId: w.held.runId, rebuild: { toolNames: ["fetch_url", "pageInfo"], model: "m" } }); await sleep(20); }
+        const send = (payload) => w.world.fireRuntimeMessage({ type: "RUN_TOOL_IN_PAGE", payload: { runId: w.held.runId, ...payload } });
+        await send({ finish: true, ifLeft: true });
+        assert.doesNotMatch((await send({ name: again ? "pageInfo" : "quiet", args: {} })).result, /no active agent run/);
+    }
+    await w.end();
+});
+
+// --- what overlaps with a run hosted in the page ---
 
 test("a run hosted in the page that starts and ends during a delegated call takes nothing from that call's report", T, async () => {
     const w = await heldByWorker(2);
