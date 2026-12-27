@@ -280,6 +280,9 @@ test("findLine: a line is found after lines drop off the front, among equals by 
     assert.equal(K.findLine(old, 99, old), -1);
     assert.equal(K.findLine(["p", "step 4"], 1, ["p", "step 40 done"]), 1, "the line still being printed grew");
     assert.equal(K.findLine(["p", "s"], 1, ["p", "step", "s"]), 2, "an equal line wins over one that only starts with it");
+    assert.equal(K.findLine(["p", "q", "r", "tick"], 3, ["tick", "z", "z", "z", "tick"]), 4, "a line with no neighbour alike: the nearest");
+    assert.equal(K.findLine(["m", "tick", "n"], 1, ["tick", "m", "tick"]), 2, "the neighbour before counts");
+    assert.equal(K.findLine(["m", "tick", "n"], 1, ["tick", "z", "tick", "n"]), 2, "the neighbour after counts");
 });
 
 test("shownText: rows with times read as their lines, without the times or the day dividers", () => {
