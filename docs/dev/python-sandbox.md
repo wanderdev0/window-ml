@@ -309,6 +309,8 @@ worker drives with `autoApprovePython` on:
    argument that can write is not listed at all (`UNLISTED` in make-corpus-count.py): `ndarray.any`, `max`, `sum` and
    `mean` are out of the listed kinds, as `round` is, because a checker on a C method does not survive a `*` or `**`
    call, which reaches the gate as the bound builtin rather than the descriptor its tables key on. These calls ask. `tests/python-dialect-out-args.test.mjs` enumerates both.
+   A dtype text may name a zone as a fixed offset or an `Area/Name` text; any other asks (`python-dialect-zone.ts`).
+   `EST` and `Japan` ask; write `America/New_York` or `+09:00`.
    **A builtin that calls its argument takes only the cell's own functions and a fixed list; a refused builtin asks at
    the name** (`python-dialect-callers.ts`). It covers `map`, `filter`, `sorted`, `min`, `max`
    and `list.sort` (`DIALECT_CALLERS`), the pandas methods that call an argument (`DIALECT_PANDAS_CALLERS`, classes

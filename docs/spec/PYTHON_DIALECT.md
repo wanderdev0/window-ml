@@ -100,7 +100,10 @@ list of CVEs look the way they do:
    walks plain containers for both rules, and a gate-restoring shim is rejected). `df.eval` and `df.query` are OUT: a string that is a program is a second language, and the dialect
    never compiles a string, in Python as in JavaScript. If the corpus shows `query` common enough to matter, the
    later answer is a parser of our own over a closed grammar of comparisons on column names, as `ml.pipe` has, never
-   pandas' engine. (b) An unlifted builtin that looks a method up by name (`sorted` reaching `list.sort` on the list it
+   pandas' engine.
+   A dtype text may name a zone as a fixed offset or an `Area/Name` text; any other asks.
+   `EST` and `Japan` ask; write `America/New_York` or `+09:00`.
+   (b) An unlifted builtin that looks a method up by name (`sorted` reaching `list.sort` on the list it
    just built) is judged by the SAME kind tables as user code, no separate list of internal names: the list is owned,
    `sort` is an owned-only write in the table, the call passes; a builtin that needs a method the tables lack gets the
    table entry, with its ownership condition. (c) A module's C function is callable only if its module's table lists
