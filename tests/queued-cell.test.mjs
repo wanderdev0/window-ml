@@ -8,6 +8,7 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { CONSUMERS } from "../src/sw/policy-valid.ts";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 globalThis.indexedDB = new IDBFactory();
@@ -569,6 +570,11 @@ test("pythonNamespace passes on that a cell outside the dialect ran in the run's
         namespace = { held: true };
         assert.deepEqual(await pythonNamespace("r"), { held: true });
     } finally { namespace = { held: true }; }
+});
+
+test("no policy decides a Python cell: one that does must be read again at a waiting cell's start", () => {
+    // `recheck` (src/sw/worker-tools.ts) reads the setting and the site's trust again, and no policy (ASYNC_CALLS.md, the cell queue).
+    assert.deepEqual([...CONSUMERS].sort(), ["act", "fetch", "files", "page", "setting", "sh"], "a consumer that can cover a python_exec cell is read again in `recheck`; then add it here");
 });
 
 // --- what the model reads of a waiting cell ---
