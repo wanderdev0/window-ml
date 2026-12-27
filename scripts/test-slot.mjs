@@ -8,6 +8,7 @@
 //   node scripts/test-slot.mjs wait <ticket>                            block until it ends; its log's tail, its exit code
 //   node scripts/test-slot.mjs status                                   what runs, what waits, the last finished jobs
 //   node scripts/test-slot.mjs cancel <ticket>                          take a job out of the queue, or stop it
+//   node scripts/test-slot.mjs box never|changes|unset                   whether this worktree, and no other, may send its runs to the box
 //   node scripts/test-slot.mjs raise-floor                              write this copy's SCRIPT_VERSION as the queue's floor (never lowers; only from a copy equal to origin/main)
 //   node scripts/test-slot.mjs run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA] -- <command…>   wait for the slot in the FOREGROUND, then run it here
 //   node scripts/test-slot.mjs run --box e2e --shard 1..4 --commit SHA   one browser shard of a pushed commit on the box, never on the laptop
@@ -119,8 +120,8 @@ import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
 import { uncommittedChange } from "./box-patch.mjs";
-import { NEVER_LEAVES, NEVER_SENT, PART_COST, PART_MARGIN_MS, boxMark, partNames, partOnBox, partPlan, trackedClean } from "./test-slot-part.mjs";
-import { autoPartsEnabled, autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxNoResultLine, endsWithoutLaptop, browserShardFits, partOnly, boxJobFor, boxLogDir, defaultHeadSha, readBoxQueue } from "./test-slot-box.mjs";
+import { NEVER_LEAVES, NEVER_SENT, PART_COST, PART_MARGIN_MS, boxMark, partNames, partOnBox, partPlan, setBoxMark, sharedNever, trackedClean } from "./test-slot-part.mjs";
+import { autoPartsEnabled, autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxNoResultLine, endsWithoutLaptop, browserShardFits, partOnly, boxJobFor, boxLogDir, boxRefusal, defaultHeadSha, defaultRemoteHeads, readBoxQueue } from "./test-slot-box.mjs";
 import { HANDLERS, choose, durationOn, finishOn, remaining, slotWait } from "./test-slot-place.mjs";
 import { alive, availableMemory, fmtBytes, footprintTable, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treeFootprint, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
@@ -265,7 +266,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 11;
+export const SCRIPT_VERSION = 13;
 /** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
  *  while one queued before it keeps the cap it was queued under. */
 export const BATCH_CAP_VERSION = 3;
@@ -652,11 +653,44 @@ export function priceFor(footprints, { kind, shape = null, cls: given, files = n
 /** The price of a run of a kind and shape from this queue's footprints file (see `priceFor`). */
 export const priceIn = (kind, shape, dir = slotDir(), cls = undefined, files = null) => priceFor(readFootprints(dir), { kind, shape, cls, files });
 
-/** Every parsable line of the footprints file, oldest first. */
-function readFootprints(dir) {
-    let lines = [];
-    try { lines = fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").split("\n").filter(Boolean); } catch { /* none yet */ }
-    return lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+/** The footprints read so far, per file: what was parsed, up to which byte, and the bytes just before it. */
+// state: cache
+const footprintCache = new Map();
+/** How much of the footprints file is read at once, so a long history never sits in memory as one text. */
+const FOOTPRINT_CHUNK = 64 * 1024;
+const parseLine = (l) => { try { return JSON.parse(l) || null; } catch { return null; } };
+
+/** Every parsable line of the footprints file, oldest first. A waiting run asks for it once per queued job on every
+ *  poll, so what was parsed is kept and only lines added since are read; a file that was replaced, cut or rewritten is
+ *  read again from its start. The caller must not change what it is given. */
+export function readFootprints(dir) {
+    const file = path.join(dir, "footprints.jsonl");
+    let fd;
+    try { fd = fs.openSync(file, "r"); } catch { footprintCache.delete(file); return []; }
+    try {
+        const st = fs.fstatSync(fd), old = footprintCache.get(file);
+        if (old && old.ino === st.ino && old.size === st.size && old.mtimeMs === st.mtimeMs) return old.all;
+        const bytes = (from, to) => { const b = Buffer.alloc(to - from); return b.subarray(0, fs.readSync(fd, b, 0, b.length, from)); };
+        const added = old && old.ino === st.ino && st.size > old.size && bytes(old.at - old.before.length, old.at).equals(old.before);
+        const lines = added ? old.lines : [];
+        let at = added ? old.at : 0, rest = Buffer.alloc(0);
+        for (let pos = at; pos < st.size;) {
+            const got = bytes(pos, Math.min(st.size, pos + FOOTPRINT_CHUNK));
+            if (!got.length) break;
+            pos += got.length;
+            rest = Buffer.concat([rest, got]);
+            const end = rest.lastIndexOf(10) + 1;
+            for (const l of rest.toString("utf8", 0, end).split("\n")) { const f = l && parseLine(l); if (f) lines.push(f); }
+            at += end;
+            rest = Buffer.from(rest.subarray(end));
+        }
+        // A last line with no newline yet is given out but not kept: the next read takes it whole.
+        const last = rest.length ? parseLine(rest.toString("utf8")) : null;
+        const all = last ? [...lines, last] : lines;
+        footprintCache.set(file, { ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, at, before: bytes(Math.max(0, at - 64), at), lines, all });
+        return all;
+    } catch { return []; }
+    finally { fs.closeSync(fd); }
 }
 
 /** The last FOOTPRINTS_USED footprints of a kind. */
@@ -1684,9 +1718,9 @@ export function autoRouteCandidate({ cmd, cwd = process.cwd(), kind = "unit", en
  * commit sha. Refuses before reading or writing the queue when this copy is below the queue's script-version floor,
  * and does nothing when environment variables that alter the tests are set. A commit the box may not run at all (one
  * that is not pushed, say) is told to `onRefused` with the reason: asking again gets the same answer. So is a worktree
- * whose `testslot.box` is `never`, before any request.
+ * whose `testslot.box` is `never`, before any request. `onBack` is told why there is no result in every other case.
  */
-export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log = (s) => console.error(s), out = (s) => console.log(s), env = process.env, signal = null, onRefused = () => {}, deps = {} }) {
+export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log = (s) => console.error(s), out = (s) => console.log(s), env = process.env, signal = null, onRefused = () => {}, onBack = () => {}, deps = {} }) {
     const boxJob = boxJobFor({ cmd, cwd, kind });
     if (!boxJob) return null;
     if (autoRouteEnvRefusal(env).length) return null;
@@ -1709,20 +1743,21 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log 
         if (boxed.rawLogPath) log(`raw log: ${boxed.rawLogPath}`);
         return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath, ...(boxed.memoryStopped ? { memoryStopped: true } : {}), ...(boxed.timedOut ? { timedOut: true } : {}) };
     }
-    if (boxed.busy) return null;
+    if (boxed.busy) { onBack("busy"); return null; }
     if (boxed.fallback === false) {   // it ran there to this script's limit: the session decides, not a second whole run
         log(boxNoResultLine(boxed.reason));
-        return { jobs: null, ticket: null, supervised: true, code: BOX_NO_RESULT_EXIT, box: true, noResult: true };
+        return { jobs: null, ticket: null, supervised: true, code: BOX_NO_RESULT_EXIT, box: true, noResult: true, reason: boxed.reason };
     }
-    if (boxed.refused) onRefused(boxed.refused); else log(boxFailureLine(boxed.reason));
+    if (boxed.refused) onRefused(boxed.refused); else { log(boxFailureLine(boxed.reason)); onBack(boxed.reason); }
     return null;
 }
 
 /**
  * Send a waiting run of named tests to the box, as `plan` ({@link partPlan}) says: the box result, or null when there is
- * none, after one line that says so. `onRefused` is told when asking again would get the same answer.
+ * none, after one line that says so. `onRefused` is told when asking again would get the same answer, `onBack` otherwise.
  */
-async function routePart({ plan, cwd, log, out, env, signal, onRefused, deps }) {
+async function routePart({ plan, cwd, log, out, env, signal, onRefused, onBack, deps }) {
+    if (plan.change) log(`test-slot: sending the box this worktree's change on ${plan.sha.slice(0, 12)}, ${plan.change.files.length} file(s): ${plan.change.files.join(", ")}`);
     const boxed = await (deps.attemptBoxJob ?? attemptBoxJob)({
         job: "part", sha: plan.sha, only: plan.only, change: plan.change, cwd, configDir: deps.autoRouteConfigDir ?? autoRouteConfigDir(), logDir: boxLogDir(env), signal,
         ...(deps.boxAttemptOptions ?? {}), cleanTree: trackedClean,
@@ -1735,13 +1770,13 @@ async function routePart({ plan, cwd, log, out, env, signal, onRefused, deps }) 
         return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath, stopped: !!(boxed.memoryStopped || boxed.timedOut) };
     }
     if (boxed.refused) onRefused(boxed.refused);
-    else { log(`test-slot: no result from the box (${boxed.reason}); this run is back in its old place in the laptop queue`); onRefused(null); }
+    else { log(`test-slot: no result from the box (${boxed.reason}); this run is back in its old place in the laptop queue`); onBack(boxed.reason); }
     return null;
 }
 
 /** {@link routeToBox} with this process's signals: one that arrives while the box run is awaited stops that run and
  *  resolves supervised with the signal's exit code. Null when the box did not take the run. */
-async function tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, deps, plan = null, shape = null }) {
+async function tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, onBack = () => {}, deps, plan = null, shape = null }) {
     const dir = slotDir(env), at = Date.now();
     const signalCode = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }, handlers = {};
     let boxSignal = signal, ownAbort = null, caught = null;
@@ -1755,7 +1790,7 @@ async function tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, deps, 
     }
     const stopped = () => { log("test-slot: box job cancelled"); return { jobs: null, ticket: null, supervised: true, code: signalCode[caught], box: true, cancelled: true }; };
     try {
-        const boxed = plan ? await routePart({ plan, cwd, log, out, env, signal: boxSignal, onRefused, deps }) : await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, onRefused, deps });
+        const boxed = plan ? await routePart({ plan, cwd, log, out, env, signal: boxSignal, onRefused, onBack, deps }) : await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, onRefused, onBack, deps });
         if (boxed && !caught && !plan) recordBoxRun(dir, boxed, Date.now() - at);
         if (boxed && !caught && plan && !boxed.stopped) appendLine(dir, "part-runs.jsonl", { at: new Date().toISOString(), shape, durationMs: Math.max(1_000, Date.now() - at - PART_COST.setup - PART_COST.poll) });
         return boxed ?? (caught ? stopped() : null);
@@ -1765,6 +1800,35 @@ async function tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, deps, 
     } finally {
         for (const [sig, fn] of Object.entries(handlers)) process.removeListener(sig, fn);
     }
+}
+
+/**
+ * Why a run may not go to the box, asked while its ticket is still in the queue: `{ refused }`, or `{ deps }` for the
+ * sender. It reads the worktree's mark first, then everything the sender refuses for, the pushed branches included. The
+ * sender checks again and is given the branches read here, so the remote is asked once.
+ */
+export function beforeLeaving({ job, plan = null, cwd, deps = {} }) {
+    if ((deps.boxMark ?? boxMark)(cwd) === "never") return { refused: NEVER_LEAVES };
+    const o = deps.boxAttemptOptions ?? {};
+    const sha = plan ? plan.sha : (deps.headSha ?? o.headSha ?? defaultHeadSha)(cwd);
+    let heads = null;
+    const check = (deps.boxRefusal ?? boxRefusal)({
+        job, sha, change: plan?.change != null, cwd, cleanTree: plan ? trackedClean : o.cleanTree, headSha: o.headSha, remoteUrl: o.remoteUrl, isAncestor: o.isAncestor,
+        remoteHeads: (at) => (heads = (o.remoteHeads ?? defaultRemoteHeads)(at)),
+    });
+    return check.refused ? { refused: check.refused } : { deps: heads ? { ...deps, boxAttemptOptions: { ...o, remoteHeads: () => heads } } : deps };
+}
+
+/** Why a run that could have gone to the box started here, from the box as last read (null: silent) and the estimates.
+ *  `asked` is whether an answer from the box was waited for at all. */
+export function stayedWhy({ on, asked, back = null, box, est }) {
+    if (!on) return "automatic placing is off for this run";
+    // Not read since the box was last offered this run: what came of that offer is the reason.
+    if (!asked && back) return `offered to the box first: ${back}`;
+    if (!asked) return "it started before the box was read";
+    if (!box) return "the box did not answer";
+    if (est?.box == null) return box.free ? "it is too long for a part on the box" : "no free slot on the box";
+    return box.free ? "the box would not finish it enough earlier" : "a slot came free here first";
 }
 
 /** Append one record to a file of the queue folder; a record that cannot be written is dropped. */
@@ -1872,11 +1936,22 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
     const dir = slotDir(env);
     // Once the box has refused this commit, the run stays here: it is not offered again, and not held for the box.
     let refusedByBox = false;
-    const onRefused = (why) => { refusedByBox = true; log(`test-slot: this run stays on the laptop: ${why}`); };
+    let back = null;
+    const onRefused = (why) => { refusedByBox = true; back = why; log(`test-slot: this run stays on the laptop: ${why}`); };
+    const onBack = (why) => { back = why; };
+    // One line per decision about where a run goes. `went` is laptop, box, or back: sent, and returned without a result.
+    const decided = (what, went, why, { ticket = null, est = null, free = null, ...more } = {}) =>
+        appendLine(dir, "decisions.jsonl", { at: new Date().toISOString(), sv: SCRIPT_VERSION, ticket, what, went, why, free, est, ...more });
+    const sent = (what, boxed, since, seen) => {
+        const tookMs = Date.now() - since;
+        if (!boxed) decided(what, "back", back ?? "no result", { ...seen, tookMs });
+        else decided(what, "box", boxed.cancelled ? "cancelled" : boxed.noResult ? `no result: ${boxed.reason}` : "ran there", { ...seen, tookMs });
+    };
     const routed = () => !refusedByBox && autoRouteCandidate({ cmd, cwd, kind, env, deps });
-    const send = () => tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, deps });
+    const send = (d = deps) => { back = null; return tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, onBack, deps: d }); };
     if (routed()) {
-        const boxed = await send();
+        const since = Date.now(), boxed = await send();
+        if (boxed || refusedByBox) { if (boxed) sent("suite", boxed, since); else decided("suite", "laptop", back); }
         if (boxed) return boxed;
     }
     const sup = spawnSupervisor({ cwd, env, dir });
@@ -1901,7 +1976,7 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
         let box = null, reading = false, readAt = Date.now();
         const boxReadMs = deps.boxReadMs ?? BOX_READ_MS;
         // A waiting run of named tests is read for at once: it is short, and it was not offered to the box before it queued.
-        let partDone = false, partReadAt = 0;
+        let partDone = false, partReadAt = 0, asked = false, partSeen = null;
         const partsOn = () => !autoRouteEnvRefusal(env).length && (deps.autoPartsEnabled ? deps.autoPartsEnabled() : autoPartsEnabled(deps.autoRouteConfigDir ?? autoRouteConfigDir()));
         const readParts = deps.readParts ?? (() => readBoxQueue({ queue: "part", configDir: deps.autoRouteConfigDir ?? autoRouteConfigDir(), ...(deps.boxReadOptions ?? {}) }));
         for (;;) {
@@ -1912,6 +1987,8 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
                 // What this run starts (a test that spawns test.mjs, test-isolated-bundle) is inside the slot, not behind it.
                 try { if (sup.child.connected) sup.child.send({ type: "go", ticket, dir, cmd, cwd, jobs: q.job.jobs, grantedAt: q.job.grantedAt, memoryCap: memoryCapOf(q.job) }); } catch { /* supervisor gone */ }
                 log(grantLine(q.job));
+                if (q.job.part && !partDone) decided("part", "laptop", stayedWhy({ on: partsOn(), asked, ...partSeen }), { ticket, est: partSeen?.est, free: partSeen?.box?.free });
+                else if (q.job.full && !refusedByBox) decided("suite", "laptop", stayedWhy({ on: routed(), asked, back, box, est: place?.est }), { ticket, est: place?.est, free: box?.free });
                 const end = await sup.exited;
                 if (q.job.full && place && !forwardedSig) appendLine(dir, "placements.jsonl", { ticket, at: q.job.grantedAt, chosen: "laptop", est: place.est, tookMs: Date.now() - Date.parse(q.job.grantedAt) });
                 const code = forwardedSig ? { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[forwardedSig] : end.code != null ? end.code : 128 + (os.constants?.signals?.[end.signal] ?? 0);
@@ -1925,19 +2002,23 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
                 else if (!reading && now - readAt >= boxReadMs) {
                     reading = true;
                     readAt = now;
-                    Promise.resolve().then(readBox).then((b) => { box = b; }, () => { box = null; }).finally(() => { reading = false; });
+                    Promise.resolve().then(readBox).then((b) => { box = b; }, () => { box = null; }).finally(() => { reading = false; asked = true; });
                 }
                 place = placeWaiting({ job: q.job, state: q.state, box, dir, now });
                 if (place.chosen === "box" && box.free) {
-                    const since = q.job.submittedAt;
+                    const since = q.job.submittedAt, seen = { ticket, est: place.est, free: box.free };
+                    const may = beforeLeaving({ job: "unit", cwd, deps });
+                    if (may.refused) { onRefused(may.refused); decided("suite", "laptop", may.refused, seen); continue; }
                     if (withdraw(ticket, dir)) {
-                        const boxed = await send();
+                        const boxed = await send(may.deps);
+                        sent("suite", boxed, now, seen);
                         if (boxed) {
                             if (boxMeasured(boxed, Date.now() - now, deps.boxSuiteMinMs)) appendLine(dir, "placements.jsonl", { ticket, at: new Date(now).toISOString(), chosen: "box", est: place.est, tookMs: Date.now() - now });
                             return boxed;
                         }
                         // The box did not take it: back to the place it had, and no new try before the next read.
                         box = null;
+                        asked = false;
                         readAt = Date.now();
                         ticket = enter(since);
                     }
@@ -1947,22 +2028,36 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
                 if (place.chosen === "box") { if (until == null || until - now < HOLD_MS - boxReadMs / 2) holdTicket(ticket, now + HOLD_MS, dir); }
                 else if (until != null) { holdTicket(ticket, null, dir); continue; }
             }
+            // A worktree that keeps its runs here is no candidate: the box is not even read for it.
+            if (q.job.part && !partDone && partsOn() && (deps.boxMark ?? boxMark)(cwd) === "never") {
+                partDone = true;
+                decided("part", "laptop", NEVER_LEAVES, { ticket });
+                log(`test-slot: this run stays on the laptop: ${NEVER_LEAVES}`);
+            }
             if (q.job.part && !partDone && partsOn()) {
                 const now = Date.now();
                 if (!reading && now - partReadAt >= boxReadMs) {
                     reading = true;
                     partReadAt = now;
-                    Promise.resolve().then(readParts).then((b) => { box = b; }, () => { box = null; }).finally(() => { reading = false; });
+                    Promise.resolve().then(readParts).then((b) => { box = b; }, () => { box = null; }).finally(() => { reading = false; asked = true; });
                 }
                 const at = placePart({ job: q.job, state: q.state, box, dir, now });
+                partSeen = { box, est: at.est };
                 if (at.chosen === "box") {
-                    const names = partNames({ cmd, cwd, repo: REPO, kind });
-                    const plan = (deps.partPlan ?? partPlan)({ names, cwd, table: genreTable(path.join(cwd, "scripts", "test-genres.mjs")) });
-                    if (plan.stays) { partDone = true; log(`test-slot: this run stays on the laptop: ${plan.stays}`); }
+                    const names = partNames({ cmd, cwd, repo: REPO, kind }), seen = { ticket, est: at.est, free: box.free };
+                    // The remote is asked once: the plan's base and the last check read the same branch heads.
+                    const o = deps.boxAttemptOptions ?? {};
+                    let read = null;
+                    const remoteHeads = (at) => (read ??= { heads: (o.remoteHeads ?? defaultRemoteHeads)(at) }).heads;
+                    const plan = (deps.partPlan ?? partPlan)({ names, cwd, table: genreTable(path.join(cwd, "scripts", "test-genres.mjs")), remoteHeads });
+                    const may = plan.stays ? { refused: plan.stays } : beforeLeaving({ job: "part", plan, cwd, deps: { ...deps, boxAttemptOptions: { ...o, remoteHeads } } });
+                    if (may.refused) { partDone = true; onRefused(may.refused); decided("part", "laptop", may.refused, seen); }
                     else if (withdraw(ticket, dir)) {
                         const since = q.job.submittedAt;
                         partDone = true;   // one try: whatever the box answers, the run is not offered again
-                        const boxed = await tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused: (why) => { if (why) onRefused(why); }, deps, plan, shape: q.job.shape });
+                        back = null;
+                        const boxed = await tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, onBack, deps: may.deps, plan, shape: q.job.shape });
+                        sent("part", boxed, now, seen);
                         if (boxed) return boxed;
                         ticket = enter(since);
                         continue;
@@ -2288,10 +2383,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     } else if (op === "cancel" && rest[0]) {
         const was = cancel(rest[0]);
         console.log(was ? `cancelled ${rest[0]} (was ${was})` : `no queued or running job ${rest[0]}`);
-    } else if (op === "status") printStatus();
-    else if (op === "raise-floor") {
+    } else if (op === "status") {
+        printStatus();
+        if (sharedNever(process.cwd())) console.log("testslot.box: this clone's shared config says never, so no worktree of it sends anything to the box; `git config --local --unset-all testslot.box` ends that");
+    } else if (op === "box") {
+        const r = setBoxMark(process.cwd(), String(rest[0] ?? ""));
+        if (r.refused) { console.error(`test-slot.mjs: box refused: ${r.refused}`); process.exit(2); }
+        const shared = r.mark === "never" && rest[0] !== "never" && sharedNever(process.cwd());
+        console.log(r.mark === "never" ? `testslot.box: nothing is sent from this worktree to the box${shared ? ", because the clone's shared config says never" : ""}` : "testslot.box: a waiting run of named tests may go to the box from this worktree, with its uncommitted and unpushed work");
+        if (shared) process.exit(1);
+    } else if (op === "raise-floor") {
         const r = raiseFloor();
         if (r.refused) { console.error(`test-slot.mjs: raise-floor refused: ${r.refused}`); process.exit(2); }
         console.log(raiseFloorLine(r));
-    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA (run only)] -- <command…> | run --box e2e --shard 1..4 --commit SHA | run --box part --commit SHA -- <test files or genres> | wait <ticket> | status | cancel <ticket> | raise-floor"); process.exit(2); }
+    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA (run only)] -- <command…> | run --box e2e --shard 1..4 --commit SHA | run --box part --commit SHA -- <test files or genres> | wait <ticket> | status | cancel <ticket> | box never|changes|unset | raise-floor"); process.exit(2); }
 }
