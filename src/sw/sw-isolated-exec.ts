@@ -502,6 +502,28 @@ const WHY: Record<ExecReason, string> = {
     plain: "",
 };
 
+type NavEvent = { addListener(fn: (d: { tabId: number; frameId: number; url: string }) => void): void };
+// state: plumbing — who is told of a tab's new address, while an exec runs
+const addressWatchers = new Set<(tabId: number, url: string) => void>();
+// state: plumbing — the browser's events already listened to: one listener each, for every exec
+const heardEvents = new WeakSet<NavEvent>();
+
+/**
+ * Tell `onUrl` each address the tab's top frame moves to, a change without a new document included, until the returned
+ * function is called.
+ */
+function watchAddress(tabId: number, onUrl: (url: string) => void): () => void {
+    const nav = globalThis.chrome?.webNavigation;
+    for (const e of [nav?.onCommitted, nav?.onHistoryStateUpdated, nav?.onReferenceFragmentUpdated] as (NavEvent | undefined)[]) {
+        if (!e || heardEvents.has(e)) continue;
+        heardEvents.add(e);
+        e.addListener((d) => { if (d.frameId === 0) for (const w of [...addressWatchers]) w(d.tabId, d.url); });
+    }
+    const watcher = (id: number, url: string): void => { if (id === tabId) onUrl(url); };
+    addressWatchers.add(watcher);
+    return () => { addressWatchers.delete(watcher); };
+}
+
 /**
  * Run an approved exec of a worker-built run in an isolated world, and shape what it returns as the page's exec does.
  * @param o the call: its tab, the document its route was decided for (it runs there or nowhere), its run, the approved source, the mechanism and why, the pointer reads it names, and
@@ -584,10 +606,7 @@ export async function runIsolatedExec(o: {
     let changes: Promise<unknown> = Promise.resolve();
     const judge = (j: Promise<boolean>): void => { const done = j.then((c) => { if (c) wasCovered = true; }); changes = changes.then(() => done); };
     const unwatch = onPrivacyChange((s) => judge(runCoveredBy(s, o.runId, o.tabId)));
-    const onNav = (d: { tabId: number; frameId: number; url: string }): void => { if (d.tabId === o.tabId && d.frameId === 0) judge(runCovered(o.runId, o.tabId, [d.url])); };
-    const nav = globalThis.chrome?.webNavigation;
-    const navs = [nav?.onCommitted, nav?.onHistoryStateUpdated, nav?.onReferenceFragmentUpdated].filter(Boolean) as { addListener(fn: typeof onNav): void; removeListener(fn: typeof onNav): void }[];
-    for (const e of navs) e.addListener(onNav);
+    const unwatchNav = watchAddress(o.tabId, (url) => judge(runCovered(o.runId, o.tabId, [url])));
     // A stop's end of the names, judged by the run before the world is asked and before what it answered is kept. Names a
     // covered moment touched are not kept, as the result is not.
     const endAtStop = async (end: () => Promise<NamesReport | undefined>): Promise<void> => {
@@ -602,7 +621,7 @@ export async function runIsolatedExec(o: {
         ...(o.atStop ? { onNamesEnd: (end) => o.atStop!(() => endAtStop(end)) } : {}) };
     let r: Awaited<ReturnType<typeof runInCdpWorld>>;
     try { r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, onStream, judged, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, onStream, judged, hooks); }
-    finally { unwatch(); for (const e of navs) e.removeListener(onNav); }
+    finally { unwatch(); unwatchNav(); }
     await changes;
     await lines;
     // A tab covered while the world ran: its result is dropped. The script itself is not stopped (a user-scripts world
