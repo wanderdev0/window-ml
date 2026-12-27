@@ -286,6 +286,7 @@ const GENRES = {
             "task-row.test.mjs",
             "task-say.test.mjs",
             "task-starts-turn.test.mjs",
+            "task-table-refused.test.mjs",
             "task-tail-pointer.test.mjs",
             "task-turn.test.mjs",
             "task-waits.test.mjs",
