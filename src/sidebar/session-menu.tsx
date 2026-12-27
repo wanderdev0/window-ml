@@ -7,7 +7,7 @@
 // which reads the same index for a person's titles and the pins (`useListedSessions`).
 
 import type { ComponentChildren } from "preact";
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { MenuItem } from "../chat/menu";
 import { Notices } from "../chat/notices";
 import { ChatStore } from "../chat/chat-store";
@@ -72,7 +72,8 @@ function releaseAfterCommit(): void { void Promise.resolve().then(releaseSession
 /** The leased store for as long as the calling component is mounted. */
 function useSessionStore(): ChatStore | null {
     const [store] = useState(acquireSessionStore);
-    useEffect(() => () => { if (store) releaseAfterCommit(); }, []);
+    // In the commit itself: an effect after the frame is never set up for a view left within that frame, and its hold stays.
+    useLayoutEffect(() => () => { if (store) releaseAfterCommit(); }, []);
     return store;
 }
 
