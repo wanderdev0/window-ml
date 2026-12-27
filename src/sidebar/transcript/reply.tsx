@@ -26,6 +26,7 @@ import { aliasOf, AnswerBody, ResultBlock } from "./answer-render";
 import { hasTokens } from "../../pointers/answer-tokens";
 import { promptLine } from "../../contract/contract-run";
 import { useRawView } from "../raw-view";
+import { OMITTED_NOTE } from "../../session/fit-event";
 
 // The session's createChat config (not the per-turn request/messages — full
 // message history is a separate export feature).
@@ -315,6 +316,7 @@ export function EmbedRunView({ s }: { s: Session }) {
  *  counterpart to `ToolStep`: an `ml.chat()` session is a list of these.
  *  @group sidebar/transcript
  *  @gallery {"t": {"id": "t1", "ts": 1760000000000, "user": "What does the stamp look like at rest?", "assistant": "The time shows; the buttons wait for the pointer.", "status": "ok"}}
+ *  @gallery a message too large for the hub {"t": {"id": "t4", "ts": 1760000000000, "user": "", "omitted": true, "assistant": "The report says sales rose in May.", "status": "ok"}}
  *  @gallery thinking and a reply {"t": {"id": "t2", "ts": 1760000000000, "user": "Which fare is cheapest?", "reasoning": "Compare the three cards, baggage included.", "assistant": "The basic fare, without a bag.", "status": "ok"}}
  *  @gallery thinking and no reply {"t": {"id": "t3", "ts": 1760000000000, "user": "Which fare is cheapest?", "reasoning": "Compare the three cards, baggage included.", "assistant": "", "status": "ok"}}
  *  @gallery-flow user-stamp tests/gallery-flows/MessageTurn.mjs
@@ -335,6 +337,7 @@ export function MessageTurn({ t, hash, between }: { t: Turn; hash?: string; betw
                         {shown ? <UserText text={shown} marks={!raw} cuts={t.display && !raw ? t.display.cuts : undefined} /> : null}
                     </div>
                     <SentImages images={t.images} />
+                    {t.omitted && !(t.display && !raw) ? <div class="dim">{OMITTED_NOTE}</div> : null}
                     {t.display && !raw ? <SentContext context={t.display.context} session={hash} /> : null}
                     <SentAsIs names={t.display?.asIs} />
                 </SentGroup>
