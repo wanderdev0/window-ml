@@ -378,6 +378,19 @@ test("a part granted a slot here leaves one line, with the reason of the last re
     assert.deepEqual(decisions(dir).map((d) => [d.what, d.went, d.why, d.free]), [["part", "laptop", "no free slot on the box", false]]);
 });
 
+test("a part that came back from the box, or may not go there, and is then granted a slot here leaves only that one line", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs acquire (the grant of a named-tests run, partDone)
+    for (const [deps, went, why] of [[{ attemptBoxJob: async () => ({ ok: false, reason: "busy", busy: true }) }, "back", "busy"], [{ boxMark: () => "never" }, "laptop", NEVER_LEAVES]]) {
+        const dir = fullLaptop(t), bin = tmp(t), file = path.join(dir, "queue.json");
+        fs.writeFileSync(path.join(bin, "npm"), "#!/bin/sh\n", { mode: 0o755 });
+        const { got } = start(t, dir, deps, { PATH: `${bin}:${process.env.PATH}` });
+        await until("decided, and waiting again", () => fs.existsSync(path.join(dir, "decisions.jsonl")) && mine(dir).some((j) => j.state === "queued"));
+        fs.writeFileSync(file, JSON.stringify({ jobs: mine(dir).filter((j) => j.state === "queued") }));
+        await got;
+        assert.deepEqual(decisions(dir).map((d) => [d.what, d.went, d.why]), [["part", went, why]]);
+    }
+});
+
 test("beforeLeaving: a part may be sent from a worktree with one untracked file, and a whole suite may not", (t) => {
     // guards: scripts/test-slot.mjs beforeLeaving (trackedClean)
     const c = clone(t), deps = { boxMark: () => "changes", boxAttemptOptions: { remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => [c.sha] } };
