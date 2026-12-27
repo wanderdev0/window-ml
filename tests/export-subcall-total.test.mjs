@@ -151,3 +151,11 @@ test("the later record is the total even when its row is the earlier one", () =>
     assert.equal(t.subcallTokens, 1250);
     assert.deepEqual(v(t), [1200, 50, 2]);
 });
+
+test("a tally that started again and is still the smaller one is added to the larger one before it", () => {
+    const step = (seq, ts, subUsage) => ({ kind: "agent-step", id: "r1", ts, save: false, session: { hash: "r1", turn: 1 }, step: seq, seq, tool: "look", arguments: {}, result: "seen", subUsage });
+    const two = { prompt: 1400, completion: 60, calls: 2, byModel: [{ model: "v", prompt: 1400, completion: 60, calls: 2 }] };
+    const t = exported([step(1, 1000, spent(700, 30)), step(2, 2000, two), step(3, 3000, spent(500, 20))]);
+    assert.equal(t.subcallTokens, 1980);
+    assert.deepEqual(v(t), [1900, 80, 3]);
+});
