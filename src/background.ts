@@ -72,13 +72,13 @@ import { bringableSessions, bringHere } from "./sw/bring-here";
 import { detachRun } from "./sw/move-run";
 import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
-import { holdForSend, endsKnown, endsReady, isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, isArriving, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy, stopSends } from "./sw/sw-runs";
+import { forgetReplay, holdForSend, endsKnown, endsReady, isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, isArriving, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy, stopSends } from "./sw/sw-runs";
 import { personCancel, personTail, taskFeed } from "./sw/sw-task-feed";
 import { cancelLevelLostTasks, cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, hasOpenTasks, onTaskCounts, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
 import { moveTabKey } from "./sw/tab-replaced";
-import { relayDebugEvent, resetDebug, debugBuffer, serveDevtoolsPort, pageWriter, pageMayRead, type WorkerEntryFacts } from "./sw/sw-debug";   // the DevTools panel's copy of the page debug stream
+import { forgetInRings, relayDebugEvent, resetDebug, debugBuffer, serveDevtoolsPort, pageWriter, pageMayRead, type WorkerEntryFacts } from "./sw/sw-debug";   // the DevTools panel's copy of the page debug stream
 import { startBackgroundRun, delegateStreams, hostRun } from "./sw/sw-run-host";
 import { pageInject } from "./sw/sw-page-turn";
 import { approvalFor, approvalsReady, navigationSettled, configureStartApproval, dropRevoked, releaseRunSite, openedByRun, claimPersonTurn, personClaimed, recordNotStarted, resolveStart, cancelStarts, cancelAllStarts, waitingStarts } from "./sw/sw-start-approval";
@@ -1925,6 +1925,8 @@ configureSessionCommands({
         if (runControllers.has(hash)) return;   // never a live run: the command refuses those first
         bgRuns.delete(hash); hydratedRuns.delete(hash); releaseSessionTokens(hash);
         deleteRun(hash); forgetRunModel(hash); forgetRunPolicies(hash); void forgetPageBuilt(hash);
+        forgetReplay(hash);
+        return forgetInRings(hash);
     },
 });
 

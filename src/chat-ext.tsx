@@ -26,7 +26,7 @@ import { SESSIONS_PORT } from "./session/session-server";
 import { installServices } from "./sidebar/services";
 import { askReloadCrashed } from "./sidebar/services-ext";
 import { requestFileGoTo } from "./sidebar/transcript/file-goto";
-import { applyCodePrefs, initThemeStyle } from "./sidebar/prefs";
+import { applyCodePrefs, applyTheme, initThemeStyle, keepOwnTextSize } from "./sidebar/prefs";
 import { installMermaid } from "./mermaid/mermaid-client";
 import { installTooltipLayer } from "./sidebar/tooltip-layer";
 import { installViewPrefs } from "./chat/view-mode";
@@ -39,7 +39,7 @@ import { PythonBench } from "./sidebar/vram-bench";
 import type { RuntimeId } from "./session/session-host";
 import { BACKUP_BLOCK_ID, BACKUP_TAB, Settings, searchSettings, showSettingsSection } from "./sidebar/settings/settings";
 import { openChatAddress } from "./chat-open-address";
-import { config, psError, holdScope, OUTTS_KEY, RESWIN_KEY, showOutTimes } from "./sidebar/store";
+import { config, psError, holdScope, OUTTS_KEY, prefsRecord, prefsSnapshot, restorePrefs, RESWIN_KEY, showOutTimes } from "./sidebar/store";
 import { panelStorage } from "./sidebar/resource/chart-interaction";
 import { residentNow } from "./sidebar/resource/panel-facts";
 import { residentReader } from "./sidebar/resident-reader";
@@ -210,10 +210,14 @@ installServices(hostServices(store, extensionPlatform, {
 initThemeStyle();
 installMermaid(document);   // ```mermaid fences in model text become diagrams (mermaid-client.ts)
 applyCodePrefs();
+// The display preferences the Settings page here writes (code blocks, run stats, the memory graph), read back as the
+// panel reads them: without it a reload showed the defaults for what was saved.
+keepOwnTextSize();
+const prefsSnap = prefsSnapshot();
+chrome.storage.local.get(prefsRecord(), (d: unknown) => { restorePrefs(d, prefsSnap, "chat"); applyCodePrefs(); applyTheme(); });
 // This page reads its OWN view preference rather than the panel's `focusMode`: the two surfaces share an origin,
 // and a reading choice made in a tab must not quietly reconfigure the DevTools panel beside a page.
 installViewPrefs(extensionPlatform.prefs);
-chrome.storage.local.get({ [OUTTS_KEY]: true }, (d: Record<string, unknown>) => { showOutTimes.value = d[OUTTS_KEY] !== false; });
 chrome.storage.onChanged.addListener((changes, area) => { if (area === "local" && changes[OUTTS_KEY]) showOutTimes.value = changes[OUTTS_KEY].newValue !== false; });
 installPageTheme();
 // The extension's config, loaded for the page's life and followed as it changes: its Theme is what "Like the

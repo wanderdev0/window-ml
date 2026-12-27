@@ -30,7 +30,7 @@ import { installServices, services } from "../sidebar/services";
 import { installTooltipLayer } from "../sidebar/tooltip-layer";
 import { applyCodePrefs, applyTheme, initThemeStyle, pageTheme } from "../sidebar/prefs";
 import { installMermaid } from "../mermaid/mermaid-client";
-import { rev, sessionMap } from "../sidebar/store";
+import { rev, sessionMap, showThinking } from "../sidebar/store";
 import { exportSession, exportSessionJson } from "../sidebar/export/export";
 import { SessionPane } from "./chat-app";
 import { ChatStore } from "./chat-store";
@@ -304,6 +304,8 @@ export function runEmbed(host: SessionHost, opts: { account: BridgeAccount | nul
                 // only a SessionPane, so nothing was setting it. Absent leaves what was chosen: a rotation sends a
                 // theme too, and resetting the size on every one of them would be a setting that will not stay.
                 if (m.theme.codeSize) codeFs.value = m.theme.codeSize;
+                // The app sends it on every theme message, so absent is an app with no such switch: off, like any other non-`true`.
+                showThinking.value = m.theme.showThinking === true;
                 return;
             case "open": {
                 // A row found by search may be ARCHIVED: bring it back into the live store first, or the transcript

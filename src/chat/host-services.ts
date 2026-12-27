@@ -61,6 +61,13 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         const rt = store.runtime(id.runtime);
         return rt && rt.online && mayCommand(rt, type, { key, summary: summaryOf(key) }, store.host.self) ? { id, rt } : null;
     };
+    /** Whether this device may answer the session's approvals. Only a MISSING GRANT says no: an offline runtime where it is
+     *  held, and a runtime not listed, read true. Reads the runtimes and index signals, so a render that asks stays subscribed. */
+    const answers = (key: SessionKey): true | { runtime: string } => {
+        const id = idOf(key);
+        const rt = id ? store.runtime(id.runtime) : undefined;
+        return !rt || mayCommand(rt, "approval.answer", { key, summary: summaryOf(key) }, store.host.self) ? true : { runtime: rt.name };
+    };
     // A step's status dot opens the Tasks tab of the page's session information dialog (step-tasks.ts). Only where the
     // entry has a task feed: without one no dot says anything of a task.
     taskHost.value = readings.tasks ? {
@@ -96,9 +103,10 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
             const r = await store.send(cmd, { quiet: true });
             return r.ok ? { ok: true, content: r.data.content } : { ok: false, error: r.error.message || r.error.code };
         },
+        answersApprovals: (key) => answers(key as SessionKey),
         answerApproval: (key, seq, decision, persist, feedback, ask) => {
             const id = idOf(key);
-            if (id) void store.send({ type: "approval.answer", session: id, seq, decision: decision ? "approve" : "deny", ...(persist ? { persist } : {}), ...(feedback ? { feedback } : {}), ...(ask !== undefined ? { ask } : {}) });
+            if (id && answers(key as SessionKey) === true) void store.send({ type: "approval.answer", session: id, seq, decision: decision ? "approve" : "deny", ...(persist ? { persist } : {}), ...(feedback ? { feedback } : {}), ...(ask !== undefined ? { ask } : {}) });
         },
         // Reads the runtimes signal, so a render that asks stays subscribed to the capability appearing.
         acceptsFiles: (key) => {

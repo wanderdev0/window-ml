@@ -17,6 +17,7 @@ import { loadPinnedModels } from "./src/pinned-models";
 import { loadPinnedOrder } from "./src/pinned-order";
 import { loadReadMarks } from "./src/read-marks";
 import { loadCodeSize, useCodeSize } from "./src/code-size";
+import { loadShowThinking, useShowThinking } from "./src/show-thinking";
 import { loadAppUpdate } from "./src/app-update";
 import { EmbedProvider, useEmbed } from "./src/embed";
 import { SessionLayer, SessionLayerProvider } from "./src/layer";
@@ -44,7 +45,7 @@ export default function App() {
     const [choice, setChoiceState] = useState<ThemeChoice>("system");
     useEffect(() => {
         // Each load is caught on its own (start-loads.ts): a storage failure leaves that feature empty, never the app blank.
-        void loadEach([loadDrafts, loadPinnedModels, loadPinnedOrder, loadReadMarks, loadCodeSize, () => AsyncStorage.getItem(THEME_KEY)],
+        void loadEach([loadDrafts, loadPinnedModels, loadPinnedOrder, loadReadMarks, loadCodeSize, () => AsyncStorage.getItem(THEME_KEY), loadShowThinking],
             (err, i) => console.warn(`start: load ${i} failed`, err)).then((r) => {
             const t = r[5];
             if (t === "light" || t === "dark" || t === "system") setChoiceState(t);
@@ -80,9 +81,10 @@ function Shell() {
     const e = useEmbed();
     const insets = useSafeAreaInsets();
     const codeSize = useCodeSize();
+    const showThinking = useShowThinking();
     useEffect(() => {
-        e.theme({ scheme: p.scheme, fontScale: 1, insets: { top: 0, bottom: 0, left: insets.left, right: insets.right }, reducedMotion: false, codeSize });
-    }, [p.scheme, insets.left, insets.right, codeSize]);
+        e.theme({ scheme: p.scheme, fontScale: 1, insets: { top: 0, bottom: 0, left: insets.left, right: insets.right }, reducedMotion: false, codeSize, showThinking });
+    }, [p.scheme, insets.left, insets.right, codeSize, showThinking]);
     const nav = p.scheme === "dark" ? DarkTheme : DefaultTheme;
     const firstRun = e.account === null && !e.demo;
     const behindSheet = useSheetOpen();

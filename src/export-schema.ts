@@ -447,6 +447,11 @@ export interface ExportStep {
     /** `[offsetInStreamOutput, epochMs]` per line, stamped by whatever produced the
      *  output. Lets a consumer reconstruct per-line timing. Volatile. */
     streamMarks?: [number, number][];
+    /** Present, and `true`, when the person's Stop landed while this call ran and its result was not waited for. The call may
+     *  still have been running then. `result` is what the model was told; `streamOutput` is what the call had printed, which
+     *  the person saw and the model was not given. Absent otherwise, and in every step stored before it was recorded
+     *  (2026-12-26), where such a step has neither this nor a result. */
+    stoppedMidCall?: true;
     /** The `@tool:<id>` token minted for this output, when one was, so a citation in an
      *  answer can be resolved back to the step that produced it. Volatile. */
     token?: string;

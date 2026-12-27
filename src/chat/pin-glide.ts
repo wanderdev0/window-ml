@@ -7,6 +7,7 @@
 //
 // A LARGE one still jumps: a session drawn for the first time, a reply that landed whole, anything over half the
 // view. Gliding there would scroll the reader through text they did not ask to see, slowly. And reduced motion jumps.
+// So does any growth while `still` says so (an approval card waits: it keeps its place, and its buttons do not move under a pointer).
 
 /** How long one glide takes. Short enough that a line arriving every few hundred ms is never chased for long. */
 export const GLIDE_MS = 140;
@@ -19,7 +20,7 @@ export const glides = (delta: number, clientHeight: number): boolean => delta > 
 
 /** A follower for one scroller: `follow()` brings it to its bottom, gliding when the distance is small; `stop()`
  *  abandons a glide in flight (the reader took over). */
-export function pinGlide(el: HTMLElement, opts: { reduced?: () => boolean; raf?: (f: FrameRequestCallback) => number; caf?: (id: number) => void; now?: () => number } = {}) {
+export function pinGlide(el: HTMLElement, opts: { reduced?: () => boolean; still?: () => boolean; raf?: (f: FrameRequestCallback) => number; caf?: (id: number) => void; now?: () => number } = {}) {
     const raf = opts.raf ?? ((f: FrameRequestCallback) => requestAnimationFrame(f));
     const caf = opts.caf ?? ((id: number) => cancelAnimationFrame(id));
     const now = opts.now ?? (() => performance.now());
@@ -40,7 +41,7 @@ export function pinGlide(el: HTMLElement, opts: { reduced?: () => boolean; raf?:
         follow(): void {
             const delta = end() - el.scrollTop;
             if (delta <= 0) return;
-            if (reduced() || !glides(delta, el.clientHeight)) { if (frame) caf(frame); frame = 0; el.scrollTop = el.scrollHeight; return; }
+            if (reduced() || opts.still?.() || !glides(delta, el.clientHeight)) { if (frame) caf(frame); frame = 0; el.scrollTop = el.scrollHeight; return; }
             // Retarget from where it is now, on a fresh clock: the target is always read live, so content that grows
             // again mid-glide is followed without a second loop.
             from = wrote = el.scrollTop;

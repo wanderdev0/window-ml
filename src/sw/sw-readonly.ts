@@ -43,6 +43,8 @@ export interface WorkerReadonlyDeps {
     ml?: Record<string, unknown>;
     /** Members of `ml` this run does not have, to the sentence a script reaching one reads (`hiddenMlMembers`). */
     hidden?: ReadonlyMap<string, string>;
+    /** Members of `ml` only an approved exec is given: a survey that reaches one is put to the person. */
+    asking?: ReadonlySet<string>;
     /** The run's Stop: the survey is not resumed after it aborts (`evalReadonly`'s `signal`). */
     signal?: AbortSignal;
     /** The run's `exec` tool, whose `render` draws the step's In. Absent: the same code view the page's `exec` draws
@@ -139,7 +141,7 @@ export async function evalReadonlyInWorker(args: Record<string, unknown>, deps: 
     const meter = newCellMeter();
     try {
         const ro = await evalReadonly(code, null, deps.ml ?? {}, undefined, { realm: "worker", current,
-            onLog: out ? out.push : undefined, signal: deps.signal, meter, ...(deps.hidden ? { hidden: deps.hidden } : {}), ...(deps.shell ? { shell: true } : {}) });
+            onLog: out ? out.push : undefined, signal: deps.signal, meter, ...(deps.hidden ? { hidden: deps.hidden } : {}), ...(deps.asking ? { asking: deps.asking } : {}), ...(deps.shell ? { shell: true } : {}) });
         out?.settle();
         const { result, render } = formatReadonlyExec(ro.value, ro.logs, ro.prints, ro.dropped, args.maxChars, undefined, deps.cut);
         const { in: renderIn, out: renderOut } = descriptorFor(deps.tool, { result, render, ...(deps.tool ? {} : { renderIn: codeIn }) }, args);

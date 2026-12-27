@@ -227,7 +227,8 @@ export interface DebugAgentStart extends DebugBase { kind: "agent"; /** what the
  *  Adding to it is NOT a breaking export change. */
 export type AskState = "pending" | "allowed" | "denied" | "cancelled" | "timeout" | "unattended" | "ended" | "limit" | "moved";
 
-/** Why a call asks: a policy that used to cover it is gone, or a Python cell is outside the read-only dialect. `line` for
+/** Why a call asks: a policy that used to cover it is gone, or a Python cell is outside the read-only dialect or in a run
+ *  with auto-approval of Python off. `line` for
  *  the approval card, `detail` the sentence the model read in the tool result (so the tooltip and the export show what
  *  the model saw). */
 export interface AskWhy {
@@ -237,7 +238,8 @@ export interface AskWhy {
      *  (an `ask` policy matched, and the card offers no "remember"), `nav-only` (a read of an origin a policy lets the run go
      *  to, not read), `start-left` (a read of the start origin once the tab has left it), or `reveals` (a call whose program shows other
      *  processes and is not in `shellRevealsAllow`, and would otherwise run unasked), `sandbox-marked` (a python_exec
-     *  cell not tried inside the dialect because an earlier cell ran outside it in the same worker), or `broken-policy` (a
+     *  cell not tried inside the dialect because an earlier cell ran outside it in the same worker), `auto-approval-off` (a
+     *  python_exec cell of a run with auto-approval of Python off, where every cell asks), or `broken-policy` (a
      *  `deny` or an `ask` policy would not run, so the call asks and the card offers no "remember" but an edit of that policy). */
     cause: string;
     /** The gone policy's label, or for `ask-policy` the policy that asks; absent when no policy is involved. */
@@ -246,7 +248,7 @@ export interface AskWhy {
     policyId?: string;
     /** `reveals` only: the program "Always allow" adds to `shellRevealsAllow`, the manifest's `program`. */
     program?: string;
-    /** `outside-dialect` only: an earlier cell of the run ran with the JavaScript bridges lifted, so this cell's namespace
+    /** `outside-dialect` and `auto-approval-off` only: an earlier cell of the run ran with the JavaScript bridges lifted, so this cell's namespace
      *  can hold what it took (the card shows `JS_BRIDGE_KEPT_LINE`). */
     bridged?: true;
 }
@@ -418,6 +420,9 @@ export interface DebugAgentStep extends DebugBase {
      *  executor (see ToolContext.stream), never inferred here. The UI reads the mark at or before a line's
      *  offset to show its time; absent → no timestamps to show (a non-streamed result has none). */
     streamMarks?: [number, number][];
+    /** Stop landed while this call ran and its result was not waited for. A survey was ended; any other call may still be
+     *  running. `streamOutput` then holds the kept part of what it had printed, which the person saw and the model was not given. */
+    stoppedMidCall?: true;
     /** the `@tool:<id>` this step was MINTED (opt-in `token:true` on a citable call). The answer renderer matches
      *  it EXACTLY to resolve a `[label](@tool:<id>)` citation — no re-derivation, so it can't drift. */
     token?: string;

@@ -104,8 +104,13 @@ export const initThemeStyle = (): void => {
     applyTheme();
 };
 
+/** The chat page's switch: it has its own text sizes (chat.css), so the panel's font scale is kept and never drawn there. */
+export const keepOwnTextSize = (): void => { ownTextSize = true; };
+let ownTextSize = false;   // state: fixed
+
 // Font scale → the --fs custom property the content sizes key off.
 export const applyFont = (): void => {
+    if (ownTextSize) return;
     document.documentElement.style.setProperty("--fs", `${(BASE_FS * fontScale.value).toFixed(2)}px`);
 };
 // Code-block prefs ride root data-attributes (like the theme) so all code blocks
