@@ -4,7 +4,7 @@ import { h, render } from "preact";
 import type { GalleryEntry, MountedEntry } from "./gallery-entry";
 import { ChatStore } from "../chat/chat-store";
 import { FakeHost } from "../chat/fake-host";
-import { FilePreviewOverlay, closeFilePreview, filePreviewOpen, openFilePreview, previewSteps } from "../chat/file-preview";
+import { FilePreviewOverlay, closeFilePreview, filePreviewOpen, openFilePreview, previewListing, previewSteps } from "../chat/file-preview";
 import { SESSION_CONTRACT_VERSION, type SessionKey, type SheetPreview } from "../session/session-host";
 
 /** What the entry takes: the theme, which of the four files is open, the name of the second one, and the workbook's sheet. */
@@ -93,6 +93,8 @@ export const gallery: GalleryEntry[] = [{
             previewSteps.value = { key: KEY, items: files.map((f) => ({ path: `agent/${f.name}`, name: f.name })) };
             const f = files[p.open - 1]!;
             openFilePreview(KEY, `agent/${f.name}`, f.name);
+            const listed = await mine.listFiles(KEY, "agent");
+            if (listed.ok) previewListing.value = { key: KEY, dirs: new Map([["agent", { entries: listed.data.entries, loading: false, stored: "agent", detail: listed.data.detail === true }]]) };
             for (let i = 0; i < 60; i++) {
                 await new Promise((r) => setTimeout(r, 50));
                 const body = host.querySelector(".chat-overlay-body");

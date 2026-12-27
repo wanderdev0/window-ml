@@ -6,7 +6,7 @@
 import type { SessionKey } from "../session/session-host";
 import { view } from "../sidebar/store";
 import type { ChatStore } from "./chat-store";
-import { filePreviewOpen, goneAfterListing, GONE_SENTENCE, openFilePreview } from "./file-preview";
+import { filePreviewOpen, goneAfterListing, GONE_SENTENCE, openFilePreview, previewListing } from "./file-preview";
 import { canPreview, join, rowLabel } from "./files-rows";
 
 /** The press being answered, or null: a later press, or leaving its session, ends it. */
@@ -39,7 +39,11 @@ export async function openAttached(store: ChatStore, key: SessionKey, id: string
         const entry = !more && !r.data.next && only?.kind === "file" ? only : undefined;
         const why = goneAfterListing(entry);
         if (why) store.notify(GONE_SENTENCE[why]);
-        else if (entry && canPreview(entry, false)) openFilePreview(key, join(dir, entry.name), rowLabel(entry), undefined, from);
+        else if (entry && canPreview(entry, false)) {
+            openFilePreview(key, join(dir, entry.name), rowLabel(entry), undefined, from);
+            // this listing is what the viewer's `⋮` is decided from; `attached/<id>` are names the runtime made, stored as shown
+            previewListing.value = { key, dirs: new Map([[dir, { entries: r.data.entries, loading: false, stored: dir, detail: r.data.detail === true }]]) };
+        }
     } finally {
         off();
         if (pending === mine) pending = null;

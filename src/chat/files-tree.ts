@@ -120,6 +120,12 @@ export class FilesTree {
         void this.read(path, 1);
     }
 
+    /** Hold a folder another tree, or a press, has already listed, asking the runtime nothing; a later `relist` reads it again. */
+    adopt(path: string, state: DirState): void {
+        if (this.dead || state.loading || state.error) return;
+        this.set(path, state);
+    }
+
     /** Close a directory and everything open under it. */
     close(path: string): void {
         if (path === "") return;

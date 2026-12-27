@@ -1297,8 +1297,10 @@ The overlay's previous and next walk the previewable files (`canPreview`, no sec
 
 The overlay's `⋮` (`file-viewer-actions.tsx`) takes its items from `rowMenu` (files-actions.tsx), the function the
 panel's rows use, and its commands, dialogs and notes from `useFileActions`. The panel may not be mounted (a sent file's
-chip), so the overlay lists the folders down to its file in a `FilesTree` (files-tree.ts) of its own, a second
-`files.list` beside the panel's, and passes each settled listing to `noteListing`. `useFileActions`'s `onSend` tells the
+chip), so the overlay has a `FilesTree` (files-tree.ts) of its own, filled from `previewListing`: the folders the
+opener had already read (the panel's, or the one the chip's press asked for), so opening a file asks for no listing.
+It lists for itself only after a `files-changed`, and down to the new folder after a move, and passes each settled
+listing to `noteListing`. `useFileActions`'s `onSend` tells the
 overlay before a rename, move or delete is sent: `actingOn` (file-preview.tsx) ignores a listing without the old path
 while it is out, and one without the new path until a listing has shown it, since `files-changed` and the command's
 answer arrive in either order. `FilesTree.relist` marks its folders loading in one batch for the same reason. An Escape

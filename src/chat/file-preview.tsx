@@ -13,6 +13,7 @@ import { visibleControlsLine } from "../agent/security";
 import { Name } from "../sidebar/visible-text";
 import { OverlayShell } from "./overlay-shell";
 import { ViewerActions } from "./file-viewer-actions";
+import type { DirState } from "./files-tree";
 import { SheetGrid, SheetNames, sheetNotice } from "./sheet-table";
 
 /** Why an open overlay no longer shows its file: the next listing of its folder dropped the file or hid it from the model. */
@@ -48,6 +49,10 @@ export interface PreviewStep { path: string; name: string }
  *  folder's listing has pages not read, so there may be further files. */
 export const previewSteps = signal<{ key: SessionKey; mount?: string; items: readonly PreviewStep[]; more?: boolean } | null>(null);   // state: ui (paths and names the overlay steps through; dropped on close, never file bytes)
 
+/** The folders whoever opened the file, or lists around it, has already read: what the viewer's `⋮` is decided from, so
+ *  opening a file asks the runtime for no listing of its own. The files panel and a sent file's chip supply it. */
+export const previewListing = signal<{ key: SessionKey; mount?: string; dirs: ReadonlyMap<string, DirState> } | null>(null);   // state: ui (listings the opener already holds; dropped on close, never file bytes)
+
 /** Where `path` sits in `items` and what is on either side, or null when there is nothing to step: not listed, or alone. */
 export function stepAround(items: readonly PreviewStep[], path: string): { at: number; total: number; prev?: PreviewStep; next?: PreviewStep } | null {
     const at = items.findIndex((s) => s.path === path);
@@ -71,6 +76,8 @@ export function openFilePreview(key: SessionKey, path: string, name: string, mou
     if (from) returnTo = from;
     const held = previewSteps.value;   // a list without this file is another folder's or session's
     if (held && (held.key !== key || held.mount !== mount || !held.items.some((s) => s.path === path))) previewSteps.value = null;
+    const listed = previewListing.peek();
+    if (listed && (listed.key !== key || listed.mount !== mount)) previewListing.value = null;
     filePreviewOpen.value = { key, path, name, ...(mount ? { mount } : {}) };
 }
 
@@ -81,6 +88,7 @@ export function closeFilePreview(): void {
     leaving = arriving = null;
     filePreviewOpen.value = null;
     previewSteps.value = null;
+    previewListing.value = null;
     if (to?.isConnected) to.focus();
 }
 
@@ -252,7 +260,7 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
         : view!.node;
     return (
         // keyed by what it lists: its tree, rename field and dialogs are one session's
-        <ViewerActions key={`${open.key}\u0000${open.mount ?? ""}`} store={store} sessionKey={open.key} path={open.path} mount={open.mount} gone={!!gone}
+        <ViewerActions key={`${open.key}\u0000${open.mount ?? ""}`} store={store} sessionKey={open.key} path={open.path} mount={open.mount} gone={!!gone} listed={previewListing}
             onListing={(path, entry) => noteListing(open.key, path, entry)} onSend={(from) => actingOn(open.key, from)}>{({ menu, field, notes }) => (
         <OverlayShell label={visibleControlsLine(`File ${open.name}`)} name={field ?? <Name text={open.name} />} onClose={closeFilePreview} notice={cut} below={notes}
             steps={around ? (

@@ -34,7 +34,7 @@ import { visibleControlsLine } from "../agent/security";
 import { RENEWALS_APART_MS, RENEWALS_MAX } from "./files-roots";
 import { startHistory, visit, replaceAt, goBack, goForward } from "./files-history";
 import { PathBar, noSuchFolder } from "./files-path";
-import { filePreviewOpen, noteListing, openFilePreview, previewSteps } from "./file-preview";
+import { filePreviewOpen, noteListing, openFilePreview, previewListing, previewSteps } from "./file-preview";
 import { type ThumbSource } from "./files-thumbs";
 import { GridView, ListView, ModeToggle, SelectionBar, FILES_MODES, type FilesMode, type ListSort } from "./files-views";
 import { rowKeys } from "./files-selection";
@@ -545,6 +545,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
         const supply = () => {
             const cur = filePreviewOpen.value;
             if (!cur || cur.key !== sessionKey || cur.mount !== tree.mount || !previewOn()) return;
+            previewListing.value = { key: sessionKey, ...(tree.mount ? { mount: tree.mount } : {}), dirs: tree.dirs.value };
             const steps = tree.stepsFor(cur.path, { cwd: mode === "tree" ? undefined : cwd, sort: mode === "list" ? listSort : undefined });
             if (steps !== undefined) previewSteps.value = { key: sessionKey, ...(tree.mount ? { mount: tree.mount } : {}), items: steps?.items ?? [], more: steps?.more };
         };
