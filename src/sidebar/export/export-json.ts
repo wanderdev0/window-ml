@@ -197,6 +197,7 @@ function turnToMessages(t: Turn): ExportMessage[] {
         at: iso(t.ts) || new Date(0).toISOString(),
         images: t.images?.length ? t.images : undefined,
         display: t.display,
+        omitted: t.omitted,
     })];
 
     // A turn with no reply yet (in flight, or it errored before answering) contributes

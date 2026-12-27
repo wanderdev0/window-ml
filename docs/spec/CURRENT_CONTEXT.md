@@ -45,7 +45,7 @@ today and both come up constantly:
 
 ```js
 ml.current.run        // { id, model, backend, step, maxSteps, startedTs } — which run this is; step (1 on a turn's first call), maxSteps and startedTs are THIS turn's
-ml.current.messages   // `NeutralMessage[]` VERBATIM — the exact array `ml.step()` takes, system prompt first, as of the exec reading it (its own call in, its result not)
+ml.current.messages   // `NeutralMessage[]` verbatim but for registered secrets' values — the exact array `ml.step()` takes, system prompt first, as of the exec reading it (its own call in, its result not)
 ml.current.meta       // a PARALLEL array, same length and order: what we KNOW about each message
 ml.current.log        // this run's execution log: records, carrying `.text` for ml.pipe
 ml.current.debug      // { userWatches: [{ expression, note?, value | error }] }: watches the person shared (worker-hosted runs); a note is their question

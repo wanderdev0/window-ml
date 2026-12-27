@@ -49,7 +49,7 @@ import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
 import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
-import { forEventEgress, forModel, forModelMessages, forNote, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, turnHeld } from "./sw-scrub";
+import { cutsHeld, forEventEgress, forModel, forModelMessages, forNote, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, turnHeld } from "./sw-scrub";
 import { workerMl } from "./worker-ml";
 import { createSendDedupe, type DedupeTable } from "../session/send-dedupe";
 import { defineState } from "../state-registry";
@@ -1319,7 +1319,7 @@ export async function sessionStorageStats(): Promise<StoreBytes | null> {
  *  scrub first (a task can hold a registered secret); a failed scrub rejects, so nothing raw is sent. */
 async function utilityCall({ messages, schema, maxTokens, session }: { messages: NeutralMessage[]; schema?: object; maxTokens: number; session?: string }): Promise<{ content: string; usage?: unknown }> {
     const r = await fetchLLM({
-        messages: await forModelMessages(messages), extend: "utility", maxTokens, think: false,
+        messages: await forModelMessages(await cutsHeld(messages)), extend: "utility", maxTokens, think: false,
         ...(schema ? { schema: schema as never } : {}),
         hint: { use: "utility", ...(session ? { session: hintSession(session) } : {}) },
     }) as { content: string | null; usage?: unknown };

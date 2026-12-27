@@ -97,6 +97,11 @@ test("pointers around a template are still marked where they stand", () => {
     assert.deepEqual(s.expansions.map((x) => s.code.slice(x.start, x.end)), ['ml.dereference("@tool:abc1234")', 'ml.dereference("@tool:def5678")']);
 });
 
+test("several pointers close before a template leave its marked place on the template's own string", () => {
+    const s = execSource("f(@tool:a, @tool:b, @tool:c); ml.view.compile(() => <b/>)", true);
+    assert.deepEqual(s.templates.map((t) => valueOf(s.code.slice(t.start, t.end))), ["() => <b/>"]);
+});
+
 test("a handle in a string after a template stays that string, and a bare pointer beside it is expanded", () => {
     const Q = JSON.stringify("({ data }) => <Text>{data.b}</Text>"), T1 = "({ data }) => <Text>{data.a}</Text>";
     for (const js of [
