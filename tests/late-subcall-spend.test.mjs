@@ -90,7 +90,7 @@ test("control: a spend that arrives in time is counted once", T, async () => {
 
 // --- the event on the surfaces: a count, no row and no state ---
 
-const { onDebug, forgetSessionReduced } = await import("../src/sidebar/debug-reducer.ts");
+const { onDebug, batchReduce, forgetSessionReduced } = await import("../src/sidebar/debug-reducer.ts");
 const { sessionMap } = await import("../src/sidebar/store.ts");
 const { sessionSubcall } = await import("../src/sidebar/transcript/usage.tsx");
 const { pageMayWrite, WORKER_ONLY_KINDS } = await import("../src/event-admission.ts");
@@ -129,6 +129,16 @@ test("a late total is on every row recorded after the last one, so the latest re
     onDebug(ev("agent-step", 9, { step: 1, seq: 1, tool: "look", arguments: {}, result: "a", subUsage: spent(700, 30) }));
     onDebug(spend(50, 1200, 50, 2));
     assert.deepEqual(sessionMap.get("r1").steps.map((x) => x.subUsage.calls), [2, 2]);
+});
+
+test("a late total read inside a batch keeps the steps the batch records after it", () => {
+    stopped();
+    batchReduce(() => {
+        onDebug(ev("agent-step", 9, { step: 3, seq: 3, tool: "look", arguments: {}, result: "b", subUsage: spent(700, 30) }));
+        onDebug(spend(50, 1200, 50, 2));
+        onDebug(ev("agent-step", 60, { step: 4, seq: 4, tool: "wait", arguments: {}, result: "c", subUsage: { prompt: 1200, completion: 50, calls: 2 } }));
+    });
+    assert.deepEqual(sessionMap.get("r1").steps.map((x) => [x.seq, x.subUsage.calls]), [[1, 1], [2, 1], [3, 2], [4, 2]]);
 });
 
 test("a page may not write one", () => {

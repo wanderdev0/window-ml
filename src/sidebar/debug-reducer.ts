@@ -3,6 +3,7 @@
 // (sessionMap + the rev signal): agent runs, chat turns, cross-page replay ordering (the orphan
 // queue), mid-run steers, live streaming. It also owns the lazy utility-model TITLE + per-task BLOCK
 // summaries and the run-block segmentation (buildRunBlocks). Pure logic, no JSX — extracted from app.tsx.
+import { foldSpend } from "../session/spend-fold";
 import { sessionMap, rev, config, sidebarOpen, backendError, unreachableIfNothingSaysOtherwise, noteAside } from "./store";
 import type { Session, Status, Turn, AgentStep } from "./store";
 import { backgroundOf, type MlDebugEvent, type SiteRunEvent } from "../contract/contract-debug";
@@ -176,14 +177,11 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
     }
     if (!s) { queueOrphan(key, ev as unknown as MlDebugEvent); return; }
     if (ev.kind === "agent-spend") {
-        // The run's whole sub-call total, counted after a turn had ended. It goes on the last step, where the chip reads the
-        // total, and on every row recorded after that one, so the latest record by time (the JSON export's reading) says the
-        // same. A total that is not higher is a replay of an older one. It is a count and no activity: not the run's state,
-        // nor its time in the list.
-        const steps = batching ? batchSteps(s) : (s.steps ?? []).slice(), last = steps.length - 1;
-        if (last < 0 || !(ev.subUsage?.calls > Math.max(0, ...steps.map((x) => x.subUsage?.calls ?? 0)))) return;
-        const since = steps[last].ts ?? 0;
-        for (let i = last; i >= 0; i--) if (i === last || (steps[i].ts ?? 0) >= since) steps[i] = { ...steps[i], subUsage: ev.subUsage };
+        // The run's whole sub-call total, counted outside a step. It is a count and no activity: not the run's state, nor its
+        // time in the list.
+        const steps = foldSpend(batching ? batchSteps(s) : s.steps ?? [], ev.subUsage);
+        if (!steps) return;
+        if (batching) batchOwn.set(s, steps);   // the list the batch's later steps are added to
         s.steps = steps; rev.value++;
         return;
     }

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
 const { IDBFactory } = require("fake-indexeddb");
 
 const T = { timeout: 30000 };
@@ -176,6 +176,36 @@ test("two runs that delegate to one page at once: the first to answer reports wh
         assert.equal((await b).subUsage, undefined);
         endRun("p1"); endRun("p2");
     });
+});
+
+// The built page script, so the page's own loop and the delegated calls share one meter.
+test("what a run hosted in the page spent in its own steps is not reported again by the next delegated call", T, async () => {
+    const usageOf = { own: [700, 30], delegated: [500, 20] };
+    let steps = 0, held;
+    const world = loadPageWorld({ config: { pageApprovalAllowed: false }, onRuntimeMessage: (m) => {
+        // The worker's run stays open, as it does while it delegates its calls to the page.
+        if (m.type === "START_RUN") return new Promise((release) => { held = { runId: m.payload.runId, release }; });
+        if (m.type !== "FETCH_LLM") return undefined;
+        if (m.payload.tools?.length) return { data: ++steps === 1 ? { content: "", tool_calls: [{ id: "c1", name: "ask", arguments: { who: "own" } }] } : { content: "done", tool_calls: [] } };
+        const [promptTokens, completionTokens] = usageOf[JSON.stringify(m.payload).includes("delegated") ? "delegated" : "own"];
+        return { data: "answer", model: "reader", usage: { promptTokens, completionTokens } };
+    } });
+    const answers = [];
+    const tool = (name, run) => ({ name, description: "", parameters: { type: "object", properties: {} }, run });
+    const tools = [tool("ask", async ({ who }) => { answers.push(await world.ml.chat(`for the ${who} call`)); return "ok"; }), tool("quiet", async () => "ok")];
+    const delegate = async (name, args) => (await world.fireRuntimeMessage({ type: "RUN_TOOL_IN_PAGE", payload: { runId: held.runId, name, args } })).subUsage;
+
+    const hosted = world.ml.agent("held by the worker", { tools });
+    await until(() => held);
+    await world.ml.agent("in the page", { tools, host: "page" });
+    assert.equal(answers.length, 1, "the page's run made its model call");
+
+    assert.equal(await delegate("quiet", {}), undefined);
+    const own = await delegate("ask", { who: "delegated" });
+    assert.deepEqual([own?.prompt, own?.completion, own?.calls], [500, 20, 1]);
+
+    held.release({ data: { summary: "done", steps: 0, transcript: [] } });
+    await hosted;
 });
 
 test("a fetch_url in the page names its reader and tokens only when the meter counted that one call", async () => {
