@@ -97,7 +97,7 @@ function headAndEnd(text: string, cap: number, cut?: RawCut): string {
 
 /**
  * The model's copy of a cell's traceback, at most `cap` characters once masked. Whole when it fits. Past that, every run
- * of library frames becomes one note; if it is still too long, the error's message (all after the last frame) keeps its
+ * of library frames longer than its note becomes that note; if it is still too long, the error's message (all after the last frame) keeps its
  * head and end; if the cell's own frames leave it no room, the whole text does. Without usable pieces, head and end.
  * The kept text is raw: the scrub it crosses next masks it, and no cut or note divides a value that scrub will mask.
  * @param error the traceback as the worker sent it
@@ -118,8 +118,9 @@ export function cutTraceback(error: string, pieces: unknown, cap: number, cut?: 
         let end = i + 1;
         if (kind === LIBRARY_FRAME) while (end < read.length && (read[end][1] === LIBRARY_FRAME || at[end + 1] === at[end])) end++;
         const run = error.slice(at[i], at[end]);
-        if (kind === LIBRARY_FRAME && run) out += `[… ${maskedLength(spans, at[i], at[end])} characters of library frames left out …]${run.endsWith("\n") ? "\n" : ""}`;
-        else out += run;
+        const length = maskedLength(spans, at[i], at[end]);
+        const note = `[… ${length} characters of library frames left out …]${run.endsWith("\n") ? "\n" : ""}`;
+        out += kind === LIBRARY_FRAME && length > note.length ? note : run;
         if (kind !== OTHER_TEXT && run) lastFrame = out.length;
         i = end;
     }

@@ -794,7 +794,7 @@ Tested under real CPython against a fake transport: `tests/ml-facade.test.mjs`.
 ## A traceback past the model's cap (`py-traceback.ts`)
 
 The model reads at most the output cap (2,000 by default) of a cell's traceback. Past it, library frames are left out
-first, each run of them as `[… N characters of library frames left out …]`, then the error's own message keeps its head
+first, each run of them as `[… N characters of library frames left out …]` (a run shorter than that note stays), then the error's own message keeps its head
 and end, and only then the whole text does. The panel has the whole text up to `UI_OUT_CAP`, and its head and tail
 beyond.
 

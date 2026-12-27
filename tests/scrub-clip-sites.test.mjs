@@ -266,10 +266,13 @@ test("10: a registered value straddling the output cap in the stdout, the error 
         ["the error", (s) => ({ ok: false, stdout: "", error: s })],
         ["a string value", (s) => ({ ok: true, stdout: "", value: s })],
     ];
+    const length = PY_CAP + VALUE.length + 40;
     for (const [where, r] of shapes) {
+        // Where the plain clip stops reading from the start: the cap, or for an error, which keeps its end too, what its note says.
+        const at = where === "the error" ? Number(/\[first (\d+) of/.exec(plainOut(r("a".repeat(length))))[1]) : PY_CAP;
         for (let d = 1; d < VALUE.length; d++) {
-            const s = `${"a".repeat(PY_CAP - d)}${VALUE}${"b".repeat(40)}`;
-            assert.ok(!leaks(plainOut(r(s), cut)), `${where}, d=${d}: no fragment: ${JSON.stringify(plainOut(r(s), cut).slice(PY_CAP - 40, PY_CAP + 60))}`);
+            const s = `${"a".repeat(at - d)}${VALUE}`.padEnd(length, "b");
+            assert.ok(!leaks(plainOut(r(s), cut)), `${where}, d=${d}: no fragment: ${JSON.stringify(plainOut(r(s), cut).slice(at - 40, at + 60))}`);
             assert.ok(leaks(plainOut(r(s))), `${where}, d=${d}: control: the plain clip splits the value`);
         }
     }
