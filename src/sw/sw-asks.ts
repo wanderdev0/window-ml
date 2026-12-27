@@ -18,7 +18,7 @@
 // the live fans (sw-run-host.ts `emitStep`), and are dropped when it settles. A policy judges the raw facts.
 
 import type { EffectsData, Placement } from "../effects";
-import type { ApprovalDecision, AskState, StepAsk } from "../contract";
+import type { ApprovalDecision, AskSite, AskState, StepAsk } from "../contract";
 export type { AskState, StepAsk };
 import { pendingApprovals, rejudgeApproval, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
@@ -26,7 +26,8 @@ import { recordRunLog, runLog } from "./sw-run-log";
 import { flatDetail } from "../log/run-log";
 import { forStored } from "./sw-scrub";
 import { endedAsksSettled, noteTaskAsk, settleEndedAsksWith, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, storableCell, taskCellOf, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
-import { askSiteIn } from "../ask-site";
+import { askSiteIn, stoppedSiteIn } from "../ask-site";
+import { stopOf } from "./ml-wire-serve";
 import { askValuesIn, type AskValue } from "../ask-values";
 import { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } from "../task-asks";
 export { ASK_ID, approvalKey } from "../approval-key";
@@ -110,6 +111,7 @@ const runs = new Map<string, AskRun>();   // state: plumbing — the runs a turn
 const enders = new Map<string, (state: "ended", note: string) => void>();   // state: plumbing — how each pending ask is ended without the person, by its key
 const asksByStep = new Map<string, StepAsk[]>();   // state: plumbing — each running step's asks, history included, so a re-emit carries them all; pending ones are `run.approvals`, and the history is on the step event
 const limitLogged = new Set<string>();   // state: plumbing — each step (`runId:seq`) whose refusal past MAX_ASKS_PER_STEP is already in the run log: a script past the cap writes one record, not one per call
+const taskPlacers = new Map<string, (at: AskSite | null) => void>();   // state: plumbing — how each unsettled task ask takes its cell's newest stop ({@link noteStoppedAt}), by its key; dies with the ask
 const movers = new Map<string, (taskId: string) => boolean>();   // state: plumbing — how each waiting step ask moves to its cell's task at the detach ({@link moveStepAsks}), by its key; dies with the ask
 const rawFacts = new WeakMap<StepAsk, Record<string, unknown>>();   // state: plumbing — a waiting ask's facts before the stored scrub, for the live card; deleted when it settles
 
@@ -251,6 +253,38 @@ export function raiseAsk(runId: string, seq: number, ask: AskRequest): Promise<A
         (k) => raiseKept(runId, seq, ask, facts, k.facts, k.why, values))) as Promise<AskOutcome>;
 }
 
+/** The `at` of an ask about to wait: the newest stop its cell reported, or the one that came with the call, held to the
+ *  code. Nothing when no runtime said, or the ask has no site to stand beside. */
+function stopFor(runId: string, seq: number, code: string | undefined, site: AskSite | undefined, sent: AskSite | null | undefined): { at?: AskSite | null } {
+    const said = stopOf(runId, seq), at = said !== undefined ? said : sent;
+    return site && at !== undefined ? { at: stoppedSiteIn(code, at, site) } : {};
+}
+
+/** Put a new stop on an ask that waits. @returns whether what is drawn changed */
+function place(entry: StepAsk, code: string | undefined, at: AskSite | null): boolean {
+    if (entry.state !== "pending" || !entry.site) return false;
+    const next = stoppedSiteIn(code, at, entry.site), was = entry.at;
+    if (was !== undefined && (was === next || (!!was && !!next && was.line === next.line && was.col === next.col && was.endLine === next.endLine && was.endCol === next.endCol))) return false;
+    entry.at = next;
+    return true;
+}
+
+/**
+ * A cell stopped somewhere else while its asks wait: each waiting ask takes the new place, and a step is sent again only
+ * when one changed. Display only: no ask is raised, answered or timed by it.
+ * @param runId the run, from the worker's record of the cell's client
+ * @param seq the OFFSET seq of the cell's step, from the same record
+ * @param taskId the detached task its code runs as, or undefined while attached
+ * @param at where it is stopped, as its runtime said, or null
+ */
+export function noteStoppedAt(runId: string, seq: number, taskId: string | undefined, at: AskSite | null): void {
+    if (taskId !== undefined) { for (const [k, put] of [...taskPlacers]) if (k.startsWith(`${runId}:${taskId}#`)) put(at); return; }
+    const run = runs.get(runId), list = asksByStep.get(`${runId}:${seq}`);
+    if (!run || !list?.some((e) => e.state === "pending")) return;
+    const code = run.code?.(seq);
+    if (list.map((e) => place(e, code, at)).some(Boolean)) run.emit(seq, list.map((a) => ({ ...a })), liveCopies(list));
+}
+
 /**
  * Do `then` with what may be kept of the values the cell sent with its call: read BEFORE the ask is made, so a card is
  * drawn with them or never has them. At once when the call sent none or the run keeps none.
@@ -285,9 +319,10 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
     const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const site = askSiteIn(run.code?.(seq), ask.site);
     const shown = askValuesIn(run.code?.(seq), site, values);
-    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}), ...(shown ? { values: shown } : {}), ...(run.routing === "external" ? { external: true as const } : {}) };
+    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}), ...(shown ? { values: shown } : {}), ...stopFor(runId, seq, run.code?.(seq), site, ask.site?.at), ...(run.routing === "external" ? { external: true as const } : {}) };
     const settle = (e: StepAsk, state: AskOutcome["state"], note?: string, instant = false, by?: string): AskOutcome => {
         e.state = state;
+        delete e.at;
         if (by !== undefined) e.by = { policy: by };
         // An instant refusal answers at the raise time, as `ended()` does: there was no wait to measure, and a
         // second `Date.now()` is not simultaneous with the first, so measuring one would report a phantom millisecond.
@@ -368,6 +403,7 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
             // Settled at the move (on_ask refuse, the run's waiting asks, its five minutes): the step's copy says how.
             const now = out.settled;
             entry.state = now ? now.state : "moved";
+            delete entry.at;
             entry.answeredAt = Date.now();
             if (now?.note) entry.note = now.note;
             run.emit(seq, list.map((a) => ({ ...a })), liveCopies(list));
@@ -580,12 +616,15 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     const cell = taskCellOf(runId, task.id);
     const site = cell !== undefined && storableCell(cell) ? askSiteIn(cell, ask.site) : undefined;
     const shown = askValuesIn(cell, site, values);
-    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}), ...(shown ? { values: shown } : {}),
+    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}), ...(shown ? { values: shown } : {}), ...stopFor(runId, seq, cell, site, ask.site?.at),
         ...(run.routing === "external" ? { external: true as const } : {}),
         task: { id: task.id, seq, step, localStep: row.localStep ?? seq, detachedAt: row.startedMs + row.leaseMs }, expiresAt };
     const emit = (): void => { const copy = { ...entry }; const raw = entry.state === "pending" ? rawFacts.get(entry) : undefined; run.emit({ kind: "agent-task-ask", ask: copy }, raw ? { ...copy, facts: raw } : { ...copy }); };
+    const placerKey = `${runId}:${task.id}#${id}`;
     const settle = (state: AskOutcome["state"], note?: string, instant = false, taskEnd?: TaskEndKind, by?: string): AskOutcome => {
         entry.state = state;
+        delete entry.at;
+        taskPlacers.delete(placerKey);
         if (taskEnd) entry.taskEnd = taskEnd;
         if (by !== undefined) entry.by = { policy: by };
         entry.answeredAt = instant ? raisedAt : Date.now();
@@ -616,6 +655,8 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     if (row.onAsk === "refuse") return Promise.resolve(bornSettled("denied", OPTION_REFUSED, "option"));
     // A call that would show a card while the run already has its most waiting: refused, never queued for a place.
     if (!st.showing && waitingOf(runId) >= MAX_WAITING_TASK_ASKS) return Promise.resolve(bornSettled("denied", WAITING_REFUSED, "limit"));
+    // A queued ask takes the place too, and says it when its turn comes.
+    if (site) taskPlacers.set(placerKey, (at) => { if (place(entry, cell, at) && rawFacts.has(entry)) emit(); });
     return new Promise<AskOutcome>((resolve) => {
         const turn = (): void => {
             st.showing = true;
@@ -673,6 +714,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
                     if (st.ender === ender) st.ender = undefined;
                     if (pendingApprovals.get(key)?.descriptor === descriptor) pendingApprovals.delete(key);
                     rawFacts.delete(entry);
+                    taskPlacers.delete(placerKey);
                     st.showing = false;
                     st.count--;
                     moving.out.failed = true;
@@ -680,7 +722,8 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
                 }
             } else emit();
             // The row keeps what the event keeps of it, so a worker that dies before it settles leaves it to the sweep.
-            noteTaskAsk(runId, task.id, { askWaiting: { ...entry } });
+            const { at: _at, ...stored } = entry;
+            noteTaskAsk(runId, task.id, { askWaiting: stored });
         };
         if (st.showing) st.queue.push(turn); else turn();
     });
