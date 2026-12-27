@@ -12,9 +12,13 @@ import { sendDecision } from "./send-decision";
 // (keyboard events don't cross the iframe boundary).
 let lightboxKey: ((e: KeyboardEvent) => void) | null = null;   // state: ui
 
-/** Close the image viewer, if one is open. */
+let lightboxSaid: ((m: unknown) => void) | null = null;   // state: plumbing (the app the open viewer lies over)
+
+/** Close the image viewer, if one is open, and tell the app it lay over. */
 function hideLightbox(): void {
     document.getElementById("ml-lightbox")?.remove();
+    lightboxSaid?.({ __mlLightboxOpen: false });
+    lightboxSaid = null;
     if (lightboxKey) { window.removeEventListener("keydown", lightboxKey); lightboxKey = null; }
 }
 
@@ -22,9 +26,12 @@ function hideLightbox(): void {
  * Show an image full-window over an extension page that hosts the app (the image viewer, or lightbox): closed by a
  * click or Escape.
  * @param src the image
+ * @param toApp posts a message to the app: it lies over the app's approval cards, whose answers count it as a cover (answer-covers.ts)
  */
-export function showLightbox(src: string): void {
+export function showLightbox(src: string, toApp: (m: unknown) => void): void {
     hideLightbox();
+    lightboxSaid = toApp;
+    toApp({ __mlLightboxOpen: true });
     const box = document.createElement("div");
     box.id = "ml-lightbox";
     box.tabIndex = -1;

@@ -246,7 +246,7 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
      only on a browser restart). `state.md` is read first, so the parked result is the run inbox persisted, never a
      second copy of it: `runInboxes` still means "a turn is live", and `openTasks` queues the stored parked rows. A row is
      `{ v: 1, id, tool, startedMs, leaseMs, expectMs, status, result, text, delivered, endedMs, code, value, chars, image,
-     ref }`, where `ref` is `{ kind: "py", cell, capMs }` or `{ kind: "sh" }`; never the executor, a waiter or the ending
+     imageKey, ref }`, where `ref` is `{ kind: "py", cell, capMs }` or `{ kind: "sh" }`; never the executor, a waiter or the ending
      flag. It is
      written after a call detaches, after its end is recorded, when `delivered` flips (the loop drains it, an await
      answers it) and after a page change's cancel; `endTasks` removes the key; a write that is refused (the quota)
@@ -284,6 +284,28 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
      replaces the mode 1 ruling that `PY_DONE` by cell id is not built. `ml.sh` has no such path: the host sends no end
      message after its port closed, so a live call keeps the worker alive through its open native port, and a worker
      that crashes orphans the call (its row says so).
+   - **A large image is stored outside the row.** A task's image whose data URL is longer than 65,536 characters goes to
+     the value store, held by the run, and the row keeps its key (`imageKey`) in place of `image`; one of 65,536 or
+     fewer stays in the row. Memory keeps the image either way, so a wake, an await and the inbox carry it as before,
+     and `hydrateTasks` reads it back by its key. Jupyter keeps an output's image inline in the notebook file; here the
+     row's storage is 10 MB for the whole extension (`chrome.storage.session`), and one image could fill most of it.
+
+     The image counts against `valueStoreBudgetMB`. To make room the store evicts as it does for any write: idle values,
+     then the least recently read. To make room for an image the store never evicts a value this run holds or one a task
+     row of this run names; when only those are left, it refuses the image and evicts nothing. A refused image, or one
+     with no store to go to, stays in the row, and the smaller copies above apply.
+
+     A stored image can be evicted later, for another write or after 24 hours unread. When the read-back cannot get it,
+     for whatever reason, the row's text ends with "Its image is no longer kept." and the row drops its key. It goes
+     with the run's other values at release, archive and delete.
+
+     Storing an image outside the row adds no check and removes none: the secret scrub reads text, and an image goes
+     unchanged (SECRET_HANDLES.md). A task that ends in a run privacy mode covers is stored as any other, and the task
+     list withholds its summary and output.
+
+     `run.values` lists it, with the source `image of task <id>`, since that list accounts for what holds the run's
+     budget. No read takes a key from that list: `dereference`, `ml.table`, `ml.view.compile` and `python_exec`'s tables
+     take a pointer, and no pointer names this row, so its data URL never comes back as text.
    - **A finished task starts a turn, by default.** CORRECTED 2026-11-12 (Shane: that is how they use and like
      Claude Code). A completion arriving while a turn runs parks in the inbox for that turn, as today. One arriving
      with no turn running starts a turn whose first step reads the inbox, through the same checks as any inbox item
@@ -1973,6 +1995,8 @@ A run's waiting task asks are ONE container at the bottom of the run, not a list
     longer stands where the hold last found it. The person's own scroll (a wheel, a finger and the momentum it leaves, a
     scroll key) is no move, unless the content changed height in the DECK_INPUT_HOLD_MS before it: that scroll may be the
     view following.
+  - An approval card's answers ignore a press for a moment after anything that covered them is gone. What covers them is one
+    list (`src/sidebar/transcript/answer-covers.ts`); they take no press while covered either.
   - A pointer press must begin and end on the same button, both while the answers are open. A keyboard press is on the
     button it belongs to and waits for the same hold.
   - The person's own move (previous, next, the arrow keys, a swipe) starts no hold.

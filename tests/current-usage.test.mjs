@@ -2,6 +2,7 @@
 // figure is true or null: a call that reported nothing makes a sum null, never smaller.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { CURRENT_READ_ONLY } from "../src/agent/current-read-only.ts";
 
 const { usageOf, usageSample, carriedUsages } = await import("../src/agent/current-usage.ts");
 const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
@@ -179,10 +180,12 @@ test("a call that reported nothing still counts as a call of the turn", async ()
 
 // --- a survey reads it ---
 
-test("a survey reads usage and run.backend as its own copy, and writing it changes nothing the next read sees", async () => {
+test("a survey reads usage and run.backend, and a write to either throws and changes nothing", async () => {
     const snap = snapshotCurrent({ run: { id: "h", model: "m", backend: "Ollama (native)", step: 1, maxSteps: 5, startedTs: 1 }, messages: [], recorded: [], usage: usageOf([call(100, 10)]), now: 2 });
     const survey = (js) => evalReadonly(js, null, {}, undefined, { realm: "worker", current: snap });
     assert.equal((await survey("return ml.current.usage.contextTokens + ' ' + ml.current.run.backend")).value, "100 Ollama (native)");
-    await survey("ml.current.usage.contextTokens = 1; return 1");
+    for (const js of ["ml.current.usage.contextTokens = 1; return 1", "ml.current.run.backend = 'x'; return 1", "ml.current.usage = {}; return 1"])
+        await assert.rejects(survey(js), (e) => e instanceof TypeError && e.message === CURRENT_READ_ONLY, js);
     assert.equal(snap.usage.contextTokens, 100);
+    assert.equal(snap.run.backend, "Ollama (native)");
 });

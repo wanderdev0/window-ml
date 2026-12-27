@@ -30,7 +30,7 @@ The spec is [`docs/spec/CHAT_PAGE.md`](../spec/CHAT_PAGE.md) and the contract it
 
 **The sub-line says the device only when there are several, and holds the page pick** (`session-where.tsx`). The device's name ("This browser") is drawn when the store knows two or more runtimes, online or not (an offline second device still makes the first one's name worth reading), in the session header and in the transcript's first line alike. The page pick (`PagePick`, which opens the attach form) lives there and not in the composer: the sub-line holds at most one page element (`pageParts`): where `pagePickState` allows picking (between turns, this device may resume, the runtime can run or detach a tab) the pick is drawn alone, naming the page when there is one; a busy run, or a device that may not resume, shows the page's read-only chip alone. A run with no page has only the pick, or what it says (`page: none`, or that picking waits for the turn to end). The sub-line wraps instead of clipping, or at 390px the pick was cut off behind an ellipsis. The phone app asks the same question through `SessionChrome.pagePick` and is unchanged.
 
-The address is the hash (`route.ts`): `#/s/<runtime:hash>`, `#/search`, `#/attention`, `#/settings[/<tab>[/<anchor>]]`. An
+The address is the hash (`route.ts`): `#/s/<runtime:hash>[/step/<n>]`, `#/search`, `#/attention`, `#/settings[/<tab>[/<anchor>]]`. An
 anchor (`#/settings/extension/backup`) names a block inside a tab; `settingsAnchor` carries it to the settings view,
 which opens the section through its persisted collapsed state and scrolls to the block once. An unknown anchor is
 dropped.
@@ -239,8 +239,14 @@ here costs a missing button or a `forbidden` notice, never access.
 A session's approval cards follow the `approve` scope, never `drive`: the chat host answers
 `services().answersApprovals(session)` and, without the grant, sends no `approval.answer`. The step's gate, a nested
 ask and the detached tasks' deck then keep what was asked and draw one line in place of the answers
-(`sidebar/transcript/answer-scope.tsx`). A new answer control goes inside `AnswerScope`. An offline runtime where the
-grant is held draws as before, and the extension's own surfaces do not define the member.
+(`sidebar/transcript/answer-scope.tsx`). A new answer control goes inside `AnswerScope`, and what it calls asks
+`mayAnswerNow` first: a press that lands after the grant went, before the redraw, marks nothing decided and sends
+nothing. An offline runtime where the grant is held draws as before, and the extension's own surfaces do not define
+the member.
+
+An answer refused AFTER it was sent (`forbidden`, `invalid`, `not-found`, `unsupported`, `conflict`) brings its card back
+with the sentence the page's notice would say, and raises no notice (`answerNotTaken`). `unavailable`, `failed` and
+`aborted` may mean the answer arrived, so the card stays gone and the notice is raised.
 
 ## The web build
 
