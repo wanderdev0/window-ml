@@ -92,7 +92,7 @@ export function StorageBody({ load, measure, emptyText = "This browser keeps no 
             {report.largest.length ? <>
                 <div class="stor-sub">Largest sessions</div>
                 <div class="stor-largest">{report.largest.map((r) => {
-                    const cells = <><span>{r.title || <code>{r.hash}</code>}{r.pinned ? " (pinned)" : ""}</span><span /><span>{formatBytes(r.bytes)}</span></>;
+                    const cells = <><span>{r.title || <code>{r.hash}</code>}{r.pinned ? " (pinned)" : ""}</span><span>{formatBytes(r.bytes)}</span></>;
                     return onOpen
                         ? <button key={r.hash} type="button" class="stor-toolrow stor-open" aria-label={`Open ${r.title || r.hash}, ${formatBytes(r.bytes)}`} onClick={() => onOpen(r.hash)}>{cells}</button>
                         : <div key={r.hash} class="stor-toolrow">{cells}</div>;
