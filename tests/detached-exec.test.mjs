@@ -46,8 +46,9 @@ const exec = (js, world) => ({ name: "exec", args: { js, ...(world ? { world } :
  * @param o.gates `(gate) => boolean | null`: how the person answers a step's own gate (`approval.answer`); absent, none is
  * @param o.sandbox `(msg) => answer`: the offscreen document's answer to a `JS_RUN` (there is none in node:vm); absent,
  *   the cell returns {@link SANDBOX_VALUE}. Every `JS_RUN` and `JS_END_RUN` is kept in `jsRuns` and `jsEnds`.
+ * @param o.onLoad `(bg, jsRuns, jsEnds)`: called once, before the run starts
  */
-async function run({ calls = [], cfg = {}, host, onTab = false, local, fetchBody, onAsk, gates, task = "probe", sandbox } = {}) {
+async function run({ calls = [], cfg = {}, host, onTab = false, local, fetchBody, onAsk, gates, task = "probe", sandbox, onLoad } = {}) {
     const script = [...calls];
     const cards = [], asks = [], jsRuns = [], jsEnds = [];
     const negativeGets = [];
@@ -89,6 +90,7 @@ async function run({ calls = [], cfg = {}, host, onTab = false, local, fetchBody
     };
     const port = bg.connect("ml-sessions", PAGE);
     port.send({ type: "sessions" });
+    onLoad?.(bg, jsRuns, jsEnds);
     let hash;
     if (onTab) ({ hash } = await bg.context.__mlStartUserRunForTest(7, { task, surface: "hud", maxSteps: 20 }, { keep: true }));
     else {
@@ -569,4 +571,79 @@ test("a run resumed with no tab reads C1 in its no-tab note: after \"the others 
     assert.ok(off.startsWith("[this session was resumed with no tab"), `control: the note is there: ${off}`);
     assert.ok(off.includes(`the others work.${C1(false, false)}`), `the clause of the setting off: ${off}`);
     assert.ok(!off.includes(C1(false, true)), `not the clause of the setting on: ${off}`);
+});
+
+// --- a stopped exec ---
+
+/** An approved exec whose turn is stopped while its `nth` storage call after the yes is held; `nth` 0 stops nothing. */
+async function stoppedAt(nth, autoApproveReadonly) {
+    let armed = false, seen = 0, before = null;
+    const r = await run({
+        cfg: { autoApproveReadonly }, calls: [exec("let n = 0; while (n < 3) n++; setTimeout(() => 1); n")], gates: () => { armed = true; return true; },
+        onLoad: (bg, jsRuns) => {
+            for (const area of ["local", "session"]) for (const op of ["get", "set"]) {
+                const store = bg.context.chrome.storage[area], real = store[op];
+                store[op] = async (...a) => {
+                    if (armed && before === null && ++seen === nth) {
+                        before = jsRuns.length;
+                        const [runId] = bg.context.__mlRunStateForTest().controllers;
+                        void bg.send({ type: "CANCEL_RUN", payload: { runId } }, PAGE);
+                        for (let i = 0; i < 60; i++) await tick();
+                    }
+                    return real.apply(store, a);
+                };
+            }
+        },
+    });
+    for (let i = 0; i < 100; i++) await tick();
+    return { before, runs: r.jsRuns.length, cards: r.cards.length };
+}
+
+for (const readonly of [true, false]) test(`an approved exec stopped before its script starts sends none to the sandbox, at whichever wait the stop lands (autoApproveReadonly ${readonly})`, T, async () => {
+    // guards: a call that was stopped starts nothing after its stop.
+    assert.deepEqual(await stoppedAt(0, readonly), { before: null, runs: 1, cards: 1 }, "control: not stopped, it runs once");
+    const stops = [];
+    for (let nth = 1; nth <= 20 && !stops.some((s) => s.before === 1); nth += 4) stops.push(...await Promise.all([0, 1, 2, 3].map((i) => stoppedAt(nth + i, readonly))));
+    assert.ok(stops.some((s) => s.before === 1), "control: the waits up to the script's start were all reached");
+    const early = stops.filter((s) => s.before === 0);
+    assert.ok(early.length > 2, `control: waits before the start (${early.length})`);
+    assert.deepEqual(early.map((s) => s.runs), early.map(() => 0));
+});
+
+for (const stop of [true, false]) test(stop ? "an approved exec stopped while the sandbox's document is being made sends it no script" : "control: with no Stop the script is sent once the document is made", T, async () => {
+    // guards: a call that was stopped starts nothing after its stop.
+    let made = 0;
+    const r = await run({
+        cfg: { autoApproveReadonly: true }, calls: [exec("let n = 0; while (n < 3) n++; setTimeout(() => 1); n")], gates: () => true,
+        onLoad: (bg, jsRuns) => {
+            const { offscreen } = bg.context.chrome;
+            offscreen.hasDocument = async () => made > 0;
+            offscreen.createDocument = async () => {
+                assert.equal(jsRuns.length, 0, "control: before any script");
+                made++;
+                if (stop) void bg.send({ type: "CANCEL_RUN", payload: { runId: bg.context.__mlRunStateForTest().controllers[0] } }, PAGE);
+                for (let i = 0; i < 60; i++) await tick();
+            };
+        },
+    });
+    for (let i = 0; i < 100; i++) await tick();
+    assert.deepEqual([made, r.cards.length, r.jsRuns.length], [1, 1, stop ? 0 : 1]);
+});
+
+for (const stop of [true, false]) test(stop ? "a script already running in the sandbox at the Stop is ended by it, before it answers" : "control: with no Stop a running script is ended only with its run", T, async () => {
+    // guards: a call that was stopped writes nothing after its stop.
+    let bg, ends, looked;
+    const whileRunning = new Promise((r) => { looked = r; });
+    const r = await run({
+        cfg: { autoApproveReadonly: true }, calls: [exec("let n = 0; while (n < 3) n++; setTimeout(() => 1); n")], gates: () => true,
+        onLoad: (b, _runs, e) => { bg = b; ends = e; },
+        sandbox: async (msg) => {
+            if (stop) void bg.send({ type: "CANCEL_RUN", payload: { runId: msg.run } }, PAGE);
+            for (let i = 0; i < 60; i++) await tick();
+            looked(ends.map((m) => m.run === msg.run));
+            return ok();
+        },
+    });
+    assert.equal(r.jsRuns.length, 1, "control: the script was sent once");
+    assert.deepEqual(await whileRunning, stop ? [true] : []);
 });

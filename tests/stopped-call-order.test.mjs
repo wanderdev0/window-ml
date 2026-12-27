@@ -98,7 +98,7 @@ test("control: a write added after a wait is found, one with the check is not, a
 
 test("every write of a read-only try after a wait reads the turn's stop in between", () => {
     const seen = {};
-    for (const name of ["readonlyTry", "tryPythonInside", "keepSurveyNames", "namesFor", "replayOps"]) {
+    for (const name of ["readonlyTry", "tryPythonInside", "keepSurveyNames", "namesFor", "replayOps", "noTabExec"]) {
         const { names, unchecked } = writesAfterWaits(SOURCE, name);
         seen[name] = unchecked;
         assert.ok(names.size, `control: ${name} has a write after a wait`);
@@ -108,7 +108,7 @@ test("every write of a read-only try after a wait reads the turn's stop in betwe
     assert.deepEqual(seen, {
         readonlyTry: { "delegateStreams.delete": 1, replayOps: 1 },
         tryPythonInside: { grantRunPython: 2, noteDispatch: 1, takePyFacts: 1, takePyRefusal: 1 },
-        keepSurveyNames: {}, namesFor: {}, replayOps: {},
+        keepSurveyNames: {}, namesFor: {}, replayOps: {}, noTabExec: {},
     });
 });
 

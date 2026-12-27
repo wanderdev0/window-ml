@@ -1983,15 +1983,17 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 if (surveyed) return surveyed;
             }
             const named = await namesFor(js), namesNo = namesRefusal(named.script, named.record) ?? noTabNamesRefusal(named.keptName);
+            // guards: a call that was stopped writes nothing after its stop. No wait stands between this check and the cell's start.
+            if (turnStopped()) return { result: `Error: ${TURN_STOPPED}.` };
             noteUsedNames(call?.seq, named);
             if (namesNo) return { result: namesNo, renderIn: execIn(js, byWorker()) };
             noteCell(call?.seq, { realm: "sandbox" });
             jsCellRan = true;
-            const cell = runJsCell({ run: runId, script: js, ...(call ? { step: { seq: seqBase + call.seq, local: { step: call.step, seq: call.seq } } } : {}) });
+            const cell = runJsCell({ run: runId, script: js, stopped: turnStopped, ...(call ? { step: { seq: seqBase + call.seq, local: { step: call.step, seq: call.seq } } } : {}) });
             // The run's Stop ends the cell where it is (`endJs` on abort); the loop's `orStopped` already ends the step without
             // waiting for this answer, so nothing here races it again.
             const r = await cell;
-            noteCell(call?.seq, { realm: "sandbox", wire: r.wire });
+            if (!turnStopped()) noteCell(call?.seq, { realm: "sandbox", wire: r.wire });
             // Scrubbed BEFORE the cut, as one text each: a registered value split by the cut would leave its prefix behind.
             // The loop's `forModel` hook then finds nothing left to cut, so what it would carry is owed here: where each
             // cut landed (`redactions`, SECRET_HANDLES.md "Cuts made inside a tool") and its execution-log record.
