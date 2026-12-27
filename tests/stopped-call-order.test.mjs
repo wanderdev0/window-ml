@@ -77,7 +77,7 @@ test("every write of a delegated call after a wait reads the turn's stop in betw
     assert.ok(names.has("markPythonBridged"), "control: the run's bridge mark is one of them");
     assert.deepEqual(unchecked, {
         "delegateStreams.delete": 1, "hasNavigated =": 1, "namedNav =": 1, addSub: 5, grantRunPython: 1, holdCardFocus: 3, noteCell: 1,
-        noteRunFetchSeq: 1, noteViewAsks: 1, passArrival: 2, recordRunLog: 3, takePyFacts: 1,
+        noteRunFetchSeq: 1, passArrival: 2, recordRunLog: 3, takePyFacts: 1,
     });
 });
 
