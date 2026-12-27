@@ -503,7 +503,8 @@ export interface ExportStep {
      * per turn. That is what a run COST; it is not the count of distinct tokens.
      */
     usage?: TokenUsage;
-    /** Tokens spent by delegated sub-calls made DURING this step. */
+    /** Tokens spent by delegated sub-calls in the run SO FAR, this step's included: a tally, not this step's part. Adding
+     *  the steps' figures counts a sub-call once for every step after it; `session.totals.subcallTokens` is the total. */
     subUsage?: SubcallUsage;
 }
 
