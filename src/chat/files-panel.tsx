@@ -418,7 +418,7 @@ function Level({ dirs, path, onToggle, onMore, notes, readonly = false, menuFor,
 export interface FilesNav { canBack: boolean; canForward: boolean; onBack: () => void; onForward: () => void }
 
 /** The panel's body for one mode: the path bar, then the tree, or the list or grid of `cwd`. It holds which rows are selected. */
-function FilesBody({ onSort, dirs, mode, cwd, mount, roots, onMount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing, thumbs, target, note, onPreview, scope = "", initial, acts }: {
+function FilesBody({ onSort, dirs, mode, cwd, mount, roots, onMount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing, thumbs, target, note, onPreview, scope = "", initial, acts, request = 0, onAct }: {
     /** rename, move, delete and the drag of rows; absent, rows have none of them */
     acts?: FileActs;
     /** what the selection belongs to: the session. Another one starts with nothing selected. */
@@ -426,6 +426,10 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, roots, onMount, onMode, nav
     /** rows selected at first, by key (the gallery's) */
     initial?: readonly string[];
     onPreview?: (path: string, entry: FileListEntry) => void; thumbs?: ThumbSource; target?: string; note?: ComponentChildren;
+    /** which "go to" `target` answers: a later one for the same path is brought into view and focused again */
+    request?: number;
+    /** the person acted on the selection or the empty space, which ends the "go to" mark */
+    onAct?: () => void;
     onSort?: (sort: ListSort) => void;
     dirs: ReadonlyMap<string, DirState>; mode: FilesMode; cwd: string; mount?: string; roots?: readonly string[]; onMount?: (mount: string | undefined) => void; onMode?: (m: FilesMode) => void; nav?: FilesNav;
     onGo?: (path: string, typed?: boolean) => Promise<string | null>; onOpen?: (path: string, stored: string | null) => void; onUp?: () => void;
@@ -446,7 +450,7 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, roots, onMount, onMode, nav
             ...(keys.length === 1 && offers[0]!.download ? { download: () => acts.download(keys[0]!, mode === "tree") } : {}),
         };
     };
-    const sel = useFilesSelection(body, scope, mode === "grid", initial, actsFor);
+    const sel = useFilesSelection(body, scope, mode === "grid", initial, actsFor, onAct);
     useLayoutEffect(() => { acts?.selectionChanged(); }, [sel.selected]);
     // A finger holds a row to select it, so rows are draggable only for a pointer that is not one.
     const fine = !globalThis.matchMedia?.("(pointer: coarse)").matches;
@@ -486,14 +490,15 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, roots, onMount, onMode, nav
     const bar = sel.selected.size ? actsFor([...sel.selected].sort()) : {};
     // A folder on disk is read-only as a whole, which the menu that picks it says: its rows carry no padlock each.
     const view = { d: dirs.get(cwd), path: cwd, readonly: !!mount, onOpen: onOpen ?? (() => undefined), onMore, menuFor, thumbs, target, onPreview, selected: sel.selected, extras };
-    const seen = useRef<string | undefined>(undefined);   // state: plumbing (the target already scrolled to and focused)
+    const seen = useRef<string | undefined>(undefined);   // state: plumbing (the "go to" already scrolled to and focused)
     // A "go to" row is brought into view and focused once, when it is first drawn, in whichever view shows it.
     useEffect(() => {
         if (target === undefined) { seen.current = undefined; return; }
-        if (seen.current === target) return;
+        const asked = `${request} ${target}`;
+        if (seen.current === asked) return;
         const el = body.current?.querySelector<HTMLElement>(".fp-target");
         if (!el) return;
-        seen.current = target;
+        seen.current = asked;
         el.scrollIntoView?.({ block: "nearest" });
         el.focus?.();
     });
@@ -545,7 +550,11 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, roots, onMount, onMode, nav
  * @gallery a drop target {"mode": "list", "cwd": "agent", "manage": true, "dropOn": "agent/plots", "selected": ["agent/out.json"], "dirs": {"": {"entries": [{"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}], "detail": true}, "agent": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}], "detail": true}}}
  * @gallery grid selection {"mode": "grid", "cwd": "agent", "selected": ["agent/plots", "agent/out.json"], "dirs": {"": {"entries": [{"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}]}, "agent": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "run.py", "kind": "file", "size": 900, "mtimeMs": 1795100060000, "hidden": false, "readonly": false}]}}}
  */
-export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, roots, onMount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, thumbs, target, note, onPreview, scope, selected, acts, manage, renaming, dropOn, onSort }: {
+export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, roots, onMount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, thumbs, target, note, onPreview, scope, selected, acts, manage, renaming, dropOn, onSort, request, onAct }: {
+    /** which "go to" `target` answers */
+    request?: number;
+    /** the person acted on the selection or the empty space */
+    onAct?: () => void;
     /** rename, move, delete and the drag of rows */
     acts?: FileActs;
     /** draw the actions with nothing behind them, with this row renamed or this folder under a drag (the gallery's) */
@@ -585,7 +594,7 @@ export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, roots, on
     const map: ReadonlyMap<string, DirState> = new Map(Object.entries(dirs).map(([k, v]) => [k, { loading: false, ...v } as DirState]));
     return <FilesBody dirs={map} mode={mode} cwd={cwd} mount={mount} roots={roots} onMount={onMount} onMode={onMode} nav={nav} onGo={onGo} onOpen={onOpen} onUp={onUp} complete={complete} onPathEnd={onPathEnd} scope={scope} initial={selected} onSort={onSort}
         acts={acts ?? (manage ? inertActs({ renaming: renaming ?? null, dropOn: dropOn ?? null }) : undefined)}
-        onToggle={onToggle ?? (() => undefined)} onMore={onMore ?? (() => undefined)} menuFor={menuFor} thumbs={thumbs} target={target} note={note} onPreview={onPreview} />;
+        onToggle={onToggle ?? (() => undefined)} onMore={onMore ?? (() => undefined)} menuFor={menuFor} thumbs={thumbs} target={target} request={request} onAct={onAct} note={note} onPreview={onPreview} />;
 }
 
 /** Where the view is: a mount (absent is the `/files/` shelf, else a folder on disk by name) and a shown path inside it. */
@@ -633,7 +642,8 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     const tree = useMemo(() => new FilesTree(store, sessionKey, loc.mount), [store, sessionKey, loc.mount, renewal]);
     const probe = useMemo(() => new FilesTree(store, sessionKey, loc.mount), [store, sessionKey, loc.mount, renewal]);
     const roots = store.filesRoots.value.get(sessionKey);
-    const [target, setTarget] = useState<string | undefined>(undefined);   // state: ui (the shown path a "go to" marks; none until one is asked for)
+    const [target, setTarget] = useState<string | undefined>(undefined);   // state: ui (the shown path a "go to" marks, until the person acts in the panel)
+    const [request, setRequest] = useState(0);   // state: ui (how many "go to"s have marked a row, so the same path is focused again)
     const [note, setNote] = useState<string | null>(null);   // state: ui (why a "go to" marked nothing, under the path bar)
     const [gone, setGone] = useState<string | null>(null);   // state: ui (the folder on disk that was shown and is listed no more, said under the path bar)
     const restore = useRef<{ open: readonly string[] } | null>(null);   // state: plumbing (the folders to open again in the tree that replaces a renewed root's)
@@ -757,6 +767,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
             const same = (d?.entries ?? []).filter((e) => e.name === name);
             if (same.length === 1) {
                 setTarget(path);
+                setRequest((n) => n + 1);
                 if (previewOn() && canPreview(same[0]!, false)) openFilePreview(sessionKey, path, rowLabel(same[0]!));
             }
             else setNote(same.length ? GO_TO_SENTENCE.shared(name) : d?.error ?? GO_TO_SENTENCE.missing(name));
@@ -810,7 +821,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     return <>
         <FilesPanelView scope={loc.mount ? `${sessionKey}\u0000${loc.mount}\u0000${renewal}` : sessionKey} dirs={Object.fromEntries(tree.dirs.value)} mode={mode} mount={loc.mount} roots={roots} onMount={chooseMount} onMode={setFilesMode} nav={nav} cwd={cwd} onGo={(p, typed) => go(p, undefined, typed)} complete={complete} onPathEnd={() => probe.clear()}
             onOpen={(p, stored) => { tree.open(p, stored); setCwd(p); }} onUp={() => setCwd(parentOf(cwd))}
-            onToggle={onToggle} onMore={(p) => tree.more(p)} menuFor={menuFor} thumbs={tree.thumbs} target={target} note={gone !== null ? <><Name text={gone} /> is not available now</> : note} onPreview={onPreview} acts={acts} onSort={setListSort} />
+            onToggle={onToggle} onMore={(p) => tree.more(p)} menuFor={menuFor} thumbs={tree.thumbs} target={target} request={request} onAct={() => setTarget(undefined)} note={gone !== null ? <><Name text={gone} /> is not available now</> : note} onPreview={onPreview} acts={acts} onSort={setListSort} />
         <FileShowConfirm />
         {dialogs}
     </>;

@@ -172,6 +172,28 @@ test("output over the cap keeps the live view's text and its time marks, and its
     R._setRegistryForTest([]);
 });
 
+test("output a little over the cap keeps the start and the latest lines of what was printed, cut where the live view cut them", async () => {
+    // guards: with nothing missing between the two parts, the tail keeps its whole share of the cap
+    R._setRegistryForTest([{ name: "DB", value: VALUE }]);
+    for (const over of [1, 500, 3000, 6500]) {
+        const text = Array.from({ length: 3000 }, (_, i) => `row ${i}\n`).join("").slice(0, 11999 + over) + "\n";   // ends a line: an end that could begin a secret is held back
+        const { done: [step], emits } = await stopped({ chunks: [text], tool: "python_exec", keepOutput: (p) => S.forKeptOutput(p) });
+        assert.equal(step.streamOutput, emits.find((e) => e.streamOutput != null && !e.result).streamOutput, `${over} over`);
+        assert.ok(step.streamOutput.length > 11900, `${over} over: ${step.streamOutput.length} kept`);
+        assert.equal(wholeOf(step.streamOutput), text.length);
+    }
+    // The config's own key in both kept parts, clear of both cuts (one across a cut would move it): the same cuts, and
+    // the key masked on the step, since the live view masks registered values only.
+    const key = "sk-config-key-0123456789", rows = Array.from({ length: 1500 }, (_, i) => `row ${i}\n`);
+    rows.splice(3, 0, `key ${key}\n`); rows.splice(-3, 0, `key ${key}\n`);
+    const { done: [step], emits } = await stopped({ chunks: [rows.join("")], tool: "python_exec", keepOutput: (p) => S.forKeptOutput(p) });
+    const view = emits.find((e) => e.streamOutput != null && !e.result).streamOutput;
+    assert.equal(view.split(key).length, 3, "control: the view holds the key twice");
+    assert.match(view, /dropped here/);
+    assert.equal(step.streamOutput, view.replaceAll(key, "[API key]"));
+    R._setRegistryForTest([]);
+});
+
 test("a text the mask changed carries no time marks, whose offsets were the unmasked text's", async () => {
     R._setRegistryForTest([{ name: "DB", value: VALUE }]);
     const marks = async (chunks) => (await stopped({ chunks, tool: "python_exec", keepOutput: (p) => S.forKeptOutput(p) })).done[0];

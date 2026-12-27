@@ -40,7 +40,7 @@ import {
     openCtxMenu, ClickableImg, Code, panelCodeLinks, CopyBtn, SheetChip, inlineText, stepKey, cursorTipOn, cursorTipPlain, PointerChip, TipText,
     highlightToken, highlightEl, clearHighlight, tokenHover, pickedHover,
 } from "../ui-kit";
-import { displaySource } from "../code-block";
+import { displaySource, lnoWidth } from "../code-block";
 import { outputLinks, hasOutputLink, outputLinkTip } from "../output-links";
 import { DiffLines, SplitLines } from "../code-diff";
 import { SurfaceText, useSurfaceText, VisibleText } from "../visible-text";
@@ -966,7 +966,7 @@ export function PlainOutput({ text, cuts, visible }: { text: string; cuts?: unkn
     const lines = text.split("\n");
     if (!codeLineNumbers.value || !text.replace(/\n+$/, "").includes("\n"))
         return <pre class="code"><code class="hljs">{lines.flatMap((l, i) => [i ? "\n" : "", <LinkedLine key={i} line={l} visible={visible} />])}</code></pre>;
-    return <pre class="code numbered"><code class="hljs">{lines.map((l, i) =>
+    return <pre class="code numbered"><code class="hljs" style={lnoWidth(lines.length)}>{lines.map((l, i) =>
         <span class="cline" key={i}><span class="lno">{i + 1}</span><span class="lcode"><LinkedLine line={l} visible={visible} />{l ? "" : " "}</span></span>)}</code></pre>;
 }
 
@@ -995,7 +995,7 @@ function CutOutput({ parts }: { parts: MarkPart[] }) {
         });
     });
     if (!codeLineNumbers.value || lines.length < 2) return <pre class="code"><code class="hljs">{lines.flatMap((l, i) => [i ? "\n" : "", ...l])}</code></pre>;
-    return <pre class="code numbered"><code class="hljs">{lines.map((l, i) =>
+    return <pre class="code numbered"><code class="hljs" style={lnoWidth(lines.length)}>{lines.map((l, i) =>
         <span class="cline" key={i}><span class="lno">{i + 1}</span><span class="lcode">{l}{l.length ? "" : " "}</span></span>)}</code></pre>;
 }
 
