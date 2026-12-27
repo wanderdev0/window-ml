@@ -34,8 +34,10 @@ import type { SettingChange } from "./sw-change-setting";
  *  (docs/spec/MODEL_SETTINGS.md): an `allow` frees only an ordinary key's change, never a guarded one. `files` is a
  *  hiding rule (POLICIES.md, "Hiding files", ruling 34): its effect is `hide` or `show` and its source a path or a glob,
  *  never a script, so `judgeCall` never evaluates it; `filesHideEntries` reads it. `page` is a tool a page offers a run
- *  (docs/spec/FUNCTION_SURFACE.md): judged on the origin, the tool, its descriptor hash and its arguments, and never freed by the built-in default. */
-export type PolicyConsumer = "fetch" | "sh" | "act" | "setting" | "files" | "page";
+ *  (docs/spec/FUNCTION_SURFACE.md): judged on the origin, the tool, its descriptor hash and its arguments, and never freed by the built-in default.
+ *  `files-edit` is a model's change under `attached/` (docs/spec/FILE_MANAGE.md, "The `files-edit` consumer"): run scope
+ *  only, judged by {@link judgeFilesEdit} and never by `judgeCall`, since it has no card to ask on. */
+export type PolicyConsumer = "fetch" | "sh" | "act" | "setting" | "files" | "page" | "files-edit";
 
 /** Where a policy came from: written by the person, added by answering an approval card, or proposed by the model and
  *  approved by the person on its own card (`propose_policy`). */
@@ -432,7 +434,7 @@ interface DefaultRow { probe: () => { effects: EffectsData }; label: string }
  * `autoApprove`'s `fetch_url` branch (agent-host.ts); for `act`, `judgeAct` (sw-run-host.ts). A branch added there is named here.
  * `sh` has no probe: the free tier frees some of its calls and not others, which is what the built-in words say.
  */
-const DEFAULT_ROWS: Record<Exclude<PolicyConsumer, "files">, DefaultRow | null> = {
+const DEFAULT_ROWS: Record<Exclude<PolicyConsumer, "files" | "files-edit">, DefaultRow | null> = {
     fetch: { probe: () => fetchFacts("https://probe.invalid/"),
         label: "Built-in: a fetch no policy matches asks. These run without asking: the page the run is on and its origin, and an origin you approved in this run. Without your login only: a URL you approved in this run or earlier in the same tab, and this extension's own source when that setting is on." },
     act: { probe: () => actFacts("https://probe.invalid/", "click", { tag: "button", href: null, name: "" }),
@@ -449,6 +451,8 @@ const NEVER_FREE = "(c) => false";
 
 /** What the default row of a consumer says: `ask` with its own words when the built-in default does not free its probe, as {@link judgeCall} answers; else `allow` with the built-in words. */
 function defaultRowOf(consumer: string): { effect: PolicyEffect; label?: string; source?: string } {
+    // Judged by `judgeFilesEdit`, which has no card to ask on: with no rule, a delete is refused.
+    if (consumer === "files-edit") return { effect: "deny", label: "Built-in: a delete under attached/ that no policy matches is refused", source: NEVER_FREE };
     const row = DEFAULT_ROWS[consumer as keyof typeof DEFAULT_ROWS];
     return row && !builtinFrees(row.probe().effects) ? { effect: "ask", label: row.label, source: NEVER_FREE } : { effect: "allow" };
 }
@@ -600,6 +604,50 @@ function judgeAt(runId: string | undefined, consumer: PolicyConsumer, facts: Rec
     if (undescribed) return { decision: undefined, broken, undescribed: { ...undescribed } };
     const gone = lapsedCover(runId, consumer, facts, at);
     return { decision: undefined, broken, ...(gone ? { lapsed: gone } : {}) };
+}
+
+/** What a `files-edit` rule reads about one change under `attached/`; a fact the worker could not resolve is `null`, and no allow holds over one. */
+export type FilesEditFacts = {
+    /** what the change does: `delete` is the one a rule can allow */
+    op: string;
+    /** the file, normalised, below `/files/` */
+    path: string;
+    exists: boolean | null;
+    /** whether the messages the next turn would send name the file */
+    referenced: boolean | null;
+    /** a UTC time in `c.now`'s form, as `lastRead` */
+    attachedAt: string | null;
+    size: number | null;
+    lastRead: string | null;
+};
+
+/**
+ * Judge a model's change under `attached/` over its run's `files-edit` rules (FILE_MANAGE.md, "The `files-edit`
+ * consumer"). There is no card, so nothing here answers "ask": anything but a clean allow, with no `deny`, no `ask` and
+ * no broken one of either on the same call, is a refusal (`decision` "deny", or undefined when no rule spoke).
+ * @param runId the run that makes the change; a rule of another run is never read
+ * @param facts what the worker resolved about the file, now
+ */
+export function judgeFilesEdit(runId: string, facts: FilesEditFacts): PolicyJudgement {
+    // An unread or unreadable store may be missing a deny.
+    if (!loaded || readState === "failed") return { decision: undefined, broken: [] };
+    const at: JudgedAt = { now: policyNow(), read: false };
+    const broken: PolicyJudgement["broken"] = [];
+    let allow: StoredPolicy | undefined, refuse: StoredPolicy | undefined;
+    for (const p of byRun.get(runId) ?? []) {
+        if (p.consumer !== "files-edit" || p.effect === "hide" || p.effect === "show") continue;
+        const r = evalAt(at, p.source, facts, p.effect);
+        if (r.broken) {
+            brokenWhy.set(p.id, r.broken); broken.push({ policy: { ...p }, reason: r.broken });
+            if (p.effect !== "allow") refuse ??= p;
+            continue;
+        }
+        brokenWhy.delete(p.id);
+        if (r.decision === "allow") allow ??= p;
+        else if (r.decision !== undefined) refuse ??= p;
+    }
+    const by = refuse ?? (facts.op === "delete" ? allow : undefined);
+    return { decision: refuse ? "deny" : by && "allow", ...(by ? { by: { ...by } } : {}), broken, ...(at.read ? { now: at.now } : {}) };
 }
 
 /**

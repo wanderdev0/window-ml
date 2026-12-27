@@ -6,14 +6,16 @@ import type { PolicyConsumer, StoredPolicy } from "./sw-policies";
 export const GLOBAL_POLICIES_KEY = "ml_policies_global";
 
 /** Every consumer, for checking what storage held. */
-export const CONSUMERS: ReadonlySet<string> = new Set<PolicyConsumer>(["fetch", "sh", "act", "setting", "files", "page"]);
+export const CONSUMERS: ReadonlySet<string> = new Set<PolicyConsumer>(["fetch", "sh", "act", "setting", "files", "page", "files-edit"]);
 
 /** Keep only well-formed policies of a scope from what storage held; anything else is dropped, never guessed at. */
 export function validList(v: unknown, scope: StoredPolicy["scope"]): StoredPolicy[] {
     if (!Array.isArray(v)) return [];
     return v.filter((p): p is StoredPolicy => !!p && typeof p === "object"
         && typeof p.id === "string" && typeof p.source === "string" && typeof p.label === "string"
-        && effectFits(p.consumer, p.effect) && CONSUMERS.has(p.consumer) && p.scope === scope);
+        && effectFits(p.consumer, p.effect) && CONSUMERS.has(p.consumer) && p.scope === scope
+        // A change under attached/ is granted to one run, never to every run.
+        && !(p.consumer === "files-edit" && scope === "global"));
 }
 
 /** Whether an effect belongs to a consumer: `hide` and `show` to a `files` rule only, `allow`, `deny` and `ask` to the rest. */

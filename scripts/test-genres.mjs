@@ -185,6 +185,7 @@ const GENRES = {
             "files-deleted-path.test.mjs",
             "files-deleted-slot-view.test.mjs",
             "files-dialogs.test.mjs",
+            "files-edit-judge.test.mjs",
             "files-host.test.mjs",
             "files-list-command.test.mjs",
             "files-list-serve.test.mjs",
