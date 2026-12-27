@@ -8078,7 +8078,11 @@ test("search: an offline device is named once something is typed, the others' re
 
 test("search: the only device is offline, and neither \"Nothing matches\" nor \"0 matches\" is drawn", async () => {
     const { page, errors, search, input, empty, label } = await openSearch({ without: ["laptop", "lab-box", "desk-pc"] });
+    // Asked and answered with nothing first: before the query has settled neither sentence could be drawn at all.
+    await setRuntime(page, "old-mac", { online: true });
     await input.fill("zzqq");
+    await expect(empty).toBeVisible();
+    await setRuntime(page, "old-mac", { online: false });
     await expect(search.locator(".chat-search-unasked p")).toHaveText([OFFLINE("Old Mac")]);
     await drawn(page);
     expect([await empty.count(), await label.count()]).toEqual([0, 0]);
