@@ -137,6 +137,23 @@ test("store: a session is `loaded` once its history has arrived, and not before,
     store.dispose();
 });
 
+test("store: a retry forgets that the history had arrived, until the new subscription says so again", async () => {
+    const { fake, store } = world();
+    const key = "laptop:aaaa0001";
+    store.open(key);
+    await flush();
+    assert.equal(store.backfilled.value, key);
+    const events = fake.events.bind(fake), held = [];
+    fake.events = (id, listener, opts) => events(id, (m) => { if (m.type === "backfilled") held.push(() => listener(m)); else listener(m); }, opts);
+    store.retry(key);
+    await flush();
+    assert.equal(store.backfilled.value, null);
+    assert.equal(held.length, 1, "the new one is on its way");
+    held[0]();
+    assert.equal(store.backfilled.value, key);
+    store.dispose();
+});
+
 test("store: a restart that kept history resets the reduced session and rebuilds it from the backfill", async () => {
     const { fake, store } = world();
     store.open("laptop:aaaa0001");

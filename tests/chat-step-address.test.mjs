@@ -187,6 +187,32 @@ test("step address: on touch, with no row selected, a tap on a summary opens its
     assert.equal(location.hash, BASE);
 });
 
+test("step address: in a one-pane window, the back button of a step opened from the tasks page returns to the tasks page", async (t) => {
+    const match = globalThis.matchMedia;
+    globalThis.matchMedia = w.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+    t.after(() => { globalThis.matchMedia = w.matchMedia = match; });
+    // Opened at the list: the page forgets any entry an earlier row left it believing it had pushed.
+    await boot({ hash: "", rows: [task("t1", { step: 3 })] });
+    await quiet();   // the router reads the list's address, before the address changes
+    go("#/tasks");
+    await until(() => rowButton("t1"), "the tasks page");
+    rowButton("t1").click();
+    await until(() => scrolled.includes(3), "the jump");
+    document.querySelector('button.chat-sheet-back[aria-label="Back to sessions"]').click();
+    await until(() => rowButton("t1"), "the tasks page again");
+    assert.equal(location.hash, "#/tasks");
+});
+
+test("step address: a summary in a session's own tasks tab opens the session at that step", async () => {
+    await boot({ hash: `${BASE}/summary/tasks`, rows: [task("t1", { step: 3 })] });
+    await until(() => document.querySelector(".sum-tasks .task-row"), "the tab's row");
+    await until(() => rowButton("t1"), "a summary that can be pressed");
+    rowButton("t1").click();
+    await until(() => scrolled.includes(3), "the jump");
+    assert.equal(location.hash, BASE);
+    sameNode(document.querySelector(".sum-tasks"), null);
+});
+
 // --- a step address a model writes ---
 
 test("step address: a model's link naming a step draws no link, only its words", () => {
@@ -331,6 +357,63 @@ test("step address: with nothing drawn at the limit, the notice is said and the 
     await until(drawn, "the chat");
     await quiet();
     assert.deepEqual([scrolled, jumps.length], [[], 0]);
+});
+
+test("step address: a jump that has happened is not made again when the limit passes", async (t) => {
+    const timers = longTimers(t);
+    const jumps = [];
+    const seen = (e) => jumps.push(e);
+    document.addEventListener("ml-step-jump", seen);
+    t.after(() => document.removeEventListener("ml-step-jump", seen));
+    await boot({ hash: `${BASE}/step/2` });
+    await until(() => scrolled.includes(2), "the jump");
+    timers.pass(WAIT_SILENT_MS);
+    await quiet();
+    assert.equal(jumps.length, 1);
+});
+
+/** From here, a new subscription to the session gets everything but `backfilled`. */
+function withholdBackfilled() {
+    const subscribe = host.events;
+    host.events = (id, fn, o) => subscribe(id, (m) => { if (m.type !== "backfilled") fn(m); }, o);
+}
+/** leave the open session for the other one, so coming back subscribes again */
+async function leave() {
+    go("#/tasks");
+    openSession(`${RT}:${OTHER}`);
+    await until(() => view.value.hash === `${RT}:${OTHER}` && drawn(), "another session");
+}
+
+test("step address: a step the page already holds is gone to without waiting for `backfilled`", async (t) => {
+    await boot({ hash: BASE });
+    await until(drawn, "the chat");
+    await leave();
+    withholdBackfilled();
+    longTimers(t);   // the limit is held, and this row never passes it
+    scrolled.length = 0;
+    go(`${BASE}/step/2`);
+    await until(() => scrolled.includes(2), "the jump, with the limit never passed");
+    assert.equal(store.backfilled.value, null, "`backfilled` was withheld");
+    assert.deepEqual(notices(), []);
+});
+
+test("step address: at the limit with the transcript drawn, a step on an earlier page is paged back to", async (t) => {
+    await boot({ hash: BASE, events: long(HASH, 90), ring: 8 });
+    await until(drawn, "the chat");
+    await until(() => store.earlier.value.get(KEY)?.more, "older pages");
+    await leave();
+    withholdBackfilled();
+    const timers = longTimers(t);
+    scrolled.length = 0;
+    go(`${BASE}/step/3`);
+    await until(() => view.value.hash === KEY && drawn(), "back");
+    await quiet();
+    assert.ok(!sessionMap.get(KEY).steps.some((st) => st.seq === 3), "not held");
+    assert.deepEqual([notices(), scrolled], [[], []], "waiting");
+    timers.pass(WAIT_SILENT_MS);
+    await until(() => scrolled.includes(3) || notices().length, "the jump");
+    assert.deepEqual(notices(), []);
+    assert.ok(stepRow(3).classList.contains("open"));
 });
 
 for (const [what, act] of [
