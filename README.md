@@ -2,7 +2,7 @@
 
 > **Personal Side Experiment — Not a Product, Portfolio, or Research Agenda**
 >
-> This repository is the raw, uninspected output of an unattended LLM code-generation loop (~989,000 lines across 4,267 commits). It started strictly out of consumer annoyance: testing what happens when you point an agent at broken AI chat wrappers and tell it to build something less irritating.
+> This repository is the raw, uninspected output of an unattended LLM code-generation loop (~989,000 lines, the forks' changes included, and 4,267 commits without the forks). It started strictly out of consumer annoyance: testing what happens when you point an agent at broken AI chat wrappers and tell it to build something less irritating.
 >
 > * **No human inspection or maintenance has ever been performed on this code.**
 > * **This is not a software product, engineering portfolio, or my actual research area.** I have no professional interest in browser tooling, sandboxes, or inference plumbing.
@@ -89,7 +89,7 @@ spend ([notebook](notebooks/bench/spend-to-date.ipynb)). Some later sweeps are i
 
 | Question | What was seen | Where |
 | --- | --- | --- |
-| Does a model need separate tools, or is one code executor enough? | It depends on the job. Reading a page: the fetch tool got 15 of 15 in 2.3 steps, code 14 of 15 in 5.0. An exact total: the tool got 0 of 15, code 14 of 15. Given both, the local models opened with the tool in 29 of 30 runs and moved to code when they needed it | [tools into JS](notebooks/bench/tools-into-js.ipynb) |
+| Does a model need separate tools, or is one code executor enough? | It depends on the job. On three local models, reading a page: the fetch tool got 15 of 15 in 2.3 steps, code 14 of 15 in 5.0. An exact total: the tool got 0 of 15, code 14 of 15. Given both, the local models opened with the tool in 29 of 30 runs and moved to code when they needed it | [tools into JS](notebooks/bench/tools-into-js.ipynb) |
 | If every result has a pointer, do models use it? | Some of the time. In 8,299 recorded sessions, of 1,112 pointers to a call's own result, 450 were used (40%). Of 358 minted inside a script, 14 were (4%) | [recorded sessions](docs/spec/SPECIAL_OBJECTS.md) |
 | Can a model say how long its own command will take? | Not well. In 13 runs of a 40 s build a model gave an estimate up front, mostly the same model; the median was 20 s, and 12 of the 13 ran past an estimate. How long the call was allowed to block (5, 15 or 60 s) did not change correctness | [lease sweep](notebooks/bench/sh-lease.ipynb) |
 | How much does one sentence of prompt do? | One sentence moved the share of links put in the right place from 51% to 69% over 160 runs. A shorter prompt left 7 of 11 models unchanged, 1 better and 3 worse at first look | [links](notebooks/bench/links-prompt.ipynb), [cuts](notebooks/bench/prompt-cuts2.ipynb) |
@@ -145,7 +145,7 @@ an inventory of glue, and none of it is the point.
 | Capabilities for secrets | a registry of secrets, encrypted storage, and masking of registered values | the registry is built. A [handle](docs/spec/SECRET_HANDLES.md) an agent can use without reading the secret is not started |
 | A relay that cannot read what it carries | [the hub](docs/spec/RUNTIME_HUB.md), its certificates and sealed commands, [the browser's side](docs/dev/hub-client.md), a connector that publishes a machine's telemetry, and [the phone app](docs/spec/NATIVE_SHELL.md) | built. Pairing the extension still goes through a development page, and there is no real push |
 | A log of what happened | the transcript with what the model actually saw, [exports](docs/dev/export.md), an execution log, a session store, [an SQLite archive](docs/dev/archive.md) and [backups](docs/dev/backup.md) | built. Ranged reads of long sessions are partly built |
-| Scheduling by predicted cost | [the Ollama fork](docs/FORKED-BACKENDS.md): what is loaded where, an event stream, hints about who is waiting, and decode-speed prediction | built. Learned placement is not measured |
+| Scheduling by predicted cost | [the Ollama fork](docs/FORKED-BACKENDS.md): what is loaded where, an event stream, hints about who is waiting, and decode-speed prediction | built. The hints are only recorded so far; placement learned from them is not built |
 
 Permission is also a matter of where a call comes from. A page can use `window.ml` only once its site is approved, and
 the background worker decides that from the sender, never from what the page says ([rules](docs/dev/site-access.md)).
