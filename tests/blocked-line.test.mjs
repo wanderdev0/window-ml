@@ -29,7 +29,7 @@ const { stoppedSiteIn } = await import("../src/ask-site.ts");
 const { sentSiteOf } = await import("../src/ask-values.ts");
 const { onMlStopped } = await import("../src/sw/sw-ml-wire.ts");
 const { openWireClient, wireClient } = await import("../src/sw/ml-wire-serve.ts");
-const { hostAsks, hostTaskAsks, raiseAsk, stepAsks } = await import("../src/sw/sw-asks.ts");
+const { ASK_DEADLINE_MARGIN_MS, hostAsks, hostTaskAsks, raiseAsk, stepAsks } = await import("../src/sw/sw-asks.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 const { detachTask, endTasks } = await import("../src/sw/sw-tasks.ts");
 const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
@@ -149,7 +149,7 @@ function world({ code = CODE, runId = `run-stop-${++n}` } = {}) {
     const note = (at, more = {}, sender = OFFSCREEN) => onMlStopped({ client: w.handle, run: runId, at, ...more }, sender);
     const answer = (approved = true) => { for (const k of [...pendingApprovals.keys()]) if (k.startsWith(`${runId}:`)) resolveApproval(k, { approved, source: "user" }); };
     const close = async () => { answer(false); w.close(); for (const f of un) f(); ctl.abort(); await endTasks(runId); };
-    return { runId, w, steps, tasks, ask, note, answer, close, now: () => stepAsks(runId, SEQ).map((a) => a.at) };
+    return { runId, w, steps, tasks, ask, note, answer, close, stop: () => ctl.abort(), now: () => stepAsks(runId, SEQ).map((a) => a.at) };
 }
 const flush = () => new Promise((r) => setTimeout(r, 5));
 
@@ -266,6 +266,59 @@ test("a second ask of a detached cell waits its turn in silence and comes up at 
         const second = c.tasks.at(-1);
         assert.notEqual(second.id, first);
         assert.deepEqual([second.state, second.at], ["pending", GATHER]);
+    } finally { await c.close(); }
+});
+
+test("a Stop and the time limit take the arrow away with the ask, and a late note brings none back", async () => {
+    for (const [how, state, more, end] of [
+        ["a Stop", "cancelled", {}, (c) => c.stop()],
+        ["the time limit", "timeout", { deadline: { at: Date.now() + ASK_DEADLINE_MARGIN_MS + 60, limitMs: 60_000 } }, () => {}],
+    ]) {
+        const c = world();
+        try {
+            const p = c.ask({ ...SITE, at: null }, more);
+            c.note(GATHER);
+            assert.deepEqual(c.now(), [GATHER], how);
+            end(c);
+            assert.equal((await p).state, state, how);
+            const [last] = c.steps.at(-1).kept;
+            assert.deepEqual([last.state, "at" in last], [state, false], how);
+            const sent = c.steps.length;
+            c.note(SITE);
+            assert.equal(c.steps.length, sent, how);
+        } finally { await c.close(); }
+    }
+});
+
+test("a detached cell that ends while its ask waits takes the arrow with it, the queued ask's too", async () => {
+    const c = world();
+    try {
+        const t = detach(c); t.mark();
+        const task = { id: t.id, arrivedAt: Date.now() };
+        const first = c.ask({ ...SITE, at: null }, { task }), queued = c.ask({ ...SITE, at: null }, { task });
+        await flush();
+        c.note(GATHER);
+        assert.deepEqual(c.tasks.at(-1).at, GATHER);
+        await endTasks(c.runId);
+        assert.deepEqual([(await first).state, (await queued).state], ["ended", "ended"]);
+        await flush();
+        const last = new Map(c.tasks.map((a) => [a.id, a]));
+        assert.equal(last.size, 2);
+        for (const a of last.values()) assert.deepEqual([a.state, "at" in a], ["ended", false]);
+        const sent = c.tasks.length;
+        c.note(SITE);
+        assert.equal(c.tasks.length, sent);
+    } finally { await c.close(); }
+});
+
+test("the limit: a cell can say it is stopped at another `await` of its own code, and the arrow alone moves", async () => {
+    const c = world();
+    try {
+        void c.ask({ ...SITE, at: null });
+        const { at: _at, ...before } = c.steps.at(-1).kept[0];
+        c.note(GATHER);
+        const { at, ...after } = c.steps.at(-1).kept[0];
+        assert.deepEqual([at, after], [GATHER, before]);
     } finally { await c.close(); }
 });
 
