@@ -755,6 +755,8 @@ const GENRES = {
         "python-dialect-library.test.mjs",
         "python-dialect-out-args.test.mjs",
         "python-dialect-str-kind.test.mjs",
+        "python-dialect-timestamp.test.mjs",
+        "python-dialect-value-entry.test.mjs",
         "python-dialect-vectors-wasm.test.mjs",
         "python-dialect-vocab.test.mjs",
         "python-inside-drawn.test.mjs",
