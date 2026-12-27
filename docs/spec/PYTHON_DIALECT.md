@@ -193,8 +193,9 @@ breaker, so the wall-clock kill stays as the backstop behind the budget.
 **A method of a built-in type is admitted unless it does one of three things** (Plan A, 2026-12-26): it reaches past its
 arguments (reads attributes by names held in a string, or looks a name up in a registry), it builds a result nothing bounds
 before it is built, or it writes a value the cell does not own. This holds for `str`, `bytes`, `list`, `tuple`, `dict`, `set`,
-`frozenset`, `range`, `int`, `float`, `complex` and `bool`. The names are `SCAN_METHODS` and `FIXED_METHODS`
-(`src/python/python-dialect-scan.ts`); `tests/python-dialect-methods.test.mjs` reads every public name off the shipped core,
+`frozenset`, `range`, `int`, `float`, `complex` and `bool`. Those three things are how a name is sorted, not what the gate
+evaluates: it reads two lists, `SCAN_METHODS` and `FIXED_METHODS` (`src/python/python-dialect-scan.ts`), and a name on
+neither asks. (`list.sort` is on neither: the core admits it, with a check of its own.) `tests/python-dialect-methods.test.mjs` reads every public name off the shipped core,
 so a method a later Python adds fails there until someone sorts it.
 
 - Left out: `str.format` and `format_map` (names inside a string); `maketrans` and `translate` (a table whose values may be of

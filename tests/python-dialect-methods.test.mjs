@@ -76,6 +76,16 @@ row("every left-out name asks, off a value and off its type; bytearray gives non
     assert.notEqual((await cell('bytearray(b"a").append(1)', ns)).ask, "");
 });
 
+row("a name on neither list asks on every type, whether the type has it or not", async () => {
+    const ns = await space();
+    for (const type of Object.keys(VALUE))
+        for (const name of ["no_such_method", "__reduce__", "__getattribute__"]) {
+            assert.ok(![...SCAN_METHODS[type], ...FIXED_METHODS[type]].includes(name));
+            const r = await cell(`x = ${VALUE[type]}\ny = x.${name}\ndel y`, ns);
+            assert.match(r.ask, new RegExp(`'?${name}'?`), `${type}.${name}: ${JSON.stringify(r)}`);
+        }
+});
+
 // --- the same answer as Python ---
 
 const TEXTS = ["", "a", "abcABC 12", "  a\tb\nc  ", "x-ba-ab-x", "\u00df\u0130\u01c5 \u0663", "\u{10400}a", "ab,".repeat(400), "\udc80"];
