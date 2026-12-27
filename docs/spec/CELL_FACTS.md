@@ -111,6 +111,38 @@ page-realm cell that trips is `inside` with no `stopped`, so the page-realm `ins
   to `steps.used`; two red-team rows: a worker-realm cell cannot write or forge its own `cell` object (the recorder
   runs outside the cell's realm), and a page forging the page leg's answer changes no recorded field.
 
+### The names a cell set, for the jump to a definition
+
+For the panel's jump from a name to the cell that set it, the Python worker compares the run's kept namespace before and
+after each cell (`src/python/name-record.ts`): `{ set, gone, others?, cut?, unsure? }`. It is not part of the `cell`
+object above, and today it stops at the offscreen document: no step, export, page or model is handed it.
+
+- **What it is.** `set` lists the names that are new or hold another object; `gone` the names the cell removed. Objects
+  are compared by identity, so a name set again to the same object (`x = x`, a small integer set to itself) is not listed, and a
+  change inside an object (`xs.append(1)`) is not either. Names that start with `_`, and `result`, are never listed.
+- **Absent means unknown**: a cell the dialect refused to run without asking (its approved run, if there is one, has its
+  own record), a call of no run, a cell whose worker was killed, and a namespace of more than 20,000 names have none. It
+  is never partial without saying so: at most 128 names and 4,096 characters, no name over 120 characters, the rest
+  counted in `cut`.
+- **Names from the source only.** A changed name that does not occur in the cell's source as a word (`globals()[k] = v`)
+  is counted in `others` and never written down, so a name built from data is not recorded.
+- **`unsure`**: the namespace changed between the last cell's end and this one's start, so a change may not be this
+  cell's own.
+- **Display only.** Approved code can falsify it: it can reach the interpreter's own machinery, and a time or an order a
+  cell reports about itself can be forged the same way. No decision reads it, whoever stores it checks its shape again,
+  and `ns` and `order` (which namespace, which cell in it) are stamped by the offscreen document, never by the worker.
+- **It changes nothing of the cell.** It runs no code of a value or a key (only `id()`, and a key only once its type is
+  exactly `str`), keeps numbers and never the objects, and is in no namespace a cell has by name.
+- **What the reader does with it** (`src/sidebar/code/py-definitions.ts`). It says "sure" for one site only, and says the
+  list may not be whole where the source and the records cannot decide: a cell, or an earlier one, that names `exec`,
+  `eval`, `globals`, `locals`, `vars`, `__globals__`, `f_globals` or `f_locals` (as a name, an attribute, an import or a
+  word in a string); a name no record holds; and a name an earlier cell set that the setup binds again before each cell
+  (`np`, `pd`; `img` when the cell has an image). A word put together at run time (`"__glo" + "bals__"`) is not seen.
+- **Beside VS Code and Jupyter.** VS Code answers from the source: its language server (Pylance, on the static checker
+  Pyright) chains the notebook's cells and runs none. Jupyter's variable inspector, a JupyterLab extension, lists what the
+  kernel's namespace holds now, not which cell set it. A model runs a cell again, out of order or refused, so this records
+  what each run set, and the source says where in the cell.
+
 ## Half 2: the offline classifier
 
 **Built** (taxonomy 1; this table and `labels.json` agree): [notebooks/cell-labels/](../../notebooks/cell-labels/README.md), first used in

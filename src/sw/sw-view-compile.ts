@@ -16,6 +16,7 @@ import { UI_OUT_CAP } from "../contract/contract-chat";
 import { checkTemplate } from "../view/view-compile";
 import { checkAgainst } from "../view/view-value";
 import { errorLine } from "../view/view-outline";
+import { RENDER_TABLE_ROWS } from "../table/table-data";
 import { bindTable, tableTotals, viewTooWide, VIEW_MAX_COLUMNS, type Totals } from "../view/view-table";
 import { VIEW_MAX_CHARS, VIEW_MAX_ERRORS, type ViewError } from "../view/view-node";
 import type { ViewCompileResult, ViewCompiled, ViewNotCompiled, ViewRecord } from "../contract/contract-view";
@@ -55,6 +56,19 @@ async function keptName(written: unknown, name: string | undefined, held: HeldVa
 
 /** Why a compile is withheld when the registered secrets cannot be read. */
 export const VIEW_FORMS_UNREADABLE = "the registered secrets could not be read, so this compile is withheld";
+
+/** Thrown by {@link refuseLongValue}: a stored text whose size alone says it is past what a view binds. */
+class StoredTooLong extends Error {}
+
+/**
+ * The size check of a stored text's read for a compile, made on its byte count BEFORE any of it is read: a UTF-16 unit is at
+ * most three bytes of UTF-8, so a text over `3 × UI_OUT_CAP` bytes is over `UI_OUT_CAP` characters whatever it holds.
+ * @param {number} bytes The stored value's size.
+ * @returns {void} Throws for one that is certainly too long, which {@link resolveHandle} answers with `viewTooLong`.
+ */
+export function refuseLongValue(bytes: number): void {
+    if (bytes > 3 * UI_OUT_CAP) throw new StoredTooLong();
+}
 
 const HANDLE = /^@tool:(\S+)$/;
 
@@ -110,7 +124,7 @@ export async function resolveHandle(handle: string, held: HeldValues): Promise<{
     let text: string;
     if (p.value) {
         try { text = await held.readStored(p.value); }
-        catch { return { error: unknownHandle(handle) }; }
+        catch (e) { return { error: e instanceof StoredTooLong ? viewTooLong(handle) : unknownHandle(handle) }; }
     // Without the notes written to the model alone, as the embed draws it: compile and draw read one text.
     } else text = withoutModelNotes(p.full ?? p.out);
     // Past the panel's copy (UI_OUT_CAP), the embed would have no whole value to draw against.
@@ -120,6 +134,26 @@ export async function resolveHandle(handle: string, held: HeldValues): Promise<{
     // The parser's message quotes the text it stopped at, which is the value: it is not passed on.
     catch { return { error: `${handle} does not hold one whole JSON value (its result was cut, or it is not JSON)` }; }
     return faked(handle, value, held);
+}
+
+/**
+ * How many characters of value a compile over a handle reads at most, known before anything is read: what a read-only survey
+ * is charged (`VIEW_STEPS_PER_TEMPLATE_CHAR`'s neighbour in readonly-exec/policy.ts). A stored whole counts as the longest a view binds.
+ * @param {string} handle The handle as the run wrote it.
+ * @param {HeldValues} held The run's own pointers.
+ * @returns {number} The characters; 0 for a handle the run does not hold or a kind no view binds.
+ */
+export function boundSize(handle: string, held: HeldValues): number {
+    const m = HANDLE.exec(handle);
+    const p = m && isTokenShape(m[1]) ? held.pointer(m[1]) : null;
+    if (!p) return 0;
+    if (p.kind === "table" && p.table) {
+        if (p.table.columns.length > VIEW_MAX_COLUMNS) return 0;
+        let n = 0;
+        for (const r of p.table.rows.slice(0, RENDER_TABLE_ROWS)) for (const c of r) n += typeof c === "string" ? c.length + 1 : 8;
+        return n;
+    }
+    return p.kind !== "json" ? 0 : p.value ? UI_OUT_CAP : Math.min((p.full ?? p.out).length, UI_OUT_CAP);
 }
 
 /** The value as the compile reads it: faked as code reads a pointer (ruling 133), keys and column names included, before
