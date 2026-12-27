@@ -1309,6 +1309,43 @@ test("the pointer chip joins the footer line when there is one, and keeps its ow
     await page.close();
 });
 
+test("at a phone's width the pointer chip lies on no part of a cold start's run time @mobile", async () => {
+    const hash = "f0110415", key = `laptop:${hash}`;
+    const { page, errors } = await open(PHONE, "", { "view.groupAll": false }, true);
+    await page.evaluate(([k, h]) => globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Cold start" }), [key, hash]);
+    const emit = (e) => page.evaluate(([k, h, ev]) => globalThis.__chatFake.emit(k, { id: h, ts: Date.now(), save: true, session: { hash: h, turn: 0 }, ...ev }), [key, hash, e]);
+    await emit({ kind: "agent", task: "Cold start", model: "fake", maxSteps: 10 });
+    await emit({ kind: "agent-step", step: 1, seq: 1, tool: "python_exec", token: "c15a59e", arguments: { code: "1" }, result: "1", toolMs: 5500, remoteMs: { durationMs: 30, bootMs: 3900 }, renderIn: { type: "python-in", mode: "script", code: "1" }, renderOut: { type: "python-out", value: "1" } });
+    await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+    await page.locator(".astreak-head, .astep-head").first().waitFor();
+    for (const head of await page.locator(".astreak:not(.open) > .astreak-head").all()) await head.click();
+    const step = page.locator('.astep.tool[data-astep-seq="1"]');
+    if (!/\bopen\b/.test(await step.getAttribute("class"))) await step.locator(".astep-head").click();
+    await expect(step.locator(".astep-token .tok-chip")).toBeVisible();
+    // Each drawn box of the line's words: clear of the chip, and itself what is drawn at its middle.
+    const bad = () => step.evaluate((s) => {
+        const line = s.querySelector(".r-ranfor");
+        line.scrollIntoView({ block: "center" });
+        const range = document.createRange(), walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT), hit = [];
+        const at = s.querySelector(".astep-token .tok-chip").getBoundingClientRect();
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+            if (!n.textContent.trim()) continue;
+            range.selectNodeContents(n);
+            for (const r of range.getClientRects()) {
+                if (r.left < at.right && r.right > at.left && r.top < at.bottom && r.bottom > at.top) hit.push(`under the chip: ${n.textContent}`);
+                if (!line.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) hit.push(`not drawn: ${n.textContent}`);
+            }
+        }
+        return hit;
+    });
+    for (const width of [390, 340]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect.poll(bad, { message: `${width}px` }).toEqual([]);
+    }
+    expect(errors).toEqual([]);
+    await page.context().close();
+});
+
 test("desktop: a picker inside a dialog opens against its own pill, not somewhere else on the page", async () => {
     // The pickers place their popovers in VIEWPORT coordinates (position: fixed). Any ancestor with a transform —
     // including the identity one an `animation-fill-mode: both` leaves behind after a dialog's entrance — becomes
