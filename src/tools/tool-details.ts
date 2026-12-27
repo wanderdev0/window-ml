@@ -64,14 +64,25 @@ const EXEC_NAMES_DETAILS =
 /** A text on exec as a run the worker drives reads it: the two passages on `state` say that names persist instead. */
 const namesFor = (text: string): string => text.replace(EXEC_STATE, () => EXEC_NAMES).replace(EXEC_STATE_DETAILS, () => EXEC_NAMES_DETAILS);
 
+/** compile_view's details on the Python spelling, after the exec's: only in a run whose cells have the member. */
+const VIEW_FROM_CELL = "From python_exec, ml.view.compile(template, \"@tool:<id>\", name=\"hotel-list\") does the same, with no await. " +
+    "The template is a plain string, not an f-string: Python would read its braces.";
+
+/** compile_view's text as a run the worker drives reads it: with {@link VIEW_FROM_CELL} when the run has `python_exec`. */
+const viewFor = (text: string, python: boolean): string => python ? `${text}\n\n${VIEW_FROM_CELL}` : text;
+
 /**
  * A run's tool definitions with exec's text on `state` replaced by the one on names that persist. Only a run the worker
- * drives keeps names, so a page-built run reads the text on `state` until the worker takes it over.
+ * drives keeps names, so a page-built run reads the text on `state` until the worker takes it over. compile_view's details,
+ * where the description holds them, gain the Python spelling on the same condition.
  * @param tools the run's tool definitions, as the model is sent them
  * @returns the same list, exec's description changed (a copy; the input is not changed)
  */
 export function withJsNames<T extends { name: string; description: string }>(tools: T[]): T[] {
-    return tools.map((t) => (t.name === "exec" ? { ...t, description: namesFor(t.description) } : t));
+    // compile_view's details are in its description only in a run without agent_api_docs (withToolDetails).
+    const python = tools.some((t) => t.name === "python_exec");
+    return tools.map((t) => t.name === "exec" ? { ...t, description: namesFor(t.description) }
+        : t.name === "compile_view" && t.description.includes(TOOL_DETAILS.compile_view) ? { ...t, description: viewFor(t.description, python) } : t);
 }
 
 /** `exec`'s short form: what to reach for and when; the mechanics are {@link TOOL_DETAILS}.exec. */
@@ -350,6 +361,6 @@ export function withToolDetails(toolset: MlTool[]): MlTool[] {
 export function toolDetailsSection(name: string, hasTool: (n: string) => boolean, jsNames = false): string {
     const have = Object.keys(TOOL_DETAILS).filter((n) => hasTool(n));
     const body = have.includes(name) ? TOOL_DETAILS[name] : undefined;
-    if (body) return `## Tool reference: \`${name}\`\n\n${jsNames ? namesFor(body) : body}`;
+    if (body) return `## Tool reference: \`${name}\`\n\n${!jsNames ? body : name === "compile_view" ? viewFor(body, hasTool("python_exec")) : namesFor(body)}`;
     return `No tool reference for \`${name}\`.${have.length ? ` These tools have one: ${have.map((n) => `\`${n}\``).join(", ")}.` : ""}`;
 }

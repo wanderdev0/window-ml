@@ -8,6 +8,13 @@
  *  `false` for one that is no text), or `refused`, which of the two refusals made before the worker is asked. */
 export type ViewCall = { args: [template: string, handle: string | null, name?: string | false] } | { refused: "viewTemplate" | "viewOneHandle" };
 
+/** The two refusals a python_exec cell reads in its own words, by the key an exec's have (`ISO_REFUSED`, sw/iso-channel.ts):
+ *  a call that names no handle, and one whose template is no text. Any other refusal reads the same in both languages. */
+export const VIEW_CELL_REFUSED = {
+    viewHandle: "ml.view.compile: name the output by its handle, the string \"@tool:<id>\", never the data itself. Return the data as JSON from one cell, then compile in a later cell with that cell's @tool:<id>.",
+    viewTemplate: "ml.view.compile: the template is one string, for example \"({ data }) => <Text>{data.name}</Text>\", and the handle comes second, \"@tool:<id>\".",
+} as const;
+
 /**
  * Read one call. `(template, handle, { name })`, or one object holding compile_view's own arguments `{ template, tokens,
  * name }` (`token` and `data` name the handle too); the handle is its string, a result object's own `token` field, or a list

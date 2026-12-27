@@ -7,6 +7,9 @@ import { wireRun, wireCall, plain, DATA_URL, OFFSCREEN } from "./ml-wire-harness
 import { STEP_BUDGET, VIEW_COMPILE_STEPS, VIEW_STEPS_PER_TEMPLATE_CHAR, VIEW_SURVEY_CALLS } from "../src/readonly-exec/limits.ts";
 import { VIEW_MAX_CHARS } from "../src/view/view-node.ts";
 import { ISO_REFUSED } from "../src/sw/iso-channel.ts";
+import { VIEW_CELL_REFUSED } from "../src/view/view-call.ts";
+import { viewCallSteps } from "../src/readonly-exec/policy.ts";
+import { viewMemberFor } from "../src/sw/sw-ml-view.ts";
 
 const { findViewRecord } = await import("../src/view/view-embed.ts");
 
@@ -88,12 +91,14 @@ test("a cell that detached: its compiles are answered, and its step keeps none, 
 
 // --- refusals, the count and the price ---
 
-test("a call with no handle, two handles or no template is refused in an exec's own words", T, async () => {
+test("a call with no handle or no template is refused in Python's words, one with two handles in an exec's, the name in each once", T, async () => {
     const got = [];
     const r = await cellRun(async (compile, { handle }) => {
         for (const a of [[TPL], [TPL, { rows: [] }], [TPL, [handle, handle]], [7, handle]]) got.push((await compile(...a)).error);
     });
-    assert.deepEqual(got.map((e) => e?.message), [`ml.view.compile: ${ISO_REFUSED.viewHandle}`, `ml.view.compile: ${ISO_REFUSED.viewHandle}`, ISO_REFUSED.viewOneHandle, ISO_REFUSED.viewTemplate]);
+    assert.deepEqual(got.map((e) => e?.message), [VIEW_CELL_REFUSED.viewHandle, VIEW_CELL_REFUSED.viewHandle, ISO_REFUSED.viewOneHandle, VIEW_CELL_REFUSED.viewTemplate]);
+    assert.deepEqual(got.map((e) => e?.code), ["BadRequest", "BadRequest", "BadRequest", "BadRequest"]);
+    for (const e of got) assert.equal(e.message.split("ml.view.compile").length, 2, e.message);
     assert.deepEqual(viewsOf(r), []);
 });
 
@@ -128,7 +133,37 @@ test("on a tab covered by privacy mode nothing is compiled", T, async () => {
     assert.deepEqual(viewsOf(r), []);
 });
 
+test("a call the budget cannot pay for is never compiled, and a refused call costs a compile without its template", async () => {
+    let compiles = 0;
+    const host = { compile: async () => { compiles++; return {}; }, size: () => 0, refusals: ISO_REFUSED, notAwaited: "" };
+    const call = (charge) => viewMemberFor({ run: "r", realm: "full", views: { host, calls: 0 } }, charge).run(TPL, "@tool:a1b2c3d");
+    await assert.rejects(call(() => { throw new Error("no budget"); }), /no budget/);
+    assert.equal(compiles, 0);
+    await call(() => {});
+    assert.equal(compiles, 1, "control: a paid call compiles");
+    assert.equal(viewCallSteps({ refused: "viewTemplate" }, host), VIEW_COMPILE_STEPS);
+});
+
+// --- a failure the cell does not show ---
+
+for (const inside of [true, false]) test(`a cell ${inside ? "inside the dialect" : "the person approved"} that drops a failed compile's answer is told in its result; one that prints it is not`, T, async () => {
+    const bad = "({ data }) => <Text>{data.nope}</Text>";
+    let error;
+    const run = (value) => cellRun(async (compile, { handle }) => { error = (await compile(bad, handle)).value.errors[0].text; }, { inside, pyAnswer: () => ({ ok: true, value: value(), stdout: "" }) });
+    const dropped = String((await run(() => "made it")).steps[0].result), line = dropped.split("\n").at(-1);
+    assert.match(dropped, /made it/);
+    assert.ok(line.startsWith("(An ml.view.compile call in this cell did not compile and made no view: L1:") && line.includes(error.replace(/\.$/, "")), line);
+    assert.ok(line.endsWith(". End the cell with ml.view.compile(...) to see its answer.)"), line);
+    assert.doesNotMatch(String((await run(() => `{'errors': [{'text': '${error}'}]}`)).steps[0].result), /made no view/);
+});
+
 // --- who has the member ---
+
+test("a client that carries views but no run has no member", () => {
+    const host = { compile: async () => ({}), size: () => 0, refusals: ISO_REFUSED, notAwaited: "" };
+    assert.ok(viewMemberFor({ run: "r", realm: "full", views: { host, calls: 0 } }, () => {}), "control: with a run it has one");
+    assert.ok(!viewMemberFor({ run: null, realm: "full", views: { host, calls: 0 } }, () => {}));
+});
 
 test("a cell a page started has no member, whatever its message carries; an unknown call's answer names it to nobody", T, async () => {
     let own, page;

@@ -213,6 +213,13 @@ export function compileAnswerText(r: ViewCompileResult): string {
 /** The most text of a compile's errors the note below quotes; an error past it is left out whole, never cut. */
 const UNREAD_ERRORS_CHARS = 600;
 
+/** A text as Python prints it inside a dict or list (`repr`), without the quotes round it: an apostrophe is escaped only
+ *  when the text holds a double quote too. */
+const printedInPython = (text: string): string => {
+    const t = text.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\t/g, "\\t").replace(/\r/g, "\\r");
+    return t.includes('"') ? t.replace(/'/g, "\\'") : t;
+};
+
 /**
  * The line an exec's result ends with when a compile in it failed or was refused and the result does not say so: a
  * failed compile returns `{ errors }`, and a refused call that is not awaited rejects unseen, so either script reads as
@@ -221,10 +228,13 @@ const UNREAD_ERRORS_CHARS = 600;
  * as JSON.
  * @param {(ViewCompileResult | { error: string })[]} answers What each compile of the exec answered, in order; `{ error }` for a refused call.
  * @param {string} result The exec's result, as the model gets it.
+ * @param {boolean} [cell] A python_exec cell's: said in Python's words, and an error its result holds in a printed string
+ *   (`printedInPython`) is shown too.
  * @returns {string} The note, or "" when every failure is in the result.
  */
-export function unreadErrorsNote(answers: (ViewCompileResult | { error: string })[], result: string): string {
-    const unread = answers.map((r): ViewCompileResult => "error" in r ? { errors: [{ line: 0, col: 0, text: r.error }], more: 0 } : r).filter((r): r is ViewNotCompiled => !compiled(r) && !r.errors.some(e => result.includes(e.text) || result.includes(JSON.stringify(e.text).slice(1, -1))));
+export function unreadErrorsNote(answers: (ViewCompileResult | { error: string })[], result: string, cell = false): string {
+    const shown = (text: string): boolean => result.includes(text) || result.includes(JSON.stringify(text).slice(1, -1)) || (cell && result.includes(printedInPython(text)));
+    const unread = answers.map((r): ViewCompileResult => "error" in r ? { errors: [{ line: 0, col: 0, text: r.error }], more: 0 } : r).filter((r): r is ViewNotCompiled => !compiled(r) && !r.errors.some(e => shown(e.text)));
     if (!unread.length) return "";
     const lines: string[] = [];
     let used = 0;
@@ -234,7 +244,7 @@ export function unreadErrorsNote(answers: (ViewCompileResult | { error: string }
         used += line.length;
     }
     const n = unread.length;
-    return `(${n === 1 ? "An ml.view.compile call" : `${n} ml.view.compile calls`} in this exec did not compile and made no view${lines.length ? `: ${lines.join("; ").replace(/\.$/, "")}` : ""}. Use return await ml.view.compile(...) to see its answer.)`;
+    return `(${n === 1 ? "An ml.view.compile call" : `${n} ml.view.compile calls`} in this ${cell ? "cell" : "exec"} did not compile and made no view${lines.length ? `: ${lines.join("; ").replace(/\.$/, "")}` : ""}. ${cell ? "End the cell with" : "Use return await"} ml.view.compile(...) to see its answer.)`;
 }
 
 /**

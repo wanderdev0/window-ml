@@ -202,3 +202,12 @@ test("agent_api_docs answers view, by any of its spellings, with how to call it,
     for (const name of ["view", "view.compile", "ml.view", "ml.view.compile"]) assert.equal(await ask([name], "compile_view"), `> ${VIEW_MEMBER_DOC}`, name);
     assert.match(await ask(["view"], "exec"), /Not found: view/);
 });
+
+test("agent_api_docs adds view's Python spelling only in a run the worker drives that has python_exec", async () => {
+    const { apiDocsTool, VIEW_MEMBER_DOC, VIEW_MEMBER_CELL_DOC } = await import("../src/tools/api-docs-tool.ts");
+    const ask = (jsNames, ...has) => apiDocsTool((d) => d, { invocation: async () => null, config: async () => null, jsNames: () => jsNames })
+        .run({ members: ["view"] }, { hasTool: (n) => has.includes(n), docsMemory: { sinceDocs: 0, shown: new Set() } });
+    assert.equal(await ask(true, "compile_view", "python_exec"), `> ${VIEW_MEMBER_DOC}. ${VIEW_MEMBER_CELL_DOC}`);
+    assert.equal(await ask(true, "compile_view"), `> ${VIEW_MEMBER_DOC}`, "no python_exec");
+    assert.equal(await ask(false, "compile_view", "python_exec"), `> ${VIEW_MEMBER_DOC}`, "a run its page drives");
+});

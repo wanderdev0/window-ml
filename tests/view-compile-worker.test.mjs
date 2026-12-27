@@ -456,6 +456,42 @@ test("with no keep (a page's own ml), or a keep that refuses (the budget, a body
     }
 });
 
+// --- a python_exec cell's line: an exec's, in Python's words ---
+
+test("a cell's line masks and caps the errors exactly as an exec's does, over one set of compiles", async () => {
+    const { execViews } = await import("../src/sw/sw-view-exec.ts");
+    const { toolToken: id } = await import("../src/util.ts");
+    const key = `${SECRET}-key`, wide = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`field${i}${"w".repeat(40)}`, 1]));
+    const p = ptr(1, { out: JSON.stringify({ [key]: 1, plain: 2 }) }), q = ptr(2, { out: JSON.stringify(wide) });
+    const step = execViews({ runHash: RUN, seq: 9 }, held([p, q], {}, [key]), async () => ({ changed: false }), async (e) => e.message);
+    const ml = step.survey(async () => null);
+    for (const args of [[T("{data.missing}"), h(p)], [T("{data.one}"), h(q)], [T("{data.two}"), h(q)], [T("{data.a}"), `@tool:${id("other", 1)}`]]) await ml.compile({ args });
+    const exec = (await step.end("ok")).unread, cell = (await step.endCell()).unread("ok");
+    assert.match(exec, /^\(4 ml\.view\.compile calls in this exec /);
+    assert.match(exec, /keys: [^;]*plain/, "control: the first error names the keys");
+    assert.ok(!exec.includes(SECRET), exec);
+    assert.ok(exec.includes("unknown handle") && !(exec.includes('"one"') && exec.includes('"two"')), `control: the cap left one out: ${exec}`);
+    assert.equal(cell, exec.replace("in this exec", "in this cell").replace("Use return await", "End the cell with"));
+});
+
+test("a refusal in a cell's line is said in the words the cell read, and is not told again when the cell shows it", async () => {
+    const { execViews } = await import("../src/sw/sw-view-exec.ts");
+    const { VIEW_CELL_REFUSED } = await import("../src/view/view-call.ts");
+    const step = execViews({ runHash: RUN, seq: 9 }, held([]), async () => ({ changed: false }), async (e) => e.message);
+    await step.survey(async () => null).compile({ refused: "viewTemplate" }).catch(() => {});
+    const { unread } = await step.endCell();
+    assert.ok(unread("ok").includes(VIEW_CELL_REFUSED.viewTemplate.replace(/\.$/, "")), unread("ok"));
+    assert.equal(unread(`BadRequest: ${VIEW_CELL_REFUSED.viewTemplate}`), "");
+});
+
+test("an error a cell prints as Python does counts as shown: an apostrophe escaped only beside a double quote", () => {
+    const say = (text) => ({ errors: [{ line: 0, col: 0, text }], more: 0 });
+    const both = say(`it's not "a"`), quote = say(`it's not a`), slash = say("a\\b");
+    for (const [e, printed] of [[both, `{'text': 'it\\'s not "a"'}`], [quote, `{'text': "it's not a"}`], [slash, "{'text': 'a\\\\b'}"]]) assert.equal(unreadErrorsNote([e], printed, true), "", printed);
+    assert.notEqual(unreadErrorsNote([both], `{'text': 'it\\'s not "a"'}`), "", "an exec prints no such form");
+    assert.notEqual(unreadErrorsNote([both], "ok", true), "");
+});
+
 // --- a failed compile whose answer the script dropped: the line the exec's result ends with ---
 
 const FAILED = { errors: [{ line: 1, col: 20, text: 'data has no "missing"; keys: a' }], more: 0 };

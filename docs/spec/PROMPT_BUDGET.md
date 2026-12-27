@@ -856,6 +856,10 @@ characters of the request's JSON and estimated at ~4 characters a token (`estTok
   DEFAULT row in `tests/compile-view-host.test.mjs` asserts on both exec paths. A page-built run, and one handed over to the
   worker, is never offered `compile_view` (`PAGE_RUN_UNUSABLE_BUILTINS`), so `withToolDetails` never has to inline
   compile_view's details for a run that has no docs tool.
+- 2026-12-27: the Python spelling (`VIEW_FROM_CELL`, `src/tools/tool-details.ts`), in a run the worker drives that has
+  `python_exec`. 185 characters, ~46 tokens, at the end of compile_view's details: paid by the docs call that asks for
+  them, and on every request only by a run that has no `agent_api_docs`. `VIEW_MEMBER_CELL_DOC` is paid by the docs call
+  that asks for `view`. Nothing was added to `python_exec`'s own description.
 
 ## 2026-12-23: the tools a page offered (`src/sw/page-tool-text.ts`, FUNCTION_SURFACE.md, "Page-offered tools")
 

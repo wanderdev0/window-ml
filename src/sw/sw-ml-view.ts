@@ -1,12 +1,13 @@
 // sw-ml-view.ts — `ml.view.compile` over the wire: the member a cell's client has when the step that started it handed it its views.
 
-// The compile, its refusals and what it leaves are the exec's own (sw-view-exec.ts): this file reads the call, counts it,
+// The compile and what it leaves are the exec's own (sw-view-exec.ts), two refusals reworded for Python: this file reads the call, counts it,
 // charges it and passes it on. A client has the member only by what its opener put on it (`WireClient.views`), never by
 // anything in a message. docs/spec/PROVENANCE_TEMPLATES.md, "Where it is reachable"; docs/spec/ML_WIRE.md.
 
 import { VIEW_SURVEY_CALLS } from "../readonly-exec/limits";
 import { viewCallSteps, type SurveyViewHost } from "../readonly-exec/policy";
 import { viewCallArgs } from "../view/view-call";
+import { cellRefusal } from "./sw-view-exec";
 import { WireError, type WireClient, type WireMember } from "./ml-wire-serve";
 
 /** The compiles of one cell, as its wire client carries them: the step's host for them, and how many calls it made. */
@@ -30,11 +31,11 @@ export function viewMemberFor(client: Pick<WireClient, "run" | "realm" | "views"
                 : new WireError("Asks", `it makes more than ${VIEW_SURVEY_CALLS} ml.view.compile calls, which is too many to run without asking`);
             const call = viewCallArgs(template, data, opts);
             charge(viewCallSteps(call, views.host));
-            // A refused call is told to the host too, as a survey's is: it is one of the step's compiles.
-            const asked = views.host.compile(call);
-            if (!("refused" in call)) return asked;
-            await asked.catch(() => {});
-            throw new WireError("BadRequest", views.host.refusals[call.refused]);
+            // A refused call is told to the host too, as a survey's is: it is one of the step's compiles. A refusal of the call as written is the cell's mistake, and is said in Python's words; any other failure is as it came.
+            try { return await views.host.compile(call); } catch (e) {
+                const text = (e as Error)?.message ?? "", said = cellRefusal(text) ?? ("refused" in call ? views.host.refusals[call.refused] : undefined);
+                throw said === undefined ? e : new WireError("BadRequest", said);
+            }
         },
     };
 }

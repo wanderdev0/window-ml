@@ -8,8 +8,20 @@
 
 import type { ViewCompileResult, ViewRecord } from "../contract/contract-view";
 import type { SurveyViewHost } from "../readonly-exec/policy";
+import { VIEW_CELL_REFUSED } from "../view/view-call";
 import { ISO_REFUSED, isoServer, type IsoAnswer } from "./iso-channel";
 import { boundSize, noteViewAsks, unreadErrorsNote, viewCallFor, viewRecordOf, type HeldValues } from "./sw-view-compile";
+
+/**
+ * An exec's refusal in the words a python_exec cell reads.
+ * @param text the refusal as the step's server says it
+ * @returns the cell's sentence, or undefined for a text that is none of the two it words itself
+ */
+export const cellRefusal = (text: string): string | undefined =>
+    text === ISO_REFUSED.viewHandle ? VIEW_CELL_REFUSED.viewHandle : text === ISO_REFUSED.viewTemplate ? VIEW_CELL_REFUSED.viewTemplate : undefined;
+
+/** What a python_exec cell's compiles left: its views, and the line its result ends with for the failures it does not show. */
+export interface CellViews { views: ViewRecord[]; unread(result: string): string }
 
 /** One exec step's compiles. */
 export interface ExecViews {
@@ -25,6 +37,8 @@ export interface ExecViews {
      * @returns the views it made, and the line for the failures the result does not show ("" for none)
      */
     end(result: string): Promise<{ views: ViewRecord[]; unread: string }>;
+    /** The same for a python_exec cell, whose result is finished only after its views are: `unread` words the line for it. */
+    endCell(): Promise<CellViews>;
 }
 
 /**
@@ -44,6 +58,10 @@ export function execViews(at: { runHash: string; seq: number }, held: HeldValues
         try { return { ok: await call(template, handle, name) }; } catch (e) { return { error: await errorText(e) }; }
     };
     const noted: ExecViews["noted"] = (server) => noteViewAsks(asks, server);
+    const ended = async () => {
+        const answers = (await Promise.all(asks)).map((a) => "error" in a ? { error: a.error } : a.ok as ViewCompileResult);
+        return { answers, views: (await Promise.all(records)).filter((v): v is ViewRecord => !!v) };
+    };
     return {
         serve, noted,
         survey(gate) {
@@ -63,9 +81,13 @@ export function execViews(at: { runHash: string; seq: number }, held: HeldValues
             };
         },
         async end(result) {
-            const answers = (await Promise.all(asks)).map((a) => "error" in a ? { error: a.error } : a.ok as ViewCompileResult);
-            const views = (await Promise.all(records)).filter((v): v is ViewRecord => !!v);
+            const { answers, views } = await ended();
             return { views, unread: unreadErrorsNote(answers, result) };
+        },
+        async endCell() {
+            const { answers, views } = await ended();
+            const said = answers.map((a) => "error" in a ? { error: cellRefusal(a.error) ?? a.error } : a);
+            return { views, unread: (result) => unreadErrorsNote(said, result, true) };
         },
     };
 }

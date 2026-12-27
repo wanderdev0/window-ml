@@ -923,7 +923,9 @@ A `python_exec` cell has it too, for a run the worker built (`src/sw/sw-ml-view.
 
 - The step that starts the cell puts its compiles on the cell's wire client. A client without them (a cell a page
   started, the Python bench, a run a page built) has no such member, whatever its message carries.
-- The call's forms, the refusals, the answer and the step's record are an `exec`'s. The same template from either
+- The call's forms, the answer and the step's record are an `exec`'s. Two refusals are said in Python's words, a call that
+  names no handle and one whose template is no text (`VIEW_CELL_REFUSED`, `src/view/view-call.ts`); any other reads the
+  same in both. The line for failures a result does not show is there too, as "in this cell". The same template from either
   language gives the same record but for the step. How the cell built its template string is not known to the worker:
   text a cell fills into a template (an f-string, `.format`, `+`) is the template's own text and draws LITERAL, never as
   a bound value.
@@ -936,8 +938,7 @@ A `python_exec` cell has it too, for a run the worker built (`src/sw/sw-ml-view.
   that was stopped leaves none.
 - Open fault, in both languages (#2946): the compiles of a cell or an `exec` that detaches are answered, and its step keeps
   no view, so those ids draw nothing. This line goes with the repair.
-- The Python member itself, and the first text that names it to a model, come in the PR after this one. Until then no
-  list of a cell's members names it.
+- `agent_api_docs` and compile_view's details give the Python spelling in a run whose cells have the member.
 
 ## The compile step
 

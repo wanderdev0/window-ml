@@ -52,6 +52,8 @@ export const toolNotMember = (name: string): string => `${name} is a tool, not a
 
 /** What `agent_api_docs` answers for `view`, which an exec has and the page's `ml` does not: how to call it, and where its language is. */
 export const VIEW_MEMBER_DOC = "ml.view.compile(template, \"@tool:<id>\", { name }) compiles a view in an exec; await it. The language: agent_api_docs({ tool: \"compile_view\" })";
+/** Its Python spelling, said after it in a run whose cells have the member: one the worker drives, with `python_exec`. */
+export const VIEW_MEMBER_CELL_DOC = "In python_exec: ml.view.compile(template, \"@tool:<id>\", name=\"hotel-list\"), no await; the template is a plain string, not an f-string.";
 /** The spellings `ml.view` is asked for by. */
 const VIEW_MEMBER_NAMES = ["view", "view.compile", "ml.view", "ml.view.compile"];
 
@@ -428,7 +430,7 @@ export function apiDocsTool(define: typeof defineTool, src: DocsSource): MlTool 
             // A tool of this run asked for as a member is pointed at its own docs, not answered "Not found". A member of
             // that name still wins (`expand` reads a reason only for a miss), and a tool the run lacks stays a miss.
             for (const name of toolsAskedAsMembers(args.members, ctx?.hasTool)) if (!absent.has(name)) absent.set(name, toolNotMember(name));
-            if (ctx?.hasTool?.("compile_view")) for (const name of VIEW_MEMBER_NAMES) absent.set(name, VIEW_MEMBER_DOC);
+            if (ctx?.hasTool?.("compile_view")) for (const name of VIEW_MEMBER_NAMES) absent.set(name, src.jsNames?.() && ctx.hasTool("python_exec") ? `${VIEW_MEMBER_DOC}. ${VIEW_MEMBER_CELL_DOC}` : VIEW_MEMBER_DOC);
             const pipe = typeof args.pipe === "string" ? args.pipe.trim() : "";
             // A piped call skips the burst memory both ways: the model sees only what the pipe lets through, so
             // nothing counts as shown, and the pipe reads the sections themselves, never their one-line stubs.

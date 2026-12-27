@@ -27,6 +27,19 @@ test("agent_api_docs({ tool }) serves a tool's details only for a tool the run h
     assert.equal(toolDetailsSection("click", () => false), "No tool reference for `click`.");
 });
 
+test("compile_view's details give the Python spelling only in a run the worker drives that has python_exec", async () => {
+    const { toolDetailsSection, withToolDetails, withJsNames, TOOL_DETAILS } = await import("../src/tools/tool-details.ts");
+    const has = (...names) => (n) => names.includes(n), SAYS = /From python_exec, ml\.view\.compile\(/;
+    assert.match(toolDetailsSection("compile_view", has("compile_view", "python_exec"), true), SAYS);
+    assert.doesNotMatch(toolDetailsSection("compile_view", has("compile_view"), true), SAYS, "no python_exec");
+    assert.doesNotMatch(toolDetailsSection("compile_view", has("compile_view", "python_exec")), SAYS, "a run its page drives");
+    const def = (name) => ({ name, description: "d" }), view = (tools) => tools.find((t) => t.name === "compile_view").description;
+    // With the docs tool the description only points there; without it the details, and the spelling, are in it.
+    assert.match(view(withJsNames(withToolDetails([def("compile_view"), def("python_exec")]))), SAYS);
+    assert.equal(view(withJsNames(withToolDetails([def("compile_view")]))), `d\n\n${TOOL_DETAILS.compile_view}`);
+    assert.doesNotMatch(view(withJsNames(withToolDetails([def("compile_view"), def("python_exec"), def("agent_api_docs")]))), SAYS);
+});
+
 // --- the short forms ---
 
 test("the short forms are what the split saves: each well under its full description, with no run of two spaces", async () => {

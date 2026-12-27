@@ -65,6 +65,7 @@ import { makeDomTools } from "../tools/tools";
 import { workerAnswerTool } from "./worker-answer";
 import { publicConfig } from "../contract/contract-config";
 import type { ViewRecord } from "../contract/contract-view";
+import type { CellViews } from "./sw-view-exec";
 import { senderSelfApproves } from "./sw-site-access";
 import { invocationInfo } from "./sw-invocation";
 import { senderTrust } from "./sw-consent";
@@ -122,7 +123,7 @@ interface RunCtx {
 
 /** `ml.view.compile` for one python_exec call: what its cell's wire client compiles through, and the views it made once it
  *  has ended, every compile still running finished first. */
-export interface PyViews { host: import("../readonly-exec/policy").SurveyViewHost; end(): Promise<ViewRecord[]> }
+export interface PyViews { host: import("../readonly-exec/policy").SurveyViewHost; end(): Promise<CellViews> }
 
 /** What one python_exec call was approved for (`RunCtx.pyCall`). Taken by its cell as the call is made and carried on the
  *  cell's wire client, so a cell is judged on its own call's approval whichever call the run is making now. */
@@ -149,7 +150,7 @@ export interface PyGrant {
      *  out of the dialect drops them, and the approved run's are new. Absent: the cell has no `ml.view.compile`. */
     views?: PyViews;
     /** The views an attached cell made, once it ended ({@link pyCellViews}). */
-    made?: ViewRecord[];
+    made?: CellViews;
     /** Remember a Sheet the person approved on a nested ask for the rest of the run (the store the card's sheets go to). */
     approveSheet?: (id: string) => void;
 }
@@ -384,7 +385,19 @@ export function takePyFacts(call: PyGrant | undefined): PyCellFacts | undefined 
  * @param call the call's own grant, as `grantRunPython` returned it
  * @returns the views' records
  */
-export const pyCellViews = (call: PyGrant | undefined): ViewRecord[] => call?.made ?? [];
+export const pyCellViews = (call: PyGrant | undefined): ViewRecord[] => call?.made?.views ?? [];
+
+/**
+ * A cell's result as the model reads it, ending with the line for the `ml.view.compile` calls that failed and that it
+ * does not show (`unreadErrorsNote`). The same cells as {@link pyCellViews} give one.
+ * @param call the call's own grant
+ * @param result the cell's result
+ * @returns the result, with the line when there is one
+ */
+export function withUnreadViews(call: PyGrant | undefined, result: string): string {
+    const line = call?.made?.unread(result);
+    return line ? `${result}\n${line}` : result;
+}
 
 /** Whether this run's worker-side fetch_url was already approved for `url` (a new one goes to the gate). */
 export function runFetchConsented(runId: string, url: string): boolean | undefined {

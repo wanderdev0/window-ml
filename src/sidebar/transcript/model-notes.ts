@@ -10,7 +10,7 @@ export function withoutModelNotes(result: string): string {
     return result
         .replace(/\n*^\(Ran in an isolated world because[^\n]*\)[ \t]*$/gm, "")
         .replace(/\n*^\(ml\.sh waited \d+ s for the person to approve\.\)[ \t]*$/gm, "")
-        .replace(/\n*^\((?:An|\d+) ml\.view\.compile calls? in this exec did not compile and made no view[^\n]*\)[ \t]*$/gm, "")
+        .replace(/\n*^\((?:An|\d+) ml\.view\.compile calls? in this (?:exec|cell) did not compile and made no view[^\n]*\)[ \t]*$/gm, "")
         .replace(/\n*^\(ml\.view\.compile: the unquoted JSX template was read as a string\.[^\n]*\)[ \t]*$/gm, "")
         .replace(/\s+$/, "");
 }
