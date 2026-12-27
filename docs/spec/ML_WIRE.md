@@ -123,6 +123,18 @@ cannot be read. They are the cell's own claim: they are on the ask from its firs
 and the model reads none. Both exports label them "values the code reported at the call, not shown to the model". A page
 gets none: `ml.__events()` carries no ask's values, and an event a page adds loses them.
 
+A name followed by at most three simple subscripts (`urls[i]`, `row["url"]`, `m[0][-1]`) gives the element's value under the
+same rule, before the names, and the container's own value is left out. An index is a bare name, a whole number or a plain quoted
+key of at most 40 characters; the pair's name is the subscript exactly as the code spells it, without spaces, and the worker
+keeps one only when the call's arguments spell it in its own copy. A container is exactly a `list`, `tuple` or `dict` and an
+index exactly an `int` or a `str` (no `bool`, no subclass), so no `__getitem__`, `__missing__`, `__index__`, `__hash__` or `__eq__`
+of the cell's runs. A list or tuple is read by position after a range check. A dict is walked for the first key of the
+index's own type that equals it, never looked up, since a lookup would compare the cell's own keys; one of more than 10,000
+entries gives nothing. A missing key, a place out of range or any other index gives nothing for the subscript, and the names
+still show. The values are as they are when the call is made, after its arguments ran, not as the call received them: `f(a[i], a.clear())`
+gives nothing for `a[i]`. A debugger evaluates any expression it is asked to (VS Code, IntelliJ); here only lookups that run
+no code of the cell are made.
+
 ## One budget a cell
 
 Every call a client's code makes draws on ONE step budget, the dialect's `STEP_BUDGET` (built 2026-10-23), held by the
