@@ -1049,7 +1049,7 @@ const actPolicy = (id, effect, source, label) => ({ ...hPolicy(id, effect, sourc
  * answers a call's card, `ask(kind, ref)` a nested ask; `clickTo` moves the tab to its value on a click; `precheck(payload)`
  * plays the page's precheck. Returns the worker, the run's hash and its policy records.
  */
-async function hostRun(calls, { start = H_START, local: extraLocal = {}, policies = [], clickTo = {}, precheck = () => undefined, card = () => true, ask = () => true } = {}) {
+async function hostRun(calls, { start = H_START, local: extraLocal = {}, policies = [], clickTo = {}, precheck = () => undefined, card = () => true, ask = () => true, localFails: localFail } = {}) {
     const tab = { id: 7, windowId: 3, active: true, url: start, title: "Site" };
     let turns = 0, docN = 1, bg, hash;
     const seen = [], cards = [], asks = [], answered = new Set();
@@ -1060,7 +1060,7 @@ async function hostRun(calls, { start = H_START, local: extraLocal = {}, policie
         for (const a of r?.adopt ?? []) void bg.send({ type: "RUN_READOPTED", payload: { runId: a.runId, pageInfo: `You are on ${url}` } }, sender());
     };
     bg = loadBackground({
-        config: HOST_CONFIG, openTabs: [tab], siteGate: true, local: { ml_policies_global: policies, ml_site_always: ["https://site.example", "https://b.example"], ...extraLocal },
+        config: HOST_CONFIG, openTabs: [tab], siteGate: true, local: { ml_policies_global: policies, ml_site_always: ["https://site.example", "https://b.example"], ...extraLocal }, localFails: localFail,
         onFetch: async (call) => {
             if (call.url.startsWith("https://b.example/") || call.url.startsWith("https://site.example/api")) return { ok: true, status: 200, url: call.url, headers: { get: (h) => (/content-type/i.test(h) ? "text/html; charset=utf-8" : null) }, text: async () => "<h1>B</h1>", arrayBuffer: async () => new TextEncoder().encode("<h1>B</h1>").buffer, body: null };
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
@@ -1227,7 +1227,7 @@ test("R14: run-host policy/broken-policy masks a registered value in the broken 
     assert.ok(!JSON.stringify(recs).includes(v), "no policy record holds the value");
 });
 
-test("R26: run-host policy records' detail.tool is the builtin tool's name and the non-slug label never reaches the record's reason (pin)", T, async () => {
+test("R26: run-host policy records name the policy by its id in detail.policy and its label in detail.label, keep no reason, and write an unregistered label as it is (pin)", T, async () => {
     const v = val("26");
     const DENY_CLICK = actPolicy("a-deny-26", "deny", '(c) => c.action === "click"', `reads ${v}`);
     const r = await hostRun([{ name: "click", args: { selector: "#delete" } }], { policies: [DENY_CLICK], precheck: (p) => (p.args.selector === "#delete" ? { result: "", precheckFailed: false, element: { tag: "button", href: null, name: "Delete" } } : undefined) });
@@ -1235,20 +1235,108 @@ test("R26: run-host policy records' detail.tool is the builtin tool's name and t
     assert.ok(rec, `a policy/deny record: ${JSON.stringify(await r.pol())}`);
     assert.equal(rec.detail.tool, "click", "the builtin tool name is unchanged");
     assert.equal(rec.detail.policy, "a-deny-26", "the policy is named by its id, never its label");
-    assert.ok(!("reason" in rec) || rec.reason === undefined, `a non-slug reason is dropped by the record: ${JSON.stringify(rec.reason)}`);
-    assert.ok(!JSON.stringify(await r.recs()).includes(v), "a log record holds the value");
+    assert.equal(rec.detail.label, `reads ${v}`, "the label is said into detail.label; no registered value is in it, so it is written as it is");
+    assert.ok(!("reason" in rec), `the record keeps no reason: ${JSON.stringify(rec.reason)}`);
+    assert.equal(JSON.stringify(rec.detail).split(v).length - 1, 1, "the unregistered label text is in detail.label only");
 });
 
-test("R39: a registered value in slug form used as a policy label is absent from the stored record's reason (the masked reason is dropped) and from the whole log", T, async () => {
+test("R39: a registered value in slug form used as a policy label is absent from the stored record and the whole log; detail.label is the marker and no reason is kept", T, async () => {
     const v = "s3cr3t39-9f3k7q2x";
     assert.match(v, /^[a-z0-9][a-z0-9-]{0,31}$/);
     const DENY_SLUG = actPolicy("a-deny-slug", "deny", '(c) => c.action === "click"', v);
     const r = await hostRun([{ name: "click", args: { selector: "#delete" } }], { policies: [DENY_SLUG], precheck: (p) => (p.args.selector === "#delete" ? { result: "", precheckFailed: false, element: { tag: "button", href: null, name: "Delete" } } : undefined), local: { ml_secret_registry: [{ name: NAME, value: v }] } });
     const rec = (await r.pol()).find((x) => x.kind === "deny");
     assert.ok(rec, `a policy/deny record: ${JSON.stringify(await r.pol())}`);
-    assert.ok(!("reason" in rec) || rec.reason === undefined, `the masked reason was kept: ${JSON.stringify(rec.reason)}`);
+    assert.ok(!("reason" in rec), `the record keeps no reason: ${JSON.stringify(rec.reason)}`);
+    assert.equal(rec.detail.label, mark(), `detail.label: ${rec.detail.label}`);
+    noValue(rec, v, "record");
     assert.ok(!JSON.stringify(await r.recs()).includes(v), "a log record holds the value");
-    assert.ok(!JSON.stringify(rec).includes(mark()), "the masked reason is not a slug and is dropped, so the policy record holds no marker either");
+});
+
+test("R39B: arrival records hold the policy's label in detail.label with a registered value masked, the quote-holding one included, and keep no reason", T, async () => {
+    const v = val("39b");
+    const DENY_L = hPolicy("p-deny-39b", "deny", '(c) => c.kind === "fetch" && c.url.startsWith("https://b.example/admin/")', `reads ${v}`);
+    {
+        const r = await hostRun([{ name: "click", args: { selector: "#go" } }], { policies: [DENY_L], clickTo: { "#go": H_ADMIN }, ask: () => undefined, local: { ml_secret_registry: [{ name: NAME, value: v }] } });
+        const rec = (await r.pol()).find((x) => x.kind === "arrival-denied");
+        assert.ok(rec, `an arrival-denied record: ${JSON.stringify(await r.pol())}`);
+        assert.equal(rec.detail.label, `reads ${mark()}`, `arrival-denied detail.label: ${rec.detail.label}`);
+        assert.equal(rec.detail.tool, "arrival");
+        assert.equal(rec.detail.url, H_ADMIN, `arrival-denied detail.url: ${rec.detail.url}`);
+        assert.ok(!("reason" in rec), `arrival-denied keeps no reason: ${JSON.stringify(rec.reason)}`);
+        noValue(rec, v, "denied");
+        assert.ok(!JSON.stringify(await r.recs()).includes(v), "a log record holds the value");
+    }
+    const qv = `s3cr3t39b"q9f3k7q2x`;
+    const ASK_Q = hPolicy("p-ask-39b", "ask", '(c) => c.host === "b.example"', `reads ${qv}`);
+    {
+        const r = await hostRun([{ name: "click", args: { selector: "#docs" } }, { name: "scroll", args: {} }], { policies: [ASK_Q], clickTo: { "#docs": H_OTHER }, ask: () => true, local: { ml_secret_registry: [{ name: NAME, value: qv }] } });
+        const rec = (await r.pol()).find((x) => x.kind === "arrival-asks");
+        assert.ok(rec, `an arrival-asks record: ${JSON.stringify(await r.pol())}`);
+        assert.equal(rec.detail.label, `reads ${mark()}`, `arrival-asks detail.label: ${rec.detail.label}`);
+        assert.equal(rec.detail.tool, "arrival");
+        assert.equal(rec.detail.url, H_OTHER, `arrival-asks detail.url: ${rec.detail.url}`);
+        assert.ok(!("reason" in rec), `arrival-asks keeps no reason: ${JSON.stringify(rec.reason)}`);
+        noValue(rec, qv, "asks");
+        assert.ok(!JSON.stringify(await r.recs()).includes("s3cr3t39b"), "a first part of the quote-holding value is in the log");
+    }
+});
+
+test("R39C: an arrival whose saved policies could not be read records reason unread and no detail.label", T, async () => {
+    const r = await hostRun([{ name: "click", args: { selector: "#go" } }], { clickTo: { "#go": H_OTHER }, ask: () => undefined, localFails: (key) => Array.isArray(key) && key.includes("ml_policies_global") });
+    const recs = (await r.pol()).filter((x) => x.kind === "arrival-asks");
+    assert.equal(recs.length, 1, `one arrival-asks record: ${JSON.stringify(await r.pol())}`);
+    const rec = recs[0];
+    assert.equal(rec.reason, "unread", `reason: ${JSON.stringify(rec.reason)}`);
+    assert.ok(!("label" in rec.detail), `detail.label: ${JSON.stringify(rec.detail.label)}`);
+    assert.equal(rec.detail.tool, "arrival");
+    assert.equal(rec.detail.url, H_OTHER, `detail.url: ${rec.detail.url}`);
+});
+
+test("R39D: an approved files rule's record holds the pattern in detail.rule with a registered value masked, the quote-holding one included, and keeps no reason", async () => {
+    const F = await import("../src/sw/sw-files-proposal.ts");
+    const { filesRuleCard } = await import("../src/sw/files-rule-proposal.ts");
+    const v = val("39d"), qv = `s3cr3t39d"q9f3k7q2x`;
+    const run = newRun("39d");
+    reg([[NAME, v], ["RED_Q", qv]]);
+    try {
+        for (const value of [v, qv]) {
+            const p = { effect: "hide", pattern: `/files/agent/${value}/.env`, reason: "r" };
+            F.approveFilesRule(run, filesRuleCard(p, { reason: "r", globalFull: false, preview: { paths: [], more: 0, stopped: false } }), p, false);
+        }
+        const recs = (await recsOf(run)).filter((x) => x.kind === "added");
+        assert.equal(recs.length, 2, JSON.stringify(await recsOf(run)));
+        const [plainRec, quoteRec] = recs;
+        assert.equal(plainRec.detail.rule, `/files/agent/${mark()}/.env`, `plain detail.rule: ${plainRec.detail.rule}`);
+        assert.equal(plainRec.detail.effect, "hide");
+        assert.equal(plainRec.detail.tool, "propose_files_rule");
+        assert.equal(plainRec.detail.scope, "session");
+        assert.ok(!("reason" in plainRec), `plain keeps no reason: ${JSON.stringify(plainRec.reason)}`);
+        noValue(plainRec, v, "plain");
+        assert.equal(quoteRec.detail.rule, `/files/agent/${mark("RED_Q")}/.env`, `quote detail.rule: ${quoteRec.detail.rule}`);
+        assert.ok(!("reason" in quoteRec), `quote keeps no reason: ${JSON.stringify(quoteRec.reason)}`);
+        noValue(quoteRec, qv, "quote");
+        assert.ok(!JSON.stringify(await recsOf(run)).includes("s3cr3t39d"), "a first part of the quote-holding value is in the stored records");
+    } finally { none(); }
+});
+
+test("R39E: a value registered after the record is masked on read for a policy record's detail.label and detail.rule", async () => {
+    const v = val("39e"), run = newRun("39e");
+    none();
+    recordRunLog(run, { level: "warn", subsystem: "policy", kind: "arrival-asks", detail: { label: `reads ${v}`, tool: "arrival", url: "https://b.example/docs" } });
+    recordRunLog(run, { subsystem: "policy", kind: "added", detail: { policy: "r1", rule: `/files/agent/${v}/.env`, effect: "hide", tool: "propose_files_rule", scope: "session" } });
+    const stored = await recsOf(run);
+    assert.equal(stored.length, 2, JSON.stringify(stored));
+    assert.equal(stored[0].detail.label, `reads ${v}`, "control: with the registry empty the record holds the text as written");
+    assert.equal(stored[1].detail.rule, `/files/agent/${v}/.env`, "control: with the registry empty the record holds the pattern as written");
+    reg([[NAME, v]]);
+    try {
+        const read = await readOf(run);
+        noValue(read, v, "read");
+        assert.equal(read[0].detail.label, `reads ${mark()}`, `read detail.label: ${read[0].detail.label}`);
+        assert.equal(read[1].detail.rule, `/files/agent/${mark()}/.env`, `read detail.rule: ${read[1].detail.rule}`);
+        assert.ok(!logText(read).includes(v), "logText leaks the value");
+    } finally { none(); }
 });
 
 test("R40b: run-host policy/broken-policy with a double quote in the label masks the registered value before speakable rewrites the quote", T, async () => {

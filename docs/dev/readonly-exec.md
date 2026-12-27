@@ -680,7 +680,7 @@ Tests: the `stored table` block in `tests/readonly-exec.test.mjs`.
   a survey needing both the page and the run's pointers goes to the approval gate. Each decision is an execution-log
   record, subsystem `routing`: `readonly-worker` (`no-page-reads`, `out-of-dialect`, `world-isolated` for a
   survey whose exec would run isolated, by its `world` or the default world, or `script-isolated` for one whose
-  SCRIPT names `ml.current`, `ml.tasks` or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
+  SCRIPT names `ml.current`, `ml.tasks`, `ml.dynamicTools` (function surface on) or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
   neither ever goes to the page's leg) or
   `readonly-page` (`reads-page` or `refused-in-page`). The step's In is drawn in the worker too (`execIn`), so a survey the
   worker answers never sends its script to the page.
@@ -830,6 +830,13 @@ harmless, `npm test` or `git commit` is not). So:
 Tests: `tests/sw-survey-sh.test.mjs` (every exit, a denied call then a page read, counted before the answer, Stop mid-call, the
 before-any-call order), `tests/ml-sh-survey.test.mjs` (the rule end to end through the real run path), `tests/readonly-sh.test.mjs` and `tests/redteam-readonly-sh.test.mjs` (the facade and the evaluator rule).
 
+### ml.dynamicTools in a survey
+
+With the function surface on, the read-only survey does not answer a script that names `ml.dynamicTools`; it is put to the person.
+Reaching the member throws `NotInDialect` with its name (`asking`, `evaluator.ts`), a `typeof` or an existence guard included, and
+the script never goes to the page's leg. The survey and the route read the name the same way (`namesDynamicTools`,
+`exec-routing.ts`). With no tab the member is absent, as in the JS sandbox. Tests: `tests/exec-world.test.mjs`.
+
 ### ml.tasks.tail in a survey
 
 `tail` reads what a task of this run has printed, and nothing else: it claims no result, marks nothing read and ends nothing
@@ -848,6 +855,35 @@ before-any-call order), `tests/ml-sh-survey.test.mjs` (the rule end to end throu
 
 Tests: `tests/ml-tasks-readonly.test.mjs`, `tests/ml-tasks-readonly-python.test.mjs`, and the read-only rows of `tests/ml-tasks-wire.test.mjs` and
 `tests/ml-tasks-isolated.test.mjs`.
+
+### ml.view.compile in the worker's survey
+
+`ml.view.compile` checks a template against an output the run already holds and answers the view's id, the shape it needs, an outline and
+errors: kinds, key names and counts, and no value ([PROVENANCE_TEMPLATES.md](../spec/PROVENANCE_TEMPLATES.md), "Where it is reachable"). A script
+that reads only the run and compiles views is answered in the worker with no card.
+
+- **Where it is.** The worker's survey of a run the worker BUILT, for a script that names `ml.view` (`execNames`), as for `ml.sh`. The page's
+  realm never has it, and a script naming it never enters the page (`surveyMayEnterPage`), so one that reads the page too goes to the person. With
+  `autoApproveReadonly` off every script does.
+- **One member.** The facade is a frozen object holding `compile` alone, told by identity (`onView`, `VIEW_READONLY_METHODS`). Detached, called
+  through `call`, `apply` or `bind`, rebound or rewritten it is refused, and read as a value it is the inert `METHOD_REF`.
+- **One reader, one server.** Both routes read the call's forms with `viewCallArgs` (`src/view/view-call.ts`; the isolated world embeds its source), by
+  own data properties, so the host is handed strings and never an object of the script's. Both then ask the same server (`execViews`,
+  `sw-view-exec.ts`, over `isoServer`), so a refusal, a failed compile's `{ errors, more }`, the note for a failure the script dropped and the
+  step's `views` are the approved exec's. A run privacy mode has covered meanwhile compiles nothing on either.
+- **Halting.** Each call is counted and charged BEFORE it runs, in the facade (`mlFacade`, `readonly-exec/policy.ts`; the figures are in `limits.ts`): `VIEW_COMPILE_STEPS` (500), `VIEW_STEPS_PER_TEMPLATE_CHAR` (40) for each character of the
+  template up to the compile's own cap of 8,000, and the value's size at `HOST_CHARS_PER_STEP`. The size is known without reading the value
+  (`boundSize`), because what a view binds is bounded: 12,000 characters of JSON, or 200 rows of a table. A stored text whose byte count alone puts it past that is refused unread.
+  A loop of compiles ends as a budget error, with none of its views kept. At most `VIEW_SURVEY_CALLS` (256) calls, refused ones counted, which
+  is what an approved exec may ask the worker; one more puts the script to the person whole, never a part of its answer.
+- **Nothing is left behind.** The step's `views` are attached only when the survey is ANSWERED, and a view's name is a field of that record,
+  so a script that compiles and then falls out of the dialect, runs out of steps or is stopped leaves no record, takes no name, and its ids
+  resolve to nothing. The approved run after it mints the same ids. The one write a refused survey can make is the `lastReadAt` stamp of a stored value it compiled
+  against, which delays that value's idle or oldest-read eviction, as any refused read can. The compile itself writes nothing to the run log or the housekeeping log.
+- **A call nobody awaited** is finished before the step ends and prints as the sentence saying so, as in an approved exec.
+- **The answer is the worker's**, so a write to it asks.
+
+Tests: `tests/view-compile-readonly.test.mjs`.
 
 ## The policy realm
 

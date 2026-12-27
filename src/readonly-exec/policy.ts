@@ -3,7 +3,9 @@
 
 import { isTable } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
 import { isEmbedding } from "../ml/embedding";   // an embedding is recognised by BRAND too; embedding.ts imports nothing
-import { Denied, ResourceStop, riskyRegex, PIPE_CHARS_PER_STEP, MAX_STRING, NotInDialect, NeedsPage, EMBED_SURVEY_CHARS, EMBED_SURVEY_CALLS, EMBED_CALL_INPUTS, HOST_SCAN_CHARS_PER_STEP, TASK_TAIL_STEPS } from "./limits";
+import { Denied, ResourceStop, riskyRegex, PIPE_CHARS_PER_STEP, MAX_STRING, NotInDialect, NeedsPage, EMBED_SURVEY_CHARS, EMBED_SURVEY_CALLS, EMBED_CALL_INPUTS, HOST_SCAN_CHARS_PER_STEP, TASK_TAIL_STEPS, HOST_CHARS_PER_STEP, VIEW_STEPS_PER_TEMPLATE_CHAR, VIEW_COMPILE_STEPS, VIEW_SURVEY_CALLS } from "./limits";
+import { viewCallArgs, type ViewCall } from "../view/view-call";
+import { VIEW_MAX_CHARS } from "../view/view-node";
 
 // Property names that can walk back to the realm (window/Function/…). Denied on
 // every read, static or computed. `constructor`/`__proto__` kill the
@@ -558,6 +560,22 @@ export function tasksAsks(key: string): NotInDialect {
     return new NotInDialect(`ml.tasks.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.tasks.${key}` });
 }
 
+/** The one `ml.view` member a survey may call: compile a template against an output the run already holds, which answers the
+ *  shape, an outline and errors and no value. The worker's survey has it, in a run the worker built, and no other realm does. */
+export const VIEW_READONLY_METHODS: ReadonlySet<string> = new Set(["compile"]);
+
+/** The worker's side of `ml.view` for one survey, as the host hands it in: only what {@link viewCallArgs} read crosses to it. */
+export interface SurveyViewHost {
+    /** Compile, or note a call refused before it got here; rejects with the worker's own sentence. */
+    compile(call: ViewCall): Promise<unknown>;
+    /** How many characters of value a handle binds, for the charge; 0 for one the run does not hold. */
+    size(handle: string): number;
+    /** The sentence of each refusal made before the worker is asked. */
+    refusals: Readonly<Record<"viewTemplate" | "viewOneHandle", string>>;
+    /** What a compile nobody awaited prints as. */
+    notAwaited: string;
+}
+
 /**
  * A fresh, plain copy of an argument handed to the host's `ml.sh` or `ml.tasks`: strings, finite numbers, booleans, null, and arrays and
  * plain objects of those, by own data properties only. A getter, a Proxy, a function, a symbol or anything else the script
@@ -807,6 +825,29 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
         };
         for (const name of TASKS_ASKING) tasks[name] = (): never => { throw tasksAsks(name); };
         out.tasks = Object.freeze(tasks);
+    }
+    // `ml.view.compile` — compile a view against an output of this run (sw-view-exec.ts). It gives a survey nothing it could
+    // not read itself, and leaves nothing: a view is recorded on the step only when the survey is answered. The call is
+    // read by the function an approved exec's world reads it with, so the host gets strings alone. Counted and charged
+    // before it runs. Dispatched by IDENTITY (`onView` in evaluator.ts), like `ml.sh`.
+    const hostView = (ml as Record<string, unknown>)["view"] as SurveyViewHost | undefined;
+    if (worker && hostView && typeof hostView === "object" && typeof hostView.compile === "function") {
+        let calls = 0;
+        const view: Record<string, unknown> = Object.create(null);
+        view.compile = (template: unknown, data?: unknown, opts?: unknown): unknown => {
+            if (++calls > VIEW_SURVEY_CALLS) throw new NotInDialect(`more than ${VIEW_SURVEY_CALLS} ml.view.compile calls in one script, which is too many to run without asking`, { name: "ml.view.compile" });
+            const call = viewCallArgs(template, data, opts);
+            const chars = "refused" in call ? 0 : Math.min(call.args[0].length, VIEW_MAX_CHARS);
+            const size = "refused" in call || call.args[1] === null ? 0 : hostView.size(call.args[1]);
+            meter?.charge(VIEW_COMPILE_STEPS + chars * VIEW_STEPS_PER_TEMPLATE_CHAR + Math.ceil(size / HOST_CHARS_PER_STEP));
+            const asked = hostView.compile(call);
+            // A refusal is told to the host too, so the exec's result can say it when the script never awaits the call.
+            asked.catch(() => {});
+            const r = "refused" in call ? Promise.reject(new TypeError(hostView.refusals[call.refused])) : asked;
+            r.catch(() => {});
+            return Object.defineProperty(r, "toJSON", { value: () => hostView.notAwaited });
+        };
+        out.view = Object.freeze(view);
     }
     // `ml.answer` — the run's curated answer set (a curate-only facade: add/remove/clear/dump/length, built by
     // the CALLER via makeAnswerFacade so this interpreter stays dependency-free + DOM-free). Mutating your OWN

@@ -165,8 +165,17 @@ runtime must not write into a record by mislabelling); an event from another epo
 rather than a high-water mark, because the contract allows reordering around a reconnect: a lower cursor after a
 higher one is new, not a repeat.
 
-- `reset` adopts the new epoch and the store drops the reduced session: the backfill that follows rebuilds it. Merely
-  appending would double every turn the client already had.
+- `reset` adopts the new epoch and the backfill that follows rebuilds the session; merely appending would double every
+  turn the client already had. For a session ON SCREEN the store does not drop it yet (`ChatStore.holding`): the old
+  transcript stays drawn, what arrives is held, and `backfilled` forgets the one and reduces the other in one signals
+  batch, so views with the same keys stay mounted (an open step, the scroll position) and nothing says "Loading…".
+  An event of the OLD epoch that arrives meanwhile is still dropped as stale: the feed (`session-feed.ts`) decides
+  that before anything is held. Paging is refused while it holds. A `backfilled` that never comes swaps anyway,
+  `LOADED_CEILING_MS` after the last held event or `WAIT_SILENT_MS` after the first. A `backfilled` that holds nothing
+  and is `truncated` keeps what is shown. The swap forgets this surface's answers to what the new history still shows
+  waiting (`forgetUntakenAnswers`): the runtime restarted before it took them, so the buttons come back. Leaving the
+  session mid-rebuild drops both histories and its feed, so the next open starts fresh. A session with nothing on
+  screen is dropped at the `reset`, as before.
 - `backfilled` with `truncated` under a NEW epoch and no `reset` (a runtime that lost the session's history) keeps
   what is shown and adopts the epoch. Keeping the old epoch was the first version, and it dropped every live event
   after the restart as stale.
@@ -226,6 +235,12 @@ The page never branches on "is it local". A runtime without a `session.send` gra
 saying so; an offline one says when it was last seen; one speaking another contract major is listed with a note and
 its sessions are not shown. Grants are presentation only: the runtime checks every command itself, so a wrong answer
 here costs a missing button or a `forbidden` notice, never access.
+
+A session's approval cards follow the `approve` scope, never `drive`: the chat host answers
+`services().answersApprovals(session)` and, without the grant, sends no `approval.answer`. The step's gate, a nested
+ask and the detached tasks' deck then keep what was asked and draw one line in place of the answers
+(`sidebar/transcript/answer-scope.tsx`). A new answer control goes inside `AnswerScope`. An offline runtime where the
+grant is held draws as before, and the extension's own surfaces do not define the member.
 
 ## The web build
 
@@ -599,6 +614,11 @@ roots". What to keep when changing it:
 - **No hiding rule from a root's row.** A rule names a path under `/files/`, so the row's hide and show are off there.
 - **A name from disk goes through `Name`** (visible-text.tsx), and a tip or an accessible name through
   `visibleControlsLine`.
+
+The row a "go to" asked for is marked (`fp-target`) until the person acts in the panel: selecting a row, clearing the
+selection, Escape or a click on empty space (`onAct`, `files-pointer.tsx`). A click on empty space also clears the
+selection. A row left focused by X or Escape draws no ring and no `⋮` until the next key press or the next press on a
+row (`data-quiet`); a pointer on it, and touch, show the `⋮`.
 
 ### The files panel's rename, move, delete and download
 
@@ -1096,6 +1116,7 @@ three, a tail still growing, a revision's header. Two do not, and neither is abo
   about the tool or about it having needed approval.)
 - **prose is never grouped.** What the model SAID is the thing this view exists to show. A turn that said something AND called tools is split (`splitProse`, `step-streak.tsx`): the remark stays where it is and its calls fold with the neighbouring run; a split whose calls folded with nothing is rejoined, so an unfolded turn looks as it always did.
 - **the thinking after a group's last call comes out of it.** With a final answer directly after the group, the thinking turns after its last tool call lift to just before that answer (`splitTrailingThinking`, `step-streak.tsx`), so they open without opening the group; a block under `MOVE_THINKING_MIN_TOKENS` (20) or with no text stays in, thinking between calls stays in, and a run with no final answer (stopped, failed, running) keeps all of it in the group. With finished thinking left out (above) there is usually nothing to lift.
+- **a call the person opened is never grouped, under either rule** (`noteOpenedByPerson`, `step-settle.ts`). Grouping builds a row again, closed, in another place in the tree. So a click on a call's head (or its fold rail) while it stands outside every group leaves it out for good, closed again or not, and the calls on each side group among themselves. A call the page opened itself (an approval card, an ask, a jump) takes no mark; a call opened inside a group stays in that group.
 
 Two consequences worth knowing before changing it. The minimum is counted in CALLS, not turns, which is the only
 counting that answers both halves of the question — one lone step is not a group, while ONE turn whose model call

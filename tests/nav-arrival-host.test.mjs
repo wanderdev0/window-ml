@@ -43,7 +43,7 @@ const onB = (adopts) => adopts.filter((a) => a.includes("b.example"));
  * `redirects` sends the tab on to its value once it has loaded, as a script on it would. `pageInfo(url)` is the page context an
  * adopt on `url` answers with.
  */
-async function hostRun(calls, { local: extraLocal = {}, policies = [], clickTo = {}, precheck = () => undefined, card = () => true, ask = () => true, between, onCall, redirects = {}, pageInfo = (url) => `You are on ${url}` } = {}) {
+async function hostRun(calls, { local: extraLocal = {}, policies = [], clickTo = {}, precheck = () => undefined, card = () => true, ask = () => true, between, onCall, redirects = {}, pageInfo = (url) => `You are on ${url}`, localFails } = {}) {
     const tab = { id: 7, windowId: 3, active: true, url: START, title: "Site" };
     let turns = 0, docN = 1, bg, hash;
     const seen = [], cards = [], whys = [], asks = [], toPage = [], adopts = [], readies = [], fetched = [];
@@ -63,7 +63,7 @@ async function hostRun(calls, { local: extraLocal = {}, policies = [], clickTo =
         }
     };
     bg = loadBackground({
-        config, openTabs: [tab], siteGate: true, local: { ml_policies_global: policies, ml_site_always: ["https://site.example", "https://b.example"], ...extraLocal },
+        config, openTabs: [tab], siteGate: true, local: { ml_policies_global: policies, ml_site_always: ["https://site.example", "https://b.example"], ...extraLocal }, localFails,
         onFetch: async (call) => {
             if (call.url.startsWith("https://b.example/") || call.url.startsWith("https://site.example/api")) { fetched.push(call.url); return { ok: true, status: 200, url: call.url, headers: { get: (h) => (/content-type/i.test(h) ? "text/html; charset=utf-8" : null) }, text: async () => "<h1>B</h1>", arrayBuffer: async () => new TextEncoder().encode("<h1>B</h1>").buffer, body: null }; }
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
@@ -545,4 +545,35 @@ test("an approved arrival's page context leaves no fragment of a registered valu
         assert.match(r.results[1] ?? "", /You are now on the new page:\nYou are on https:\/\/b\.example\/docs\naaa/, `d=${d}: control: the re-adopt's page context reached the model`);
         assert.ok(!leaksRegistered(r.results[1]), `d=${d}: no fragment: ${JSON.stringify(String(r.results[1]).slice(-200))}`);
     }
+});
+
+// --- the run log names the policy by its label, in the record's detail (docs/dev/run-log.md) ---
+
+/** What the log may never hold in the rows below, and the marker that stands in its place. */
+const SECRET = "hunter2-Correct-horse", MARK = "[REDACTED:DB_PASS]";
+const labelled = (row) => ({ ...row, label: `No Admin pages ${SECRET}` });
+/** Each site that records a judged policy: the call, the policy, and the record's kind and `detail.tool`. */
+const LABEL_SITES = [
+    ["click, a link's destination", "deny", "click", [{ name: "click", args: { selector: "#admin-link" } }], { policies: [labelled(DENY_ADMIN)], precheck: () => ({ result: "", precheckFailed: false, href: ADMIN }) }],
+    ["click, the element", "deny", "click", [{ name: "click", args: { selector: "#delete" } }], () => ({ policies: [labelled(DENY_ALL_BUT_APPROVE)], precheck: elements(BUTTONS) })],
+    ["navigate", "deny", "navigate", [{ name: "navigate", args: { url: ADMIN } }], { policies: [labelled(DENY_ADMIN)] }],
+    ["navigate, allowed", "allow", "navigate", [{ name: "navigate", args: { url: OTHER } }], { policies: [labelled(ALLOW_B)] }],
+    ["fetch_url", "deny", "fetch_url", [{ name: "fetch_url", args: { url: ADMIN } }], { policies: [labelled(DENY_ADMIN)] }],
+    ["an arrival a policy denies", "arrival-denied", "arrival", [{ name: "click", args: { selector: "#go" } }], { policies: [labelled(DENY_ADMIN)], clickTo: { "#go": ADMIN }, ask: () => undefined }],
+    ["an arrival a policy asks about", "arrival-asks", "arrival", [{ name: "click", args: { selector: "#go" } }], { policies: [labelled(ASK_B)], clickTo: { "#go": OTHER } }],
+];
+for (const [what, kind, tool, calls, opts] of LABEL_SITES) test(`the run log's ${kind} record of ${what} holds the policy's label in detail, a registered value masked, and no reason`, T, async () => {
+    const o = typeof opts === "function" ? opts() : opts;
+    const r = await hostRun(calls, { ...o, local: { ml_secret_registry: [{ name: "DB_PASS", value: SECRET }] } });
+    const log = await r.log(), recs = log.filter((x) => x.kind === kind && x.detail.tool === tool);
+    assert.equal(recs.length, 1, JSON.stringify(log));
+    assert.equal(recs[0].detail.label, `No Admin pages ${MARK}`);
+    assert.ok(!("reason" in recs[0]), JSON.stringify(recs[0]));
+    assert.ok(!JSON.stringify(await r.bg.context.__mlRunLog.all()).includes(SECRET));
+});
+
+test("the run log's record of an arrival whose saved policies could not be read says unread, with no label", T, async () => {
+    const r = await hostRun([{ name: "click", args: { selector: "#go" } }], { clickTo: { "#go": OTHER }, localFails: (key) => Array.isArray(key) && key.includes("ml_policies_global") });
+    const recs = (await r.log()).filter((x) => x.kind === "arrival-asks");
+    assert.deepEqual(recs.map((x) => [x.reason, "label" in x.detail]), [["unread", false]]);
 });

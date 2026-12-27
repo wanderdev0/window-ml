@@ -23,22 +23,28 @@ async function until(done, ms = 8000) { for (const end = Date.now() + ms; Date.n
 
 /** One stream of a `peek` answer, as the host sends it. */
 const peeked = (text) => ({ size: Buffer.byteLength(text), truncated: false, data: { $bytes: Buffer.from(text).toString("base64") } });
+/** One tool of the server's, as OpenWebUI lists it. */
+const SERVER_TOOLS = [{ id: "srv1", name: "Search", meta: { description: "" }, specs: [{ name: "search", description: "Search.", parameters: { type: "object", properties: { q: { type: "string" } } } }] }];
 /**
  * Run a no-tab run whose model makes `steps` in order, every card and ask approved.
  * @param steps each `() => ({ name, args })`, read when the model is asked, so a later call can name an earlier task
  * @param cell what each python_exec cell does over its wire: `(call, nth) => …`
  * @param doneDelayMs how long each `ml.sh` program runs
- * @returns the tools' results in order, and the scripts the sandbox was given
+ * @param config settings laid over the harness's own
+ * @returns the tools' results in order, the scripts the sandbox was given, the approvals given (`s…` a step's card, `a…` an ask from
+ *   inside one), and the bodies sent to the server's tool
  */
-async function noTabRun(steps, cell, { doneDelayMs = 60 } = {}) {
+async function noTabRun(steps, cell, { doneDelayMs = 60, config = {} } = {}) {
     const host = fakeNativeHost({ done: () => ({ out: "built\n", err: "", code: 0 }), doneDelayMs, peek: true, peekAnswer: () => ({ stdout: peeked("line 1\n"), stderr: peeked("") }) });
-    const left = [...steps], ran = [], cards = new Set();
+    const left = [...steps], ran = [], sent = [], cards = new Set();
     let results = [], cells = 0;
     const bg = loadBackground({
-        config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", shellEnabled: true, shellRoots: ["/w/proj"] },
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", shellEnabled: true, shellRoots: ["/w/proj"], ...config },
         onNative: host.onNative,
         onFetch: async (c) => {
             if (c.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
+            if (c.url.endsWith("/api/v1/tools/")) return jsonResponse(SERVER_TOOLS);
+            if (c.url.endsWith("/tools/id/srv1/execute")) { sent.push(c.body); return jsonResponse({ result: "R" }); }
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
             results = (c.body?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content));
             const step = left.shift()?.();
@@ -78,7 +84,7 @@ async function noTabRun(steps, cell, { doneDelayMs = 60 } = {}) {
     try {
         assert.ok(await until(() => !left.length && !bg.context.__mlRunStateForTest().controllers.includes(hash), 20000), `the run ends; results: ${JSON.stringify(results)}`);
     } finally { clearInterval(watch); }
-    return { results, ran };
+    return { results, ran, cards: [...cards], sent };
 }
 const py = () => ({ name: "python_exec", args: { code: "ml.tasks.wait(id)" } });
 const exec = (js) => ({ name: "exec", args: { js } });
@@ -115,6 +121,20 @@ test("no tab: a Python cell's wait and cancel both work", T, async () => {
     assert.match(got.wait.value.text, /built/);
     assert.equal(got.cancel.error, undefined, JSON.stringify(got));
     assert.equal(typeof got.cancel.value.cancelled, "boolean");
+});
+
+// --- ml.dynamicTools in an exec, when there is no tab ---
+
+test("no tab: an exec that names ml.dynamicTools answers the same with the switch on and off, and no call of the member asks", T, async () => {
+    const run = (functionSurface) => noTabRun([() => exec(`return await ml.dynamicTools.srv1.search({ q: "x" })`)], () => {}, { config: { functionSurface, commanderServerTools: ["srv1"] } });
+    const on = await run(true), off = await run(false);
+    assert.equal(on.results.length, 1);
+    assert.deepEqual(on.results, off.results);
+    assert.deepEqual(on.ran, off.ran);
+    assert.deepEqual(on.cards.map((c) => c[0]), off.cards.map((c) => c[0]));
+    assert.ok(!on.cards.some((c) => c.startsWith("a")), JSON.stringify(on.cards));
+    assert.deepEqual([...on.sent, ...off.sent], []);
+    assert.match(on.results[0], /^Error/);
 });
 
 test("the reference says which of the calls such a run has", () => {
