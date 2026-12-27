@@ -6,16 +6,15 @@
 // `ml.table("@tool:abc1234")`, because that is where a model puts a reference it means as data.
 // Accommodate what they write.
 //
-// A LEXICAL pass, not an AST one, and that is forced rather than chosen: `@tool:abc` is not valid
-// JavaScript, so a parser cannot find it — a parser can only find syntax it accepts. This is the same
-// reason the C preprocessor runs as a separate pass before the compiler ever sees the file. It also
-// inherits the preprocessor's central rule: a macro does NOT expand inside a string literal. `#define FOO 1`
-// leaves `printf("FOO")` alone, and the single most likely place a model writes a pointer is inside a log
-// line it is printing.
+// JavaScript's own parser finds them. `@tool:abc` is not valid JavaScript, so acorn is given one addition: a pointer
+// where a token may start is read as a name. Whether a `/` starts a regex or divides depends on the whole grammar
+// before it, so nothing short of a parser can say where a regex literal stands. The macro keeps the C preprocessor's
+// central rule: it does NOT expand inside a string literal. `#define FOO 1` leaves `printf("FOO")` alone, and the
+// single most likely place a model writes a pointer is inside a log line it is printing.
 //
-// The AST does get a job — verifying. After expansion the source IS parseable, so a caller can hand the
-// result to acorn and refuse to run something we mangled, which is a check the un-expanded source could
-// never have had.
+// A script the parser refuses does not run. The pointers read before its error are expanded, so the engine meets the
+// same error at the same place; the ones after it are left as written.
+import { Parser, tokTypes, type Options } from "acorn";
 import { TOKEN_HEX_SRC, TOOL_NAME_SRC } from "./token-id";
 import type { RenderDescriptor } from "../contract/contract-render";
 
@@ -48,18 +47,41 @@ export function pointerEnd(src: string, at: number): number | null {
     return REF.test(src) ? REF.lastIndex : null;
 }
 
-/** Is `/` at this offset starting a REGEX literal rather than a division? Decided by the previous
- *  significant character, which is the standard heuristic and wrong only for cases that do not arise here
- *  (`a++ /re/`). Getting it wrong would only mean skipping, or not skipping, a region — and a pointer inside
- *  a regex literal is not a thing anyone writes. */
-function regexAllowed(src: string, i: number): boolean {
-    for (let j = i - 1; j >= 0; j--) {
-        const c = src[j];
-        if (/\s/.test(c)) continue;
-        return "([{;,=:!&|?+-*%~^<>".includes(c);
-    }
-    return true;
+/** One entry of acorn's context stack: the token that opened it. */
+interface Context { token: string }
+
+/** What the extension below uses of acorn's parser, which its published types leave out. */
+interface Reader { pos: number; input: string; getTokenFromCode(code: number): unknown; finishToken(type: unknown, value: unknown): unknown; updateContext(prev: unknown): void; overrideContext(c: Context): void; context: Context[] }
+
+/**
+ * Acorn's parser with a pointer in code read as one name. Only the parser knows where a regex literal, a template's text or
+ * a comment stands, so one written in any of those is never seen here.
+ * @param found called with the offsets of each pointer, in the order the parser reaches them
+ */
+export function pointerParser(found?: (start: number, end: number) => void): typeof Parser {
+    return Parser.extend((Base) => class extends (Base as unknown as new (...a: unknown[]) => Reader) {
+        override getTokenFromCode(c: number): unknown {
+            const end = c === 64 ? pointerEnd(this.input, this.pos) : null;   // "@"
+            if (end === null) return super.getTokenFromCode(c);
+            found?.(this.pos, end);
+            this.pos = end;
+            return this.finishToken(tokTypes.name, "pointer");
+        }
+
+        /** Acorn reads the `/` in `x.in / 2` as a division and the one in `x?.in / 2` as a regex: both are properties. */
+        override updateContext(prev: unknown): void { super.updateContext(prev === tokTypes.questionDot ? tokTypes.dot : prev); }
+
+        /** For an anonymous `async function (` acorn marks the open parenthesis as the function: the mark goes one below. */
+        override overrideContext(c: Context): void {
+            const top = this.context.length - 1;
+            if (c.token === "function" && this.context[top].token === "(") this.context[top - 1] = c;
+            else super.overrideContext(c);
+        }
+    } as unknown as typeof Parser);
 }
+
+/** How an exec's script is parsed: its body runs inside an async function. */
+export const EXEC_PARSE: Options = { ecmaVersion: "latest", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true, allowSuperOutsideMethod: true };
 
 /**
  * Expand every `@tool:` reference that appears in CODE position.
@@ -71,7 +93,7 @@ function regexAllowed(src: string, i: number): boolean {
  * writes one inside a non-async callback — `list.map(x => @tool:a)` would put `await` in a non-async arrow,
  * a SyntaxError. It does not need to: a pointer expression is NOT a promise at either call site.
  *
- * That is the whole payoff of the pass being lexical. Every handle a script mentions is known before a line
+ * That is the whole payoff of a pass over the source. Every handle a script mentions is known before a line
  * of it runs, so both runners resolve them UP FRONT and `ml.dereference` is an ordinary synchronous read for
  * the duration of the call — the `exec` tool awaits every handle in one `Promise.all` before evaluating
  * (tools.ts), and the read-only dialect's evaluator awaits a host read before the value is used. A model that
@@ -82,93 +104,19 @@ function regexAllowed(src: string, i: number): boolean {
  * `await` in front of one still works, and models write it out of habit — it is just not needed.
  */
 export function expandPointers(src: string): ExpandResult {
-    // Nothing to do is the overwhelmingly common case, and it must cost nothing and risk nothing: exec
-    // already works, and a macro pass that rewrote code containing no macros would be pure downside.
-    if (!src.includes("@tool:")) return { code: src, expansions: [] };
-
-    let out = "";
     const expansions: PointerExpansion[] = [];
-    // Template-literal nesting: `${` pushes back into code, and the matching `}` returns to the template.
-    const stack: ("template")[] = [];
-    let i = 0;
-    while (i < src.length) {
-        const c = src[i];
-        // --- comments ---
-        if (c === "/" && src[i + 1] === "/") {
-            const nl = src.indexOf("\n", i);
-            const end = nl < 0 ? src.length : nl;
-            out += src.slice(i, end); i = end; continue;
-        }
-        if (c === "/" && src[i + 1] === "*") {
-            const close = src.indexOf("*/", i + 2);
-            const end = close < 0 ? src.length : close + 2;
-            out += src.slice(i, end); i = end; continue;
-        }
-        // --- regex literal ---
-        if (c === "/" && regexAllowed(src, i)) {
-            let j = i + 1, cls = false, closed = false;
-            for (; j < src.length; j++) {
-                const d = src[j];
-                if (d === "\\") { j++; continue; }
-                if (d === "[") cls = true;
-                else if (d === "]") cls = false;
-                else if (d === "/" && !cls) { closed = true; break; }
-                else if (d === "\n") break;
-            }
-            if (closed) { out += src.slice(i, j + 1); i = j + 1; continue; }
-            // Unterminated → it was division after all; fall through and treat as ordinary code.
-        }
-        // --- quoted strings ---
-        if (c === '"' || c === "'") {
-            let j = i + 1;
-            for (; j < src.length; j++) {
-                if (src[j] === "\\") { j++; continue; }
-                if (src[j] === c || src[j] === "\n") break;
-            }
-            out += src.slice(i, Math.min(j + 1, src.length)); i = j + 1; continue;
-        }
-        // --- template literals, which re-enter CODE inside ${ } ---
-        if (c === "`") {
-            let j = i + 1;
-            out += "`";
-            for (; j < src.length; j++) {
-                if (src[j] === "\\") { out += src.slice(j, j + 2); j++; continue; }
-                if (src[j] === "`") { out += "`"; j++; break; }
-                if (src[j] === "$" && src[j + 1] === "{") { out += "${"; j += 2; stack.push("template"); break; }
-                out += src[j];
-            }
-            i = j;
-            continue;
-        }
-        if (c === "}" && stack.length) {
-            // Back into the template that opened this `${`.
-            stack.pop();
-            out += "}";
-            let j = i + 1;
-            for (; j < src.length; j++) {
-                if (src[j] === "\\") { out += src.slice(j, j + 2); j++; continue; }
-                if (src[j] === "`") { out += "`"; j++; break; }
-                if (src[j] === "$" && src[j + 1] === "{") { out += "${"; j += 2; stack.push("template"); break; }
-                out += src[j];
-            }
-            i = j;
-            continue;
-        }
-        // --- the macro itself ---
-        if (c === "@") {
-            REF.lastIndex = i;
-            const m = REF.exec(src);
-            if (m && m.index === i) {
-                const start = out.length;
-                out += `ml.dereference(${JSON.stringify(m[0])})`;
-                expansions.push({ start, end: out.length, from: m[0] });
-                i += m[0].length;
-                continue;
-            }
-        }
-        out += c; i++;
+    if (!src.includes("@tool:")) return { code: src, expansions };
+    const at = new Map<number, number>();
+    try { pointerParser((start, end) => { at.set(start, end); }).parse(src, EXEC_PARSE); } catch { /* it does not run either: what was read before the error stands */ }
+    let out = "", from = 0;
+    for (const [start, end] of at) {
+        out += src.slice(from, start);
+        const text = src.slice(start, end), begin = out.length;
+        out += `ml.dereference(${JSON.stringify(text)})`;
+        expansions.push({ start: begin, end: out.length, from: text });
+        from = end;
     }
-    return { code: out, expansions };
+    return { code: out + src.slice(from), expansions };
 }
 
 /** An `exec` step's In, as the panel draws it: what actually RAN, not what was typed, since `@tool:…` is not

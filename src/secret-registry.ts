@@ -266,6 +266,17 @@ export function findSpans(text: string, subs: readonly RegistrySub[]): (SpanHit 
     return findHits(text, subs).map((h) => ({ start: h.start, end: h.end, name: h.name, find: text.slice(h.start, h.end) }));
 }
 
+/**
+ * Every place a registered form occurs in a text, overlapping ones included and none inside a marker already written: for
+ * a caller that places a cut and must know each occurrence it would divide ({@link findSpans} names one of several that overlap).
+ * @param text the text
+ * @param subs from `registrySubs`
+ * @returns the occurrences, by where they start
+ */
+export function occurrences(text: string, subs: readonly RegistrySub[]): { start: number; end: number }[] {
+    return hitsApart(text, [], subs, false).registered.sort((a, b) => a.start - b.start);
+}
+
 /** One cut a scrub made, as the views draw it (SECRET_HANDLES.md, "Where the scrub cut"): the offset of its
  *  `[REDACTED:<name>]` in the text the scrub RETURNED, in UTF-16 code units, and the name. Never the value, and never the
  *  length of what was cut, which differs with the form matched. */
