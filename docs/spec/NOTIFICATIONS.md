@@ -44,9 +44,12 @@ a replan and nothing has to be reconciled.
 ## An approval is the opposite case
 
 An approval is a fact that originates on a laptop, so this device can only be told. It is posted the moment the
-already-connected client learns of one, and only while this surface is not being looked at. The hosted client and the
-extension page count only the approvals this device may answer (`answerableIndex`, `src/chat/grants.ts`); the phone
-app still counts every one.
+already-connected client learns of one, and only while this surface is not being looked at.
+
+**The rule: a surface counts only the approvals this device may answer** (`answerableIndex`, `src/chat/grants.ts`). The
+hosted client and the extension page follow it. **Known difference, to be closed:** the phone app still counts every
+approval, because its page is not yet told which device it is (`self`), so it cannot ask whether that device may answer.
+The chat page's lane closes it, with a follow-up that passes `self` to the app's list and its notifications.
 
 Two failures that shapes around, both of which are the list's unread rule in another costume (a baseline, so the first look marks nothing; `docs/dev/chat-page.md`, "A session with news you have not seen is UNREAD"):
 
