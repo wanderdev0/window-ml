@@ -1786,8 +1786,10 @@ export function beforeLeaving({ job, plan = null, cwd, deps = {} }) {
 
 /** Why a run that could have gone to the box started here, from the box as last read (null: silent) and the estimates.
  *  `asked` is whether an answer from the box was waited for at all. */
-export function stayedWhy({ on, asked, box, est }) {
+export function stayedWhy({ on, asked, back = null, box, est }) {
     if (!on) return "automatic placing is off for this run";
+    // Not read since the box was last offered this run: what came of that offer is the reason.
+    if (!asked && back) return `offered to the box first: ${back}`;
     if (!asked) return "it started before the box was read";
     if (!box) return "the box did not answer";
     if (est?.box == null) return box.free ? "it is too long for a part on the box" : "no free slot on the box";
@@ -1951,7 +1953,7 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
                 try { if (sup.child.connected) sup.child.send({ type: "go", ticket, dir, cmd, cwd, jobs: q.job.jobs, grantedAt: q.job.grantedAt, memoryCap: memoryCapOf(q.job) }); } catch { /* supervisor gone */ }
                 log(grantLine(q.job));
                 if (q.job.part && !partDone) decided("part", "laptop", stayedWhy({ on: partsOn(), asked, ...partSeen }), { ticket, est: partSeen?.est, free: partSeen?.box?.free });
-                else if (q.job.full && !refusedByBox) decided("suite", "laptop", stayedWhy({ on: routed(), asked, box, est: place?.est }), { ticket, est: place?.est, free: box?.free });
+                else if (q.job.full && !refusedByBox) decided("suite", "laptop", stayedWhy({ on: routed(), asked, back, box, est: place?.est }), { ticket, est: place?.est, free: box?.free });
                 const end = await sup.exited;
                 if (q.job.full && place && !forwardedSig) appendLine(dir, "placements.jsonl", { ticket, at: q.job.grantedAt, chosen: "laptop", est: place.est, tookMs: Date.now() - Date.parse(q.job.grantedAt) });
                 const code = forwardedSig ? { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[forwardedSig] : end.code != null ? end.code : 128 + (os.constants?.signals?.[end.signal] ?? 0);
@@ -1981,6 +1983,7 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
                         }
                         // The box did not take it: back to the place it had, and no new try before the next read.
                         box = null;
+                        asked = false;
                         readAt = Date.now();
                         ticket = enter(since);
                     }

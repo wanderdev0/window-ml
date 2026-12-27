@@ -322,6 +322,47 @@ test("a suite's decision lines: sent and back with the reason, then where it end
     assert.notEqual(lines[0].ticket, lines[1].ticket, "each names the ticket it was decided for");
 });
 
+/** End the three runs that fill the laptop, so the waiting run is granted at its next look. */
+const empty = (dir) => { const f = path.join(dir, "queue.json"), q = JSON.parse(fs.readFileSync(f, "utf8")); q.jobs = q.jobs.filter((j) => j.full); fs.writeFileSync(f, JSON.stringify(q)); };
+
+test("a suite that starts here before the box is read again names what came of its last offer", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs acquire (back, asked), stayedWhy
+    for (const [answer, why] of [[BUSY, "busy"], [{ ok: false, fallback: true, reason: "timed out" }, "timed out"]]) {
+        // A slot is free here at once: only the offer before the queue was made.
+        const first = fullLaptop();
+        empty(first);
+        await start(t, first, { boxReadMs: 60_000, attemptBoxJob: async () => answer }).got;
+        assert.deepEqual(decisions(first).map((d) => [d.went, d.why, d.free]), [["laptop", `offered to the box first: ${why}`, null]]);
+        // The slot comes free while the box has the run, so it starts here as soon as it is back.
+        const later = fullLaptop();
+        let asks = 0;
+        await start(t, later, { readBox: async () => ({ free: true, running: 0, queued: 0, slots: 2 }), attemptBoxJob: async () => { if (asks++) empty(later); return answer; } }).got;
+        assert.deepEqual(decisions(later).map((d) => [d.went, d.why]), [["back", why], ["laptop", `offered to the box first: ${why}`]]);
+    }
+});
+
+test("the first offer of a suite leaves one line: run there, or refused and then started here", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs acquire (the offer before the queue; no second line at the grant of a refused suite)
+    for (const [answer, went, why] of [[{ ok: true, exit: 0, summary: "s", label: "l", rawLogPath: null }, "box", "ran there"], [{ refused: "commit is not pushed" }, "laptop", "commit is not pushed"]]) {
+        const dir = fullLaptop();
+        empty(dir);
+        await start(t, dir, { attemptBoxJob: async () => answer }).got;
+        assert.deepEqual(decisions(dir).map((d) => [d.what, d.went, d.why, d.ticket]), [["suite", went, why, null]]);
+        assert.equal(fs.existsSync(path.join(dir, "ran-here")), went === "laptop");
+    }
+});
+
+test("a suite granted here after the box was read gives the reason of that read, not of the offer before it", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs acquire (asked, set by the suite's read)
+    const dir = fullLaptop();
+    let reads = 0;
+    const { got } = start(t, dir, { readBox: async () => { reads++; return null; }, attemptBoxJob: async () => BUSY });
+    await until("read, and looked at again", () => reads >= 3);
+    empty(dir);
+    await got;
+    assert.deepEqual(decisions(dir).map((d) => [d.what, d.went, d.why, d.free]), [["suite", "laptop", "the box did not answer", null]]);
+});
+
 test("a run that comes back from the box stands before the jobs submitted after it, and behind the earlier ones", () => {
     const dir = fullLaptop(), t0 = Date.now() - MIN;
     const add = (name, since = null) => submit({ cmd: ["node", "--test", name], cwd: ROOT, kind: "unit", mode: "attached", env: {}, dir, since, tree: { clone: "/c", head: "h", dirty: name } });

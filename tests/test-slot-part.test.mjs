@@ -290,6 +290,30 @@ test("a part's decision line: back with the box's reason, or run there, each wit
     }
 });
 
+test("a part granted a slot here leaves one line, with the reason of the last read", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs acquire (the grant of a named-tests run)
+    const dir = fullLaptop(t), bin = tmp(t), file = path.join(dir, "queue.json");
+    fs.writeFileSync(path.join(bin, "npm"), `#!/bin/sh\ntouch "${bin}/ran-here"\n`, { mode: 0o755 });
+    let reads = 0;
+    const { got } = start(t, dir, { readParts: async () => { reads++; return { free: false }; }, attemptBoxJob: async () => assert.fail("a full box is not asked") }, { PATH: `${bin}:${process.env.PATH}` });
+    await until("read, and looked at again", () => reads >= 3);
+    fs.writeFileSync(file, JSON.stringify({ jobs: mine(dir) }));
+    await got;
+    assert.ok(fs.existsSync(path.join(bin, "ran-here")));
+    assert.deepEqual(decisions(dir).map((d) => [d.what, d.went, d.why, d.free]), [["part", "laptop", "no free slot on the box", false]]);
+});
+
+test("beforeLeaving: a part may be sent from a worktree with one untracked file, and a whole suite may not", (t) => {
+    // guards: scripts/test-slot.mjs beforeLeaving (trackedClean)
+    const c = clone(t), deps = { boxMark: () => "commits", boxAttemptOptions: { remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => [c.sha] } };
+    const may = () => [beforeLeaving({ job: "part", plan: { sha: c.sha, only: "core", change: null }, cwd: c.main, deps }).refused, beforeLeaving({ job: "unit", cwd: c.main, deps }).refused];
+    assert.deepEqual(may(), [undefined, undefined]);
+    fs.writeFileSync(path.join(c.main, "notes.txt"), "untracked\n");
+    assert.deepEqual(may(), [undefined, "working tree is dirty or not a git checkout"]);
+    c.edit(c.main);
+    assert.equal(may()[0], "working tree is dirty or not a git checkout", "an edit to a tracked file keeps it");
+});
+
 test("beforeLeaving: the sender is given the pushed branches already read, so the remote is asked once", () => {
     let asks = 0;
     const o = { headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => { asks++; return [SHA]; }, isAncestor: () => false };
@@ -299,10 +323,10 @@ test("beforeLeaving: the sender is given the pushed branches already read, so th
 
 test("stayedWhy: every state of the box has its own reason", () => {
     const est = { laptop: 5, box: 1 }, on = true, asked = true;
-    const why = [{ on: false }, { on, asked: false }, { on, asked, box: null }, { on, asked, box: { free: false }, est: { laptop: 5 } }, { on, asked, box: { free: true }, est: { laptop: 5 } }, { on, asked, box: { free: true }, est }, { on, asked, box: { free: false }, est }].map((o) => stayedWhy(o));
-    assert.equal(new Set(why).size, 7, why.join("\n"));
-    assert.match(why[3], /no free slot/);
-    assert.match(why[4], /too long/);
+    const why = [{ on: false }, { on, asked: false }, { on, asked: false, back: "busy" }, { on, asked, back: "busy", box: null }, { on, asked, box: { free: false }, est: { laptop: 5 } }, { on, asked, box: { free: true }, est: { laptop: 5 } }, { on, asked, box: { free: true }, est }, { on, asked, box: { free: false }, est }].map((o) => stayedWhy(o));
+    assert.equal(new Set(why).size, 8, why.join("\n"));
+    assert.match(why[4], /no free slot/);
+    assert.match(why[5], /too long/);
 });
 
 test("tickets written by version 11, waiting and gone to the box, are read by this version", (t) => {
