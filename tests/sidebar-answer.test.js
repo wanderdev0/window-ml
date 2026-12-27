@@ -784,6 +784,27 @@ test("answer render (sidebar): clicking an embed's BODY does not navigate to the
     assert.ok(step.classList.contains("astep-pulse"), "a click on the caption goes to the source step");
 });
 
+test("answer render (sidebar): a cited JSON object or array opens as the tree, with its text one click away", async () => {
+    const w = await loadSidebarWorld();
+    const { embed } = await jsonEmbedRun(w, "etree");
+    assert.ok(embed.querySelector(".jt-value .jt-row"), "the tree is what is drawn first");
+    assert.ok(!embed.querySelector("pre.code"));
+    [...embed.querySelectorAll("button")].find((b) => b.textContent === "text").click(); await w.tick();
+    assert.ok(embed.querySelector("pre.code"), "text is one click away");
+});
+
+test("answer render (sidebar): a cited JSON value clipped before the answer saw it opens as the tree too, and `| raw` stays text", async () => {
+    const w = await loadSidebarWorld();
+    const value = '{"rows": [1, 2, 3], "name": "a\n… [first 24 of 90 chars]';
+    await w.dispatch(agentStart("eclip", "count"));
+    await w.dispatch(agentStep("eclip", 1, { seq: 1, tool: "python_exec", token: OUT, result: value, renderOut: { type: "python-out", value } }));
+    await w.dispatch({ ...agentResult("eclip", "Cut:\n\n![cut](@tool:" + OUT + ":out)\n\nRaw:\n\n![raw](@tool:" + OUT + ":out | raw)", 1), answer: "" });
+    await openRun(w);
+    const [cut, raw] = w.shadow.querySelectorAll(".msg.asst .answer-rendered .tok-block");
+    assert.ok(cut.querySelector(".jt-value .jt-cut"), "the part that arrived is a tree that says where it was cut");
+    assert.ok(raw.querySelector("pre.code") && !raw.querySelector(".jt-value"), "`| raw` asks for the literal text");
+});
+
 test("answer render (sidebar): a caption carries a decorative jump arrow, hidden from assistive tech", async () => {
     const w = await loadSidebarWorld();
     const { embed } = await jsonEmbedRun(w, "ejump");

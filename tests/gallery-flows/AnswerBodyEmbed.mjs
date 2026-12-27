@@ -9,12 +9,11 @@ export default async ({ page, tile, shot }) => {
     const embed = tile.locator(".tok-block").first();
     await embed.waitFor({ timeout: 5_000 });
     if (!(await embed.locator('button[aria-label="copy the value"]').count())) throw new Error("the embed has no copy button");
-    const toggle = embed.locator("button.code-tool", { hasText: "tree" });
-    await toggle.click();
     const keys = await embed.locator(".jt-key").allTextContents();
     if (!keys.length || keys.some((k) => !k.startsWith('"'))) throw new Error(`tree keys are not all quoted: ${JSON.stringify(keys)}`);
     await shot("tree");
     await embed.locator("button.code-tool", { hasText: "text" }).click();
+    await embed.locator("pre.code").waitFor({ timeout: 5_000 });
 
     await embed.locator(".fold-rail").first().click({ force: true });
     const folded = tile.locator(".tok-folded");

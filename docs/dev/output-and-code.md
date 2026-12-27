@@ -123,8 +123,9 @@ every value that arrived WHOLE, drops a string, number, key or literal cut in ha
 were open at that point. It never invents a value, and text that is not JSON (a Python repr, `NaN`) gets no button
 rather than a half-drawn tree. The tree marks the cut: a `JT_CUT` sentinel is appended to the innermost container
 still open, drawn as "… cut here: N more characters were not kept", and every folded ancestor's preview says
-"cut", so the reader can find it without expanding the whole value. Text stays the default: it is what the model
-read, and a folded tree hides members from Ctrl+F. *The panel keeps MORE of a value than the model got* (`clipValue`, dom.ts). exec (approved and read-only) and
+"cut", so the reader can find it without expanding the whole value. Text is the default in a step's own output in
+the dev view: it is what the model read, and a folded tree hides members from Ctrl+F. The calm view and a value
+cited in an answer (`tokenRender`, `| raw` excepted) open as the tree. *The panel keeps MORE of a value than the model got* (`clipValue`, dom.ts). exec (approved and read-only) and
 python_exec used to clip the value to the model's cap before the panel saw it, so a read-only survey (500 characters)
 drew a 400-row result as six rows. Now the model's string is unchanged and the descriptor carries up to `UI_OUT_CAP`,
 with `valueSeen` saying where the model's copy ended. The text view splits there the way the console does

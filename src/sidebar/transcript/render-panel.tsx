@@ -1999,10 +1999,11 @@ function markSeen(value: object, seenText: string): WeakMap<object, number> | un
 /** A tool's returned VALUE (exec, python_exec): the JSON text exactly as the model got it, plus a corner button that
  *  draws it as a collapsible JSON TREE whenever it is an object or array. A value clipped for the UI (the
  *  `… [first K of M chars]` note) still gets its tree: the part that arrived whole, closed at the cut, with a row
- *  saying where the cut was. Text is the default, since it is what the model read and what Ctrl+F searches; the calm
- *  view (`treeFirst`) opens a JSON value as the tree instead, with "text" one click away. */
+ *  saying where the cut was. Text is the default in a step's own output, since it is what the model read and what
+ *  Ctrl+F searches; `treeFirst` (the calm view, and a value cited in an answer) opens a JSON value as the tree
+ *  instead, with "text" one click away. */
 export function ValueOut({ text, fill, seen, after, treeFirst }: { text: string; fill?: boolean; /** chars the model received; absent → all */ seen?: number;
-    /** open as the tree rather than the text, when the value is JSON (the calm view's default; the toggle still flips it) */ treeFirst?: boolean;
+    /** open as the tree rather than the text, when the value is JSON (the toggle still flips it) */ treeFirst?: boolean;
     /** drawn inside the cell, after the value (an exec's print notes), so it scrolls and is found with it */
     after?: ComponentChildren }) {
     const partial = seen != null && seen < text.length;
