@@ -113,6 +113,19 @@ test("task output reads: a read over 100 ms makes the next wait ten times as lon
     } finally { t.end(); }
 });
 
+test("task output reads: an answer with neither text, sentence nor revision takes the drawn output away and says nothing", async () => {
+    const d = await openDetail((n) => n === 2 ? running({ text: null }) : running({ text: "one\ntwo", rev: "a", marks: [[0, NOW]] }));
+    try {
+        assert.match(box().textContent, /two/);
+        await d.tick(1000);
+        sameNode(box(), null, "the output an earlier read drew stayed on screen");
+        assert.doesNotMatch(root().textContent, /two|Reading output|Could not read/);
+        await d.tick(1000);
+        assert.deepEqual(d.calls, [undefined, "a", undefined], "the revision of the output taken away was sent again");
+        assert.match(box().textContent, /two/, "the next read's output is drawn");
+    } finally { d.end(); }
+});
+
 // --- line times ---
 
 test("line times: a toggle only with marks, drawing and hiding the gutter, and saving the panel's own setting", async () => {
