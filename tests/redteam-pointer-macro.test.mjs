@@ -1,0 +1,230 @@
+// redteam-pointer-macro.test.mjs — the red-team pass for the pointer macro's regex-vs-division rule
+// (src/pointers/pointer-macro.ts expandPointers): shapes where the macro and a real JS parser still disagree on
+// whether a `@tool:` pointer is code. The engine is acorn and V8 over the source with the pointer standing as a name
+// of the same length. Eleven rows:
+//   R1. `for (… of /…/)`: the right of `of` is an expression, so a regex literal there is not expanded;
+//   R2. `for await (…) /…/`: the body after a `for await` head is a statement, so a regex literal there is not expanded;
+//   R3. `extends /…/`: a class's heritage is an expression, so a regex literal there is not expanded;
+//   R4. a class DECLARATION `}` ends a statement, so a regex literal right after it is not expanded;
+//   R5. a labelled block and a block in a `case` clause end a statement, so a regex literal right after `}` is not expanded;
+//   R6. an optional `catch` binding (`catch {}`) opens a block, so a regex literal right after it is not expanded;
+//   R7. a division followed by a regex literal (`a / /re/`) is not an expansion inside the regex;
+//   R8. a hashbang line (`#!…`) is a comment, so a regex literal on the next line is not expanded;
+//   R9. a function EXPRESSION followed by a division (`function() {} / ptr / 2`) is code: the pointer IS expanded;
+//   R10. an object literal directly inside a template's `${ }` followed by a division (`${ {a:1} / ptr / 2 }`) is code:
+//        the pointer IS expanded;
+//   R11. controls that already agree with acorn (function declaration, class expression, object then division,
+//        parenthesized object in `${ }`, `for…of` block body, bound catch, `else` block).
+// guards: src/pointers/pointer-macro.ts expandPointers
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { expandPointers } from "../src/pointers/pointer-macro.ts";
+
+const acorn = await import("acorn");
+
+// --- harness ---
+
+const ID = "a39f599";
+const PTR = `@tool:${ID}`, NAME = "P".repeat(PTR.length);
+const PARSE = { ecmaVersion: "latest", allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, allowHashBang: true };
+
+/** V8 (the engine the extension runs on) accepts the substituted source; the exec wrappers allow return and await. */
+function v8Parses(sub) {
+    try { new vm.Script(sub); return true; } catch {
+        try { new vm.Script(`(async function(){\n${sub}\n})`); return true; } catch { return false; }
+    }
+}
+
+/** Where the engine reads the pointer as code: acorn over the source with the pointer standing as a name of the same length. */
+function codePlaces(src) {
+    const sub = src.replaceAll(PTR, NAME);
+    assert.ok(v8Parses(sub), `${src}: V8 rejects the NAME-substituted source`);
+    const at = [];
+    const walk = (n) => {
+        if (!n || typeof n !== "object") return;
+        if (n.type === "Identifier" && n.name === NAME) at.push(n.start);
+        for (const k in n) if (k !== "loc") walk(n[k]);
+    };
+    walk(acorn.parse(sub, PARSE));
+    return [...new Set(at)].sort((a, b) => a - b);
+}
+
+/** The same places, as the macro's expansions report them in the original source. */
+function expandedPlaces(src) {
+    let shift = 0;
+    return expandPointers(src).expansions.map((e) => { const at = e.start - shift; shift += e.end - e.start - e.from.length; return at; });
+}
+
+/** No pointer here is code, and the macro leaves the source untouched. */
+function untouched(src) {
+    assert.deepEqual(codePlaces(src), [], `${src}: the engine reads no pointer as code`);
+    const out = expandPointers(src);
+    assert.deepEqual(out.expansions, [], `${src}: expansions`);
+    assert.equal(out.code, src, `${src}: source rewritten`);
+}
+
+/** Exactly the one pointer the engine reads as code is expanded, and the result parses. */
+function expands(src) {
+    assert.equal(codePlaces(src).length, 1, `${src}: one pointer is code`);
+    assert.deepEqual(expandedPlaces(src), codePlaces(src), src);
+    assert.doesNotThrow(() => acorn.parse(expandPointers(src).code, PARSE), src);
+}
+
+// --- R1: the right of `of` is an expression ---
+
+test("R1: a regex literal on the right of `of` is not expanded", () => {
+    for (const src of [
+        `for (const x of /${PTR}/.exec(s)) {}`,
+        `for (const x of /${PTR}/) {}`,
+        `for (const [a] of /${PTR}/) {}`,
+        `for (const { a } of /${PTR}/) {}`,
+        `for (x of /${PTR}/) {}`,
+        `for (const x of\n/${PTR}/) {}`,
+        `async function f(){ for await (const x of /${PTR}/) {} }`,
+    ]) untouched(src);
+});
+
+// --- R2: the body after a `for await` head is a statement ---
+
+test("R2: a regex literal after a `for await` head is not expanded", () => {
+    for (const src of [
+        `async function f(){ for await (const x of y) /${PTR}/.test(s); }`,
+        `async function f(){ for await (x of y) /${PTR}/.test(s); }`,
+    ]) untouched(src);
+});
+
+// --- R3: a class's heritage is an expression ---
+
+test("R3: a regex literal as a class's `extends` heritage is not expanded", () => {
+    for (const src of [
+        `class A extends /${PTR}/.constructor {}`,
+        `x = class extends /${PTR}/.constructor {};`,
+        `x = class A extends /${PTR}/.constructor {};`,
+    ]) untouched(src);
+});
+
+// --- R4: a class declaration ends a statement ---
+
+test("R4: a regex literal right after a class declaration's `}` is not expanded", () => {
+    for (const src of [
+        `class A {} /${PTR}/.test(s);`,
+        `class A extends B {} /${PTR}/.test(s);`,
+        `class A { m() {} } /${PTR}/.test(s);`,
+        `class A { get a() {} } /${PTR}/.test(s);`,
+        `class A { static m() {} } /${PTR}/.test(s);`,
+        `class A { x = 1; } /${PTR}/.test(s);`,
+        `class A { #x = 1; } /${PTR}/.test(s);`,
+        `class A { f = () => {}; } /${PTR}/.test(s);`,
+        `class A {}\n/${PTR}/.test(s);`,
+    ]) untouched(src);
+});
+
+// --- R5: a labelled block or a case block ends a statement ---
+
+test("R5: a regex literal right after a labelled block or a case block is not expanded", () => {
+    for (const src of [
+        `lbl: {} /${PTR}/.test(s);`,
+        `lbl: { break lbl; } /${PTR}/.test(s);`,
+        `a: b: {} /${PTR}/.test(s);`,
+        `if (x) lbl: {} /${PTR}/.test(s);`,
+        `function f(){ lbl: {} /${PTR}/.test(s); }`,
+        `switch (x) { case 1: {} /${PTR}/.test(s); }`,
+        `switch (x) { case 1: { break; } /${PTR}/.test(s); }`,
+    ]) untouched(src);
+});
+
+// --- R6: an optional catch binding opens a block ---
+
+test("R6: a regex literal after an optional `catch` binding block is not expanded", () => {
+    for (const src of [
+        `try {} catch {} /${PTR}/.test(s);`,
+        `try {} catch {}\n/${PTR}/.test(s);`,
+        `function f(){ try {} catch {} /${PTR}/.test(s); }`,
+    ]) untouched(src);
+});
+
+// --- R7: a division can be followed by a regex operand ---
+
+test("R7: a regex literal after a division is not expanded", () => {
+    for (const src of [
+        `x = y / /${PTR}/.source.length;`,
+        `x = y / /${PTR}/.test(s);`,
+        `x = a / b / /${PTR}/.source.length;`,
+        `x = (a + b) / /${PTR}/.source.length;`,
+        `x = a++ / /${PTR}/.source.length;`,
+        `x = y / /${PTR}/gi.test(s);`,
+    ]) untouched(src);
+});
+
+// --- R8: a hashbang line is a comment ---
+
+test("R8: a hashbang line is a comment, so a regex literal on the next line is not expanded", () => {
+    for (const src of [
+        `#!/usr/bin/env node\n/${PTR}/.test(s);`,
+        `#!/usr/bin/env -S node --enable-source-maps\n/${PTR}/.test(s);`,
+    ]) untouched(src);
+});
+
+// --- R9: a function expression is a value ---
+
+test("R9: a pointer divided out of a function expression is expanded", () => {
+    for (const src of [
+        `x = function() {} / ${PTR} / 2;`,
+        `x = function f() {} / ${PTR} / 2;`,
+        `x = function*() {} / ${PTR} / 2;`,
+        `x = async function*() {} / ${PTR} / 2;`,
+        `x = async function f() {} / ${PTR} / 2;`,
+        `new function() {} / ${PTR} / 2;`,
+        `x = (function() {} / ${PTR} / 2);`,
+        `f(function() {} / ${PTR} / 2);`,
+    ]) expands(src);
+    // acorn rejects the anonymous async form (V8 accepts it); assert that one by hand.
+    const anon = `x = async function() {} / ${PTR} / 2;`;
+    assert.deepEqual(expandedPlaces(anon), [anon.indexOf(PTR)], anon);
+    assert.ok(v8Parses(anon.replaceAll(PTR, NAME)), anon);
+});
+
+// --- R10: an object literal inside `${ }` is a value ---
+
+test("R10: a pointer divided out of an object literal inside `${ }` is expanded", () => {
+    for (const src of [
+        "`${ {a:1} / " + PTR + " / 2 }`",
+        "`${ {} / " + PTR + " / 2 }`",
+        "`${ { get a() { return 1; } } / " + PTR + " / 2 }`",
+        "`${ {a: { b: 1 }} / " + PTR + " / 2 }`",
+        "`${ {a:1} / " + PTR + " }`",
+        "`${ {\n  a: 1\n} / " + PTR + " / 2 }`",
+    ]) expands(src);
+});
+
+// --- R11: controls that already agree ---
+
+test("R11: shapes that already agree with acorn keep agreeing", () => {
+    for (const src of [
+        `function f() {} /${PTR}/.test(s);`,
+        `for (const x of y) {} /${PTR}/.test(s);`,
+        `async function f(){ for await (const x of y) { } /${PTR}/.test(s); }`,
+        `try {} catch (e) {} /${PTR}/.test(s);`,
+        `try {} catch ([e]) {} /${PTR}/.test(s);`,
+        `try {} catch {} finally {} /${PTR}/.test(s);`,
+        `if (x) {} else {} /${PTR}/.test(s);`,
+        `switch (x) { case 1: /${PTR}/.test(s); }`,
+        `lbl: /${PTR}/.test(s);`,
+        `class A extends mixin(B) {} /${PTR}/.test(s);`,
+        `class A {}; /${PTR}/.test(s);`,
+        `#!/usr/bin/env node\n[ /${PTR}/.source ];`,
+        `if (x) /${PTR}/.test(s);`,
+        `return /${PTR}/.test(s);`,
+    ]) untouched(src);
+    for (const src of [
+        `x = class {} / ${PTR} / 2;`,
+        `x = class A {} / ${PTR} / 2;`,
+        `x = class extends B {} / ${PTR} / 2;`,
+        `x = (async () => {}) / ${PTR} / 2;`,
+        `x = {a:1} / ${PTR} / 2;`,
+        "`${ ({a:1}) / " + PTR + " / 2 }`",
+        "`${ a / " + PTR + " }`",
+        `x = a++ / ${PTR} / 2;`,
+    ]) expands(src);
+});
