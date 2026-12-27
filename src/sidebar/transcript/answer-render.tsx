@@ -4,7 +4,7 @@
 import { withoutModelNotes } from "./model-notes";
 import { ViewDrawn, ViewFallback } from "./view-drawn";
 import { codeOf } from "./summaries";
-import { drawViewEmbed, findViewRecord, stepOrigin, viewNotInSession, viewPastCap, viewTooLargeToDraw, type EmbedDraw } from "../../view/view-embed";
+import { drawViewEmbed, findViewRecord, ownViews, stepOrigin, viewNotInSession, viewPastCap, viewTooLargeToDraw, type EmbedDraw } from "../../view/view-embed";
 import { tableOfRender } from "../../table/table-data";
 import { rasterDataUrl } from "../../raster";
 import type { TableSource } from "../../view/view-table";
@@ -97,6 +97,11 @@ const dataImageFrom = (t: string): string | null => {
 // run actually has a tokened step for that tool (so `@tool:python_exec` resolves; a garbled `@tool:nothex` stays
 // prose). Custom tools are covered for free — it reads the run's own steps.
 export const aliasOf = (run: Session) => (name: string): boolean => (run.steps || []).some(s => s.tool === name && !!s.token);
+
+/** The step a message arrived at, for the views it can name: its own, else the latest answer's. */
+const arrivedAt = (run: Session, atStep?: number): number | undefined => atStep ?? run.answers?.at(-1)?.atStep;
+/** The gate for a view of this run written another way (`ownViews`), for the message that arrived at `atStep`. */
+export const viewsOf = (run: Session, atStep?: number) => ownViews(run.steps ?? [], run.hash.slice(run.hash.lastIndexOf(":") + 1), arrivedAt(run, atStep));
 
 // A FOCUSED, answer-appropriate render of a cited slot: the CODE for :in, the table/image/value for :out — NOT
 // the full tool-step In/Out render (which carries debug chrome, e.g. python's input table). Reuses RenderPanel
@@ -352,8 +357,9 @@ function TokBlock({ node, label, tip, name, onJump }: { node: ComponentChildren;
  */
 export function AnswerBody({ text, run, cls = "card-answer", scope, atStep, msg }: { text: string; run: Session; cls?: string; scope?: readonly AgentStep[]; atStep?: number; msg?: MsgLinker }) {
     const mdHtml = (t: string) => ({ __html: markdown(t, { math: true, addr: linkTipFor, msg: msgOpt(msg), file: fileOpt(msg) }) });
-    if (!hasTokens(text, aliasOf(run))) return <div class={`${cls} md`} onClick={linkClick(msg)} {...linkKeys} dangerouslySetInnerHTML={mdHtml(text)} />;
-    const segs = splitAnswer(text, aliasOf(run));
+    const isView = viewsOf(run, atStep);
+    if (!hasTokens(text, aliasOf(run), isView)) return <div class={`${cls} md`} onClick={linkClick(msg)} {...linkKeys} dangerouslySetInnerHTML={mdHtml(text)} />;
+    const segs = splitAnswer(text, aliasOf(run), undefined, isView);
     // A citation is STANDALONE (a display block) when it sits ALONE on its own source line — only whitespace
     // between it and a newline/boundary on each side. A citation that SHARES its line with prose
     // (`the result is ![x].`, or a list item `- foo ![x].`) is mid-sentence → INLINE. This mirrors exactly what
@@ -380,7 +386,7 @@ export function AnswerBody({ text, run, cls = "card-answer", scope, atStep, msg 
         toks.push({ seg, standalone: standaloneAt(i), ...(seg.view ? { viewAt: views++ } : {}) });
         src += `${toks.length - 1}`;
     });
-    return <div class={`${cls} md answer-rendered`} onClick={linkClick(msg)} {...linkKeys}>{hydrateAnswer(markdown(src, { math: true, addr: linkTipFor, msg: msgOpt(msg), file: fileOpt(msg) }), toks, run, scope, atStep ?? run.answers?.at(-1)?.atStep)}</div>;
+    return <div class={`${cls} md answer-rendered`} onClick={linkClick(msg)} {...linkKeys}>{hydrateAnswer(markdown(src, { math: true, addr: linkTipFor, msg: msgOpt(msg), file: fileOpt(msg) }), toks, run, scope, arrivedAt(run, atStep))}</div>;
 }
 
 // Splice real <TokenRef> components into rendered answer markdown at the sentinel positions its tokens left
@@ -436,7 +442,7 @@ export function ResultBlock({ run, shownIn }: { run: Session; shownIn?: string }
     const md = shownIn
         ? answerWithoutShown(run.answer, shownIn, (id) => resolveTokenStep(id, run.steps || []), alias)
         : run.answer;
-    if (!hasTokens(md, alias)) return null;
+    if (!hasTokens(md, alias, viewsOf(run))) return null;
     return <div class="card-result"><div class="result-label">Result</div><AnswerBody text={md} run={run} /></div>;
 }
 

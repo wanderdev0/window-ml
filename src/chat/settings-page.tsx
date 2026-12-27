@@ -8,12 +8,14 @@
 // `chrome`.
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
+import { useRef } from "preact/hooks";
 import type { PairingApi } from "../pairing/api";
 import type { PanelTab } from "../contract/contract-config";
 import { AccountPanel } from "../pairing/pairing-ui";
 import { IconBack } from "../sidebar/icons";
 import { Switch, SwitchRows } from "../sidebar/switch";
 import { mainView, useEscapeCloses } from "./nav";
+import { useFadeEdges } from "./fade-edges";
 import type { ChatStore } from "./chat-store";
 import { RuntimeSheet } from "./runtime-sheet";
 import { ThemeSeg } from "./theme-pick";
@@ -54,6 +56,8 @@ export function SettingsPage({ browser, housekeeping, pairing, store }: { browse
     const tab = settingsTab.value;
     const setTab = (t: SettingsTab) => { settingsTab.value = t; };
     useEscapeCloses();
+    const tabStrip = useRef<HTMLDivElement>(null);
+    useFadeEdges(tabStrip);
     const shown: SettingsTab = (tab === "extension" && !browser) || (tab === "housekeeping" && !housekeeping) || (tab === "devices" && !pairing) ? "page" : tab;
     const tabs: [SettingsTab, string][] = [
         ["page", "This page"], ["runtimes", "Runtimes"],
@@ -67,7 +71,7 @@ export function SettingsPage({ browser, housekeeping, pairing, store }: { browse
             <div class="view chat-sheet-scroll">
                 <div class="chat-sheet-col">
                     <SheetHead title="Settings" back="Close settings" />
-                    <div class="chat-seg chat-set-tabs" role="tablist" aria-label="Settings">
+                    <div class="chat-seg chat-set-tabs" ref={tabStrip} role="tablist" aria-label="Settings">
                         {tabs.map(([id, label]) => (
                             <button key={id} role="tab" aria-selected={shown === id} class={`chat-seg-opt${shown === id ? " on" : ""}`} onClick={() => setTab(id)}>{label}</button>
                         ))}
