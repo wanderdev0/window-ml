@@ -1094,8 +1094,9 @@ is a grammar change; the alternative forms are open ([Open](#open)).
 - Two other spellings are read as the bare form, each only for a view this session has: `![caption](view:<id or name>)`, and
   `![caption](@tool:<view-id>)`, with or without `:out`, where no output has that id. Both are read where the bare form is, in
   the model's own answer and nowhere else, count as it does, and find the record as it does. Without such a view the first
-  stays prose and the second an unresolved citation. While a reply streams the first is shown as written until the reply
-  settles. The docs a model reads teach only `@view:` and `| view:`.
+  stays prose and the second an unresolved citation. The spelling is resolved when the reply settles and again on each
+  later draw by the same rule, so an output with that id whose step arrives later takes it over. While a reply streams the
+  first is shown as written until the reply settles. The docs a model reads teach only `@view:` and `| view:`.
 - `compile_view` takes `@tool:<tool name>` for that tool's latest output, resolved as `TokenStore` resolves the
   alias. The record keeps the resolved `@tool:<id>`, never the name, so a later output of the same tool does not
   change what an existing view draws. `ml.view.compile` takes an id only.
