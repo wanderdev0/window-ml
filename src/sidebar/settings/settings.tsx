@@ -136,6 +136,22 @@ const srvToolName = (bundleId: string, fn: string) => {
     const safe = (x: string) => String(x).replace(/[^A-Za-z0-9_]/g, "_").replace(/^(\d)/, "_$1");
     return `${safe(bundleId)}__${safe(fn)}`;
 };
+/** What each electricity contract does, shown under the field for the chosen one: the option itself is only its name. */
+const ELECTRICITY_MODE_WORDS: Record<NonNullable<MlConfig["electricityMode"]>, string> = {
+    auto: "Auto: two-rate when an off-peak price is set, else flat",
+    flat: "Flat: one price per kWh",
+    "two-rate": "Two-rate: a normal and an off-peak price",
+    dynamic: "Dynamic: each hour at its day-ahead spot price",
+};
+
+/** What each label-matching metric compares, shown under the field for the chosen one. */
+const LABEL_MATCH_WORDS: Record<LexicalMetric, string> = {
+    hybrid: "hybrid — trigram + word overlap (default)",
+    tokenset: "tokenset — word overlap only",
+    trigram: "trigram — character level",
+    edit: "edit — Levenshtein (for comparison)",
+};
+
 /** Add or remove one entry, without duplicates. */
 const toggled = (list: readonly string[], name: string, present: boolean): string[] =>
     present ? [...new Set([...list, name])] : list.filter((x) => x !== name);
@@ -224,6 +240,7 @@ function ServerToolsSection() {
                 ) : null}
                 {state.status === "done" && state.tools.length ? (
                     <div class="srv-curate">
+                        <div class="set-hint">On: a run started from the Commander bar gets this bundle. Off: it does not.</div>
                         {matching.length === 0
                             ? <div class="hint">Nothing matches “{srvQuery}”.</div> : null}
                         {matching.map((b) => (
@@ -235,7 +252,7 @@ function ServerToolsSection() {
                                         <input type="checkbox" checked={(c.commanderServerTools || []).includes(b.id)}
                                             onChange={(e: any) => setField("commanderServerTools",
                                                 toggled(c.commanderServerTools || [], b.id, e.target.checked))} />
-                                        <span>Commander</span>
+                                        <span>Always on in Commander</span>
                                         <span class="tt-pop wrap left" role="tooltip">{SETTING_TEXT.commanderServerTools!.tip}</span>
                                     </label>
                                 </div>
@@ -1667,6 +1684,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <div class="set-note">A small, cheap model for side tasks and HUD summaries. If set, use it via the shorthand: <code>ml.chat("...", &#123; extend: "utility" &#125;)</code>.</div>
                 <label data-setting="utilityModel" class="set-field"><SettingLbl k="utilityModel" />
                     <ModelPicker fieldKey="utilityModel" options={listed} placeholder="blank = use main model" cls={excl(c.utilityModel) ? "err" : ""} /></label>
+                {utilOn ? null : <div class="set-hint">Choose a utility model to change these.</div>}
                 <label data-setting="utilityNumCtx" class="set-field"><SettingLbl k="utilityNumCtx" />
                     <input type="number" min="512" step="512" value={c.utilityNumCtx} disabled={!utilOn}
                         onChange={(e: any) => setField("utilityNumCtx", parseInt(e.target.value, 10) || DEFAULT_CONFIG.utilityNumCtx)} /></label>
@@ -1806,11 +1824,12 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <label data-setting="electricityMode" class="set-field"><SettingLbl k="electricityMode" />
                     <select value={c.electricityMode || "auto"}
                         onChange={(e: any) => setField("electricityMode", e.target.value as MlConfig["electricityMode"])}>
-                        <option value="auto">Auto: two-rate when an off-peak price is set, else flat</option>
-                        <option value="flat">Flat: one price per kWh</option>
-                        <option value="two-rate">Two-rate: a normal and an off-peak price</option>
-                        <option value="dynamic">Dynamic: each hour at its day-ahead spot price</option>
+                        <option value="auto">Auto</option>
+                        <option value="flat">Flat</option>
+                        <option value="two-rate">Two-rate</option>
+                        <option value="dynamic">Dynamic (spot price)</option>
                     </select>
+                    <div class="set-hint">{ELECTRICITY_MODE_WORDS[c.electricityMode || "auto"]}</div>
                 </label>
                 <label data-setting="electricityPerKwh" class="set-field"><SettingLbl k="electricityPerKwh" />
                     <input type="number" min="0" step="0.01" value={c.electricityPerKwh || ""} placeholder="0.30"
@@ -1887,7 +1906,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                         <option value="top-right">Top right</option>
                         <option value="top-left">Top left</option>
                     </select>
-                    <div class="set-hint">Which corner the off-mode agent card / working pill anchors to. You can also <b>right-click</b> the card to move it.</div>
+                    <div class="set-hint">Which corner the off-mode agent card / working pill anchors to. You can also drag the card to another corner, or <b>right-click</b> it to choose one.</div>
                 </label>
                 <label data-setting="agentHud" class="set-field"><SettingLbl k="agentHud" />
                     <select value={c.agentHud} onChange={(e: any) => setField("agentHud", e.target.value as AgentHud)}>
@@ -1944,7 +1963,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                         onChange={(e: any) => { showStatsTps.value = e.target.checked; chrome.storage.local.set({ [STATS_TPS_KEY]: showStatsTps.value }); }} />
                     <span>Show generation speed (tokens/sec)</span>
                 </label>
-                <div class="set-note">A readout below a run's message box: total input + output tokens billed across the run, and the generation rate. Hover it for the rate's provenance — Ollama's native generation time when available (excludes network), else wall-clock per call (includes network/queue). Both figures are also in the <code>chat_metadata</code> tool and the run exports.</div>
+                <div class="set-note">A readout below a run's message box: total input + output tokens billed across the run, and the generation rate. Its tooltip says where the rate comes from — Ollama's native generation time when available (excludes network), else wall-clock per call (includes network/queue). Both figures are also in the <code>chat_metadata</code> tool and the run exports.</div>
                 </Section>
 
                 <Section id="export" title="Export">
@@ -1981,11 +2000,12 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <div data-setting="labelMatch" class="set-field">
                     <SettingLbl k="labelMatch" />
                     <select value={labelMetric(c.labelMatch)} onChange={(e: any) => setField("labelMatch", e.target.value as LexicalMetric)}>
-                        <option value="hybrid">hybrid — trigram + word overlap (default)</option>
-                        <option value="tokenset">tokenset — word overlap only</option>
-                        <option value="trigram">trigram — character level</option>
-                        <option value="edit">edit — Levenshtein (for comparison)</option>
+                        <option value="hybrid">Hybrid (default)</option>
+                        <option value="tokenset">Word overlap</option>
+                        <option value="trigram">Trigram</option>
+                        <option value="edit">Edit distance</option>
                     </select>
+                    <div class="set-hint">{LABEL_MATCH_WORDS[labelMetric(c.labelMatch)]}</div>
                 </div>
                 <label data-setting="valueStoreBudgetMB" class="set-field"><SettingLbl k="valueStoreBudgetMB" />
                     <input type="number" min="0" step="256" value={c.valueStoreBudgetMB}
@@ -2097,7 +2117,10 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 </Section>
 
                 <Section id="protostream" title="Streaming wire format">
-                <div class="set-note">Ask for the streamed reply as <b>protobuf</b> instead of OpenAI's SSE. The SSE format re-sends the <code>id</code>, <code>model</code>, <code>created</code> and <code>choices[0].delta</code> wrapper <b>for every token</b> — about 224 bytes of envelope around 5 bytes of text; protobuf sends that once and a token costs a tag, a length and its own bytes. Measured here at <b>25x fewer bytes</b> (7343 → 292 on a short reply). It is one <code>Accept</code> header and the <b>reply's</b> content type decides, so a backend that doesn't speak it (anything but a patched Ollama) answers with the SSE it always did and nothing changes. <b>Bytes, not speed</b> — worth it over a slow link, free everywhere else, which is why <b>Auto</b> is the default. Tool calls and reasoning ride it fine. <b>Server-side tools</b> (<code>toolIds</code>) always keep SSE: their <b>citations</b> travel on a different route that protobuf isn't served over, so they'd be lost without a word.</div>
+                <div class="set-note">Ask for the streamed reply as <b>protobuf</b> instead of SSE: about 25 times fewer bytes on a short reply we measured. It saves bytes, not time. A backend that does not speak it answers with SSE as before.</div>
+                <Disclosure label="Details">
+                    <div class="set-note">The SSE format re-sends the <code>id</code>, <code>model</code>, <code>created</code> and <code>choices[0].delta</code> wrapper <b>for every token</b> — about 224 bytes of envelope around 5 bytes of text; protobuf sends that once and a token costs a tag, a length and its own bytes. Measured here at <b>25x fewer bytes</b> (7343 → 292 on a short reply). It is one <code>Accept</code> header and the <b>reply's</b> content type decides, so a backend that doesn't speak it (anything but a patched Ollama) answers with the SSE it always did and nothing changes. <b>Bytes, not speed</b> — worth it over a slow link, free everywhere else, which is why <b>Auto</b> is the default. Tool calls and reasoning ride it fine. <b>Server-side tools</b> (<code>toolIds</code>) always keep SSE: their <b>citations</b> travel on a different route that protobuf isn't served over, so they'd be lost without a word.</div>
+                </Disclosure>
                 {/* THREE STATES, not a checkbox, because "ask" and "insist" send the SAME request and differ
                     only in what a miss MEANS. The answer's content type decides the format, so a backend
                     that never serves it is silent by construction — right when you are merely hoping, wrong
