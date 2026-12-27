@@ -154,10 +154,10 @@ test("gate 1 (sw-run-host.ts:805): a `look` of a run on a tab the switch does no
 
 // --- ml.current in an approved exec (sw-run-host.ts:1566): the survey's twin, reached only after the person approves ---
 
-test("ml.current in an approved exec (sw-run-host.ts:1566): the page and URL read as none when the run's recorded page is held and its tab id is unlisted", T, async () => {
+test("an approved exec that reads ml.current is refused with the fixed text when the run's recorded page is held and its tab id is unlisted", T, async () => {
     // The tab id is reused by an unrelated page while the approval is out, and privacy mode binds the held page to another tab:
     // gate 1 had already passed, the isolated world's own tab check finds tab 7 unlisted, and `runId` alone ties the run to its page.
-    const envRead = async (cover) => {
+    const execRead = async (cover) => {
         const tabs = [{ id: 7, windowId: 3, active: true, url: VAULT, title: "Vault" }];
         const w = world({ openTabs: tabs, isolated: true, auto: false, script: [{ name: "exec", args: { js: "window.touched = 1; return JSON.stringify(ml.current.env)" } }], onApproval: async (bg) => {
             tabs.splice(0, tabs.length, { id: 7, windowId: 3, active: true, url: OTHER, title: "Other" }, { id: 8, windowId: 3, active: false, url: VAULT, title: "Vault" });
@@ -167,13 +167,13 @@ test("ml.current in an approved exec (sw-run-host.ts:1566): the page and URL rea
             await flush();
         } });
         await w.settled("read the env");
-        const result = toolResults(w.bg.calls.filter((c) => c.url.includes("/chat/completions")).at(-1)?.body).at(-1) ?? "";
-        const json = result.match(/\{"page".*?"readonlyAutoApprove":(?:true|false)\}/s)?.[0];
-        assert.ok(json, `the exec returned the env: ${result}`);
-        return JSON.parse(json);
+        return toolResults(w.bg.calls.filter((c) => c.url.includes("/chat/completions")).at(-1)?.body).at(-1) ?? "";
     };
-    assert.deepEqual((await envRead(false)).page, { url: OTHER, approved: true }, "control: nothing held, the tab id's page is read");
-    assert.deepEqual((await envRead(true)).page, { url: "", approved: false });
+    const free = await execRead(false);
+    const json = free.match(/\{"page".*?"readonlyAutoApprove":(?:true|false)\}/s)?.[0];
+    assert.ok(json, `control: nothing held, the exec returned the env: ${free}`);
+    assert.deepEqual(JSON.parse(json).page, { url: OTHER, approved: true }, "control: nothing held, the tab id's page is read");
+    assert.equal(await execRead(true), PRIVACY_REFUSAL);
 });
 
 // --- currentEnv (sw-current-env.ts:38 and :39): the run's pages first, then the tab's live URL ---

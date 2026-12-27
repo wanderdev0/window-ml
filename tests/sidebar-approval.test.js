@@ -5,7 +5,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNode, sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, openSettings, sidebarCss } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, openSettings, sidebarCss, untilUnheld } = require("./sidebar-helpers");
 
 // Close every jsdom window after the file — the VRAM panel's setInterval keeps a
 // window's timers alive, which would otherwise hang the runner after all pass.
@@ -42,6 +42,7 @@ test("button #3 (sidebar step): 'Approve + remember' renders, unfurls its URLs, 
 
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await untilUnheld(w.shadow);
     remember.click();
     const msg = posted.find(m => m.__mlSidebarApp === "approval");
     assert.ok(msg, "clicking posts an approval message");
@@ -61,6 +62,7 @@ test("button #3 (sidebar step): plain Approve posts persist:false (one-off)", as
     w.window.postMessage = (d) => posted.push(d);
     // The plain Approve is the .yes button that is NOT .remember.
     const approve = [...w.shadow.querySelectorAll(".astep-approve .appr-btn.yes")].find(b => !b.classList.contains("remember"));
+    await untilUnheld(w.shadow);
     approve.click();
     const msg = posted.find(m => m.__mlSidebarApp === "approval");
     assert.equal(msg.decision, true);
@@ -291,6 +293,7 @@ test("host access (fetch_url): a first-time origin shows the note; approving req
     // Approving requests that exact host pattern (gesture-preserved), then posts the decision.
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await untilUnheld(w.shadow);
     w.shadow.querySelector(".astep-approve .appr-btn.yes").click();
     await w.flush();
     assert.deepEqual(reqCalls[0], ["https://raw.githubusercontent.com/*"], "requested the target's host pattern");
@@ -329,6 +332,7 @@ test("host access (fetch_url): the user clicks NO on Chrome's host prompt → th
     await w.flush();
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await untilUnheld(w.shadow);
     w.shadow.querySelector(".astep-approve .appr-btn.yes").click();
     await w.flush();
     // The host grant was attempted (in-gesture) but DENIED — yet the approval is still sent: the tool
@@ -358,6 +362,7 @@ test("host access (navigate): approving a CROSS-SITE navigate grants the destina
     assert.match(note.textContent, /after navigating/, "the reason is navigate-specific, not the fetch wording");
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await untilUnheld(w.shadow);
     w.shadow.querySelector(".astep-approve .appr-btn.yes").click();
     await w.flush();
     assert.deepEqual(reqCalls[0], ["https://docs.other.dev/*"], "requested the destination's host pattern in-gesture");
@@ -646,6 +651,7 @@ test("Deny splits: the plain press refuses, and the chevron sends the model a re
     assert.ok(more, "the chevron is there beside Deny");
     assert.equal(more.getAttribute("aria-haspopup"), "dialog");
 
+    await untilUnheld(w.shadow);
     more.click();
     await w.flush();
     const field = w.shadow.querySelector(".chat-dialog .appr-say");
@@ -1065,6 +1071,7 @@ test("focus mode: a decided code step stays open while it runs and collapses onc
         // An awaiting step auto-unfurls, so you review the call before deciding — true in both modes.
         assert.ok(!w.shadow.querySelector(".astep-preview"), "a gate is open before you decide");
         w.window.postMessage = () => {};
+        await untilUnheld(w.shadow);
         w.shadow.querySelector(".astep-approve .appr-btn:not(.remember)").click();
         await w.tick();
         const whileRunning = !w.shadow.querySelector(".astep-preview");   // a preview line only shows while COLLAPSED
@@ -1095,6 +1102,7 @@ const foldWorld = async (anims, step = grantStep("fold")) => {
     w.shadow.querySelector(".row").click();
     await w.tick();
     w.window.postMessage = () => {};
+    await untilUnheld(w.shadow);
     w.shadow.querySelector(".astep-approve .appr-btn:not(.remember)").click();
     await w.tick();
     return w;
@@ -1285,6 +1293,7 @@ for (const surface of ["sidebar step", "HUD card"]) {
         await w.dispatch(pkgStep(hash, verdict));
         if (surface === "sidebar step") { w.shadow.querySelector(".row").click(); }
         await w.flush();
+        await untilUnheld(w.shadow);
         const posted = [];
         w.window.postMessage = (d) => posted.push(d);
         const root = surface === "HUD card" ? w.window.document : w.shadow;

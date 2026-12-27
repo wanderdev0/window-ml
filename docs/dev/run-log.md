@@ -98,6 +98,9 @@ any new mechanism reports.
 | `files` | `discarded` (`channel-ended`) | a file the run was writing under `/files/agent/` was not committed when its writer went (a worker evicted, a kernel killed, a tab closed): its pending part was dropped and the previous version stands. `detail.path` is the file's path, also kept in the session's note of lost files (`session.files`); the model is told by a line in the run's inbox (`sw-files-lost.ts`) |
 | `tool` | `scrubbed` (`config-secret`) | a tool result named the server URL, the API key or the model filter and was scrubbed before the model read it; `key` holds the text as the tool wrote it |
 | `tool` | `scrubbed` (`registered-secret`) | a tool result held a registered secret's value and was scrubbed before the model read it; `detail.names` the names, `key` the text with the registered values taken out. `detail.spread`: the cuts the whitespace-tolerant match found (a result read from the page), absent when none |
+| `policy` | `allow`/`ask`/`deny` with `detail.tool` `click`, `type`, `navigate` or `fetch_url` | a policy judged the call. `detail` is `{ policy, label, scope, tool, url }`, and `element` for an act judged on its element |
+| `policy` | `arrival-denied`, `arrival-asks` (`unread` when no policy decided it) | the tab arrived on a page the run did not name, and the run is held there. `detail` is `{ label, tool: "arrival", url }`, `label` absent with `unread` |
+| `policy` | `added` | the person accepted a proposed rule. `detail` is `{ policy, label, effect, tool, proposal }`; for `propose_files_rule` `{ policy, rule, effect, tool, scope }`, `rule` the pattern |
 | `policy` | `deny` with `detail.tool` `ml.sh` or `ml.sh.put` | a policy refused a shell call, before anyone was asked or after the person allowed it and before it started. `detail` is `{ policy, label, scope, tool }`: never the argv or a path, which the step's own line shows (`shRefused`, shell.md). The label is in `detail` because a `reason` must be a slug |
 | `consent` | `task-ask` (the ask's state: `allowed`/`denied`/`timeout`/`limit`/`ended`) | a detached task's ask settled (`sw-asks.ts`, docs/spec/ASYNC_CALLS.md "The run log"): one record per settle, none when raised. `detail.kind` the call, `detail.seq` the step; `ended` (settled at the next worker start) carries `detail.end`, the ask's `taskEnd`, instead of `seq`; the model's view (`currentLogRecords`, `MODEL_WITHHELD`) leaves `end` out. A person's Deny is `denied`; past a task's 64, one `limit` when the closing ask is made; later refused calls only raise its `refusedCount` |
 | `consent` | `task-ask-refused` (`option`/`rest`/`limit`) | a task's call refused with NO card: `on_ask: "refuse"`, Deny the rest, or the run's 8 waiting asks. `reason` and `detail.cause` are the ask's `refused`, verbatim (`taskAskLogOf`); `detail` `{ kind, seq, cause }`. One per refused call. Model-facing through `ml.current.log`. A log from before it existed has these as `task-ask` `denied` |
@@ -213,6 +216,13 @@ own run's records, with no approval of their own. What holds the two hazards thi
    it hands that text to the model.
 2. **Acting on transient infrastructure noise.** It is PULL-only: the model reads it by writing `ml.current.log` in
    a survey, it is never injected into the context, and the worker filters it to this run.
+
+A run-log record's text (`reason`, and every string in `detail`) is masked when it is recorded (`recordRunLog`), and again
+when a run reads its log (`runLogForModel`, which every model-facing view is built from; the compiler refuses the raw log
+there). An emitter that quotes, rewrites or cuts a text of its own masks it first; the one length cut is the record's, 200
+characters. A string at the cap may lose an ending when it is read. A policy's label goes through `saidLabel`
+(sw-policies.ts). A refusal thrown into a script names the policy with a registered value as a bare `[REDACTED]`; an error
+with any other code keeps the marker's name (`forCodeError`, sw-scrub.ts).
 
 The state inspector shows `run.log` as the model reads it (`ml.current.log`); the Execution log panel is the person's
 full view, `key` included. `DUMP_RUN_LOG` stays extension pages only: the ring holds every run's records.

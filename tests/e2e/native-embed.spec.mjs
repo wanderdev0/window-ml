@@ -162,3 +162,30 @@ test("the app's code size reaches the transcript's code @mobile", async () => {
     expect(errors).toEqual([]);
     await page.close();
 });
+
+// --- finished thinking, as the app's switch asks for it ---
+
+// The app owns "Show thinking in finished replies" and sends it on the theme message. The demo's capped run is finished,
+// with one thought before its first call, inside the group its two calls fold into.
+test("the app's thinking switch shows and hides a finished reply's thinking in the open chat; anything but true is off @mobile", async () => {
+    const { page, errors } = await open();
+    const theme = (extra) => tell(page, { type: "theme", theme: { scheme: "light", fontScale: 1, insets: { top: 0, bottom: 0, left: 0, right: 0 }, reducedMotion: false, ...extra } });
+    await tell(page, { type: "open", key: "laptop:c0ffee12" });
+    await expect(page.locator(".chat-transcript")).toContainText("Tabulate the prices");
+    // Opened, so that what is counted is what is on screen, not what a shut group has yet to draw.
+    await page.locator(".chat-transcript .astreak-head").click();
+    await expect(page.locator(".chat-transcript .astep.tool").first()).toBeVisible();
+    const thoughts = page.locator(".chat-transcript .athought");
+    await expect(thoughts).toHaveCount(0);
+    await theme({ showThinking: true });
+    await expect(thoughts).toHaveCount(1);
+    await expect(thoughts).toBeVisible();
+    for (const extra of [{ showThinking: false }, {}, { showThinking: "true" }, { showThinking: 1 }]) {
+        await theme({ showThinking: true });
+        await expect(thoughts).toHaveCount(1);
+        await theme(extra);
+        await expect(thoughts, JSON.stringify(extra)).toHaveCount(0);
+    }
+    expect(errors).toEqual([]);
+    await page.close();
+});

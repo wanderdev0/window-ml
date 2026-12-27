@@ -86,3 +86,12 @@ test("the text filter hides what does not match, says so when nothing does, and 
     assert.match(logText(host), /held/);
     assert.match(logText(host), /pinned/);
 });
+
+// --- UPGRADE: a policy record stored before its label moved into `detail` ---
+
+test("a stored policy record with its label as the reason, or with none, prints beside a new one that carries it in detail", async () => {
+    const { housekeepingText } = await import("../src/sidebar/housekeeping-log.tsx");
+    const rec = (over, detail) => ({ t: 1760000000000, origin: "worker", subsystem: "policy", kind: "deny", detail: { policy: "p1", ...detail, tool: "click" }, ...over });
+    const { text } = housekeepingText([rec({ reason: "no-admin" }), rec({}), rec({}, { label: "No admin pages" })]);
+    assert.deepEqual(text.split("\n").map((l) => l.slice(l.indexOf("deny"))), ["deny (no-admin)  policy=p1  tool=click", "deny  policy=p1  tool=click", "deny  policy=p1  label=No admin pages  tool=click"]);
+});
