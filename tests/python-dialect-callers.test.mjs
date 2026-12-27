@@ -113,11 +113,14 @@ test("a name bound only on some paths, or deleted, still asks", { timeout: 60000
 
 // --- a caller takes the cell's own functions and the fixed list ---
 
-const OTHERS = [["a numpy ufunc", "np.abs"], ["a numpy function", "np.sum"], ["a module function", "os.listdir"], ["a method of a value", "'a'.join"], ["a builtin that calls its argument", "map"], ["a builtin with its own check", "range"], ["a class maker", "type"]];
+const OTHERS = [["a numpy ufunc", "np.abs"], ["a numpy function", "np.sum"], ["a module function", "os.listdir"], ["a method of a value", "{}.get"], ["a builtin that calls its argument", "map"], ["a builtin with its own check", "range"], ["a class maker", "type"]];
 for (const [name, at] of DIALECT_CALLERS) {
     const call = (f) => at === 0 ? `list(${name}(${f}, [1, 2]))` : `${name}([1, 2], key=${f})`;
     test(`${name} asks for any other callable`, { timeout: 60000 }, async (t) => {
         for (const [, f] of OTHERS) await asks(t, `import numpy as np\nimport os\n${call(f)}\n1`, new RegExp(`${name}\\(\\) is handed a callable`));
+    });
+    test(`${name} handed a method that is charged by length asks where the method is read`, { timeout: 60000 }, async (t) => {
+        await asks(t, `${call("'a'.join")}\n1`, /attribute 'join' of str/);
     });
     test(`${name} asks through * and **`, { timeout: 60000 }, async (t) => {
         const spread = at === 0 ? `(lambda a: list(${name}(*a)))([np.abs, [1]])` : `(lambda k: ${name}([1], **k))({'key': np.abs})`;

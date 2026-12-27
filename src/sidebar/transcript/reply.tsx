@@ -22,7 +22,7 @@ import { IconAgent, IconChevron, IconPlay } from "../icons";
 import { cursorTipOn, openCtxMenu, Dot, PinMark, Stamp, TagBadge, CopyBtn, CopyModel, Code } from "../ui-kit";
 import { Hash } from "../copy-hash";
 import { STEP_BUDGETS } from "../../agent/step-budget";
-import { aliasOf, AnswerBody, ResultBlock } from "./answer-render";
+import { aliasOf, AnswerBody, ResultBlock, viewsOf } from "./answer-render";
 import { hasTokens } from "../../pointers/answer-tokens";
 import { promptLine } from "../../contract/contract-run";
 import { useRawView } from "../raw-view";
@@ -259,7 +259,7 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
                         ? <div class="asst-collapsed" onClick={toggleCollapsed}>{preview!.text}{preview!.more ? <span class="more"> …</span> : null}</div>
                         : showRaw
                             ? <Code text={content} lang="markdown" hash={tokenRun?.hash || anchorHash} />
-                            : tokenRun && hasTokens(content, aliasOf(tokenRun))
+                            : tokenRun && hasTokens(content, aliasOf(tokenRun), viewsOf(tokenRun, atStep))
                                 ? <AnswerBody text={content} run={tokenRun} cls="asst-answer" scope={tokenScope} atStep={atStep} msg={msg} />
                                 : streamed.current
                                     ? <StreamingMd content={content} live={!!streaming} msg={msg} />
