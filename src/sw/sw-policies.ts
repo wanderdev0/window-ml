@@ -9,6 +9,7 @@
 // The first consumer is `fetch_url` on a worker-hosted run: "Approve + remember these URLs" on an `exec` card adds one
 // run policy per URL the person saw, `(c) => c.kind === "fetch" && c.url === "<literal>"` (`rememberFetchUrls`).
 
+import { coversDelete } from "./files-edit-breadth";
 import { evalPolicy, PolicyEffect } from "../readonly-exec";
 import type { PolicyResult } from "../readonly-exec/policy-realm";
 import { clockRefusal, policyEnds, policyNow } from "../readonly-exec/policy-time";
@@ -393,6 +394,8 @@ export function editPolicy(id: string, patch: Partial<Pick<StoredPolicy, "source
     // A hiding rule has no edit: an allow/ask/deny over it would hold nothing, and its source skips `patternRefusal`.
     // It is removed and added again through `policy.files`.
     if (isFilesRule(id)) return undefined;
+    // A delete under `attached/` has no card, so a `files-edit` rule is never made an ask.
+    if (patch.effect === "ask" && [...byRun.values()].some((l) => l[at(l)]?.consumer === "files-edit")) return undefined;
     const apply = (p: StoredPolicy): StoredPolicy => ({
         ...p,
         ...(typeof patch.source === "string" ? { source: patch.source } : {}),
@@ -1079,9 +1082,14 @@ export function withPolicies<T extends object>(current: T, runId: string): T & {
 }
 
 /** A run's policies as the model reads them (`ml.current.policies`): what each allows or refuses, as written. A
- *  `files` rule is left out: a hidden file reads as absent, and its path in this list would say it exists. */
-export function policiesForModel(runId: string): { scope: StoredPolicy["scope"]; effect: StoredPolicy["effect"]; label: string; source: string }[] {
-    return [...globals, ...(byRun.get(runId) ?? [])].filter((p) => p.consumer !== "files").map((p) => ({ scope: p.scope, effect: p.effect, label: saidLabel(p.label), source: forPerson(p.source) }));
+ *  `files` rule is left out: a hidden file reads as absent, and its path in this list would say it exists. A `files-edit`
+ *  rule is listed only while it can hold, with the last instant it can (`until`). */
+export function policiesForModel(runId: string): { scope: StoredPolicy["scope"]; effect: StoredPolicy["effect"]; label: string; source: string; until?: string }[] {
+    const now = policyNow();
+    return [...globals, ...(byRun.get(runId) ?? [])].filter((p) => p.consumer !== "files" && (p.consumer !== "files-edit" || coversDelete(p.source, now))).map((p) => {
+        const until = p.consumer === "files-edit" ? policyEnds(p.source) : undefined;
+        return { scope: p.scope, effect: p.effect, label: saidLabel(p.label), source: forPerson(p.source), ...(until ? { until } : {}) };
+    });
 }
 
 /**

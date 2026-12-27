@@ -1042,3 +1042,20 @@ the call that gets it. Characters, counted from the strings.
 | More later times than the measure can try: "Error: this rule names 9 later times; at most 8 are allowed. It is not proposed." | 80 |
 
 Not measured against a bench.
+
+## 2026-12-27: `propose_policy` names consumer `files-edit` in a session with an attached file (`src/tools/propose-policy-tool.ts`, FILE_MANAGE.md)
+
+One clause in the description, the fields a rule may read, and `"files-edit"` in the `consumer` enum, only in a turn whose
+session holds an attached file the model may see. Every other turn sends the text it sent before, byte for byte. Characters
+of description and parameters, the test's measure.
+
+| The run has | Characters | Cap |
+| --- | --- | --- |
+| neither | 1,193 | 1,200 |
+| the shell | 1,359 | 1,360 |
+| an attached file | 1,401 | 1,410 |
+| both | 1,567 | 1,570 |
+
+So 208 characters more in a request of such a turn. `ml.current.policies` lists a grant as it lists any policy, with an
+`until`, only while it can hold. The refusals and the two answers after an approval (FILE_MANAGE.md, "The literals") are paid
+once by the call that gets them. Not measured against a bench.

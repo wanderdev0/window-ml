@@ -18,8 +18,8 @@ export interface ProposePolicyDeps {
     added(p: { consumer: string; effect: string; source: string }): string | undefined;
 }
 
-/** What the run offers that the tool's text names: `shell`, a run with ml.sh, also offers the "sh" consumer. */
-export interface ProposePolicyRun { shell?: boolean }
+/** What the run offers that the tool's text names: `shell`, a run with ml.sh, also offers the "sh" consumer; `files`, a session with an attached file, "files-edit". */
+export interface ProposePolicyRun { shell?: boolean; files?: boolean }
 
 /**
  * Build `propose_policy`. Without the shell its text is main's, byte for byte; with it, the "sh" consumer is named in
@@ -30,12 +30,13 @@ export interface ProposePolicyRun { shell?: boolean }
  * @returns the tool, always gated
  */
 export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolicyDeps, run: ProposePolicyRun = {}): MlTool {
-    const sh = run.shell === true;
+    const sh = run.shell === true, files = run.files === true;
     return define({
         name: "propose_policy",
         summary: "Asks the person for a rule that allows, refuses or always asks about matching calls in this session.",
         description: "Ask the person to let matching fetch_url calls (consumer \"act\": clicks and types; \"setting\": change_setting" +
-            (sh ? "; \"sh\": ml.sh calls, put to the person only when the rule lifts" : "") + ") go without asking (allow), be refused (deny), or always be put to them (ask). " +
+            (sh ? "; \"sh\": ml.sh calls, put to the person only when the rule lifts" : "") +
+            (files ? "; \"files-edit\": deletes under attached/, which are refused without one; bound it in time by comparing c.now with a UTC time" : "") + ") go without asking (allow), be refused (deny), or always be put to them (ask). " +
             "They see your code and what it matches. Keep an allow narrow, e.g. one host. " +
             "Several rules go in `rules`; a deny beats an allow.",
         parameters: {
@@ -47,7 +48,8 @@ export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolic
                     description: "A read-only JS predicate over the call, e.g. (c) => c.host === \"docs.python.org\". " +
                         "Fields: url, host, method, credentials, rendered, interactive (a navigate). Act: url, host, action, element.tag, element.href, element.name. Setting: key, from, to, class, widens. " +
                         "Use === only." +
-                        (sh ? " Sh: argv (name argv[0]), program.path, cwd, paths; also [\"a\",\"b\"].includes and .startsWith." : ""),
+                        (sh ? " Sh: argv (name argv[0]), program.path, cwd, paths; also [\"a\",\"b\"].includes and .startsWith." : "") +
+                        (files ? " Files-edit: op, path, exists, referenced, attachedAt, size, lastRead." : ""),
                 },
                 label: { type: "string", description: "One short sentence the person reads, e.g. \"Read docs.python.org\"." },
                 rules: {
@@ -56,7 +58,7 @@ export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolic
                     description: "Instead of effect, when and label.",
                     items: {
                         type: "object",
-                        properties: { consumer: { type: "string", enum: sh ? ["fetch", "act", "setting", "sh"] : ["fetch", "act", "setting"] }, effect: { type: "string", enum: ["allow", "deny", "ask"] }, when: { type: "string" }, label: { type: "string" } },
+                        properties: { consumer: { type: "string", enum: ["fetch", "act", "setting", ...(sh ? ["sh"] : []), ...(files ? ["files-edit"] : [])] }, effect: { type: "string", enum: ["allow", "deny", "ask"] }, when: { type: "string" }, label: { type: "string" } },
                         required: ["effect", "when", "label"],
                     },
                 },
@@ -75,6 +77,7 @@ export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolic
             const kept = rows.map((q, i) => (stored[i] === q.label ? "" : ` (this session already held the rule "${stored[i]}", so "${q.label}" was not kept)`));
             if (rows.length > 1) return `Added for this session: ${rows.map((q, i) => `${q.effect} "${stored[i]}"${kept[i]}`).join("; ")}. A deny beats an allow.`;
             const q = rows[0];
+            if (q.consumer === "files-edit") return `Added for this session: "${stored[0]}"${kept[0]}. Matching deletes under attached/ are now ${q.effect === "allow" ? "allowed, unless a stricter rule applies to the file" : "refused"}.`;
             const what = q.consumer === "act" ? "click and type calls" : q.consumer === "setting" ? "change_setting calls" : q.consumer === "sh" ? "ml.sh calls" : "fetch_url calls";
             const done = q.consumer === "act" ? "made" : q.consumer === "setting" ? "made for ordinary settings (a guarded one still asks)" : q.consumer === "sh" ? "run" : "fetched";
             return `Added for this session: "${stored[0]}"${kept[0]}. ${q.effect === "ask" ? `Matching ${what} now always ask the person.` : `Matching ${what} are now ${q.effect === "allow" ? done : "refused"} without asking${q.consumer === "sh" && q.effect === "allow" ? ", unless a stricter rule applies to the call" : ""}.`}`;

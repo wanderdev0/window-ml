@@ -16,14 +16,15 @@ import { CONFIG_ENUMS, SETTING_CLASSES, configTypeOk, domainAllows, knownTimeZon
 import { DEFAULT_CONFIG, modelFilterAllows, type MlConfig } from "../contract/contract-config";
 import { SETTING_TEXT } from "../setting-text";
 import type { PolicyTree } from "../readonly-exec/policy-lift";
+import { coversDelete, measureFilesEditBreadth, type FilesEditBreadth, type FilesEditFile } from "./files-edit-breadth";
 import { checkShRule, type ShRefusalLog, type ShRule } from "./sh-proposal";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX, PROPOSAL_ROWS_MAX } from "./policy-valid";
 import { randoms, randomLabel } from "./random-label";
 
 /** A proposal as the worker accepted it: the strings it checked, which are what the card shows and what is added. */
 export interface PolicyProposal {
-    /** What the rule judges: a `fetch_url` or navigate (the default), a click or a type on a page, a `change_setting`, or an ml.sh call (a run with the shell). */
-    consumer: "fetch" | "act" | "setting" | "sh";
+    /** What the rule judges: a `fetch_url` or navigate (the default), a click or a type on a page, a `change_setting`, an ml.sh call (a run with the shell), or a delete under `attached/`. */
+    consumer: "fetch" | "act" | "setting" | "sh" | "files-edit";
     effect: PolicyEffect;
     source: string;
     label: string;
@@ -104,7 +105,27 @@ export function relatedProbes(matched: readonly string[]): { siblings: string[];
 }
 
 /** What the run offers that decides which consumers a proposal may name: `shell`, a run with ml.sh, adds "sh". */
-export interface ProposalRun { shell?: boolean; /** The time of the check (the worker's clock by default). */ now?: string }
+export interface ProposalRun {
+    shell?: boolean;
+    /** The time of the check (the worker's clock by default). */
+    now?: string;
+    /** The session's attached files, now: one that is not hidden lets a proposal name "files-edit". `null`: they could not be read. */
+    files?: readonly FilesEditFile[] | null;
+    /** The rules were checked before their card and are only reported on now: the files are not asked for again. */
+    answered?: boolean;
+}
+
+/** The facts a `files-edit` rule is tried on when no attached file is at hand. */
+const FILES_EDIT_PROBE = { op: "delete", path: "attached/f1/a.txt", exists: true, referenced: false, attachedAt: "2026-01-01T00:00:00.000Z", size: 1, lastRead: "2026-01-01T00:00:00.000Z" };
+
+/** Why a "files-edit" proposal is refused before its code is read, or undefined (FILE_MANAGE.md, "The literals"). */
+function filesEditRefusal(effect: unknown, run: ProposalRun): string | undefined {
+    if (!run.answered) {
+        if (run.files === null) return "Error: this session's attached files could not be read. It is not proposed.";
+        if (!run.files?.some((f) => !f.hidden)) return `Error: this session has no attached file for a "files-edit" rule to cover. It is not proposed.`;
+    }
+    return effect === "ask" ? `Error: a "files-edit" rule can only allow or deny: a delete has no card to ask on. It is not proposed.` : undefined;
+}
 
 /**
  * Check a proposal's arguments as the model sent them; any failure is said to the model and no card is shown.
@@ -117,8 +138,13 @@ export function checkProposal(args: Record<string, unknown>, run: ProposalRun = 
     const consumer = args.consumer ?? "fetch";
     // "sh" only in a run with the shell, whose tool named it; elsewhere the sentence is main's, naming no sh.
     const sh = run.shell === true;
-    if (consumer !== "fetch" && consumer !== "act" && consumer !== "setting" && !(sh && consumer === "sh"))
-        return { error: sh ? `Error: "consumer" must be "fetch", "act", "setting" or "sh".` : `Error: "consumer" must be "fetch", "act" or "setting".` };
+    const files = consumer === "files-edit";
+    if (consumer !== "fetch" && consumer !== "act" && consumer !== "setting" && !files && !(sh && consumer === "sh")) {
+        const all = ["fetch", "act", "setting", ...(sh ? ["sh"] : []), ...(run.files?.some((f) => !f.hidden) ? ["files-edit"] : [])].map((n) => `"${n}"`);
+        return { error: `Error: "consumer" must be ${all.slice(0, -1).join(", ")} or ${all.at(-1)}.` };
+    }
+    const no = files && filesEditRefusal(effect, run);
+    if (no) return { error: no };
     if (effect !== "allow" && effect !== "deny" && effect !== "ask") return { error: `Error: "effect" must be "allow", "deny" or "ask".` };
     if (typeof when !== "string" || !when.trim()) return { error: `Error: "when" must be the policy's code, a function (c) => boolean.` };
     if (when.length > POLICY_SOURCE_MAX) return { error: `Error: "when" is longer than ${POLICY_SOURCE_MAX} characters; a policy is a predicate, not a program.` };
@@ -143,11 +169,13 @@ export function checkProposal(args: Record<string, unknown>, run: ProposalRun = 
     // refused here rather than shown to the person as a rule that would never answer anything.
     const probe = consumer === "act" ? actFacts(FIXED_PROBE_URLS[0], "click", { tag: "button", href: null, name: "" })
         : consumer === "setting" ? settingFacts({ key: "theme", from: "auto", to: "dark", class: "ordinary", widens: false })
+        : files ? run.files?.find((f) => !f.hidden)?.facts ?? FILES_EDIT_PROBE
         : fetchFacts(FIXED_PROBE_URLS[0]);
     for (const at of measureTimes(when, now)) {
         const r = evalPolicy(when, probe, effect, { now: at });
         if (r.broken) return { error: `Error: the policy does not run: ${r.broken}. It is not proposed.` };
     }
+    if (files && !coversDelete(when)) return { error: "Error: this rule covers no delete, and only a delete can be granted under attached/. It is not proposed." };
     return { proposal: { consumer, effect, source: when, label: label.trim() } };
 }
 
@@ -259,6 +287,37 @@ export function breadthNote(p: PolicyProposal, b: ProposalBreadth): string {
         : p.effect === "ask" ? " It also asks before the run goes to those pages."
         : " It also stops the run going to those pages.";
     return `${head} ${past} ${reach}${wide}${nav}${changes(b.later)} Measured, not proven: other URLs may match.`;
+}
+
+export { measureFilesEditBreadth };
+
+/** The most names a `files-edit` card lists, and the most characters of each. */
+const CARD_FILES_MAX = 20, CARD_FILE_NAME_MAX = 60;
+
+/** An attached file's name on a card: one line, its middle cut when long (its ending stays), each control character marked. */
+function cardFileName(name: string): string {
+    const cs = [...name], keep = CARD_FILE_NAME_MAX - 1, tail = 20;
+    const cut = cs.length > CARD_FILE_NAME_MAX ? `${cs.slice(0, keep - tail).join("")}…${cs.slice(-tail).join("")}` : name;
+    return markedParts(cut, "prose", true).map((p) => p.text).join("");
+}
+
+/**
+ * A `files-edit` card's note: what the rule does, and which of the files attached now it can cover, each on its own line.
+ * @param p the accepted proposal
+ * @param b its breadth
+ * @param now the card's time
+ * @returns the note, ending with the sentence about files attached later
+ */
+export function filesEditNote(p: PolicyProposal, b: FilesEditBreadth, now: string = policyNow()): string {
+    const verb = p.effect === "allow" ? "delete attached files without asking" : "refuse to delete attached files";
+    const more = b.names.length - CARD_FILES_MAX, clocks = laterLine(laterInstants(p.source, now));
+    return [
+        `Proposed by the model for this session: ${verb} when this code returns true. "${p.label}".`,
+        ...(b.count ? [`Can cover ${b.count} of the ${b.total} files attached now:`, ...b.names.slice(0, CARD_FILES_MAX).map((n) => `- ${cardFileName(n)}`), ...(more > 0 ? [`and ${more} more`] : [])]
+            : [`Covers none of the ${b.total} files attached now.`]),
+        ...(clocks ? [clocks] : []),
+        "A file attached later is covered too when the rule matches it.",
+    ].join("\n");
 }
 
 /** What an `act` proposal would have matched: the run's recorded clicks and types, and clicks on pages of unrelated hosts. */

@@ -310,7 +310,7 @@ Its facts, each `null` when the worker cannot resolve it truly (and so never all
 | `op` | what the change does: `delete`. Later: `create`, `write`, `rename`, `move`, `mkdir` | yes |
 | `path` | the file, normalised, below `/files/` | yes |
 | `exists` | whether the file is there | yes |
-| `referenced` | whether the messages the next turn would send name the file (a chip, a pointer, its path) | yes in this browser, from the same list the context is built from; `null` on a runtime that cannot build it |
+| `referenced` | whether the messages the next turn would send name the file (a chip, a pointer, its path); a call still running is left out, or the delete's own code would count | yes in this browser, from the same list the context is built from; `null` on a runtime that cannot build it |
 | `attachedAt` | when it was attached, in `c.now`'s form | yes (`attachedMs`) |
 | `size` | its size in bytes | yes |
 | `lastRead` | the last read of its value by anything, in `c.now`'s form (`lastReadAt` on the value row, which every read moves, the panel's included) | yes, with that meaning; a last read by the model alone is not recorded and is absent |
@@ -341,28 +341,32 @@ says so on the row (literal below).
 for a path that is not there; a file of a mounted folder is refused in this version. While privacy mode covers the run
 no `files-edit` grant holds ([`PRIVACY_MODE.md`](PRIVACY_MODE.md), "Over-cover").
 
-**What the model is told.** Only while a grant holds for its run, `ml.current.policies` carries one line per grant
-(literal below), with the bound in absolute time with its zone, in `ml.current`'s form. The one place the model learns
-the consumer exists is `propose_policy`'s description and its `consumer` enum (literals below), and only in a turn whose
-session holds an attached file: the worker decides it each time a turn's tool list is built, so a file attached in the
-middle of a session can be granted from the next turn. No `ml.current` line, refusal or prompt line points at it. A
-refused change carries its cause in the error (literals below); there is no card.
+**What the model is told.** `ml.current.policies` lists a `files-edit` rule as it lists any other, `{ scope, effect,
+label, source }`, with `until` when the rule's code has a last instant: that instant, in `c.now`'s form. It is listed
+only while it can hold: absent before its `from` and after its `until`. No sentence says what it covers, since a rule is
+free code and one fixed sentence could not say that truly. The one place the model learns the consumer exists is
+`propose_policy`'s description and its `consumer` enum (literals below), and only in a turn whose session holds an
+attached file: the worker decides it each time a turn's tool list is built, so a file attached in the middle of a
+session can be granted from the next turn. No `ml.current` line, refusal or prompt line points at it. A refused change
+carries its cause in the error (literals below); there is no card.
 
 **`propose_policy`** may propose a `files-edit` rule with a bound, in a session that holds an attached file when the call
 is judged, whatever the turn's text offered. A rule that can only match other operations is refused: one that allows no
 delete by its breadth (below) and may match another operation.
 
 **Its breadth** is taken over the session's attached files, all of them, so the card names what the rule can cover
-instead of sampling. It is read from the rule's tree, and is never understated: three facts move after the card is
-answered (`now`, `referenced`, `lastRead`), so any test that reads one of them counts as one that may hold, on either
-side of a `!`, as `sh`'s breadth reads a time compare. Every other fact is the file's own at the card. A rule with no
-tree is counted as covering every file. The count can therefore be too high and not too low, and the card says "can
-cover". A hidden file is not named and is not counted, since no grant covers it. A file attached later has facts nobody
-can read yet, so the card always says that one is covered too when the rule matches it.
+instead of sampling. It is read from the rule's parsed code (`files-edit-breadth.ts`), and is never understated: three
+facts move after the card is answered (`now`, `referenced`, `lastRead`), so any test that reads one of them counts as
+one that may hold, on either side of a `!`, as `sh`'s breadth reads a time compare. Every other fact is the file's own
+at the card, and one that is `null` may hold too. So may every form the reading does not know. The count can therefore
+be too high and not too low, and the card says "can cover". A hidden file is not named and is not counted, since no
+grant covers it. A file attached later has facts nobody can read yet, so the card always says that one is covered too
+when the rule matches it.
 
-**How the person writes one.** Presets on the policies page, each saving a visible policy whose rendered sentence is
-shown before Save, beside the editor for anything else. A preset's `from` is the save time; there are no future
-windows.
+**How the person writes one: not in this version, which grants through a proposal alone.** Presets, each saving a
+visible policy whose rendered sentence is shown before Save, beside the editor for anything else. A preset's `from` is
+the save time; there are no future windows. They go where the session is already chosen, the Access tab of its window:
+the policies page has no place to choose one.
 
 ### A deleted attachment that history still shows
 
@@ -452,9 +456,9 @@ reason it is worth doing: on a mounted folder the person can use their own file 
 
 ### The literals, for the coordinator
 
-- Presets (the rendered sentence shown before Save): `For the next hour, the model may delete files in attached/ that
-  the model's current context no longer refers to.`; `Until the end of today, the model may delete files in attached/
-  that the model's current context no longer refers to.`
+- Presets, in the version that has them (the rendered sentence shown before Save): `For the next hour, the model may
+  delete files in attached/ that the model's current context no longer refers to.`; `Until the end of today, the model
+  may delete files in attached/ that the model's current context no longer refers to.`
 - With the first operation that writes, not in this version: the preset `For the next hour, the model may change or delete any file
   in attached/.` (every operation). No preset grants a write without delete. The limit, stated plainly: an allow on `write`
   lets the model replace a file's whole contents, so a rule that allows `write` and refuses `delete` does not keep a
@@ -463,25 +467,35 @@ reason it is worth doing: on a mounted folder the person can use their own file 
   leaves `sizeAfter` `0` is still judged as a delete, property 10.)
 - The time atom: `until <local time>`, `from <local time>`; with a date, `until <date>, <local time>`.
 - A row whose bound has passed: `No longer holds (ended <local time>).`
-- `ml.current.policies` line: `You may <ops> files in attached/<scope> until <time with zone>.`, `<ops>` from the rule
-  (`delete` in this version; later `change or delete`; `change` alone never covers a delete), `<scope>` empty or ` that your current
-  context no longer refers to`. One line per grant, present only while its bound holds: absent before its `from` and
-  after its `until`.
 - `propose_policy`, in a turn whose session holds an attached file: the `consumer` enum gains `files-edit`, the
   description gains ` "files-edit": deletes under attached/, which are refused without one; bound it in time by comparing
   c.now with a UTC time.`, and the fields listed for `when` gain ` Files-edit: op, path, exists, referenced, attachedAt,
   size, lastRead.` No change to agent_api_docs.
-- The refusal of a delete no grant allows: `No grant allows delete on <path> now; attached/ is otherwise read-only.`
-  After earlier deletes by the same call it adds ` This call had already deleted <n> attached files.` (`1 attached file.`).
-- The refusal of any other operation: `<op> is not available under attached/; only a delete can be granted there.`
+- The refusal of a delete no grant allows: `No grant allows delete on <path> now; attached/ is otherwise read-only.`,
+  the path quoted (`quotedPath`). After earlier deletes by the same call it adds ` This call had already deleted <n>
+  attached files.` (`1 attached file.`).
+- The refusal of any other operation: `<op> is not available under attached/; only a delete can be granted there.`,
+  `<op>` one of `write`, `mkdir`, `rmdir` and `rename`. A recursive `rm` is refused at the folder, before any file in
+  it.
 - `propose_policy`'s refusals, each once per call: a rule that can only match other operations, `Error: this rule covers no delete, and
   only a delete can be granted under attached/. It is not proposed.`; a session with no attached file, `Error: this session
   has no attached file for a "files-edit" rule to cover. It is not proposed.`; an `ask`, `Error: a "files-edit" rule can
-  only allow or deny: a delete has no card to ask on. It is not proposed.`
-- The proposal's card: `Can cover <n> of the <m> files attached now:` with the names, or `Covers none of the <m>
-  files attached now.`; then always `A file attached later is covered too when the rule matches it.`
+  only allow or deny: a delete has no card to ask on. It is not proposed.`; files that cannot be read, `Error: this session's
+  attached files could not be read. It is not proposed.`; an unknown consumer, in a session that holds a file, `Error:
+  "consumer" must be "fetch", "act", "setting" or "files-edit".` (`"sh"` before the last in a run with the shell).
+- `propose_policy`'s answer once approved: `Added for this session: "<label>". Matching deletes under attached/ are now
+  allowed, unless a stricter rule applies to the file.`, or `… are now refused.` for a `deny`.
+- The resume divider, when a resume ended a grant: `its policies for deleting attached files, which end when a session is
+  resumed: <labels>`.
+- The policies page, on a session with files and no rule that matches: `Built-in: a delete under attached/ that no policy
+  matches is refused`. In the editor the consumer is named `deleting attached files`, and `ask` cannot be chosen for it.
+- The proposal's card begins `Proposed by the model for this session: delete attached files without asking when this
+  code returns true. "<label>".` (`refuse to delete attached files` for a `deny`). Then `Can cover <n> of the <m> files
+  attached now:` with the names, one per line as `- <name>`, a name over 60 characters cut in its middle, and after 20
+  of them `and <n> more`; or `Covers none of the <m> files attached now.`; then always `A file attached later is covered
+  too when the rule matches it.`
 - The policies page, on a stored `ask`: `This refuses instead of asking: a delete under attached/ has no card.`
-- The transcript slot: `Deleted <local date and time> by <run name>.` or `Deleted <local date and time> by you.`
+- The transcript slot: `Deleted <local date and time> by this run.` or `Deleted <local date and time> by you.`
 - The model's answer for a deleted file: `'<path>' was deleted at <UTC time to the minute> by the person; its contents
   are gone.`, the path quoted as the reader's own errors quote one (`quotedPath`), with `by this run` or `by the run <run name>` when a run deleted it.
   Where it lands, by how the path was read: a `@file:` pointer and `ml.sh.put` answer it; Python's `FileNotFoundError`

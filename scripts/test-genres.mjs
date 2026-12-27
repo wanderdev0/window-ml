@@ -187,6 +187,7 @@ const GENRES = {
             "files-dialogs.test.mjs",
             "files-edit-delete.test.mjs",
             "files-edit-judge.test.mjs",
+            "files-edit-propose.test.mjs",
             "files-host.test.mjs",
             "files-list-command.test.mjs",
             "files-list-serve.test.mjs",

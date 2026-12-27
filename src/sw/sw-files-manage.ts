@@ -4,13 +4,15 @@
 // a line still queued when the worker goes is lost with the inbox it was in.
 
 import { ensureOffscreen, isOffscreenSender } from "./sw-offscreen";
-import { bgRuns, contextNamesFile, dropFileFromMemory, dropFileFromSnapshot, hydrationDone, runInboxes } from "./sw-runs";
-import { judgedNow, judgeFilesEdit, policiesReady, saidLabel, type FilesEditFacts } from "./sw-policies";
+import { attachedFilesOf, bgRuns, contextNamesFile, dropFileFromMemory, dropFileFromSnapshot, hydrationDone, runInboxes } from "./sw-runs";
+import { judgedNow, filesHideEntries, judgeFilesEdit, policiesReady, saidLabel, type FilesEditFacts } from "./sw-policies";
 import { policyNow } from "../readonly-exec/policy-time";
 import { runCovered } from "./run-covered";
 import { maskedReason, recordRunLog } from "./sw-run-log";
 import { closeFileDelete, fileDeletesReady, openFileDelete, openFileDeletes, withoutFile, type FileDelete } from "./sw-file-deletes";
 import { savedOrHeldFiles } from "./sw-python";
+import type { FilesEditFile } from "./files-edit-breadth";
+import { resolveHidden } from "../files-hide";
 import { sessionFakeForms } from "./sw-fake-key";
 import { pathHiddenNow } from "./sw-files-hide";
 import { maskName } from "../secret-mask";
@@ -199,6 +201,34 @@ async function runDeleteTarget(runId: string, handle: string, name: string): Pro
         attachedAt: times && policyNow(times.createdAt), size: Number.isFinite(file.bytes) ? file.bytes : null,
         lastRead: times && policyNow(Math.max(times.lastReadAt, doc?.lastReadAt ?? 0)),
     } };
+}
+
+/**
+ * The files a run's `files-edit` rule could cover now, each with the facts it is judged on: for a proposal's check and its
+ * card. A hidden one is left out, as every answer to the model does.
+ * @param runId the run
+ * @returns the files, or null when their names cannot be told now
+ */
+export async function filesEditFiles(runId: string): Promise<FilesEditFile[] | null> {
+    const out: FilesEditFile[] = [];
+    for (const f of await savedOrHeldFiles(runId)) {
+        const t = await runDeleteTarget(runId, f.id, f.name);
+        if (!("fail" in t)) out.push({ id: f.id, name: t.shown, facts: t.facts });
+        else if (t.fail !== "not-found") return null;
+    }
+    return out;
+}
+
+/**
+ * Whether a run's session holds an attached file its model may know of: what its `propose_policy` is offered with. Read
+ * at once, at the turn's start; hiding rules that are not read yet hide every file.
+ * @param runId the run
+ */
+export function runHoldsFile(runId: string): boolean {
+    const files = attachedFilesOf(runId);
+    if (!files?.length) return false;
+    const entries = filesHideEntries(runId);
+    return !!entries && files.some((f) => !resolveHidden(`/files/attached/${f.id}`, entries).hidden && !resolveHidden(`/files/attached/${f.id}/${f.name}`, entries).hidden);
 }
 
 /**

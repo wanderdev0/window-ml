@@ -183,6 +183,37 @@ test("only the offscreen document may ask for a run's delete", T, async () => {
     assert.deepEqual(await manage.filesRunDelete(msg, offscreen), OK);
 });
 
+// --- what a proposal is measured on ---
+
+test("a proposal reads every attached file that is not hidden, with the facts a delete of it is judged on, and a session whose files are all hidden is offered nothing", T, async () => {
+    const r = await run(2), [a, b] = r.files;
+    assert.equal(manage.runHoldsFile(r.hash), true);
+    const all = await manage.filesEditFiles(r.hash);
+    assert.deepEqual(all.map((f) => [f.id, f.name, f.facts.op, f.facts.path, f.facts.size]), [a, b].map((f) => [f.id, f.name, "delete", r.path(f), f.bytes]));
+    const hide = (f) => policies.addRunPolicy(r.hash, { consumer: "files", effect: "hide", source: `/files/${r.path(f)}`, label: "hidden", origin: "person" });
+    hide(a);
+    assert.deepEqual((await manage.filesEditFiles(r.hash)).map((f) => f.id), [b.id]);
+    assert.equal(manage.runHoldsFile(r.hash), true);
+    hide(b);
+    assert.deepEqual(await manage.filesEditFiles(r.hash), []);
+    assert.equal(manage.runHoldsFile(r.hash), false);
+    assert.equal(manage.runHoldsFile((await run(0)).hash), false);
+    assert.equal(manage.runHoldsFile("nobody"), false);
+});
+
+test("ml.current lists a files-edit rule only while it can hold, with its end, and its effect is never edited to ask", T, async (t) => {
+    const { hash } = await run(0);
+    const rule = grant(hash, '(c) => c.op === "delete" && c.now >= "2027-03-01T10:00:00Z" && c.now < "2027-03-01T11:00:00Z"');
+    const at = (iso) => { t.mock.timers.setTime(Date.parse(iso)); return policies.policiesForModel(hash); };
+    t.mock.timers.enable({ apis: ["Date"] });
+    assert.deepEqual(at("2027-03-01T09:59:59Z"), []);
+    assert.deepEqual(at("2027-03-01T10:30:00Z"), [{ scope: "run", effect: "allow", label: "the grant", source: rule.source, until: "2027-03-01T11:00:00Z" }]);
+    assert.deepEqual(at("2027-03-01T11:00:00Z"), []);
+    t.mock.timers.reset();
+    assert.equal(policies.editPolicy(rule.id, { effect: "ask" }), undefined);
+    assert.equal(policies.editPolicy(rule.id, { effect: "deny" }).effect, "deny");
+});
+
 // --- through the reader and ml.fs ---
 
 /** `ml.fs` for a run over a reader whose deletes go to the worker, as the offscreen document wires it. */

@@ -56,7 +56,9 @@ import { saidLabel, judgedNow, settingFacts, newToRun, ASK_POLICY_CAUSE, BROKEN_
 import { shCallsOf } from "./sh-calls";
 import { proposalRender, shCardNote, shRuleCard } from "./sh-card";
 import { probeRecordedCalls } from "./sh-proposal";
-import { checkProposals, recordedFetches, measureBreadth, breadthNote, measureActBreadth, actBreadthNote, measureSettingBreadth, measureSettingRows, settingBreadthNote, recordedSettingKeys, type PolicyProposal, type SettingBreadth } from "./policy-proposal";
+import { filesEditFiles, runHoldsFile } from "./sw-files-manage";
+import type { FilesEditFile } from "./files-edit-breadth";
+import { checkProposals, filesEditNote, measureFilesEditBreadth, recordedFetches, measureBreadth, breadthNote, measureActBreadth, actBreadthNote, measureSettingBreadth, measureSettingRows, settingBreadthNote, recordedSettingKeys, type PolicyProposal, type SettingBreadth } from "./policy-proposal";
 import { approveManifest, checkManifestProposal, draftCardNote, type CheckedManifest } from "./sw-manifest-proposal";
 import { approveFilesRule, checkFilesRuleProposal, filesRuleCardFor } from "./sw-files-proposal";
 import type { FilesProposal } from "./files-rule-proposal";
@@ -1102,13 +1104,15 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         // exec's `world` is offered only to a run the worker drives as this turn starts (withExecWorld): a page-built run's
         // exec runs in its page's world and nowhere else. The start event below carries the same list, so the export holds
         // what the model was sent.
+        /** The session's attached files with their facts, for checking a proposal and for its card; undefined when it holds none. */
+        const proposalFiles = async (): Promise<FilesEditFile[] | null | undefined> => runHoldsFile(runId) ? filesEditFiles(runId) : undefined;
         /** What the model is offered while the worker does, or does not, drive the run. The worker's: each builtin-named tool
          *  under our text or withheld (`asOurBuiltins`), its worker tools' texts from the tools that run (workerTexts), and
          *  for a run it did not mint, every other builtin's text from the factories, never the stored one, which a page
          *  wrote. Computed at the turn's start and again when the worker takes the run during it (`reoffer`). */
         const offerFor = (worker: boolean): { worker: boolean; withheld: string[]; tools: StartRunPayload["tools"] } => {
             if (!worker) return { worker, withheld: [], tools: p.tools };
-            const mine = workerTexts(runId, p);
+            const mine = workerTexts(runId, p, runHoldsFile(runId));
             const facts = { crossOrigin: !!p.crossOrigin, toolTokens: !!p.toolTokens, docs: p.tools.some((t) => t?.name === "agent_api_docs"),
                 exec: p.tools.some((t) => t?.name === "exec"), driverSees: !!p.rebuild?.driverSees };
             const theirs = p.startedBy === "person" && p.builtBy === "worker" ? undefined : builtinTexts(tabUrlNow(), facts);
@@ -2588,7 +2592,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (name === "propose_policy") {
                         if (!offersProposals()) return `Error: propose_policy is not offered in this run.`;
                         // "sh" only in a run the worker started with the shell (`shell` is stripped from a page's payload).
-                        const c = checkProposals(args, { shell: p.shell === true });
+                        const c = checkProposals(args, { shell: p.shell === true, files: await proposalFiles() });
                         if ("error" in c) {
                             // Only the cause and the atom count: never a token of the rule (sh-proposal.ts).
                             if (c.log) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: c.log.kind, reason: c.log.kind, detail: c.log.detail });
@@ -2672,7 +2676,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // the person approves is `proposal`, and only that is added (the resolve below).
                     let proposal: PolicyProposal[] | undefined;
                     if (tool === "propose_policy") {
-                        const c = offersProposals() ? checkProposals(args, { shell: p.shell === true }) : undefined;
+                        const files = await proposalFiles();
+                        const c = offersProposals() ? checkProposals(args, { shell: p.shell === true, files }) : undefined;
                         if (c && "proposals" in c) {
                             proposal = c.proposals;
                             const messages = runMessages();
@@ -2689,6 +2694,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             renderIn = proposalRender(drawn.map((d) => d.rule), (q, i) => q.consumer === "act" ? actBreadthNote(q, measureActBreadth(q, actsOf(runId)))
                                 : q.consumer === "setting" ? settingBreadthNote(q, measured?.[at[i]] ?? measureSettingBreadth(q, settings!, recordedSettingKeys(messages)))
                                 : q.consumer === "sh" ? shCardNote(q, shCalls)
+                                : q.consumer === "files-edit" ? filesEditNote(q, measureFilesEditBreadth(q, files ?? []))
                                 : breadthNote(q, measureBreadth(q, calls)), (q) => q.consumer === "sh" ? shRuleCard(q, shCalls) : undefined, drawn.map((d) => d.held));
                         } else renderIn = { type: "code", text: "", lang: "javascript", note: "This proposal cannot be added: the run does not offer propose_policy, or it does not run." };
                     }
