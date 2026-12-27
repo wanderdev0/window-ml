@@ -139,7 +139,7 @@ test("a fetch_url that asked a reader names that reader and its own tokens, what
 // --- the page, whose one meter every call shares ---
 
 const { registerRun, runDelegatedTool, endRun } = await import("../src/agent/run-delegation.ts");
-const { emitDebug, enterAgentRun, exitAgentRun, resetSubcallUsage } = await import("../src/bus.ts");
+const { emitDebug, enterAgentRun, exitAgentRun, enterHostedTurn, exitHostedTurn, resetSubcallUsage } = await import("../src/bus.ts");
 const { defineTool, fetchTool } = await import("../src/ml/ml-tool-factories.ts");
 /** What a model call made in the page tells the meter as it ends. */
 const chatted = (promptTokens, completionTokens) => emitDebug({ kind: "chat-result", id: "c", ts: 1, model: "reader", usage: { promptTokens, completionTokens } });
@@ -178,6 +178,24 @@ test("two runs that delegate to one page at once: the first to answer reports wh
     });
 });
 
+// pin: what is spent while a delegated call and a turn hosted in the page are both out cannot be told apart (docs/spec/ASYNC_CALLS.md)
+test("a delegated call's report holds what a turn hosted in the page spent while the call was out, and nothing it spent before or after", async () => {
+    await inPage(async () => {
+        const one = reader("a", 700, 30);
+        registerRun("p1", [one.tool]);
+        enterHostedTurn();
+        chatted(1, 1);
+        const a = runDelegatedTool("p1", "a", {});
+        chatted(500, 20); one.go();
+        assert.equal(spend((await a).subUsage), 1250);
+        chatted(1, 1);
+        exitHostedTurn();
+        const quiet = reader("a", 0, 0); registerRun("p1", [{ ...quiet.tool, run: async () => "ok" }]);
+        assert.equal((await runDelegatedTool("p1", "a", {})).subUsage, undefined);
+        endRun("p1");
+    });
+});
+
 // The built page script, so the page's own loop and the delegated calls share one meter.
 test("what a run hosted in the page spent in its own steps is not reported again by the next delegated call", T, async () => {
     const usageOf = { own: [700, 30], delegated: [500, 20] };
@@ -206,6 +224,64 @@ test("what a run hosted in the page spent in its own steps is not reported again
 
     held.release({ data: { summary: "done", steps: 0, transcript: [] } });
     await hosted;
+});
+
+/**
+ * The built page script with one run held by the worker, whose delegated `ask` makes `calls` model calls of 700/30 that
+ * each wait to be let go (`llm[i]()`). `leave` starts one and does not wait for it, `quiet` makes none. `chats` are the chat
+ * events the page has sent.
+ */
+async function heldByWorker(calls) {
+    let steps = 0; const w = { llm: [], chats: [] };
+    w.world = loadPageWorld({ config: { pageApprovalAllowed: false }, onRuntimeMessage: (m) => {
+        if (m.type === "START_RUN") return new Promise((release) => { w.held = { runId: m.payload.runId, release }; });
+        if (m.type !== "FETCH_LLM") return undefined;
+        if (m.payload.tools?.length) return { data: ++steps % 2 ? { content: "", tool_calls: [{ id: `c${steps}`, name: "quiet", arguments: {} }] } : { content: "done", tool_calls: [] } };
+        return new Promise((r) => w.llm.push(() => r({ data: "answer", model: "reader", usage: { promptTokens: 700, completionTokens: 30 } })));
+    } });
+    const tool = (name, run) => ({ name, description: "", parameters: { type: "object", properties: {} }, run });
+    w.tools = [tool("ask", async () => { for (let i = 0; i < calls; i++) await w.world.ml.chat(`q${i}`); return "ok"; }), tool("leave", async () => { void w.world.ml.chat("left"); return "ok"; }), tool("quiet", async () => "ok")];
+    w.world.fromInjected(({ data }) => { if (data?.__mlDebug?.kind.startsWith("chat")) w.chats.push(data.__mlDebug.kind); });
+    w.world.asContent({ __mlSidebar: "present" }); w.world.asContent({ __mlSidebar: "ready" });
+    const hosted = w.world.ml.agent("held by the worker", { tools: w.tools });
+    await until(() => w.held);
+    w.ask = async (name = "ask") => { const u = (await w.world.fireRuntimeMessage({ type: "RUN_TOOL_IN_PAGE", payload: { runId: w.held.runId, name, args: {} } })).subUsage; return u && [u.prompt, u.completion, u.calls]; };
+    w.end = async () => { w.held.release({ data: { summary: "", cancelled: true, steps: 1, transcript: [] } }); await hosted; };
+    return w;
+}
+
+for (const ended of [false, true]) test(`a delegated call whose model answers ${ended ? "after" : "before"} its turn has ended reports what it spent, and the answer is no chat event`, T, async () => {
+    const w = await heldByWorker(1);
+    const out = w.ask();
+    await until(() => w.llm.length === 1);
+    if (ended) await w.end();
+    w.llm[0]();
+    assert.deepEqual(await out, [700, 30, 1]);
+    assert.deepEqual(w.chats, []);
+    if (!ended) await w.end();
+});
+
+// pin: the page counts for a call only until it answers, or its turn ends (docs/spec/ASYNC_CALLS.md)
+test("a model call that a tool left running is not counted when it answers after the turn has ended", T, async () => {
+    const w = await heldByWorker(1);
+    assert.equal(await w.ask("leave"), undefined);
+    await until(() => w.llm.length === 1);
+    await w.end();
+    w.llm[0]();
+    await until(() => w.chats.length);
+    assert.deepEqual(w.chats, ["chat-result"]);
+    assert.equal(await w.ask("quiet"), undefined);
+});
+
+test("a run hosted in the page that starts and ends during a delegated call takes nothing from that call's report", T, async () => {
+    const w = await heldByWorker(2);
+    const out = w.ask();
+    await until(() => w.llm.length === 1); w.llm[0]();
+    await until(() => w.llm.length === 2);
+    await w.world.ml.agent("in the page", { tools: w.tools, host: "page" });
+    w.llm[1]();
+    assert.deepEqual(await out, [1400, 60, 2]);
+    await w.end();
 });
 
 test("a fetch_url in the page names its reader and tokens only when the meter counted that one call", async () => {

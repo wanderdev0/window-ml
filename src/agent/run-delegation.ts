@@ -34,7 +34,7 @@ import { evalReadonly, Denied } from "../readonly-exec";
 import { leftFromPage, namesInPage, type NamesToPage } from "../readonly-exec/names-wire";
 import { makeStreamSender } from "./stream-sender";
 import { formatReadonlyExec, readonlyRefused } from "./approval";
-import { takeSubcallUsage, emitDebug } from "../bus";
+import { takeSubcallUsage, emitDebug, enterDelegatedCall, exitDelegatedCall } from "../bus";
 import { defineState, readState, readableMembers } from "../state-registry";
 import { pageHostedAnswer } from "./page-run-state";
 import { type ChannelMessage, onIsolated, toIsolated } from "../page-channel";
@@ -46,10 +46,13 @@ import type { StoredReadPlan } from "../table/table-plan";
  *  can't read the meter, so it sums these. It is not that call's own spend where calls overlap, and the total is right.
  *  Undefined when nothing was delegated (keeps the envelope clean). */
 async function withSubUsage<T extends PageToolEnvelope>(fn: () => Promise<T>): Promise<T> {
-    const env = await fn();
-    const sub = takeSubcallUsage();
-    if (sub) env.subUsage = sub;
-    return env;
+    enterDelegatedCall();
+    try {
+        const env = await fn();
+        const sub = takeSubcallUsage();
+        if (sub) env.subUsage = sub;
+        return env;
+    } finally { exitDelegatedCall(); }
 }
 
 /** One active agent run's page-side state: its toolset by name. The designated answer (nodes, media,
