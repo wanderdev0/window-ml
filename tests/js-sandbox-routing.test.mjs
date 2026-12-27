@@ -330,6 +330,37 @@ test("a script that needs the page, or asks for the page's world, reads C2 befor
     reachedNoTab(r, "needs-page");
 });
 
+// --- a script that uses a name the sandbox lacks ---
+
+const LACKS_HEAD = "Error: this run has no tab, so this script would run in a sandbox that has no ";
+const LACKING = ["class A {} return new URL('https://a.example/').host", "let n = 0; for (let i = 0; i < 3; i++) { n += i; } return new Intl.NumberFormat().format(n)"];
+
+test("a script outside the dialect that uses a name the sandbox lacks is refused before any gate: no card, no sandbox", T, async () => {
+    const r = await run({ calls: LACKING.map((js) => exec(js)), gates: ALWAYS });
+    const out = r.results();
+    assert.equal(out.length, LACKING.length, "every exec answered");
+    assert.ok(out[0].startsWith(`${LACKS_HEAD}\`URL\`. Nothing ran.`), out[0]);
+    assert.ok(out[1].startsWith(`${LACKS_HEAD}\`Intl\`. Nothing ran.`), out[1]);
+    assert.deepEqual(r.cards.map((c) => c.key), [], "no person is asked about a script that cannot work");
+    assert.deepEqual(r.jsRuns, []);
+    reachedNoTab(r, "missing name");
+});
+
+test("a read-only script holding such a name is still the survey's, and one that tests for it still asks", T, async () => {
+    const tests = "class A {} return typeof URL === 'undefined' ? 'none' : new URL('https://a.example/').host";
+    const r = await run({ calls: [exec("({ URL: 'URL' }).URL"), exec(tests)], gates: ALWAYS });
+    assert.equal(r.results()[0], "URL");
+    assert.deepEqual(r.jsRuns.map((m) => m.script), [tests]);
+    assert.equal(r.cards.length, 1);
+});
+
+test("with autoApproveReadonly off, such a script is refused after its approval and reaches no sandbox", T, async () => {
+    const r = await run({ cfg: { autoApproveReadonly: false }, calls: [exec(LACKING[0])], gates: ALWAYS });
+    assert.equal(r.cards.length, 1, "every exec asks with the setting off");
+    assert.ok(r.results()[0].startsWith(LACKS_HEAD), r.results()[0]);
+    assert.deepEqual(r.jsRuns, []);
+});
+
 // --- autoApproveReadonly on: a script outside the dialect asks, then runs in the sandbox ---
 
 test("outside the dialect, a no-tab exec asks the person, once per script, with the script on the card", T, async () => {
