@@ -43,6 +43,10 @@ test("a span that is not a call the code tokenizes gives none", () => {
     assert.deepEqual(valueNamesIn("ml.fetch('", { line: 1, col: 0, endLine: 1, endCol: 10 }), []);
 });
 
+test("a quoted key inside an f-string's braces is not a name", () => {
+    for (const code of [`ml.fetch(f"https://x/{d['k']}/{i}")`, `ml.fetch(f'https://x/{d["k"]}/{i}')`]) assert.deepEqual(valueNamesIn(code, siteOf(code)), ["d", "i"]);
+});
+
 // --- what the sandbox sent ---
 
 test("what arrives is a list of plain name and text pairs, or nothing", () => {

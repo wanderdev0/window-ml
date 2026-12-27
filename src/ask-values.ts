@@ -48,7 +48,8 @@ export function sentSiteOf(v: unknown): (AskSite & { values?: AskValue[] }) | un
     return site && values?.length ? { ...site, values } : site;
 }
 
-/** The code inside an f-string's braces, joined by spaces; empty for any other string. A nested format spec's braces count. */
+/** The code inside an f-string's braces, joined by spaces; empty for any other string. A nested format spec's braces
+ *  count; a string inside the braces (`d['k']`) does not, so its words are not names. */
 function bracedCode(str: string): string {
     if (!/^[a-z]*f[a-z]*["']/i.test(str)) return "";
     let out = "", depth = 0;
@@ -58,7 +59,7 @@ function bracedCode(str: string): string {
         if (depth === 0 && (c === "{" || c === "}") && body[i + 1] === c) { i++; continue; }
         if (c === "{") { depth++; out += " "; } else if (c === "}") { depth = Math.max(0, depth - 1); out += " "; } else if (depth) out += c;
     }
-    return out.replace(/![rsa]\b/g, " ");
+    return out.replace(/"[^"]*"|'[^']*'/g, " ").replace(/![rsa]\b/g, " ");
 }
 
 /**
