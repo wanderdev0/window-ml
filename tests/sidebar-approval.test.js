@@ -587,6 +587,18 @@ test("Settings → Site access: the hint for a host not granted yet stands under
     sameNode(hint.nextElementSibling, b.typed().closest('[role="status"]'), "above the warning");
 });
 
+test("Settings → Site access: a text that names a host not granted yet gets one line, the one about Add", async () => {
+    const lines = (b) => [...b.sect().querySelectorAll(".set-hint")].map((e) => e.textContent)
+        .filter((t) => /^(Not granted yet|No granted sites match)/.test(t));
+    const b = await hostsBlock(true, ["github.com"]);
+    await b.type("example.com");
+    assert.equal(lines(b).length, 1);
+    assert.match(lines(b)[0], /^Not granted yet/);
+    await b.type("no such site");
+    assert.equal(lines(b).length, 1, "a text that names no host");
+    assert.match(lines(b)[0], /^No granted sites match/);
+});
+
 test("Settings CDP toggle: on by default; switching it just flips the `cdp` flag (no fragile runtime permission request)", async () => {
     const w = await loadSidebarWorld();
     let requested = false;
