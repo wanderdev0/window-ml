@@ -142,7 +142,8 @@ object above: the step keeps it as its own `names`, and no page and no model is 
   (`{ step, names }`), when its task ends done or failed: it is set once, on the finished `python_exec` step with that seq
   that has none, and is dropped otherwise; it adds no step and changes no other field. A call that was stopped or cancelled
   has no record, and a run privacy mode covers is sent none.
-- **Exports.** The JSON export carries it as the step's `names`; the Markdown export says nothing of it. A session stored
+- **Exports.** The JSON export carries it as the step's `names`; the Markdown export says nothing of it. The archive's
+  search index leaves it out (`src/archive/db.ts`): its names are in the step's code already. A session stored
   before it was recorded, and a run the page hosts, have none: unknown.
 - **It changes nothing of the cell.** It runs no code of a value or a key (only `id()`, and a key only once its type is
   exactly `str`), keeps numbers and never the objects, and is in no namespace a cell has by name.

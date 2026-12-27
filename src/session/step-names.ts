@@ -6,7 +6,8 @@
 
 import { NAME_CHARS, NAME_RECORD_CHARS, NAME_RECORD_MAX, NAME_WALK_MAX, type NameRecord } from "../python/name-record";
 
-/** A cell's {@link NameRecord} with its place, both stamped by the offscreen document and never by the sandbox. */
+/** A cell's {@link NameRecord} with its place, both stamped by the offscreen document and never by the sandbox.
+ *  A reader drops a record holding any other key. */
 export interface StepNames extends NameRecord {
     /** Which namespace the cell ran in: one id per worker and run, new after a reset, a restart or an idle reap. */
     ns: string;

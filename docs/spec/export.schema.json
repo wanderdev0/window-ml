@@ -3836,7 +3836,7 @@
     },
     "StepNames": {
       "type": "object",
-      "description": "A cell's NameRecord with its place, both stamped by the offscreen document and never by the sandbox.",
+      "description": "A cell's NameRecord with its place, both stamped by the offscreen document and never by the sandbox. A reader drops a record holding any other key.",
       "properties": {
         "set": {
           "description": "Names that are new, or hold another object than before the cell.",
