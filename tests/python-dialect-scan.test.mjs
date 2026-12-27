@@ -109,6 +109,8 @@ const PRICED = {
     "replace that writes a long text": ['s = "a" * 100\nx = "b" * 100000', 's.replace("a", x)', 200 + 100 * 100000 / PER.written],
     "replace that writes a long text at every gap": ['s = "a" * 99\nx = "b" * 100000', 's.replace("", x)', 99 + 100 * 100000 / PER.written],
     "replace that writes a long text a few times": ['s = "a" * 100\nx = "b" * 100000', 's.replace("a", x, 10)', 200 + 10 * 100000 / PER.written],
+    "join with a long separator": ['x = ["a"] * 200\ny = "b" * 10000', 'y.join(x)', 200 * SCAN_STEPS_PER_PART + 200 * 10001 / PER.chars],
+    "join of a text with a long separator": ['x = "ab" * 100\ny = "b" * 10000', 'y.join(x)', 200 * SCAN_STEPS_PER_PART + 200 * 10000 / PER.chars],
     "join of a text": ['x = "ab" * 20000', '",".join(x)', 40000 * SCAN_STEPS_PER_PART],
     "list.index": ["x = [1] * 200000 + [2]", "x.index(2)", 200000],
     "list.index of a long text": ['a = "a" * 16000\nx = [a + "b"] * 200 + [a + "c"]\ny = a + "c"', "x.index(y)", 200 * 1000],

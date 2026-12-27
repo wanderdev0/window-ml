@@ -145,8 +145,8 @@ def _ml_scans(_restricted, restricted, _kinds):
         _x = _arg(args, None, 1, "")
         _n = _size(_x)
         _pay(_n * ${SCAN_STEPS_PER_PART})
-        if type(_x) in _sized and type(_x) not in (str, bytes, range):    # an iterator would be used up by the reading
-            _pay((_total(_x) + _n * _size(args[0])) // ${SCAN_ITEMS_PER_STEP.chars})
+        # The separator is written once a part, a text's characters included. An iterator would be used up by the reading.
+        _pay((_n * _size(args[0]) + (_total(_x) if type(_x) in _sized and type(_x) not in (str, bytes, range) else 0)) // ${SCAN_ITEMS_PER_STEP.chars})
     def _index(func, self, args, kwargs):
         _x = _arg(args, None, 1, "")
         _pay(_size(args[0]) * (1 + (_size(_x) // ${SCAN_ITEMS_PER_STEP.chars} if type(_x) in (str, bytes) else 0)))
