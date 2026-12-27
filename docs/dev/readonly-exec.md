@@ -756,14 +756,16 @@ promise.
 - **On the page, `ml.current` refuses rather than reading `undefined`.** An absent member has always read as
   `undefined` there, which is right for an existence guard and wrong here: `document.title + ml.current.messages.length`
   would auto-approve with the answer `"titleundefined"`. The name is reserved.
-- **`ml.current.messages` is protected**: a write, a mutator or a nested write throws a `TypeError` the model reads,
-  never a refusal, because the human gate would then run the script on the page where there is no `ml.current`. `run`,
-  `meta` and `log` are copies the script owns.
+- **All of `ml.current` is protected**, at every depth: a write the dialect can run (an assignment, `++`/`--`, a
+  mutating method, `Object.assign`) throws a `TypeError` the model reads, never a refusal, so it raises no approval. A
+  write in syntax the dialect lacks (`delete`, `??=`, a destructuring assignment) asks, as any such script does, and the
+  approved exec then throws the same sentence. The sentences are shared with an approved exec
+  (`src/agent/current-read-only.ts`); a copy the script makes (`{ ...ml.current.run }`) is its own, one level deep.
 - **`ml.current.debug`** (`{ userWatches }`, the watches the person shared from the Run state panel) is there only when
-  the host adds it, which a worker-hosted run's does (`sw-shared-watches.ts`). It is protected the same way, with its
-  own `TypeError` ("ml.current.debug is read-only"), since it is the person's words. Its values are computed before the
+  the host adds it, which a worker-hosted run's does (`sw-shared-watches.ts`). A write to it has its own
+  sentence ("ml.current.debug is read-only"), since it is the person's words. Its values are computed before the
   survey, each over `{ ml: { current } }` alone, so nothing the model may not read gets into it.
-- **Every other field is copied whole** for the script to own (`adoptCurrent`, `SPECIAL_CURRENT_FIELDS`): `env` (the
+- **Every other field is copied whole** (`adoptCurrent`, `SPECIAL_CURRENT_FIELDS`): `env` (the
   run's environment, `sw-current-env.ts`) today, and whatever is added next. While the facade LISTED its fields, `env`
   was silently absent from every survey and five panel models read it as undefined; a test now compares a survey's
   `Object.keys(ml.current)` with the snapshot's.
@@ -1113,6 +1115,8 @@ A survey takes part in the names that last across a run's execs (`docs/spec/ONE_
   copy is not the live value, and an edit here would leave two values under one name.
 - **A copy is all of a value or none of it.** `takeCopy` reads own data properties by descriptor. An accessor, function, class instance,
   node, symbol key or hidden field anywhere in it means the name has no copy (`"kind"`); so does passing the bound (`"large"`).
+  So does a part of `ml.current` an approved exec kept as it is (`const u = ml.current.usage`), since its guard is a Proxy: a later
+  survey that reads `u` asks. Data taken out of it (`{ ...ml.current.run }`, a mapped list) has a copy (`tests/current-kept-names.test.mjs`).
 - **A copy may be the page's word.** `checkCopy` rebuilds one field by field: only its eight node shapes, byte arrays by a fixed list of
   constructors, references inside the table, and no index or `length` as an extra field.
 - **`delete name`** parses with a bare name only; `delete o.k` and `delete rows[0]` are refused by the parser, whatever they are on. The

@@ -331,9 +331,13 @@ export function listArchived(db: ArchiveDb, o: { before?: number; limit?: number
     const rows = q
         ? db.selectObjects(
             // The snippet is the first matching event's, the match marked; one per session, so a session that says
-            // the phrase fifty times is one row, not fifty.
+            // the phrase fifty times is one row, not fifty. A text kept at its cap was cut there, so a snippet that reaches
+            // its end is marked `…` as one cut by the window is. Marked where it is read, so every kept row is,
+            // whichever build kept it. Counted in bytes, never fewer than the characters the cap counts (`length` stops at a NUL).
             `SELECT summary, archived_ts, bytes, events,
-                    (SELECT snippet(event_text, 2, '«', '»', '…', 12) FROM event_text WHERE event_text MATCH ? AND hash = sessions.hash LIMIT 1) AS snip
+                    (SELECT snippet(event_text, 2, '«', '»', '…', 12)
+                            || CASE WHEN length(CAST(text AS BLOB)) >= ${TEXT_PER_EVENT} AND substr(snippet(event_text, 2, '«', '»', '…', 12), -1) <> '…' THEN '…' ELSE '' END
+                     FROM event_text WHERE event_text MATCH ? AND hash = sessions.hash LIMIT 1) AS snip
              FROM sessions
              WHERE last_ts < ? AND hash IN (SELECT hash FROM event_text WHERE event_text MATCH ?)
              ORDER BY last_ts DESC LIMIT ?`, [phrase, before, phrase, limit])
