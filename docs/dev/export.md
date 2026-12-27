@@ -160,9 +160,13 @@ otherwise. `ExportPhaseKind` is open for the same reason; the variant in sight i
 ended up, since an in-process tool can reach a VM/container over IPC unobservably. When that endpoint ships
 it must report its own measured eval time, or the span is the tool plus the network as one number — the trap
 
-**`totals.subcallTokens` counts a delegated sub-call once** (2026-12-27, no version bump: the fields and their meaning are
-unchanged, the value was wrong). A step's `subUsage` is the run's tally so far, so the total is the latest tally, added to
-an earlier one only where the tally started again (`subTallies`, `export-json.ts`). `totals.subcallTokens` in a JSON export made before this change is the sum of cumulative tallies and is too high for a run with more than one step after a delegated call; so are the sub-call rows of `totals.byModel`. A tally that started again, lists no single calls (`calls_`) and is already higher in every count at its first record is read as the earlier one gone on, so the earlier spend is left out. `tests/export-subcall-total.test.mjs`.
+**`totals.subcallTokens` counts a delegated sub-call once** (2026-12-27, no version bump: the fields and their meaning
+are unchanged, the value was wrong). A step's `subUsage` is the run's tally so far, so the total is the latest tally,
+added to an earlier one only where the tally started again (`subTallies`, `export-json.ts`). `totals.subcallTokens` in a
+JSON export made before this change is the sum of cumulative tallies and is too high for a run with more than one step
+after a delegated call; so are the sub-call rows of `totals.byModel`. A tally that started again, lists no single calls
+(`calls_`) and is already higher in every count at its first record is read as the earlier one gone on, so the earlier
+spend is left out. `tests/export-subcall-total.test.mjs`.
 
 **Schema widening, 2026-11-28 (no version bump).** `ExportResume.url` is optional: a resume with NO tab
 (`session.resume` with a `detached` target, TABLESS_RUN.md, "Resuming with no page") names no page, so the field is
