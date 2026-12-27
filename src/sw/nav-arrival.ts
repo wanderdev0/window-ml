@@ -13,15 +13,16 @@
 // worker memory, as the hand-over's decision is: an evicted worker forgets it, and a run resurrected after an eviction
 // is judged again on the page it wakes on (sw-run-host.ts).
 
-import { judgeCall, navigateFacts, policiesReady, speakable, brokenPhrase, type PolicyJudgement } from "./sw-policies";
+import { judgeCall, navigateFacts, policiesReady, saidLabel, brokenPhrase, type PolicyJudgement } from "./sw-policies";
 import { isNoTab } from "./no-tab";
 import { tabCovered } from "./sw-privacy";
+import type { SaidLabel } from "../log/run-log";
 import { tabNow } from "./top-frame";
 
 /** Why a run may not act on the page its tab holds: a policy denies it, or asks about it and the person has not answered. */
 export type ArrivalHold =
-    | { kind: "deny"; url: string; label: string }
-    | { kind: "ask"; url: string; origin: string; label?: string; /** the policy is broken (ruling 108): its id and why, in words */ broken?: { id: string; phrase: string } };
+    | { kind: "deny"; url: string; label: SaidLabel }
+    | { kind: "ask"; url: string; origin: string; label?: SaidLabel; /** the policy is broken (ruling 108): its id and why, in words */ broken?: { id: string; phrase: string } };
 
 /** What a judged arrival comes to: held, let through with its origin consented, or let through as it is. */
 export type ArrivalVerdict = ArrivalHold | { kind: "allow"; origin: string } | { kind: "pass" };
@@ -190,9 +191,9 @@ export function arrivalVerdict(url: string, j: PolicyJudgement): ArrivalVerdict 
     // Only a page read over the network is a fetch: an error page, about:blank or a local file is no policy's to judge.
     if (dest.protocol !== "http:" && dest.protocol !== "https:") return { kind: "pass" };
     const by = j.by && j.by !== "builtin" ? j.by : undefined;
-    if (j.decision === "deny" && by) return { kind: "deny", url: dest.href, label: speakable(by.label) };
+    if (j.decision === "deny" && by) return { kind: "deny", url: dest.href, label: saidLabel(by.label) };
     // An `ask` with no policy behind it is the store that could not be read: a saved `deny` may be missing.
-    if (j.decision === "ask") return { kind: "ask", url: dest.href, origin: dest.origin, ...(by ? { label: speakable(by.label) } : {}), ...(j.brokenAsk ? { broken: { id: j.brokenAsk.policy.id, phrase: brokenPhrase(j.brokenAsk.reason) } } : {}) };
+    if (j.decision === "ask") return { kind: "ask", url: dest.href, origin: dest.origin, ...(by ? { label: saidLabel(by.label) } : {}), ...(j.brokenAsk ? { broken: { id: j.brokenAsk.policy.id, phrase: brokenPhrase(j.brokenAsk.reason) } } : {}) };
     if (j.decision === "allow" && by) return { kind: "allow", origin: dest.origin };
     return { kind: "pass" };
 }

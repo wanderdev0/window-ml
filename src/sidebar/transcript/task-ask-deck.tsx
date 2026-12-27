@@ -19,6 +19,7 @@ import { visibleControls } from "../../agent/security";
 import { services } from "../services";
 import { afterOwnAnimations } from "../after-animations";
 import { FactList, askLines } from "./ask-card";
+import { AnswerScope } from "./answer-scope";
 import { IconWarn } from "../icons";
 import { scrollToStepSeq } from "./step-scroll";
 import {
@@ -28,7 +29,7 @@ import {
 import { DECK_INPUT_HOLD_MS, deckAccepts, deckDue, deckOpen, deckOrder, deckTimeLeft, deckWake, type DeckFront } from "../../task-ask-deck";
 
 /** One run's deck, as the panel last drew it. Nothing here outlives a reload that the worker's events cannot rebuild:
- *  with no entry, the deck starts from `deckOrder(asks, undefined)`, and its first card is not held. */
+ *  with no entry, the deck starts from `deckOrder(asks, undefined)`, and its first card is held like any other. */
 interface DeckState {
     /** The task `deckOrder` keeps at the head of the order. */
     anchor?: string;
@@ -129,11 +130,11 @@ export function TaskAskDeck({ asks, hash, live }: { asks: readonly HeldTaskAsk[]
     const i = order.findIndex((a) => a.task.id === st!.shown);
     const shown = order[i]!;
     if (shown.id !== st.shownAsk) {
-        // A first card is not held; a card the person moved to is not; any other change is.
+        // Held, the first card too; only a card the person moved to is not.
         const first = st.shownAsk === undefined;
         st.byPerson = st.movedTo === shown.id;
         if (!first) st.swapAsk = shown.id;
-        st.changedAt = first ? -Infinity : now;
+        st.changedAt = now;
         st.shownAsk = shown.id;
     }
     st.movedTo = undefined;
@@ -218,7 +219,7 @@ function DeckView({ f, move, calm, leaving, onGone }: { f: DeckFrame; move: (to:
     return (
         <CardDeck cls="task-ask-deck" index={f.i} count={f.count} onMove={move} label="Calls from earlier cells waiting for you"
             prevLabel="Previous call waiting" nextLabel="Next call waiting" headIn leaving={leaving} onGone={onGone}>
-            <DeckCard key={f.shown.id} a={f.shown} hash={f.hash} now={f.now} held={f.held} swap={f.swap} cardRef={cardEl} i={f.i} count={f.count} move={move} />
+            <DeckCard key={f.shown.id} a={f.shown} hash={f.hash} now={f.now} held={f.held} own={f.byPerson} swap={f.swap} cardRef={cardEl} i={f.i} count={f.count} move={move} />
             {f.foot.length ? <div class="task-ask-deck-foot">{f.foot.map((x) => <div key={x.id}>{x.text}</div>)}</div> : null}
             <span class="task-ask-deck-live" aria-live="polite">{f.live}</span>
             {leaving ? null : <DeckClock hash={f.hash} shown={f.shown} held={f.held} changedAt={f.changedAt} drawnAt={f.now} />}
@@ -227,7 +228,7 @@ function DeckView({ f, move, calm, leaving, onGone }: { f: DeckFrame; move: (to:
 }
 
 /** The shown card: the deck's head ("i of m" with its arrows, at two or more cards; part of the card, so a copy of the card carries its own count), header, the subline with its link to the detaching step, the facts, time left, expiry, answers. */
-function DeckCard({ a, hash, now, held, swap, cardRef, i, count, move }: { a: HeldTaskAsk; hash: string; now: number; held: boolean; swap: boolean; cardRef: { current: HTMLDivElement | null }; i: number; count: number; move: (to: number) => void }) {
+function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { a: HeldTaskAsk; hash: string; now: number; held: boolean; own: boolean; swap: boolean; cardRef: { current: HTMLDivElement | null }; i: number; count: number; move: (to: number) => void }) {
     const seq = taskSeqOf(a)!;
     const open = deckOpen(deckDue(a.expiresAt), now);
     const left = deckTimeLeft(a.expiresAt, now);
@@ -269,13 +270,15 @@ function DeckCard({ a, hash, now, held, swap, cardRef, i, count, move }: { a: He
             <CellExcerpt key={a.id} a={a} hash={hash} />
             {open && left ? <span class="task-ask-left">{left}</span> : null}
             {expiry ? <span class="task-ask-expiry">{expiry}</span> : null}
+            <AnswerScope session={hash}>
             {open
-                ? <ApprovalRow grants={false} tips={TASK_ASK_TIPS} held={held} guard={guard}
+                ? <ApprovalRow grants={false} tips={TASK_ASK_TIPS} held={held} own={own} guard={guard}
                     decide={(ok, _persist, feedback) => answer(ok, feedback)}
                     rest={services().answersRest?.(hash) === true
                         ? { label: `Deny the rest of step ${a.task.localStep}'s cell`, answer: () => answer(false, undefined, true) }
                         : undefined} />
                 : null}
+            </AnswerScope>
             {notTaken.get(`${hash}:${seq}`)?.ask ? <div class="card-cmp-err" role="status">{notTaken.get(`${hash}:${seq}`)!.text}</div> : null}
         </div>
     );

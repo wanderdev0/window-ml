@@ -1,5 +1,5 @@
 // sh-refusal.spec.mjs — a `ml.sh.run` a stored deny policy refuses still shows in the sidebar, the JSON export and the run
-// log of a real browser, whether the script that made it catches the error or not.
+// log of a real browser, whether the script that made it catches the error or not, with a registered secret in the label masked.
 //
 // The worker's own rows are tests/sh-proposal.test.mjs ("a call a policy refuses leaves a sign, whatever the script does with
 // the error"). Here: the built extension, a real process host, the policy as storage holds it, the sidebar as drawn and the
@@ -45,8 +45,9 @@ function approveExec(ext) {
  * A finished person-started run over a real host, with a deny rule on `mytool blocked` and an allow rule on `mytool control`
  * in storage before it starts, and the sidebar open on it. `stop` closes everything.
  * @param {string[]} scripts one exec call each, in order
+ * @param {{ label?: string, secret?: { name: string, value: string } }} [opts] the deny rule's label, and a secret registered before the run
  */
-async function refusedRun(scripts) {
+async function refusedRun(scripts, { label = LABEL, secret } = {}) {
     const fake = await startFakeLlm({ model: "fake-model" });
     const site = await startPageServer({});
     const profile = tempProfile(), ws = tempWorkspace();
@@ -63,7 +64,9 @@ async function refusedRun(scripts) {
     };
     try {
         registerNativeHost(profile, ext.extensionId, /** @type {string} */ (BIN));
-        const seeded = await seedGlobalPolicies(ext, [rule("deny", "blocked", LABEL), rule("allow", "control", "control is fine")]);
+        // The worker reads the registry at its start, and seeding the rules restarts it.
+        if (secret) await ext.sw.evaluate((x) => chrome.storage.local.set({ ml_secret_registry: [x] }), secret);
+        const seeded = await seedGlobalPolicies(ext, [rule("deny", "blocked", label), rule("allow", "control", "control is fine")]);
         expect(seeded.map((r) => r.kept), "the worker kept both rules").toEqual([true, true]);
         await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "overlay",
             autoApproveReadonly: false, shellEnabled: true, shellRoots: [ws], shellSandbox: true });
@@ -99,10 +102,10 @@ async function openStep(sidebar, n) {
 }
 
 /** The first step lists one call, refused by the policy, under the script that made it. */
-async function expectRefusalListed(sidebar) {
+async function expectRefusalListed(sidebar, said = SAID) {
     const step = await openStep(sidebar, 0);
     await expect(step.locator(".shc-entry")).toHaveCount(1);
-    await expect(step.locator(".shc-row .shc-said")).toHaveText(SAID);
+    await expect(step.locator(".shc-row .shc-said")).toHaveText(said);
     await expect(step.locator(".shc-row .shc-prev")).toHaveText("mytool blocked");
     await expect(step.locator(".shcalls .disc-head").first()).toContainText("1 denied");
 }
@@ -178,6 +181,31 @@ test.describe("a shell call a policy refuses", () => {
             expect(fs.existsSync(path.join(run.ws, "ran-blocked")), "the refused program never started").toBe(false);
             expect(resultOf(run.fake, 0)).toContain(`the policy "${LABEL}" refuses it`);
             await expectRefusalListed(run.sidebar);
+        } finally { await run.stop(); }
+    });
+
+    test("a registered secret's value in the policy's label shows nowhere: the sidebar, the export, the run log and the model get the marker", async () => {
+        test.setTimeout(150_000);
+        const secret = { name: "DB_PASS", value: "hunter2-Correct-horse" };
+        const shown = "No mytool [REDACTED:DB_PASS]";
+        const run = await refusedRun(['try { await ml.sh.run(["bash", "mytool", "blocked"]); } catch (e) { return "told: " + e.message; }'],
+            { label: `No mytool ${secret.value}`, secret });
+        try {
+            // A refusal thrown into a script names no secret, only that something was taken out.
+            expect(resultOf(run.fake, 0)).toContain("told: ");
+            expect(resultOf(run.fake, 0)).toContain('the policy "No mytool [REDACTED]" refuses it');
+            expect(JSON.stringify(run.fake.calls())).not.toContain(secret.value);
+
+            await expectRefusalListed(run.sidebar, `refused by the policy "${shown}"`);
+            expect(await run.sidebar.locator("body").innerText()).not.toContain(secret.value);
+
+            const doc = await exportJson(run.page, run.sidebar);
+            expect(execSteps(doc)[0].shRefused.map((c) => c.policy)).toEqual([shown]);
+            expect(JSON.stringify(doc)).not.toContain(secret.value);
+
+            const denies = await denyRecords(run.ext);
+            expect(denies.map((e) => e.detail.label)).toEqual([shown]);
+            expect(JSON.stringify(denies)).not.toContain(secret.value);
         } finally { await run.stop(); }
     });
 });

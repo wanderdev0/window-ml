@@ -278,8 +278,8 @@ function archiveToggled(): void {
 
 /** What only background.ts can do, because it owns the runs: set once at startup by `configureSessionCommands`. */
 export type RunDeps = Pick<CommandDeps, "steer" | "cancelRun" | "resolveApproval" | "setRunModel"> & {
-    /** drop a finished run's resumable snapshot and pointer store */
-    forgetRun(hash: string): void;
+    /** drop a finished run's resumable snapshot, its pointer store and its events in the replay rings */
+    forgetRun(hash: string): void | Promise<void>;
     /** start a run the user asked for, assembled in the worker (sw-run-start.ts) */
     startUserRun(tabId: number, req: import("../agent/run-assembly").UserRunRequest, opts?: { sender?: Omit<import("../contract/contract-run").PromptOrigin, "surface"> }): Promise<{ hash: string }>;
     /** a message or Continue for a run the worker built; null when the run is not the worker's (sw-run-start.ts) */
@@ -525,7 +525,7 @@ export function configureSessionCommands(run: RunDeps): void {
         resolveApproval: run.resolveApproval,
         releaseRun: (hash) => releaseRun(hash, "person"),
         forgetStored: async (hash) => {
-            run.forgetRun(hash);
+            await run.forgetRun(hash);
             forgetBackgroundChat(hash);
             await sessionStore?.forget([hash]);
             await forgetFileDeletes(hash).then((keys) => releaseFileKeys(hash, keys)).catch(() => { /* an entry that stays is finished at the next worker start */ });

@@ -51,6 +51,7 @@ import { made, saysMade } from "../made";
 import { mayDecide, whyNotDecide } from "../send-decision";
 import { type Made } from "../../input-made";
 import { EffectChip, RowHead, WarnCard } from "./settings-row";
+import { LOCAL_TITLE, hostLabelOf, localNotice, normDomain } from "../../host-access";
 
 /** The chart-window lengths the picker offers by name. The scrub strip can set others by drag, which is
  *  why the select needs to know which values it already has an option for. */
@@ -739,16 +740,6 @@ const SHEETS_ORIGINS = ["https://docs.google.com/*", "https://accounts.google.co
 const domainInput = signal("");
 const domainSearch = signal("");
 
-// Normalise a user-typed site to a bare hostname (strip scheme/path/port), or null if it isn't a valid
-// hostname. Accepts "docs.google.com", "https://docs.google.com/…", "Example.COM" → "example.com".
-function normDomain(input: string): string | null {
-    let s = input.trim().toLowerCase();
-    if (!s) return null;
-    try { if (/^[a-z]+:\/\//.test(s)) s = new URL(s).hostname; } catch { /* not a URL — treat as a bare host */ }
-    s = s.replace(/^\/+/, "").split("/")[0].split(/[?#:]/)[0];
-    return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(s) ? s : null;
-}
-
 // The Google Sheets host-permission grant (moved from the popup) — chrome.permissions, extension-origin.
 function SheetsGrant() {
     const [granted, setGranted] = useState<boolean | null>(null);
@@ -816,12 +807,18 @@ function IncognitoGrant() {
 // third-party hosts. The approval card grants a host in-gesture when you approve a fetch to a new site;
 // THIS is the management view (mirrors the popup's "Site access" block) — see which sites are granted and
 // revoke any. Excludes the Sheets origins (their own row above) and <all_urls> (shown as a note, not a chip).
-function hostPatternFrom(input: string): string | null {
-    const d = normDomain(input);
-    return d ? `https://${d}/*` : null;
-}
-function hostLabelOf(origin: string): string {
-    return origin.replace(/^https?:\/\//, "").replace(/\/\*?$/, "");
+/**
+ * The host that the Site access box, which both filters the granted list and adds to it, offers to add for its text; null
+ * when the text only filters. A word with no dot that is part of a listed host is a filter, except `localhost`, which is
+ * always a host.
+ * @param query the box's text
+ * @param granted the granted origin patterns the list filters
+ */
+function hostToAdd(query: string, granted: string[]): string | null {
+    const host = normDomain(query);
+    if (!host || host.includes(".") || host === "localhost") return host;
+    const q = query.trim().toLowerCase();
+    return granted.some((o) => hostLabelOf(o).toLowerCase().includes(q)) ? null : host;
 }
 /** What the worker's `SITE_ACCESS` answers Settings: the lists, whether the one-time upgrade notice is still up, and the
  *  whitelist entries the upgrade could not carry over. */
@@ -960,6 +957,7 @@ function HostAccess() {
     const [origins, setOrigins] = useState<string[] | null>(null);
     const [query, setQuery] = useState("");   // ONE box: filters the list as you type, and adds when it's a full hostname
     const [err, setErr] = useState("");
+    const [added, setAdded] = useState<string | null>(null);   // the host just granted, until the box is typed in or a host revoked
     const refresh = () => {
         try { chrome.permissions.getAll((all: any) => setOrigins((all.origins || []).filter((o: string) => !SHEETS_ORIGINS.includes(o)))); }
         catch { setOrigins(null); }   // API unavailable → the block hides itself
@@ -973,24 +971,27 @@ function HostAccess() {
         return () => { try { chrome.permissions.onAdded?.removeListener(onChange); chrome.permissions.onRemoved?.removeListener(onChange); } catch { /* ignore */ } };
     }, []);
     if (origins === null) return null;   // still probing / API unavailable
-    // The one input doubles as filter + add: a partial word ("github") just filters the granted list; a full
-    // hostname resolves to a pattern → Add is enabled and grants it. The list gets spammed fast (an agent
-    // fetching around a topic adds dozens), so live-filtering the same box beats a second search field.
-    const pat = hostPatternFrom(query);
+    const all = origins.includes("<all_urls>");
+    const hosts = origins.filter(o => o !== "<all_urls>");
+    // The one input doubles as filter + add ({@link hostToAdd}). The list gets spammed fast (an agent fetching
+    // around a topic adds dozens), so live-filtering the same box beats a second search field.
+    const typed = hostToAdd(query, hosts);
+    const pat = typed ? `https://${typed}/*` : null;
+    // The popup's warning for a host that is not a public address: of the typed text, else of the host just granted.
+    const host = query ? typed : added;
+    const notice = host ? localNotice(host) : null;
     const add = async () => {
         if (!pat) return;
         setErr("");
         const no = await whyNotDecide(); if (no) { setErr(no); return; }
         try {
             chrome.permissions.request({ origins: [pat] }, (granted: boolean) => {
-                if (granted) { setQuery(""); refresh(); }
+                if (granted) { setAdded(typed); setQuery(""); refresh(); }
                 else setErr("Not granted — you can also allow it via the browser's Extensions manager (Site access).");
             });
         } catch (e: any) { setErr(`Couldn't request access: ${e?.message || e}.`); }
     };
-    const revoke = async (origin: string) => { const no = await whyNotDecide(); if (no) { setErr(no); return; } try { chrome.permissions.remove({ origins: [origin] }, () => refresh()); } catch { /* ignore */ } };
-    const all = origins.includes("<all_urls>");
-    const hosts = origins.filter(o => o !== "<all_urls>");
+    const revoke = async (origin: string) => { const no = await whyNotDecide(); if (no) { setErr(no); return; } setAdded(null); try { chrome.permissions.remove({ origins: [origin] }, () => refresh()); } catch { /* ignore */ } };
     const q = query.trim().toLowerCase();
     const shown = q ? hosts.filter(o => hostLabelOf(o).toLowerCase().includes(q)) : hosts;
     return (
@@ -999,23 +1000,30 @@ function HostAccess() {
             {all
                 ? <div class="set-hint">Access to <b>all sites</b> is granted (browser Site access → “On all sites”), so every fetch is allowed.</div>
                 : <>
-                    <div class="perm-add">
-                        <input class="perm-input" type="text" placeholder="Filter sites, or type a hostname to add…" value={query}
-                            onInput={(e: any) => setQuery(e.target.value)}
-                            onKeyDown={(e: any) => { if (e.key === "Enter" && pat) { e.preventDefault(); add(); } }} />
-                        <button class="test-btn" disabled={!pat} onClick={add}>Add</button>
+                    <div>
+                        <div class="perm-add">
+                            <input class="perm-input" type="text" placeholder="Filter sites, or type a hostname to add…" value={query}
+                                onInput={(e: any) => { setQuery(e.target.value); setAdded(null); }}
+                                onKeyDown={(e: any) => { if (e.key === "Enter" && pat) { e.preventDefault(); add(); } }} />
+                            <button class="test-btn" disabled={!pat} onClick={add}>Add</button>
+                        </div>
+                        {/* Nothing listed matches a text that names a host: say that Add would grant it. */}
+                        {hosts.length && q && !shown.length && typed ? <div class="set-hint">Not granted yet — press <b>Add</b> to allow <code>{typed}</code>.</div> : null}
+                        {/* Always mounted, so a screen reader hears a warning that appears in it. */}
+                        <div role="status" class="perm-local">
+                            {notice ? <div {...(query ? { "data-local-preview": true } : { "data-local-added": true })}><WarnCard tone="amber" title={LOCAL_TITLE}>{notice}</WarnCard></div> : null}
+                        </div>
                     </div>
                     {hosts.length
-                        ? <div class="perm-list">
+                        ? shown.length || !pat ? <div class="perm-list">
                             {shown.map(o => (
                                 <span class="perm-chip" key={o}>
                                     <span class="perm-host">{hostLabelOf(o)}</span>
                                     <button class="perm-x" aria-label={`Revoke ${hostLabelOf(o)}`} title={`Revoke ${hostLabelOf(o)}`} onClick={() => revoke(o)}>✕</button>
                                 </span>
                             ))}
-                            {/* Nothing matches: if the text is a full hostname, nudge to Add it; else it's just a dead filter. */}
-                            {q && !shown.length ? <div class="set-hint">{pat ? <>Not granted yet — press <b>Add</b> to allow <code>{hostLabelOf(pat)}</code>.</> : <>No granted sites match “{query}”.</>}</div> : null}
-                          </div>
+                            {q && !shown.length ? <div class="set-hint">No granted sites match “{query}”.</div> : null}
+                          </div> : null
                         : <div class="set-hint">No sites granted yet — the agent asks the first time it fetches each new one.</div>}
                   </>}
             {err ? <div class="set-err">{err}</div> : null}
