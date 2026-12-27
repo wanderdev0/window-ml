@@ -5317,7 +5317,9 @@ const headerShape = (scope) => scope.evaluate((card) => {
     }
     // The controls that are on a line below the figure's; the leftmost of them is where that line starts.
     const below = [...head.querySelectorAll(".rc-scope, .rc-preset")].map((e) => e.getBoundingClientRect()).filter((r) => r.top > t.bottom);
+    const scopeSwitch = head.querySelector(".rc-scope")?.getBoundingClientRect();
     return {
+        offCentre: scopeSwitch ? Math.abs((scopeSwitch.top + scopeSwitch.bottom) - (t.top + t.bottom)) / 2 : null,
         head: Math.round(head.getBoundingClientRect().height * 2) / 2,
         strip: strip ? Math.round((strip.getBoundingClientRect().top - panel.getBoundingClientRect().top) * 2) / 2 : null,
         gap,
@@ -5352,6 +5354,8 @@ for (const [figures, held, cardBytes, model] of [
             };
             const heights = (shapes) => Object.fromEntries(Object.entries(shapes).map(([w, s]) => [w, [s.head, s.strip]]));
             const live = await sweep();
+            // Live, the figure is level with the switch beside it: the time's held room takes no height.
+            for (const width of [390, 460]) expect(live[width].offCentre, `figure off the switch's centre at ${width}`).toBeLessThanOrEqual(1);
             await chat.setViewportSize({ width: 1100, height: 850 });
             await expect.poll(async () => {
                 const strip = await dialog.locator(".rc-scrub-track").boundingBox();
