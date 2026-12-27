@@ -790,6 +790,7 @@ const GENRES = {
         "redteam-python-dialect-c-methods.test.mjs",
         "redteam-python-dialect-coverage.test.mjs",
         "redteam-python-dialect-vocab.test.mjs",
+        "redteam-python-dtype-zone.test.mjs",
         "redteam-python-hold.test.mjs",
         "redteam-python-inside.test.mjs",
         "redteam-python-kernel-death.test.mjs",
