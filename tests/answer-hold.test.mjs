@@ -76,8 +76,8 @@ test("a move starts the hold again", () => {
     const t = OPEN + 500;
     see(t, at(459)); see(t + FRAME, at(459));
     assert.deepEqual(starts, [t + FRAME]);
-    assert.equal(press(t + DECK_INPUT_HOLD_MS - 1, at(459)), false);
-    assert.equal(press(t + DECK_INPUT_HOLD_MS, at(459)), true);
+    assert.equal(press(t + FRAME + DECK_INPUT_HOLD_MS - 1, at(459)), false);
+    assert.equal(press(t + FRAME + DECK_INPUT_HOLD_MS, at(459)), true);
 });
 
 test("a move not seen in a frame yet takes no press either", () => {
@@ -139,31 +139,6 @@ test("a move sideways and a button that is new to the card start the hold", () =
     const p = at(500); p.at.set("keep", { x: 260, y: 500 });
     more.see(OPEN + 16, p); more.see(OPEN + 32, p);
     assert.equal(more.starts.length, 1);
-});
-
-test("the hold counts from when the card was first seen at its new place, however late the next frame is", () => {
-    const starts = [], h = answerHold(T0, false, () => starts.push(1));
-    const see = (y, t) => h.sample(at(y), t);
-    see(500, T0 + 10);
-    see(500, T0 + 1000);
-    see(511, T0 + 2000);
-    see(511, T0 + 2100);
-    assert.equal(starts.length, 1);
-    assert.equal(h.left(T0 + 2100), DECK_INPUT_HOLD_MS - 100, "counted from the first sight of it");
-    see(522, T0 + 3000);
-    see(522, T0 + 4000);
-    assert.equal(starts.length, 2);
-    assert.equal(h.left(T0 + 4000), 0, "it stood there for a second");
-    h.down(YES, T0 + 4010);
-    assert.equal(h.accepts(YES, 1, at(522), T0 + 4020), true);
-});
-
-test("a card seen at another place each time is held from the last one", () => {
-    const h = answerHold(T0, false, () => {});
-    h.sample(at(500), T0 + 10);
-    h.sample(at(511), T0 + 2000);
-    h.sample(at(522), T0 + 3000);
-    assert.equal(h.left(T0 + 3000), DECK_INPUT_HOLD_MS);
 });
 
 test("a place seen for one frame only starts no hold", () => {

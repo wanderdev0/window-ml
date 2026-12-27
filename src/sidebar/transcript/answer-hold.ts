@@ -44,8 +44,7 @@ function away(anchor: AnswerPlace["at"], at: AnswerPlace["at"]): boolean {
 
 /**
  * The hold of one card's answers. It starts when the card appears and starts again whenever a button stands more than
- * {@link HOLD_TOLERANCE_PX} from where it stood at the last start, however slowly it got there, counted from when it was
- * first seen where it now stands: the frame that confirms the move can come late. When the hold ends the
+ * {@link HOLD_TOLERANCE_PX} from where it stood at the last start, however slowly it got there. When the hold ends the
  * place is taken once more: a card's entrance may end a little off where the last start found it. The person's own scroll
  * carries the anchor along, unless the content changed height meanwhile: then the scroll may be the view following it.
  * While something of ours covers a button the answers take no press, and the hold starts when it is gone, whoever closed it.
@@ -57,14 +56,13 @@ function away(anchor: AnswerPlace["at"], at: AnswerPlace["at"]): boolean {
 export function answerHold(now: number, own: boolean, onStart: () => void): AnswerHold {
     let since = own ? -Infinity : now, starts = 0;
     let anchor: Map<unknown, { x: number; y: number }> | undefined, last: AnswerPlace | undefined;
-    let personUntil = -Infinity, grewAt = -Infinity;
-    let off: { at: AnswerPlace["at"]; t: number } | undefined;   // the first sight of the answers off their place
+    let personUntil = -Infinity, grewAt = -Infinity, off = false;
     let rested = false;   // whether the place was taken once more since the hold ended
     let settling = own;   // the person's own move, until the card first stands still
     const born = now;
     let press: { button: unknown; starts: number } | undefined;
     const start = (t: number): void => { since = t; starts++; rested = false; settling = false; onStart(); };
-    const take = (at: AnswerPlace["at"]): void => { anchor = new Map(at); off = undefined; };
+    const take = (at: AnswerPlace["at"]): void => { anchor = new Map(at); off = false; };
     /** Once the hold is over, measure from where the card last stood in it. */
     const rest = (t: number): void => {
         if (rested || off || !last || t - since < DECK_INPUT_HOLD_MS) return;
@@ -88,12 +86,11 @@ export function answerHold(now: number, own: boolean, onStart: () => void): Answ
                 if (moved && t - born < DECK_INPUT_HOLD_MS) { take(place.at); return; }
                 settling = false;
             }
-            if (!moved) { off = undefined; return; }
+            if (!moved) { off = false; return; }
             // Seen off its place twice running: once may be a change made after the frame was drawn, which the view has yet to follow.
-            if (!off) { off = { at: place.at, t }; return; }
-            const from = away(off.at, place.at) ? t : off.t;
+            if (!off) { off = true; return; }
             take(place.at);
-            start(from);
+            start(t);
         },
         uncovered(place, t) { last = place; take(place.at); start(t); },
         gesture(t) { personUntil = t + GESTURE_MS; },
