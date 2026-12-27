@@ -39,6 +39,8 @@ test("a delegated call counts once however many later steps repeat it, each step
     assert.equal(s.summary().total.calls, 2);
     s.add(1, step(1, [rec(1)]), "x");
     assert.equal(s.summary().total.calls, 3, "another run's");
+    s.add(1, step(2, [rec(1), { ...rec(1), prompt: 6 }]), "x");
+    assert.equal(s.summary().total.calls, 4, "two that finish in the same millisecond");
 });
 
 test("the same event seen twice counts once, and the same step in another run counts again", () => {

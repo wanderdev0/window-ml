@@ -160,7 +160,7 @@ async function pushTable(store, table, db, clone) {
  */
 export function viewsSql(bucket, present = Object.keys(TABLES)) {
     // A log written before 2026-12-27 repeats a delegated call at every later step (spend.mjs `onceEach`, the same rule).
-    const onceEach = { calls: `\n    QUALIFY kind <> 'sub' OR row_number() OVER (PARTITION BY run, kind, model, coalesce("at", usage) ORDER BY call) = 1` };
+    const onceEach = { calls: `\n    QUALIFY kind <> 'sub' OR row_number() OVER (PARTITION BY run, kind, model, "at", usage ORDER BY call) = 1` };
     const view = (name, table) => {
         if (!present.includes(table)) return `-- ${name}: no ${table}/ objects in the store yet; the next push after there are writes this view.`;
         const key = TABLES[table].key.join(", ");

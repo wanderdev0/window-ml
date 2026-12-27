@@ -65,6 +65,17 @@ test("a delegated call is one row however many later steps repeat it, on the ste
     assert.deepEqual(callsOf(s).map((c) => c.call), [0, 1, 2, 3, 4], "numbered without gaps");
 });
 
+test("two calls of one model that finish in the same millisecond are two, in a run and in an old log", async () => {
+    const s = withTally();
+    for (const st of s.steps) if (st.subUsage) st.subUsage.calls_.splice(1, 0, { ...st.subUsage.calls_[0], prompt: 500 });
+    const rows = callsOf(s), prompts = (cs) => cs.filter((c) => c.kind === "sub").map((c) => (typeof c.usage === "string" ? JSON.parse(c.usage) : c.usage).promptTokens);
+    assert.deepEqual(prompts(rows), [900, 500, 900]);
+    const db = await tmpDb();
+    const subs = rows.filter((c) => c.kind === "sub").slice(0, 2);
+    logCalls(db, [...subs, ...subs].map((c, call) => ({ ...c, call })));   // the pair, repeated by a later step
+    assert.deepEqual(prompts(readCalls(db)), [900, 500]);
+});
+
 test("a seeded turn's delegated call is left out of the later steps that repeat it too", () => {
     const subs = callsOf(withTally(), { seedThrough: 1 }).filter((c) => c.kind === "sub");
     assert.deepEqual(subs.map((c) => c.at), ["2026-10-09T08:46:40.000Z"]);

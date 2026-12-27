@@ -63,12 +63,13 @@ export const subcallUsage = (c) => ({ promptTokens: c.prompt, completionTokens: 
     ...(c.raw ? { raw: c.raw } : {}), ...(c.prices ? { prices: c.prices } : {}), ...(c.electricity ? { electricity: c.electricity } : {}) });
 
 /**
- * What makes two records of a delegated call the same one: its model and when it finished, or its usage when it has no time.
+ * What makes two records of a delegated call the same one: its model, when it finished and its usage. The time alone is not
+ * enough: two calls of one model made in parallel can finish in the same millisecond.
  * @param {string | null | undefined} model
  * @param {string | number | null | undefined} at
- * @param {unknown} usage read only without a time
+ * @param {unknown} usage
  */
-export const subcallKey = (model, at, usage) => `${model ?? ""}@${at ?? JSON.stringify(usage)}`;
+export const subcallKey = (model, at, usage) => `${model ?? ""}@${at ?? ""}@${JSON.stringify(usage)}`;
 
 /**
  * Call rows with each delegated call once per run, the first kept. A log written before 2026-12-27 holds a delegated call
