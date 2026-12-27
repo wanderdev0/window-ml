@@ -73,6 +73,8 @@ export interface RunAgentHostDeps {
     scrubText?: AgentLoopDeps["scrubText"];
     /** The same crossing for the Out render and a pointer's fuller capture (agent-loop.ts `scrubStored`). */
     scrubStored?: AgentLoopDeps["scrubStored"];
+    /** What a stopped call had printed, as its step may keep it (agent-loop.ts `keepOutput`). */
+    keepOutput?: AgentLoopDeps["keepOutput"];
     /** What an exec or python_exec cell did, once its step is final (agent-loop.ts `cellFacts`). */
     cellFacts?: AgentLoopDeps["cellFacts"];
     /** Whether a page call of this turn met a crashed renderer (agent-loop.ts `pageCrashed`). */
@@ -242,6 +244,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         forModel: deps.forModel,
         scrubText: deps.scrubText,
         scrubStored: deps.scrubStored,
+        keepOutput: deps.keepOutput,
         cellFacts: deps.cellFacts,
         pageCrashed: deps.pageCrashed,
         renderFor: deps.renderFor,

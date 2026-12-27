@@ -475,6 +475,22 @@ export const FAKE_MODEL = "fake-model";
  *  factory (tool name → `ml` member; src/ml/ml-tool-factories.ts). tests/bench-run-once.test.mjs pins each pair. */
 export const FACTORY_TOOLS = [["fetch_url", "fetchTool"], ["click", "clickTool"], ["type", "typeTool"]];
 
+/** The settings a run's `config` may not name: everything the harness takes from `backend` (`realCfg` below), and the filter. */
+export const BACKEND_KEYS = ["chatUrl", "apiKey", "apiFormat", "model", "utilityModel", "ocrModel", "modelFilter", "defaultModelVision",
+    "priceSnapshotUrl", "agentStepMaxTokens", "electricityPerKwh", "electricityCurrency"];
+
+/**
+ * Why runOnce refuses a `config` option, or null: one naming a backend key would point the run, and its key, elsewhere.
+ * @param {unknown} config `cfg.config`
+ * @returns {string | null}
+ */
+export function configRefusal(config) {
+    if (config == null) return null;
+    if (typeof config !== "object" || Array.isArray(config)) return `\`config\` is an object of extension settings, got ${JSON.stringify(config)?.slice(0, 60)}`;
+    const own = Object.keys(config).find((k) => BACKEND_KEYS.includes(k));
+    return own === undefined ? null : `\`config.${own}\`: the backend is set by \`backend\`, never by \`config\``;
+}
+
 /**
  * Why runOnce refuses a `policies` option, or null. Only `global` is seeded; any other key (a scope the harness does not
  * seed, a typo) is refused by name rather than ignored, since a bench that believes it seeded a policy and did not reports
@@ -594,6 +610,8 @@ export function shellNoTabRefusal(cfg = {}) {
  *   from `agentOptions`. Needs a UI `surface`.
  * @param {Record<string, string> | null} [cfg.agentFiles] files at rest in the run's `/files/agent/` before its first model
  *   call (`__mlStartUserRunForTest`'s TEST-ONLY `agentFiles`, keys `agent/<path>`). Needs a UI `surface`.
+ * @param {Record<string, unknown> | null} [cfg.config] extension settings for this run, by their contract-config.ts key, over
+ *   the harness's own (`{ functionSurface: true }`); a backend key is refused (`configRefusal`)
  * @param {{ global?: { consumer: string, effect: string, source: string, label: string }[] } | null} [cfg.policies] GLOBAL
  *   policies in place before the run (`seedGlobalPolicies`, harness.mjs): written to `ml_policies_global`, then the worker is
  *   restarted so its own read of storage judges them. Each rule is logged KEPT or DROPPED, by index and label (a dropped
@@ -613,11 +631,11 @@ export async function runOnce(cfg = {}) {
         dist = null, artDir = null, approve = "auto", capture = "failure",
         focusSidebar = true, hold = false, synthetic = true, sharedWatches = [], watchNotes = {}, nextTurn = null, decide = null, surface = null, keep = null, window: windowMode = null, havePrice = null,
         timeoutMs = followup ? 240000 : 120000, shell = null, files = null, secrets = null, agentFiles = null, display = null, noTab = false,
-        crashAt = null, crashHint = null, crashVia = null, maxSteps = null, policies = null,
+        crashAt = null, crashHint = null, crashVia = null, maxSteps = null, policies = null, config = null,
         log = () => {}, onEvent = null,
     } = cfg;
     // Refused before anything starts (the fake model, the page server, a browser), and before the crash arm's checks.
-    const refused = shellNoTabRefusal(cfg) ?? policiesRefusal(policies);
+    const refused = shellNoTabRefusal(cfg) ?? policiesRefusal(policies) ?? configRefusal(config);
     if (refused) throw new Error(`runOnce: ${refused}`);
     // Refused before anything starts, never run without: a cell measured with no crash, or as the wrong arm, would be
     // scored as if it had been.
@@ -712,6 +730,7 @@ export async function runOnce(cfg = {}) {
             // ml.sh on, over the temp workspace only; autoApproveReadonly off until the routing fix (an exec naming ml.sh
             // is surveyed in the page realm under it, reported 2026-11-07), and the approver below then rules every exec.
             ...(shell ? { shellEnabled: true, shellRoots: [workspace], shellSandbox: true, autoApproveReadonly: false } : {}),
+            ...(config ?? {}),
         });
         // After the policies, whose seeding restarts the worker, and before any page opens.
         const fixWorkerClock = replayAt == null ? null : await fixClock(ext, replayAt);

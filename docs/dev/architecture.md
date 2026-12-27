@@ -180,6 +180,14 @@ waited for either: the loop races each call against the signal (`orStopped`), en
 saying so, and a read-only survey's interpreter is halted where it runs
 (docs/dev/readonly-exec.md, "Stopped by the run").
 
+The step of such a call says it was stopped (`stoppedMidCall`) and keeps the lines the call had printed (`streamOutput`),
+masked again over the whole text (`forKeptOutput`, sw-scrub.ts); a tab covered before the step ended keeps none. The
+person saw those lines and the model was not given them, so the panel and both exports draw them apart from what the
+model read. After the abort `emitStep` (sw-run-host.ts) lets through one end for a step already shown as running or as
+waiting, and nothing else. The call itself may still be running: a real result that comes later is DROPPED, and the step
+keeps the stopped line. A step stored before 2026-12-26 has neither the mark nor a result and is drawn as it was.
+`tests/stopped-call-step.test.mjs`.
+
 ## The cut call
 
 A worker-hosted run is snapshotted to `ml_bgrun_<runId>` as it goes (`persistRun`), so a worker evicted mid-run (MV3,

@@ -277,6 +277,9 @@ popup's "This site" block (the current tab's origin, read from `chrome.tabs`, ne
 the agent level on a line of its own, with the buttons that change it. Its Revoke, like every Settings row's, also
 removes a self-approval. The popup does not add to the self-approval list (slice 3, Q14).
 
+The popup and Settings → Site access share one copy of the host rules, `src/host-access.ts`. A single-label or local name
+can be added on both, and both draw the warning of `docs/spec/SITE_ACCESS.md`, "A fetch of your machine or local network".
+
 ### The upgrade (`migrateSiteAccess`)
 
 The worker migrates once, at start and before any reader (`siteSchemaReady`, which `readSiteLists` awaits, so a
@@ -764,7 +767,9 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   sends only the template and a handle string: the world reads a result object's own `token` data field and nothing
   else. The worker resolves the handle by exact id only (`heldValues`, `sw-view-compile.ts`; never a label or a tool
   alias), fakes the value as a pointer read is faked (ruling 133) before level 2 lists any key, cuts each listed key at
-  `VIEW_MAX_KEY_CHARS`, and passes a thrown error through `forPage`.
+  `VIEW_MAX_KEY_CHARS`, and passes a thrown error through `forPage`. A script that reads only the run makes the same call from
+  the worker's survey with no card (`docs/dev/readonly-exec.md`, "ml.view.compile in the worker's survey"): both routes ask one
+  server (`sw-view-exec.ts`), so these checks are the same ones, and a tab privacy mode covers compiles nothing on either.
 - `ml.tasks` (`docs/spec/ASYNC_CALLS.md` "(b)") has its own reason, `tasks`, and no page-callable surface. Its calls ride
   the isolated exec's channel (`iso-channel.ts`, op `tasks`, on the pointer reads' budget) as an id and one option; the
   run and the waiting cell are the worker's own (`sw-ml-tasks.ts`). An answer crosses faked and an error passes through
@@ -786,9 +791,9 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   the tab (`withoutWorld`), exec's In is drawn in the worker, and its precheck runs there too (it used to be sent to the
   page, script and all; a `js` that is no string is refused there). A read-only survey whose exec would run isolated
   (asked, or by the default) skips the page's leg: it is answered in the worker or goes to the gate. So does one whose
-  SCRIPT names `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view`, `ml.current` or a pointer, on any setting (`surveyMayEnterPage`): the page leg is decided on
+  SCRIPT names `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view`, `ml.current` or a pointer, on any setting, or `ml.dynamicTools` with the function surface on (`surveyMayEnterPage`): the page leg is decided on
   the script alone, and only a `plain` reason keeps it. Each reason in `EXEC_REASONS` is either read off the script
-  (`sh`, `tasks`, `fs`, `view`, `current`, `pointer`: no page leg) or derived from the page or the call (`unapproved-page`, `requested`,
+  (`sh`, `tasks`, `fs`, `view`, `dynamic-tools`, `current`, `pointer`: no page leg) or derived from the page or the call (`unapproved-page`, `requested`,
   `default`: never the script's, so the person's own run on an unapproved page keeps its survey); a new reason fails
   the classification row in `tests/exec-world.test.mjs` until it is placed. A page-built run
   refuses `"isolated"` in the worker's precheck, at the call, and on the page (`pageWorldRefusal`), and its survey is

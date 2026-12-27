@@ -18,7 +18,9 @@ export function resultKey(ev: Extract<MlDebugEvent, { kind: "agent-result" }>): 
  * @param ev the event folded in
  * @returns true when the last result key is cleared
  */
-export function resetsResultKey(ev: { kind: string; streamOutput?: unknown; tool?: unknown }): boolean {
+export function resetsResultKey(ev: { kind: string; streamOutput?: unknown; tool?: unknown; stoppedMidCall?: unknown; approval?: unknown }): boolean {
+    // How a call ended that Stop landed on belongs to the turn that ended with it, and can arrive between the two copies.
+    if (ev.kind === "agent-step" && (ev.stoppedMidCall || ev.approval === "cancelled")) return false;
     if (ev.kind === "agent-step") return !(ev.streamOutput != null && ev.tool == null);
     return ev.kind === "agent" || ev.kind === "agent-say" || ev.kind === "agent-site-say" || ev.kind === "agent-task-say";
 }
