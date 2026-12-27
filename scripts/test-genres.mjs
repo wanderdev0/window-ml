@@ -103,6 +103,16 @@ const GENRES = {
             "archive-section.test.mjs",
         ],
     },
+    // The browser's tabs as the worker sees them: a tab's favicon, whether it is ready or was replaced, and the list of sends to one.
+    tab: {
+        about: "tabs as the worker sees them: favicons, readiness, a tab replaced under its id, and the list of every send by tab id",
+        files: [
+            "tab-favicons.test.mjs",
+            "tab-ready.test.mjs",
+            "tab-replaced.test.mjs",
+            "tab-send-sites.test.mjs",
+        ],
+    },
     // Reading a PDF (docs/dev/pdf.md): the page measurements and the classifier, the reader over pdf.js's legacy build and
     // the synthetic fixtures, the host over a fake worker.
     pdf: {
