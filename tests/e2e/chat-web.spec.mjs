@@ -7570,6 +7570,115 @@ test("edits row: Cmd or Ctrl-click on a file name opens the files panel at the f
     expect(errors).toEqual([]);
 });
 
+// --- the "go to" mark ends when the person acts, and a cleared selection leaves no row looking selected ---
+
+/** What `name`'s row draws: the fill and the outline of the row, its wrap and its cells, and how visible its `⋮` is. An outline that is not drawn is "none". */
+const rowLook = (page, name) => page.locator(".fp-body [data-sel]", { hasText: name }).evaluate((row) => {
+    const of = (el) => { const s = getComputedStyle(el); return [s.backgroundColor, s.outlineStyle === "none" ? "none" : `${s.outlineWidth} ${s.outlineStyle} ${s.outlineColor}`]; };
+    const wrap = row.parentElement.closest(".fp-row-wrap, .fp-tilewrap") ?? row;
+    return [...[row, wrap, ...row.querySelectorAll(":scope > td")].map(of), getComputedStyle(wrap.querySelector(".fp-more-btn")).opacity];
+});
+
+for (const mode of ["tree", "list", "grid"]) {
+    test(`files panel, ${mode}: after X, Escape or a click on empty space the file a "go to" marked looks like any other row`, async () => {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
+        await page.evaluate((k) => globalThis.__chatFake.setFiles(k, [{ name: "agent", children: [
+            { name: "other.csv", size: 10, mtimeMs: 1 },
+            { name: "report.csv", size: 24, mtimeMs: 1, preview: { text: "airline,price\nTP,112\n" } },
+        ] }]), POINTERS);
+        const reply = await emitFileReply(page, "Saved [the report](/files/agent/report.csv) for you.");
+        const link = reply.locator("span.md-file");
+        const viewer = page.getByRole("dialog", { name: "File report.csv" });
+        const goTo = async () => {
+            await link.click();
+            await expect(viewer).toContainText("TP");
+            await page.keyboard.press("Escape");
+            await expect(viewer).toHaveCount(0);
+        };
+        await goTo();
+        await page.locator(`[aria-label="${mode[0].toUpperCase()}${mode.slice(1)} view"]`).click();
+        const row = page.locator(".fp-body [data-sel]", { hasText: "report.csv" });
+        const marked = page.locator(".fp-body .fp-target");
+        const bar = page.locator(".fp-selcount");
+        await expect(marked).toHaveCount(1);
+        const plain = async (why) => {
+            await page.mouse.move(0, 0);
+            // Both rows are read on every try: the other row's `⋮` may still be fading out when the pointer leaves it.
+            await expect.poll(async () => {
+                const [cleared, other] = [await rowLook(page, "report.csv"), await rowLook(page, "other.csv")];
+                return JSON.stringify(cleared) === JSON.stringify(other) ? "same" : JSON.stringify({ cleared, other });
+            }, why).toBe("same");
+        };
+        expect(await rowLook(page, "report.csv"), "positive control: the mark is drawn").not.toEqual(await rowLook(page, "other.csv"));
+
+        // X
+        await row.click();
+        await expect(bar).toHaveText("1 selected");
+        await page.getByRole("button", { name: "Clear selection" }).click();
+        await expect(bar).toHaveCount(0);
+        await expect(row).toBeFocused();
+        await plain("after X");
+
+        // Escape, from the keyboard: the arrows go on from the row, and the next key brings its ring back
+        await row.click();
+        await page.keyboard.press("Escape");
+        await expect(bar).toHaveCount(0);
+        await expect(row).toBeFocused();
+        await plain("after Escape");
+        await page.keyboard.press("a");
+        await expect(row).toHaveCSS("outline-style", "solid");
+        await expect(row).toHaveCSS("outline-width", "2px");
+        await expect.poll(async () => (await rowLook(page, "report.csv")).at(-1), "the ⋮ comes back with the ring").toBe("1");
+
+        // a pointer on a cleared row still brings its ⋮
+        await row.click();
+        await page.keyboard.press("Escape");
+        await plain("after Escape again");
+        await row.hover();
+        await expect.poll(async () => (await rowLook(page, "report.csv")).at(-1)).toBe("1");
+
+        // a cleared row that is clicked again keeps its ⋮ when the pointer leaves, as any selected row does
+        const dots = async (name) => (await rowLook(page, name)).at(-1);
+        for (const name of ["report.csv", "other.csv"]) {
+            await page.locator(".fp-body [data-sel]", { hasText: name }).click();
+            await page.keyboard.press("Escape");
+            await expect(bar).toHaveCount(0);
+            await page.mouse.move(0, 0);
+            await expect.poll(() => dots(name), `${name}: hidden once cleared`).toBe("0");
+            await page.locator(".fp-body [data-sel]", { hasText: name }).click();
+            await expect(bar).toHaveText("1 selected");
+            await page.mouse.move(0, 0);
+            await expect(page.locator(".fp-body [data-quiet]")).toHaveCount(0);
+            await expect.poll(() => dots(name), `${name}: selected again`).toBe("1");
+        }
+        await page.keyboard.press("Escape");
+        await expect(bar).toHaveCount(0);
+
+        // Escape with nothing selected, on a row only marked
+        await goTo();
+        await expect(marked).toHaveCount(1);
+        await expect(row).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(marked).toHaveCount(0);
+        await plain("after Escape with nothing selected");
+
+        // a click on the empty space below the files
+        await goTo();
+        await expect(marked).toHaveCount(1);
+        await page.locator(".fp-body [data-sel]", { hasText: "other.csv" }).click();
+        await expect(bar).toHaveText("1 selected");
+        const body = page.locator(".fp-body");
+        const box = await body.boundingBox();
+        await body.click({ position: { x: box.width / 2, y: box.height - 8 } });
+        await expect(bar).toHaveCount(0);
+        await expect(marked).toHaveCount(0);
+        await plain("after a click on empty space");
+
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+}
+
 // --- a file link in a model reply opens the files panel at that file (LINKS.md, "Slice 4a") ---
 // The reply is the model's own result on the pointers session; the files are the fake host's `/files/` tree.
 
@@ -8077,6 +8186,85 @@ for (const [kind, viewport, touch, min] of [["a mouse", DESKTOP, false, 24], ["t
     });
 }
 
+// --- the search page: a device that was never asked (#2830) ---
+
+const OFFLINE = (name) => `${name} is offline, so its older sessions are missing here.`;
+const NOT_ALLOWED = (name) => `This device isn't allowed to read the sessions on ${name}, so they are missing here.`;
+/** Change what the page knows of one runtime (`online`, `grants`). */
+const setRuntime = (page, id, patch) => page.evaluate(({ id, patch }) => globalThis.__chatFake.setRuntime(id, patch), { id, patch });
+
+test("search: an offline device is named once something is typed, the others' results stay, and the line goes when it is back", async () => {
+    const { page, errors, search, input, rows } = await openSearch({ without: ["lab-box", "desk-pc"] });
+    const lines = search.locator(".chat-search-unasked p");
+    await expect(rows.first()).toBeVisible();
+    await expect(lines, "the recent list claims nothing about a device").toHaveCount(0);
+    await input.fill("gluten");
+    await expect(lines).toHaveText([OFFLINE("Old Mac")]);
+    await expect(rows).toHaveCount(2);
+    await setRuntime(page, "old-mac", { online: true });
+    await expect(lines).toHaveCount(0);
+    await expect.poll(async () => (await searches(page)).some((c) => c.runtime === "old-mac"), { message: "and it is asked" }).toBe(true);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: the only device is offline, and neither \"Nothing matches\" nor \"0 matches\" is drawn", async () => {
+    const { page, errors, search, input, empty, label } = await openSearch({ without: ["laptop", "lab-box", "desk-pc"] });
+    // Asked and answered with nothing first: before the query has settled neither sentence could be drawn at all.
+    await setRuntime(page, "old-mac", { online: true });
+    await input.fill("zzqq");
+    await expect(empty).toBeVisible();
+    await setRuntime(page, "old-mac", { online: false });
+    await expect(search.locator(".chat-search-unasked p")).toHaveText([OFFLINE("Old Mac")]);
+    await drawn(page);
+    expect([await empty.count(), await label.count()]).toEqual([0, 0]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: several offline devices share one line", async () => {
+    const { page, errors, search, input } = await openSearch();
+    const lines = search.locator(".chat-search-unasked p");
+    await setRuntime(page, "lab-box", { online: false });
+    await input.fill("gluten");
+    await expect(lines).toHaveText(["Lab box and Old Mac are offline, so their older sessions are missing here."]);
+    await setRuntime(page, "desk-pc", { online: false });
+    await expect(lines).toHaveText(["Lab box, Desk PC and Old Mac are offline, so their older sessions are missing here."]);
+    // The text starts where the results' own label does.
+    const left = (l) => l.evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().left; });
+    expect(Math.abs(await left(lines.first()) - await left(search.locator(".chat-search-label")))).toBeLessThan(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: the archive folder note, which says search still finds archived sessions, is not drawn for a device that cannot be asked", async () => {
+    const { page, errors, search, input } = await openSearch();
+    const note = search.locator(".chat-search-foot");
+    await input.fill("gluten");
+    await expect(note).toContainText("Search still finds archived sessions.");
+    await setRuntime(page, "laptop", { online: false });
+    await expect(note).toHaveCount(0);
+    await setRuntime(page, "laptop", { online: true });
+    await expect(note).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("search: a device whose sessions this one may not read is named, and picking a device speaks of that one alone", async () => {
+    const { page, errors, search, input } = await openSearch({ without: ["desk-pc"] });
+    const lines = search.locator(".chat-search-unasked p"), chip = (name) => search.locator(".chat-search-devices").getByRole("button", { name, exact: true });
+    await setRuntime(page, "lab-box", { grants: [] });
+    await input.fill("gluten");
+    await expect.poll(async () => (await lines.allTextContents()).sort()).toEqual([OFFLINE("Old Mac"), NOT_ALLOWED("Lab box")].sort());
+    await chip("Work laptop").click();
+    await expect(lines).toHaveCount(0);
+    await input.fill("");
+    await chip("Old Mac").click();
+    await expect(lines, "picked, it is named with nothing typed").toHaveText([OFFLINE("Old Mac")]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- the start page's layout with long names: nothing wraps and send stays inside the box ---
 
 for (const [width, vp] of [[390, PHONE], [1100, { width: 1100, height: 800 }]]) {
@@ -8506,6 +8694,138 @@ test("a runtime restart that lost the person's answer brings the answers of the 
     await pressOpen(approve);
     await expect(approve).toHaveCount(0);
     expect((await commands(page)).filter((c) => c.type === "approval.answer").length, "and the second press is sent").toBe(2);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- calls folding into a group keep the call the person opened ---
+
+/** A live agent run with no steps yet, on screen; answers with ways to emit its events. */
+async function liveRun(page, hash = "f01d0001") {
+    await page.evaluate((hash) => {
+        const now = Date.now();
+        globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash }, kind: "agent", status: "running", createdTs: now, lastTs: now, pendingApprovals: 0, title: "Live", model: "qwen3:32b" },
+            [{ kind: "agent", id: hash, ts: now, save: true, session: { hash, turn: 0 }, task: "Read the fares", model: "qwen3:32b", maxSteps: 12 }]);
+    }, hash);
+    await page.goto(`${server.url}#/s/${encodeURIComponent(`laptop:${hash}`)}`);
+    await page.locator(".chat-transcript").getByText("Read the fares").first().waitFor();
+    const emit = (e) => page.evaluate(([hash, e]) => globalThis.__chatFake.emit(`laptop:${hash}`, { id: hash, ts: Date.now(), save: true, session: { hash, turn: e.step ?? 0 }, ...e }), [hash, e]);
+    const call = (seq, over = {}) => emit({ kind: "agent-step", step: seq, seq, tool: "exec", toolMs: 5, arguments: { js: `fare(${seq})` }, result: `fare ${seq}`, ...over });
+    return { emit, call };
+}
+
+/** Record, every frame, how call `seq` is drawn; `stop()` answers with the changes. */
+async function recordCall(page, seq) {
+    await page.evaluate((seq) => {
+        const sel = `.astep.tool[data-astep-seq="${seq}"]`;
+        document.querySelector(sel).kept = true;
+        const rows = globalThis.__rows = [];
+        let last = "";
+        const look = () => {
+            const n = document.querySelector(sel), g = n?.closest(".astreak");
+            const row = { present: !!n, same: !!n?.kept, open: !!n?.classList.contains("open"), group: g ? g.className : "none", height: n ? Math.round(n.getBoundingClientRect().height) : 0, groups: document.querySelectorAll(".astreak").length };
+            const s = JSON.stringify(row);
+            if (s !== last) { last = s; rows.push({ t: Math.round(performance.now()), ...row }); }
+            if (!globalThis.__rowsDone) requestAnimationFrame(look);
+        };
+        look();
+    }, seq);
+    return { stop: () => page.evaluate(() => { globalThis.__rowsDone = true; return globalThis.__rows; }) };
+}
+
+/** Until no element of the transcript is in a finite animation, two frames running. */
+const stillTranscript = (page) => page.waitForFunction(() => new Promise((done) => {
+    const moving = () => document.querySelector(".chat-transcript").getAnimations({ subtree: true }).some((a) => a.playState === "running" && a.effect.getTiming().iterations !== Infinity);
+    requestAnimationFrame(() => { const a = moving(); requestAnimationFrame(() => done(!a && !moving())); });
+}));
+
+for (const [name, prefs, calls, later, grouped] of [
+    ["group all: the next calls of a live run leave the call the person opened where it is", null, 1, [{}, {}], [2, 3]],
+    ["ordinary fold: a streak that folds leaves out the call the person opened", ORDINARY_FOLD, 4, [{ tool: "fetch_url", arguments: { url: "https://flights.example/" } }], [2, 3, 4]],
+]) {
+    test(name, async () => {
+        const { page, errors } = await open(DESKTOP, "", prefs);
+        const run = await liveRun(page);
+        for (let i = 1; i <= calls; i++) await run.call(i);
+        const step = page.locator('.astep.tool[data-astep-seq="1"]');
+        await step.locator(".astep-head").click();
+        await expect(step).toHaveClass(/\bopen\b/);
+        await stillTranscript(page);
+        const rec = await recordCall(page, 1);
+        for (let i = 0; i < later.length; i++) await run.call(calls + 1 + i, later[i]);
+        await page.locator(".astreak").waitFor();
+        await stillTranscript(page);
+        const rows = await rec.stop();
+        await expect.soft(step, "the opened call is still on screen").toBeVisible({ timeout: 1000 });
+        expect.soft(rows.filter((r) => !(r.present && r.same && r.open && r.height > 0 && r.group === "none")), "the same open node, drawn outside every group, in every frame").toEqual([]);
+        // The calls beside it grouped among themselves.
+        await page.locator(".astreak-head").click();
+        const inside = await page.locator(".astreak .astep.tool").evaluateAll((els) => els.map((e) => Number(e.dataset.astepSeq)));
+        expect.soft(inside, "the group holds the other calls").toEqual(grouped);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("a call opened inside a group stays in that group", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const run = await liveRun(page);
+    await run.call(1);
+    await run.call(2);
+    await page.locator(".astreak-head").click();
+    const step = page.locator('.astreak .astep.tool[data-astep-seq="1"]');
+    await step.locator(".astep-head").click();
+    await expect(step).toHaveClass(/\bopen\b/);
+    await run.call(3);
+    await expect(page.locator('.astep.tool[data-astep-seq="3"]')).toHaveCount(1);
+    await stillTranscript(page);
+    await expect(page.locator(".astreak .astep.tool")).toHaveCount(3);
+    await expect(step).toHaveClass(/\bopen\b/);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a call the person opened and closed again does not jump into a group", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const run = await liveRun(page);
+    await run.call(1);
+    const step = page.locator('.astep.tool[data-astep-seq="1"]');
+    await step.locator(".astep-head").click();
+    await expect(step).toHaveClass(/\bopen\b/);
+    await step.locator(".astep-head").click();
+    await expect(step).not.toHaveClass(/\bopen\b/);
+    await expect(step.locator(".astep-body")).toHaveCount(0);
+    await stillTranscript(page);
+    const top = () => step.evaluate((e) => Math.round(e.getBoundingClientRect().top));
+    const at = await top();
+    await step.evaluate((e) => { e.kept = true; });
+    await run.call(2);
+    await run.call(3);
+    await page.locator(".astreak").waitFor();
+    await stillTranscript(page);
+    await expect.soft(step, "the row is still there").toBeVisible({ timeout: 1000 });
+    if (await step.count()) {
+        expect.soft(await step.evaluate((e) => ({ same: !!e.kept, grouped: !!e.closest(".astreak") }))).toEqual({ same: true, grouped: false });
+        expect.soft(await top(), "where it was").toBe(at);
+    }
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a call the approval card opened, and the person only answered, still folds into a group", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const run = await liveRun(page);
+    await run.call(1, { pending: true, awaitingApproval: true, result: undefined, toolMs: undefined });
+    const step = page.locator('.astep.tool[data-astep-seq="1"]');
+    await expect(step).toHaveClass(/\bopen\b/);
+    await pressOpen(page.locator(".astep-approve .appr-btn.yes:not(.remember)"));
+    await expect.poll(() => commands(page)).toContainEqual({ type: "approval.answer", session: { runtime: "laptop", hash: "f01d0001" }, seq: 1, decision: "approve" });
+    await run.call(1, { approval: "approved" });
+    await run.call(2);
+    await expect(page.locator(".astreak")).toHaveCount(1, { timeout: 10_000 });
+    await expect(step, "it is in the group").toHaveCount(0);
+    await page.locator(".astreak-head").click();
+    await expect(page.locator(".astreak .astep.tool")).toHaveCount(2);
     expect(errors).toEqual([]);
     await page.close();
 });
