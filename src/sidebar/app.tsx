@@ -22,6 +22,8 @@ import {
 } from "./store";
 import { installTooltipLayer } from "./tooltip-layer";
 import { trackPointer, pointerGone } from "./pointer-gone";
+import { holdWhilePressed, type PressHold } from "./press-hold";
+import { ToastSlot } from "./toast";
 import { ContextMenu, CursorTipLayer, highlightPos, answerNotTaken } from "./ui-kit";
 import { Hash } from "./copy-hash";
 import { expireStartAsk, forgetSessionReduced, onDebug, maybeGenerateTitles, titleTried } from "./debug-reducer";
@@ -36,6 +38,8 @@ import { ModelStatusDot } from "./resource/model-status";
 import { fetchModels, pollPs, connectResourceStream, pollBackendHealth, BACKEND_HEALTH_MS } from "./resource/resource-feed";
 import { PythonBench, BenchDrawer, BenchVer } from "./vram-bench";
 import { CardApp, endActiveCardDrag } from "./card/hud-card";
+import { cardInputHeld, forgetActed } from "./card/card-acted";
+import { cardKeyTaken } from "./card/card-answers";
 import { releaseAxisHold, panelStorage } from "./resource/chart-interaction";
 import {
     composerOpen, composerElement, composerTarget, selectedRun, cardSteerHash, cardFocusFree, setCardCollapsed,
@@ -262,10 +266,18 @@ function App() {
     // the flag once we've actually reached the bottom. A real user gesture (wheel/touch) clears it too,
     // so they can always break away from the follow.
     const pinning = useRef(false);
+    // While a pointer is down in the view the follow does not scroll (press-hold.ts), and a scroll turns the follow off
+    // only if it went UP from where the press found it: stopping a smooth pin short of the bottom is not the reader leaving.
+    const hold = useRef<PressHold | null>(null);
     const onViewScroll = () => {
         const el = viewRef.current;
         if (!el) return;
         const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+        const pressedAt = hold.current?.at() ?? null;
+        if (pressedAt !== null) {
+            if (dist < 40) atBottom.v = true; else if (el.scrollTop < pressedAt) atBottom.v = false;
+            return;
+        }
         if (pinning.current) { if (dist < 4) { pinning.current = false; atBottom.v = true; } return; }
         atBottom.v = dist < 40;
     };
@@ -310,6 +322,16 @@ function App() {
     const detailKey = v.name === "detail" ? v.hash : "";
     // Open/switch a detail → jump straight to the latest and re-stick.
     useEffect(() => { if (detailKey) { pinBottom(false); atBottom.v = true; } }, [detailKey]);
+    // A press holds the follow; the release pins what arrived meanwhile.
+    useEffect(() => {
+        const el = viewRef.current;
+        if (!detailKey || !el) return;
+        const h = hold.current = holdWhilePressed(el, () => {
+            pinning.current = false;
+            if (atBottom.v && el.scrollHeight - el.scrollTop - el.clientHeight >= 1) pinBottom(true);
+        }, (t) => t instanceof Element && !!t.closest(".astep-approve") && answerWaits(el));   // the follow keeps a waiting card in its place
+        return () => { h.off(); hold.current = null; };
+    }, [detailKey]);
     // Re-pin (smoothly) whenever the content's HEIGHT changes while stuck — this is the key: a new
     // event, an approval prompt or its revealed Out, a screenshot finishing loading, or streaming all
     // grow the content AFTER the render commits, which a render-keyed effect would miss (it scrolled to
@@ -317,7 +339,7 @@ function App() {
     useEffect(() => {
         const content = contentRef.current;
         if (!detailKey || !content || typeof ResizeObserver === "undefined") return;
-        const ro = new ResizeObserver(() => { if (atBottom.v) pinBottom(true); });
+        const ro = new ResizeObserver(() => { if (atBottom.v && (hold.current?.at() ?? null) === null) pinBottom(true); });
         ro.observe(content);
         return () => ro.disconnect();
     }, [detailKey]);
@@ -422,6 +444,8 @@ function App() {
             {/* The run-stats readout lives in the composer's own footer, opposite the context gauge — the two
                 are the same kind of fact (what this session has spent, how full it is) and were split across
                 the composer, which made the spend line read as part of the transcript above it. */}
+            {/* Keyed by the view: a note is about something clicked in this one, and goes with it. */}
+            <ToastSlot key={v.name === "detail" ? `detail ${v.hash}` : v.name} />
             {detailSession ? <Composer s={detailSession} tools={<DetailTasksPill hash={detailSession.hash} />} /> : null}
         </div>
     );
@@ -477,7 +501,8 @@ function onMessage(d: any): void {
         sidebarOpen.value = d.__mlSidebarOpen;
         if (d.__mlSidebarOpen && !wasOpen) titleTried.clear();   // fresh open → backfill missing titles
     }
-    else if (typeof d.__mlSidebarComposer === "string") { composerOpen.value = d.__mlSidebarComposer === "open"; if (d.__mlSidebarComposer !== "open") composerElement.value = null; }   // Spotlight bar
+    else if (d.__mlSidebarComposer === "key" && cardKeyTaken()) { /* the command shortcut brought the person to a waiting approval */ }
+    else if (typeof d.__mlSidebarComposer === "string") { const open = d.__mlSidebarComposer === "open" || d.__mlSidebarComposer === "key"; composerOpen.value = open; if (!open) composerElement.value = null; }   // Spotlight bar
     else if (d.__mlComposerElement) composerElement.value = d.__mlComposerElement as ElementContext;   // right-click "ask about this" → element pill
     else if (d.__mlAddToCurrentRun) {
         // Right-click "Add to current run": open the composer targeting the OPEN run (append) instead of a
@@ -488,6 +513,7 @@ function onMessage(d: any): void {
         composerTarget.value = cur ? { mode: "append", hash: cur.hash } : { mode: "new" };
         composerOpen.value = true;
     }
+    else if (typeof d.__mlCardInputHeld === "boolean") { cardInputHeld.value = d.__mlCardInputHeld; if (d.__mlCardInputHeld) forgetActed(); }
     else if (d.__mlCardFocusFree) cardFocusFree.value++;   // the agent's typing is over: a waiting approval may ask for the focus
     else if (d.__mlSidebarCardEndDrag) endActiveCardDrag?.();   // shell's safety net force-ended a stuck drag → clean up our listeners
     else if (d.__mlShowRun && typeof d.__mlShowRun.hash === "string") {

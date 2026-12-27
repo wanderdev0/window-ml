@@ -3,7 +3,7 @@
 
 import type { SessionServer } from "../session/session-server";
 import { bgRuns, tabPageUrl } from "./sw-runs";
-import { coveredBy, PrivacyRefused, privacyRefusal, privacyState, urlCovered, type PrivacyGate } from "./sw-privacy";
+import { coveredBy, PrivacyRefused, privacyRefusal, privacyState, urlCovered, type PrivacyGate, type PrivacyState } from "./sw-privacy";
 
 let rowUrls: (hash: string) => string[] = () => [];   // state: plumbing — the session index's recorded-pages reader, bound once at worker start
 
@@ -39,12 +39,24 @@ export function runPageUrls(runId: string | null | undefined, tabId: number | nu
  * @returns true when no page of the run may be read or acted on
  */
 export async function runCovered(runId: string | null | undefined, tabId: number | null | undefined, extra: readonly (string | undefined)[] = []): Promise<boolean> {
+    try { return await runCoveredBy(await privacyState(), runId, tabId, extra); } catch { return true; }
+}
+
+/**
+ * {@link runCovered} judged by a switch the caller holds, for one that is told of a change (`onPrivacyChange`): the run's
+ * pages are read at the call, so the answer is for that switch even when it has changed again since.
+ * @param s the switch
+ * @param runId the run, when the caller knows it
+ * @param tabId the tab the caller is about to act on
+ * @param extra URLs the caller read itself (the live tab's)
+ * @returns true when that switch covers the run
+ */
+export async function runCoveredBy(s: PrivacyState, runId: string | null | undefined, tabId: number | null | undefined, extra: readonly (string | undefined)[] = []): Promise<boolean> {
     try {
-        // One read of the switch first, so a switch that holds no URL hash costs what the tab check alone costs.
-        const s = await privacyState();
         if (coveredBy(s, tabId ?? Number.NaN)) return true;
+        // A switch that holds no URL hash costs what the tab check alone costs.
         if (!Object.keys(s.urls).length && !s.pending.length) return false;
-        for (const url of runPageUrls(runId, tabId, extra)) if (await urlCovered(url)) return true;
+        for (const url of runPageUrls(runId, tabId, extra)) if (await urlCovered(url, s)) return true;
         return false;
     } catch { return true; }
 }
