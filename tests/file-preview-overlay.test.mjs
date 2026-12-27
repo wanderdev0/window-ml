@@ -695,3 +695,40 @@ test("a folder with pages not read says so after the total, stops at the last li
     await click(root.querySelector(".fp-more"));
     await at("2 of 3", "b.txt");
 });
+
+// --- the viewer's ⋮: a rename's answer and the re-listing, in either order ---
+
+const WRITER = { ...runtime, capabilities: { ...runtime.capabilities, manageFiles: true, readFiles: true }, grants: [...runtime.grants, { scope: "admin" }] };
+/** Open `agent/a.txt`, rename it to `z.txt` from the viewer's `⋮`, and return every state the overlay passed through. */
+async function renameFromViewer(changedAfter) {
+    await setup([{ name: "agent", children: [file("a.txt", { preview: { text: "body\n" } })] }, { name: "other", children: [file("o.txt")] }], { runtime: WRITER });
+    if (changedAfter) { const say = host.filesChanged.bind(host); host.filesChanged = (...a) => setTimeout(() => say(...a), 80); }
+    await click(rowOf("agent").querySelector(".tri"));
+    await until(() => rowOf("a.txt"));
+    await openFile("a.txt");
+    const seen = [], off = filePreviewOpen.subscribe((o) => seen.push(o));
+    await until(() => dialog().querySelector(".chat-overlay-more button"));
+    await click(dialog().querySelector(".chat-overlay-more button"));
+    await click([...dialog().querySelectorAll(".chat-menu-item")].find((i) => i.textContent === "Rename…"));
+    const field = dialog().querySelector(".fdlg-rename-input");
+    field.value = "z.txt";
+    field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    await flush();
+    field.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await until(() => shownName() === "z.txt");
+    // another folder's listing settles while the old one of `agent/` is still held
+    await click(rowOf("other").querySelector(".tri"));
+    await new Promise((r) => setTimeout(r, 250));
+    await flush();
+    off();
+    return seen;
+}
+
+for (const [order, changedAfter] of [["before", false], ["after", true]]) {
+    test(`a rename from the viewer never says the file is gone, with the re-listing ${order} the answer`, async () => {
+        const seen = await renameFromViewer(changedAfter);
+        assert.deepEqual(seen.filter((o) => o?.gone).map((o) => o.path), []);
+        assert.equal(filePreviewOpen.value.path, "agent/z.txt");
+    });
+}
+

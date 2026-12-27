@@ -5816,6 +5816,215 @@ test("files panel preview: a long name wraps and is shown whole with every marke
     }
 });
 
+// --- the file viewer's bar: previous and next at the left, and the file's own ⋮ menu beside Close ---
+
+const BAR_LONG = `b ${"quarterly sales by region ".repeat(6)}.txt`;
+const barTree = () => [{ name: "agent", children: [
+    ...["a.txt", BAR_LONG, "c.txt"].map((name) => ({ name, size: 10, mtimeMs: 1795100000000, preview: { text: `body of ${name[0]}\n` } })),
+    { name: "keep", children: [] },
+] }];
+/** A session's files set to `tree`, the panel open at `agent/`, and the viewer opened on `name` by its row. */
+async function viewing(name, { viewport = DESKTOP, touch = false, tree = barTree() } = {}) {
+    const opened = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, touch ? { "view.files": true } : null, touch);
+    const { page } = opened;
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, tree]);
+    if (!touch) await openFilesPanel(page);
+    await page.locator(".fp-row", { hasText: "agent" }).locator(".tri")[touch ? "tap" : "click"]();
+    await page.locator(".fp-row", { hasText: name })[touch ? "tap" : "dblclick"]();
+    const viewer = page.locator(".chat-overlay-named");
+    await expect(viewer.locator(".chat-overlay-name")).toHaveText(name);
+    return { ...opened, viewer, name: viewer.locator(".chat-overlay-name"), body: viewer.locator(".chat-overlay-body"), more: viewer.locator(".chat-overlay-more button") };
+}
+const menuItems = (page) => page.locator(".fp-menu .chat-menu-item");
+const pick = (page, label) => menuItems(page).filter({ hasText: label }).click();
+
+test("files viewer: previous and next are left of the name and neither moves from a short name to a very long one", async () => {
+    const { page, viewer, errors } = await viewing("a.txt");
+    const look = () => viewer.locator(".chat-overlay-bar").evaluate((el) => [".chat-preview-steps", ".chat-overlay-name", ".chat-overlay-more", ".chat-overlay-ctl > button"].map((s) => { const r = el.querySelector(s).getBoundingClientRect(); return { x: Math.round(r.x), right: Math.round(r.right), y: Math.round(r.y) }; }));
+    await expect(viewer.locator(".chat-overlay-more button")).toHaveCount(1);
+    const [steps, name, more, close] = await look();
+    expect(steps.right, "the steps end before the name starts").toBeLessThanOrEqual(name.x);
+    expect(steps.x).toBeLessThan(20);
+    expect(more.right, "the ⋮ is directly left of Close").toBeLessThanOrEqual(close.x);
+    expect(close.x - more.right).toBeLessThan(16);
+    await viewer.getByRole("button", { name: "Next file" }).click();
+    await expect(viewer.locator(".chat-overlay-name")).toHaveText(BAR_LONG);
+    await expect(viewer.locator(".chat-overlay-more button")).toHaveCount(1);
+    const [steps2, , more2, close2] = await look();
+    expect([steps2, more2, close2]).toEqual([steps, more, close]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer: the ⋮ holds the same items as the file's row in the files panel, for a file of the agent's and an attached one", async () => {
+    for (const attached of [false, true]) {
+        const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+        await openFilesPanel(page);
+        const file = attached ? "notes.txt" : "out.json";
+        await page.locator(".fp-body [data-sel='" + (attached ? "attached" : "agent") + "'] .tri").click();
+        const row = page.locator(".fp-body .fp-row-wrap", { hasText: file });
+        await row.hover();
+        await row.locator(".fp-more-btn").click();
+        await expect(menuItems(page).first()).toBeVisible();
+        const inRow = await menuItems(page).allTextContents();
+        const label = await row.locator(".fp-more-btn").getAttribute("aria-label");
+        await page.keyboard.press("Escape");
+        await page.locator(".fp-row", { hasText: file }).dblclick();
+        const more = page.locator(".chat-overlay-more button");
+        await expect(more).toHaveAttribute("aria-label", label);
+        await more.click();
+        await expect(menuItems(page)).toHaveText(inRow);
+        expect(inRow.length).toBeGreaterThan(1);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("files viewer: Rename and Move from the ⋮ keep the viewer on the file under its new name and place", async () => {
+    const { page, viewer, name, body, more, errors } = await viewing("a.txt");
+    await more.click();
+    await pick(page, "Rename…");
+    const field = viewer.getByRole("textbox", { name: "Rename" });
+    await expect(field).toBeFocused();
+    await field.fill("z.txt");
+    await field.press("Enter");
+    await expect(name).toHaveText("z.txt");
+    await expect(body).toContainText("body of a");
+    await expect(more).toHaveAttribute("aria-label", "Options for z.txt");
+    await expect(more).toBeFocused();
+    await more.click();
+    await pick(page, "Move to…");
+    const dialog = page.getByRole("dialog", { name: /^Move/ });
+    await dialog.getByRole("combobox").fill("agent/keep");
+    await dialog.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(more).toHaveAttribute("aria-label", "Options for z.txt");
+    await expect(body).toContainText("body of a");
+    await expect(name).toHaveText("z.txt");
+    expect(await page.evaluate(() => globalThis.__chatFake.commands.filter((c) => c.type === "files.rename").map((c) => [c.from, c.to]))).toEqual([["agent/a.txt", "agent/z.txt"], ["agent/z.txt", "agent/keep/z.txt"]]);
+    await expect(viewer.getByText("no longer listed")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer: Delete goes to the next file, else the previous, else closes", async () => {
+    const { page, viewer, name, body, more, errors } = await viewing(BAR_LONG);
+    const remove = async () => {
+        await more.click();
+        await pick(page, "Delete…");
+        await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
+        await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    };
+    await remove();
+    await expect(name).toHaveText("c.txt");
+    await expect(body).toContainText("body of c");
+    await expect(more).toBeFocused();
+    await remove();
+    await expect(name).toHaveText("a.txt");
+    await expect(body).toContainText("body of a");
+    await remove();
+    await expect(viewer).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer: Esc closes the menu, then the dialog, then the viewer, and no arrow steps under either", async () => {
+    const { page, viewer, name, more, errors } = await viewing("a.txt");
+    await more.click();
+    await expect(menuItems(page).first()).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await expect(name).toHaveText("a.txt");
+    await page.keyboard.press("Escape");
+    await expect(menuItems(page)).toHaveCount(0);
+    await expect(viewer).toHaveCount(1);
+    await expect(more).toBeFocused();
+    for (const [item, role] of [["Delete…", "alertdialog"], ["Move to…", "dialog"]]) {
+        await more.click();
+        await pick(page, item);
+        const dialog = page.locator(`.chat-dialog[role="${role}"]`);
+        await expect(dialog).toBeVisible();
+        // drawn over the viewer: what is at the card's middle is the card
+        expect(await dialog.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })).toBe(true);
+        await dialog.getByRole("button", { name: "Cancel" }).focus();
+        await page.keyboard.press("ArrowRight");
+        await expect(name).toHaveText("a.txt");
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+        await expect(viewer).toHaveCount(1);
+        await expect(more).toBeFocused();
+    }
+    await page.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer: Hide from the model ends the text with the same sentence, and the ⋮ goes", async () => {
+    const { page, viewer, body, more, errors } = await viewing("a.txt");
+    await more.click();
+    await pick(page, "Hide from the model");
+    await expect(body).toHaveText("This file is hidden from the model now.");
+    await expect(more).toHaveCount(0);
+    await expect(viewer).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer: a sent file's chip, with the files panel never opened, has the ⋮, and Download and Delete work from it", async () => {
+    const { page, errors } = await sentFiles([["sent.txt", "the sent text\n"]]);
+    await page.getByRole("button", { name: "Open sent.txt" }).click();
+    const viewer = page.getByRole("dialog", { name: "File sent.txt" });
+    await expect(page.locator(".fp")).toHaveCount(0);
+    await expect(viewer).toContainText("the sent text");
+    expect(await attachedListings(page), "the press's listing is all the ⋮ is decided from").toBe(1);
+    const more = viewer.locator(".chat-overlay-more button");
+    await more.click();
+    await expect(menuItems(page)).toHaveText(["Hide from the model", "Download", "Delete…"]);
+    const [download] = await Promise.all([page.waitForEvent("download"), pick(page, "Download")]);
+    expect(download.suggestedFilename()).toBe("sent.txt");
+    await more.click();
+    await pick(page, "Delete…");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(viewer).toHaveCount(0);
+    await expect(page.locator(".file-pill-gone")).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer: a file in a folder on disk has no ⋮, its room held beside the switch", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await page.evaluate((k) => { const host = globalThis.__chatFake; host.setRoots(k, [{ name: "work", children: ["a.txt", "b.txt"].map((name) => ({ name, size: 5, preview: { text: "on disk\n" } })) }]); host.filesChanged(k); }, CHAT);
+    await openFilesPanel(page);
+    await page.locator(".fp-root").click();
+    await page.locator(".fp-root-menu").getByText("work", { exact: true }).click();
+    await page.locator(".fp-row", { hasText: "a.txt" }).dblclick();
+    const viewer = page.locator(".chat-overlay-named");
+    await expect(viewer.locator(".chat-overlay-body")).toContainText("on disk");
+    await expect(viewer.getByRole("button", { name: /^Options for/ })).toHaveCount(0);
+    expect(await viewer.locator(".chat-overlay-more").evaluate((el) => el.getBoundingClientRect().width)).toBe(34);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer on a phone: the arrows are at the left of the control row, the ⋮ beside Close, the name on its own row, and the menu is on screen", async () => {
+    const { page, viewer, more, errors } = await viewing(BAR_LONG, { viewport: PHONE, touch: true });
+    const box = async (s) => viewer.locator(s).boundingBox();
+    await expect(more).toHaveCount(1);
+    const [steps, name, m, close] = [await box(".chat-preview-steps"), await box(".chat-overlay-name"), await box(".chat-overlay-more"), await box(".chat-overlay-ctl > button")];
+    expect(steps.x).toBeLessThan(20);
+    expect(name.y, "the name is under the control row").toBeGreaterThanOrEqual(steps.y + steps.height);
+    expect(steps.x + steps.width).toBeLessThanOrEqual(m.x);
+    expect(m.x + m.width).toBeLessThanOrEqual(close.x);
+    expect(Math.abs(m.y - steps.y)).toBeLessThan(4);
+    expect(close.x + close.width).toBeLessThanOrEqual(PHONE.width);
+    await more.tap();
+    const menu = await page.locator(".fp-menu").boundingBox();
+    expect(menu.x).toBeGreaterThanOrEqual(0);
+    expect(menu.x + menu.width).toBeLessThanOrEqual(PHONE.width);
+    expect(errors).toEqual([]);
+    await page.context().close();
+});
+
 // --- narrow width (a desktop browser's split view, ~460px): header buttons are round, a full-screen panel closes with a button, a submenu does not move the page ---
 
 const SPLIT = { width: 460, height: 900 };

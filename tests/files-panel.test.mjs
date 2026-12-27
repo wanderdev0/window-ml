@@ -718,6 +718,18 @@ test("the field opens on the names the rows show, and Enter with nothing typed s
     }
 });
 
+test("listing the open folders again marks every one loading in one change", async () => {
+    await setup([dir("agent", [dir("a", [file("f.txt")])])]);
+    const { FilesTree } = await import("../src/chat/files-tree.ts");
+    const tree = new FilesTree(store, KEY);
+    await tree.reveal("agent/a");
+    const seen = [], off = tree.dirs.subscribe((m) => seen.push([...m.values()].map((d) => d.loading)));
+    seen.length = 0;
+    tree.relist();
+    assert.deepEqual(seen, [[true, true, true]]);
+    off();
+});
+
 test("a shown path is paged for by shown names: an earlier row with that stored name does not end the search", async () => {
     await setup([dir("agent", [dir("a", [], { realName: "b" }), dir("b", [file("of-c.txt")], { realName: "c" })])], 1);
     const { FilesTree } = await import("../src/chat/files-tree.ts");
