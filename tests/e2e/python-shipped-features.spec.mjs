@@ -76,12 +76,15 @@ async function startRun(script, { task, agentFiles, stream = false }) {
     }
 }
 
-/** Open tool step `n` of the panel, check that it shows each of `shows`, and save its screenshot. */
+/**
+ * Open tool step `n` of the panel, check that its value or its printed output shows each of `shows`, and save its
+ * screenshot. The step draws the cell's code too, and the output box its run time, so neither is searched.
+ */
 async function showStep(frame, n, shows, file) {
     const step = frame.locator(".astep.tool").nth(n);
     if (!(await step.locator(".r-py-in").count())) await step.locator(".astep-head").first().click();
     await expect(step.locator(".r-py-in").first()).toBeVisible();
-    for (const s of shows) await expect.soft(step, `the panel's step ${n + 1}`).toContainText(s);
+    for (const s of shows) await expect.soft(step.locator(".r-py-out").locator(".r-py-val, .r-py-stdout").filter({ hasText: s }).first(), `the output of the panel's step ${n + 1} shows ${s}`).toBeVisible();
     await step.scrollIntoViewIfNeeded();
     await step.screenshot({ path: file });
 }
@@ -193,8 +196,8 @@ test("pd.read_csv of a /files/ file and of an io.StringIO give the right values 
     test.setTimeout(180_000);
     const { out, asked } = await runCells(info, [
         { code: "import pandas as pd\ndf = pd.read_csv('/files/agent/sales.csv')\n[list(df.columns), df['city'].tolist(), int(df['units'].sum())]", shows: ["Bergen", "14"] },
-        { code: "import io\nimport pandas as pd\npairs = pd.read_csv(io.StringIO('name;score\\nada;91\\nbo;78\\n'), sep=';')\npairs", shows: ["ada", "91", "bo", "78"] },
-    ], { task: "read two tables", agentFiles: { "agent/sales.csv": "city,units\nOslo,3\nBergen,5\nOslo,6\n" } });
+        { code: "import io\nimport pandas as pd\npairs = pd.read_csv(io.StringIO('name;score\\nada;91\\nbo;78\\n'), sep=';')\npairs", shows: ["value (DataFrame)"] },
+    ], { task: "read two tables", agentFiles: { "agent/sales.csv": "city,units\nOslo,3\nBergen,5\nOslo,6\n" } }, (frame) => expectTable(frame, 1, ["name", "score"], [["ada", "91"], ["bo", "78"]]));
     expect(asked, "no approval").toStrictEqual([]);
     expect(out[0].trim()).toBe('[["city","units"],["Oslo","Bergen","Oslo"],14]');
     expect(out[1]).toMatch(/name\s+score/);
@@ -284,7 +287,8 @@ test("ml.fetch of a local URL inside a cell asks for the cell and then for the U
     const data = await serve("alpha 12\nbeta 30\n");
     try {
         const code = `r = ml.fetch('${data.url}/data.txt')\nlines = r['text'].split()\n['FETCHED', lines, int(lines[1]) + int(lines[3])]`;
-        const { out, asked } = await runCells(info, [{ code, shows: ["FETCHED", "beta", "42", "Asked to run fetch: allowed"] }], { task: "add up a fetched file" });
+        const { out, asked } = await runCells(info, [{ code, shows: ["FETCHED", "beta", "42"] }], { task: "add up a fetched file" },
+            (frame) => expect(frame.locator(".astep.tool").first(), "the step says the URL was asked for").toContainText("Asked to run fetch: allowed"));
         // Approving the cell does not cover a URL the run has not fetched: the worker asks again for that URL (docs/spec/ML_TABLE.md).
         expect(asked.map((a) => [a.tool, a.what]), "two approvals: the cell, then the URL").toStrictEqual([["python_exec", code], ["fetch", `${data.url}/data.txt`]]);
         // The value the cell returned, then the line that tells the model why this cell asked.
