@@ -42,10 +42,11 @@ function shapeRefusal({ from, to, status }) {
 /**
  * The change between `commit` and the working tree, checked: `{ patch, sha256, files }`, or `{ refused }` naming the file
  * and the reason. New files in no commit, staged or not, are listed and refused unless `withUntracked`; a path the ignore
- * rules match never goes, committed or not.
- * @param {{ cwd: string, commit: string, withUntracked?: boolean }} o
+ * rules match never goes, committed or not. `newUnder` is for a run nobody looks at before it is sent: new files go
+ * without the flag when every one is under one of these folders, and the first one elsewhere refuses the change.
+ * @param {{ cwd: string, commit: string, withUntracked?: boolean, newUnder?: readonly string[] | null }} o
  */
-export function uncommittedChange({ cwd, commit, withUntracked = false }) {
+export function uncommittedChange({ cwd, commit, withUntracked = false, newUnder = null }) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "box-patch-"));
     try {
         const plain = (args, encoding = "utf8") => execFileSync("git", args, { cwd, encoding, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 ** 2 });
@@ -69,7 +70,10 @@ export function uncommittedChange({ cwd, commit, withUntracked = false }) {
         git(["add", "-u", "--", "."]);
         const staged = named(git(["diff-tree", "-r", "--no-renames", "--diff-filter=A", "--name-only", "-z", "HEAD", git(["write-tree"]).trim()]));
         const uncommitted = [...new Set([...fresh, ...staged])].sort();
-        if (uncommitted.length && !withUntracked) return { refused: `${uncommitted.length} new file(s) in no commit are not sent without --with-untracked: ${uncommitted.slice(0, 10).map((f) => JSON.stringify(f)).join(", ")}${uncommitted.length > 10 ? ", …" : ""}` };
+        if (newUnder) {
+            const stray = uncommitted.find((f) => !newUnder.some((d) => f.startsWith(d)));
+            if (stray) return { refused: `${JSON.stringify(stray)}: a new file in no commit, outside ${newUnder.join(", ")}` };
+        } else if (uncommitted.length && !withUntracked) return { refused: `${uncommitted.length} new file(s) in no commit are not sent without --with-untracked: ${uncommitted.slice(0, 10).map((f) => JSON.stringify(f)).join(", ")}${uncommitted.length > 10 ? ", …" : ""}` };
         for (const f of fresh) { const why = changePathRefusal(f); if (why) return { refused: `${JSON.stringify(f)}: ${why}` }; }
         if (fresh.length) git(["add", "--", ...fresh.map((f) => `:(literal)${f}`)]);
         const tree = git(["write-tree"]).trim();

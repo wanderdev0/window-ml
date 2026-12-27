@@ -5,7 +5,7 @@
 
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { partOnly } from "./test-slot-box.mjs";
+import { defaultRemoteHeads, partOnly } from "./test-slot-box.mjs";
 import { uncommittedChange } from "./box-patch.mjs";
 
 /** What a part costs on the box beside the tests: the fresh workspace, half a status interval, and the run while no record exists. */
@@ -14,6 +14,11 @@ export const PART_COST = Object.freeze({ setup: 20_000, poll: 2_500, run: 25_000
 export const PART_RUN_MAX_MS = 8 * 60_000;
 /** A waiting part goes to the box only for a finish earlier by more than this. */
 export const PART_MARGIN_MS = 10_000;
+
+/** Folders a new file in no commit may be in when a run is sent by itself; one anywhere else keeps the run here. */
+export const NEW_FILES_UNDER = Object.freeze(["src/", "tests/", "scripts/", "docs/"]);
+/** Test files that do not end inside the box's limit for a part: a run that names one, or a genre with one, stays here. */
+export const TOO_LONG_FOR_PART = Object.freeze(["redteam-python-callers.test.mjs", "redteam-xlsx-preview.test.mjs"]);
 
 /** Why a run stays in a worktree marked `never`. */
 export const NEVER_LEAVES = "testslot.box keeps this worktree's runs here";
@@ -65,44 +70,98 @@ function ask(cwd, args) {
 }
 
 /**
- * What the worktree's `testslot.box` setting allows: `"never"` (nothing leaves by itself), `"changes"` (an uncommitted
- * change may too) or `"commits"` (unset: clean pushed commits only). A yes counts only from the worktree's own config,
- * since every worktree of a clone reads the shared one; a no counts from anywhere. A value it does not know is a no.
+ * What the worktree's `testslot.box` setting allows: `"never"` (nothing leaves) or `"changes"` (the worktree as it is may,
+ * uncommitted and unpushed work included), which is also what unset means. A `never` counts from the clone's shared
+ * config as well, and a value it does not know is a `never`.
  * @param {string} cwd the worktree
- * @returns {"never" | "changes" | "commits"}
+ * @returns {"never" | "changes"}
  */
 export function boxMark(cwd) {
     const all = ask(cwd, ["config", "--get-all", "testslot.box"]);
-    if (all.code === 1) return "commits";
-    const values = all.out.split("\n").map((v) => v.trim().toLowerCase()).filter((v, i, list) => v || i < list.length - 1);
-    if (all.code !== 0 || values.some((v) => v !== "changes")) return "never";
-    // Without this extension git reads `--worktree` as the shared config.
-    if (ask(cwd, ["config", "--type=bool", "--get", "extensions.worktreeConfig"]).out.trim() !== "true") return "commits";
-    return ask(cwd, ["config", "--worktree", "--get", "testslot.box"]).out.trim().toLowerCase() === "changes" ? "changes" : "commits";
+    if (all.code === 1) return "changes";
+    return all.code === 0 && onlyChanges(all.out) ? "changes" : "never";
+}
+
+/** True when every value git printed, one a line, is `changes`; an empty value is a line too. */
+const onlyChanges = (out) => out.replace(/\n$/, "").split("\n").every((v) => v.trim().toLowerCase() === "changes");
+
+/** True when the clone's shared config keeps the runs of every worktree of it here. */
+export function sharedNever(cwd) {
+    const shared = ask(cwd, ["config", "--local", "--get-all", "testslot.box"]);
+    return shared.code === 0 && !onlyChanges(shared.out);
+}
+
+/**
+ * Write `testslot.box` for one worktree and no other: `never`, `changes`, or `unset` to remove the worktree's own value.
+ * @param {string} cwd the worktree
+ * @param {string} value
+ * @returns {{ mark: "never" | "changes" } | { refused: string }} what holds there afterwards, a shared `never` included
+ */
+export function setBoxMark(cwd, value) {
+    if (!["never", "changes", "unset"].includes(value)) return { refused: "the value is never, changes or unset" };
+    if (ask(cwd, ["rev-parse", "--is-inside-work-tree"]).out.trim() !== "true") return { refused: "not a git worktree" };
+    const own = ask(cwd, ["config", "--type=bool", "--get", "extensions.worktreeConfig"]).out.trim() === "true";
+    if (!own) {
+        // Git reads `--worktree` as the shared config until this is on, and with it on these two may not be shared.
+        if (ask(cwd, ["config", "--local", "--get", "core.worktree"]).code === 0 || ask(cwd, ["config", "--local", "--type=bool", "--get", "core.bare"]).out.trim() === "true") return { refused: "the clone's shared config has core.worktree or core.bare; move it to the main worktree's config first" };
+        if (value === "unset") return { mark: boxMark(cwd) };
+        if (ask(cwd, ["config", "--local", "extensions.worktreeConfig", "true"]).code !== 0) return { refused: "git could not write its config" };
+    }
+    const wrote = ask(cwd, value === "unset" ? ["config", "--worktree", "--unset-all", "testslot.box"] : ["config", "--worktree", "--replace-all", "testslot.box", value]);
+    if (wrote.code !== 0 && !(value === "unset" && wrote.code === 5)) return { refused: "git could not write its config" };
+    return { mark: boxMark(cwd) };
 }
 
 /** True when `cwd` is a checkout whose tracked files are as HEAD has them; an untracked file does not count. */
 export const trackedClean = (cwd) => ask(cwd, ["diff", "--quiet", "HEAD"]).code === 0;
 
 /**
- * What a waiting run would send: `{ sha, only, change }` (`change` null for the commit alone), or `{ stays }`, why it is
- * not sent. Whether the commit is pushed is asked by the sender, which reads the remote.
- * @param {{ names: string[], cwd: string, table: { ALL: string[], GENRES: object } | null }} o
+ * The newest ancestor of HEAD, HEAD included, that one of the remote's branch heads holds: the commit the box can fetch.
+ * A head this clone does not have is passed over. Null when there is none.
+ * @param {string} cwd
+ * @param {string} head HEAD's full sha
+ * @param {string[]} heads the remote's branch heads
+ * @returns {string | null}
  */
-export function partPlan({ names, cwd, table }) {
-    const mark = boxMark(cwd);
-    if (mark === "never") return { stays: NEVER_LEAVES };
+export function pushedBase(cwd, head, heads) {
+    const known = heads.filter((h) => /^[0-9a-f]{40}$/i.test(h) && ask(cwd, ["cat-file", "-e", `${h}^{commit}`]).code === 0);
+    if (!known.length) return null;
+    const listed = ask(cwd, ["rev-list", "--boundary", head, "--not", ...known]);
+    if (listed.code !== 0) return null;
+    const lines = listed.out.split("\n").filter(Boolean);
+    if (!lines.some((l) => !l.startsWith("-"))) return head;
+    const edge = lines.filter((l) => l.startsWith("-")).map((l) => l.slice(1));
+    if (edge.length < 2) return edge[0] ?? null;
+    // Merges leave several: none that another one holds already, and of the rest the latest.
+    const apart = ask(cwd, ["merge-base", "--independent", ...edge]).out.split("\n").filter(Boolean);
+    return ask(cwd, ["rev-list", "--no-walk", "--date-order", "--max-count=1", ...(apart.length ? apart : edge)]).out.trim() || null;
+}
+
+/**
+ * What a waiting run would send: `{ sha, only, change }`, the worktree as it is, or `{ stays }`, why it is not sent.
+ * `sha` is a pushed commit, HEAD or its newest pushed ancestor, and `change` is everything the tree has beyond it, null
+ * for nothing. Private names, the limits and the kinds of change are those of {@link uncommittedChange}.
+ * @param {{ names: string[], cwd: string, table: { ALL: string[], GENRES: object } | null, remoteHeads?: (cwd: string) => string[] | null }} o
+ */
+export function partPlan({ names, cwd, table, remoteHeads = defaultRemoteHeads }) {
+    if (boxMark(cwd) === "never") return { stays: NEVER_LEAVES };
     const named = table ? partOnly(names, table) : { refused: "cannot read scripts/test-genres.mjs" };
     if (named.refused) return { stays: named.refused };
-    const sha = ask(cwd, ["rev-parse", "HEAD"]).out.trim();
-    if (!/^[0-9a-f]{40}$/.test(sha)) return { stays: "not a git checkout" };
+    const only = named.only.split(" "), files = only.flatMap((n) => (n.startsWith("tests/") ? [n.slice(6)] : table.GENRES[n].files ?? []));
+    const long = files.find((f) => TOO_LONG_FOR_PART.includes(f));
+    if (long) return { stays: `tests/${long} does not end inside the box's limit for a part` };
+    const head = ask(cwd, ["rev-parse", "HEAD"]).out.trim();
+    if (!/^[0-9a-f]{40}$/.test(head)) return { stays: "not a git checkout" };
+    const heads = remoteHeads(cwd);
+    if (!heads?.length) return { stays: "cannot read pushed branch heads from the GitHub remote" };
+    const sha = pushedBase(cwd, head, heads);
+    if (!sha) return { stays: "no ancestor of this commit is on a pushed branch of window-ml on GitHub" };
     let change = null;
-    if (!trackedClean(cwd)) {
-        if (mark !== "changes") return { stays: "there are uncommitted changes" };
-        change = uncommittedChange({ cwd, commit: sha });
+    if (sha !== head || !trackedClean(cwd) || ask(cwd, ["ls-files", "-o", "--exclude-standard", "--directory", ":/"]).out) {
+        change = uncommittedChange({ cwd, commit: sha, newUnder: NEW_FILES_UNDER });
         if (change.refused) return { stays: change.refused };
     }
-    for (const file of named.only.split(" ").filter((n) => n.startsWith("tests/"))) {
+    for (const file of only.filter((n) => n.startsWith("tests/"))) {
         if (!change?.files.includes(file) && ask(cwd, ["cat-file", "-e", `${sha}:${file}`]).code !== 0) return { stays: "a named test file is not in the commit" };
     }
     return { sha, only: named.only, change };
