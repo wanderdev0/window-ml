@@ -7614,6 +7614,23 @@ for (const mode of ["tree", "list", "grid"]) {
         await row.hover();
         await expect.poll(async () => (await rowLook(page, "report.csv")).at(-1)).toBe("1");
 
+        // a cleared row that is clicked again keeps its ⋮ when the pointer leaves, as any selected row does
+        const dots = async (name) => (await rowLook(page, name)).at(-1);
+        for (const name of ["report.csv", "other.csv"]) {
+            await page.locator(".fp-body [data-sel]", { hasText: name }).click();
+            await page.keyboard.press("Escape");
+            await expect(bar).toHaveCount(0);
+            await page.mouse.move(0, 0);
+            await expect.poll(() => dots(name), `${name}: hidden once cleared`).toBe("0");
+            await page.locator(".fp-body [data-sel]", { hasText: name }).click();
+            await expect(bar).toHaveText("1 selected");
+            await page.mouse.move(0, 0);
+            await expect(page.locator(".fp-body [data-quiet]")).toHaveCount(0);
+            await expect.poll(() => dots(name), `${name}: selected again`).toBe("1");
+        }
+        await page.keyboard.press("Escape");
+        await expect(bar).toHaveCount(0);
+
         // Escape with nothing selected, on a row only marked
         await goTo();
         await expect(marked).toHaveCount(1);

@@ -29,11 +29,13 @@ const CLICK_SLOP_PX = 8;
 /** Something over the panel that Escape belongs to first. */
 const OVER_THE_PANEL = ".chat-menu:not(.leaving), .chat-dialog, .chat-lightbox";
 
-/** Draw no focus ring and no `⋮` on `row` until the next key press in the panel, or until it loses the focus (chat.css, `data-quiet`). */
+/** Draw no focus ring and no `⋮` on `row` until the next key press in the panel, a press on any row, or until it loses the focus (chat.css, `data-quiet`). */
 function quiet(row: HTMLElement): void {
     row.setAttribute("data-quiet", "");
     row.addEventListener("blur", () => row.removeAttribute("data-quiet"), { once: true });
 }
+/** End `quiet` in `panel`: a row pressed again already has the focus, so no blur ends it. */
+const endQuiet = (panel: HTMLElement | null): void => { for (const r of panel?.querySelectorAll("[data-quiet]") ?? []) r.removeAttribute("data-quiet"); };
 /** An event's name without Preact's `on`. */
 const eventName = (prop: string) => prop.slice(2);
 /** Ask a row to open, or its `⋮` to act. */
@@ -91,7 +93,7 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
         const next = pruneSelection(latest.current.sel, order());
         if (next !== latest.current.sel) put(next);
     });
-    const press = useLongPress((key) => { onAct?.(); put(toggleKey(latest.current.sel, key)); });
+    const press = useLongPress((key) => { endQuiet(body.current); onAct?.(); put(toggleKey(latest.current.sel, key)); });
     const touch = press.touch;
     const down = useRef<{ x: number; y: number; empty: boolean } | null>(null);   // state: plumbing (where the pointer went down, and whether a click there may clear)
     // A menu closes on the press, before the click: whether one was open is read here.
@@ -131,6 +133,7 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
             // The disclosure arrow is a control of its own: one click opens or closes, and nothing is selected.
             if (chevron(e.target) && row.classList.contains("fp-dir")) { send(row, OPEN_EVENT); return; }
             const key = row.dataset.sel!;
+            endQuiet(body.current);
             onAct?.();
             // A tap opens. A row with nothing to open answers the tap by being selected. (A keyboard or assistive click has no `detail`.)
             if (touch.current && e.detail !== 0 && row.dataset.opens != null) { send(row, OPEN_EVENT); return; }
@@ -149,6 +152,7 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
             // A long press raises this too; the press already did its work.
             if (touch.current) { e.preventDefault(); return; }
             const key = row.dataset.sel!;
+            endQuiet(body.current);
             onAct?.();
             if (!latest.current.sel.keys.has(key)) put(selectOne(key));
             const at = { x: e.clientX, y: e.clientY };
@@ -168,7 +172,7 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
 
     const onKeyDown = (e: KeyboardEvent) => {
         const t = e.target as HTMLElement;
-        if (!["Shift", "Control", "Alt", "Meta"].includes(e.key)) for (const r of body.current?.querySelectorAll("[data-quiet]") ?? []) r.removeAttribute("data-quiet");
+        if (!["Shift", "Control", "Alt", "Meta"].includes(e.key)) endQuiet(body.current);
         if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || own(t) && e.key !== "Escape") return;
         touch.current = false;
         if (e.key === "Escape") {

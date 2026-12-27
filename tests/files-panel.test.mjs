@@ -1575,6 +1575,19 @@ for (const mode of ["tree", "list", "grid"]) for (const [what, act] of Object.en
     });
 }
 
+// The row cleared by Escape keeps the focus, so pressing it again causes no blur: the press itself has to end `data-quiet`.
+for (const mode of ["tree", "list", "grid"]) for (const what of ["a click on the marked row", "a long press", "a context menu"]) {
+    test(`${what.replace("marked", "cleared")} draws the row as any other again (${mode})`, async () => {
+        const row = await asked(mode);
+        await key(row, "Escape");
+        assert.equal(row.hasAttribute("data-quiet"), true, "positive control: quiet once cleared");
+        sameNode(document.activeElement, row, "positive control: and still focused");
+        await ACTS[what](row);
+        await flush();
+        assert.equal(row.hasAttribute("data-quiet"), false);
+    });
+}
+
 for (const [what, clear] of [["X", () => mouse(root.querySelector(CLEAR), "click")], ["Escape", () => key(document.activeElement, "Escape")]]) {
     for (const mode of ["tree", "list", "grid"]) test(`clearing the selection with ${what} removes the "go to" mark (${mode})`, async () => {
         const row = await asked(mode);
