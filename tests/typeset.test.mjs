@@ -49,6 +49,13 @@ test("a formula that defines a command is not typeset, wherever the command stan
     assert.ok(typeset("\\Delta + \\leftarrow", false));
 });
 
+test("ENUMERATED: a formula with \\verb in it that defines a command is not typeset, whatever \\verb's delimiter; one that defines none is", () => {
+    for (const verb of ["\\verb", "\\verb*"]) {
+        for (const tex of [`${verb}\\x\\\\def\\a{ZQ}\\a`, `x %${verb}\n\\def\\a{ZQ}\\a\n`, `${verb}|x|\\def\\a{ZQ}\\a`, `${verb}\\x\\\\\\def\\a{ZQ}\\a`]) assert.equal(typeset(tex, false), null, JSON.stringify(tex));
+        assert.ok(typeset(`${verb}|x|`, false), `${verb} alone`);
+    }
+});
+
 test("a formula is typeset up to the length, and one character past it is not", () => {
     const of = (n) => "x+".repeat(n).slice(0, n - 1) + "y";
     assert.ok(typeset(of(FORMULA_MAX_CHARS), false));
@@ -141,6 +148,30 @@ test("ENUMERATED: in each delimiter, the source of a formula that is not typeset
         assert.ok(markdown(`say\n\n  ${o}\n${tex}\n${c} \n\nend`, { math: true }).includes(block), `${o} on its own lines is a code block`);
         assert.equal(markdown(`| a | b |\n|---|---|\n| ${o}\\def\\a{x}${c} | 1 |`, { math: true }).includes("<pre"), false, `${o} in a table cell stays in it`);
     }
+});
+
+test("ENUMERATED: a display formula that is not typeset is a block when only white space shares its line, and stands in the line otherwise", () => {
+    const f = "$$\\def\\a{x}$$";
+    for (const before of ["", "  ", "\t", "text\n", "text\n  ", "text ", "text"]) {
+        for (const after of ["", "  ", "\t", "\ntext", "  \ntext", " text", "text"]) {
+            const block = !before.split("\n").at(-1).trim() && !after.split("\n")[0].trim();
+            assert.equal(markdown(before + f + after, { math: true }).includes("<pre"), block, JSON.stringify([before, after]));
+        }
+    }
+});
+
+test("a line of display formulas past the text's bound is read in proportion to its length: twice the text copies about twice the characters", () => {
+    const { slice, split } = String.prototype;
+    const copied = (n) => {
+        const text = "$$a$$ ".repeat(n);
+        let chars = 0;
+        String.prototype.slice = function (...a) { const r = slice.apply(this, a); chars += r.length; return r; };
+        String.prototype.split = function (...a) { chars += this.length; return split.apply(this, a); };
+        try { markdown(text, { math: true }); } finally { Object.assign(String.prototype, { slice, split }); }
+        return chars;
+    };
+    const one = copied(6000), two = copied(12000);
+    assert.ok(two < one * 2.5, `${one} characters copied for the text, ${two} for twice the text`);
 });
 
 test("a formula inside a source that is not typeset is source too, and no placeholder shows", () => {

@@ -208,7 +208,12 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
         const f = maths[+i - base];
         if (!f) return m;
         const html = draw(f.tex, f.display);
-        const alone = (): boolean => !(found.slice(found.lastIndexOf("\n", at) + 1, at) + found.slice(at + m.length).split("\n", 1)[0]).trim();
+        const alone = (): boolean => {
+            let a = at - 1, b = at + m.length;
+            while (a >= 0 && found[a] !== "\n" && /\s/.test(found[a])) a--;
+            while (b < found.length && found[b] !== "\n" && /\s/.test(found[b])) b++;
+            return (a < 0 || found[a] === "\n") && (b === found.length || found[b] === "\n");
+        };
         if (html === null && f.display && alone()) return `@@CODE${base + codeBlocks.push(`<pre class="code tex-source"><code class="hljs">${escapeHtml(f.source)}</code></pre>`) - 1}@@`;
         mathBlocks[+i - base] = html ?? `<code class="tex-source">${escapeHtml(f.source)}</code>`;
         return m;

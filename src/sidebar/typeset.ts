@@ -33,8 +33,8 @@ export function onlyDrawn(html: string): boolean {
     return ok && !/[<>]/.test(text);
 }
 
-/** Whether a formula uses a command that defines one. Read as KaTeX reads names, so `\\def` is a line break and a word. */
-const defines = (tex: string): boolean => [...tex.matchAll(/\\(?:([a-zA-Z@]+)|[\s\S])/g)].some((m) => m[1] !== undefined && DEFINING.has(m[1]));
+/** Whether a formula uses a command that defines one. An even run of backslashes is line breaks, so `\\def` is a word; with `\verb` in the formula, which takes any character as its delimiter, every such name counts. */
+const defines = (tex: string): boolean => [...tex.matchAll(/(\\+)([a-zA-Z@]+)/g)].some((m) => (m[1].length % 2 === 1 || tex.includes("\\verb")) && DEFINING.has(m[2]));
 
 /** Each formula drawn lately as KaTeX answered it, the longest unused first: a streaming reply is drawn again at every update. */
 const kept = new Map<string, string | null>();   // state: cache (dies with the page; a formula not in it is typeset again)
