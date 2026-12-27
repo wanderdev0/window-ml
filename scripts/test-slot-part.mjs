@@ -5,7 +5,7 @@
 
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { defaultRemoteHeads, partOnly } from "./test-slot-box.mjs";
+import { boxParamsRefusal, defaultRemoteHeads, partOnly } from "./test-slot-box.mjs";
 import { uncommittedChange } from "./box-patch.mjs";
 
 /** What a part costs on the box beside the tests: the fresh workspace, half a status interval, and the run while no record exists. */
@@ -160,7 +160,10 @@ export function partPlan({ names, cwd, table, remoteHeads = defaultRemoteHeads }
         change = uncommittedChange({ cwd, commit: sha, newUnder: NEW_FILES_UNDER });
         if (change.refused) return { stays: change.refused };
     }
+    const tooLong = boxParamsRefusal({ job: "part", sha, only: named.only, change });
+    if (tooLong) return { stays: tooLong };
     for (const file of only.filter((n) => n.startsWith("tests/"))) {
+        if (change?.deleted.includes(file)) return { stays: "a named test file is deleted here" };
         if (!change?.files.includes(file) && ask(cwd, ["cat-file", "-e", `${sha}:${file}`]).code !== 0) return { stays: "a named test file is not in the commit" };
     }
     return { sha, only: named.only, change };

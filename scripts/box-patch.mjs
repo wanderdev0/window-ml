@@ -9,11 +9,14 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { brotliCompressSync, constants } from "node:zlib";
 
 /** The largest raw diff the box takes. */
-export const CHANGE_MAX_BYTES = 64 * 1024;
+export const CHANGE_MAX_BYTES = 1024 * 1024;
+/** The most base64 characters a compressed diff may have: it reaches the box's job as one value of limited length. */
+export const CHANGE_MAX_PACKED = 110_000;
 /** The most files one diff may change. */
-export const CHANGE_MAX_FILES = 30;
+export const CHANGE_MAX_FILES = 200;
 /** Files the box would have to install again for: it installs from the commit. */
 const DEPENDENCY_FILES = new Set(["package.json", "package-lock.json", ".npmrc"]);
 /** Names of secrets, and folders nothing leaves this machine from: shell-like patterns, one list for this check and the box's. */
@@ -31,17 +34,18 @@ export function changePathRefusal(p) {
     return p.split("/").some((x) => PRIVATE_PART.test(x)) ? "a private name" : null;
 }
 
-/** Why one entry of `git diff --raw` may not be sent, or null: only edits of regular files and new regular files. */
+/** Why one entry of `git diff --raw` may not be sent, or null: only regular files, edited, new or deleted. */
 function shapeRefusal({ from, to, status }) {
-    if (status === "D") return "deleted files cannot be sent";
-    if (!["100644", "100755"].includes(to)) return "not a regular file";
+    if (!["100644", "100755"].includes(status === "D" ? from : to)) return "not a regular file";
+    if (status === "D") return null;
     if (status === "A") return null;
     return status !== "M" || from !== to ? "its type or mode changed" : null;
 }
 
 /**
- * The change between `commit` and the working tree, checked: `{ patch, sha256, files }`, or `{ refused }` naming the file
- * and the reason. New files in no commit, staged or not, are listed and refused unless `withUntracked`; a path the ignore
+ * The change between `commit` and the working tree, checked: `{ patch, packed, sha256, files, deleted }`, or `{ refused }`
+ * naming the file and the reason. `packed` is the form that is sent, the diff compressed and in base64; `sha256` is the
+ * hash of the diff itself. A renamed file is one deleted and one new. New files in no commit, staged or not, are listed and refused unless `withUntracked`; a path the ignore
  * rules match never goes, committed or not. `newUnder` is for a run nobody looks at before it is sent: new files go
  * without the flag when every one is under one of these folders, and the first one elsewhere refuses the change.
  * @param {{ cwd: string, commit: string, withUntracked?: boolean, newUnder?: readonly string[] | null }} o
@@ -79,12 +83,13 @@ export function uncommittedChange({ cwd, commit, withUntracked = false, newUnder
         const tree = git(["write-tree"]).trim();
         // Every setting that changes a diff's form is given here, so a person's git config cannot.
         const diff = ["-c", "core.quotePath=true", "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--ignore-submodules=none"];
-        const raw = git([...diff, "--raw", "--no-abbrev", "-z", commit, tree]).split("\0").filter(Boolean), files = [];
+        const raw = git([...diff, "--raw", "--no-abbrev", "-z", commit, tree]).split("\0").filter(Boolean), files = [], deleted = [];
         for (let i = 0; i + 1 < raw.length; i += 2) {
             const m = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ ([A-Z])\d*$/.exec(raw[i]), file = raw[i + 1];
             const why = m ? changePathRefusal(file) ?? shapeRefusal({ from: m[1], to: m[2], status: m[3] }) : "a change git describes in no known way";
             if (why) return { refused: `${JSON.stringify(file)}: ${why}` };
             files.push(file);
+            if (m[3] === "D") deleted.push(file);
         }
         const ignored = spawnSync("git", ["check-ignore", "--no-index", "-z", "--stdin"], { cwd: top, env, input: files.join("\0"), encoding: "utf8" });
         if (ignored.status !== 0 && ignored.status !== 1) throw new Error("check-ignore gave no answer");
@@ -95,7 +100,9 @@ export function uncommittedChange({ cwd, commit, withUntracked = false, newUnder
         if (binary) return { refused: `${JSON.stringify(binary.slice(4))}: a binary file` };
         const patch = git([...diff, "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", commit, tree], "buffer");
         if (patch.length > CHANGE_MAX_BYTES) return { refused: `the diff is ${patch.length} bytes; the limit is ${CHANGE_MAX_BYTES}` };
-        return { patch, sha256: createHash("sha256").update(patch).digest("hex"), files };
+        const packed = brotliCompressSync(patch, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_LGWIN]: 22, [constants.BROTLI_PARAM_SIZE_HINT]: patch.length } }).toString("base64");
+        if (packed.length > CHANGE_MAX_PACKED) return { refused: `the compressed diff is ${packed.length} characters; the limit is ${CHANGE_MAX_PACKED}` };
+        return { patch, packed, sha256: createHash("sha256").update(patch).digest("hex"), files, deleted };
     } catch {
         return { refused: "git could not make the diff of the uncommitted change" };
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }

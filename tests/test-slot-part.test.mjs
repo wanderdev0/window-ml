@@ -4,12 +4,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { NEVER_LEAVES, TOO_LONG_FOR_PART, boxMark, partNames, partOnBox, partPlan, pushedBase, setBoxMark, sharedNever, PART_RUN_MAX_MS } from "../scripts/test-slot-part.mjs";
-import { CHANGE_MAX_BYTES, CHANGE_MAX_FILES } from "../scripts/box-patch.mjs";
+import { CHANGE_MAX_BYTES, CHANGE_MAX_FILES, CHANGE_MAX_PACKED } from "../scripts/box-patch.mjs";
 import { attemptBoxJob, autoPartsEnabled, failedTitles } from "../scripts/test-slot-box.mjs";
 import { acquire, beforeLeaving, look, placePart, routeToBox, startTime, stayedWhy } from "../scripts/test-slot.mjs";
 
@@ -144,7 +145,7 @@ test("partPlan with nothing set: tracked edits, new files under the four folders
     assert.deepEqual(planned(c.main, [c.sha, head]).sha, head, "pushed, it is the base itself");
 });
 
-test("partPlan with nothing set: a new file elsewhere, a refused name, a deletion or a change over the limits keeps the run here and is named", (t) => {
+test("partPlan with nothing set: a new file elsewhere, a refused name, a deleted test that is named or a change over the limits keeps the run here and is named", (t) => {
     const c = clone(t), stays = () => planned(c.main, [c.sha]).stays, put = (f, text = "x\n") => { fs.mkdirSync(path.dirname(path.join(c.main, f)), { recursive: true }); fs.writeFileSync(path.join(c.main, f), text); };
     const clear = () => { git(c.main, "reset", "-q", "--hard", c.sha); git(c.main, "clean", "-fdq"); };
     for (const stray of ["notes.txt", "tools/x.mjs", "srcs/x.ts"]) {
@@ -156,10 +157,17 @@ test("partPlan with nothing set: a new file elsewhere, a refused name, a deletio
     }
     for (const name of ["src/.env", "tests/id_rsa"]) { put(name); assert.match(stays(), /: a private name$/, name); commit(c.main); assert.match(stays(), /: a private name$/, `${name}, committed`); clear(); }
     fs.rmSync(path.join(c.main, "tests", "b.test.mjs"));
-    assert.equal(stays(), '"tests/b.test.mjs": deleted files cannot be sent');
+    assert.equal(planned(c.main, [c.sha], ["b.test.mjs"]).stays, "a named test file is deleted here");
+    assert.deepEqual(planned(c.main, [c.sha], ["a.test.mjs"]).change.deleted, ["tests/b.test.mjs"], "a run of another file takes the deletion along");
     clear();
     put("src/big.ts", "x".repeat(CHANGE_MAX_BYTES));
     assert.match(stays(), /^the diff is \d+ bytes; the limit is /);
+    clear();
+    put("src/dense.ts", randomBytes(CHANGE_MAX_PACKED).toString("hex"));
+    assert.match(stays(), /^the compressed diff is \d+ characters; the limit is /);
+    clear();
+    const many = Array.from({ length: 3_000 }, (_, i) => `a-test-file-with-quite-a-long-name-${i}.test.mjs`);
+    assert.equal(planned(c.main, [c.sha], many, { ...TABLE, ALL: [...TABLE.ALL, ...many] }).stays, "the change and the names of the tests are together over the box's limit");
     clear();
     for (let i = 0; i <= CHANGE_MAX_FILES; i++) put(`src/f${i}.ts`);
     assert.equal(stays(), `${CHANGE_MAX_FILES + 1} files changed; the limit is ${CHANGE_MAX_FILES}`);
@@ -265,7 +273,7 @@ test("a waiting part goes to the box as planned, and a failed test there is the 
 
 test("the plan's change goes to the box with the run, and the tree is looked at again just before it is sent", { timeout: 30_000 }, async (t) => {
     // guards: scripts/test-slot.mjs routePart (change, cleanTree)
-    const c = clone(t), change = { patch: Buffer.from("diff"), sha256: "b".repeat(64), files: ["tests/a.test.mjs"] };
+    const c = clone(t), change = { patch: Buffer.from("diff"), sha256: "b".repeat(64), files: ["tests/a.test.mjs"], deleted: [] };
     let sent = null;
     const { got } = start(t, fullLaptop(t), { partPlan: () => ({ sha: SHA, only: "core", change }), attemptBoxJob: async (o) => { sent = o; return { ok: true, exit: 0, summary: "s", label: "l", rawLogPath: null }; } });
     await got;
