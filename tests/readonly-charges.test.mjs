@@ -21,22 +21,28 @@ const ml = opsMl();
 /** The steps a script spends, and how it ended. */
 async function spend(js, opts = {}) {
     const meter = newCellMeter();
+    // Only the values the script names: handing over all of them takes longer than most scripts here.
+    const globals = Object.fromEntries(Object.entries(DATA).filter(([name]) => js.includes(name)));
     let error = null, value;
-    try { ({ value } = await evalReadonly(js, null, ml, undefined, { realm: "worker", globals: DATA, meter, ...opts })); } catch (e) { error = e; }
-    return { steps: meter.steps.used, error, value };
+    try { ({ value } = await evalReadonly(js, null, ml, undefined, { realm: "worker", globals, meter, ...opts })); } catch (e) { error = e; }
+    return { steps: meter.steps?.used, error, value };   // no steps: refused before it ran
 }
 const loop = ({ setup, op }, n) => `${setup} let i = 0; while (i < ${n}) { i++; ${op}; } return 1;`;
 
 // --- every operation, against its measured cost ---
 
 test("every operation charges enough steps that a whole budget of it stays under the target", async () => {
-    const dear = [];
+    const dear = [], setups = new Map();
     for (const o of OPS) {
         assert.equal(typeof COSTS[o.name], "number", `${o.name} has no measured cost: run notebooks/readonly/op-cost-bench.mjs`);
-        const none = await spend(loop(o, 0)), three = await spend(loop(o, 3));
-        assert.equal(three.error, null, `${o.name}: ${three.error}`);
-        const seconds = COSTS[o.name] / ((three.steps - none.steps) / 3) * STEP_BUDGET / 1e6;
-        if (seconds > TARGET_SECONDS) dear.push(`${o.name}: ${seconds.toFixed(1)} s`);
+        // The steps one call must be charged. The budget ends there, so a dear operation is stopped as soon as it has shown them.
+        const owed = Math.ceil(COSTS[o.name] * STEP_BUDGET / (TARGET_SECONDS * 1e6));
+        if (!setups.has(o.setup)) setups.set(o.setup, (await spend(loop({ setup: o.setup, op: "0" }, 0))).steps);
+        const none = setups.get(o.setup), one = await spend(loop(o, 1), { stepBudget: none + owed });
+        if (one.error instanceof ResourceStop && (one.error.kind === "steps" || one.error.kind === "steps-left")) continue;
+        assert.equal(one.error, null, `${o.name}: ${one.error}`);
+        const charged = one.steps - none;
+        if (charged < owed) dear.push(`${o.name}: ${charged} steps of the ${owed} owed`);
     }
     assert.deepEqual(dear, []);
 });
@@ -89,7 +95,7 @@ test("the charge runs no getter of its source, and a Proxy that hides its keys f
 });
 
 test("Array(n) is refused, thrown or built as before, whatever n is", async () => {
-    assert.ok((await spend("return Array(1e9).length;")).error instanceof ResourceStop);
+    assert.ok((await spend("return Array(1000000000).length;")).error instanceof ResourceStop);
     for (const n of ["-1", "1.5", "0 / 0"]) assert.ok((await spend(`return Array(${n}).length;`)).error instanceof RangeError, n);
     assert.equal((await spend("return Array(3).length;")).value, 3);
     assert.equal((await spend('return Array("5").length;')).value, 1);
@@ -109,8 +115,8 @@ test("a table method is charged by the cells it builds, a row that takes none co
         assert.equal(r.error, null, op);
         assert.ok(r.steps - none >= Math.floor(cells / HOST_HASH_ELEMENTS_PER_STEP), `${op}: ${r.steps - none} steps for ${cells} cells`);
     }
-    const looped = await spend(`${v}while (true) { try { v.copy(); } catch (e) {} }`);
-    assert.ok(looped.error instanceof ResourceStop, String(looped.error));
+    const looped = await spend(`${v}let n = 0; while (n >= 0) { n++; try { v.copy(); } catch (e) {} }`, { stepBudget: 60_000 });
+    assert.ok(looped.error instanceof ResourceStop && looped.steps >= 60_000, String(looped.error));
 });
 
 // --- what a receiver is, remembered ---
