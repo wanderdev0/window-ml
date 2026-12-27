@@ -80,7 +80,7 @@ function servedAnswer(call) {
  *  (every step gate shown), `asks` (every nested ask seen), `jsRuns`, `jsEnds`, `bodies()` (every request to the model),
  *  `tabSends()`, `injected()`, `port`, `live()`, `cancel()`, `stop()`
  */
-async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox, wait = true, onNative, indexedDB, resume, served = false } = {}) {
+async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox, wait = true, onNative, indexedDB, resume, session, served = false } = {}) {
     const script = [...calls];
     const cards = [], asks = [], jsRuns = [], jsEnds = [];
     const bg = loadBackground({
@@ -108,6 +108,7 @@ async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox,
             return { result: "ran on the tab" };
         },
     });
+    if (session) await bg.context.chrome.storage.session.set(session);
     bg.commit?.(7, { documentId: "doc-7", url: SITE_URL });
     // The offscreen document's JS host, played: the cell's message is kept, and answered by `sandbox`.
     const send = bg.context.chrome.runtime.sendMessage;
@@ -773,4 +774,16 @@ test("with no tab, read-only execs share their names, and an approved one that u
     assert.equal(said[2], "Error: `rows` is from an earlier exec, and an approved exec in a run with no tab has no such names. Nothing ran. Declare it again.");
     assert.equal(r.jsRuns.length, 1, "only the script that uses no name reached the sandbox");
     assert.match(said[3], new RegExp(SANDBOX_VALUE));
+});
+
+test("with no tab, a script that uses an earlier exec's name and the page or a lacking name reads the name's refusal, asking nobody", T, async () => {
+    const scripts = ["class A {} return [rows, document.title]", "class A {} return [rows, new URL('https://a.example/')]"];
+    const kept = await run({ calls: [exec("const rows = [1, 2]; rows.length"), ...scripts.map((js) => exec(js))], gates: ALWAYS });
+    for (const t of kept.results().slice(1)) assert.equal(t, "Error: `rows` is from an earlier exec, and an approved exec in a run with no tab has no such names. Nothing ran. Declare it again.");
+    // The same for a name that is gone, held as its run lost it.
+    const t1 = await tier1Store();
+    const lost = { v: 1, names: {}, lost: { rows: "page" }, untold: [], page: [], unkept: [], stale: [] };
+    const gone = await run({ indexedDB: t1.idb, local: t1.local, resume: t1.hash, session: { [`ml_js_names:${t1.hash}`]: lost }, calls: scripts.map((js) => exec(js)), gates: ALWAYS });
+    assert.deepEqual(gone.results().slice(-2), scripts.map(() => "Error: `rows` from an earlier exec is gone: the page changed. Nothing ran. Declare it again."));
+    for (const r of [kept, gone]) { assert.deepEqual(r.cards.map((c) => c.key), []); assert.deepEqual(r.jsRuns, []); }
 });

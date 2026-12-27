@@ -316,7 +316,8 @@ prompt-budget item ([`PROMPT_BUDGET.md`](PROMPT_BUDGET.md)).
   is unaffected. The names, and C2's three, are read from a parse: one the script declares or assigns, a property, a
   string and a comment do not count, nor does a name whose `typeof` the script asks (test for it with `typeof`). A name
   reached through `globalThis` (`globalThis["URL"]`, `globalThis.document`) is not seen: that script asks and then fails
-  in the sandbox. A use inside `try` counts. A script that uses both a page name and a lacking name reads C2 alone.
+  in the sandbox. A use inside `try` counts. A script that uses both a page name and a lacking name reads C2 alone. A
+  script that uses a name kept by an earlier exec reads that name's own refusal first.
 - **exec's description** is unchanged. It speaks of the page; the start line above is what tells a run with no page.
 - **The person's card** for an exec in a run with no page is the exec card as today, showing the script. The start
   card's line "Run code on this page" (tool-registry.ts `cardLine`) is not changed: only a page-started run's start card
