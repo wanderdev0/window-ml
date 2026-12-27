@@ -463,7 +463,7 @@ test("a cell's line masks and caps the errors exactly as an exec's does, over on
     const { toolToken: id } = await import("../src/util.ts");
     const key = `${SECRET}-key`, wide = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`field${i}${"w".repeat(40)}`, 1]));
     const p = ptr(1, { out: JSON.stringify({ [key]: 1, plain: 2 }) }), q = ptr(2, { out: JSON.stringify(wide) });
-    const step = execViews({ runHash: RUN, seq: 9 }, held([p, q], {}, [key]), async () => ({ changed: false }), async (e) => e.message);
+    const step = execViews({ runHash: RUN, seq: 9 }, held([p, q], {}, [{ name: "K", index: 0, find: key, fake: "fake-0000-key" }]), async () => ({ changed: false }), async (e) => e.message);
     const ml = step.survey(async () => null);
     for (const args of [[T("{data.missing}"), h(p)], [T("{data.one}"), h(q)], [T("{data.two}"), h(q)], [T("{data.a}"), `@tool:${id("other", 1)}`]]) await ml.compile({ args });
     const exec = (await step.end("ok")).unread, cell = (await step.endCell()).unread("ok");
