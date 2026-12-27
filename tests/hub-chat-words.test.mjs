@@ -12,7 +12,7 @@ import { SessionIndex } from "../src/session/session-index.ts";
 import "./stub-css.mjs";   // the transcript and the export import a bundled .css (hljs theme)
 
 const require_ = createRequire(import.meta.url);
-let onDebug, forgetSessionReduced, sessionMap, sessionToJson, serializeSession, draw;
+let onDebug, forgetSessionReduced, sessionMap, sessionToJson, serializeSession, draw, bubble;
 before(async () => {
     const dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true, url: "https://extension.test/" });
     globalThis.window = dom.window; globalThis.document = dom.window.document; globalThis.Node = dom.window.Node;
@@ -26,7 +26,7 @@ before(async () => {
     ({ sessionToJson } = await import("../src/sidebar/export/export-json.ts"));
     ({ serializeSession } = await import("../src/sidebar/export/export.ts"));
     const { h, render } = require_("preact"), { MessageTurn } = await import("../src/sidebar/transcript/reply.tsx");
-    draw = (t) => { const el = document.createElement("div"); render(h(MessageTurn, { t }), el); const text = el.textContent; render(null, el); return text; };
+    draw = (t) => { const el = document.createElement("div"); render(h(MessageTurn, { t }), el); const text = el.textContent; bubble = el.querySelector(".msg.user").textContent; render(null, el); return text; };
 });
 
 const BUDGET = 20_000;
@@ -116,6 +116,7 @@ for (const [what, ev] of Object.entries(missing)) {
         assert.equal(t.user, "");
         assert.equal(t.omitted, true);
         assert.equal(count(draw(t)), 1);
+        assert.equal(count(bubble), 1, "said in the bubble itself, which would else be drawn empty");
         const s = sessionMap.get(ev.session.hash);
         assert.equal(count(serializeSession(s).md), 1);
         assert.equal(sessionToJson(s).session.messages[0].omitted, true);

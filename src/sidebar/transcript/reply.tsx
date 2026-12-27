@@ -327,17 +327,18 @@ export function MessageTurn({ t, hash, between }: { t: Turn; hash?: string; betw
     const [raw, setRaw] = useRawView();
     const quiet = thinkingQuiet();
     const shown = t.display && !raw ? t.display.typed : t.user;
+    // Left out over a hub: said in the bubble, where the words would be.
+    const missing = !!t.omitted && !(t.display && !raw);
     const msg: MsgLinker | undefined = hash ? { key: hash, self: `t${t.id}` } : undefined;
     return (
         <>
             <ArrivingMsg ts={t.ts}>
                 <SentGroup attached={!!t.images?.length || !!t.display?.context?.length}>
-                    <div class={`msg user${shown ? "" : " no-text"}`} data-prompt={`t${t.id}`}>
+                    <div class={`msg user${shown || missing ? "" : " no-text"}`} data-prompt={`t${t.id}`}>
                         <div class="mrow"><span class="who">user</span>{t.display ? <RawToggle raw={raw} onRaw={setRaw} tips={PROMPT_RAW_TIPS} /> : null}<span class="sp" />{shown ? <UserActions text={shown} /> : null}<Stamp ts={t.ts} /></div>
-                        {shown ? <UserText text={shown} marks={!raw} cuts={t.display && !raw ? t.display.cuts : undefined} /> : null}
+                        {shown ? <UserText text={shown} marks={!raw} cuts={t.display && !raw ? t.display.cuts : undefined} /> : missing ? <div class="body dim">{OMITTED_NOTE}</div> : null}
                     </div>
                     <SentImages images={t.images} />
-                    {t.omitted && !(t.display && !raw) ? <div class="dim">{OMITTED_NOTE}</div> : null}
                     {t.display && !raw ? <SentContext context={t.display.context} session={hash} /> : null}
                     <SentAsIs names={t.display?.asIs} />
                 </SentGroup>
