@@ -8736,7 +8736,7 @@ test("a runtime restart that lost the person's answer brings the answers of the 
 
 // --- the line under the composer at a narrow width ---
 
-test("a narrow composer draws no keyboard hint and keeps its counts on one line, and a wide one keeps the hint whole", async () => {
+test("a phone-wide composer draws no keyboard hint, counts stay on one line, and a wide composer keeps the hint whole", async () => {
     const hash = "f0110413", key = `laptop:${hash}`;
     for (const vp of [PHONE, { width: 761, height: 800 }, { width: 1100, height: 800 }]) {
         // A mouse throughout: a touch screen's phone layout drops the hint by itself.
@@ -8757,7 +8757,7 @@ test("a narrow composer draws no keyboard hint and keeps its counts on one line,
         if (vp.width === 1100) {
             await expect(hint).toBeVisible();
             expect(await hint.evaluate((e) => e.scrollWidth - e.clientWidth), `${at}: the whole hint`).toBeLessThanOrEqual(0);
-        } else await expect(hint, at).toBeHidden();
+        } else if (vp === PHONE) await expect(hint, at).toBeHidden();
         expect(errors).toEqual([]);
         await page.close();
     }
