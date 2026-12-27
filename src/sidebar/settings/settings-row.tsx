@@ -11,9 +11,9 @@ const EFFECT_CHIP = { allow: ["allows", "allow"], ask: ["asks", "ask"], deny: ["
  * @group settings
  * @gallery refuses {"effect": "deny"}
  */
-export function EffectChip({ effect }: { effect: keyof typeof EFFECT_CHIP }) {
+export function EffectChip({ effect, ended }: { effect: keyof typeof EFFECT_CHIP; /** it does so no longer: the word stays, grey */ ended?: boolean }) {
     const [word, tone] = EFFECT_CHIP[effect];
-    return <span class={`pol-effect pol-${tone}`}>{word}</span>;
+    return <span class={`pol-effect pol-${ended ? "past" : tone}`}>{word}</span>;
 }
 
 /**

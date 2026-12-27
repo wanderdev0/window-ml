@@ -1215,6 +1215,7 @@ export function PolicyRow({ policy, broken, ends, notDerived, onEdit, onRemove }
     // The open edit dialog and why its last Save was refused. `id` tells it from a dialog a late answer was for.
     const [editing, setEditing] = useState<{ id: number; error?: string } | null>(null);
     const opened = useRef(0);
+    const past = !broken && !!ends && policyNow() > ends;
     const sending = useRef(false);
     const open = (): void => setEditing({ id: ++opened.current });
     // A broken-policy card's "Edit policy" lands here with the dialog already open.
@@ -1241,7 +1242,7 @@ export function PolicyRow({ policy, broken, ends, notDerived, onEdit, onRemove }
                 <button class="test-btn" onClick={open}>Edit</button>
                 <button class="perm-x" aria-label={visibleControlsLine(`Remove policy ${policy.label}`)} {...cursorTipPlain(visibleControlsLine(`Remove policy ${policy.label}`))} onClick={onRemove}>✕</button>
             </>} chips={[
-                <EffectChip effect={policy.effect} />,
+                <EffectChip effect={policy.effect} ended={past} />,
                 policy.consumer !== "fetch" ? <span class="pol-tag">{policy.consumer}</span> : null,
                 policy.origin === "card" ? <span class="pol-tag">from a card</span> : null,
                 policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null,
@@ -1250,7 +1251,7 @@ export function PolicyRow({ policy, broken, ends, notDerived, onEdit, onRemove }
             {policy.consumer === "sh" && mentionsApi(policy.source) ? <div class="set-hint pol-unenforced"><span {...cursorTipOn("This policy checks which repository (or other target) a call names. Nothing stops the program from reaching another one with the same token. What does bound the call: the hosts its proxy lets it reach, and the folders the sandbox lets it write to.")}>Decided here, not enforced by the sandbox or the credential</span></div> : null}
             {policy.origin === "proposed" && policy.consumer === "sh" && policy.effect === "allow" ? <div class="set-hint">{PROPOSED_SH_REACH}</div> : null}
             {broken ? <WarnCard tone="red" title="Problem: this policy is broken" class="pol-broken">Broken: <VisibleText text={broken} line />. It decides nothing until fixed.</WarnCard> : null}
-            {!broken && ends && policyNow() > ends ? <div class="set-hint pol-ended">No longer holds (ended {localInstant(ends)}).</div> : null}
+            {past && ends ? <div class="set-hint pol-ended">No longer holds (ended {localInstant(ends)}).</div> : null}
             <Code text={policy.source} lang="javascript" visible="prose" noLinks />
             {editing
                 ? <PolicyDialog key={editing.id} title="Edit policy" confirm="Save" errorTitle="Problem: this policy was not changed" error={editing.error} fixedConsumer
