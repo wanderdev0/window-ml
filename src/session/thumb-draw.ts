@@ -3,7 +3,7 @@
 // Runs in image-worker.ts. The decoder and canvas are passed in so the stepping and the checks run in node with fakes;
 // the real ones (createImageBitmap, OffscreenCanvas) are exercised by the e2e spec in the real offscreen document.
 
-import { THUMB_MAX_BYTES, THUMB_QUALITIES, THUMB_SIDE, type ThumbDrawRequest } from "./files-thumb-serve";
+import { isPictureSide, PICTURE_BOUNDS, THUMB_QUALITIES, type ThumbDrawRequest } from "./files-thumb-serve";
 import { bytesToB64 } from "../contract/bytes-b64";
 
 /** A decoded picture: its size and a way to free it. */
@@ -26,18 +26,19 @@ export const workerDrawRealm = (): DrawRealm => ({
 });
 
 /**
- * One thumbnail: a WebP data URL at most `THUMB_MAX_BYTES`, its longest side at most `THUMB_SIDE`.
+ * One picture: a WebP data URL within the bytes and the side of the kind the request names (a tile when it names none).
  * @param req the file's bytes and the size the header fitted
  * @param realm the decoder and canvas
  * @returns the picture; throws when it cannot be drawn within the bounds
  */
 export async function drawThumb(req: ThumbDrawRequest, realm: DrawRealm): Promise<{ image: string; width: number; height: number }> {
-    if (!(req.width >= 1 && req.height >= 1 && req.width <= THUMB_SIDE && req.height <= THUMB_SIDE)) throw new Error("bad size");
+    const kind = req.kind === "image" ? "image" : "tile", { side, maxBytes } = PICTURE_BOUNDS[kind];
+    if (!isPictureSide(req.width, kind) || !isPictureSide(req.height, kind)) throw new Error("bad size");
     const bitmap = await realm.decode(new Blob([req.bytes]), { resizeWidth: req.width, resizeHeight: req.height, resizeQuality: "medium" });
     try {
         // The decoder was asked for the fitted size, so this holds for an honest decoder; it stays as the guard that nothing
         // past the side is drawn whatever the decoder returns. A body larger than its header is bounded by the host's cap.
-        if (bitmap.width > THUMB_SIDE || bitmap.height > THUMB_SIDE || bitmap.width < 1 || bitmap.height < 1) throw new Error("decoded past the side");
+        if (bitmap.width > side || bitmap.height > side || bitmap.width < 1 || bitmap.height < 1) throw new Error("decoded past the side");
         const canvas = realm.canvas(bitmap.width, bitmap.height);
         const g = canvas.getContext("2d");
         if (!g) throw new Error("no 2d context");
@@ -45,7 +46,7 @@ export async function drawThumb(req: ThumbDrawRequest, realm: DrawRealm): Promis
         for (const quality of THUMB_QUALITIES) {
             const blob = await canvas.convertToBlob({ type: "image/webp", quality });
             if (blob.type !== "image/webp") throw new Error("not encoded as WebP");
-            if (blob.size > THUMB_MAX_BYTES) continue;
+            if (blob.size > maxBytes) continue;
             return { image: `data:image/webp;base64,${bytesToB64(new Uint8Array(await blob.arrayBuffer()))}`, width: bitmap.width, height: bitmap.height };
         }
         throw new Error("over the byte cap at every quality");

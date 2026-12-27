@@ -70,7 +70,7 @@ export const PLUMBING: ReadonlySet<string> = new Set(["ADOPT_RUN", "CONTENT_READ
     "ML_DEBUG_RESET", "SHELL_LISTENING", "INPUT_BACK"]);
 
 /** Commands of the sessions port that decide nothing. */
-export const COMMAND_READS: ReadonlySet<string> = new Set(["session.backfill", "files.list", "files.preview", "files.read", "files.thumbnail", "tab.screenshot"]);
+export const COMMAND_READS: ReadonlySet<string> = new Set(["session.backfill", "files.image", "files.list", "files.preview", "files.read", "files.thumbnail", "tab.screenshot"]);
 
 /** Does this message of our UI decide nothing, so it may pass while trusted input is sent? */
 export function isRead(message: { type?: unknown; payload?: unknown }): boolean {

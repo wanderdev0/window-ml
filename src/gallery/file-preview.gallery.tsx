@@ -1,4 +1,4 @@
-// file-preview.gallery.tsx — the chat page's real file overlay over a mock folder of four files, one a workbook, to step through.
+// file-preview.gallery.tsx — the chat page's real file overlay over a mock folder of five files, one a workbook and one an image, to step through.
 
 import { h, render } from "preact";
 import type { GalleryEntry, MountedEntry } from "./gallery-entry";
@@ -7,8 +7,8 @@ import { FakeHost } from "../chat/fake-host";
 import { FilePreviewOverlay, closeFilePreview, filePreviewOpen, openFilePreview, previewSteps } from "../chat/file-preview";
 import { SESSION_CONTRACT_VERSION, type SessionKey, type SheetPreview } from "../session/session-host";
 
-/** What the entry takes: the theme, which of the four files is open, the name of the second one, and the workbook's sheet. */
-interface PreviewDemoProps { theme: "dark" | "light"; open: 1 | 2 | 3 | 4; middle: string; sheet: 0 | 1 | 2 | 3 }
+/** What the entry takes: the theme, which of the five files is open, the name of the second one, and the workbook's sheet. */
+interface PreviewDemoProps { theme: "dark" | "light"; open: 1 | 2 | 3 | 4 | 5; middle: string; sheet: 0 | 1 | 2 | 3 }
 
 const BASE: PreviewDemoProps = { theme: "dark", open: 2, middle: "results.csv", sheet: 0 };
 const KEY: SessionKey = "demo:aaaa0001";
@@ -32,15 +32,15 @@ const BOOK: SheetPreview[] = [
     { sheets: SHEETS, sheet: 3, columns: 2, cut: [], rows: [{ n: 1, cells: ["draft", "1"] }] },
 ];
 
-/** A file of the demo folder: text, or a workbook. */
+/** A file of the demo folder: text, a workbook, or (with neither) an image the mock host draws. */
 type DemoFile = { name: string; text?: string; table?: SheetPreview[] };
 
 /** A store over a mock host that answers `files.preview` for the folder's files. */
 function mockStore(files: DemoFile[]): ChatStore {
-    const runtime = { id: "demo", name: "demo", kind: "browser" as const, online: true, contractVersion: SESSION_CONTRACT_VERSION, capabilities: { chat: true, agent: true, filePreview: true }, grants: [{ scope: "view" as const }, { scope: "drive" as const }] };
+    const runtime = { id: "demo", name: "demo", kind: "browser" as const, online: true, contractVersion: SESSION_CONTRACT_VERSION, capabilities: { chat: true, agent: true, filePreview: true, fileImages: true }, grants: [{ scope: "view" as const }, { scope: "drive" as const }] };
     const summary = { id: { runtime: "demo", hash: "aaaa0001" }, kind: "agent" as const, status: "running" as const, task: "demo", createdTs: 0, lastTs: 0, pendingApprovals: 0, saved: true };
     const host = new FakeHost({ runtimes: [runtime], sessions: [{ summary }] });
-    host.setFiles(KEY, files.map((f) => ({ name: f.name, size: f.text?.length ?? 48_213, mtimeMs: 1795100000000, preview: f.table ? { table: f.table } : { text: f.text } })));
+    host.setFiles(KEY, files.map((f) => ({ name: f.name, size: f.text?.length ?? 48_213, mtimeMs: 1795100000000, ...(f.table ? { preview: { table: f.table } } : f.text !== undefined ? { preview: { text: f.text } } : {}) })));
     const store = new ChatStore(host);
     store.start();
     return store;
@@ -50,7 +50,7 @@ function mockStore(files: DemoFile[]): ChatStore {
 export const gallery: GalleryEntry[] = [{
     id: "file-preview-demo",
     title: "File preview overlay (interactive demo)",
-    summary: "The chat page's file overlay over a folder of four files: previous and next, the arrow keys, the rendered/raw switch, a workbook's sheets.",
+    summary: "The chat page's file overlay over a folder of five files: previous and next, the arrow keys, the rendered/raw switch, a workbook's sheets, an image drawn smaller than its file.",
     groups: ["chat", "custom"],
     props: BASE,
     variants: {
@@ -61,6 +61,8 @@ export const gallery: GalleryEntry[] = [{
         "workbook, every cut, light": { ...BASE, open: 4, theme: "light" },
         "workbook, nothing cut": { ...BASE, open: 4, sheet: 1 },
         "workbook, empty sheet": { ...BASE, open: 4, sheet: 2 },
+        "image": { ...BASE, open: 5 },
+        "image, light": { ...BASE, open: 5, theme: "light" },
         "long name": { ...BASE, middle: LONG },
         "middle file, light": { ...BASE, theme: "light" },
         "long name, light": { ...BASE, theme: "light", middle: LONG },
@@ -85,6 +87,7 @@ export const gallery: GalleryEntry[] = [{
                 { name: p.middle, text: "region,units,total\nnorth,12,480\nsouth,9,361\neast,15,602\n" },
                 { name: "summary.md", text: "# Summary\n\nThree regions, one outlier.\n" },
                 { name: "sales.xlsx", table: BOOK },
+                { name: "loss-curve.png" },
             ];
             const mine = (store = mockStore(files));
             await new Promise((r) => setTimeout(r, 30));

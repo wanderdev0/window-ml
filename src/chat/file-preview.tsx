@@ -2,7 +2,7 @@
 
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { CommandResult, FileListEntry, FilePreview, SessionKey, SheetPreview } from "../session/session-host";
+import { parseSessionKey, type CommandResult, type FileListEntry, type FilePreview, type SessionKey, type SheetPreview } from "../session/session-host";
 import { formatBytes } from "../resource/resource-model";
 import { IconBack, IconClose, IconForward, IconRows } from "../sidebar/icons";
 import { cursorTipOn } from "../sidebar/ui-kit";
@@ -12,7 +12,9 @@ import type { ChatStore } from "./chat-store";
 import { visibleControlsLine } from "../agent/security";
 import { Name } from "../sidebar/visible-text";
 import { OverlayShell } from "./overlay-shell";
+import { checkFileImage, mayAskThumbnail, type CheckedPicture } from "./files-thumbs";
 import { SheetGrid, SheetNames, sheetNotice } from "./sheet-table";
+import { THUMB_SENTENCE } from "../session/files-thumb-serve";
 
 /** Why an open overlay no longer shows its file: the next listing of its folder dropped the file or hid it from the model. */
 export type PreviewGone = "gone" | "hidden";
@@ -99,7 +101,7 @@ export function noteListing(key: SessionKey, path: string, entry: FileListEntry 
 
 /** What the overlay holds of the file: only while it is open and only in the component. `asked` is the sheet the answer
  *  is for; `sheets` is a workbook's list, kept while another of its sheets loads. */
-type Body = { id: string; sheets?: SheetPreview["sheets"] } & ({ s: "loading" } | { s: "refused"; message: string; asked?: number } | { s: "read"; data: FilePreview; asked?: number });
+type Body = { id: string; sheets?: SheetPreview["sheets"] } & ({ s: "loading" } | { s: "refused"; message: string; asked?: number } | { s: "read"; data: FilePreview; asked?: number } | { s: "picture"; picture: CheckedPicture; asked?: number });
 
 /** The raw half of the rendered/raw pill: angle brackets round a slash, in the stroke of the page's other 24-box icons. */
 const IconCode = () => (
@@ -141,9 +143,13 @@ function readBody(data: FilePreview, path: string, raw: boolean): { node: preact
     return { node: <NumberedLines text={data.text} />, rendered: !!drawn };
 }
 
+/** What the line under the bar says of a picture: that it is drawn smaller than the file, or null when it is not. */
+const pictureNotice = ({ width, height, source }: CheckedPicture): string | null =>
+    source.width > width || source.height > height ? `Reduced to ${width} × ${height} pixels. The file is ${source.width} × ${source.height}.` : null;
+
 /**
  * The file overlay: the open file's name at the left of the bar; previous, position and next (when its folder holds more than one
- * previewable file), then a rendered/raw switch (when a renderer draws the file) and Close at the right; and the body, which is one of loading, the runtime's refusal as plain text, the text (rendered or numbered lines), or
+ * previewable file), then a rendered/raw switch (when a renderer draws the file) and Close at the right; and the body, which is one of loading, the runtime's refusal as plain text, the text (rendered or numbered lines), a picture the runtime drew of an image file, or
  * "Not a text file" with its size. A read that stopped at the runtime's bound says so in one line under the bar.
  * A workbook draws one sheet's cell values as a grid, under a row of its sheet names when it has more than one, and the
  * line under the bar always says what is not drawn.
@@ -169,10 +175,21 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
         setBody((prev) => ({ s: "loading", id, sheets: prev.id === id && !gone ? prev.sheets : undefined }));
         setRaw(false);
         if (!open || gone) return;
-        void store.filePreview(open.key, open.path, asked, open.mount).then((r: CommandResult<"files.preview">) => {
+        const { key, path, name, mount } = open;
+        void (async () => {
+            // An image is asked for as a picture the runtime draws. A runtime that has none to give for this file (text
+            // under an image's name, a runtime for another device) is asked for the file's start, as for any other file.
+            if (mayAskThumbnail({ name, kind: "file", hidden: false }, store.runtime(parseSessionKey(key)?.runtime ?? "")?.capabilities.fileImages === true)) {
+                const r = await store.fileImage(key, path, mount);
+                if (gen.current !== mine) return;
+                const picture = r.ok ? checkFileImage(r.data) : null;
+                if (picture) { setBody({ s: "picture", picture, id, asked }); return; }
+                if (r.ok || r.error.code !== "unsupported") { setBody({ s: "refused", message: r.ok ? THUMB_SENTENCE.notDrawn : r.error.message, id, asked }); return; }
+            }
+            const r: CommandResult<"files.preview"> = await store.filePreview(key, path, asked, mount);
             if (gen.current !== mine) return;
             setBody((prev) => r.ok ? { s: "read", data: r.data, id, asked, sheets: r.data.table?.sheets } : { s: "refused", message: r.error.message, id, asked, sheets: prev.sheets });
-        });
+        })();
         return () => { gen.current++; };
     }, [id, asked, gone]);
     useEffect(() => {
@@ -209,12 +226,15 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
     const data = shown?.s === "read" ? shown.data : null;
     const view = data ? readBody(data, open.path, raw) : null;
     const sheets = !gone && body.id === id ? body.sheets : undefined;
-    const cut = data?.table ? sheetNotice(data.table)
+    const cut = shown?.s === "picture" ? pictureNotice(shown.picture)
+        : data?.table ? sheetNotice(data.table)
         : sheets && shown?.s === "loading" ? sheetNotice()
         : data?.stopped ? `Showing the first ${formatBytes(data.read)} of ${formatBytes(data.size)}` : null;
     const content = gone ? <p class="chat-preview-note" role="status">{GONE_SENTENCE[gone]}</p>
         : !shown || shown.s === "loading" ? <p class="chat-preview-note" role="status">Loading…</p>
         : shown.s === "refused" ? <p class="chat-preview-note" role="alert">{shown.message}</p>
+        : shown.s === "picture" ? <img class="chat-preview-image" src={shown.picture.image} width={shown.picture.width} height={shown.picture.height} alt={visibleControlsLine(open.name)}
+            onError={() => setBody({ s: "refused", message: THUMB_SENTENCE.notDrawn, id, asked })} />
         : view!.node;
     return (
         <OverlayShell label={visibleControlsLine(`File ${open.name}`)} name={<Name text={open.name} />} onClose={closeFilePreview} notice={cut}

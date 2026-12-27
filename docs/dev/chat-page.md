@@ -1295,6 +1295,10 @@ Guarded by the `// --- a detached task's deck moves in and out smoothly ---` row
 
 The overlay's previous and next walk the previewable files (`canPreview`, no second rule) of the folder that DRAWS the open file, in drawn order: listing order in the tree and the grid, the list's sort in the list. The panel supplies the list (`FilesTree.stepsFor` into `previewSteps`, paths and names only) on each settled listing, each file opened and each change of view or sort; `openFilePreview` and a closing or re-scoped panel drop it, so none is carried to another folder or session. Nothing is read ahead: a held arrow takes no step, a folder with unread pages shows `of 12+` and is not paged, and a sideways scroller in the body keeps Left and Right. Arrows are taken in two phases: with focus in the panel behind (`.fp`, where the row that opened the file keeps it) on CAPTURE, before the panel's own arrow handling; anywhere else on the way up, after whatever handles the key first.
 
+## An image in the file preview
+
+An image file (`mayAskThumbnail`, on a runtime that lists `fileImages`) is asked for with `files.image`, never `files.preview`: the runtime decodes it and answers a re-encoded copy at one fixed size, and `checkFileImage` refuses anything but a clean raster data URL within the bounds. A refusal is drawn as its sentence, except `unsupported`, which falls through to `files.preview` (text under an image's name). `PICTURE_BOUNDS` (`src/session/files-thumb-serve.ts`) is the one place a size or a cap is read; no message carries a figure. The thumbnail's worker draws both kinds from two lines taken in turn (`thumb-host.ts`), so a large image never holds up a folder of tiles by more than one draw. The picture lives in the overlay's own state and nowhere else. Bounds and reasons: `docs/spec/REPLY_IMAGES.md`.
+
 ## Opening a sent file from its chip
 
 A sent message's file chip is a button where the file has an `id` (only a file with a pointer has one, so a plain chat's

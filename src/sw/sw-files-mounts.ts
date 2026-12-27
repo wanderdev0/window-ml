@@ -1,5 +1,5 @@
 // sw-files-mounts.ts — the worker's panel mounts (files-mounts.ts): the local host over the native port, the session's
-// hide rules, the secret mask and the offscreen document's drawing, wired for `files.list`, `files.thumbnail` and
+// hide rules, the secret mask and the offscreen document's drawing, wired for `files.list`, `files.thumbnail`, `files.image` and
 // `files.preview` on a mount token.
 
 import { PanelMounts } from "../session/files-mounts";
@@ -28,7 +28,7 @@ export const panelMounts = new PanelMounts({
     mask: async (text) => { const r = await forModel(text); return r.failed ? null : r.text; },
     draw: async (req) => {
         await ensureOffscreen();
-        const r = await chrome.runtime.sendMessage({ type: "FILES_THUMB_DRAW", bytes: bytesToB64(req.bytes), width: req.width, height: req.height }) as ThumbDrawn | undefined;
+        const r = await chrome.runtime.sendMessage({ type: req.kind === "image" ? "FILES_IMAGE_DRAW" : "FILES_THUMB_DRAW", bytes: bytesToB64(req.bytes), width: req.width, height: req.height }) as ThumbDrawn | undefined;
         return r && typeof r === "object" ? r : { refused: "error" };
     },
     book: mountBook,

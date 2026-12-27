@@ -607,6 +607,7 @@ const GENRES = {
         ],
     },
     "files-panel": { about: "the chat page's files panel: its tree, list and grid, the path bar, and the grid's thumbnails (what it may ask for, the cache, the queue of four), and the file overlay a row opens (docs: its bytes live only while it is open), and the folders on disk it shows read-only", files: [
+        "file-image-view.test.mjs",
         "file-preview-overlay.test.mjs",
         "file-preview-sheet.test.mjs",
         "files-panel-roots.test.mjs",

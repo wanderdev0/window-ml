@@ -1883,7 +1883,8 @@ gesture on a name in a step that a page sent (no `edits`, stripped at admission)
 chat page's image lightbox generalised into one shell: the file's name at the left of its top bar, the rendered/raw
 toggle and Close at the right, Esc or a click on the backdrop closes it. Its body is the renderer's `whole text` view
 when one declares the file's type and parses it, else the text as numbered lines, else "Not a text file" and the
-size; a stopped read adds one line, "Showing the first <read> of <size>", from the reader's figures. A click or Enter
+size. An image file is a picture the runtime draws ([REPLY_IMAGES.md](REPLY_IMAGES.md), "In the file viewer"). A stopped
+read adds one line, "Showing the first <read> of <size>", from the reader's figures. A click or Enter
 on a shelf file's row or tile opens it, and so does the edits row's gesture once the panel has gone to the file. When
 the file's folder is listed again while the overlay is open and the file is no longer listed, or is hidden, the
 overlay drops the text and says which.

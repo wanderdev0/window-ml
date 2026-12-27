@@ -638,6 +638,15 @@ export class ChatStore {
         return mount ? this.roots.ask(key, mount, ask) : ask();
     }
 
+    /** The picture of one image file under a session's `/files/`, or in the root named `mount`, at the file viewer's size
+     *  (`files.image`). Quiet, and held by the caller alone, as {@link filePreview}'s answer is. */
+    async fileImage(key: SessionKey, path: string, mount?: string): Promise<CommandResult<"files.image">> {
+        const id = parseSessionKey(key);
+        if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
+        const ask = (token?: string) => this.send({ type: "files.image", session: id, path, ...(token ? { mount: token } : {}) }, { quiet: true });
+        return mount ? this.roots.ask(key, mount, ask) : ask();
+    }
+
     /** The start of one text or binary file under a session's `/files/`, or in the root named `mount` (`files.preview`), no `max`: the runtime's own bound
      *  applies. Quiet: the overlay says what went wrong in the runtime's fixed sentence. The answer is the caller's to hold
      *  in memory and drop; this store keeps none of it. */

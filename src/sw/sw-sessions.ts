@@ -6,7 +6,7 @@ import { holdSessionsPort, inputMadeCommand, inputMarkBackOn } from "./trusted-w
 import { forgetFilesLost } from "./sw-files-lost";
 import { addFilesRule, removeFilesRule } from "./sw-files-hide";
 import { listSessionFiles } from "./sw-files-list";
-import { thumbnailSessionFile } from "./sw-files-thumb";
+import { imageSessionFile, thumbnailSessionFile } from "./sw-files-thumb";
 import { hintMountsTouched, panelMounts } from "./sw-files-mounts";
 import { setOnCallEnd } from "./sw-shell-call";
 import { previewSessionFile } from "./sw-files-preview";
@@ -195,7 +195,7 @@ function localRuntime(): RuntimeInfo {
         // backend behind it); `pythonBench` is MEASURED, because a checkout without the wheels builds a bundle whose
         // bench would fail at run time. `localSettings`: this browser's pages may edit its settings, which only the
         // extension's own pages can (a phone over the hub reports the capability and holds nothing to edit with).
-        capabilities: { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: utilityModelSet, persistence: !!sessionStore, resourcePanel: true, pythonBench: pythonBundled, localSettings: true, switchModel: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin, attachFiles: true, attachPdf: true, listFiles: true, fileThumbnails: true, filePreview: true, manageFiles: true, readFiles: true, ...archiveCapability(), ...blankStartCapability(), ...shellCapabilities(), ...(attentionCodes().length ? { attention: attentionCodes() } : {}) },
+        capabilities: { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: utilityModelSet, persistence: !!sessionStore, resourcePanel: true, pythonBench: pythonBundled, localSettings: true, switchModel: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin, attachFiles: true, attachPdf: true, listFiles: true, fileThumbnails: true, fileImages: true, filePreview: true, manageFiles: true, readFiles: true, ...archiveCapability(), ...blankStartCapability(), ...shellCapabilities(), ...(attentionCodes().length ? { attention: attentionCodes() } : {}) },
         // This browser's own pages hold every scope.
         grants: [{ scope: "view" }, { scope: "drive" }, { scope: "approve" }, { scope: "screen" }],
     };
@@ -547,6 +547,7 @@ export function configureSessionCommands(run: RunDeps): void {
         listFiles: listSessionFiles,
         sessionCovered: (hash) => runCovered(hash, sessionServer.index.get(hash)?.page?.tabId),
         thumbnailFile: thumbnailSessionFile,
+        imageFile: imageSessionFile,
         panelMounts,
         previewFile: (hash, path, max, sheet) => previewSessionFile(hash, path, max, undefined, sheet),
         deleteFile: async (hash, path) => {

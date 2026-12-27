@@ -23,7 +23,7 @@ export const RENEWALS_APART_MS = 60_000;
 const NONE: ReadonlyMap<string, string> = new Map();
 const gone = { ok: false, error: { code: "not-found", message: ROOT_GONE } } as const;
 /** Whether an answer refused the token itself: the code alone also covers a bad cursor and a path that is no file. */
-const unknownToken = (r: CommandResult<"files.list" | "files.thumbnail" | "files.preview">): boolean => !r.ok && r.error.code === "invalid" && r.error.message === MOUNT_SENTENCE.unknown;
+const unknownToken = (r: CommandResult<"files.list" | "files.thumbnail" | "files.image" | "files.preview">): boolean => !r.ok && r.error.code === "invalid" && r.error.message === MOUNT_SENTENCE.unknown;
 
 /** The roots of each session, by name. */
 export class FilesRoots {
@@ -68,7 +68,7 @@ export class FilesRoots {
      * @param send sends the command with the token as its `mount`
      * @returns the answer; a root that is not listed, or whose fresh token is refused too, is `not-found` in our words
      */
-    async ask<T extends "files.list" | "files.thumbnail" | "files.preview">(key: SessionKey, name: string, send: (token: string) => Promise<CommandResult<T>>): Promise<CommandResult<T>> {
+    async ask<T extends "files.list" | "files.thumbnail" | "files.image" | "files.preview">(key: SessionKey, name: string, send: (token: string) => Promise<CommandResult<T>>): Promise<CommandResult<T>> {
         const held = this.tokens.get(key)?.get(name);
         if (held !== undefined) {
             const r = await send(held);

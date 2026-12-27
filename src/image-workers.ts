@@ -24,7 +24,9 @@ export function createImageWorkers(start: () => SlotWorker, opts: { thumbTimeout
     return {
         /** One compaction of a PNG data URL: the worker's `{ url }`, or `{ url: null, error }`. */
         compact: (req: { url: string }): Promise<SlotReply> => compact.request(req),
-        /** One thumbnail draw, under the host's cap and queue. */
-        draw: (req: Parameters<typeof thumbHost.draw>[0]) => thumbHost.draw(req),
+        /** One thumbnail draw, under the host's cap and the tiles' own line. */
+        draw: (req: Parameters<typeof thumbHost.draw>[0]) => thumbHost.draw({ ...req, kind: "tile" }),
+        /** One draw at the file viewer's size, in the same worker under the same cap, in a line of its own. */
+        drawImage: (req: Parameters<typeof thumbHost.draw>[0]) => thumbHost.draw({ ...req, kind: "image" }),
     };
 }

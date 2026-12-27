@@ -24,7 +24,7 @@ export const WAITS_FOR_READBACK: { readonly [C in CommandType]: boolean } = {
     "session.backfill": true, "sessions.list": true, "sessions.search": true, "approval.answer": true,
     "tab.screenshot": true,   // its target may be a session
     "chat.start": true, "agent.start": true, "side.call": true, "page.highlight": true, "policy.files": true,
-    "files.list": true, "files.thumbnail": true, "files.preview": true, "files.delete": true, "files.rename": true, "files.read": true,
+    "files.list": true, "files.thumbnail": true, "files.image": true, "files.preview": true, "files.delete": true, "files.rename": true, "files.read": true,
     // The runtime, its tabs, its models, its devices and an upload's bytes: no session id is taken, and neither the index
     // nor the runs are read. An upload and the devices are the hub client's (hub-runtime.ts), which answers them itself.
     "runtime.info": false, "tabs.list": false, "tab.focus": false, "models.list": false, "storage.stats": false,

@@ -8,6 +8,7 @@
 import { signal, type ReadonlySignal } from "@preact/signals";
 import type { CommandResult, FileListEntry } from "../session/session-host";
 import { imageHeader } from "../session/image-header";
+import { IMAGE_MAX_BYTES, IMAGE_SIDE } from "../session/files-image-serve";
 import { fileKindOf } from "./files-kinds";
 import { join } from "./files-rows";
 
@@ -17,6 +18,8 @@ export const THUMB_EXTS: readonly string[] = ["png", "jpg", "jpeg", "gif", "webp
 export const THUMB_SIDE_MAX = 160;
 /** The most characters of a data URL that is drawn: the runtime's 64 KiB, with its small allowance for the `data:` prefix. */
 export const THUMB_URL_MAX = 64 * 1024 + 64;
+/** The most characters of a data URL the file viewer draws: the runtime's `IMAGE_MAX_BYTES` as base64, with the same allowance. */
+export const IMAGE_URL_MAX = Math.ceil(IMAGE_MAX_BYTES / 3) * 4 + 64;
 /** How many requests one runtime has unanswered at once. */
 export const THUMB_WINDOW = 4;
 /** How many pictures (or refusals) a cache holds. */
@@ -97,16 +100,25 @@ const IMAGE_URL = /^data:image\/(?:webp|jpeg|png);base64,([A-Za-z0-9+/]+={0,2})$
  * characters, and its OWN header (not the answer's `width` and `height`) must name a size within the runtime's bound.
  * @param t the answer's data, unchecked
  */
-export function checkThumbnail(t: unknown): (Thumb & { size: number; mtimeMs: number }) | null {
+export const checkThumbnail = (t: unknown): CheckedPicture | null => checkPicture(t, THUMB_SIDE_MAX, THUMB_URL_MAX);
+
+/** The same check for the file viewer's picture (`files.image`), at that command's bounds. */
+export const checkFileImage = (t: unknown): CheckedPicture | null => checkPicture(t, IMAGE_SIDE, IMAGE_URL_MAX);
+
+/** A picture that passed the check, with the file's size and time it was drawn from. */
+export type CheckedPicture = Thumb & { size: number; mtimeMs: number };
+
+/** {@link checkThumbnail} for any bound on the side (px) and on the data URL (characters). */
+function checkPicture(t: unknown, sideMax: number, urlMax: number): CheckedPicture | null {
     const a = t as { image?: unknown; size?: unknown; mtimeMs?: unknown; source?: { width?: unknown; height?: unknown } } | null;
-    if (!a || typeof a !== "object" || typeof a.image !== "string" || a.image.length > THUMB_URL_MAX) return null;
+    if (!a || typeof a !== "object" || typeof a.image !== "string" || a.image.length > urlMax) return null;
     const m = IMAGE_URL.exec(a.image);
     if (!m || m[1].length % 4 !== 0) return null;
     if (typeof a.size !== "number" || typeof a.mtimeMs !== "number" || !Number.isFinite(a.size) || !Number.isFinite(a.mtimeMs)) return null;
     let bytes: Uint8Array;
     try { const bin = atob(m[1]); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); } catch { return null; }
     const h = imageHeader(bytes);
-    if (!h || h.format === "gif" || h.format === "bmp" || h.width > THUMB_SIDE_MAX || h.height > THUMB_SIDE_MAX) return null;
+    if (!h || h.format === "gif" || h.format === "bmp" || h.width > sideMax || h.height > sideMax) return null;
     const sw = a.source?.width, sh = a.source?.height;
     const source = typeof sw === "number" && typeof sh === "number" && sw > 0 && sh > 0 && Number.isFinite(sw) && Number.isFinite(sh) ? { width: Math.round(sw), height: Math.round(sh) } : null;
     return { image: a.image, width: h.width, height: h.height, source: source ?? { width: h.width, height: h.height }, size: a.size, mtimeMs: a.mtimeMs };

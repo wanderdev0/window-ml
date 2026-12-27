@@ -5,7 +5,7 @@
 // the worker held (a compaction then keeps its PNG, which is that path's own worst case) and the next request starts a
 // fresh worker.
 
-import { THUMB_QUEUE_MAX, THUMB_TIMEOUT_MS, type ThumbDrawRequest, type ThumbDrawn } from "./files-thumb-serve";
+import { THUMB_QUEUE_MAX, THUMB_TIMEOUT_MS, type PictureKind, type ThumbDrawRequest, type ThumbDrawn } from "./files-thumb-serve";
 
 /** One message to the image worker asking for a thumbnail; its answer is `{ thumb }` or `{ error }`. */
 export interface ThumbWorkerRequest { thumb: ThumbDrawRequest }
@@ -18,11 +18,13 @@ export interface ThumbHostOptions {
     queueMax?: number;
 }
 
-/** A host over the image worker. `draw` resolves with the picture, or why there is none; it never rejects. */
+/** A host over the image worker. Tiles and the viewer's pictures wait in lines of their own, each of `queueMax` places, and
+ *  the worker takes from the two in turn while both wait, so neither can fill the other's line. `draw` resolves with the picture, or why there is none; it never rejects. */
 export function createThumbHost(opts: ThumbHostOptions) {
     const timeoutMs = opts.timeoutMs ?? THUMB_TIMEOUT_MS, queueMax = opts.queueMax ?? THUMB_QUEUE_MAX;
-    let chain: Promise<unknown> = Promise.resolve();   // state: plumbing, draws run in order
-    let waiting = 0;   // state: plumbing, draws queued behind the one in flight
+    const lines: Record<PictureKind, (() => Promise<void>)[]> = { tile: [], image: [] };   // state: plumbing, the draws waiting, by kind, in order
+    let last: PictureKind = "image";   // state: plumbing, the line the latest draw came from
+    let pumping = false;   // state: plumbing
     let inFlight = false;   // state: plumbing
 
     const run = (req: ThumbDrawRequest): Promise<ThumbDrawn> => new Promise((resolve) => {
@@ -39,18 +41,34 @@ export function createThumbHost(opts: ThumbHostOptions) {
         }, () => finish({ refused: "error" }));
     });
 
+    /** Run the waiting draws one at a time, the line that did not have the last turn first. */
+    const pump = async (): Promise<void> => {
+        if (pumping) return;
+        pumping = true;
+        await null;   // a caller asking for several in one go fills the line before the first is taken from it
+        for (;;) {
+            const other: PictureKind = last === "tile" ? "image" : "tile", kind = lines[other].length ? other : last;
+            const next = lines[kind].shift();
+            if (!next) break;
+            last = kind;
+            await next();
+        }
+        pumping = false;
+    };
+
     return {
-        /** Draw one picture after those ahead of it; past `queueMax` waiting, answer busy at once. */
+        /** Draw one picture after those ahead of it in its line; past `queueMax` waiting there, answer busy at once. */
         draw(req: ThumbDrawRequest): Promise<ThumbDrawn> {
-            if (waiting >= queueMax) return Promise.resolve({ refused: "busy" });
-            waiting++;
-            const next = chain.then(() => { waiting--; return run(req); }, () => { waiting--; return run(req); });
-            chain = next;
-            return next;
+            const line = lines[req.kind === "image" ? "image" : "tile"];
+            if (line.length >= queueMax) return Promise.resolve({ refused: "busy" });
+            return new Promise((resolve) => {
+                line.push(async () => { resolve(await run(req)); });
+                void pump();
+            });
         },
         /** Whether a draw is in flight, for tests. */
         get busy() { return inFlight; },
         /** How many draws wait, for tests. */
-        get waiting() { return waiting; },
+        get waiting() { return lines.tile.length + lines.image.length; },
     };
 }

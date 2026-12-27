@@ -158,6 +158,9 @@ export interface RuntimeCapabilities {
     /** `files.thumbnail`: a small picture of one raster image under a session's `/files/`, drawn by this runtime
      *  (FILE_THUMBNAILS.md). Absent means the client asks nothing and draws the kind icon. */
     fileThumbnails?: boolean;
+    /** `files.image`: a picture of one raster image at the file viewer's size, drawn by this runtime for its own pages.
+     *  Absent: the viewer asks for no picture and says what `files.preview` says of a binary file. */
+    fileImages?: boolean;
     /** `files.preview`: the start of one file under a session's `/files/`, read through the runtime's reader and shown in the
      *  file overlay. Absent means the client opens no preview. */
     filePreview?: boolean;
@@ -731,6 +734,9 @@ export type Command =
      *  (FILE_THUMBNAILS.md): `path` is a shown path of a FILE with no leading slash; `mount` defaults to `files`. No size
      *  parameter: the runtime draws at most THUMB_SIDE px on a side. From the person's own clients only. */
     | { type: "files.thumbnail"; session: SessionId; path: string; mount?: string }
+    /** the file viewer's picture of one image file: `files.thumbnail` at one larger, fixed size (REPLY_IMAGES.md). For this
+     *  browser's own pages only: a hub device is refused before anything is looked up */
+    | { type: "files.image"; session: SessionId; path: string; mount?: string }
     /** The start of one file under a session's `/files/`, or of a root's file by its `mount` token, read through the
      *  runtime's reader and drawn and dropped (FILE_ATTACHMENTS.md, "The preview"): `max` is a request the runtime clamps
      *  to its own bound on text. `sheet` picks one sheet of an `.xlsx` workbook by its place, from 0 (XLSX_PREVIEW.md);
@@ -861,8 +867,8 @@ export interface SheetPreview {
     cut: SheetCut[];
 }
 
-/** The answer to `files.thumbnail`: a WebP the runtime drew, at most 48 KiB of image bytes and 160 px on its longest
- *  side, and what it was drawn from. No name, no stored path and no detail field: nothing in it depends on the sender. */
+/** The answer to `files.thumbnail` (at most 48 KiB of image bytes and 160 px on its longest side) and to `files.image`
+ *  (`IMAGE_MAX_BYTES`, `IMAGE_SIDE`, files-thumb-serve.ts): a WebP the runtime drew, and what it was drawn from. No name, no stored path and no detail field: nothing in it depends on the sender. */
 export interface FileThumbnail {
     /** `data:image/webp;base64,…` */
     image: ImageDataUrl;
@@ -942,6 +948,7 @@ export const COMMAND_SCOPE: { readonly [T in CommandType]: Scope } = {
     "files.list": "view",
     // A 160 px picture of a file the session holds says less than `session.backfill` (view) already shows.
     "files.thumbnail": "view",
+    "files.image": "view",
     "files.preview": "view",
     // Refused to every hub sender whatever its scopes; the scope keeps this table total (FILE_MANAGE.md, "Who may send them").
     "files.delete": "admin",
@@ -1177,6 +1184,7 @@ export interface CommandResultData {
     "policy.files": { id: string } | { removed: true } | { removed: false; confirm: { exposes: string[] } };
     "files.list": FilesListing;
     "files.thumbnail": FileThumbnail;
+    "files.image": FileThumbnail;
     "files.preview": FilePreview;
     "files.delete": FilesDeleted;
     "files.rename": Record<string, never>;

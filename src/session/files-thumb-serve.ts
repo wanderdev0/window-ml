@@ -27,6 +27,10 @@ export const THUMB_TIMEOUT_MS = 5_000;
 export const THUMB_READ_TIMEOUT_MS = 10_000;
 /** The most draws waiting behind the one in flight; past it a request is answered busy. */
 export const THUMB_QUEUE_MAX = 16;
+/** The longest side of the picture `files.image` answers, in px: one fixed size, for the file viewer (REPLY_IMAGES.md). */
+export const IMAGE_SIDE = 2048;
+/** The most bytes of image one `files.image` answer carries. */
+export const IMAGE_MAX_BYTES = 1024 * 1024;
 /** How much of a file is read to name its format and size: a JPEG's frame header can sit behind large EXIF blocks. */
 export const THUMB_HEAD_BYTES = 256 * 1024;
 /** The WebP qualities tried in turn while an encode is over `THUMB_MAX_BYTES`. */
@@ -86,30 +90,51 @@ export function thumbRefusal(fail: unknown, message: unknown): { fail: ThumbFail
     return { fail: kind, message: ok ? message as string : ALLOWED[kind][0] as string };
 }
 
-/** The size a picture of `w` x `h` is drawn at: its longest side at most `THUMB_SIDE`, never enlarged, never zero. */
-export function thumbFit(w: number, h: number): { width: number; height: number } {
-    const scale = Math.min(1, THUMB_SIDE / Math.max(w, h));
-    return { width: Math.max(1, Math.min(THUMB_SIDE, Math.round(w * scale))), height: Math.max(1, Math.min(THUMB_SIDE, Math.round(h * scale))) };
+/** The two pictures a runtime draws of a file: the grid's tile (`files.thumbnail`) and the viewer's (`files.image`). */
+export type PictureKind = "tile" | "image";
+/** What one kind of picture is held to: its longest side in px, and its most bytes of image. */
+export interface PictureBounds { side: number; maxBytes: number }
+/** The bounds of each kind, the one place they are read from: a message names a kind, never a figure, so no caller can
+ *  ask for a size of its own. */
+export const PICTURE_BOUNDS: Readonly<Record<PictureKind, PictureBounds>> = {
+    tile: { side: THUMB_SIDE, maxBytes: THUMB_MAX_BYTES },
+    image: { side: IMAGE_SIDE, maxBytes: IMAGE_MAX_BYTES },
+};
+
+/** The size a picture of `w` x `h` is drawn at: its longest side at most the kind's, never enlarged, never zero. */
+export function pictureFit(w: number, h: number, kind: PictureKind): { width: number; height: number } {
+    const { side } = PICTURE_BOUNDS[kind], scale = Math.min(1, side / Math.max(w, h));
+    return { width: Math.max(1, Math.min(side, Math.round(w * scale))), height: Math.max(1, Math.min(side, Math.round(h * scale))) };
 }
+/** {@link pictureFit} for a tile. */
+export const thumbFit = (w: number, h: number): { width: number; height: number } => pictureFit(w, h, "tile");
+
+/** Is `n` a side a picture of `kind` may have: a whole number from 1 to the kind's longest. */
+export const isPictureSide = (n: unknown, kind: PictureKind): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= PICTURE_BOUNDS[kind].side;
 
 /** A WebP data URL with clean base64 and its decoded size: the one shape a drawn picture may take. */
 const WEBP_URL = /^data:image\/webp;base64,([A-Za-z0-9+/]*={0,2})$/;
 
 /**
- * Is `image` a picture this command may answer: a WebP data URL with clean base64, at most `THUMB_MAX_BYTES` decoded.
+ * Is `image` a picture of `kind` that a command may answer: a WebP data URL with clean base64, within the kind's bytes.
  * @param image what the drawing answered
+ * @param kind which picture was asked for
  */
-export function isThumbImage(image: unknown): image is string {
-    if (typeof image !== "string" || image.length > 64 * 1024 + 64) return false;
+export function isPictureImage(image: unknown, kind: PictureKind): image is string {
+    const { maxBytes } = PICTURE_BOUNDS[kind];
+    if (typeof image !== "string" || image.length > Math.ceil(maxBytes / 3) * 4 + 64) return false;
     const m = WEBP_URL.exec(image);
     if (!m || m[1].length % 4 !== 0) return false;
     const b64 = m[1];
     const bytes = (b64.length * 3) / 4 - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
-    return bytes > 0 && bytes <= THUMB_MAX_BYTES;
+    return bytes > 0 && bytes <= maxBytes;
 }
+/** {@link isPictureImage} for a tile. */
+export const isThumbImage = (image: unknown): image is string => isPictureImage(image, "tile");
 
-/** What the drawing is asked: the file's bytes (transferred) and the size to draw them at. */
-export interface ThumbDrawRequest { bytes: ArrayBuffer; width: number; height: number }
+/** What the drawing is asked: the file's bytes (transferred), the size to draw them at, and which picture it is (a tile
+ *  when absent), which names the bounds and the queue. */
+export interface ThumbDrawRequest { bytes: ArrayBuffer; width: number; height: number; kind?: PictureKind }
 /** What the drawing answers: the picture, or why there is none. */
 export type ThumbDrawn = { image: string; width: number; height: number } | { refused: "busy" | "timeout" | "error" };
 
@@ -154,6 +179,16 @@ async function readInto(ch: FilesChannel, fd: number, dest: Uint8Array, position
  * @returns `thumbnail`, which answers one request
  */
 export function filesThumbServer(deps: FilesThumbDeps) {
+    return { thumbnail: filesPictureServer(deps, "tile").picture };
+}
+
+/**
+ * The server for one kind of picture of a file, over the one ranged reader.
+ * @param deps the channel opener and the drawing
+ * @param kind which picture this server answers; its bounds are the kind's, never a request's
+ * @returns `picture`, which answers one request
+ */
+export function filesPictureServer(deps: FilesThumbDeps, kind: PictureKind) {
     // Requests past the drawing's queue plus the one in flight are refused before a channel opens, so at most that many
     // file buffers (each up to THUMB_SOURCE_MAX) are held at once, however many tiles a grid asks for.
     let admitted = 0;   // state: plumbing, requests between admission and answer
@@ -163,7 +198,7 @@ export function filesThumbServer(deps: FilesThumbDeps) {
          * @param session the session's hash, as the worker resolved it
          * @param path the file, session-relative (`agent/plot.png`, `attached/<handle>/photo.jpg`)
          */
-        async thumbnail(session: unknown, path: unknown): Promise<FilesThumbAnswer> {
+        async picture(session: unknown, path: unknown): Promise<FilesThumbAnswer> {
             if (typeof session !== "string" || !session) return { fail: "unavailable", message: THUMB_SENTENCE.unavailable };
             if (!isFilePath(path)) return { fail: "invalid", message: THUMB_SENTENCE.path };
             if (admitted > THUMB_QUEUE_MAX) return { fail: "unavailable", message: THUMB_SENTENCE.busy };
@@ -215,16 +250,15 @@ export function filesThumbServer(deps: FilesThumbDeps) {
             // A JPEG whose EXIF turns it a quarter turn is decoded upright, so the box is fitted to the turned size.
             const turned = header.orientation !== undefined && header.orientation >= 5;
             const shown = turned ? { width: header.height, height: header.width } : { width: header.width, height: header.height };
-            const fit = thumbFit(shown.width, shown.height);
+            const fit = pictureFit(shown.width, shown.height, kind);
             let drawn: ThumbDrawn;
-            try { drawn = await deps.draw({ bytes, ...fit }); } catch { return { fail: "failed", message: THUMB_SENTENCE.notDrawn }; }
+            try { drawn = await deps.draw({ bytes, ...fit, ...(kind === "tile" ? {} : { kind }) }); } catch { return { fail: "failed", message: THUMB_SENTENCE.notDrawn }; }
             if ("refused" in drawn) {
                 if (drawn.refused === "busy") return { fail: "unavailable", message: THUMB_SENTENCE.busy };
                 return { fail: "failed", message: drawn.refused === "timeout" ? THUMB_SENTENCE.tooLong : THUMB_SENTENCE.notDrawn };
             }
             // Checked again here, whatever the drawing said: the side, and the image's shape and bytes.
-            if (!isThumbImage(drawn.image) || !Number.isInteger(drawn.width) || !Number.isInteger(drawn.height)
-                || drawn.width < 1 || drawn.height < 1 || drawn.width > THUMB_SIDE || drawn.height > THUMB_SIDE) {
+            if (!isPictureImage(drawn.image, kind) || !isPictureSide(drawn.width, kind) || !isPictureSide(drawn.height, kind)) {
                 return { fail: "failed", message: THUMB_SENTENCE.notDrawn };
             }
             return { ok: {

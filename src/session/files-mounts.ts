@@ -8,7 +8,7 @@ import { isBinary } from "./cell-edits";
 import { MOUNT_SENTENCE } from "./files-mount-say";
 import { PREVIEW_SENTENCE } from "./files-preview";
 import { PREVIEW_QUEUE_MAX, PREVIEW_READ_TIMEOUT_MS, isZip } from "./files-preview-serve";
-import { THUMB_HEAD_BYTES, THUMB_PIXELS_MAX, THUMB_SENTENCE, THUMB_SIDE, THUMB_SOURCE_MAX, isThumbImage, thumbFit, tooLargeBytes, tooLargePixels, type ThumbDrawRequest, type ThumbDrawn } from "./files-thumb-serve";
+import { THUMB_HEAD_BYTES, THUMB_PIXELS_MAX, THUMB_SENTENCE, THUMB_SOURCE_MAX, isPictureImage, isPictureSide, pictureFit, tooLargeBytes, tooLargePixels, type PictureKind, type ThumbDrawRequest, type ThumbDrawn } from "./files-thumb-serve";
 import { imageHeader } from "./image-header";
 import type { FileListEntry, FilePreview, FileThumbnail, FilesListing, FilesMountRoot, SheetPreview } from "./session-host";
 import { XLSX_BOUNDS, type XlsxReply } from "./xlsx-wire";
@@ -246,6 +246,20 @@ export class PanelMounts {
             if (seen.size >= MOUNT_THUMBS_PER_PAGE) return { fail: "unavailable", message: MOUNT_SENTENCE.pageFull };
             seen.add(path);
         }
+        return this.picture(rec, path, "tile");
+    }
+
+    /** The file viewer's picture of one file of a root, by token (`files.image`): one file a person opened, so it takes
+     *  no place of a listing page's thumbnails. */
+    async image(hash: string, token: string, path: string): Promise<MountAnswer<FileThumbnail>> {
+        const rec = this.find(hash, token);
+        if (!rec) return { fail: "invalid", message: MOUNT_SENTENCE.unknown };
+        if (throughGit(path)) return { fail: "forbidden", message: MOUNT_SENTENCE.protected };
+        return this.picture(rec, path, "image");
+    }
+
+    /** One file of a root drawn as `kind`, judged, bounded and checked as the shelf's server does (files-thumb-serve.ts). */
+    private picture(rec: Rec, path: string, kind: PictureKind): Promise<MountAnswer<FileThumbnail>> {
         return this.answer(rec, () => this.gate.run(async () => {
             const { basis, size, mount } = await this.judged(rec, path, THUMB_SOURCE_MAX, (n) => tooLargeBytes(n));
             const headLen = Math.min(size, THUMB_HEAD_BYTES);
@@ -260,12 +274,12 @@ export class PanelMounts {
             const turned = header!.orientation !== undefined && header!.orientation >= 5;
             const shown = turned ? { width: header!.height, height: header!.width } : { width: header!.width, height: header!.height };
             let drawn: ThumbDrawn | undefined;
-            try { drawn = await this.deps.draw({ bytes: got === size ? all.buffer : all.buffer.slice(0, got), ...thumbFit(shown.width, shown.height) }); }
+            try { drawn = await this.deps.draw({ bytes: got === size ? all.buffer : all.buffer.slice(0, got), ...pictureFit(shown.width, shown.height, kind), ...(kind === "tile" ? {} : { kind }) }); }
             catch { refuse("failed", THUMB_SENTENCE.notDrawn); }
             if (!drawn || typeof drawn !== "object") refuse("failed", THUMB_SENTENCE.notDrawn);
             if ("refused" in drawn!) refuse(drawn.refused === "busy" ? "unavailable" : "failed", drawn.refused === "busy" ? THUMB_SENTENCE.busy : drawn.refused === "timeout" ? THUMB_SENTENCE.tooLong : THUMB_SENTENCE.notDrawn);
             const d = drawn as { image: string; width: number; height: number };
-            if (!isThumbImage(d.image) || !Number.isInteger(d.width) || !Number.isInteger(d.height) || d.width < 1 || d.height < 1 || d.width > THUMB_SIDE || d.height > THUMB_SIDE) refuse("failed", THUMB_SENTENCE.notDrawn);
+            if (!isPictureImage(d.image, kind) || !isPictureSide(d.width, kind) || !isPictureSide(d.height, kind)) refuse("failed", THUMB_SENTENCE.notDrawn);
             return { ok: { image: d.image, width: d.width, height: d.height, source: { width: shown.width, height: shown.height, format: header!.format }, size, mtimeMs: hostMtimeMs(basis.mtimeNs) } };
         }));
     }

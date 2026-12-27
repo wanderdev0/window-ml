@@ -192,6 +192,8 @@ export interface CommandDeps {
     /** a small picture of one image file of a session's `/files/`, drawn in the offscreen document
      *  (files-thumb-serve.ts); the command's own failure with its fixed sentence, or the picture */
     thumbnailFile?(hash: string, path: string): Promise<FilesThumbAnswer>;
+    /** The file viewer's picture of one image file (`files.image`); absent, the command is `unsupported`. */
+    imageFile?(hash: string, path: string): Promise<FilesThumbAnswer>;
     /** the read-only panel mounts over the `ml.sh` roots (files-mounts.ts): a `files.list`, `files.thumbnail` or
      *  `files.preview` naming a root's token goes here, and a person's roots listing gets its `mounts` from it */
     panelMounts?: PanelMounts;
@@ -1133,6 +1135,25 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             return fail(refused.fail, refused.message);
         },
 
+        "files.image": async (c, from) => {
+            // As `files.preview`: a hub device is refused before anything is looked up or read. No size is taken from the
+            // command, and a field it does not know is not read. PRIVACY MODE does not cover it (REPLY_IMAGES.md).
+            if (from.via !== "this browser") return fail("unsupported", PREVIEW_SENTENCE.hub);
+            const s = session(c);
+            if (s.error) return s.error;
+            const mount = c.mount === "files" ? undefined : c.mount;
+            if (mount !== undefined && (!personOf(from) || !deps.panelMounts || typeof mount !== "string")) return fail("invalid", MOUNT_SENTENCE.unknown);
+            if (mount === undefined && !deps.imageFile) return fail("unsupported", THUMB_SENTENCE.noRuntime);
+            if (!isFilePath(c.path)) return fail("invalid", THUMB_SENTENCE.path);
+            let r: FilesThumbAnswer;
+            try { r = mount === undefined ? await deps.imageFile!(s.id.hash, c.path) : await deps.panelMounts!.image(s.id.hash, mount, c.path) as FilesThumbAnswer; }
+            catch { return fail("unavailable", THUMB_SENTENCE.unavailable); }
+            if (!r || typeof r !== "object") return fail("unavailable", THUMB_SENTENCE.unavailable);
+            if ("ok" in r) return ok(r.ok);
+            if (mount !== undefined) return fail(r.fail, r.message);
+            const no = thumbRefusal(r.fail, r.message);
+            return fail(no.fail, no.message);
+        },
         "files.preview": async (c, from) => {
             // A hub device is never shown a file's bytes: the sender decides, never a field of the command, and it is
             // refused before anything is looked up or read (FILE_ATTACHMENTS.md, "The preview").

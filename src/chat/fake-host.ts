@@ -488,9 +488,9 @@ export class FakeHost implements SessionHost {
         this.inject(key, m);
     }
 
-    /** `files.thumbnail`: a small PNG drawn from the file's name, with the refusals the real command gives for a hidden file,
+    /** `files.thumbnail` and, larger, `files.image`: a small PNG drawn from the file's name, with the refusals the real command gives for a hidden file,
      *  a folder, a missing path and a kind it draws nothing for. */
-    private thumbnail(key: SessionKey | undefined, c: Extract<Command, { type: "files.thumbnail" }>): CommandResult<"files.thumbnail"> {
+    private thumbnail(key: SessionKey | undefined, c: Extract<Command, { type: "files.thumbnail" | "files.image" }>): CommandResult<"files.thumbnail"> {
         const bad = (code: "invalid" | "not-found" | "unsupported" | "forbidden", message: string) => ({ ok: false as const, error: { code, message } });
         if (!this.filesThumbnails) return bad("unsupported", "this runtime draws no thumbnails");
         const from = this.treeOf(key, c.mount);
@@ -516,10 +516,11 @@ export class FakeHost implements SessionHost {
         for (const ch of node.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
         const hue = (n: number): [number, number, number] => [90 + ((h >> n) & 127), 110 + ((h >> (n + 3)) & 105), 130 + ((h >> (n + 5)) & 100)];
         const landscape = (h & 1) === 0;
-        const w = landscape ? 96 : 54, ht = landscape ? 54 : 96;
+        const big = c.type === "files.image" ? 2.5 : 1;
+        const w = (landscape ? 96 : 54) * big, ht = (landscape ? 54 : 96) * big;
         return { ok: true, data: {
             image: fakePng(w, ht, hue(0), hue(8)), width: w, height: ht,
-            source: { width: w * 42, height: ht * 42, format: "png" }, size: node.size ?? 0, mtimeMs: node.mtimeMs ?? DEMO_MTIME,
+            source: { width: w / big * 42, height: ht / big * 42, format: "png" }, size: node.size ?? 0, mtimeMs: node.mtimeMs ?? DEMO_MTIME,
         } };
     }
 
@@ -860,6 +861,7 @@ export class FakeHost implements SessionHost {
                 if (!caps.manageFiles) return fail("unsupported", MANAGE_SENTENCE.noRuntime);
                 return this.manageFiles(key!, c);
             case "files.thumbnail":
+            case "files.image":
                 return this.thumbnail(key, c);
             case "files.preview":
                 return this.preview(key, c);

@@ -57,7 +57,8 @@ import { RangedReader } from "./session/ranged-reader";
 import { AgentFiles } from "./session/agent-files";
 import { fsServer } from "./session/fs-serve";
 import { filesListServer, notifyingCommits } from "./session/files-list-serve";
-import { THUMB_SIDE, THUMB_SOURCE_MAX, filesThumbServer, type ThumbDrawn } from "./session/files-thumb-serve";
+import { THUMB_SOURCE_MAX, filesThumbServer, isPictureSide, type PictureKind, type ThumbDrawn } from "./session/files-thumb-serve";
+import { filesImageServer } from "./session/files-image-serve";
 import { filesPreviewServer } from "./session/files-preview-serve";
 import { mountBookServer } from "./session/mount-book-serve";
 import { createXlsxHost } from "./session/xlsx-host";
@@ -142,17 +143,22 @@ const filesThumb = filesThumbServer({
     open: () => filesReader.openChannel("files", { formsOnce: true }),
     draw: (req) => imageWorkers.draw(req),
 });
+// files.image (files-image-serve.ts): the same file read, drawn at the file viewer's size in the same worker, in its own line.
+const filesImage = filesImageServer({
+    open: () => filesReader.openChannel("files", { formsOnce: true }),
+    draw: (req) => imageWorkers.drawImage(req),
+});
 /**
- * Draw a folder-on-disk file's thumbnail from bytes the worker read from the host (files-mounts.ts), in the same image
+ * Draw a folder-on-disk file's picture from bytes the worker read from the host (files-mounts.ts), in the same image
  * worker as a shelf file's: the request is checked again here, and anything off its shape is refused undrawn.
  * @param msg `{ bytes: base64, width, height }`
+ * @param kind which picture the message's TYPE asked for; its bounds are the kind's, whatever the message holds
  */
-async function drawSent(msg: { bytes?: unknown; width?: unknown; height?: unknown }): Promise<ThumbDrawn> {
-    const side = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= THUMB_SIDE;
-    if (typeof msg.bytes !== "string" || !side(msg.width) || !side(msg.height)) return { refused: "error" };
+async function drawSent(msg: { bytes?: unknown; width?: unknown; height?: unknown }, kind: PictureKind): Promise<ThumbDrawn> {
+    if (typeof msg.bytes !== "string" || !isPictureSide(msg.width, kind) || !isPictureSide(msg.height, kind)) return { refused: "error" };
     const bytes = b64ToBytes(msg.bytes);
     if (!bytes || bytes.length > THUMB_SOURCE_MAX) return { refused: "error" };
-    try { return await imageWorkers.draw({ bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, width: msg.width, height: msg.height }); }
+    try { return await (kind === "image" ? imageWorkers.drawImage : imageWorkers.draw)({ bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, width: msg.width, height: msg.height }); }
     catch { return { refused: "error" }; }
 }
 
@@ -186,7 +192,9 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type === "FS_END") fsChannels.end(msg.key);
     if (msg?.type === "FILES_LIST") { void filesList.list(msg.session, msg.path, { cursor: msg.cursor, limit: msg.limit, detail: msg.detail === true }).then(sendResponse); return true; }
     if (msg?.type === "FILES_THUMB") { void filesThumb.thumbnail(msg.session, msg.path).then(sendResponse); return true; }
-    if (msg?.type === "FILES_THUMB_DRAW") { void drawSent(msg).then(sendResponse); return true; }
+    if (msg?.type === "FILES_THUMB_DRAW") { void drawSent(msg, "tile").then(sendResponse); return true; }
+    if (msg?.type === "FILES_IMAGE") { void filesImage.image(msg.session, msg.path).then(sendResponse); return true; }
+    if (msg?.type === "FILES_IMAGE_DRAW") { void drawSent(msg, "image").then(sendResponse); return true; }
     if (msg?.type === "FILES_DELETE") { void filesManage.remove(msg.session, msg.path).then(sendResponse); return true; }
     if (msg?.type === "FILES_RENAME") { void filesManage.rename(msg.session, msg.from, msg.to).then(sendResponse); return true; }
     if (msg?.type === "FILES_READ") { void filesRead.read(msg.session, msg.path, msg.offset, msg.length, msg.version).then(sendResponse); return true; }

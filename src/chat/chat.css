@@ -1255,6 +1255,8 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-preview-note { margin: 4px 2px; color: var(--fg-dim); overflow-wrap: anywhere; }
 .chat-preview-lines { margin: 0; white-space: pre; font-family: var(--mono); }
 .chat-preview-rendered { overflow: auto; }
+/* An image file in the overlay: the picture the runtime drew, whole on screen, never enlarged. */
+.chat-preview-image { display: block; max-width: 100%; height: auto; max-height: calc(100vh - 150px); width: auto; margin: 0 auto; border-radius: 4px; }
 .chat-preview-seg { background: var(--bg); }
 .chat-preview-seg .chat-seg-opt, .chat-preview-segroom .chat-seg-opt { display: inline-flex; align-items: center; padding: 6px 10px; }
 .chat-preview-segroom { visibility: hidden; }
