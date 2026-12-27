@@ -116,8 +116,10 @@ d = {k: "TRAP"}
 i = 1
 await ml.sh.run([d[i], ran.clear()])
 await ml.sh.run([len(ran), sorted(ran)])`);
+    const vals = sent[0].site?.values ?? [];
     assert.deepEqual(subscriptNames(sent[0]), [], "no value shown for the subscript");
-    assert.equal(JSON.stringify(sent[0].site?.values ?? []).includes("TRAP"), false, "no text of the key's own answer");
+    assert.equal(JSON.stringify(vals.filter((v) => v.name.includes("["))).includes("TRAP"), false, "no text of the key's own answer in a subscript value");
+    assert.equal(vals.some((v) => v.name === "d"), true, "the container itself still shows under its name");
     assert.equal(ranAfter(sent), 0, `no __hash__ or __eq__ of the key ran to read it: ${JSON.stringify(sent.at(-1).args[0][1])}`);
 });
 
@@ -143,8 +145,10 @@ test("S5: a bool index shows nothing for the subscript", { skip: skipPy, timeout
 i = True
 f = False
 await ml.sh.run([a[i], a[f]])`);
+    const vals = sent[0].site?.values ?? [];
     assert.deepEqual(subscriptNames(sent[0]), [], "no value shown for the subscript");
-    assert.equal(JSON.stringify(sent[0].site?.values ?? []).includes("31337"), false, "nor the entry a bool index picks");
+    assert.equal(JSON.stringify(vals.filter((v) => v.name.includes("["))).includes("31337"), false, "nor the entry a bool index picks in a subscript value");
+    assert.equal(vals.some((v) => v.name === "a"), true, "the container itself still shows under its name");
 });
 
 // guards: a name rebound to a proxy after it held an exact list shows nothing for the subscript, and the proxy's code runs none to read it.
