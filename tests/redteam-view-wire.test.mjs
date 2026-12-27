@@ -186,7 +186,7 @@ test("a cell that was stopped leaves no view and takes no name: its compile befo
     let a, after;
     const steps = [];
     const evs = [];
-    await cellRun(async (compile, { handle, bg }) => {
+    const r = await cellRun(async (compile, { handle, bg }) => {
         a = await compile(TPL, handle, { name: "stopped-name" });
         const runId = bg.context.__mlRunStateForTest().controllers[0];
         await bg.send({ type: "CANCEL_RUN", payload: { runId } }, EXT);
@@ -200,7 +200,12 @@ test("a cell that was stopped leaves no view and takes no name: its compile befo
     assert.equal(after?.error?.code, "Denied", "a compile after the Stop was answered");
     const result = evs.find((e) => e.kind === "agent-result");
     assert.equal(result?.cancelled, true, "the run was not marked cancelled");
-    assert.deepEqual(steps, [], "the stopped cell's step came to an end");
+    // Since #2962 a call Stop landed on ends once, marked `stoppedMidCall` and saying it was cancelled; it carries no
+    // views: the compile before the Stop made a view, and that record must not reach the ended step.
+    assert.equal(steps.length, 1, "the stopped cell's step does not end once");
+    assert.equal(steps[0].stoppedMidCall, true, "the ended step does not say Stop landed on it");
+    assert.equal(steps[0].views, undefined, "the stopped cell's compile reached the ended step's views");
+    assert.deepEqual(viewsOf(r), [], "the stopped cell left a view on its step");
     for (const text of ["stopped-name", "later-name", a.value.view]) assert.ok(!JSON.stringify(evs).includes(text), `${text} reached the run's events`);
 });
 
