@@ -273,7 +273,8 @@ tab id gets a row here.
 - **Run model, four:** `runModels`, `bgRuns.p.model`, the snapshot's `p.model`, `SessionSummary.model` (keeps the start
   model).
 - **The event stream, five:** `runReplayBuffer`, the DevTools `debugBuffer`, the session index ring, the session store,
-  the hub publication. Each has its own cap and clearing rule.
+  the hub publication. Each has its own cap and clearing rule. A session the person deletes leaves all of them
+  (`forgetReplay`, `forgetInRings`); a page's own events stay readable by that page's `ml.__events()` alone.
 - **Approvals:** the real gates (`pendingApprovals`) against the derived `Indexed.gates` and
   `SessionSummary.pendingApprovals`, which diverge after a worker eviction.
 - **Page:** `tabPageUrl` against `p.pageUrl` against `SessionSummary.page`.

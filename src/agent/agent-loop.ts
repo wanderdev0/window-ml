@@ -42,8 +42,9 @@ import { WORKER_BUILTINS } from "../tools/tool-registry";
 import { tableLiterals } from "../python/table-literals";
 import { readRecords } from "../table/records-table";
 import { withoutModelNotes } from "../sidebar/transcript/model-notes";
-import { shownCounts, type RedactionCut } from "../secret-registry";
+import { REGISTRY_FORM_MAX, shownCounts, type RedactionCut } from "../secret-registry";
 import { CRASH_SUMMARY } from "./crash-summary";
+import { STOPPED_SURVEY } from "./cut-call";
 
 export type Approval = "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled";
 /** What the loop knows about a tool besides running it: its name, whether it asks first, and where it runs. */
@@ -185,13 +186,17 @@ export interface AgentLoopDeps {
      *  changed (ToolRunResult.scrubbed), so the host writes one record for the call however many scrubs cut. */
     forModel?(name: string, result: string, inner?: RedactionCut[], innerScrub?: ToolRunResult["scrubbed"]): Promise<string | { text: string; redactions?: RedactionCut[] }>;
     /** The same crossing for text that cannot wait for it: a live output's view (`live`: a tail that begins a secret
-     *  is held back), and the lines the loop appends after `forModel` (the `@tool:` line, the cut line, the budget
+     *  is held back; `printed` is what the view was cut from, so the mask reads it before the cut), and the lines the loop appends after `forModel` (the `@tool:` line, the cut line, the budget
      *  line). Synchronous: it runs on every delta. Omitted → the text unchanged. */
-    scrubText?(text: string, live: boolean): string;
+    scrubText?(text: string, live: boolean, printed?: PrintedOutput): string;
     /** The same crossing for what the run stores or shows beside the result: the tool's Out render (the sidebar and
      *  both exports draw it) and so a pointer's fuller capture, which a later `@tool:` read hands a script or the
      *  model. Omitted → unchanged. */
     scrubStored?<T>(value: T): Promise<T>;
+    /** The lines a call Stop landed on had printed, as its finished step may keep them: cut so that no value is split, and
+     *  masked as a finished result is. Undefined keeps none (the run's tab is covered, or the secrets cannot be read).
+     *  Omitted → the live view's text as it was. */
+    keepOutput?(printed: PrintedOutput): Promise<string | undefined>;
     /** What an `exec` or `python_exec` cell did (docs/spec/CELL_FACTS.md), asked once the step's approval and result are
      *  final and carried on its DONE event. Recorded beside the step, never read by a decision and never shown to the
      *  model. Omitted (a loop with no recorder outside the cell's realm, the page's) → the step has none: unknown. */
@@ -480,16 +485,36 @@ export interface LiveOutput {
     discard(): void;
 }
 
+/** How many characters that left the fan's window it still holds, read only by the mask of a call's output: as
+ *  long as the longest form of a registered value. */
+const STREAM_BEFORE = REGISTRY_FORM_MAX;
+
+/** What a call has printed so far, unmasked, as its live view is cut ({@link AgentLoopDeps.scrubText}, {@link AgentLoopDeps.keepOutput}). */
+export interface PrintedOutput {
+    /** the first characters, kept whole up to the head's size */
+    head: string;
+    /** the latest characters: those the view showed, after some from before them */
+    tail: string;
+    /** how many characters of `tail` the view showed; the ones before them are for the mask alone */
+    room: number;
+    /** how many characters lie between `head` and `tail`, not held; 0 when the two meet */
+    missing: number;
+    /** how many characters were printed */
+    total: number;
+}
+
 /** Build the per-tool-call streaming fan (or null when streaming is off). `push` accumulates + throttled-emits
  *  the running output; `done` stops any pending trailing emit (the DONE supersedes it); `discard` empties it and,
  *  if anything had been shown, emits the empty output, which the reducer reads as "nothing streamed". `head` is how
  *  much of the START to keep once the output passes the cap ({@link panelHead} of the call's model cut); the rest of
  *  the cap holds the latest output. */
-function makeStreamFan(on: boolean | undefined, emit: (out: string, marks: [number, number][]) => void, head = 0): (LiveOutput & { done: () => void }) | null {
+function makeStreamFan(on: boolean | undefined, emit: (out: string, marks: [number, number][]) => void, head = 0): (LiveOutput & { done: () => void; printed: () => { parts: PrintedOutput; text: string; marks: [number, number][] } | null }) | null {
     if (!on) return null;
     const h = Math.max(0, Math.min(head, STREAM_OUTPUT_CAP)), room = STREAM_OUTPUT_CAP - h;
     // `start` is the kept head; `win` the last `room` characters after it, at absolute offset `winAt`; `prevNl` says
     // whether the character before `win` is a newline. `total` is everything pushed.
+    // `before` is what left the window last, up to {@link STREAM_BEFORE} characters: never shown.
+    let before = "";
     let start = "", win = "", winAt = h, prevNl = h === 0, total = 0, last = 0, timer: ReturnType<typeof setTimeout> | null = null;
     // After `done` nothing changes the view: a call Stop landed on can still print, or be refused and discard, after
     // its DONE was emitted (agent-loop's `orStopped`), and the DONE is the step's last word.
@@ -518,7 +543,7 @@ function makeStreamFan(on: boolean | undefined, emit: (out: string, marks: [numb
             // first cap whole, so the head is already full; what it skipped never arrived, so the window cannot hold
             // it, and `text` starts the window afresh.
             if (skipped) {
-                total += skipped; winAt += win.length + skipped; win = ""; prevNl = false;
+                total += skipped; winAt += win.length + skipped; win = ""; before = ""; prevNl = false;
                 const behind = marks.filter(([o]) => o >= h && o < winAt);
                 if (behind.length > 1) { const keep = behind[behind.length - 1]; marks = marks.filter((m) => m[0] < h || m[0] >= winAt || m === keep); }
             }
@@ -537,6 +562,7 @@ function makeStreamFan(on: boolean | undefined, emit: (out: string, marks: [numb
                 if (win.length > room) {
                     const cut = win.length - room;
                     prevNl = win[cut - 1] === "\n";
+                    before = (before + win.slice(0, cut)).slice(-STREAM_BEFORE);
                     win = win.slice(cut); winAt += cut;
                     // Bounded: drop the marks the window has left behind, but the latest of them, which may still
                     // stamp the tail's first line.
@@ -548,11 +574,16 @@ function makeStreamFan(on: boolean | undefined, emit: (out: string, marks: [numb
             else if (!timer) timer = setTimeout(() => { timer = null; send(); }, STREAM_EMIT_MS);                    // trailing, coalesced
         },
         done(): void { closed = true; if (timer) { clearTimeout(timer); timer = null; } },   // the DONE result supersedes the live view
+        printed() {
+            if (!total) return null;
+            const [text, m] = view();
+            return { parts: { head: start, tail: before + win, room: win.length, missing: Math.max(0, winAt - before.length - start.length), total }, text, marks: m };
+        },
         discard(): void {
             if (closed) return;
             if (timer) { clearTimeout(timer); timer = null; }
             const shown = last > 0;
-            start = ""; win = ""; winAt = h; prevNl = h === 0; total = 0; last = 0; marks = [];
+            start = ""; win = ""; before = ""; winAt = h; prevNl = h === 0; total = 0; last = 0; marks = [];
             if (shown) emit("", []);
         },
     };
@@ -568,8 +599,6 @@ const CANCELLED_RESULT = "The user cancelled the run. Stop here and wait for the
 /** A call Stop landed on while it RAN, which the loop no longer waits for. Its host may not be able to stop it (an
  *  approved exec is the page's own JavaScript), so this never says it stopped. */
 const STOPPED_RUNNING = "Error: the user cancelled the run while this call was running, so its result was not waited for; it may not have stopped. Stop here and wait for their next instructions — do not retry this call.";
-/** A read-only survey Stop landed on: the interpreter is not resumed again (readonly-exec.md), so this one did stop. */
-const STOPPED_SURVEY = "Error: the user cancelled the run while this survey was running, and it was stopped. Stop here and wait for their next instructions — do not retry this call.";
 /** {@link orStopped}'s answer when the run's signal aborted first. */
 const STOPPED: unique symbol = Symbol("stopped");
 
@@ -1186,7 +1215,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // streamOutput } so the reducer patches the pending row additively; the DONE below supersedes it.
             // Its head is the model's cut, for a tool that has one, so the part the model read stays in view.
             const cut = call.name === "exec" || call.name === "python_exec" ? resolveOutputCap(call.name, args.maxChars, args.maxCharsReason).cap : 0;
-            const fan = makeStreamFan(opts.stream, (out, marks) => deps.emit?.({ step, seq: s, streamOutput: deps.scrubText ? deps.scrubText(out, true) : out, streamMarks: marks }), panelHead(cut));
+            const fan = makeStreamFan(opts.stream, (out, marks) => deps.emit?.({ step, seq: s, streamOutput: deps.scrubText ? deps.scrubText(out, true, fan?.printed()?.parts) : out, streamMarks: marks }), panelHead(cut));
             let result: string, approval: Approval | undefined;
             let tr: ToolRunResult | undefined;   // the full result — its render slots ride the DONE emit
             threwWhole = false;
@@ -1529,7 +1558,16 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             if (deps.cellFacts && (call.name === "exec" || call.name === "python_exec")) {
                 try { cell = await deps.cellFacts(call.name, s, approval); } catch { cell = undefined; }
             }
-            deps.emit?.({ step, seq: s, tool: call.name, arguments: args, result, ...(tokenId ? { token: tokenId } : {}), ...(forModel !== result ? { modelResult: forModel } : {}), approval, renderIn: renderInWithDiff, renderOut: tr?.renderOut, feedback: tr?.feedback, elements: tr?.elements, reused: tr?.reused, ...(lastToolMs != null ? { toolMs: lastToolMs } : {}), ...(lastApproveMs != null ? { approveMs: lastApproveMs } : {}), ...(lastDispatchMs ? { dispatchMs: lastDispatchMs } : {}), ...(tr?.remoteMs ? { remoteMs: tr.remoteMs } : {}), ...(tr?.shCalls?.length ? { shCalls: tr.shCalls } : {}), ...(tr?.shRefused?.length ? { shRefused: tr.shRefused, ...(tr.shRefusedMore ? { shRefusedMore: tr.shRefusedMore } : {}) } : {}), ...(redactions ? { redactions } : {}), ...(tr?.strippedInside ? { strippedInside: tr.strippedInside } : {}), ...(tr?.edits ? { edits: tr.edits } : {}), ...(cell ? { cell } : {}), ...(tr?.views?.length ? { views: tr.views } : {}), ...(viewCopy !== undefined ? { viewCopy } : {}), ...(viewCopyChars !== undefined ? { viewCopyChars } : {}) });   // DONE (patches the START)
+            // The printed lines of a call Stop landed on stay on its step: no result came to replace them.
+            let kept: { streamOutput?: string; streamMarks?: [number, number][] } | undefined;
+            const printed = stoppedMidCall ? fan?.printed() : undefined;
+            if (printed) {
+                let text: string | undefined = printed.text;
+                try { if (deps.keepOutput) text = await deps.keepOutput(printed.parts); } catch { text = undefined; }
+                // The marks are offsets into the view's own text, so they go with that text only.
+                if (text) kept = { streamOutput: text, streamMarks: text === printed.text ? printed.marks : [] };
+            }
+            deps.emit?.({ step, seq: s, ...(stoppedMidCall ? { stoppedMidCall: true as const, ...kept } : {}), tool: call.name, arguments: args, result, ...(tokenId ? { token: tokenId } : {}), ...(forModel !== result ? { modelResult: forModel } : {}), approval, renderIn: renderInWithDiff, renderOut: tr?.renderOut, feedback: tr?.feedback, elements: tr?.elements, reused: tr?.reused, ...(lastToolMs != null ? { toolMs: lastToolMs } : {}), ...(lastApproveMs != null ? { approveMs: lastApproveMs } : {}), ...(lastDispatchMs ? { dispatchMs: lastDispatchMs } : {}), ...(tr?.remoteMs ? { remoteMs: tr.remoteMs } : {}), ...(tr?.shCalls?.length ? { shCalls: tr.shCalls } : {}), ...(tr?.shRefused?.length ? { shRefused: tr.shRefused, ...(tr.shRefusedMore ? { shRefusedMore: tr.shRefusedMore } : {}) } : {}), ...(redactions ? { redactions } : {}), ...(tr?.strippedInside ? { strippedInside: tr.strippedInside } : {}), ...(tr?.edits ? { edits: tr.edits } : {}), ...(cell ? { cell } : {}), ...(tr?.views?.length ? { views: tr.views } : {}), ...(viewCopy !== undefined ? { viewCopy } : {}), ...(viewCopyChars !== undefined ? { viewCopyChars } : {}) });   // DONE (patches the START)
             pushed(() => deps.pushToolResult(messages, call, forModel), { seq: s, tool: call.name, truncated: cutBeforeModel(tr?.renderOut) });
             if (crashedNow) crashNote = crashedNow;
             if (tr?.image) pendingImages.push({ image: tr.image, label: tr.imageLabel || "screenshot" });

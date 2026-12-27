@@ -4,6 +4,7 @@
 // So a step that is still open for the person who has just decided it, or that is only just now being asked about, must not be
 // grouped under them: an approved code step stays open to run and then folds by itself, and a step is `pending` a beat before the
 // event that makes it ask for approval. Grouping on that beat put the whole turn into a group for one render and took it out again.
+// A step the person opened by hand while it stood alone is left out for good (`noteOpenedByPerson`).
 
 import type { AgentStep } from "../store";
 import { stepNeedsPerson } from "../step-needs-person";
@@ -17,6 +18,18 @@ export const GROUP_AFTER_MS = 1600;
 const seen = new Map<string, { run: boolean; gated: boolean; at: number; streamed: boolean }>();
 // state: ui — the turns (`hash:step`) whose calls were drawn as they were written: a live cell stands in for the step through its first beat
 const streamed = new Set<string>();
+
+// state: ui — the calls (`hash:seq`) the person opened or closed by hand while they stood outside every group
+const byHand = new Set<string>();
+
+/**
+ * Notes that the person opened (or closed) call `seq` of run `hash` while it was outside every group. It is never grouped
+ * after that: grouping would build it again, closed, somewhere else, under the person reading it. Schedules no redraw.
+ */
+export function noteOpenedByPerson(hash: string, seq: number): void {
+    if (byHand.size >= 2000) byHand.clear();
+    byHand.add(`${hash}:${seq}`);
+}
 
 /** Notes that turn `step` of run `hash` was streamed, so its steps wait out their first beat behind the cell that is still drawn for them. */
 export function noteStreamed(hash: string, step: number): void {
@@ -55,9 +68,10 @@ export function settlesIn(key: string, st: AgentStep, now = Date.now()): number 
     return need === Infinity ? 0 : Math.max(0, was.at + need - now);
 }
 
-/** Whether `st` of run `hash` has to be left out of a group for now. A step that waits for a person is out already; this is for the beats around it. */
+/** Whether `st` of run `hash` has to be left out of a group. A step that waits for a person is out already; this is for the beats around it, and for a step the person opened. */
 export function isSettling(hash: string, st: AgentStep, now = Date.now()): boolean {
     if (st.seq == null) return false;
+    if (byHand.has(`${hash}:${st.seq}`)) return true;   // for good: `settlesIn` says nothing of it, so no timer waits on it
     const was = seen.get(`${hash}:${st.seq}`);
     if (!was) return false;
     if (st.pending && was.gated) return true;   // approved and running: its code is still open

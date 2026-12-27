@@ -7,7 +7,7 @@
 import "./input-mark";   // first: a frame that is never hosted answers the worker's mark too
 import { answerWaits } from "./transcript/answer-hold";
 import { render } from "preact";
-import { useState, useEffect, useRef } from "preact/hooks";
+import { useState, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { ElementContext } from "../contract/contract-run";
 import type { MlConfig } from "../contract/contract-config";
 import type { InvocationInfo } from "../contract/contract-server";
@@ -45,8 +45,8 @@ import { exportSession, exportSessionJson, printSession } from "./export/export"
 import { applyTheme, applyFont, applyCodePrefs, applyFocus, initThemeStyle } from "./prefs";
 import { installMermaid } from "../mermaid/mermaid-client";
 import { DEFAULT_CODE_THEME } from "../code-themes";
-import { DetailSessionMenu, DetailTasksPill } from "./session-menu";
-import { IconWarn, IconTimer, IconGear, IconExport, IconVram, IconBench, IconTools, IconBrain, IconClose, IconCollapse, IconMore } from "./icons";
+import { DetailSessionMenu, DetailTasksPill, HeaderMenu, useListedSessions } from "./session-menu";
+import { IconWarn, IconTimer, IconGear, IconExport, IconVram, IconBench, IconTools, IconBrain, IconClose, IconCollapse } from "./icons";
 import { HousekeepingView } from "./housekeeping-log";
 import { Settings, openSettingsAt } from "./settings/settings";
 import { DetailView } from "./transcript/session-detail";
@@ -64,9 +64,9 @@ function ListView() {
     // here (reads config) keeps that signal read out of SessionRow. Retained in
     // data-rev so the subscription survives minification.
     const r = rev.value;
-    const list = [...sessionMap.values()].sort((a, b) => b.lastTs - a.lastTs);
+    const list = useListedSessions([...sessionMap.values()].sort((a, b) => b.lastTs - a.lastTs), sidebarOpen.value);
     if (!list.length) return <EmptySessions rev={r} />;
-    return <div class="list" data-rev={r}>{list.map(s => <SessionRow key={s.hash} s={s} profile={sessionProfile(s)} />)}</div>;
+    return <div class="list" data-rev={r}>{list.map(({ s, title, pinned }) => <SessionRow key={s.hash} s={s} profile={sessionProfile(s)} given={title} pinned={pinned} />)}</div>;
 }
 
 /** The shortcut that opens the HUD composer on THIS install, or "" when the user cleared it. Read live from
@@ -112,7 +112,8 @@ function EmptySessions({ rev }: { rev: number }) {
 function ExportMenu({ hash }: { hash: string }) {
     const [open, setOpen] = useState(false);
     const wrap = useRef<HTMLSpanElement>(null);
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!open) return;
         // A pointerdown inside the wrapper is the trigger's own (its onClick
         // toggles) or an item's (its onClick closes) — closing here too would
@@ -141,42 +142,6 @@ function ExportMenu({ hash }: { hash: string }) {
                     </button>
                     <button class="menu-item" role="menuitem" onClick={() => pick(exportSessionJson)}>
                         JSON<span class="menu-hint">for other programs</span>
-                    </button>
-                </div>
-            ) : null}
-        </span>
-    );
-}
-
-
-/** THE HEADER'S "MORE PANELS" MENU (⋮). The header row is what you navigate the panel with, so a panel you
- *  open rarely does not get an icon of its own there (see the note where the server-tool shortcut was
- *  removed) — it gets a line in this menu instead, which costs the row one button however many panels it
- *  lists. Each item REPLACES the view, like Settings, and `‹` returns to where you were. Shares the export
- *  picker's `.menu` and dismissal. */
-function MoreMenu() {
-    const [open, setOpen] = useState(false);
-    const wrap = useRef<HTMLSpanElement>(null);
-    useEffect(() => {
-        if (!open) return;
-        const onDown = (e: Event) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
-        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-        document.addEventListener("pointerdown", onDown);
-        document.addEventListener("keydown", onKey);
-        return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
-    }, [open]);
-    const go = (to: { name: "housekeeping" }) => { setOpen(false); markReturn(); view.value = to; };
-    return (
-        <span class="menuwrap" ref={wrap}>
-            <button class={`tt hbtn${open ? " on" : ""}`} aria-label="More panels" aria-haspopup="menu" aria-expanded={open}
-                onClick={() => setOpen(o => !o)}>
-                <IconMore />
-                {open ? null : <span class="tt-pop" role="tooltip">More panels</span>}
-            </button>
-            {open ? (
-                <div class="menu" role="menu">
-                    <button class="menu-item" role="menuitem" onClick={() => go({ name: "housekeeping" })}>
-                        Housekeeping log<span class="menu-hint">what the extension decided on its own</span>
                     </button>
                 </div>
             ) : null}
@@ -359,7 +324,7 @@ function App() {
         <div class="app" onWheel={wheelThroughPanel}>
             <ContextMenu />
             <CursorTipLayer />{/* the cursor-following tip (a marked failing line, and anything else too wide to anchor) */}
-            <div class="head">
+            <div class="head panel-head">
                 {v.name !== "list" && !inBench ? <button class="tt nav" aria-label={backTo ? "Back" : "Back to sessions"} onClick={() => {
                     // Back is a RETURN — to the exact place you left, from ANY view that replaced it
                     // (settings, the server-tool list, the full-page bench). Landing on the sessions list is
@@ -378,10 +343,10 @@ function App() {
                 {/* Same fact in both shapes: the bench is one thing, and which sandbox it is over does not
                     depend on whether it is docked. */}
                 {inBench ? <BenchVer /> : null}
-                <span class="sp" />
+                {/* One group, so a panel too narrow for the row moves ALL the controls to the second line. */}
+                <span class="head-controls">
                 {v.name === "detail" ? <Hash hash={v.hash} /> : null}
                 {v.name === "detail" ? <ExportMenu hash={v.hash} /> : null}
-                {v.name === "detail" ? <DetailSessionMenu key={v.hash} hash={v.hash} /> : null}
                 {/* Focus mode: read the transcript as a conversation. Only offered on a DETAIL view, because
                     it quiets things that only exist there. Nothing is removed from the session — every
                     disclosure still opens, the export is unchanged, and turning it off brings it all back. */}
@@ -425,8 +390,11 @@ function App() {
                     time you scan the row — for a trip you make rarely, and which Settings → Advanced already
                     serves. `openSettingsAt("advanced", "servertools")` is intact, so bringing it back (or
                     linking it from somewhere better) is one line. */}
-                {!replaced ? <MoreMenu /> : null}
                 {!replaced ? <button class="tt hbtn" aria-label="Settings" onClick={() => { fetchModels(); markReturn(); view.value = { name: "settings" }; }}><IconGear /><span class="tt-pop" role="tooltip">Settings</span></button> : null}
+                {/* The one ⋮, and the LAST control on every view that draws it, so it holds its place. On a detail view
+                    it also mounts the session's dialogs (a detail view is never `replaced`). */}
+                {v.name === "detail" ? <DetailSessionMenu key={v.hash} hash={v.hash} /> : !replaced ? <HeaderMenu /> : null}
+                </span>
             </div>
             <BackendOfflineBanner />
             {vramOpen.value && !replaced ? <VramPanel /> : null}
