@@ -5525,16 +5525,21 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-panel { min-height: 120px; }
 /* `.sum-access`: the summary page's Access tab (session-access.tsx): a session's rules, one `.pol-row` each, one under another. */
 .sum-access, .sum-access-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-/* `.sum-access-all`: the way from one rule back to all of them, at the left above it. */
-.sum-access .sum-access-all { align-self: flex-start; }
+/* `.sum-access-count`: the line above a single rule, saying how many there are; `.sum-access-all`, the link at its end
+   (drawn as `.sum-go`), is the way back to all of them. */
+.sum-access-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 2px; color: var(--fg-dim); font-size: .9em; }
+.sum-access .sum-access-all { color: var(--fg); }
 /* A row is padded the same on both sides, so its code block sits centred in it; the settings page's row is tighter at the right, for buttons this one has not. */
 .sum-access .pol-row { padding: 6px 10px 8px; }
 /* The line under the open built-in fold sits evenly between the fold's head and the first rule. */
 .sum-access .disc .set-hint { margin: 6px 0; }
 /* A rule folded inside the open built-in list keeps a closed chevron: `.disc.open .tri` would turn every one under it. */
 .sum-access .disc:not(.open) > .disc-headrow > .disc-head .tri { transform: none; }
-/* Under a finger the tab's button and folds are 44px tall. */
-@media (hover: none), (pointer: coarse) { .sum-access .disc-head, .sum-access .sum-access-all { min-height: 44px; } }
+/* Under a finger the tab's link and folds are 44px tall; the link's equal negative margin leaves its line as it was. */
+@media (hover: none), (pointer: coarse) {
+    .sum-access .disc-head { min-height: 44px; }
+    .sum-access .sum-access-all { min-height: 44px; padding: 13px 6px; margin: -13px -6px; box-sizing: border-box; }
+}
 /* `.sum-lines`: the summary tab's label/value lines as a two-column grid. */
 .sum-lines { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 6px 0; }
 /* `.sum-line`: one summary-tab line, a `dt` label and its `dd` value, laid into the grid's two columns. */

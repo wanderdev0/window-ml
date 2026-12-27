@@ -38,7 +38,8 @@ const $$ = (sel) => [...host.querySelectorAll(sel)];
 const ids = (rows) => rows.map((r) => r.dataset.policyId);
 const chips = (id) => [...$(`[data-policy-id="${id}"] .row-chips`).children].map((c) => c.textContent);
 const said = () => $$(".sum-empty").map((p) => p.textContent);
-const button = () => $$("button").find((b) => b.textContent === "Show all policies") ?? null;
+const button = () => $$("button").find((b) => b.getAttribute("aria-label") === "Show all policies") ?? null;
+const count = () => $(".sum-access-count span")?.textContent ?? null;
 
 // --- the full list ---
 
@@ -87,6 +88,8 @@ test("a focused rule is drawn alone with its source open, and the button asks fo
     assert.deepEqual(ids($$(".pol-row")), ["g1"]);
     assert.equal($(".pol-row .disc-head").getAttribute("aria-expanded"), "true");
     assert.deepEqual(said(), []);
+    assert.equal(count(), `1 of ${ROWS.length} policies`);
+    assert.equal(button().textContent, "Show all");
     act(() => button().click());
     assert.equal(asked, 1);
 });
@@ -102,6 +105,7 @@ test("a focused rule that was deleted says so in place, with the same way back",
     draw({ rows: ROWS, focus: "gone", onAll: () => asked++ });
     assert.equal($$(".pol-row").length, 0);
     assert.deepEqual(said(), ["This policy no longer exists."]);
+    assert.equal(count(), `0 of ${ROWS.length} policies`);
     act(() => button().click());
     assert.equal(asked, 1);
 });
@@ -137,6 +141,7 @@ test("rows that cannot be known say so, never that there are none", () => {
         assert.deepEqual(said(), ["Not known. This session's policies could not be read."]);
         assert.equal($$(".pol-row, .disc").length, 0);
         assert.equal(!!button(), !!focus);
+        assert.equal(count(), null, "no number is claimed of rules that were not read");
     }
 });
 
@@ -146,6 +151,7 @@ test("rows still being read say so, and a focused rule is not yet called deleted
         assert.deepEqual(said(), ["Reading the policies…"]);
         assert.equal($$(".pol-row, .disc").length, 0);
         assert.equal(!!button(), !!focus);
+        assert.equal(count(), null, "no number is claimed of rules that were not read");
     }
 });
 
