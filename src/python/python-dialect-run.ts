@@ -216,8 +216,15 @@ def _ml_inside_run(_src, _g):
             del _os.environ[_k]
         _os.environ.update(_environ)
         _slot.put_back = None
+    # The collector does not run during an inside cell: off for the run, then as it was. Its functions are those of the
+    # setup, and the record in the slot (CTX_HEAL) switches it on again when a Stop cuts the put-back short.
+    _gc = _rs._ml_std["gc"]
+    _collects = _gc.isenabled()
+    _slot.collects = _collects
     try:
         try:
+            if _collects:
+                _gc.disable()
             _v = _rs.run_cell(_ml_trailing_return(_src), _ns, frozenset(${JSON.stringify(nodes)}))
         finally:
             for _s, _on in _flags.items():
@@ -225,6 +232,9 @@ def _ml_inside_run(_src, _g):
             for _s, _on in _traps.items():
                 _ctx_traps[_s] = _on
             _slot.saved = None
+            if _collects:
+                _gc.enable()
+            _slot.collects = False
     except (_r.NotInDialect, SystemError) as _e:
         # SystemError: the undo log did not replay cleanly, so nothing about the run is trusted.
         _msg = str(_e) or type(_e).__name__
@@ -280,6 +290,7 @@ def _ml_inside_run(_src, _g):
  * (`put_back`, `(cwd, environ)`), recorded before the run and cleared once complete or once the cell is kept: a
  * record of exactly `(str, {str: str})` is put back, any other is dropped, and so is one whose put-back raises (what it
  * put back stays); a directory that is gone is skipped and the environment still put back.
+ * Between the two it switches the collector on again when an inside run left it off (`collects`).
  */
 export const CTX_HEAL = /* python */ `
 def _ml_ctx_heal():
@@ -308,6 +319,11 @@ def _ml_ctx_heal():
             except Exception:
                 pass
         _slot.put_back = None
+    if type(_slot) is _module and vars(_slot).get("collects") is True:
+        _rs = _sys.modules.get("restricted")
+        if type(_rs) is _module and "_ml_std" in vars(_rs):
+            vars(_rs)["_ml_std"]["gc"].enable()
+        _slot.collects = False
     _saved = vars(_slot).get("saved") if type(_slot) is _module else False
     if _saved is None:
         return

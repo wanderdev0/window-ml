@@ -54,7 +54,7 @@ export const CALLERS_SETUP = /* python */ `
 # (restricted._ml_known), and what a class says of itself is read with type's own descriptors.
 # The standard library's classes too are read from a copy of each module's names, made here, not from the module.
 import types as _ml_types
-_ml_std = {_n: _ml_types.SimpleNamespace(**vars(__import__(_n))) for _n in ("types", "collections", "datetime", "decimal", "fractions", "pathlib", "re")}
+_ml_std = {_n: _ml_types.SimpleNamespace(**vars(__import__(_n))) for _n in ("types", "collections", "datetime", "decimal", "fractions", "gc", "pathlib", "re")}
 del _ml_types
 
 def _ml_fact(_t, _n):

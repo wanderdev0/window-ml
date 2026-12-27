@@ -402,6 +402,10 @@ worker drives with `autoApprovePython` on:
    function under a new name), at any depth, makes the try a refusal: `it leaves 'f' holding …`. Nothing passes by
    identity: a value the namespace already held, under a NEW name (`a = ml`, `h = helper`), would hide from the card
    what it is (#896). The try writes nothing to the live stdout stream; its print reaches the call only when it finished.
+   The collector does not run during an inside cell: it is off for the run, then as it was, so a cell's own reference
+   cycles are freed after the cell and count toward its memory cap until then. An inside cell is not refused for the
+   clean-up of an earlier cell's leftovers. Jupyter leaves the collector on during a cell; ours differs because an
+   inside cell runs under a gate and a cap. `tests/python-inside-collector.test.mjs`
 5. If it is refused (`NotInDialect`, including the step budget and the memory cap, or a `SystemError` from an undo
    log that did not replay), the namespace is left as it was and the output and value are discarded. The worker
    answers `notInDialect`, with the fork's own line for a check-time refusal and the cell's frame's for a run-time one
