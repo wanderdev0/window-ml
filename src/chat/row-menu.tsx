@@ -236,16 +236,16 @@ export function DeleteConfirm({ store, onDeleted }: {
  */
 export function RenameDialog({ store }: { store: ChatStore }) {
     const r = renaming.value;
-    const [text, setText] = useState("");
+    return r ? <RenameCard store={store} r={r} /> : null;
+}
+
+/** The open rename dialog. The field starts with its text and is selected in the frame it appears: an effect that filled it a
+ *  moment later wiped what the person had already typed, and Enter then sent an empty name. */
+function RenameCard({ store, r }: { store: ChatStore; r: NonNullable<typeof renaming.value> }) {
+    const [text, setText] = useState(r.s.renamed ? r.title : "");
     const [busy, setBusy] = useState(false);
     const field = useRef<HTMLInputElement>(null);
-    useEffect(() => {
-        if (!r) return;
-        setBusy(false);
-        setText(r.s.renamed ? r.title : "");
-        requestAnimationFrame(() => field.current?.select());
-    }, [r]);
-    if (!r) return null;
+    useLayoutEffect(() => { field.current?.select(); }, []);
     const go = async () => {
         setBusy(true);
         // A failure is already a notice (ChatStore.send); the dialog closes either way.
