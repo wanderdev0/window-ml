@@ -2529,23 +2529,8 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 
 /* Zero-dep JSON tree (DevTools-console style). */
 .jt-node { }
-/* A returned value drawn as a tree (ValueOut's "tree" button): room for the corner button on the first row. */
-/* THE TREE IS THE SAME OUTPUT AS THE TEXT, so it sits on the same surface. It did not: the text view's
-   background comes from the highlighter's own `code.hljs` rule, and a tree has no `code` in it — so pressing
-   `tree` dropped the box out from under the value and left it floating on the page, which reads as the control
-   having broken something rather than having changed a view. Same tokens as `.code`, for the same reason it uses
-   them: a code theme's surface, falling back to the panel's own. */
-.jt-value {
-    /* `--panel`, not `--bg`, as the fallback: a code block LOOKS filled because the highlighter paints its own
-       background on the inner `code.hljs`, and `--code-bg` is only set for a non-default theme — so falling back
-       to the page's own colour drew a box with nothing in it beside a block that was plainly full. */
-    padding: 6px 44px 6px 8px; background: var(--code-bg, var(--bg)); border: 1px solid var(--border);
-    border-radius: 5px; max-width: 100%; overflow-x: auto;
-    /* The text view's size (`.code`), so flipping the view does not shrink the value: a `.jt-row` is 0.86em of what
-       holds it, which inside this box multiplied the code size down a second time. */
-    font-size: 0.92em;
-}
-.jt-value .jt-row { font-size: 1em; }
+/* The tree of a value is a `.code` box like its text view (render-panel.tsx), so its surface, border and type are the
+   text's; the rules that make it match are after `.code`'s own, further down. */
 /* The row where a clipped value's text ended, in the container that was still open there. */
 .jt-cut { color: var(--fg-faint); font-style: italic; }
 /* A value tree's members the model was NOT sent (the panel keeps more than the tool's output cap): dimmed like
@@ -2854,6 +2839,17 @@ span.md-link:hover { text-decoration-style: solid; }
 /* Wrap ⇄ scroll (root attr set by the sidebar; the hljs theme already puts
    overflow-x:auto on code.hljs, so flipping white-space is enough). */
 :root[data-codewrap="off"] .code, :root[data-codewrap="off"] .md pre.code { white-space: pre; word-break: normal; }
+
+/* A VALUE AS TEXT AND AS A TREE is one block drawn two ways, so nothing about its type or place moves on the flip.
+   The text of an output cell is its block's type: inside `.md` the inline-code rule (`.md code`) also matched the
+   `code` of the block and drew a cited value at 0.92 of the size around it. */
+.r-outscroll > pre.code > code, .r-unseen > pre.code > code { font: inherit; }
+/* The tree's padding is what the text has: the theme's `pre code.hljs { padding: 1em }`, or in `.md` the block's own.
+   Room on the right for the corner buttons. It wraps whatever the code-wrap setting says. */
+:root .code.jt-value { white-space: normal; padding: 1em 44px 1em 1em; }
+:root .md .code.jt-value { padding: .75em 44px .75em .75em; }
+/* A `.jt-row` is smaller and looser than its box anywhere else. */
+.jt-value .jt-row { font: inherit; }
 
 /* Line-number gutter. Each source line is its own flex row so the number stays
    aligned even when a long line wraps. STRETCHED, not flex-start: the gutter's rule is the number's own

@@ -2035,7 +2035,7 @@ export function ValueOut({ text, fill, seen, after, treeFirst }: { text: string;
     </>;
     return (
         <OutputCell fill={fill} corner={corner}>
-            {tree ? <div class="jt-value"><JsonNode v={tree.value} defaultOpen cut={cut} unsent={tree.unsent} /></div> : asText}
+            {tree ? <div class="code jt-value"><JsonNode v={tree.value} defaultOpen cut={cut} unsent={tree.unsent} /></div> : asText}
             {after}
         </OutputCell>
     );

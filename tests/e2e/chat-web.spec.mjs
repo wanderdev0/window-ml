@@ -3953,6 +3953,69 @@ test("a returned value drawn as a tree is the size its text is, at the page's co
     await page.close();
 });
 
+/** How a value block's text is DRAWN, read off the elements that hold the glyphs (not the box around them): the key's
+ *  computed type, the distance between two lines, and where the text starts inside the output cell. */
+const valueType = (cell) => cell.evaluate((el) => {
+    const textNode = (want) => {
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.textContent.includes(want)) return n;
+        throw new Error(`no text ${want}`);
+    };
+    const rect = (want) => { const n = textNode(want), r = document.createRange(), i = n.textContent.indexOf(want); r.setStart(n, i); r.setEnd(n, i + want.length); return r.getBoundingClientRect(); };
+    const s = getComputedStyle(textNode('"n"').parentElement), box = el.getBoundingClientRect(), row = el.querySelector(".jt-row");
+    const brace = rect("{");
+    return {
+        type: { family: s.fontFamily, size: s.fontSize, line: s.lineHeight },
+        pitch: Math.round(rect('"ok"').top - rect('"n"').top),
+        left: Math.round((row ? row.getBoundingClientRect().left : brace.left) - box.left),
+        top: Math.round(brace.top - box.top),
+        width: Math.round(box.width),
+    };
+});
+
+/** Cite a JSON value in an answer of the pointers session, and return the embed. */
+async function citeJson(page) {
+    await page.evaluate(() => {
+        const key = "laptop:5e6f7a80", hash = "5e6f7a80", now = Date.now(), value = JSON.stringify({ n: 12, ok: true }, null, 2);
+        const base = (id) => ({ id: `${hash}-${id}`, ts: now, save: true, session: { hash, turn: 1 } });
+        globalThis.__chatFake.emit(key, { ...base("j1"), kind: "agent-step", step: 9, seq: 9, tool: "python_exec", token: "abc1234", arguments: {}, result: value, renderOut: { type: "python-out", value } });
+        globalThis.__chatFake.emit(key, { ...base("j2"), kind: "agent-result", steps: 9, hitCap: false, summary: "Counts:\n\n![the counts](@tool:abc1234)" });
+    });
+    return page.locator(".tok-block").filter({ hasText: "the counts" });
+}
+
+for (const [where, viewport, touch, prefs] of [
+    ["calm view, desktop", DESKTOP, false, null],
+    ["calm view, phone", PHONE, true, null],
+    ["dev view", DESKTOP, false, { "view.calm": false }],
+]) {
+    test(`a cited JSON value opens as the tree, and its text is drawn in the same type and place (${where})`, async () => {
+        const { page, errors } = await open(viewport, "#s=laptop%3A5e6f7a80", prefs, touch);
+        const cell = (await citeJson(page)).locator(".r-outcell");
+        await expect(cell.locator(".jt-value .jt-row").first()).toBeVisible();
+        const tree = await valueType(cell);
+        await cell.getByRole("button", { name: "text" }).click();
+        await expect(cell.locator("pre.code")).toBeVisible();
+        expect(await valueType(cell)).toEqual(tree);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("a step's returned value is drawn in the same type and place as text and as a tree", async () => {
+    const { page, errors } = await open(DESKTOP, "#s=laptop%3A5e6f7a80", { "view.calm": false });
+    await citeJson(page);
+    const step = page.locator('[data-astep-seq="9"]');
+    if (!(await step.getAttribute("class")).includes("open")) await step.locator(".astep-head").click();
+    const cell = step.locator(".r-py-val .r-outcell");
+    await expect(cell.locator("pre.code")).toBeVisible();
+    const text = await valueType(cell);
+    await cell.getByRole("button", { name: "tree" }).click();
+    expect(await valueType(cell)).toEqual(text);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- "This model sees images" on the start page, as the Commander offers it (docs/spec/FILE_ATTACHMENTS.md) ---
 
 test("the start page offers 'This model sees images' for a model whose vision is not reported, assumes it does, and remembers what the person says per model", async () => {

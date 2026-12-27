@@ -1347,7 +1347,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    text and heavy beside 15px, where a monospace face of nearly the same size as the prose stops reading as an inset
    and starts competing with it. */
 .chat { --code-fs: 12.5px; }
-.chat .code, .chat .md pre.code, .chat .jt-value { font-size: var(--code-fs); }
+.chat .code, .chat .md pre.code { font-size: var(--code-fs); }
 /* A tool's raw arguments are a tree too (`RawArgs`, `.jt-args`), whose rows are 0.86em of what holds them: in calm
    that is the 15px reading size, which drew `{"title": …}` a size above the OUT block beside it. */
 .chat .jt-args { font-size: var(--code-fs); }

@@ -9,11 +9,23 @@ export default async ({ page, tile, shot }) => {
     const embed = tile.locator(".tok-block").first();
     await embed.waitFor({ timeout: 5_000 });
     if (!(await embed.locator('button[aria-label="copy the value"]').count())) throw new Error("the embed has no copy button");
+    // How the key "n" is drawn, read off the element that holds its glyphs: the same in the tree and in the text.
+    const type = () => embed.locator(".r-outcell").evaluate((el) => {
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let n;
+        while ((n = walk.nextNode()) && !n.textContent.includes('"n"'));
+        const s = getComputedStyle(n.parentElement);
+        return JSON.stringify([s.fontFamily, s.fontSize, s.lineHeight]);
+    });
+    await embed.locator(".jt-key").first().waitFor({ timeout: 5_000 });
+    const treeType = await type();
     const keys = await embed.locator(".jt-key").allTextContents();
     if (!keys.length || keys.some((k) => !k.startsWith('"'))) throw new Error(`tree keys are not all quoted: ${JSON.stringify(keys)}`);
     await shot("tree");
     await embed.locator("button.code-tool", { hasText: "text" }).click();
     await embed.locator("pre.code").waitFor({ timeout: 5_000 });
+    const textType = await type();
+    if (textType !== treeType) throw new Error(`text is drawn as ${textType}, the tree as ${treeType}`);
 
     await embed.locator(".fold-rail").first().click({ force: true });
     const folded = tile.locator(".tok-folded");
