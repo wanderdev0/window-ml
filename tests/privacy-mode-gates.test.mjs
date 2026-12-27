@@ -7,7 +7,7 @@ import { IDBFactory } from "fake-indexeddb";
 
 // --- a scripted chrome: storage, tab events and spies on every call a refused gate must never make ---
 let L = {}, S = {}, openTabs = [], calls = {};
-const listeners = { changed: [], history: [] };
+const listeners = { changed: [], history: [], fragment: [], debugger: [] };
 const pick = (m, k) => (k == null ? { ...m } : Object.fromEntries((Array.isArray(k) ? k : typeof k === "string" ? [k] : Object.keys(k)).filter((x) => x in m).map((x) => [x, structuredClone(m[x])])));
 const area = (name) => ({
     get: async (k) => pick(name === "local" ? L : S, k),
@@ -22,15 +22,15 @@ globalThis.chrome = {
         getManifest: () => ({ version: "0", content_scripts: [{ js: ["content.js"] }] }), onMessage: ev(), id: "x", getURL: (p) => `chrome-extension://x/${p}`,
     },
     permissions: { contains: async () => true },
-    debugger: { attach: spy("attach"), detach: spy("detach"), sendCommand: spy("sendCommand"), onDetach: ev(), onEvent: ev() },
+    debugger: { attach: spy("attach"), detach: spy("detach"), sendCommand: spy("sendCommand"), onDetach: ev(), onEvent: { addListener: (f) => listeners.debugger.push(f), removeListener: (f) => { listeners.debugger = listeners.debugger.filter((x) => x !== f); } } },
     scripting: { executeScript: spy("executeScript", async () => []) },
     userScripts: { configureWorld: spy("configureWorld"), execute: spy("usExecute", async () => [{ result: undefined }]) },
-    webNavigation: { onHistoryStateUpdated: { addListener: (f) => listeners.history.push(f), removeListener: (f) => { listeners.history = listeners.history.filter((x) => x !== f); } }, getFrame: spy("getFrame", async () => ({ documentId: "doc-1", url: "https://bank.example/" })) },
+    webNavigation: { onCommitted: { addListener() {}, removeListener() {} }, onReferenceFragmentUpdated: { addListener: (f) => listeners.fragment.push(f), removeListener: (f) => { listeners.fragment = listeners.fragment.filter((x) => x !== f); } }, onHistoryStateUpdated: { addListener: (f) => listeners.history.push(f), removeListener: (f) => { listeners.history = listeners.history.filter((x) => x !== f); } }, getFrame: spy("getFrame", async () => ({ documentId: "doc-1", url: "https://bank.example/" })) },
     tabs: {
         query: async () => openTabs.map((t) => ({ ...t })),
         get: spy("tabsGet", async (id) => { const t = openTabs.find((x) => x.id === id); if (!t) throw new Error("No tab with id"); return { status: "complete", ...t }; }),
         sendMessage: spy("send"), captureVisibleTab: spy("captureVisibleTab", async () => "data:image/png;base64,AA"), create: spy("create", async () => ({ id: 99 })),
-        onRemoved: ev(), onReplaced: ev(), onCreated: ev(), onUpdated: ev(),
+        onRemoved: ev(), onReplaced: ev(), onCreated: ev(), onUpdated: ev(), onActivated: { addListener() {}, removeListener() {} },
     },
 };
 const realFetch = globalThis.fetch;
@@ -140,6 +140,15 @@ for (const how of Object.keys(WORLDS)) {
         assert.match(await through(HELD, { frameId: 3 }), /FOUND/, "control: a frame of the page");
         assert.match(await through(HELD, { tabId: 8 }), /FOUND/, "control: another tab");
         assert.equal(await through(HELD), P.PRIVACY_REFUSAL);
+        // A change of the address's fragment alone is told by an event of its own.
+        const FRAGMENT = `${BANK}#held`;
+        await setSwitch({ all: false, tabs: [77], urls: { 77: await P.urlHash(FRAGMENT) }, pending: [] });
+        const fragment = async (url) => {
+            WORLDS[how](async () => { for (const u of [url, BANK]) for (const f of listeners.fragment) f({ tabId: 7, frameId: 0, url: u }); });
+            return (await runIsolatedExec(isoCall({ how }))).result;
+        };
+        assert.match(await fragment(`${BANK}#other`), /FOUND/, "control: another fragment");
+        assert.equal(await fragment(FRAGMENT), P.PRIVACY_REFUSAL);
         assert.deepEqual(listeners.history, standing, "nothing more listens once the exec has ended");
     });
 }
@@ -175,6 +184,125 @@ test("gate 4: ISO_EXEC_ASK and ISO_EXEC_STREAM from a world on a tab covered whi
     assert.deepEqual(seen.pushed, ["before"], "and streamed to");
     assert.deepEqual(seen.after.got, { error: P.PRIVACY_REFUSAL });
     assert.equal(seen.served.length, 1, "serve is not called for the covered tab");
+});
+
+/** Each route with its world made to run `during(send)`, where `send` is what its script tells the worker: a line or a call. */
+const TALKING = {
+    userScripts: (during) => {
+        let step = 0;
+        chrome.userScripts.execute = spy("usExecute", async (o) => {
+            const nonce = nonceOf(o.js[0].code);
+            if (!nonce || step++ > 0) return [{ result: undefined }];
+            const sender = { tab: { id: 7 }, frameId: 0, documentId: "doc-1" };
+            await during({
+                line: (text) => { onIsolatedMessage({ type: "ISO_EXEC_STREAM", nonce, text }, sender); },
+                call: (req) => new Promise((res) => { onIsolatedMessage({ type: "ISO_EXEC_ASK", nonce, req }, sender, res); }),
+            });
+            return [{ result: { __mlWrapped: true, v: "FOUND", logs: [] } }];
+        });
+    },
+    cdp: (during) => {
+        const waiting = new Map();
+        let asks = 0, started = false;
+        chrome.debugger.sendCommand = spy("sendCommand", async (_t, method, params) => {
+            if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
+            if (method === "Page.createIsolatedWorld") return { executionContextId: 11 };
+            if (method !== "Runtime.evaluate") return {};
+            const answer = /^globalThis\.__mlIsoAnswer\((\d+), (.*)\)$/s.exec(params.expression);
+            if (answer) { waiting.get(Number(answer[1]))(JSON.parse(answer[2])); return {}; }
+            if (started) return {};
+            started = true;
+            const nonce = /nonce: "([0-9a-f]{32})"/.exec(params.expression)[1];
+            const say = (m) => { for (const f of [...listeners.debugger]) f({ tabId: 7 }, "Runtime.bindingCalled", { name: "__mlIsoStream", executionContextId: 11, payload: JSON.stringify({ nonce, ...m }) }); };
+            await during({
+                line: (text) => say({ text }),
+                call: (req) => new Promise((res) => { waiting.set(++asks, res); say({ ask: asks, req }); }),
+            });
+            return { result: { value: { __mlWrapped: true, v: "FOUND", logs: [] } } };
+        });
+    },
+};
+/** A switch that holds `url` under tab 77, which is not the run's. */
+const holdingPage = async (url) => ({ all: false, tabs: [77], urls: { 77: await P.urlHash(url) }, pending: [] });
+
+for (const how of Object.keys(TALKING)) {
+    test(`gate 4: a call the script makes once its run's page is held under another tab is answered with the fixed text and not served (${how})`, async () => {
+        L[P.PRIVACY_SALT_KEY] = "a".repeat(64);
+        const PAGE = "https://bank.example/recorded";
+        bgRuns.set("r1", { p: { pageUrl: PAGE } });
+        const served = [], got = [];
+        try {
+            await setSwitch(await holdingPage("https://other.example/"));
+            TALKING[how](async (world) => {
+                got.push(await world.call({ q: "before" }));
+                await setSwitch(await holdingPage(PAGE));
+                got.push(await world.call({ q: "after" }));
+            });
+            await runIsolatedExec(isoCall({ how, sh: true, serve: async (req) => { served.push(req.q); return { ok: 1 }; } }));
+        } finally { bgRuns.delete("r1"); }
+        assert.deepEqual(got, [{ ok: 1 }, { error: P.PRIVACY_REFUSAL }], "the first is the control: another page was held");
+        assert.deepEqual(served, ["before"]);
+    });
+
+    test(`gate 4: the call ends after its last line is delivered, however long that line's judgement takes (${how})`, async () => {
+        L[P.PRIVACY_SALT_KEY] = "a".repeat(64);
+        bgRuns.set("r1", { p: { pageUrl: "https://bank.example/recorded" } });
+        await setSwitch(await holdingPage("https://other.example/"));
+        const order = [];
+        let release, held = 0;
+        const digest = crypto.subtle.digest;
+        try {
+            TALKING[how](async (world) => {
+                // The line's judgement reads the hash of the run's page: the next digest is that one.
+                const wait = new Promise((r) => { release = r; });
+                crypto.subtle.digest = async function (...a) { if (held++ === 0) await wait; return digest.apply(crypto.subtle, a); };
+                world.line("the last line");
+                while (!held) await new Promise((r) => setImmediate(r));
+                order.push("script ended");
+            });
+            const call = runIsolatedExec(isoCall({ how, onStream: (t) => order.push(t) })).then((r) => { order.push("settled"); return r; });
+            while (!order.length) await new Promise((r) => setImmediate(r));
+            for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+            assert.deepEqual(order, ["script ended"], "the call waits for the line");
+            release();
+            assert.match((await call).result, /FOUND/);
+        } finally { release?.(); delete crypto.subtle.digest; bgRuns.delete("r1"); }
+        assert.deepEqual(order, ["script ended", "the last line", "settled"]);
+    });
+}
+
+test("gate 4: once a call has ended, by a result or a throw, neither a change of the switch nor of the address is judged for it", async () => {
+    L[P.PRIVACY_SALT_KEY] = "a".repeat(64);
+    const digest = crypto.subtle.digest;
+    const judged = [];
+    crypto.subtle.digest = function (algo, data) { judged.push(new TextDecoder().decode(data).split("\n")[1]); return digest.call(crypto.subtle, algo, data); };
+    const RECORDED = "https://bank.example/recorded", ADDRESS = "https://bank.example/next";
+    bgRuns.set("r1", { p: { pageUrl: RECORDED } });
+    /** Whether a change of the switch, and one of the tab's address, is judged for the run now. */
+    const heard = async () => {
+        const held = { all: false, tabs: [77], urls: { 77: "0".repeat(64) }, pending: [] };
+        judged.length = 0;
+        await setSwitch(held);
+        const change = judged.includes(RECORDED);
+        judged.length = 0;
+        for (const f of listeners.history) f({ tabId: 7, frameId: 0, url: ADDRESS });
+        await flush();
+        return { change, address: judged.includes(ADDRESS) };
+    };
+    const removeListener = chrome.debugger.onEvent.removeListener;
+    try {
+        for (const how of Object.keys(TALKING)) {
+            let during;
+            TALKING[how](async () => { during = await heard(); });
+            assert.match((await runIsolatedExec(isoCall({ how, onStream() {} }))).result, /FOUND/);
+            assert.deepEqual(during, { change: true, address: true }, `${how}: control, both are judged while it runs`);
+            assert.deepEqual(await heard(), { change: false, address: false }, `${how}: after its result`);
+        }
+        TALKING.cdp(async () => {});
+        chrome.debugger.onEvent.removeListener = () => { throw new Error("no such listener"); };
+        await assert.rejects(runIsolatedExec(isoCall({ how: "cdp", onStream() {} })), /no such listener/);
+        assert.deepEqual(await heard(), { change: false, address: false }, "after a throw");
+    } finally { chrome.debugger.onEvent.removeListener = removeListener; delete crypto.subtle.digest; bgRuns.delete("r1"); listeners.debugger = []; }
 });
 
 // --- gate 5: putting scripts into a tab ---
@@ -453,6 +581,30 @@ test("mutant 6 (worker-vision.ts:57): captureRunTab of a covered tab that is not
     const e = await captureRunTab(7).then(() => null, (x) => x);
     assert.equal(e?.message, P.PRIVACY_REFUSAL, `the model reads ${e?.message}`);
     assert.deepEqual([calls.syncGet.length, calls.tabsGet.length, calls.attach.length, calls.sendCommand.length, calls.captureVisibleTab.length], [0, 0, 0, 0, 0], "the first refusal comes before anything else of the capture runs");
+});
+
+test("a vision call whose run's recorded page is held from the moment of its shot takes no capture, whatever page its tab is recorded at", async () => {
+    const { workerVisionHost } = await import("../src/sw/worker-vision-host.ts");
+    L[P.PRIVACY_SALT_KEY] = "a".repeat(64);
+    const RECORDED = "https://bank.example/recorded";
+    bgRuns.set("r1", { p: { pageUrl: RECORDED } }); tabPageUrl.set(7, "https://site.example/now");
+    const send = chrome.tabs.sendMessage;
+    try {
+        for (const [held, captures] of [["https://other.example/", 1], [RECORDED, 0]]) {
+            await setSwitch(on([]));
+            const cover = await holdingPage(held);
+            // The shell's first answer is the shot's own start: the shot's first check is behind it.
+            let begun = 0;
+            chrome.tabs.sendMessage = async (_t, m) => { if (m.watch === "begin") { begun++; await setSwitch(cover); } return { vw: 800, vh: 600, rects: [] }; };
+            calls.captureVisibleTab.length = 0;
+            const host = workerVisionHost("r1", 7, "doc-1");
+            const e = await host.capture().then(() => null, (x) => x);
+            host.end();
+            assert.equal(begun, 1, "control: a shot was begun");
+            assert.equal(calls.captureVisibleTab.length, captures, `held ${held}: ${e?.message}`);
+            if (!captures) assert.equal(e.message, P.PRIVACY_REFUSAL);
+        }
+    } finally { chrome.tabs.sendMessage = send; bgRuns.delete("r1"); tabPageUrl.delete(7); }
 });
 
 test("not asked (sw-cdp.ts:53): a refused attach is not counted as a use of the debugger, so a release that waited still lets go", async () => {
