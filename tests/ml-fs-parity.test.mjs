@@ -304,8 +304,12 @@ test("EISDIR: readFile of a directory; open a directory, then handle.read", T, a
     });
 });
 
-test("EISDIR from readFile of a directory carries the path, as Node's does", T, async () => {
-    await both((fs, P) => fs.readFile(P("attached/h1")));
+test("EISDIR from readFile of a directory carries the path", T, async () => {
+    // Node versions differ on whether this error names its path, so ml.fs's own path and message are asserted.
+    const script = (fs, P) => fs.readFile(P("attached/h1"));
+    await both(script, { noPath: true });
+    const dir = ML_P("attached/h1");
+    await assert.rejects(script(mine, ML_P), { path: dir, message: `EISDIR: illegal operation on a directory, read '${dir}'` });
 });
 
 // --- narrower by design ---
