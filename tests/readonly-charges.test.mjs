@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
 import { OPS, DATA, NOT_TIMED, opsMl } from "./fixtures/dialect-ops.mjs";
 
 const { evalReadonly } = await import("../src/readonly-exec.ts");
@@ -58,6 +59,117 @@ test("every method, constructor and root function of the dialect has a row or a 
     for (const c of Object.keys(SAFE_CONSTRUCTORS)) if (!timed(`new ${c}`) && !(`new ${c}` in NOT_TIMED)) missing.push(`new ${c}`);
     for (const r of CALLABLE_ROOTS) if (!timed(r) && !(r in NOT_TIMED)) missing.push(r);
     assert.deepEqual(missing, []);
+});
+
+// --- every kind of argument a one-level call reads ---
+
+/** {@link spend} with `v` handed over UNCOPIED, as an `ml` member's answer is: `opts.globals` are cloned, which drops the
+ *  names put on a Set or a Date and refuses a Proxy. */
+async function spendOn(v, js) {
+    const meter = newCellMeter();
+    let error = null, value;
+    try { ({ value } = await evalReadonly(`const v = await ml.dereference("a"); ${js}`, null, { dereference: async () => v }, undefined, { realm: "worker", meter })); } catch (e) { error = e; }
+    return { steps: meter.steps?.used, error, value };
+}
+
+const KIND_N = 40_000;
+const named = (o) => { for (let i = 0; i < KIND_N; i++) o["k" + i] = i; return o; };
+/** One value of every kind a one-level call can be handed, each with KIND_N names or elements at its top level. */
+const KINDS = {
+    text: "abcdefgh".repeat(KIND_N / 8), boxedText: new String("abcdefgh".repeat(KIND_N / 8)), boxedTextWithNames: named(new String("ab")),
+    array: Array.from({ length: KIND_N }, (_, i) => i), arrayWithNames: named([1]), object: named({}), nullPrototype: named(Object.create(null)),
+    set: new Set(Array.from({ length: KIND_N }, (_, i) => i)), map: new Map(Array.from({ length: KIND_N }, (_, i) => [i, i])),
+    setWithNames: named(new Set([1])), mapWithNames: named(new Map([[1, 2]])), dateWithNames: named(new Date(0)), regexpWithNames: named(/a/),
+    instance: named(new (class Shape {})()), typedArray: new Uint8Array(KIND_N), arguments: (function () { return arguments; })(...Array.from({ length: KIND_N }, (_, i) => i)),
+};
+/** The kinds that hold KIND_N ELEMENTS and no names of their own: a call that lists names finds none. */
+const NO_NAMES = new Set(["set", "map"]);
+/** The kinds an iterating call takes KIND_N elements out of; it refuses, or finds one or two elements in, the rest. */
+const ITERATED = ["text", "boxedText", "array", "set", "map"];
+
+test("a call that lists names charges every kind of argument the names it has", async () => {
+    const low = [];
+    for (const [kind, v] of Object.entries(KINDS)) for (const [op, rate] of [["Object.keys(v)", 8], ["Object.values(v)", 4], ["Object.entries(v)", 4], ["Object.assign({}, v)", 4]]) {
+        const none = await spendOn(v, "return 1;"), one = await spendOn(v, `${op}; return 1;`);
+        assert.equal(one.error, null, `${op} of ${kind}: ${one.error}`);
+        const owed = NO_NAMES.has(kind) ? 0 : KIND_N / rate;
+        if (one.steps - none.steps < owed) low.push(`${op} of ${kind}: ${one.steps - none.steps} of ${owed}`);
+    }
+    assert.deepEqual(low, []);
+});
+
+test("a call that iterates its argument charges every kind the elements it takes", async () => {
+    const low = [];
+    for (const kind of ITERATED) for (const [op, rate] of [["Array.from(v)", 128], ["await Promise.all(v)", 8], ["await Promise.allSettled(v)", 4], ["new Set(v)", kind === "map" ? 8 : 32]]) {
+        const v = KINDS[kind], none = await spend("return 1;", { globals: { v } }), one = await spend(`${op}; return 1;`, { globals: { v } });
+        assert.equal(one.error, null, `${op} of ${kind}: ${one.error}`);
+        if (one.steps - none.steps < KIND_N / rate) low.push(`${op} of ${kind}: ${one.steps - none.steps} of ${KIND_N / rate}`);
+    }
+    for (const length of [KIND_N, `"${KIND_N}"`]) {
+        const none = await spend("return 1;"), one = await spend(`Array.from({ length: ${length} }); return 1;`);
+        assert.equal(one.error, null, String(one.error));
+        if (one.steps - none.steps < 2 * KIND_N / 128) low.push(`Array.from of { length: ${length} }: ${one.steps - none.steps}`);
+    }
+    assert.deepEqual(low, []);
+});
+
+test("a String object is charged like the text it holds, by every one-level call", async () => {
+    for (const op of ["Object.keys(v)", "Object.values(v)", "Object.entries(v)", "Object.assign({}, v)", "Array.from(v)", "Array.of(v)", "[].concat(v)", "await Promise.all(v)", "await Promise.allSettled(v)", "new Set(v)", "new Array(v)", "new Object(v)"]) {
+        const [text, boxed] = [await spend(`${op}; return 1;`, { globals: { v: KINDS.text } }), await spend(`${op}; return 1;`, { globals: { v: KINDS.boxedText } })];
+        assert.ok(boxed.steps >= text.steps, `${op}: ${boxed.steps} steps of a String object, ${text.steps} of its text`);
+    }
+});
+
+test("a call that keeps an object whole is charged one call: it reads none of its names, and neither does the charge", async () => {
+    for (const kind of ["object", "nullPrototype", "instance"]) for (const op of ["Array.of(v)", "[].concat(v)", "new Array(v)", "new Object(v)"]) {
+        const v = new Proxy(KINDS[kind], { ownKeys() { throw new Error("listed"); } });
+        const plain = await spendOn(KINDS[kind], `${op}; return 1;`), none = await spendOn(KINDS[kind], "return 1;");
+        assert.ok(plain.steps - none.steps < 10, `${op} of ${kind}: ${plain.steps - none.steps} steps`);
+        assert.equal((await spendOn(v, `${op}; return 1;`)).error, null, `${op} of ${kind} listed its names`);
+    }
+});
+
+test("Array.from judges a length of every type before the host builds anything", async () => {
+    const over = 1_000_001;
+    for (const length of [String(over), `"${over}"`, "Infinity", '"Infinity"']) {
+        const r = await spend(`Array.from({ length: ${length} }); return 1;`);
+        assert.equal(r.error?.name, "ResourceStop", `length ${length}: ${r.error}`);
+        assert.ok(r.steps < 10_000, `length ${length}: stopped after ${r.steps} steps`);
+    }
+    assert.equal((await spend(`return Array.from({ length: 1000000 }).length;`)).value, 1_000_000);
+    assert.equal((await spend(`return Array.from({ length: "1000000" }).length;`)).value, 1_000_000);
+});
+
+for (const [kind, length] of [["object", "{ valueOf: () => 3 }"], ["array", "[3]"], ["String object", 'new String("3")'], ["function", "() => 3"]])
+    test(`Array.from refuses a length that is an object: ${kind}`, async () => {
+        // The host converts it itself, so it is refused whatever it would come to, a small one included.
+        const { error } = await spend(`Array.from({ length: ${length} }); return 1;`);
+        assert.equal(error?.name, "Error", String(error));
+        assert.match(error.message, /Array\.from was given a length that is an object: write it as a number/);
+    });
+
+test("Array.from takes a length that is a number, text, true, false, null or missing", async () => {
+    for (const [arg, n] of [["{ length: 3 }", 3], ['{ length: "3" }', 3], ["{ length: true }", 1], ["{ length: false }", 0], ["{ length: null }", 0], ["{ length: undefined }", 0], ["{ length: -1 }", 0], ["{}", 0]])
+        assert.equal((await spend(`return Array.from(${arg}).length;`)).value, n, arg);
+});
+
+test("Promise.all and allSettled charge a page's token list the elements they take", async () => {
+    const { window } = new JSDOM(`<i id="a" class="${Array.from({ length: 4000 }, (_, i) => "c" + i).join(" ")}"></i>`);
+    const steps = async (js) => { const meter = newCellMeter(); await evalReadonly(js, window.document, ml, undefined, { realm: "page", meter }); return meter.steps.used; };
+    const none = await steps(`document.getElementById("a").classList; return 1;`);
+    for (const [op, rate] of [["all", 8], ["allSettled", 4]]) {
+        const some = await steps(`await Promise.${op}(document.getElementById("a").classList); return 1;`);
+        assert.ok(some - none >= 4000 / rate, `${op}: ${some - none} steps`);
+    }
+});
+
+test("counting the names of an argument reads none of them", async () => {
+    let ran = 0;
+    for (const base of [new String("ab"), new Set([1]), new Date(0), new (class Shape {})(), new Uint8Array(4)]) {
+        const v = Object.defineProperty(base, "got", { enumerable: true, get() { ran++; return 1; } });
+        assert.equal((await spendOn(v, "return Object.keys(v).length;")).error, null);
+    }
+    assert.equal(ran, 0);
 });
 
 // --- a raised charge, attacked ---

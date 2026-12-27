@@ -83,12 +83,17 @@ const ONE_LEVEL = new Set(["keys", "values", "entries", "assign", "from", "of", 
 /** Constructors that store or iterate their arguments one level; the rest (`Date`, `String`, `Error`…) coerce them. */
 const ONE_LEVEL_CTORS = new Set(["Set", "Map", "WeakSet", "WeakMap", "Array", "Object"]);
 
+/** The {@link ONE_LEVEL} calls that list their argument's OWN NAMES, whatever kind of object it is: a string's or a typed
+ *  array's indexes, and the names put on a Set, a Date or a function. */
+const LISTS_NAMES = new Set(["keys", "values", "entries", "assign"]);
+
 /** Elements of `v` that cost one step when a {@link ONE_LEVEL} call or constructor reads it: what the host does for each
  *  is a copy, a hash, or a read by name, and those differ by a factor of twenty. */
 function oneLevelRate(key: string, v: unknown): number {
-    if (key === "assign") return HOST_NAMED_ELEMENTS_PER_STEP / 2;   // read by name, then written by name
-    if (key === "entries" || key === "all" || key === "allSettled") return HOST_NAMED_ELEMENTS_PER_STEP;
-    if (key === "keys" || key === "values") return typeof v === "string" || Array.isArray(v) ? HOST_COPY_ELEMENTS_PER_STEP : HOST_NAMED_ELEMENTS_PER_STEP;
+    // Each name is listed and then read or written, or gets a promise and a result object of its own.
+    if (key === "assign" || key === "values" || key === "entries" || key === "allSettled") return HOST_NAMED_ELEMENTS_PER_STEP / 2;
+    if (key === "keys" || key === "all") return HOST_NAMED_ELEMENTS_PER_STEP;
+    if ((key === "Set" || key === "WeakSet") && isMap(v)) return HOST_NAMED_ELEMENTS_PER_STEP;   // a pair array is built for each entry, then hashed
     if (key === "Set" || key === "Map" || key === "WeakSet" || key === "WeakMap" || (key === "from" && isMap(v))) return HOST_HASH_ELEMENTS_PER_STEP;
     return HOST_COPY_ELEMENTS_PER_STEP;
 }
@@ -378,15 +383,34 @@ export class Evaluator {
         this.tick(Math.floor((parts + named) / EXPANDED_PARTS_PER_STEP) + Math.floor(chars / HOST_CHARS_PER_STEP));
     }
     /** Charge a ONE-LEVEL read of `v` (see ONE_LEVEL): its top-level length, and the strings at that level, which a
-     *  Set hashes. Nothing below the top is read, so nothing below it is walked. `key`: the method or constructor. */
+     *  Set hashes. Nothing below the top is read, so nothing below it is walked. `key`: the method or constructor.
+     *  EVERY kind of value is counted by what the host reads of it: a call that lists names (LISTS_NAMES) by the names
+     *  `v` has, any other by what it iterates, a String object like the string it holds. A call that keeps an object
+     *  whole (`Array.of(o)`) reads none of its names, so they are not listed here either: listing is itself work. The
+     *  names are listed, never read, so no getter runs here. */
     private shallow(v: unknown, key: string): void {
-        if (typeof v === "string") { this.tick(Math.floor(v.length / (KEEPS_TEXT.has(key) ? HOST_SCAN_CHARS_PER_STEP : oneLevelRate(key, v)))); return; }
-        if (v === null || typeof v !== "object") return;
+        const text = typeof v === "string" ? v : v !== null && typeof v === "object" && isStringObject(v) ? String.prototype.valueOf.call(v) : null;
+        if (typeof v === "string" || (text !== null && !LISTS_NAMES.has(key))) {
+            this.tick(Math.floor(text!.length / (KEEPS_TEXT.has(key) ? HOST_SCAN_CHARS_PER_STEP : oneLevelRate(key, text))));
+            return;
+        }
+        if (v === null || (typeof v !== "object" && typeof v !== "function")) return;
         let n = 0, chars = 0;
         if (Array.isArray(v)) { n = v.length; for (const x of v) if (typeof x === "string") chars += x.length; }
         else if (isSet(v) || isMap(v)) n = (v as Set<unknown>).size;
-        else if (isWritableTarget(v)) n = Object.keys(v).length;
+        // A table facade throws on a name it does not answer to, and lists its few members itself.
+        if (LISTS_NAMES.has(key)) n = Math.max(n, Object.keys(v).length);
+        else if ((key === "from" || key === "all" || key === "allSettled") && !isTable(v)) n = Math.max(n, Math.min(this.arrayLikeLength(v), MAX_COLLECTION));
         this.tick(Math.floor(n / oneLevelRate(key, v)) + Math.floor(chars / HOST_SCAN_CHARS_PER_STEP));
+    }
+    /** How many elements `Array.from`, `Promise.all` and `allSettled` take out of what is not an array, a Set or a Map: a DOM collection's or a token list's
+     *  `length`, or the script's own `length` property where it is a number or text. 0 for anything else. May be over
+     *  {@link MAX_COLLECTION}, which the call site refuses before the host builds anything. */
+    private arrayLikeLength(v: object): number {
+        const len = isDomCollection(v, this.isTokenList) || this.isTokenList(v) ? (v as ArrayLike<unknown>).length
+            : Object.getOwnPropertyDescriptor(v, "length")?.value;
+        const n = typeof len === "number" || typeof len === "string" ? Number(len) : 0;
+        return n > 0 ? n : 0;
     }
     /** A string that is about to be hashed, compared, parsed as a number or flattened: charged its length. */
     private scans(...vs: unknown[]): void {
@@ -436,7 +460,12 @@ export class Evaluator {
             // `Array.from` also reads an array-like (`{ length: 3 }`): one the script built, whose length converts by its own arrows, and which has no iterator of its own.
             // The realm's own DOM collections are iterated by the host, not by the page.
             if (arrayLike && (isDomCollection(v, this.isTokenList) || this.isTokenList(v))) return v;
-            if (arrayLike && this.owned.has(v) && !Object.hasOwn(v, Symbol.iterator) && convertsByIntrinsics(v, (f) => this.ourFns.has(f as Function))) return v;
+            if (arrayLike && this.owned.has(v) && !Object.hasOwn(v, Symbol.iterator) && convertsByIntrinsics(v, (f) => this.ourFns.has(f as Function))) {
+                // The host converts a length that is an object itself, so how much it is about to build cannot be known first.
+                const len = Object.getOwnPropertyDescriptor(v, "length")?.value;
+                if (len !== null && (typeof len === "object" || typeof len === "function")) throw new NotInDialect(`${via} was given a length that is an object: write it as a number`);
+                return v;
+            }
         }
         throw new NotInDialect(`${via} was given an iterable the script did not build, which would run its own Symbol.iterator`);
     }
@@ -547,9 +576,9 @@ export class Evaluator {
         else if (ONE_LEVEL.has(key) && str === null) args.forEach((a, i) => { if (!(key === "assign" && i === 0)) this.shallow(a, key); });
         else args.forEach((a) => { if (printing && typeof a === "string") this.tick(Math.floor(a.length / HOST_PRINT_CHARS_PER_STEP)); else this.expands(a); });
         // `Array.from({ length: n })` walks n indices inside the host, with or without a mapper.
-        const src = args[0] as { length?: unknown } | null;
-        if (key === "from" && src !== null && typeof src === "object" && !Array.isArray(src)
-            && typeof src.length === "number" && src.length > MAX_COLLECTION) big();
+        const src = args[0];
+        if (key === "from" && src !== null && typeof src === "object" && !Array.isArray(src) && !isTable(src)
+            && this.arrayLikeLength(src) > MAX_COLLECTION) big();
         // A TABLE facade builds its result in one host call: `records()` makes an object per row with a key per
         // column, `select` a row per row with a cell per name. Rows × width is the work, checked here because the
         // budget never sees inside the call. (Page tables are capped at 200k rows, so `col` alone never trips it;
