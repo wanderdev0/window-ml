@@ -706,13 +706,15 @@ site": outside the decidable fragment a measurement is a sample, and the card sa
 rule admits can grow after the card is answered: it may start later, widen later, or be uncovered when a stored `deny`
 ends. So its breadth is taken at the card's time and at every later time the rule names, and never understated. No stored
 rule is subtracted from a breadth, so the times are the proposal's own; a measure that ever subtracts one adds that
-rule's instants too. The times are the card's own and, for each later instant T the rule compares `now` with, T and T
-plus one second. Two are enough: times are compared to the second, so
-an answer can change only at T (`>=`, `<`) and at T plus one second (`>`, `<=`). The card shows the union over them, not the widest: what a rule admits at
+rule's instants too. The times are the card's own and, for each compare of `now` with an instant T, the one later second
+from which that compare answers otherwise: T for `>=` and `<`, T plus one second for `>` and `<=`. That is exact, because
+times are compared to the second and between two such seconds no compare changes. A negated compare (`!`) has the same
+second as the compare. The card shows the union over them, not the widest: what a rule admits at
 one time need not hold what it admits at another. When there is a later time the card says in one fixed line that what
 the rule covers changes with time, and names the instants in local time. For `sh` the breadth is derived from the tree,
 which reads a time compare as one that may hold, so it covers every later time by itself. A rule that names more than 8
-later instants is refused as a proposal, never sampled in part. The known limit: an instant already past at the card is not
+later instants is refused as a proposal, never sampled in part; for `setting` more than 3, since such a rule is tried on
+every value of every setting at each of its times and all of that spends one step budget. The known limit: an instant already past at the card is not
 counted or sampled, so a clock set back after the card can make it a later one again.
 
 **Every allowed call says which policy allowed it**, in the run log and on the call's row, and a run's policies are

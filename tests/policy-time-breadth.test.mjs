@@ -1,0 +1,196 @@
+// policy-time-breadth.test.mjs — what a proposed rule that compares `c.now` is said to cover: every later time counted (docs/spec/POLICIES.md, "A rule that reads the time").
+import test from "node:test";
+import assert from "node:assert/strict";
+import { checkProposal, checkProposals, measureBreadth, breadthNote, measureActBreadth, actBreadthNote, measureSettingBreadth, measureSettingRows, settingBreadthNote } from "../src/sw/policy-proposal.ts";
+import { shCardNote, shRuleCard } from "../src/sw/sh-card.ts";
+import { judgeProbes, recordedDisagree } from "../src/sw/sh-probes.ts";
+import { deriveBreadth } from "../src/shell/sh-breadth.ts";
+import { SHIPPED_MANIFESTS } from "../src/shell/sh-call.ts";
+import { liftPolicy } from "../src/readonly-exec/policy-lift.ts";
+import { evalTree, renderPredicate, renderSentence, treeAt } from "../src/readonly-exec/policy-tree.ts";
+import { evalPolicy } from "../src/readonly-exec.ts";
+import { laterInstants, localInstant, measureTimes, policyNow } from "../src/readonly-exec/policy-time.ts";
+import { ROOT } from "../src/sw/sh-ways.ts";
+import { DEFAULT_CONFIG } from "../src/contract/contract-config.ts";
+
+const NOW = "2026-06-30T12:00:00Z", T = "2026-06-30T18:00:00Z", T1 = "2026-06-30T18:00:01Z", U = "2026-07-02T06:30:00Z", PAST = "2026-06-30T11:00:00Z";
+const later = (n) => Array.from({ length: n }, (_, i) => policyNow(Date.parse(T) + i * 60_000));
+const prop = (when, over = {}, run = {}) => { const r = checkProposal({ consumer: "fetch", effect: "allow", when, label: "x", ...over }, { now: NOW, ...run }); assert.equal(r.error, undefined, r.error); return r.proposal; };
+const LINE = /What this rule covers changes with time, at [^.]*\. This card counts what it covers now and at any of those times\./;
+
+// --- the times a rule is measured at ---
+
+test("a rule is measured now and at each later second from which one of its compares answers otherwise", () => {
+    for (const [op, at] of [["<", T], [">=", T], ["<=", T1], [">", T1]]) {
+        assert.deepEqual(measureTimes(`(c) => c.now ${op} "${T}"`, NOW), [NOW, at], op);
+        const turned = (now) => evalPolicy(`(c) => c.now ${op} "${T}"`, {}, "allow", { now }).decision;
+        assert.notEqual(turned(policyNow(Date.parse(at) - 1000)), turned(at), `${op} turns at that second`);
+    }
+    for (const op of ["<", "<=", ">", ">="])
+        assert.deepEqual(measureTimes(`(c) => !(c.now ${op} "${T}")`, NOW), measureTimes(`(c) => c.now ${op} "${T}"`, NOW), `negated ${op}`);
+    assert.deepEqual(measureTimes(`(c) => "${T}" >= c.now`, NOW), [NOW, T1], "said the other way round");
+    assert.deepEqual(measureTimes(`(c) => c.now >= "${T}" && c.now <= "${T}"`, NOW), [NOW, T, T1], "one second: both ends");
+    assert.deepEqual(measureTimes(`(c) => c.now < "${T}" || c.now > "${PAST}"`, NOW), [NOW, T], "a past instant adds none");
+    assert.deepEqual(measureTimes("(c) => true", NOW), [NOW]);
+});
+
+test("an instant equal to the card's own second is later only for a compare that has still to turn", () => {
+    for (const [op, still] of [["<", false], [">=", false], ["<=", true], [">", true]])
+        assert.deepEqual(laterInstants(`(c) => c.now ${op} "${NOW}"`, NOW), still ? [NOW] : [], op);
+});
+
+test("a proposal may name 8 later instants, a setting rule 3, counted once each, and one more is refused; past ones do not count", () => {
+    const over = (ts) => `(c) => ${ts.map((t) => `c.now < "${t}"`).join(" || ")}`;
+    prop(over([...later(8), PAST, later(1)[0]]));
+    for (const [consumer, most] of [["fetch", 8], ["act", 8], ["setting", 3], ["sh", 8]])
+        assert.equal(checkProposal({ consumer, effect: "allow", when: over(later(most + 1)), label: "x" }, { now: NOW, shell: true }).error, `Error: this rule names ${most + 1} later times; at most ${most} are allowed. It is not proposed.`, consumer);
+    assert.equal(checkProposals({ rules: [{ effect: "allow", when: over(later(8)), label: "a" }, { effect: "allow", when: over(later(8)), label: "b" }] }, { now: NOW }).proposals.length, 2, "each rule of a deck on its own");
+});
+
+test("a literal in another form is refused in the fixed sentence for every consumer, with none of the model's text", () => {
+    for (const consumer of ["fetch", "act", "setting", "sh"])
+        assert.equal(checkProposal({ consumer, effect: "allow", when: '(c) => c.argv === 1 || c.now < "MARKER tomorrow"', label: "x" }, { now: NOW, shell: true }).error,
+            'Error: the policy does not run: not allowed in a policy: c.now can only be compared (<, <=, >, >=) with a UTC time written in the comparison, as in c.now < "2026-01-31T18:00:00Z". It is not proposed.', consumer);
+});
+
+test("a rule that breaks only at a later time is refused as one that does not run", () => {
+    assert.match(checkProposal({ effect: "allow", when: `(c) => c.now >= "${T}" && c.nope === 1`, label: "x" }, { now: NOW }).error, /^Error: the policy does not run: /);
+});
+
+// --- the breadth of each consumer ---
+
+test("a fetch rule that starts, ends or holds for one second is counted with what it covers then", () => {
+    const calls = ["https://a.example/1", "https://b.example/2"].map((url) => ({ url, rendered: false, credentials: false, outcome: "ran" }));
+    const b = (when) => measureBreadth(prop(when), calls, ["https://other.example/"], NOW);
+    assert.equal(b(`(c) => c.host === "a.example"`).matched.length, 1);
+    for (const when of [`c.now >= "${T}"`, `c.now > "${T}"`, `(c.now >= "${T}" && c.now <= "${T}")`]) {
+        const wide = b(`(c) => c.host === "a.example" || ${when}`);
+        assert.equal(wide.matched.length, 2, when);
+        assert.ok(wide.strays.includes("https://other.example/"), when);
+        assert.deepEqual(wide.later, [T]);
+    }
+    assert.equal(b(`(c) => c.now < "${T}" ? c.host === "a.example" : c.host === "b.example"`).matched.length, 2, "the union, where neither time covers both");
+    assert.equal(b(`(c) => c.now < "${PAST}"`).matched.length, 0);
+});
+
+test("the note says the rule changes with time, naming each instant with its date, and says nothing for a rule that does not", () => {
+    const note = (when) => { const p = prop(when); return breadthNote(p, measureBreadth(p, [], ["https://other.example/"], NOW)); };
+    assert.match(note(`(c) => c.now < "${T}" || c.now < "${U}"`), LINE);
+    assert.ok(note(`(c) => c.now < "${T}" || c.now < "${U}"`).includes(`at ${localInstant(T, { date: true })}; ${localInstant(U, { date: true })}.`));
+    for (const when of ["(c) => true", `(c) => c.now < "${PAST}"`]) assert.doesNotMatch(note(when), /changes with time/);
+});
+
+test("an act rule is counted over its later times", () => {
+    const acts = [{ url: "https://a.example/", action: "click", element: { tag: "button", href: null, name: "Go" } }];
+    const p = prop(`(c) => c.now >= "${T}"`, { consumer: "act" }), b = measureActBreadth(p, acts, ["https://other.example/"], NOW);
+    assert.deepEqual([b.matched.length, b.strays.length, b.later], [1, 1, [T]]);
+    assert.match(actBreadthNote(p, b), LINE);
+});
+
+test("a setting rule is counted over its later times, and each time spends the one step budget", () => {
+    const deps = { config: DEFAULT_CONFIG, models: null };
+    const theme = (b) => b.keys.find((k) => k.key === "theme");
+    const plain = prop('(c) => c.key === "theme"', { consumer: "setting" }), timed = prop(`(c) => c.key === "theme" && c.now >= "${T}"`, { consumer: "setting" });
+    const a = measureSettingBreadth(plain, deps, [], undefined, NOW), b = measureSettingBreadth(timed, deps, [], undefined, NOW);
+    assert.ok(theme(a).matched > 0);
+    assert.deepEqual([theme(b).matched, theme(b).tried], [theme(a).matched, theme(a).tried]);
+    assert.ok(b.evaluations < 1.2 * a.evaluations, "a value the rule answers without the time is tried once");
+    const first = measureSettingBreadth(prop(`(c) => c.now >= "${T}" && c.key === "theme"`, { consumer: "setting" }), deps, [], undefined, NOW);
+    assert.ok(first.evaluations > 1.9 * a.evaluations, "one that reads the time first is tried at both");
+    assert.match(settingBreadthNote(timed, b), LINE);
+    assert.match(measureSettingRows([timed], deps, [], 200, NOW).error, /takes too long to measure over every setting/);
+});
+
+test("a setting rule at its limit of later times is measured within the budget, with both compares on every instant", () => {
+    const deps = { config: DEFAULT_CONFIG, models: ["a", "b", "c"] };
+    const times = later(3).map((t) => `(c.now >= "${t}" && c.now <= "${t}")`).join(" || ");
+    const p = prop(`(c) => (${times}) && c.key === "theme" && c.to === "dark" && c.from !== "light"`, { consumer: "setting" });
+    const r = measureSettingRows([p], deps, [], undefined, NOW);
+    assert.equal(r.error, undefined);
+    assert.deepEqual(r.measures[0].later, later(3));
+});
+
+test("the setting rule known to cost more than the budget at the limit is refused, not shown in part: eight keys and both compares on every instant", () => {
+    const deps = { config: DEFAULT_CONFIG, models: ["a", "b", "c"] };
+    const times = later(3).map((t) => `(c.now >= "${t}" && c.now <= "${t}")`).join(" || ");
+    const keys = ["theme", "model", "a1", "a2", "a3", "a4", "a5", "a6"].map((k) => `c.key === "${k}"`).join(" || ");
+    const p = prop(`(c) => (${times}) && (${keys})`, { consumer: "setting" });
+    assert.match(measureSettingRows([p], deps, [], undefined, NOW).error, /takes too long to measure over every setting/);
+    const budget = { left: 1e9 };
+    measureSettingBreadth(p, deps, [], budget, NOW);
+    const steps = 1e9 - budget.left;                           // 1,095,300 when this was written; some values are drawn, so it varies a little
+    assert.ok(steps > 1_040_000 && steps < 1_150_000, `the measure's cost changed: ${steps} steps`);
+});
+
+// --- the tree ---
+
+test("a compare with the time lifts, is written back as itself, and is said as until or from", () => {
+    const tree = (when) => { const r = liftPolicy(when, "fetch"); assert.ok(r.tree, r.why); return r.tree; };
+    const t = localInstant(T, { now: policyNow() });
+    for (const [when, said, back] of [
+        [`(c) => c.now < "${T}"`, `until ${t}`], [`(c) => c.now <= "${T}"`, `until ${t}`], [`(c) => c.now >= "${T}"`, `from ${t}`],
+        [`(c) => "${T}" > c.now`, `until ${t}`, `(c) => c.now < "${T}"`], [`(c) => !(c.now < "${T}")`, `from ${t}`],
+    ]) {
+        assert.equal(renderSentence(tree(when), "fetch"), said, when);
+        assert.equal(renderPredicate(tree(when), "fetch"), back ?? when);
+    }
+    assert.equal(liftPolicy(`(c) => c.argv.some((x) => c.now < "${T}")`, "sh").tree, undefined, "not inside a quantifier");
+    assert.equal(liftPolicy(`(c) => c.host === "a" && c.now < "soon"`, "fetch").tree, undefined);
+});
+
+test("the tree and the source agree at every time, and with no time given neither can be judged", () => {
+    for (const op of ["<", "<=", ">", ">="]) {
+        const when = `(c) => c.argv[0] === "git" && c.now ${op} "${T}"`, { tree } = liftPolicy(when, "sh");
+        for (const now of [NOW, T, T1]) {
+            const src = evalPolicy(when, { argv: ["git"] }, "allow", { now }).decision === "allow";
+            assert.equal(evalTree(tree, { argv: ["git"] }, ROOT, now), src, `${op} ${now}`);
+            assert.equal(evalTree(treeAt(tree, now), { argv: ["git"] }, ROOT), src, `${op} ${now}, resolved`);
+        }
+        assert.equal(evalTree(tree, { argv: ["git"] }, ROOT), null);
+        assert.ok(evalPolicy(when, { argv: ["git"] }, "allow").broken);
+    }
+});
+
+// --- sh ---
+
+const SH = (when, over) => prop(when, { consumer: "sh", ...over }, { shell: true });
+const GIT = '(c.argv[0] === "git" && c.argv[1] === "status")', LOG = '(c.argv[0] === "git" && c.argv[1] === "log")';
+
+test("an sh rule that widens later has the wide rule's breadth, and passes its probes at every time", () => {
+    const wide = SH(`(c) => ${GIT} || ${LOG}`), timed = SH(`(c) => ${GIT} || (${LOG} && c.now >= "${T}")`);
+    const { atoms: _a, ...b } = timed.sh.breadth, { atoms: _w, ...w } = wide.sh.breadth;
+    assert.deepEqual(b, w);
+    assert.equal(judgeProbes(timed.sh.tree, timed.source, "allow", timed.sh.breadth, SHIPPED_MANIFESTS, NOW), undefined);
+});
+
+test("a breadth that leaves out what an sh rule admits only later is refused by its probes and by the run's calls", () => {
+    const { sh: { tree }, source } = SH(`(c) => ${GIT} || (c.argv[0] === "ls" && c.now >= "${T}")`);
+    const narrow = deriveBreadth(liftPolicy(`(c) => ${GIT}`, "sh").tree, SHIPPED_MANIFESTS);
+    assert.ok(judgeProbes(tree, source, "allow", narrow, SHIPPED_MANIFESTS, NOW), "the probes");
+    assert.equal(recordedDisagree(tree, narrow, [{ argv: ["ls"], program: { path: "/bin/ls" }, paths: [] }], NOW), true, "a call");
+});
+
+test("the sh card counts a call the rule matches only later, says the line, and says it for each effect", () => {
+    const record = { calls: [{ argv: ["git", "log"] }], whole: true, dropped: false };
+    for (const effect of ["allow", "ask", "deny"]) {
+        const p = SH(`(c) => ${GIT} || (${LOG} && c.now >= "${T}")`, { effect });
+        const note = shCardNote(p, record, NOW).split("\n"), card = shRuleCard(p, record, NOW);
+        assert.ok(note.some((l) => LINE.test(l)), effect);
+        assert.ok(card.under.some((l) => LINE.test(l)), effect);
+        assert.match(card.matches, /^Matches 1 of this run's 1 /);
+        assert.match(card.sentence, /from /);
+        assert.equal(card.sentenceOpen, true, "no row states a time, so the sentence is open");
+    }
+    assert.ok(!shCardNote(SH(`(c) => ${GIT}`), record, NOW).includes("changes with time"));
+});
+
+// --- the local time ---
+
+test("an instant is said in local time, dated when it is not today or when asked, right on both sides of summer time", () => {
+    const zone = { timeZone: "Europe/Berlin" };
+    assert.equal(localInstant(T, { ...zone, now: NOW }), "20:00");
+    assert.equal(localInstant(T, { ...zone, now: NOW, date: true }), "30 Jun 2026, 20:00");
+    assert.equal(localInstant("2026-06-30T22:30:00Z", { ...zone, now: NOW }), "1 Jul 2026, 00:30", "tomorrow there, today in UTC");
+    assert.equal(localInstant("2026-12-30T18:00:00Z", { ...zone, now: NOW }), "30 Dec 2026, 19:00");
+    assert.equal(localInstant(T1, { ...zone, now: NOW }), "20:00:01");
+});

@@ -51,14 +51,80 @@ export function bindClock(ast: Node): Node {
     return ast;
 }
 
-/** The instants a policy's source compares `c.now` with, in order, once each; none for a source that does not parse. */
-export function policyInstants(source: string): string[] {
-    const out = new Set<string>();
+/** One compare with the time, said from `c.now`'s side. */
+export type ClockAtom = { cmp: string; at: string };
+
+/** Every compare with the time in a policy's source, in order; none for a source that does not parse or reads the time otherwise. */
+export function clockAtoms(source: string): ClockAtom[] {
+    const out: ClockAtom[] = [];
     const walk = (n: unknown): void => {
         if (n === null || typeof n !== "object") return;
-        if ((n as Node).type === "Clock") out.add((n as Node).at);
+        if ((n as Node).type === "Clock") out.push({ cmp: (n as Node).op, at: (n as Node).at });
         for (const v of Object.values(n)) walk(v);
     };
     try { walk(bindClock(new Parser(tokenize(source)).parseProgram())); } catch { return []; }
-    return [...out].sort();
+    return out;
 }
+
+/** The instants a policy's source compares `c.now` with, in order, once each; none for a source that does not parse. */
+export const policyInstants = (source: string): string[] => [...new Set(clockAtoms(source).map((a) => a.at))].sort();
+
+/** The one instant from which a compare answers otherwise than before: T for `<` and `>=`, a second later for `<=` and `>`. */
+const turnsAt = ({ cmp, at }: ClockAtom): string => cmp === "<" || cmp === ">=" ? at : policyNow(Date.parse(at) + 1000);
+
+/** Whether `now` stands to `at` as the compare says; both are {@link policyNow}'s form, whose text order is time order. */
+export const clockIs = (now: string, op: string, at: string): boolean =>
+    op === "<" ? now < at : op === "<=" ? now <= at : op === ">" ? now > at : now >= at;
+
+/**
+ * Why a source may not read the time as it does, or null: the one refusal, found by parsing alone. A source that does not
+ * parse for another reason is not this function's to refuse.
+ * @param source the policy's source
+ */
+export function clockRefusal(source: string): string | null {
+    let ast: Node;
+    try { ast = new Parser(tokenize(source)).parseProgram(); } catch { return null; }
+    try { bindClock(ast); return null; } catch (e) { return e instanceof NotInDialect ? e.message : null; }
+}
+
+/** The most later instants a PROPOSED rule may name, past which it is refused, never sampled in part. A `setting` rule is
+ *  tried on every value of every setting at each time, under one step budget of 1,000,000. Measured with
+ *  two compares on every instant: at 3, one more condition spends 623,415 and three more 705,579; at 4, 992,118 and 1,102,484. */
+export const laterMax = (consumer: string): number => consumer === "setting" ? 3 : 8;
+
+/** The instants a rule names whose compare will still answer otherwise after `now`, in order, once each. */
+export const laterInstants = (source: string, now: string): string[] =>
+    [...new Set(clockAtoms(source).filter((a) => turnsAt(a) > now).map((a) => a.at))].sort();
+
+/**
+ * The times a rule is measured at (POLICIES.md, "A rule that reads the time"): `now`, and each later second from which
+ * one of its compares answers otherwise. Between two of them no compare changes, so nothing else can.
+ * @param source the policy's source
+ * @param now the card's time
+ */
+export const measureTimes = (source: string, now: string): string[] => timesOver(clockAtoms(source), now);
+
+/** {@link measureTimes} over the compares themselves, as a lifted tree holds them. */
+export const timesOver = (atoms: readonly ClockAtom[], now: string): string[] =>
+    [...new Set([now, ...atoms.map(turnsAt).filter((t) => t > now)])].sort();
+
+/**
+ * An instant for a person: the local time, with the date when it is not today's (`31 Jan 2026, 18:00`), and the seconds
+ * only when there are any.
+ * @param at the instant
+ * @param o the zone (the machine's by default), the time that decides which day is today, and `date` to say the date always
+ */
+export function localInstant(at: string, o: { timeZone?: string; now?: string; date?: boolean } = {}): string {
+    const zone = o.timeZone ? { timeZone: o.timeZone } : {};
+    const day = (ms: number): string => new Intl.DateTimeFormat("en-GB", { ...zone, day: "numeric", month: "short", year: "numeric" }).format(ms);
+    const ms = Date.parse(at), today = o.now ? Date.parse(o.now) : Date.now();
+    const time = new Intl.DateTimeFormat("en-GB", { ...zone, hour: "2-digit", minute: "2-digit", ...(ms % 60_000 ? { second: "2-digit" } : {}), hourCycle: "h23" }).format(ms);
+    return o.date || day(ms) !== day(today) ? `${day(ms)}, ${time}` : time;
+}
+
+/**
+ * The card's fixed line for a rule whose answer changes later, or nothing for one that names no later instant.
+ * @param later the instants, from a breadth
+ */
+export const laterLine = (later: readonly string[]): string | undefined => later.length
+    ? `What this rule covers changes with time, at ${later.map((t) => localInstant(t, { date: true })).join("; ")}. This card counts what it covers now and at any of those times.` : undefined;

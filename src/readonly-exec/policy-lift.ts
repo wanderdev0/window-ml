@@ -7,6 +7,7 @@
 
 import { tokenize } from "./tokenizer";
 import { Parser, Node } from "./parser";
+import { bindClock } from "./policy-time";
 import { OPS, RESOURCE_KINDS } from "../effects";
 
 /** The resource kinds a proposal may name: every one but `api`, whose atoms and card lines are a later slice (POLICIES.md, "A call that sends the person's credential"). */
@@ -34,7 +35,9 @@ export type PolicyTree =
     | { op: "some" | "every"; list: TreeField; test: PolicyTree }
     | { op: "has"; effect: string; kind?: string }
     | { op: "uses"; name: string }
-    | { op: "unknown" };
+    | { op: "unknown" }
+    /** `c.now` compared with a literal instant (policy-time.ts); `cmp` as said from `c.now`'s side. */
+    | { op: "time"; cmp: "<" | "<=" | ">" | ">="; at: string };
 
 /** What the lifter answers: the tree, or why the source stays code. */
 export type LiftResult = { tree: PolicyTree } | { tree?: undefined; why: string };
@@ -129,6 +132,7 @@ const isScalar = (v: unknown): v is TreeScalar => v === null || ["string", "numb
 export function liftPolicy(source: string, consumer: LiftConsumer): LiftResult {
     let ast: Node;
     try { ast = new Parser(tokenize(source)).parseProgram(); } catch (e) { return { why: `does not parse: ${(e as Error).message}` }; }
+    try { bindClock(ast); } catch (e) { return { why: (e as Error).message }; }
     try {
         const consts = new Map<string, unknown>();
         const body = ast.body as Node[];
@@ -220,6 +224,10 @@ const scalarField = (f: Ref): f is Extract<Ref, { r: "field" }> =>
 /** Lift a boolean expression. */
 function bool(n: Node, s: Scope, root: FieldType): PolicyTree {
     switch (n.type) {
+        case "Clock":
+            // Outside a quantifier only: no list has an element the time belongs to.
+            if (n.obj?.type !== "Ident" || n.obj.name !== s.c || s.elem) no("an expression the fragment does not have: the time of something other than the call");
+            return { op: "time", cmp: n.op, at: n.at };
         case "Lit":
             if (typeof n.value !== "boolean") no("a non-boolean literal as a condition");
             return n.value ? { op: "all", of: [] } : { op: "any", of: [] };
