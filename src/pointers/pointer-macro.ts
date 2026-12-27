@@ -54,13 +54,15 @@ const BEFORE_EXPRESSION = new Set(["return", "typeof", "instanceof", "in", "void
 const BEFORE_STATEMENT = new Set(["do", "else", "try", "finally", "catch"]);
 /** Words after which a `{` opens a pattern, which closes as an object does. */
 const DECLARES = new Set(["const", "let", "var"]);
+/** Statements a line break ends, with or without a label. */
+const JUMPS = new Set(["break", "continue", "debugger"]);
 /** Words whose parenthesis is a head, with a statement after it: `if (x) /re/.test(s)`. */
 const HEADS = new Set(["if", "while", "for", "with"]);
 const WORD = /[\p{ID_Continue}$\u200c\u200d]+/uy;
 
 /** An open bracket of the code. */
 interface Frame {
-    kind: "template" | "block" | "object" | "class" | "(" | "[";
+    kind: "template" | "block" | "object" | "(" | "[";
     /** For a brace, whether a value ends where it closes: an object, or the body of a function or class that is an expression. */
     value?: boolean;
     /** For a parenthesis, the `if`, `while`, `for` or `with` it is the head of. */
@@ -68,7 +70,7 @@ interface Frame {
     /** The `?` in it whose `:` has not come. */
     ternaries: number;
     /** The `function` or `class` in it whose body has not opened, and whether it is an expression. */
-    pending?: { kind: "function" | "class"; value: boolean } | undefined;
+    pending?: { value: boolean } | undefined;
 }
 
 /**
@@ -87,7 +89,7 @@ class Before {
     private get frame(): Frame { return this.frames[this.frames.length - 1]; }
 
     /** Whether a `/` here starts a regex literal. */
-    get regex(): boolean { return !this.value && (BEFORE_EXPRESSION.has(this.last) || BEFORE_STATEMENT.has(this.last) || "([;,=:!&|?+-*/%~^<>".includes(this.last)); }
+    get regex(): boolean { return !this.value && (BEFORE_EXPRESSION.has(this.last) || BEFORE_STATEMENT.has(this.last) || this.last === "=>" || "([;,=:!&|?+-*/%~^<>".includes(this.last)); }
 
     /** Whether the brace that closes here is the end of a template's `${`. */
     get inTemplate(): boolean { return this.frame.kind === "template"; }
@@ -104,13 +106,15 @@ class Before {
     private begin(as: ";" | "("): void { this.last = as; this.value = false; }
 
     word(w: string): void {
-        // `a.return / 2` reads a property.
-        if (this.last === ".") return this.literal();
+        // `a.return / 2` and `a.#if() / 2` read a property, and `const of` names a variable.
+        if (this.last === "." || this.last === "#" || (DECLARES.has(this.last) && w !== "in")) return this.literal();
+        // The label of a `break` or a `continue`: the statement still ends at the line break.
+        if (JUMPS.has(this.last)) return;
         // `for await (…)` is a `for` head.
         if (w === "await" && this.last === "for") return;
         // One where a statement begins is a declaration; one after a value begins a statement on a new line.
         if (w === "function" || w === "class") {
-            this.frame.pending = { kind: w, value: !this.value && this.last !== ";" && !BEFORE_STATEMENT.has(this.last) && this.last !== "async" };
+            this.frame.pending = { value: !this.value && this.last !== ";" && !BEFORE_STATEMENT.has(this.last) && this.last !== "async" };
         }
         const of = w === "of" && this.value && this.frame.head === "for";
         // `async` is a value by itself; before `function` it leaves the function what it was.
@@ -118,6 +122,9 @@ class Before {
         this.last = of ? "(" : w;
         this.value = !of && w !== "async" && !BEFORE_EXPRESSION.has(w) && !BEFORE_STATEMENT.has(w);
     }
+
+    /** A line break, which ends a `break`, a `continue`, a `debugger`, a `return` or a `yield` standing before it. */
+    line(): void { if (JUMPS.has(this.last) || this.last === "return" || this.last === "yield") this.begin(";"); }
 
     /** One character of punctuation other than a template's own. */
     punctuator(c: string): void {
@@ -144,7 +151,7 @@ class Before {
         else if (c === ":" && f.kind === "block") return this.begin(";");
         if (c === ";") f.ternaries = 0;
         if (";,:=".includes(c)) f.pending = undefined;
-        this.last = c;
+        this.last = c === ">" && this.last === "=" ? "=>" : c;
     }
 
     /** A `{`: a block, an object, or the body of a function or a class. */
@@ -152,13 +159,13 @@ class Before {
         const f = this.frame, body = this.last !== "extends" ? f.pending : undefined;
         if (body) {
             f.pending = undefined;
-            this.frames.push({ kind: body.kind === "class" ? "class" : "block", value: body.value, ternaries: 0 });
+            this.frames.push({ kind: "block", value: body.value, ternaries: 0 });
             return this.begin(";");
         }
-        // After a value: a method's body, a head's block, or a block on a new line. An arrow's body is left a value.
-        const block = (this.value && !DECLARES.has(this.last)) || this.last === ";" || BEFORE_STATEMENT.has(this.last) || (f.kind === "class" && this.last !== "=");
-        this.frames.push({ kind: block || this.last === ">" ? "block" : "object", value: !block, ternaries: 0 });
-        this.begin(block || this.last === ">" ? ";" : "(");
+        // After a value: a method's body, a head's block, or a block on a new line. Nothing divides an arrow's body.
+        const block = (this.value && !DECLARES.has(this.last)) || this.last === ";" || this.last === "=>" || BEFORE_STATEMENT.has(this.last);
+        this.frames.push({ kind: block ? "block" : "object", value: !block, ternaries: 0 });
+        this.begin(block ? ";" : "(");
     }
 }
 
@@ -204,6 +211,7 @@ export function expandPointers(src: string): ExpandResult {
         if (c === "/" && src[i + 1] === "*") {
             const close = src.indexOf("*/", i + 2);
             const end = close < 0 ? src.length : close + 2;
+            if (src.slice(i, end).includes("\n")) before.line();
             out += src.slice(i, end); i = end; continue;
         }
         // --- regex literal ---
@@ -277,7 +285,8 @@ export function expandPointers(src: string): ExpandResult {
             out += word; i += word.length;
             continue;
         }
-        if (!/\s/.test(c)) before.punctuator(c);
+        if (c === "\n") before.line();
+        else if (!/\s/.test(c)) before.punctuator(c);
         out += c; i++;
     }
     return { code: out, expansions };

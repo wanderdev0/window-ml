@@ -154,6 +154,10 @@ const scripts = (seed) => {
             () => `try { ${s()} } catch { ${s()} } ${re}`, () => `try { ${s()} } catch (e) { } finally { ${s()} } ${re}`,
             () => `switch (a) { case ${e()}: { ${s()} } ${re} default: ${s()} }`, () => `const { r = ${e()} } = ${e()};`,
             () => `x = a ? { k: 1 } : { k: 2 } / ${PTR};`,
+            () => `for (const ${pick(["async", "of", "q"])} of ${e()}) ${s()}`, () => `x = () => { ${s()} }\n${re}`,
+            () => `l: while (a) { ${pick(["break", "continue", "break l", "debugger", "/* c */ continue l /* \n */"])}\n${re} }`,
+            () => `function* y() { ${pick(["return", "yield", "x = yield", "return // c"])}\n${pick(["{ }", "function z() { }", "class Z { }", ""])} ${re} }`,
+            () => `class K { #if() { ${s()} } p = a || {} / ${PTR}; q = a > {} / ${PTR}; static { ${s()} } m() { return this.#if() / ${e()}; } } ${re}`,
         ])();
     };
     return () => stmt(3);
