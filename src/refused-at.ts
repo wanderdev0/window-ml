@@ -53,6 +53,13 @@ export function whyWithPlace(why: AskWhy, check: (v: unknown) => RefusedAt | und
     return at ? { ...rest, at } : rest;
 }
 
+/** The place a surface may mark for a step's stored reason (a hub's event can carry anything), or undefined. */
+export function refusedPlaceOf(why: unknown): RefusedAt | undefined {
+    if (!why || typeof why !== "object") return undefined;
+    const { cause, at } = why as { cause?: unknown; at?: unknown };
+    return cause === PLACED_CAUSE ? refusedAtOf(at) : undefined;
+}
+
 /** Where a registered secret's value was, in a text the scrub masked. */
 const MASK = "[REDACTED:";
 
