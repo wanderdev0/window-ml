@@ -320,7 +320,7 @@ the consumer exists is `propose_policy`'s description and its `consumer` enum (l
 refusal or prompt line points at it. A refused write carries its cause in the error (literal below); there is no card.
 
 **`propose_policy`** may propose a `files-edit` rule with a bound. Its card shows the bound as a local time with the
-date. Its breadth is computed at the card's time and at every later time the rules name; it is never understated
+date. Its breadth is computed at the card's time and at every later time the rule names; it is never understated
 ([`POLICIES.md`](POLICIES.md), "A rule that reads the time").
 
 **How the person writes one.** Presets on the policies page, each saving a visible policy whose rendered sentence is

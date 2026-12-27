@@ -704,13 +704,15 @@ site": outside the decidable fragment a measurement is a sample, and the card sa
 
 **A rule that reads the time** (`c.now`, [`FILE_MANAGE.md`](FILE_MANAGE.md), "The current time is a fact"). What such a
 rule admits can grow after the card is answered: it may start later, widen later, or be uncovered when a stored `deny`
-ends. So its breadth is taken at the card's time and at every later time the rules name, and never understated. The
-rules are the proposal and every stored one that narrows its breadth. The times are the card's own and, for each later
-instant T one of them compares `now` with, T and T plus one second. Two are enough: times are compared to the second, so
+ends. So its breadth is taken at the card's time and at every later time the rule names, and never understated. No stored
+rule is subtracted from a breadth, so the times are the proposal's own; a measure that ever subtracts one adds that
+rule's instants too. The times are the card's own and, for each later instant T the rule compares `now` with, T and T
+plus one second. Two are enough: times are compared to the second, so
 an answer can change only at T (`>=`, `<`) and at T plus one second (`>`, `<=`). The card shows the union over them, not the widest: what a rule admits at
 one time need not hold what it admits at another. When there is a later time the card says in one fixed line that what
-the rule covers changes with time, and names the instants in local time. Rules that together name more than 8 later
-instants are refused as a proposal, never sampled in part. The known limit: an instant already past at the card is not
+the rule covers changes with time, and names the instants in local time. For `sh` the breadth is derived from the tree,
+which reads a time compare as one that may hold, so it covers every later time by itself. A rule that names more than 8
+later instants is refused as a proposal, never sampled in part. The known limit: an instant already past at the card is not
 counted or sampled, so a clock set back after the card can make it a later one again.
 
 **Every allowed call says which policy allowed it**, in the run log and on the call's row, and a run's policies are
