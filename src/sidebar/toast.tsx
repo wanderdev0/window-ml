@@ -88,7 +88,7 @@ function clearOfApprovals(slot: HTMLElement): void {
 export function ToastSlot() {
     const slot = useRef<HTMLDivElement>(null);
     const current = note.value;
-    // A view that goes takes its note with it: the next view does not show it again.
+    // A view that goes takes its note with it: the slot is keyed by the view (app.tsx), so a change of view unmounts it.
     useEffect(() => hideToast, []);
     useLayoutEffect(() => {
         const el = slot.current!, around = el.parentElement;

@@ -100,6 +100,13 @@ test("a second one replaces the first and has its own full time; the text is tex
     assert.deepEqual(texts(), ["<b>two</b>"]);
 }));
 
+test("one shown while the last is still collapsing stays", (t) => mounted(t, async ({ texts, show, pass }) => {
+    await show("one");
+    await pass(TOAST_MS);
+    await show("two");
+    assert.deepEqual(texts(), ["two"]);
+}));
+
 test("with reduced motion it goes at its time with no animation", (t) => mounted(t, async ({ slot, texts, show, pass }) => {
     const had = globalThis.matchMedia;
     globalThis.matchMedia = () => ({ matches: true });

@@ -442,7 +442,8 @@ function App() {
             {/* The run-stats readout lives in the composer's own footer, opposite the context gauge — the two
                 are the same kind of fact (what this session has spent, how full it is) and were split across
                 the composer, which made the spend line read as part of the transcript above it. */}
-            <ToastSlot />
+            {/* Keyed by the view: a note is about something clicked in this one, and goes with it. */}
+            <ToastSlot key={v.name === "detail" ? `detail ${v.hash}` : v.name} />
             {detailSession ? <Composer s={detailSession} tools={<DetailTasksPill hash={detailSession.hash} />} /> : null}
         </div>
     );
