@@ -7,6 +7,7 @@ import { formatBytes } from "../resource/resource-model";
 import { IconBack, IconClose, IconForward, IconRows } from "../sidebar/icons";
 import { cursorTipOn } from "../sidebar/ui-kit";
 import { extOf, renderFile } from "../sidebar/transcript/file-renderers";
+import { lnoWidth } from "../sidebar/code-block";
 import type { ChatStore } from "./chat-store";
 import { visibleControlsLine } from "../agent/security";
 import { Name } from "../sidebar/visible-text";
@@ -124,7 +125,7 @@ function NumberedLines({ text }: { text: string }) {
     const lines = text.split("\n");
     if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
     return (
-        <pre class="code numbered chat-preview-lines"><code class="hljs">
+        <pre class="code numbered chat-preview-lines"><code class="hljs" style={lnoWidth(lines.length)}>
             {lines.map((l, i) => <span class="cline" key={i}><span class="lno">{i + 1}</span><span class="lcode">{l || " "}</span></span>)}
         </code></pre>
     );

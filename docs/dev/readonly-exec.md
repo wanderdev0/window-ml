@@ -1110,6 +1110,29 @@ is the page realm's DOM gap above.
 What this dialect adds is using membership as the approval decision: in the dialect, it runs without a prompt; one
 construct outside it, and a person is asked.
 
+## Names from earlier execs, and `delete name`
+
+A survey takes part in the names that last across a run's execs (`docs/spec/ONE_EXECUTOR.md` section 9) through `evalReadonly`'s
+`names` option (`SurveyNames`); without it nothing below exists. Rows: `tests/readonly-names.test.mjs`.
+
+- **A frame of its own.** The names a script uses are bound between the environment's frame and the script's (`Evaluator.bindKept`),
+  each built new from a checked copy (`name-copy.ts`), so a survey never holds a value another script holds. A name the environment
+  has is never bound over.
+- **Two kinds by who made them.** A read-only exec's name is built `owned`: it may be changed in place and assigned, and is compared
+  with its copy at the end. An approved exec's is NOT owned and refuses assignment, so every write to it or to a part of it asks: the
+  copy is not the live value, and an edit here would leave two values under one name.
+- **A copy is all of a value or none of it.** `takeCopy` reads own data properties by descriptor. An accessor, function, class instance,
+  node, symbol key or hidden field anywhere in it means the name has no copy (`"kind"`); so does passing the bound (`"large"`).
+- **A copy may be the page's word.** `checkCopy` rebuilds one field by field: only its eight node shapes, byte arrays by a fixed list of
+  constructors, references inside the table, and no index or `length` as an extra field.
+- **`delete name`** parses with a bare name only; `delete o.k` and `delete rows[0]` are refused by the parser, whatever they are on. The
+  evaluator accepts it only for a name the caller listed and nothing nearer declares. It removes a binding and touches no object, so a
+  loop over the value goes on over the same elements.
+- **Failure.** What a survey leaves is read when it was ANSWERED: with a value, with the script's own error, or out of steps. A refused,
+  deferred or stopped one leaves nothing.
+- **Halting.** Nothing here loops: a copy is bounded in characters before it is walked, and a small copy with shared parts meets
+  `expands` like any value the script built.
+
 ## The rule for extending the dialect
 
 **RULE — extending the dialect requires adversarial tests.** Any time you add a construct to the

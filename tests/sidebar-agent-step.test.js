@@ -393,6 +393,19 @@ test("raw In args: a key documented in the tool schema gets a hover tooltip; an 
     assert.ok(w.shadow.querySelector(".astep.tool .r-outcorner"), "the raw view carries a copy button — on the CELL, so it does not scroll away with the text");
 });
 
+test("the names an exec takes from earlier scripts are in its raw view and nowhere else in the step", async () => {
+    const w = await loadSidebarWorld();
+    const execIn = { type: "code", lang: "javascript", text: "rows.length" };
+    await w.dispatch(agentStart("r1", "task", "m", 10, agentCfg([{ name: "exec", parameters: { type: "object", properties: { js: { type: "string" } } } }])));
+    await w.dispatch(agentStep("r1", 1, { seq: 5, tool: "exec", arguments: { js: "rows.length" }, renderIn: execIn, result: "1", usesNames: [{ name: "rows", step: 4 }] }));
+    w.shadow.querySelector(".row").click(); await w.tick();
+    w.shadow.querySelector(".astep.tool .astep-head").click(); await w.tick();
+    assert.doesNotMatch(w.shadow.querySelector(".astep.tool").textContent, /usesNames/);
+    const toRaw = [...w.shadow.querySelectorAll(".astep.tool .io button")].find((b) => /raw/i.test(`${b.textContent} ${b.getAttribute("aria-label") ?? ""}`));
+    toRaw.click(); await w.tick();
+    assert.match(w.shadow.querySelector(".astep.tool .io").textContent, /usesNames.*rows.*4/s);
+});
+
 test("raw In args: malformed schema / non-object args never crash the panel (falls back safely)", async () => {
     const w = await loadSidebarWorld();
     const badProps = { name: "x", parameters: { type: "object", properties: "not-an-object" } };

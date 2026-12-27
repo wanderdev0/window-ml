@@ -18,7 +18,7 @@ import { visibleControls } from "../../agent/security";
 import { services } from "../services";
 import { afterOwnAnimations } from "../after-animations";
 import { FactList, askLines } from "./ask-card";
-import { AnswerScope } from "./answer-scope";
+import { AnswerScope, mayAnswerNow } from "./answer-scope";
 import { IconWarn } from "../icons";
 import { scrollToStepSeq } from "./step-scroll";
 import {
@@ -241,6 +241,7 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
         scrollToStepSeq(st?.seq ?? a.task.step, hash);
     };
     const answer = (ok: boolean, feedback?: string, rest?: true): void => {
+        if (!mayAnswerNow(hash)) return;
         decidedSteps.add(askKey(hash, seq, a.id));
         rev.value++;
         sendApproval(hash, seq, ok, false, feedback, a.id, undefined, rest);

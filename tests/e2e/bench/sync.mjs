@@ -159,10 +159,13 @@ async function pushTable(store, table, db, clone) {
  * objects yet fails there, and a script run as one batch stops at it. An absent table gets a comment saying so.
  */
 export function viewsSql(bucket, present = Object.keys(TABLES)) {
+    // A log written before 2026-12-27 repeats a delegated call at every later step (spend.mjs `onceEach`, the same rule).
+    const onceEach = { calls: `\n    QUALIFY kind <> 'sub' OR row_number() OVER (PARTITION BY run, kind, model, "at", usage ORDER BY call) = 1` };
     const view = (name, table) => {
         if (!present.includes(table)) return `-- ${name}: no ${table}/ objects in the store yet; the next push after there are writes this view.`;
         const key = TABLES[table].key.join(", ");
-        return `CREATE OR REPLACE VIEW ${name} AS\n    SELECT DISTINCT ON (${key}) * FROM read_parquet('s3://${bucket}/${table}/*.parquet', union_by_name = true);`;
+        const rows = `SELECT DISTINCT ON (${key}) * FROM read_parquet('s3://${bucket}/${table}/*.parquet', union_by_name = true)`;
+        return `CREATE OR REPLACE VIEW ${name} AS\n    ${onceEach[table] ? `SELECT * FROM (${rows})${onceEach[table]}` : rows};`;
     };
     return `-- The bench pool's tables, one row per key. The store is AT-LEAST-ONCE: overlapping pushes put a row in several
 -- objects, so query these views, never read_parquet over the objects directly.

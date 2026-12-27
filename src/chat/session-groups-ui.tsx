@@ -3,7 +3,7 @@
 // `session-groups.ts`; where they are kept is `view-mode.tsx`; the list that draws them is `session-list.tsx`.
 
 import { signal } from "@preact/signals";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SessionGroup, GroupColorName } from "./session-groups";
 import { GROUP_COLOR_NAMES, GROUP_NAME_MAX, MAX_GROUPS, MAX_MEMBERS, cleanName, editGroup, groupFull, groupOf, groupsFull, joinGroup, leaveGroup, newGroup, ungroup } from "./session-groups";
 import type { ChatStore } from "./chat-store";
@@ -109,7 +109,8 @@ function GroupDialogBody({ n }: { n: NonNullable<typeof naming.value> }) {
     // The next colour the device has not used yet, as the browser does, so two new groups differ at a glance.
     const [color, setColor] = useState<GroupColorName>(() => GROUP_COLOR_NAMES.find((c) => !sessionGroups.value.some((g) => g.color === c)) ?? "blue");
     const field = useRef<HTMLInputElement>(null);
-    useEffect(() => { requestAnimationFrame(() => field.current?.select()); }, []);
+    // A layout effect: a frame later, what the person had typed by then was selected, and the next key replaced it.
+    useLayoutEffect(() => { field.current?.select(); }, []);
     const close = () => { naming.value = null; };
     const go = () => {
         if (n.mode === "new") editGroups((g) => newGroup(g, { id: newGroupId(), name: text, color }, n.key));
@@ -168,16 +169,22 @@ export function GroupMenuButton({ group }: { group: SessionGroup }) {
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
     const set = (v: { top: number; left: number; page: "main" | "colour" } | null) => { openGroupMenu.value = v ? { id: group.id, ...v } : (openGroupMenu.value?.id === group.id ? null : openGroupMenu.value); };
+    // Escape is heard from the step that draws the menu. The listeners below wait for the frame after it: a scroll still
+    // queued from before the menu opened would close it at once.
+    useLayoutEffect(() => {
+        if (!at) return;
+        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { set(null); btn.current?.focus(); } };
+        document.addEventListener("keydown", onKey);
+        return () => document.removeEventListener("keydown", onKey);
+    }, [!!at]);
     useEffect(() => {
         if (!at) return;
         const close = () => set(null);
         const onDown = (e: Event) => { const t = e.target as Node; if (!menu.current?.contains(t) && !btn.current?.contains(t)) close(); };
-        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); btn.current?.focus(); } };
         document.addEventListener("pointerdown", onDown);
-        document.addEventListener("keydown", onKey);
         window.addEventListener("resize", close);
         document.addEventListener("scroll", close, true);
-        return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); window.removeEventListener("resize", close); document.removeEventListener("scroll", close, true); };
+        return () => { document.removeEventListener("pointerdown", onDown); window.removeEventListener("resize", close); document.removeEventListener("scroll", close, true); };
     }, [!!at]);
     const open = () => {
         const r = btn.current?.getBoundingClientRect();
