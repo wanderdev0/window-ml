@@ -2298,6 +2298,12 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
 .r-outcell:not(.fill):has(> .r-outscroll > .jt-value) { background: var(--code-bg, var(--bg)); border: 1px solid var(--border); border-radius: 5px; }
 .r-outcell:not(.fill) > .r-outscroll { border-radius: inherit; }
 .r-outcell:not(.fill) > .r-outscroll > :is(.code, .jt-value) { border: none; border-radius: 0; }
+/* The part of cut output the model never got (`SeenSplit`) is one level deeper: no box of its own either, its label starts
+   where the text does, and its dashed edge stands in from the cell's, with the text still under the text above it. */
+.r-outcell:not(.fill) > .r-outscroll > .r-unseen > .code { border: none; border-radius: 0; }
+.r-outcell:not(.fill) > .r-outscroll > .r-unseen-lbl { padding-inline: 12px; }
+.r-outcell:not(.fill) > .r-outscroll > .r-unseen { margin-left: 4px; padding-left: 0; border-left-color: var(--fg-faint); }
+.r-outcell:not(.fill) > .r-outscroll > .r-unseen > .code > code.hljs:not(.r-timed) { padding-left: calc(1em - 6px); }
 .io-raw > .r-outcell:not(.fill):has(> .r-outscroll > .code) { background: var(--code-bg, var(--hljs-bg)); }
 /* A tall excerpt scrolls the `pre` itself: its surface is the highlighter's, so the bar's column matches the text's. */
 .task-ask-excerpt .code { --code-surface: var(--code-bg, var(--hljs-bg)); }
