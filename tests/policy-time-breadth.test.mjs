@@ -66,7 +66,8 @@ test("a rule that reads the time in another way is counted now only, and the car
     const act = prop(other, { consumer: "act" });
     assert.ok(actBreadthNote(act, measureActBreadth(act, [], ["https://other.example/"], NOW)).includes(UNMEASURED_LINE));
     const sh = (when) => checkProposal({ consumer: "sh", effect: "allow", when: `(c) => c.argv[0] === "git" && ${when}`, label: "x" }, { now: NOW, shell: true }).error;
-    for (const when of ['c.now.slice(0, 10) === "2026-06-30"', `c.now === "${T}"`, 'c.now < "2026-07-01"'])
+    assert.ok(sh('c.now.slice(0, 10) === "2026-06-30"')?.includes("(it computes a value with a method call)"), "the reason any fact gets there");
+    for (const when of [`c.now === "${T}"`, 'c.now < "2026-07-01"', "c.now !== c.argv[1]"])
         assert.ok(sh(when)?.includes("(reads now in a form other than a compare (<, <=, >, >=) with a UTC time written in the code)"), when);
     assert.ok(sh(`c.argv.some((x) => c.now < "${T}")`)?.includes("(compares now inside .some or .every)"));
 });

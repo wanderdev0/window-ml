@@ -111,7 +111,7 @@ const FORMS = [
     [`(c) => (c.n === 1 ? c : c).now < "${T}"`, false],
     // A key computed at run time: on the call, and on anything once the call was handed on.
     [`(c) => { const k = "now"; return c[k] < "${T}"; }`, false], [`(c) => c["n" + "ow"] < "${T}"`, false], [`(c) => c[\`now\`] < "${T}"`, false],
-    [`(c) => ["now"].some((k) => c[k] < "${T}")`, false], [`(c) => { const d = [c], k = "now"; return d[0][k] < "${T}"; }`, false],
+    [`(c) => ["now"].some((k) => c[k] < "${T}")`, false], [`(c) => { const d = [c]; const k = "now"; return d[0][k] < "${T}"; }`, false],
     [`const f = (d, k) => d[k] < "${T}";\n(c) => f(c, "now")`, false],
 ];
 const FORMS_FACTS = { host: "a.com", n: 1, l: ["n"], argv: ["a", "b"] };
