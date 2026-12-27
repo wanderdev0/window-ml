@@ -430,7 +430,7 @@ run with `python_exec`, or an attended run with `exec`. An unattended `exec` run
    cannot draw, through the hub; out of scope here.
 3. ~~Whether a step of a session (`s/<runtime:hash>/step/<n>`) is an address.~~ Settled: it is an address of the chat
    page, which a row of the tasks list opens, and never a `window-ml:` link. `parseViewAddress` refuses it, so one a model
-   writes renders as its label; the `@tool:` pointer already links a step inside the run. `n` is the step's stored `seq`,
+   writes is drawn as no link; the `@tool:` pointer already links a step inside the run. `n` is the step's stored `seq`,
    0 to 999999 in plain decimal; any other form opens the session alone. The page takes it as an instruction: it replaces
    the address by the session's as it reads it, then scrolls once the transcript can be asked.
 4. What else counts as a "hidden" tab for `/tab` (slice 2): a tab in a minimised window, one in a window a run opened

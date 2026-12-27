@@ -482,6 +482,7 @@ reports background work the page says "Tasks on other runtimes are not listed he
 - A row's summary opens the session at the step that started the task, marked as a followed `@tool:` pointer is
   (`#/s/<runtime:hash>/step/<n>`); with no step in the record (`owner.step` null) it opens the session alone. It is text
   where the session is gone. A step nothing holds any more shows the notice a dead pointer shows.
+  While the history loads the jump waits, at most 15 s, then is tried as it stands; scrolling first gives it up.
 - Filters: an All chip and one chip per status some row has, each with its count, on one line that scrolls sideways where
   it is narrow. A chip carries the dot its rows have, still even where a row's pulses; All has none. A queued row is
   counted under Waiting, not Running. A selected chip whose count drops to 0 stays until it
