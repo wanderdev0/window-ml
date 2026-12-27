@@ -124,7 +124,8 @@ test("unbound, the op is refused; bound, it has a count of its own", async () =>
 // --- whole runs ---
 
 const run = (path, scripts, over = {}) => runOn(path, scripts.map((s) => () => s), { fetches: [], ...over });
-const valueOf = (r) => JSON.parse(r.split("\n\n(Ran in")[0]);
+// The value is the first block; where it ran and what became of its names follow it.
+const valueOf = (r) => JSON.parse(r.split("\n\n")[0]);
 
 for (const path of ["userScripts", "cdp"]) {
     test(`${path}: what one exec sets the next one reads, and a script naming only ml.vars runs isolated for it`, HT, async () => {
