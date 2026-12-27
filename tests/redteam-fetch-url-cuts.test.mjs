@@ -8,8 +8,11 @@
 //
 // The property: no part of a registered value is in what the ask reader model is sent or in what the calling model
 // reads, including when a clip ends inside the value, and none is in the step's In render (askBody, shown in the panel
-// and both exports). Every row keeps a positive control: the clip marker is present or the value whole inside gets its
-// marker, so "sent nothing" and "sent the body unmarked" both fail.
+// and both exports). The fetch's read cap (FETCH_URL_MAX in src/sw/sw-fetch.ts) is a cut of the body before the pipe's
+// mask sees it: a body longer than the cap is read with `| tail -n 1`, its last line of the capped prefix, asserted on
+// what the calling model reads, what the ask reader is sent over the same pipe, and what a dereference of the step's
+// pointer returns (a body the cap clipped is not kept). Every row keeps a positive control: the clip marker is present
+// or the value whole inside gets its marker, so "sent nothing" and "sent the body unmarked" both fail.
 // testslot.box never
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -51,12 +54,14 @@ const isReader = (body) => {
     return msgs.length === 1 && /Using ONLY the content above/.test(String(msgs[0]?.content));
 };
 
-/** One worker-hosted run whose model calls fetch_url with `args` over `doc`. Returns every chat-completion request
- *  body, the reader's request, the text of the tool result the calling model read, and the fetch_url steps the worker
- *  fanned to the tab. */
-async function fetchRun({ doc, args }) {
+/** One worker-hosted run whose model calls fetch_url with `args` over `doc`. With `thenDeref`, the model then calls
+ *  `dereference` on the pointer named in the fetch's tool result. Returns every chat-completion request body, the
+ *  reader's request, the text of the tool results the calling model read (all of them, the fetch's, and the
+ *  dereference's), the pointer's id and the fetch_url steps the worker fanned to the tab. */
+async function fetchRun({ doc, args, thenDeref = false }) {
     const requests = [];
-    let main = 0, bg;
+    let main = 0, bg, token = null;
+    const need = thenDeref ? 3 : 2;
     bg = loadBackground({
         config, openTabs: [SITE], local: { ml_secret_registry: [SECRET] }, indexedDB: new IDBFactory(),
         onFetch: (call) => {
@@ -66,9 +71,12 @@ async function fetchRun({ doc, args }) {
             requests.push(plain(call.body));
             if (isReader(call.body)) return jsonResponse({ choices: [{ message: { content: "ok" } }] });
             main++;
-            return jsonResponse({ choices: [{ message: main === 1
-                ? { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "fetch_url", arguments: JSON.stringify(args) } }] }
-                : { content: "done" } }] });
+            if (main === 1) return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "fetch_url", arguments: JSON.stringify(args) } }] } }] });
+            if (main === 2 && thenDeref) {
+                token = /@tool:(\S+) — EMBED/.exec(String(call.body?.messages?.at(-1)?.content ?? ""))?.[1] ?? null;
+                return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "d2", type: "function", function: { name: "dereference", arguments: JSON.stringify({ token: `@tool:${token ?? "missing"}` }) } }] } }] });
+            }
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onTabMessage: async (_t, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
@@ -78,14 +86,17 @@ async function fetchRun({ doc, args }) {
         },
     });
     await bg.context.__mlStartUserRunForTest(7, { task: "read the other site", surface: "hud" });
-    for (let i = 0; i < 800 && main < 2; i++) await flush(2);
+    for (let i = 0; i < 1600 && main < need; i++) await flush(2);
     await flush(30);
-    assert.ok(main >= 2, `positive control: the calling model made its second request (${main})`);
+    assert.ok(main >= need, `positive control: the calling model made its request ${need} (${main})`);
     const reader = requests.find(isReader);
     const asked = requests.filter((b) => !isReader(b));
-    const toolResult = (asked.at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)).join("\n");
+    const tools = (asked.at(-1)?.messages ?? []).filter((m) => m.role === "tool");
+    const toolResult = tools.map((m) => String(m.content)).join("\n");
+    const fetchResult = tools.find((m) => m.tool_call_id === "c1") ? String(tools.find((m) => m.tool_call_id === "c1").content) : toolResult;
+    const derefResult = tools.find((m) => m.tool_call_id === "d2") ? String(tools.find((m) => m.tool_call_id === "d2").content) : undefined;
     const steps = bg.tabMessages.map(([, m]) => m).filter((m) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-step" && m.event?.tool === "fetch_url").map((m) => plain(m.event));
-    return { requests, reader, toolResult, steps };
+    return { requests, reader, toolResult, fetchResult, derefResult, token, steps };
 }
 
 /** Filler key names: lowercase letters that are not hex digits, so no 4-character run of the value meets them. */
@@ -210,4 +221,62 @@ test("control: default preview with the value well inside the body carries the m
     assert.ok(toolResult.includes("Fetched https://other.example/doc"), `positive control: the body was fetched: ${toolResult.slice(0, 160)}`);
     assert.ok(toolResult.includes(MARK), `the value is replaced by its marker: ${toolResult.slice(100, 400)}`);
     assert.equal(carriesPart(toolResult), false, "the value is in the tool result");
+});
+
+// --- a body longer than the fetch's read cap is read through `| tail -n 1` ---
+
+const FETCH_URL_MAX = 8_000_000;
+
+/** A text/plain body longer than the read cap. Its capped prefix is 90 `L`s as its last line, then:
+ *  `split` — the first 10 characters of VALUE (the cap ends inside the value);
+ *  `whole` — VALUE whole, its last character the last one the cap keeps, then a newline and 100 `R`s past the cap. */
+function cappedBody(mode) {
+    if (mode === "split") {
+        const head = `${"A".repeat(FETCH_URL_MAX - 10 - 1 - 90)}\n${"L".repeat(90)}`;
+        const body = `${head}${VALUE}${"R".repeat(100)}`;
+        assert.ok(head.length === FETCH_URL_MAX - 10 && body.length > FETCH_URL_MAX && VALUE.startsWith(body.slice(FETCH_URL_MAX - 10, FETCH_URL_MAX)), "test construction: the cap splits the value");
+        return body;
+    }
+    const head = `${"A".repeat(FETCH_URL_MAX - 21 - 1 - 90)}\n${"L".repeat(90)}`;
+    const body = `${head}${VALUE}\n${"R".repeat(100)}`;
+    assert.ok(head.length === FETCH_URL_MAX - 21 && body.length > FETCH_URL_MAX && body.slice(FETCH_URL_MAX - 21, FETCH_URL_MAX - 1) === VALUE && body[FETCH_URL_MAX - 1] === "\n", "test construction: the value is wholly before the cap, ending its last line");
+    return body;
+}
+
+// guards: a registered value the fetch read cap divides reaches neither the calling model through `| tail -n 1` nor a dereference of the step's pointer.
+test("read cap: a value the fetch's read cap divides reaches the calling model through `| tail -n 1` and its pointer", T, async () => {
+    const { fetchResult, derefResult, token, steps } = await fetchRun({ doc: documentOf(cappedBody("split")), args: { url: DOC, pipe: "tail -n 1", token: true }, thenDeref: true });
+    assert.ok(fetchResult.includes("body truncated"), `positive control: the read stopped at the cap: ${fetchResult.slice(0, 200)}`);
+    assert.ok(fetchResult.includes("piped through `tail -n 1`"), `positive control: the pipe ran over the capped body: ${fetchResult.slice(-160)}`);
+    assert.ok(token && steps.some((e) => e.token === token), "positive control: the step minted its pointer");
+    assert.ok(derefResult && derefResult.startsWith(`@tool:${token}`), `positive control: the dereference was answered from the pointer: ${String(derefResult).slice(0, 160)}`);
+    assert.equal(/chars MORE than you were shown/.test(derefResult), false, "a body the cap clipped is not kept in the value store");
+    assert.equal(carriesPart(fetchResult), false, `a part of the registered value reached the calling model: ${fetchResult.slice(0, 200)}`);
+    assert.equal(carriesPart(derefResult), false, `a part of the registered value came back from the pointer: ${derefResult.slice(0, 240)}`);
+});
+
+// guards: a registered value the fetch read cap divides reaches neither the ask reader model nor the step's In render when `ask` reads over `| tail -n 1`.
+test("read cap: a value the fetch's read cap divides reaches the ask reader model over `| tail -n 1`", T, async () => {
+    const { reader, toolResult, steps } = await fetchRun({ doc: documentOf(cappedBody("split")), args: { url: DOC, pipe: "tail -n 1", ask: "what is in the document?" } });
+    assert.ok(reader, "positive control: the reader model was sent a request");
+    const sent = JSON.stringify(reader);
+    assert.ok(/PRE-FILTERED through the shell pipe `tail -n 1`/.test(sent), `positive control: the reader got the piped content: ${sent.slice(0, 400)}`);
+    const step = steps.find((e) => e.renderIn?.askBody !== undefined);
+    assert.ok(step, `positive control: the step carries its In render (askBody), got ${JSON.stringify(steps.map((e) => e.renderIn?.type))}`);
+    assert.ok(String(step.renderIn.askBody).includes("L".repeat(40)), "positive control: the In render holds the piped line");
+    assert.equal(carriesPart(sent), false, `a part of the registered value went to the reader model: ${sent.slice(0, 400)}`);
+    assert.equal(carriesPart(step.renderIn.askBody), false, `a part of the registered value is in the step's askBody: ${JSON.stringify(step.renderIn.askBody)}`);
+    assert.equal(carriesPart(toolResult), false, `a part of the registered value went to the calling model: ${toolResult.slice(0, 200)}`);
+});
+
+// pin: a value wholly before the fetch's read cap, read through `| tail -n 1` and its pointer, carries its marker.
+test("control: a value wholly before the fetch's read cap, read through `| tail -n 1`, carries the marker", T, async () => {
+    const { fetchResult, derefResult, token, steps } = await fetchRun({ doc: documentOf(cappedBody("whole")), args: { url: DOC, pipe: "tail -n 1", token: true }, thenDeref: true });
+    assert.ok(fetchResult.includes("body truncated"), `positive control: the read stopped at the cap: ${fetchResult.slice(0, 200)}`);
+    assert.ok(fetchResult.includes(MARK), `the value is replaced by its marker: ${fetchResult.slice(-200)}`);
+    assert.equal(carriesPart(fetchResult), false, "the value reaches the calling model");
+    assert.ok(token && steps.some((e) => e.token === token), "positive control: the step minted its pointer");
+    assert.ok(derefResult && derefResult.startsWith(`@tool:${token}`), `positive control: the dereference was answered from the pointer: ${String(derefResult).slice(0, 160)}`);
+    assert.ok(derefResult.includes(MARK), `the pointer returns the value's marker: ${derefResult.slice(-200)}`);
+    assert.equal(carriesPart(derefResult), false, "the value comes back from the pointer");
 });
