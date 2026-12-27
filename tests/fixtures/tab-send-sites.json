@@ -127,6 +127,8 @@
     {"file":"src/sw/sw-start-approval.ts","in":"fan","send":"toPageUi","kind":"message to the content script","count":1},
     {"file":"src/sw/sw-start-approval.ts","in":"gatePageTurn","send":"askPerson","kind":["message to the content script","to the DevTools panel"],"count":1},
     {"file":"src/sw/sw-start-approval.ts","in":"recordNotStarted","send":"fan","kind":["message to the content script","to the DevTools panel"],"count":1},
+    {"file":"src/sw/sw-step-names.ts","in":"sendStepNames","send":"relayDebugEvent","kind":"to the DevTools panel","count":1},
+    {"file":"src/sw/sw-step-names.ts","in":"sendStepNames","send":"toPageUi","kind":"message to the content script","count":1},
     {"file":"src/sw/sw-task-rows.ts","in":"announceTasks","send":"relayDebugEvent","kind":"to the DevTools panel","count":1},
     {"file":"src/sw/sw-task-rows.ts","in":"announceTasks","send":"toPageUi","kind":"message to the content script","count":1},
     {"file":"src/sw/trusted-click.ts","in":"clickOwnTarget","send":"cdpClickAimed","kind":["debugger attach","debugger command","message to the content script","over a port kept for the tab"],"count":1},
