@@ -118,7 +118,8 @@ for (const how of Object.keys(WORLDS)) {
     test(`gate 4: the same by a page the run is recorded at, its tab not covered (${how})`, async () => {
         L[P.PRIVACY_SALT_KEY] = "a".repeat(64);
         const PAGE = "https://bank.example/recorded";
-        // The second of the run's pages: judged later than the first, by the same switch.
+        // The second of the run's pages: judged later than the first, by the same switch. Only here can a row tell the
+        // switch at the change from the switch as it is: the tab and the first page are judged in the change's own step.
         bgRuns.set("r1", { p: { pageUrl: "https://bank.example/first" } }); tabPageUrl.set(7, PAGE);
         try {
             const holding = async (url) => ({ all: false, tabs: [77], urls: { 77: await P.urlHash(url) }, pending: [] });
