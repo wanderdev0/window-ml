@@ -132,6 +132,7 @@ incomplete and stay safe. Where a string, a comment, a regex or a statement ends
   corrected where it takes a dividing `/` for a regex ([pointers.md](pointers.md), "The pointer macro's parser"). They
   share it so that one script has one reading: the text the macro took for code is the text the dialect runs. It adds no
   syntax. Only the macro's own extension of it reads a pointer as a name, so one left as written is refused here.
+- An HTML-like comment (`<!--`, `-->`) is refused.
 - Literals have the value JavaScript gives them. Legacy octal (`"\1"`, `010`) and a BigInt are refused.
 - **A string in a script or a policy is read as JavaScript reads it, or the script asks and the policy is broken.**
 - A name read in the block that declares it further down (`let v = 0; { const w = v; let v = 2 }`) is refused.

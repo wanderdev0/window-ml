@@ -169,6 +169,7 @@ test("a stored policy the reader refuses is broken: an allow frees nothing, a de
         ["two-statements", "(c) => { let a = 1 let b = 2; return true; }", PARSE],
         ["let-twice", "(c) => { let a = 1; let a = 2; return true; }", PARSE],
         ["leading-zero", "(c) => c.host.length > 00", undefined],
+        ["html-comment", "(c) => { const b = 1;\n--> c\n return b === 1; }", undefined],
         ["let-then-function", "let a = 1; function when(c) { return a === 1; }", undefined],
     ];
     for (const [id, source, phrase] of refused) {

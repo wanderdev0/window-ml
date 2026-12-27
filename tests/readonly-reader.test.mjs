@@ -211,16 +211,14 @@ test("a script too deep to read asks, and a loop with no exit is a resource stop
     assert.throws(() => readScript("while (true) { break }"), ResourceStop);
 });
 
-test("`-->` before any line end is refused in a script, as in a function's body; after one it is a comment", async () => {
-    for (const before of ["", " ", "\t", "\u00a0", "\ufeff", "/* c */", " /* a */ /* b */ "]) {
-        const src = `${before}--> c\nreturn 1`;
-        assert.ok((await v8Answer(src)).refused, JSON.stringify(src));
-        assert.throws(() => readScript(src), (e) => e instanceof NotInDialect && e.message === "not JavaScript: unexpected '>' (line 1)", JSON.stringify(src));
-    }
-    await agree(["\n--> c\nreturn 1", "/* a\n */ --> c\nreturn 1", "// a\n--> c\nreturn 1", "\u2028--> c\nreturn 1"], 4);
-    const start = performance.now();
-    for (const src of [" ".repeat(1e6), "/*".repeat(5e5), "/**/".repeat(1e5), "/*" + "*".repeat(1e6)]) try { readScript(src) } catch (e) { assert.ok(e instanceof NotInDialect, String(e)) }
-    assert.ok(performance.now() - start < 5000, "the look at the start is linear");
+test("an HTML-like comment is refused wherever it stands, in a script and a policy; the same signs as operators are read", async () => {
+    const text = "an HTML-like comment (`<!--`, `-->`) is not supported";
+    for (const src of ["--> c\nreturn 1", " --> c\nreturn 1", "\ufeff--> c\nreturn 1", "/* c */ --> c\nreturn 1", "let n = 0;\n--> n = 1\nreturn n", "/* a\n */ --> c\nreturn 1", "let n = 0;\u2028--> c\nreturn n",
+        "let b = 1; const a = 2; return a <!--b\n", "<!-- c\nreturn 1", "return `${1 <!-- c\n}`", "return 1\n<!--"])
+        assert.throws(() => readScript(src), (e) => e instanceof NotInDialect && e.message === text, JSON.stringify(src));
+    for (const src of ["(c) => true <!-- c", "--> c\n(c) => true", "(c) => { const b = 1;\n--> c\n return true; }"])
+        assert.deepEqual(evalPolicy(src, { host: "a.example" }, "allow"), { decision: undefined, broken: `not allowed in a policy: ${text}` }, src);
+    await agree(["let b = 1; const a = 2; return a < !--b", "let a = 3; const b = 1; return a-- > b", "let a = 3; const b = 1; return [a-->b, a]", "return \"<!-- a\\n--> b\"", "return `<!--${1}-->`", "/* <!-- */ return 1 // -->", "return /<!--|-->/.source"], 7);
 });
 
 // --- a name and its declaration ---

@@ -357,9 +357,6 @@ function notJavaScript(e: SyntaxError & { pos?: number; loc?: { line: number } }
     return new NotInDialect(`not JavaScript: ${text} (line ${e.loc?.line ?? 1})`);
 }
 
-/** `-->` with only blanks and one-line comments before it: acorn takes it for a comment, as at the start of a program. */
-const ARROW_FIRST = /^(?:[^\S\n\r\u2028\u2029]|\/\*(?:(?!\*\/)[^\n\r\u2028\u2029])*\*\/)*-->/;
-
 /**
  * Read a script as JavaScript and give the dialect's tree of it.
  * @param src the script's source, its pointers already expanded
@@ -367,8 +364,6 @@ const ARROW_FIRST = /^(?:[^\S\n\r\u2028\u2029]|\/\*(?:(?!\*\/)[^\n\r\u2028\u2029
  * @throws NotInDialect for a source JavaScript refuses and for a construct the dialect does not have
  */
 export function readScript(src: string): Node {
-    // The engine runs the text inside a function's body, where `-->` opens a comment only after a line end.
-    if (ARROW_FIRST.test(src)) throw new NotInDialect("not JavaScript: unexpected '>' (line 1)");
     return read(src, (r, ast) => r.node(ast));
 }
 
@@ -395,13 +390,17 @@ function read(src: string, convert: (r: Reading, ast: Js) => Node): Node {
     const r = new Reading(src);
     // The engine runs the text inside a function's body, where a hashbang line is a syntax error.
     if (src.startsWith("#!")) throw new NotInDialect("not JavaScript: unexpected '#' (line 1)");
-    const options: Options = { ...EXEC_PARSE, locations: true, preserveParens: true, onToken: r.tokens };
+    // Where `<!--` and `-->` open a comment depends on what the text is wrapped in, which the reader does not know.
+    let htmlComment = false;
+    const options: Options = { ...EXEC_PARSE, locations: true, preserveParens: true, onToken: r.tokens,
+        onComment: (_block, _text, start) => { if (src.startsWith("<!--", start) || src.startsWith("-->", start)) htmlComment = true; } };
     // Nesting deep enough to exhaust the stack is outside the dialect, so it asks like any other refusal; a bare
     // RangeError would be answered as the script's own error (sw-readonly.ts treats only NotInDialect/Denied as refused).
     try {
         let ast: AnyNode;
         try { ast = ScriptParser.parse(src, options); }
         catch (e) { if (e instanceof SyntaxError) throw notJavaScript(e, src); throw e; }
+        if (htmlComment) throw new NotInDialect("an HTML-like comment (`<!--`, `-->`) is not supported");
         return convert(r, ast);
     } catch (e) {
         if (e instanceof RangeError) throw tooDeep();
