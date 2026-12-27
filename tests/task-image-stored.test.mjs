@@ -65,11 +65,11 @@ async function ended(runId, outcome) {
     await until(() => storedRow(runId, t.id)?.status === "done", "the row is stored as ended");
     return t.id;
 }
-function task(runId) {
+function task(runId, cancel = async () => ({ confirmed: true, text: "cancelled" })) {
     let end;
     const settled = new Promise((r) => { end = r; });
     const id = detachTask(runId, { tool: "ml.sh", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 1, ref: { kind: "sh" },
-        exec: { pageBound: false, turnBound: false, cancel: async () => ({ confirmed: true, text: "cancelled" }), tail: () => "", tailAbsent: "", settled } });
+        exec: { pageBound: false, turnBound: false, cancel, tail: () => "", tailAbsent: "", settled } });
     return { id, end };
 }
 /** What the run's next turn finds in its inbox; `read`: the model reads it. */
@@ -112,6 +112,19 @@ test("memory keeps a stored image: the turn of the same worker carries it with n
         ValueStore.prototype.get = async () => { throw new Error("read"); };
         assert.deepEqual(nextTurn(runId).map((m) => m.images), [[large]]);
     } finally { ValueStore.prototype.get = get; await over(runId); }
+});
+
+test("a row read back keeps its key when the table is written again", T, async () => {
+    const runId = newRun();
+    try {
+        const id = await ended(runId, { image: image(100_000) });
+        const key = storedRow(runId, id).imageKey;
+        assert.ok(key);
+        await restart(runId);
+        await ended(runId, {});   // a second task's end writes the whole table
+        assert.equal(storedRow(runId, id).imageKey, key);
+        assert.equal("image" in storedRow(runId, id), false);
+    } finally { await over(runId); }
 });
 
 // --- what the store may evict for one ---
@@ -234,6 +247,47 @@ test("a release keeps an unread row with no key and no image, and its values go;
         await until(async () => !(await globalThis.__mlValues.rows()).some((r) => r.key === stored), "the image stored for an ended run is gone");
         assert.equal(session[`ml_tasks:${late}`], undefined);
     } finally { ValueStore.prototype.put = put; await over(runId); await over(late); }
+});
+
+test("the run ends while the image is stored and the task's cancel has not answered: the image is released at once", T, async () => {
+    const runId = newRun(), put = ValueStore.prototype.put;
+    let answer;
+    try {
+        let go, reached, stored;
+        const waiting = new Promise((r) => { reached = r; }), gate = new Promise((r) => { go = r; });
+        ValueStore.prototype.put = async function (...a) { reached(); await gate; const row = await put.apply(this, a); stored = row.key; return row; };
+        const t = task(runId, () => new Promise((r) => { answer = () => r({ confirmed: true, text: "cancelled" }); }));
+        t.end({ status: "done", text: "drew it", result: null, image: image(100_000) });
+        await waiting;
+        let ended = false;
+        const end = endTasks(runId).then(() => { ended = true; });
+        go();
+        await until(() => stored, "the image is stored");
+        await until(async () => !(await globalThis.__mlValues.rows()).some((r) => r.key === stored), "its image is released");
+        assert.ok(answer, "control: the run's end asked the task to stop");
+        assert.equal(ended, false, "control: the cancel has not answered");
+        answer();
+        await end;
+    } finally { ValueStore.prototype.put = put; answer?.(); await over(runId); }
+});
+
+test("the tab-closed release comes while a later worker reads the image back: the unread row is kept, with its text and the release's time", T, async () => {
+    const runId = newRun(), get = ValueStore.prototype.get;
+    try {
+        const id = await ended(runId, { image: image(100_000) });
+        dropAllTaskMemory();
+        let go, reached;
+        const waiting = new Promise((r) => { reached = r; }), gate = new Promise((r) => { go = r; });
+        ValueStore.prototype.get = async function (...a) { reached(); await gate; return get.apply(this, a); };
+        const read = hydrateTasks(runId);
+        await waiting;
+        const end = endTasks(runId, "released:tab-closed", { keepUndelivered: true });
+        for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
+        go();
+        await Promise.all([read, end]);
+        await until(() => storedRow(runId, id)?.releasedAt, "the kept row is stored");
+        assert.equal(storedRow(runId, id).text, "drew it");
+    } finally { ValueStore.prototype.get = get; await over(runId); }
 });
 
 test("a cancel that comes while the image is stored changes nothing: the task's own end came first, and its row names the image", T, async () => {
