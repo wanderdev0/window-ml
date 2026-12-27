@@ -1,7 +1,7 @@
 // redteam-pointer-macro.test.mjs — the red-team pass for the pointer macro's regex-vs-division rule
 // (src/pointers/pointer-macro.ts expandPointers): shapes where the macro and a real JS parser still disagree on
 // whether a `@tool:` pointer is code. The engine is acorn and V8 over the source with the pointer standing as a name
-// of the same length. Fifteen rows:
+// of the same length. Seventeen rows:
 //   R1. `for (… of /…/)`: the right of `of` is an expression, so a regex literal there is not expanded;
 //   R2. `for await (…) /…/`: the body after a `for await` head is a statement, so a regex literal there is not expanded;
 //   R3. `extends /…/`: a class's heritage is an expression, so a regex literal there is not expanded;
@@ -21,7 +21,12 @@
 //   R14. a line break after `break`, `continue`, `break <label>`, `continue <label>` or `debugger` ends the statement:
 //        a regex literal on the next line is not expanded;
 //   R15. a line break after `return` or `yield` ends the statement, so a `{` block, `function` declaration or `class`
-//        declaration on the next line is a statement and a regex literal after it is not expanded.
+//        declaration on the next line is a statement and a regex literal after it is not expanded;
+//   R16. every JS line terminator (LF, CR, U+2028, U+2029) ends a jump, `return` or `yield`, ends a block comment's
+//        line, and ends a `//` comment and a hashbang line: a regex literal after it is not expanded and code after
+//        it IS expanded;
+//   R17. `await` and `yield` are plain identifiers in a sloppy non-async, non-generator function: a pointer divided
+//        out of one IS expanded, and a regex literal operand after that division is not expanded.
 // guards: src/pointers/pointer-macro.ts expandPointers
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -277,6 +282,101 @@ test("R15: a line break after `return` or `yield` ends the statement before a bl
         `function g(){ return // c\n{}\n/${PTR}/.test(s); }`,
         `function* g(){ yield // c\n{}\n/${PTR}/.test(s); }`,
     ]) untouched(src);
+});
+
+// --- R16: line terminators other than LF ---
+
+test("R16: CR, U+2028 and U+2029 end a jump, return, yield or comment as LF does", () => {
+    for (const src of [
+        `while (x) { break\r/${PTR}/.test(s); }`,
+        `for (;;) { continue\r/${PTR}/.test(s); }`,
+        `debugger\r/${PTR}/.test(s);`,
+        `lbl: while (x) { break lbl\r/${PTR}/.test(s); }`,
+        `lbl: for (;;) { continue lbl\u2029/${PTR}/.test(s); }`,
+        `while (x) { break\u2028/${PTR}/.source.length; }`,
+        `for (;;) { continue\u2029/${PTR}/.test(s); }`,
+        `debugger\u2028/${PTR}/.test(s);`,
+        `while (x) { break\u2029/${PTR}/.test(s); }`,
+        `function f(){ return\r{}\n/${PTR}/.test(s); }`,
+        `function f(){ return\u2028{}\n/${PTR}/.test(s); }`,
+        `function f(){ return\u2029{}\n/${PTR}/.test(s); }`,
+        `function* g(){ yield\r{}\n/${PTR}/.test(s); }`,
+        `function* g(){ yield\u2028{}\n/${PTR}/.test(s); }`,
+        `function* g(){ yield\u2029{}\n/${PTR}/.test(s); }`,
+        `function f(){ return /* \r */ {}\n/${PTR}/.test(s); }`,
+        `while (x) { break /* \r */ /${PTR}/.test(s); }`,
+        `while (x) { break /* \u2028 */ /${PTR}/.test(s); }`,
+        `for (;;) { continue /* \u2029 */ /${PTR}/.test(s); }`,
+        `for (;;) { continue /* \r */ /${PTR}/.test(s); }`,
+        `debugger /* \r */ /${PTR}/.test(s);`,
+        `function* g(){ yield /* \u2028 */ {}\n/${PTR}/.test(s); }`,
+    ]) untouched(src);
+    for (const src of [
+        `x = 1; // c\rx = a / ${PTR} / 2;`,
+        `x = 1; // c\u2028x = a / ${PTR} / 2;`,
+        `x = 1; // c\u2029x = a / ${PTR} / 2;`,
+        `#!x\rx = a / ${PTR} / 2;`,
+        `#!x\u2028x = a / ${PTR} / 2;`,
+        `#!x\u2029x = a / ${PTR} / 2;`,
+    ]) expands(src);
+    // CRLF carries an LF, a comment line terminator before code, and a comment before a regex already agree.
+    for (const src of [
+        `while (x) { break\r\n/${PTR}/.test(s); }`,
+        `function f(){ return\r\n{}\n/${PTR}/.test(s); }`,
+        `while (x) { break // c\r/${PTR}/.test(s); }`,
+    ]) untouched(src);
+    for (const src of [
+        `x = 1; // c\r\nx = a / ${PTR} / 2;`,
+        `while (x) { break /* \u2028 */ x = a / ${PTR} / 2; }`,
+    ]) expands(src);
+});
+
+// --- R17: await and yield as identifiers in sloppy functions ---
+
+test("R17: `await` and `yield` as plain identifiers in a sloppy function are values", () => {
+    for (const src of [
+        `function f(){ var yield = 1; return yield / ${PTR} / 2; }`,
+        `function f(){ var await = 1; return await / ${PTR} / 2; }`,
+        `function f(){ var yield = 1; x = yield / ${PTR} / 2; }`,
+        `function f(){ x = await / ${PTR} / 2; }`,
+        `function f(){ x = yield / ${PTR} / 2; }`,
+        `function f(){ var yield = 1; g(yield / ${PTR} / 2); }`,
+        `function f(){ var yield = 1; x = yield\n/ ${PTR} / 2; }`,
+        `function f(){ var await = 1; x = await\n/ ${PTR} / 2; }`,
+        `function f(){ var await = 1; return await\n/ ${PTR} / 2; }`,
+        `function f(a = yield / ${PTR} / 2){ }`,
+        `function f(){ var await = 1; g(() => await / ${PTR} / 2); }`,
+        `function f(){ var yield = 1; g(() => yield / ${PTR} / 2); }`,
+        `x = { m(){ var yield = 1; return yield / ${PTR} / 2; } };`,
+        `function* g(){ function f(){ var await = 1; return await / ${PTR} / 2; } }`,
+        `async function g(){ function f(){ var yield = 1; return yield / ${PTR} / 2; } }`,
+        `function f(){ var yield = 1; for (const x of yield / ${PTR} / 2) {} }`,
+        `function f(){ var yield = 1; return a ? yield / ${PTR} : b / 2; }`,
+        `function f(){ var await = 1; return a ? await / ${PTR} : b / 2; }`,
+        `function f(){ var yield = 1; return yield / ${PTR} / /x/.source.length; }`,
+        `function f(){ var await = 1; await / ${PTR} / 2; }`,
+        `function f(){ var yield = 1; yield\n/ ${PTR} / 2; }`,
+    ]) expands(src);
+    for (const src of [
+        `function f(){ var yield = 1; return yield / /${PTR}/.source.length; }`,
+        `function f(){ var await = 1; return await / /${PTR}/.source.length; }`,
+    ]) untouched(src);
+    // A real keyword in an async function or generator, and `let`, `async` and a property name, already agree.
+    for (const src of [
+        `async function f(){ return await /${PTR}/.source; }`,
+        `function* g(){ yield /${PTR}/.source; }`,
+        `function* g(){ yield* /${PTR}/.source; }`,
+        `function* g(){ yield\n/${PTR}/.test(s); }`,
+        `async function f(){ await\n/${PTR}/.test(s); }`,
+        `function f(){ for (const await of /${PTR}/.source) {} }`,
+        `function f(){ for (const yield of /${PTR}/.source) {} }`,
+        `x = async () => await /${PTR}/.source;`,
+    ]) untouched(src);
+    for (const src of [
+        `var let = 1; x = let / ${PTR} / 2;`,
+        `var async = 1; x = async / ${PTR} / 2;`,
+        `function f(){ var o = { yield: 1 }; return o.yield / ${PTR} / 2; }`,
+    ]) expands(src);
 });
 
 // --- R11: controls that already agree ---
