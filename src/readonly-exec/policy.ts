@@ -360,33 +360,59 @@ export function kindOf(obj: unknown, isTokenList: (o: unknown) => boolean = isTo
     return null;
 }
 
-/** Is this a real Set / Map? Asked by BORROWING the prototype's own accessor: it throws on anything that is
- *  not one, which no amount of shape-copying by a page object can fake, and it works across realms where
- *  `instanceof` does not. */
-const brandCheck = (proto: object, prop: string) => {
-    const get = Object.getOwnPropertyDescriptor(proto, prop)?.get;
-    return (o: unknown): boolean => { try { get?.call(o); return !!get; } catch { return false; } };
-};
-
-/** A real Set, of any realm. */
-export const isSet = brandCheck(Set.prototype, "size");
-
-/** A real Map, of any realm. */
-export const isMap = brandCheck(Map.prototype, "size");
-
-/** Is this a real Date, from any realm? Its own getter cannot be faked: `Date.prototype.getTime` throws on anything
- *  else, whatever it claims to be. */
-const isDate = (o: object): boolean => { try { Date.prototype.getTime.call(o); return true; } catch { return false; } };
-
-/** Is this a real String object, from any realm? Asked by BORROWING `String.prototype.valueOf`, which throws on anything
- *  without a String's internal slot and never runs the object's own `valueOf`, `toString` or `Symbol.toStringTag`. */
-export const isStringObject = (o: object): boolean => { try { String.prototype.valueOf.call(o); return true; } catch { return false; } };
-
 const regexpGlobal = Object.getOwnPropertyDescriptor(RegExp.prototype, "global")?.get;
 
-/** Is this a real RegExp, from any realm? Asked by BORROWING the `global` accessor: it throws on anything without a
- *  RegExp's internal slot, and answers `undefined` only for this realm's `RegExp.prototype`, which is no regexp. */
-export const isRegExpObject = (o: object): boolean => { try { return typeof regexpGlobal?.call(o) === "boolean"; } catch { return false; } };
+/** The built-in classes a receiver is told by, each with the intrinsic that only its real instances answer. Asked by
+ *  BORROWING it: it throws on anything without that class's internal slot, which no shape-copying by a page object can fake,
+ *  it runs none of the object's own code (`valueOf`, `Symbol.toStringTag`), and it works across realms, where `instanceof`
+ *  does not. `global` answers `undefined` for this realm's `RegExp.prototype`, which is no regexp. */
+const BRANDS: readonly (readonly [Brand, (o: object) => boolean])[] = [
+    ["string", (o) => { String.prototype.valueOf.call(o); return true; }],
+    ["set", slotGetter(Set.prototype, "size")],
+    ["map", slotGetter(Map.prototype, "size")],
+    ["date", (o) => { Date.prototype.getTime.call(o); return true; }],
+    ["regexp", (o) => typeof regexpGlobal?.call(o) === "boolean"],
+];
+type Brand = "string" | "set" | "map" | "date" | "regexp";
+
+/** The test "does this accessor answer for it", for a class told by an accessor on its prototype. */
+function slotGetter(proto: object, prop: string): (o: object) => boolean {
+    const get = Object.getOwnPropertyDescriptor(proto, prop)?.get;
+    return (o) => { get?.call(o); return !!get; };
+}
+
+// state: cache — an object's brand, which never changes: the slots are given when it is made. One failed test costs a thrown
+// error, and a method call asks up to five of them several times, so a call on a Map cost ten times one on a string.
+const brands = new WeakMap<object, Brand | "none">();
+
+/** Which built-in class an object really is, or null for none of {@link BRANDS}. Remembered per object, except when a test
+ *  ended by anything but the intrinsic's own TypeError (the stack ran out): that says nothing about the object. */
+function brandOf(o: unknown): Brand | null {
+    if (o === null || typeof o !== "object") return null;
+    const known = brands.get(o);
+    if (known !== undefined) return known === "none" ? null : known;
+    let sure = true;
+    for (const [brand, has] of BRANDS) {
+        try { if (has(o)) { brands.set(o, brand); return brand; } } catch (e) { sure &&= e instanceof TypeError; }
+    }
+    if (sure) brands.set(o, "none");
+    return null;
+}
+
+/** A real Set, of any realm. */
+export const isSet = (o: unknown): boolean => brandOf(o) === "set";
+
+/** A real Map, of any realm. */
+export const isMap = (o: unknown): boolean => brandOf(o) === "map";
+
+/** Is this a real Date, from any realm? */
+const isDate = (o: object): boolean => brandOf(o) === "date";
+
+/** Is this a real String object, from any realm? */
+export const isStringObject = (o: object): boolean => brandOf(o) === "string";
+
+/** Is this a real RegExp, from any realm? */
+export const isRegExpObject = (o: object): boolean => brandOf(o) === "regexp";
 
 const regexpSticky = Object.getOwnPropertyDescriptor(RegExp.prototype, "sticky")?.get;
 

@@ -4,7 +4,7 @@
 import type { CurrentSnapshot } from "../agent/current-context";
 import { isEmbedding } from "../ml/embedding";   // by brand, as a table is; embedding.ts imports nothing
 import { isTable, isStoredTable, isFrozenTablePart, isEditableTable, READ_ONLY_TABLE } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
-import { NotInDialect, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
+import { NotInDialect, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_HASH_ELEMENTS_PER_STEP, HOST_NAMED_ELEMENTS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
 import { Node } from "./parser";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
@@ -74,12 +74,25 @@ const KEYED = new Set(["add", "set", "has", "get", "delete"]);
 /** Calls that read their arguments ONE level deep and coerce nothing: `Object.keys(o)` lists o's own keys,
  *  `Array.from(x)`/`new Set(x)` iterate x, `concat` spreads an array argument once, `Promise.all` awaits each element.
  *  None calls `toString` on what it finds, so a shared-part array inside costs nothing here: it is walked when something
- *  expands it. Their arguments are charged their top level (HOST_COPY_ELEMENTS_PER_STEP), not walked whole.
+ *  expands it. Their arguments are charged their top level ({@link oneLevelRate}), not walked whole.
  *  `Object.fromEntries` is NOT one: it coerces every key. */
 const ONE_LEVEL = new Set(["keys", "values", "entries", "assign", "from", "of", "concat", "all", "allSettled"]);
 
 /** Constructors that store or iterate their arguments one level; the rest (`Date`, `String`, `Error`…) coerce them. */
 const ONE_LEVEL_CTORS = new Set(["Set", "Map", "WeakSet", "WeakMap", "Array", "Object"]);
+
+/** Elements of `v` that cost one step when a {@link ONE_LEVEL} call or constructor reads it: what the host does for each
+ *  is a copy, a hash, or a read by name, and those differ by a factor of twenty. */
+function oneLevelRate(key: string, v: unknown): number {
+    if (key === "assign") return HOST_NAMED_ELEMENTS_PER_STEP / 2;   // read by name, then written by name
+    if (key === "entries" || key === "all" || key === "allSettled") return HOST_NAMED_ELEMENTS_PER_STEP;
+    if (key === "keys" || key === "values") return typeof v === "string" || Array.isArray(v) ? HOST_COPY_ELEMENTS_PER_STEP : HOST_NAMED_ELEMENTS_PER_STEP;
+    if (key === "Set" || key === "Map" || key === "WeakSet" || key === "WeakMap" || (key === "from" && isMap(v))) return HOST_HASH_ELEMENTS_PER_STEP;
+    return HOST_COPY_ELEMENTS_PER_STEP;
+}
+
+/** One-level calls that keep a string argument WHOLE; every other one takes it apart, a character an element. */
+const KEEPS_TEXT = new Set(["of", "concat", "Array", "Object", "WeakSet", "WeakMap"]);
 
 /** Array methods that scan the receiver's top level with no callback to tick per element. */
 const ARRAY_SCANS = new Set(["indexOf", "lastIndexOf", "includes"]);
@@ -213,10 +226,11 @@ export class Evaluator {
         if (o !== null && typeof o === "object" && this.iterating.has(o))
             throw new Denied(`can't ${what} a collection while it is being iterated — build a new one instead`);
     }
-    /** `Array(n)` / `new Array(n)` allocate n in one step, which the budget never sees. */
+    /** `Array(n)` / `new Array(n)` allocate n in one step, which the budget never sees: refused past the cap, and charged. */
     private allocation(name: string, args: unknown[]): void {
-        if (name === "Array" && args.length === 1 && typeof args[0] === "number" && args[0] > MAX_COLLECTION)
-            throw new ResourceStop("collection");
+        if (name !== "Array" || args.length !== 1 || typeof args[0] !== "number") return;
+        if (args[0] > MAX_COLLECTION) throw new ResourceStop("collection");
+        if (args[0] > 0) this.tick(Math.floor(args[0] / HOST_COPY_ELEMENTS_PER_STEP));
     }
     /** A pattern given as a STRING becomes a regex inside the host call (`match`, `matchAll`, `search`, `new RegExp`),
      *  so it gets the same check a regex literal does. */
@@ -302,8 +316,8 @@ export class Evaluator {
      *  array built by `d = [d, d]` forty times expands to 2^40. A cycle is not followed (stringify throws on it, and
      *  `join` prints it empty). Only arrays and plain objects are entered: anything else is one part. Iterative, so a
      *  deep value cannot overflow the stack here. */
-    private expanded(v: unknown): { parts: number; chars: number } {
-        let parts = 0, chars = 0;
+    private expanded(v: unknown): { parts: number; named: number; chars: number } {
+        let parts = 0, named = 0, chars = 0;
         // Stop as soon as the walk alone would spend what is left of the budget: the refusal is the same either way.
         const cap = Math.min(MAX_EXPANDED, Math.max(0, this.fuel) * EXPANDED_PARTS_PER_STEP);
         const onPath = new Set<object>();
@@ -337,6 +351,7 @@ export class Evaluator {
                 : coll ? (isMap(x) ? [...(x as Map<unknown, unknown>)].flat() : [...(x as Set<unknown>)])
                     : Object.keys(x).map((k) => Object.getOwnPropertyDescriptor(x, k)?.value);
             parts += kids.length;
+            if (!Array.isArray(x) && !coll) named += kids.length;
             // Over what is LEFT of the budget is a `steps-left` stop; over the size a value may have at all is an `expanded` stop.
             // Both are a ResourceStop the model reads; neither asks the person.
             if (parts > cap) {
@@ -347,25 +362,26 @@ export class Evaluator {
             if (chars > MAX_EXPANDED_CHARS) throw new ResourceStop("expanded-chars");
         }
         if (chars > MAX_EXPANDED_CHARS) throw new ResourceStop("expanded-chars");
-        return { parts, chars };
+        return { parts, named, chars };
     }
     /** Charge the walk of `v` (see {@link expanded}) to the budget: what a host call or a coercion is about to do to it. */
     private expands(v: unknown): void {
         if (typeof v === "string") { this.tick(Math.floor(v.length / HOST_CHARS_PER_STEP)); return; }
         if (v === null || typeof v !== "object") return;
-        const { parts, chars } = this.expanded(v);
-        this.tick(Math.floor(parts / EXPANDED_PARTS_PER_STEP) + Math.floor(chars / HOST_CHARS_PER_STEP));
+        const { parts, named, chars } = this.expanded(v);
+        // A member read by its NAME costs about twice an element, so an object's are counted again.
+        this.tick(Math.floor((parts + named) / EXPANDED_PARTS_PER_STEP) + Math.floor(chars / HOST_CHARS_PER_STEP));
     }
     /** Charge a ONE-LEVEL read of `v` (see ONE_LEVEL): its top-level length, and the strings at that level, which a
-     *  Set hashes. Nothing below the top is read, so nothing below it is walked. */
-    private shallow(v: unknown): void {
-        if (typeof v === "string") { this.tick(Math.floor(v.length / HOST_SCAN_CHARS_PER_STEP)); return; }
+     *  Set hashes. Nothing below the top is read, so nothing below it is walked. `key`: the method or constructor. */
+    private shallow(v: unknown, key: string): void {
+        if (typeof v === "string") { this.tick(Math.floor(v.length / (KEEPS_TEXT.has(key) ? HOST_SCAN_CHARS_PER_STEP : oneLevelRate(key, v)))); return; }
         if (v === null || typeof v !== "object") return;
         let n = 0, chars = 0;
         if (Array.isArray(v)) { n = v.length; for (const x of v) if (typeof x === "string") chars += x.length; }
         else if (isSet(v) || isMap(v)) n = (v as Set<unknown>).size;
         else if (isWritableTarget(v)) n = Object.keys(v).length;
-        this.tick(Math.floor(n / HOST_COPY_ELEMENTS_PER_STEP) + Math.floor(chars / HOST_SCAN_CHARS_PER_STEP));
+        this.tick(Math.floor(n / oneLevelRate(key, v)) + Math.floor(chars / HOST_SCAN_CHARS_PER_STEP));
     }
     /** A string that is about to be hashed, compared, parsed as a number or flattened: charged its length. */
     private scans(...vs: unknown[]): void {
@@ -510,18 +526,21 @@ export class Evaluator {
         if (Array.isArray(obj) && ARRAY_EXPANDS.has(key)) { if (key === "join" || key === "toString" || (key === "sort" && args[0] === undefined)) this.joinsData(obj, key === "toString" ? "toString" : key === "join" ? "join" : "a sort with no comparator"); this.expands(obj); }
         else if (Array.isArray(obj) && ARRAY_SCANS.has(key)) this.tick(Math.floor(obj.length / HOST_SCAN_ELEMENTS_PER_STEP));
         else if (Array.isArray(obj) && ARRAY_MOVES.has(key)) this.tick(Math.floor(obj.length / HOST_COPY_ELEMENTS_PER_STEP));
+        // `entries()` makes a pair for each element, and is drained into an array (the copy's own charge is after the call).
+        if (key === "entries" && (Array.isArray(obj) || isSet(obj) || isMap(obj)))
+            this.tick(Math.floor((Array.isArray(obj) ? obj.length : (obj as Set<unknown>).size) / HOST_NAMED_ELEMENTS_PER_STEP));
         // The ARGUMENTS: a host method may coerce, copy or walk any of them, so each is charged its size and an array
         // sharing its parts is refused before anything expands it. `Object.assign`'s target is written to, not read.
         // An `ml` member's arguments are walked whatever its name, except the two that read them as data (DATA_MEMBERS);
         // the answer facade's `add` coerces. A one-level reader is charged its arguments' top level (ONE_LEVEL). A
-        // keyed store hashes a string key. A string PRINTED is kept or counted, never scanned (output-clip.ts), so the
-        // console is charged only what it stringifies.
+        // keyed store hashes a string key. A string PRINTED is kept or counted (output-clip.ts), which reads its
+        // characters once, so it is charged as scanned; anything else the console stringifies.
         const printing = kindOf(obj, this.isTokenList) === "console";
         if (member === "ml" && DATA_MEMBERS.has(key)) { /* reads as data, charges its own work */ }
         else if (member !== null) args.forEach((a) => this.expands(a));
         else if (str === null && STORES.has(key)) { if (KEYED.has(key)) this.scans(...args); }
-        else if (ONE_LEVEL.has(key) && str === null) args.forEach((a, i) => { if (!(key === "assign" && i === 0)) this.shallow(a); });
-        else args.forEach((a) => { if (!(printing && typeof a === "string")) this.expands(a); });
+        else if (ONE_LEVEL.has(key) && str === null) args.forEach((a, i) => { if (!(key === "assign" && i === 0)) this.shallow(a, key); });
+        else args.forEach((a) => { if (printing && typeof a === "string") this.scans(a); else this.expands(a); });
         // `Array.from({ length: n })` walks n indices inside the host, with or without a mapper.
         const src = args[0] as { length?: unknown } | null;
         if (key === "from" && src !== null && typeof src === "object" && !Array.isArray(src)
@@ -548,6 +567,9 @@ export class Evaluator {
             // A copy is of the rows in hand, never the whole stored file.
             const height = key === "head" ? Math.min(all, Math.max(0, Number(args[0] ?? 5)) || 0) : key === "copy" ? t.rows.length : all;
             if (height * width > MAX_COLLECTION) big();
+            // Charged by the cell, and a row that takes no cell (`select([])`) as one: each method builds its rows anew. `head`
+            // alone shares its parent's, so it costs a copied element a row.
+            this.tick(key === "head" ? Math.floor(height / HOST_COPY_ELEMENTS_PER_STEP) : Math.floor(height * Math.max(1, width) / HOST_HASH_ELEMENTS_PER_STEP));
             if (stored && (key === "col" || key === "records")) {
                 this.storedCells += height * width;
                 if (this.storedCells > MAX_STORED_CELLS) throw new ResourceStop("cells");
@@ -886,7 +908,10 @@ export class Evaluator {
                 : (val != null && typeof (val as any)[Symbol.iterator] === "function") ? this.sized(this.copied(val))
                     : (() => { throw new TypeError("cannot destructure a non-iterable value"); })();
             (pattern.elems as (string | null)[]).forEach((name, i) => { if (name) bind(name, this.prop(arr, String(i))); });
-            if (pattern.rest) bind(pattern.rest as string, this.own(arr.slice((pattern.elems as unknown[]).length)));
+            if (pattern.rest) {
+                this.tick(Math.floor(Math.max(0, arr.length - (pattern.elems as unknown[]).length) / HOST_COPY_ELEMENTS_PER_STEP));
+                bind(pattern.rest as string, this.own(arr.slice((pattern.elems as unknown[]).length)));
+            }
         } else {   // ObjectPattern — each key read through the member-read guard (denied → throw, method → inert)
             for (const k of pattern.keys as string[]) bind(k, this.prop(val, k));
         }
@@ -1129,7 +1154,7 @@ export class Evaluator {
                     if (at !== undefined) args.forEach((a, i) => { if (at === "all" || at.includes(i)) args[i] = this.converts(`new ${node.ctor}`, a, node.ctor === "RegExp" && i === 0); });
                     if (CTOR_ITERABLES.has(node.ctor) && args.length) args[0] = this.iterates(`new ${node.ctor}`, args[0]);
                     if (node.ctor === "RegExp") this.patternArg(isRegExp(args[0]) ? String(args[0].source) : args[0]);
-                    for (const a of args) if (ONE_LEVEL_CTORS.has(node.ctor)) this.shallow(a); else this.expands(a);
+                    for (const a of args) if (ONE_LEVEL_CTORS.has(node.ctor)) this.shallow(a, node.ctor); else this.expands(a);
                     const inst = new ctor(...args);
                     if (inst !== null && typeof inst === "object" && buildsResult("new", node.ctor, args, inst)) this.owned.add(inst as object);
                     return this.sized(inst);
