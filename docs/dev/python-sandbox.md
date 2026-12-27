@@ -326,6 +326,14 @@ worker drives with `autoApprovePython` on:
    approved cell left, this is a second layer behind the outside mark (below), which tries no later cell of that worker
    inside. That read uses what a value stores, never a pandas method, which an approved cell can
    replace. `tests/python-dialect-callers.test.mjs` fails when a manifest gains a name it has not classified.
+   **A built-in method that scans is charged by the length it reads** (`python-dialect-scan.ts`; the rule and what it
+   leaves out: `docs/spec/PYTHON_DIALECT.md`, "A scan is charged"). Each method in `SCAN_METHODS` has a check on its
+   descriptor, which only a direct call hands the gate. A bound method carries none, so `_ml_names` collects the scanning
+   names read any other way, in the cell, in every function it was left and in a library's functions, and
+   `_ml_scan_only` takes those names off the built-in types' lists for that cell. A dynamic rule then admits only
+   `LOAD_ATTR` in its method form, so the held read asks and `s.find(x)` elsewhere in the cell still runs. It works by
+   type, so `df.index` is untouched. A newly listed method needs a figure in `SCAN_ITEMS_PER_STEP`, with its
+   measurement, or a place in the test's list of fixed-time ones (`tests/python-dialect-scan.test.mjs` fails until then).
    **The fork's `load_manifests` admits reading each standard-library name but registers no call**, so `decimal.Decimal`,
    `io.StringIO` or `csv.reader` was refused inside although `manifest-stdlib.json` lists it. `_ml_stdlib` registers
    each listed callable from its row (lifted; fresh when the row returns fresh), its kind's listed methods, and a listed
