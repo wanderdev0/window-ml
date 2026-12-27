@@ -551,6 +551,19 @@ export interface SurveyViewHost {
 }
 
 /**
+ * What one `ml.view.compile` call costs in evaluation steps, known before anything is compiled: a survey's and a Python
+ * cell's (sw-ml-view.ts) price. A call refused as it was read pays the flat part.
+ * @param call the call as read
+ * @param host the step's host, which knows how much value the handle binds
+ * @returns the steps
+ */
+export function viewCallSteps(call: ViewCall, host: Pick<SurveyViewHost, "size">): number {
+    if ("refused" in call) return VIEW_COMPILE_STEPS;
+    const size = call.args[1] === null ? 0 : host.size(call.args[1]);
+    return VIEW_COMPILE_STEPS + Math.min(call.args[0].length, VIEW_MAX_CHARS) * VIEW_STEPS_PER_TEMPLATE_CHAR + Math.ceil(size / HOST_CHARS_PER_STEP);
+}
+
+/**
  * A fresh, plain copy of an argument handed to the host's `ml.sh` or `ml.tasks`: strings, finite numbers, booleans, null, and arrays and
  * plain objects of those, by own data properties only. A getter, a Proxy, a function, a symbol or anything else the script
  * built is refused here, so the host reads data and never runs the script's code, and the copy is the only thing it holds.
@@ -811,9 +824,7 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
         view.compile = (template: unknown, data?: unknown, opts?: unknown): unknown => {
             if (++calls > VIEW_SURVEY_CALLS) throw new NotInDialect(`more than ${VIEW_SURVEY_CALLS} ml.view.compile calls in one script, which is too many to run without asking`, { name: "ml.view.compile" });
             const call = viewCallArgs(template, data, opts);
-            const chars = "refused" in call ? 0 : Math.min(call.args[0].length, VIEW_MAX_CHARS);
-            const size = "refused" in call || call.args[1] === null ? 0 : hostView.size(call.args[1]);
-            meter?.charge(VIEW_COMPILE_STEPS + chars * VIEW_STEPS_PER_TEMPLATE_CHAR + Math.ceil(size / HOST_CHARS_PER_STEP));
+            meter?.charge(viewCallSteps(call, hostView));
             const asked = hostView.compile(call);
             // A refusal is told to the host too, so the exec's result can say it when the script never awaits the call.
             asked.catch(() => {});
