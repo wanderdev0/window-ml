@@ -1309,6 +1309,43 @@ test("the pointer chip joins the footer line when there is one, and keeps its ow
     await page.close();
 });
 
+test("at a phone's width the pointer chip lies on no part of a cold start's run time @mobile", async () => {
+    const hash = "f0110415", key = `laptop:${hash}`;
+    const { page, errors } = await open(PHONE, "", { "view.groupAll": false }, true);
+    await page.evaluate(([k, h]) => globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Cold start" }), [key, hash]);
+    const emit = (e) => page.evaluate(([k, h, ev]) => globalThis.__chatFake.emit(k, { id: h, ts: Date.now(), save: true, session: { hash: h, turn: 0 }, ...ev }), [key, hash, e]);
+    await emit({ kind: "agent", task: "Cold start", model: "fake", maxSteps: 10 });
+    await emit({ kind: "agent-step", step: 1, seq: 1, tool: "python_exec", token: "c15a59e", arguments: { code: "1" }, result: "1", toolMs: 5500, remoteMs: { durationMs: 30, bootMs: 3900 }, renderIn: { type: "python-in", mode: "script", code: "1" }, renderOut: { type: "python-out", value: "1" } });
+    await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+    await page.locator(".astreak-head, .astep-head").first().waitFor();
+    for (const head of await page.locator(".astreak:not(.open) > .astreak-head").all()) await head.click();
+    const step = page.locator('.astep.tool[data-astep-seq="1"]');
+    if (!/\bopen\b/.test(await step.getAttribute("class"))) await step.locator(".astep-head").click();
+    await expect(step.locator(".astep-token .tok-chip")).toBeVisible();
+    // Each drawn box of the line's words: clear of the chip, and itself what is drawn at its middle.
+    const bad = () => step.evaluate((s) => {
+        const line = s.querySelector(".r-ranfor");
+        line.scrollIntoView({ block: "center" });
+        const range = document.createRange(), walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT), hit = [];
+        const at = s.querySelector(".astep-token .tok-chip").getBoundingClientRect();
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+            if (!n.textContent.trim()) continue;
+            range.selectNodeContents(n);
+            for (const r of range.getClientRects()) {
+                if (r.left < at.right && r.right > at.left && r.top < at.bottom && r.bottom > at.top) hit.push(`under the chip: ${n.textContent}`);
+                if (!line.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) hit.push(`not drawn: ${n.textContent}`);
+            }
+        }
+        return hit;
+    });
+    for (const width of [390, 340]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect.poll(bad, { message: `${width}px` }).toEqual([]);
+    }
+    expect(errors).toEqual([]);
+    await page.context().close();
+});
+
 test("desktop: a picker inside a dialog opens against its own pill, not somewhere else on the page", async () => {
     // The pickers place their popovers in VIEWPORT coordinates (position: fixed). Any ancestor with a transform —
     // including the identity one an `animation-fill-mode: both` leaves behind after a dialog's entrance — becomes
@@ -8592,57 +8629,6 @@ test("the Code size sample is padded on every side as the other code blocks are"
     const pad = await sample.evaluate((e) => { const s = getComputedStyle(e); return { sides: [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft].map(parseFloat), em: parseFloat(s.fontSize) }; });
     for (const side of pad.sides) expect(side, JSON.stringify(pad)).toBeCloseTo(0.75 * pad.em, 1);
     await page.close();
-});
-
-test("at a phone's width no code lies under a block's explain and copy buttons, wrapped or scrolled to its end @mobile", async () => {
-    const hash = "f0110412", key = `laptop:${hash}`;
-    const long = 'df.groupby("region").total.sum().sort_values(ascending=False).head(10).to_frame().reset_index()';
-    const cases = [["python_exec", "x = 1"], ["python_exec", 'df.groupby("region").total.sum()'], ["python_exec", long],
-        ["python_exec", `${long}\nprint(1)`], ["exec", 'const names = [...document.querySelectorAll("h2")].map((h) => h.textContent);']];
-    const oneLine = {};
-    for (const vp of [DESKTOP, PHONE]) {
-        const { page, errors } = await open(vp, "", { "view.groupAll": false }, vp === PHONE);
-        await page.evaluate(([k, h]) => globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Long lines" }), [key, hash]);
-        const emit = (e) => page.evaluate(([k, h, ev]) => globalThis.__chatFake.emit(k, { id: h, ts: Date.now(), save: true, session: { hash: h, turn: 0 }, ...ev }), [key, hash, e]);
-        await emit({ kind: "agent", task: "Long lines", model: "fake", maxSteps: 10 });
-        for (const [i, [tool, code]] of cases.entries()) {
-            const renderIn = tool === "exec" ? { type: "code", text: code, lang: "javascript" } : { type: "python-in", mode: "script", code };
-            await emit({ kind: "agent-step", step: i + 1, seq: i + 1, tool, arguments: { code }, result: "ok", toolMs: 5, renderIn });
-        }
-        await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
-        // The reading view folds the calls into rows: each is opened, then each call in it.
-        await page.locator(".astreak-head").first().waitFor();
-        for (const head of await page.locator(".astreak:not(.open) > .astreak-head").all()) await head.click();
-        for (const i of cases.keys()) {
-            const step = page.locator(`.astep.tool[data-astep-seq="${i + 1}"]`);
-            if (!/\bopen\b/.test(await step.getAttribute("class"))) await step.locator(".astep-head").click();
-        }
-        const blocks = page.locator(".code-tools ~ pre.code");
-        await expect(blocks).toHaveCount(cases.length);
-        oneLine[vp.width] = (await blocks.first().boundingBox()).height;
-        if (vp === DESKTOP) { await page.context().close(); continue; }
-        // The text's own boxes against the buttons', with the block and its scroller at rest and at their far end.
-        const under = () => blocks.evaluateAll((pres) => pres.flatMap((pre, i) => {
-            const buttons = [...pre.parentElement.querySelector(":scope > .code-tools").querySelectorAll("button")].map((b) => b.getBoundingClientRect());
-            const range = document.createRange(), walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT), hit = [];
-            for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-                if (!n.textContent.trim() || n.parentElement.closest(".lno")) continue;
-                range.selectNodeContents(n);
-                for (const r of range.getClientRects()) if (buttons.some((b) => r.left < b.right - .5 && r.right > b.left + .5 && r.top < b.bottom - .5 && r.bottom > b.top + .5)) hit.push(`block ${i}: ${n.textContent.slice(0, 30)}`);
-            }
-            return hit;
-        }));
-        for (const wrap of ["on", "off"]) {
-            await page.evaluate((w) => document.documentElement.setAttribute("data-codewrap", w), wrap);
-            await expect.poll(under, { message: `wrap ${wrap}, at rest` }).toEqual([]);
-            await blocks.evaluateAll((pres) => pres.forEach((p) => { for (const e of [p, p.querySelector("code")]) e.scrollLeft = e.scrollWidth; }));
-            await expect.poll(under, { message: `wrap ${wrap}, scrolled to the end` }).toEqual([]);
-            await blocks.evaluateAll((pres) => pres.forEach((p) => { for (const e of [p, p.querySelector("code")]) e.scrollLeft = 0; }));
-        }
-        expect(errors).toEqual([]);
-        await page.context().close();
-    }
-    expect(oneLine[390], "a short one-line block is no taller than on a wide screen").toBeCloseTo(oneLine[1280], 0);
 });
 
 // --- a reset (the runtime rebuilt the session's history) keeps what is on screen ---

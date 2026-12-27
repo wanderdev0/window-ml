@@ -269,10 +269,6 @@ would be worse than the bug it fixes. Real-CPython tests both ways in `tests/pyt
 something you read, copy, and want explained, and it offered none of those. Quiet by design — half opacity
 until the block is hovered, since a toolbar competing with the code for attention is the opposite of what a
 code block is for. Python gets **explain** + **▶ bench**; JS gets **explain** + **copy**.
-- **Narrow (500px and under), the first line keeps clear of the toolbar.** The toolbar is positioned over the
-  block's corner, so `.code-tools ~ pre.code > code.hljs::before` floats a box its width there (`CodeTools` measures
-  itself into `--code-tools-w`). A wrapped first line turns short of it. With wrapping off an unwrapped line is not
-  moved clear of a float, so the box is a strip above the code.
 - **explain** annotates the interesting LINES with the utility model (`annotate.ts` is the pure half —
   prompt, schema, and the coercion of the reply; `summaries.tsx` holds the store, beside the approval-card
   gloss it is a sibling of). Opt-in per block, NEVER automatic: it spends tokens and, unlike the approval

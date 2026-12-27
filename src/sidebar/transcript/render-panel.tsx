@@ -657,18 +657,8 @@ function CodeTools({ ctx, lang, src }: { ctx: CodeCtx; lang: string; src: string
     // corner card would either do nothing or replace what they were reading. Explain stays, because
     // understanding the code IS what that card is for.
     const python = lang === "python" && surface.value !== "card" && services().bench;
-    // On a narrow screen the block's first line keeps clear of the toolbar (sidebar.css), which needs its width: it
-    // differs by language, and changes as a button's words do.
-    const bar = useRef<HTMLDivElement>(null);
-    useLayoutEffect(() => {
-        const el = bar.current;
-        if (!el || typeof ResizeObserver === "undefined") return;
-        const seen = new ResizeObserver(() => el.parentElement?.style.setProperty("--code-tools-w", `${el.offsetWidth}px`));
-        seen.observe(el);
-        return () => seen.disconnect();
-    }, []);
     return (
-        <div class="code-tools" data-rev={rv} ref={bar}>
+        <div class="code-tools" data-rev={rv}>
             {flash ? <span class="code-tools-flash">{flash}</span> : null}
             {/* One button, two roles. Before there are notes it ASKS; once they exist there is nothing
                 left to ask, so it becomes the show/hide the notes need. */}
@@ -1584,8 +1574,9 @@ export function RanFor({ live, ms, since, remote, limit }: { live?: boolean; ms?
     const boot = remote?.bootMs;
     if (boot != null) return (
         <div class="r-ranfor" {...cursorTipPlain(`${fmtDur(boot)} starting the Python sandbox (downloading the runtime and its packages — once per session), then ${fmtDur(remote!.durationMs)} actually running your code. This call paid for the cold start; later ones will not.`)}>
-            ran in {fmtDur(ms)} — <b class="r-ranfor-part">{fmtDur(boot)}</b> cold start,{" "}
-            <b class="r-ranfor-part">{fmtDur(remote!.durationMs)}</b> script
+            {/* One span, so a stylesheet can set something beside the whole sentence (chat.css, the pointer chip). */}
+            <span>ran in {fmtDur(ms)} — <b class="r-ranfor-part">{fmtDur(boot)}</b> cold start,{" "}
+            <b class="r-ranfor-part">{fmtDur(remote!.durationMs)}</b> script</span>
         </div>
     );
     return <div class="r-ranfor">ran in {fmtDur(ms)}</div>;

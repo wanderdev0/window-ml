@@ -1001,6 +1001,13 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    them and the chip keeps a row of its own, which costs a line and covers nothing. */
 .chat.calm .astep-token { display: inline-flex; float: right; }
 .chat.calm .astep-body > .io:has(.r-python > .r-ranfor:last-child) + .astep-token { margin-top: -1.6em; }
+/* THE PULLED-UP CHIP MUST NOT LIE ON THE LINE. The line ends with an unseen item the size of the chip (`@tool:`, the
+   seven characters of a token, then its padding, mark and border). Where it does not fit beside the words it wraps to
+   a line of its own, a little below them, and the chip is pulled up onto that line instead. */
+.chat.calm .astep-body > .io:has(+ .astep-token) .r-python > .r-ranfor:last-child { display: inline-flex; flex-wrap: wrap; row-gap: .5em; }
+.chat.calm .astep-body > .io:has(+ .astep-token) .r-python > .r-ranfor:last-child::after {
+    content: "@tool:0000000"; visibility: hidden; padding-left: 36px; font: normal .878em/1.7 var(--mono);
+}
 
 /* A TABLE'S CONTROLS BELONG TO THE TABLE, so they appear when the pointer is on it instead of holding a row above
    it at all times. UNDER the grid, right-aligned: over it they cover the last row, and the top left is where the
