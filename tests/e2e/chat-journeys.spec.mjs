@@ -213,7 +213,7 @@ test("session list: a renamed and pinned chat and a folded group hold across a r
         await chat.getByRole("button", { name: "Create" }).click();
         await menu(three);
         await chat.getByRole("menuitem", { name: "Add to group…" }).click();
-        await chat.getByRole("menuitem", { name: /Reading/ }).click();
+        await chat.getByRole("menuitemcheckbox", { name: /Reading/ }).click();
 
         const head = chat.locator(".tp-group", { hasText: "Reading" });
         const members = chat.locator(".tp-grp[data-group] .chat-row");
@@ -276,9 +276,14 @@ test("drafts: unsent text stays with its chat across a switch and a reload, is m
         await expect(mark(two)).toHaveCount(0);
         await rowOf(chat, one).click();
         await expect(composer(chat)).toHaveValue("half a thought");
+        const stored = () => chat.evaluate((h) => localStorage.getItem(`wml-draft:${h}`), hashOf(one));
+        await expect.poll(stored).toBe(JSON.stringify("half a thought"));
+        await expect.poll(() => decodeURIComponent(chat.url())).toContain(`#/s/${one}`);
 
         await chat.reload();
         await chat.locator(".chat").waitFor();
+        expect(await stored(), "the stored draft after the reload").toBe(JSON.stringify("half a thought"));
+        expect(decodeURIComponent(chat.url()), "the address after the reload").toContain(`#/s/${one}`);
         await expect(composer(chat)).toHaveValue("half a thought", { timeout: 20000 });
         await expect(mark(one)).toBeVisible();
         expect(fake.calls().length, "nothing of the draft was sent").toBe(2);
@@ -288,6 +293,7 @@ test("drafts: unsent text stays with its chat across a switch and a reload, is m
         expect(fake.calls()[2].messages.at(-1)).toMatchObject({ role: "user", content: "half a thought" });
         await expect(composer(chat)).toHaveValue("");
         await expect(mark(one)).toHaveCount(0);
+        expect(await stored()).toBeNull();
         await chat.reload();
         await chat.locator(".chat").waitFor();
         await expect(chat.locator(".chat-main")).toContainText("got the draft", { timeout: 20000 });
@@ -342,12 +348,13 @@ test("approval: a gated call approved and one declined on the chat page; the pag
         expect(await data()).not.toHaveProperty("second");
         await expect(approve).toHaveCount(0);
 
-        // The finished turn's steps, opened as a person opens them.
+        // The finished turn's steps are folded into one row, opened as a person opens it.
+        await chat.locator(".astreak-head").click();
         const steps = chat.locator(".astep.tool");
-        if (!await steps.first().isVisible()) await chat.locator(".chat-tools button").first().click();
         await expect(steps).toHaveCount(2);
-        await expect(steps.nth(0)).toContainText("approved");
-        await expect(steps.nth(1)).toContainText("denied");
+        await expect(steps.nth(0).locator(".appr")).toHaveText("approved");
+        await expect(steps.nth(1).locator(".appr")).toHaveText("denied");
+        await expect(steps.nth(1).locator(".appr")).toBeVisible();
         expect(errors).toEqual([]);
     } finally { await close(); await site.stop(); }
 });
