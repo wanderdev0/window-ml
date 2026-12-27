@@ -48,6 +48,23 @@ test("exactly the limit is unchanged; one over leaves the library frames out, an
     assert.equal(cutTraceback(over.text, over.pieces, CAP), HEAD[1] + own()[1] + note(gone) + `ValueError: ${"m".repeat(room + 1)}\n`);
 });
 
+test("a run of library frames no longer than its note stays", () => {
+    const short = [LIB, '  File "/l.py", line 1\n'];
+    assert.ok(short[1].length < note(short[1].length).length);
+    const t = tb(HEAD, short, own(), lib(1, 3000), last("boom"));
+    assert.equal(cutTraceback(t.text, t.pieces, CAP), HEAD[1] + short[1] + own()[1] + note(lib(1, 3000)[1].length) + "ValueError: boom\n");
+});
+
+test("the kept end never starts in the middle of a character", () => {
+    for (const pad of ["", "x"]) {
+        const text = "\u{1F600}".repeat(2000) + pad;
+        const out = cutTraceback(text, undefined, CAP);
+        assert.ok(out.length <= CAP);
+        const end = out.slice(out.indexOf(" chars]\n") + 8);
+        assert.ok((end.charCodeAt(0) & 0xFC00) !== 0xDC00, `pad ${JSON.stringify(pad)}`);
+    }
+});
+
 test("one note per gap: library frames on both sides of a cell frame make two", () => {
     const t = tb(HEAD, lib(0), own(2), lib(1, 900), lib(2, 900), own(3), lib(3, 400), last("boom"));
     assert.equal(cutTraceback(t.text, t.pieces, CAP),
@@ -82,7 +99,7 @@ test("a message that spells a cell frame or the note is message text: it moves n
 test("pieces that do not fit the text, or an older sandbox that sends none, give head and end with today's cut note", () => {
     const t = tb(HEAD, own(), lib(1, 3000), last("boom"));
     const n = t.text.length;
-    const bad = [undefined, null, "x", [], [[n - 1, OTHER]], [[n + 1, OTHER]], [[n, 3]], [[n, "1"]], [[n]], [[n, OTHER, 0]], [[-1, OTHER], [n + 1, OTHER]], [[0.5, OTHER], [n - 0.5, OTHER]], [[NaN, OTHER]], [null]];
+    const bad = [undefined, null, "x", [], [[n - 1, OTHER]], [[n + 1, OTHER]], [[n, 3]], [[n, "1"]], [[n]], [[n, OTHER, 0]], [[-1, OTHER], [n + 1, OTHER]], [[n + 1, LIB], [-1, OTHER]], [[0.5, OTHER], [n - 0.5, OTHER]], [[NaN, OTHER]], [null]];
     const plain = cutTraceback(t.text, undefined, CAP);
     assert.ok(plain.length <= CAP && plain.startsWith(HEAD[1]) && plain.endsWith("ValueError: boom\n"), plain);
     assert.match(plain, /… \[first \d+ of \d+ chars\]\n/);
@@ -310,9 +327,11 @@ async function cell(code) {
     }
     throw new Error("no answer for cell " + id);
 }
-/** A failing cell: its answer, the pieces checked to cover the error, and each piece's text with its kind. */
-async function failing(code) {
+/** A failing cell: its answer, the pieces checked to cover the error, and each piece's text with its kind.
+ *  `after` runs before any check, so a cell that leaves something behind is cleaned up when a check fails too. */
+async function failing(code, after) {
     const r = await cell(code);
+    await after?.();
     assert.equal(r.ok, false, JSON.stringify(r).slice(0, 500));
     assert.ok(r.errorPieces, r.error);
     let at = 0;
@@ -370,6 +389,35 @@ test("a message spelling a cell frame or the note stays message text in the real
 test("lengths are UTF-16 units, so a character outside the BMP does not unfit the pieces", T, async () => {
     const r = await failing("raise ValueError(chr(0x1F600) * 1500)");
     assert.match(cutTraceback(r.error, r.errorPieces, CAP), /File "<python_exec>", line 1, in _user\n/);
+});
+
+test("a character outside the BMP before the last frame moves no later piece", T, async () => {
+    const r = await failing("try:\n    raise ValueError(chr(0x1F600) * 1500)\nexcept ValueError as e:\n    raise RuntimeError('outer') from e");
+    assert.deepStrictEqual(r.of(CELL).map((s) => s.split("\n")[0]), ['  File "<python_exec>", line 2, in _user', '  File "<python_exec>", line 4, in _user']);
+});
+
+test("a refusal the cancel appends is one more piece of text, and the frames keep theirs", T, async () => {
+    const r = await failing(`
+import asyncio, sys, types
+_m = types.ModuleType("_tb_stay")
+_m.stop = False
+sys.modules["_tb_stay"] = _m
+async def stay():
+    while not _m.stop:
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            pass
+asyncio.ensure_future(stay())
+await asyncio.sleep(0)
+raise ValueError('mine')`, async () => {
+        // Let it go: this cell's cancel ends the task, now that the flag is set.
+        const freed = await cell('import sys\nsys.modules["_tb_stay"].stop = True');
+        assert.equal(freed.ok, true, JSON.stringify(freed).slice(0, 300));
+    });
+    assert.match(r.error, /ValueError: mine\n[\s\S]*would not stop/);
+    assert.equal(r.of(CELL).length, 1);
+    assert.match(r.parts.at(-1)[1], /would not stop/);
 });
 
 test("a repeated frame's count line goes with its frame, and a syntax error is message text", T, async () => {

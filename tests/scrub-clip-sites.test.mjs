@@ -259,6 +259,18 @@ const PY_CAP = OUTPUT_CAP.python_exec.default;
 /** What the model reads of a held result formatted plainly, once forPerson masks it; with `cut` absent, the plain clip. */
 const plainOut = (r, cut) => forPerson(plainPyOutcome(r, cut).text);
 
+test("10: a registered value across the edge of a left-out library frame leaves no fragment, at every offset", async () => {
+    const cut = await cutSnapshot();
+    const head = "Traceback (most recent call last):\n", lib = "l".repeat(PY_CAP), tail = "\nValueError: boom\n";
+    for (let d = 1; d < VALUE.length; d++) {
+        const error = head + lib + VALUE + tail;
+        const errorPieces = [[head.length, 2], [lib.length + d, 0], [VALUE.length - d + tail.length, 2]];
+        const out = plainOut({ ok: false, stdout: "", error, errorPieces }, cut);
+        assert.ok(!leaks(out) && out.includes("library frames left out"), `d=${d}: ${JSON.stringify(out)}`);
+        assert.ok(leaks(plainOut({ ok: false, stdout: "", error, errorPieces })), `d=${d}: control: the plain cut splits the value`);
+    }
+});
+
 test("10: a registered value straddling the output cap in the stdout, the error or a string value leaves no fragment", async () => {
     const cut = await cutSnapshot();
     const shapes = [
