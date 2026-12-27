@@ -756,8 +756,10 @@ promise.
 - **On the page, `ml.current` refuses rather than reading `undefined`.** An absent member has always read as
   `undefined` there, which is right for an existence guard and wrong here: `document.title + ml.current.messages.length`
   would auto-approve with the answer `"titleundefined"`. The name is reserved.
-- **All of `ml.current` is protected**, at every depth: a write, a mutator or a nested write throws a `TypeError` the
-  model reads, never a refusal, so it raises no approval. The sentences are shared with an approved exec
+- **All of `ml.current` is protected**, at every depth: a write the dialect can run (an assignment, `++`/`--`, a
+  mutating method, `Object.assign`) throws a `TypeError` the model reads, never a refusal, so it raises no approval. A
+  write in syntax the dialect lacks (`delete`, `??=`, a destructuring assignment) asks, as any such script does, and the
+  approved exec then throws the same sentence. The sentences are shared with an approved exec
   (`src/agent/current-read-only.ts`); a copy the script makes (`{ ...ml.current.run }`) is its own, one level deep.
 - **`ml.current.debug`** (`{ userWatches }`, the watches the person shared from the Run state panel) is there only when
   the host adds it, which a worker-hosted run's does (`sw-shared-watches.ts`). A write to it has its own

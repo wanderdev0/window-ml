@@ -264,7 +264,7 @@ test("both routes of an approved exec refuse the write, and the model reads why:
 });
 
 test("a survey that writes to ml.current is answered with the sentence and never raises an approval; a survey the dialect refuses does", T, async () => {
-    for (const [js, say] of [["ml.current.run.step = 99; return 1", CURRENT_READ_ONLY], ["ml.current.meta.push(1); return 1", CURRENT_READ_ONLY], ["ml.current = 1; return 1", CURRENT_READ_ONLY], ["ml.current.messages[0].content = 'x'; return 1", MESSAGES_READ_ONLY]]) {
+    for (const [js, say] of [["ml.current.run.step = 99; return 1", CURRENT_READ_ONLY], ["ml.current.run.step++; return 1", CURRENT_READ_ONLY], ["Object.assign(ml.current.run, { a: 1 }); return 1", CURRENT_READ_ONLY], ["ml.current.meta.push(1); return 1", CURRENT_READ_ONLY], ["ml.current = 1; return 1", CURRENT_READ_ONLY], ["ml.current.messages[0].content = 'x'; return 1", MESSAGES_READ_ONLY]]) {
         const { results, approvals, log } = await isoRun([js], { us: true, auto: true });
         assert.ok(results[0].includes(say), `${js}: ${results[0]}`);
         assert.equal(approvals.length, 0, `${js}: nobody is asked`);
@@ -273,6 +273,14 @@ test("a survey that writes to ml.current is answered with the sentence and never
     // The control: a write the dialect refuses outright goes to the person, so a count of 0 above means something.
     const { approvals } = await isoRun(["window.b = 1; return ml.current.run.id"], { us: true, auto: true });
     assert.equal(approvals.length, 1, "the harness counts an approval when there is one");
+});
+
+test("a write to ml.current in syntax the dialect lacks asks once, and the approved exec throws the same sentence", T, async () => {
+    for (const [js, say] of [["delete ml.current.run.step; return 1", CURRENT_READ_ONLY], ["ml.current.run.x ??= 1; return 1", CURRENT_READ_ONLY], ["[ml.current.run.step] = [9]; return 1", CURRENT_READ_ONLY], ["delete ml.current.messages[0].content; return 1", MESSAGES_READ_ONLY]]) {
+        const { results, approvals } = await isoRun([js], { us: true, auto: true });
+        assert.equal(approvals.length, 1, `${js}: the person is asked once`);
+        assert.ok(results[0].includes(say), `${js}: ${results[0]}`);
+    }
 });
 
 test("UPGRADE: a script an older build ran, editing its copy of run, meta or log, now reads the sentence with nobody asked, and its corrected form runs", T, async () => {

@@ -114,7 +114,9 @@ no error, so freezing alone is not enough and the snapshot is wrapped to throw (
 becomes the real operation later and nothing learned here has to be unlearned.
 
 The error does not send the script to the approval gate. It is an ordinary `TypeError` that the script can catch and
-the model reads, not a refusal of the dialect, so a survey that writes ends with the sentence and no card.
+the model reads, not a refusal of the dialect, so a survey that writes ends with the sentence and no card. That holds
+for the writes the dialect can run: an assignment, `++`/`--`, a mutating method, `Object.assign`. A write in syntax the
+dialect lacks (`delete`, `??=`, a destructuring assignment) asks first, and the approved exec throws the same sentence.
 
 **Three sentences**, one each for `messages`, `debug` and everything else, because the useful copy differs. Each names a
 copy that works in both kinds of exec:
@@ -1099,7 +1101,7 @@ later rather than now:
   untouched — `ml.current.messages[0].content.length` is the real length whatever the print showed.
 - **Write semantics** (decision 4). Every write, at every depth and through a shallow copy, throws its field's sentence
   in a survey (`tests/readonly-current.test.mjs`) and in an approved exec (`tests/isolated-exec.test.mjs`), the snapshot
-  reads the same afterwards, and a survey's write raises no approval.
+  reads the same afterwards, and a survey's write raises no approval when the dialect can run it.
 
 ## Open
 
