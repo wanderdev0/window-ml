@@ -20,8 +20,10 @@ The page READS. It edits nothing except what a tab's own spec allows (the access
 - From the session's "..." menu, always: the chat page's `RowMenu` on a row and `SessionMenu` in the header
   (`src/chat/row-menu.tsx`, `src/chat/chat-app.tsx`) gain a "Summary" item in `SessionActions`, beside Pin, Rename and
   Export. The sidebar has no per-session menu today (its `IconMore` is "More panels"), so the sidebar's detail view
-  gains one in its header, holding the same `SessionActions` (ruled 2026-11-18; built in the shell PR).
-- The home tab is the summary. The other tabs are resources, files, access and tasks, in that order.
+  gains one in its header, holding the same `SessionActions` (ruled 2026-11-18; built in the shell PR). It and the
+  "More panels" menu are now one ⋮, the header's last control: the session's rows, a divider, then the panels.
+- The home tab is the summary. The other tabs are usage, resources, files, access and tasks, in that order. On a narrow card
+  the tab strip scrolls sideways; it never wraps.
 - On a phone it is the same page as a dismissable overlay over the session, with the address of its tab ("Tasks tab",
   "Its address"): dismissing it returns to the transcript where it was.
 - Hovering a session row shows the SHORT FORM as a hover card (`src/sidebar/hover-card.tsx`): title, state, open asks,
@@ -76,27 +78,16 @@ the shared `sessionMap` `Session` (`src/sidebar/store.ts`), and "local" the `DUM
 | Tokens and cost so far | partial | Tokens: `usageSamples`, `sessionSubcall` (`usage.tsx`, reducer). Cost: `sessionCalls` priced through `services().priceCalls` (extension pages) | No cost on the web or hub chat page (session-store). |
 | Fork parent | have | `SessionSummary.forkedFrom` (host, 2026-11-19): `fork()` in `ml-agent.ts` and `ml-chat.ts` sends `session.forkOf`, kept when the parent is on the same tab | Absent means not known: a parent on another tab, or one the runtime no longer holds, is not recorded. A worker-hosted chat (`sw-chat.ts`) has no `fork()`. |
 
-### Resources tab
+### Usage tab
 
-The session's slice of the resource panel, by mounting the existing components (`VramPanel`, `BoxPanel`,
-`src/sidebar/resource/`), no new data. Built (`src/chat/session-resources.tsx`, `ResourcesTab`). The components take no
-session prop: they scope through `scopedHash()` (`store.ts`), which now answers `scopeOverride` FIRST and the open detail
-view's hash second. `ChatExtras.resourcePanel(runtime, hash?)` takes the session key; `BoxPanel` (`chat-ext.tsx`) holds the
-override with `holdScope(hash)` while it is mounted and releases it on unmount, which puts back the previous holder
-(nested holders, and a stale release, are safe). The global `laneScoped` toggle still decides whether the panel is scoped
-at all. While the tab is open the chat page's own resource pane, if open, is scoped to the same session too.
+The session's model calls over time and their totals (ruled by Shane, 2026-11-19), at `summary/usage`. It was the lower
+half of the resources tab until that tab was split in two. Built (`src/chat/session-resources.tsx`, `SessionUsage`). It
+mounts no resource panel. The summary tab's "Tokens and cost so far" line is the short form of these totals.
 
-What draws where:
-
-| Surface | Panel | Usage part |
-| --- | --- | --- |
-| Chat page, extension, local runtime | `BoxPanel`, scoped to the session | From `sessionMap`, keyed `runtime:hash`. |
-| Web build, hub runtime, extras absent | One line: "This runtime does not report its machine's memory and GPU." | As above. |
-| Sidebar's summary dialog | One line pointing at the sidebar's own panel (it is not mounted a second time) | From `sessionMap`, keyed by the bare hash. |
-
-The usage part reads `sessionMap`, which the page fills only for a session it has OPENED (the chat store subscribes on
-open). A session that is only in the list says "This session's usage shows once the session is opened." A session whose
-calls reported no usage says so; it does not draw an empty chart.
+It reads `sessionMap`, which the page fills only for a session it has OPENED (the chat store subscribes on open), keyed
+`runtime:hash` on the chat page and by the bare hash in the sidebar's dialog. A session that is only in the list says
+"This session's usage shows once the session is opened." A session whose calls reported no usage says so; it does not
+draw an empty chart.
 
 The usage chart's time axis folds idle time away (`src/chat/usage-axis.ts`): an interval over half an hour between two calls
 (`GAP_MS`) ends a stretch, each stretch is as wide as it lasted, and each gap is a fixed hatched marker named by its idle length
@@ -104,9 +95,6 @@ The usage chart's time axis folds idle time away (`src/chat/usage-axis.ts`): an 
 which stays linear in clock time. Drag across the plot selects a range, scrolling slides it, a pinch resizes it, Esc or the chip
 clears it; the chart's selection is its own view (`createChartView`), and the totals below follow it ("This range"; the cost and
 delegated sub-calls are per session and are left out of a range). There is no scrub strip: it is linear in time by design.
-
-Below the panel come the session's usage over time and its totals (ruled by Shane, 2026-11-19). The summary tab's "Tokens and
-cost so far" line is the short form of these totals.
 
 | Field | Status | Source today | Gap, and the lane that owns it |
 | --- | --- | --- | --- |
@@ -116,7 +104,7 @@ cost so far" line is the short form of these totals.
 
 #### Energy and its cost
 
-Ruled by Shane (2026-11-19): the resources tab shows what a local model drew for the session, and its cost. Owner:
+Ruled by Shane (2026-11-19): the usage tab (then part of the resources tab) shows what a local model drew for the session, and its cost. Owner:
 bench. The attribution is `src/spend/energy.ts` (readings integrated per interval, each interval's energy split among
 the generations running in it, per GPU by residency, priced at each moment's rate): ONE module beside `price-book.ts`,
 moved there from the bench with `move-symbols`, that the bench and the page both import, never a second copy. Only
@@ -190,7 +178,7 @@ Order of work, one PR each:
    the bench's own tests are unchanged. To a janitor, through the coordinator.
 3. The worker's hold and the stored share, with the cut record and its fixture test. To a janitor, through the
    coordinator.
-4. The page's line in the resources tab.
+4. The page's line in the usage tab.
 
 ### Files tab
 
@@ -238,12 +226,26 @@ or model call reaches it.
 
 ### Access tab
 
-PR B: the policies row as a self-contained component on the ruled seam (`SessionHost.sessionPolicies(key)`,
-`removePolicy(key, id, confirm?)`, SessionFeed `policies-changed`; `POLICIES.md`). The other rows follow it.
+**Status: the policies are built, read-only (2026-12-26).** They come through `services().sessionPolicies(key)`
+(`POLICIES.md`, "The route the Access tab reads through"). The other rows of the table follow it, and so does removing a
+policy, with its confirm.
+
+- **What is listed.** Every policy in effect for the session: its own first, then those for all sessions, then the built-in
+  ones under one closed fold with their count. A session with none of its own says so and still lists the others.
+- **What a row shows.** The policy's name; what it does (allows, asks, refuses, hides, shows); what it is about; "This session"
+  or "All sessions"; why it is broken, if it is; and its code or path behind a fold. It does not draw `wins`: that says what
+  decides a call two policies BOTH match, and whether they ever do is not known, so an "overridden" on every allow beside
+  any refusal would read as a policy that does nothing.
+- **One policy.** `openSessionPolicy(key, id)` opens the tab on one policy, drawn alone with its code open and "Show all
+  policies" above it. The id is a filter over this session's rows and nothing else. One that is not among them (deleted
+  since, or another session's) shows "This policy no longer exists." with the same button. Another tab or closing the page clears it.
+- **Unknown is said.** "Not known. This session's policies could not be read." where there is no answer, never an empty list.
+- **Privacy mode.** The tab has no gate of its own: a covered session's row is withheld from the session list, and the
+  summary page closes when its session leaves the list.
 
 | Field | Status | Source today | Gap |
 | --- | --- | --- | --- |
-| Policies in effect | have (worker, #1975) | `sessionPolicies` (#1975); `policies.global`, `policies.run` (local) | The host seam is PR B. |
+| Policies in effect | built, read-only | `services().sessionPolicies` (#1975's worker read) | Removing one, and a remote runtime's. |
 | `ml.sh` host attached, and its roots | partial | `shell.host` (local, browser-wide); `capabilities.shellHost`, `shellSandboxed` (host, booleans) | The contract leaves roots out of the host on purpose; roots are drawn local only. |
 | Programs in `shellRevealsAllow` | need | Not in `src/` | The manifest lane's, #1977. |
 | Hide and show entries | need | — | Ruling 34 (files-host). |
@@ -299,8 +301,8 @@ tasks"):
   optimistic update.
 
 **Its address.** Every tab of the page has one: `#/s/<runtime:hash>/summary` opens the session with its summary page on
-the summary tab, and `#/s/<runtime:hash>/summary/<tab>` on that tab (`resources`, `files`, `access`, `tasks`); a tab the
-hash does not know is the summary tab. As a `window-ml:` link, the same address without `#/` (`LINKS.md`), where an
+the summary tab, and `#/s/<runtime:hash>/summary/<tab>` on that tab (`usage`, `resources`, `files`, `access`, `tasks`); a tab the
+hash does not know is the summary tab. `…/summary/access/<policy id>` shows that one policy; a `window-ml:` link does not take the id. As a `window-ml:` link, the same address without `#/` (`LINKS.md`), where an
 unknown tab is no link. Switching tabs and closing the page write the address back; on a phone the page is the session's
 overlay. In the sidebar the tab exists and has no address. The key is ONE segment (`formatRoute` encodes it, so a key
 holding `/` is written `%2F`), which leaves room for a step's address beside the summary's (`s/<runtime:hash>/step/<n>`,
@@ -311,6 +313,25 @@ holding `/` is written `%2F`), which leaves room for a step's address beside the
 (`TaskMark`, #2082) does not open this tab yet: the row's mark sits inside the row's button, where a link is neither
 valid markup nor reachable by keyboard, and the card is another surface, which reaches the chat page only through the
 worker; the async lane owns it.
+
+### Resources tab
+
+The session's slice of the resource panel, by mounting the existing components (`VramPanel`, `BoxPanel`,
+`src/sidebar/resource/`), no new data, and nothing else. Built (`src/chat/session-resources.tsx`, `ResourcesTab`). The
+components take no session prop: they scope through `scopedHash()` (`store.ts`), which now answers `scopeOverride` FIRST
+and the open detail view's hash second. `ChatExtras.resourcePanel(runtime, hash?)` takes the session key; `BoxPanel`
+(`chat-ext.tsx`) holds the override with `holdScope(hash)` while it is mounted and releases it on unmount, which puts back
+the previous holder (nested holders, and a stale release, are safe). The global `laneScoped` toggle still decides whether
+the panel is scoped at all. While the tab is open the chat page's own resource pane, if open, is scoped to the same
+session too.
+
+What draws where:
+
+| Surface | What the tab draws |
+| --- | --- |
+| Chat page, extension, local runtime | `BoxPanel`, scoped to the session. |
+| Web build, hub runtime, extras absent | One line: "This runtime does not report its machine's memory and GPU." |
+| Sidebar's summary dialog | One line pointing at the sidebar's own panel (it is not mounted a second time). |
 
 ## Owners and order
 

@@ -711,10 +711,12 @@ const FOCUSERS = {
     "card/rule-deck.tsx": 1,               // the deck, when a press in it disabled the button that had the focus
     "clipboard.ts": 1,                     // a press on Copy, in a browser without the clipboard API
     "cm-editor.ts": 1,                     // the code editor's own handle, called by what opened it
+    "code/code-template-preview.tsx": 2,   // a template's preview: into it when a key opened it, back to its box when it closes with the focus inside
     "dialog.tsx": 1,                       // a dialog a press opened
     "export/print-frame.ts": 1,            // the print frame, from a press on export
     "print.ts": 1,                         // the print window, from a press on export
     "resource/fold-badges.tsx": 1,         // Escape in a badge's list, back to its chip
+    "seg.tsx": 1,                          // an arrow, Home or End pressed in a segmented choice, to the option it moves to
     "settings/secrets-section.tsx": 1,     // the value box of a form a press opened
     "shell.ts": 6,                         // the ask above, the composer and "Add to current run" (hotkey, menus), and the page's element given back
     "transcript/render-panel.tsx": 2,      // the find box, by its key, and Escape in it

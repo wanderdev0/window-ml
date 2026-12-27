@@ -1,0 +1,25 @@
+/* switch.css — the look of switch.tsx, apart from sidebar.css so a page that does not load the panel's stylesheet (the
+   toolbar popup) wears the same switch. A build puts it ahead of sidebar.css (scripts/sidebar-css.mjs). */
+/* THE ON/OFF SWITCH (switch.tsx): a native checkbox drawn as a 32x18 track with a 14px knob. Nothing but CSS on
+   `input.switch`, so a page without Preact can wear it too. */
+input[type="checkbox"].switch { appearance: none; -webkit-appearance: none; position: relative; flex: none; box-sizing: border-box; width: 32px; height: 18px; margin: 0; padding: 0; border: none; border-radius: 999px; background: var(--fg-faint); cursor: pointer; transition: background .2s; }
+input[type="checkbox"].switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .35); transition: transform .22s cubic-bezier(.2, .8, .2, 1); }
+input[type="checkbox"].switch:checked { background: var(--accent); }
+input[type="checkbox"].switch:checked::before { transform: translateX(14px); }
+input[type="checkbox"].switch:focus-visible { outline: 2px solid var(--fg-dim); outline-offset: 2px; }
+input[type="checkbox"].switch:disabled { opacity: .45; cursor: default; }
+/* While the browser's own prompt is up (the popup's grants): the knob waits mid-track and pulses. */
+input[type="checkbox"].switch.busy::before { transform: translateX(7px); animation: switch-busy .8s infinite; }
+@keyframes switch-busy { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { input[type="checkbox"].switch, input[type="checkbox"].switch::before { transition: none; } }
+/* Forced colours drop backgrounds and shadows: the track is outlined, and on is a filled track with a contrasting knob. */
+@media (forced-colors: active) {
+    input[type="checkbox"].switch { forced-color-adjust: none; background: Canvas; border: 1px solid CanvasText; }
+    input[type="checkbox"].switch::before { top: 1px; left: 1px; background: CanvasText; box-shadow: none; }
+    input[type="checkbox"].switch:checked { background: Highlight; border-color: Highlight; }
+    input[type="checkbox"].switch:checked::before { background: HighlightText; }
+    input[type="checkbox"].switch:disabled { opacity: 1; border-color: GrayText; }
+    input[type="checkbox"].switch:disabled::before { background: GrayText; }
+    input[type="checkbox"].switch:checked:disabled { background: GrayText; }
+    input[type="checkbox"].switch:checked:disabled::before { background: Canvas; }
+}

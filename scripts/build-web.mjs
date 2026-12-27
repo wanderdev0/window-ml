@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { writeBuildInfo } from "./gen-build-info.mjs";
 import { writePkgShipped } from "./gen-pkg-shipped.mjs";
 import { writePkgCore } from "./gen-pkg-core.mjs";
+import { writeSidebarCss } from "./sidebar-css.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -65,7 +66,7 @@ export async function buildWeb({ outdir = "dist-web", appdir = outdir === "dist-
         cpSync(path.join(ROOT, "src/chat/client.html"), path.join(stage, "client.html"));
         cpSync(path.join(ROOT, "src/mermaid/mermaid.html"), path.join(stage, "mermaid.html"));
         cpSync(path.join(ROOT, "src/chat/chat.css"), path.join(stage, "chat.css"));
-        cpSync(path.join(ROOT, "src/sidebar/sidebar.css"), path.join(stage, "sidebar.css"));
+        writeSidebarCss(path.join(stage, "sidebar.css"));
         const fonts = path.join(ROOT, "node_modules/katex/dist/fonts");
         if (existsSync(fonts)) {
             mkdirSync(path.join(stage, "fonts"), { recursive: true });

@@ -27,7 +27,7 @@ import {
     selectHint, taskKindWord, taskLine, taskOwnerText, taskToolName, tasksPillWords, toggleChip, waitingFor, type StopAllPlan,
     type TaskFilterName, type TaskStatusName,
 } from "./task-rows";
-import { type TaskFeed, type TaskRow, type TaskTailAnswer } from "../contract/contract-debug";
+import { type TaskFeed, type TaskRow, type TaskTailAnswer, TaskTailText } from "../contract/contract-debug";
 
 /** How often the list asks the feed again while it is on screen. The async lane's to change; a push feed replaces it. */
 export const TASK_POLL_MS = 2000;
@@ -74,7 +74,7 @@ export function useTaskFeed(): { state: TaskFeedState; refresh: () => void } {
 export const TASK_TAIL_MS = 1000;
 
 /** What the output box says for one answer of `taskTail`: the text, or the executor's own sentence where there is none. */
-function outputState(a: TaskTailAnswer): TaskOutputState {
+function outputState(a: TaskTailText): TaskOutputState {
     return a.text ? { kind: "text", text: a.text } : { kind: "absent", sentence: a.absent ?? "" };
 }
 
@@ -107,7 +107,8 @@ export function useTaskOutput(row: TaskRow | null, open: boolean): TaskOutputSta
             try { answer = await read(row.owner.session, row.owner.run, row.id); } catch { answer = null; }
             if (!live || mine !== latest) return;
             const again = next();
-            setState(answer ? outputState(answer) : { kind: "error", retrying: again });
+            if (!answer) setState({ kind: "error", retrying: again });
+            else if (!answer.same) setState(outputState(answer));   // `same`: what is drawn stands
             if (again) timer = setTimeout(() => void once(), TASK_TAIL_MS);
         };
         const onVis = () => { if (!hidden()) void once(); else { clearTimeout(timer); latest++; } };

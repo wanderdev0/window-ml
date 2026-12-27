@@ -46,7 +46,7 @@ bound it, and each call rides the exec's own channel (`iso-channel.ts`, op `sh`)
 and the step's seq the worker already knows (`delegateTool`'s `call`), never anything the script said.
 
 0. `parseShRun` checks the argv before the host sees it: an item that IS a pointer token (`@tool:…`, `@file:…`,
-   `@pt:…`, `@box:…`, the whole item) is refused as a held value, not a path (`heldValueRefusal`, SHELL.md's ruling of
+   `@pt:…`, `@box:…`, `@view:…`, the whole item) is refused as a held value, not a path (`heldValueRefusal`, SHELL.md's ruling of
    2026-10-28; one rule for every program, so no manifest repeats it). An item that only contains one (`--in=@file:x`)
    is the program's text. The prefixes come from `token-prefixes.ts`, a leaf, so the shell call's neutral bundle does
    not pull in the modules that mint them.
@@ -93,6 +93,19 @@ adds a line when that was a second or more.
 `unaskedLines`, which is `shOutcomeLines` after an "Allowed by" line, so the card and this line cannot word one call
 differently; the JSON export carries the step's `shCalls` verbatim. A call the person approved has no `unasked`: its
 ask already shows what ran.
+
+**A call a policy refused leaves a sign the script cannot take away.** The script reads the refusal as an error and may
+catch it, so `noteRefusal` (sw-shell-call.ts) records it where it is decided: one run-log record (`policy`/`deny`: the
+policy's id, label and scope, and `ml.sh` or `ml.sh.put`, never the argv or a path), and an entry in the step's `shRefused`, drained
+beside the spans by `takeShRefusals` and scrubbed like them, with the policy's `id` and `scope` beside its label (the
+Markdown export prints the label alone; a step stored before they were kept has neither). It is a field of its own, NOT a span in `shCalls`: every
+reader takes a span for a call that ran. A deny that lands after the person allowed the call and before it starts
+carries that ask's id (`ask`), and the ask's entry then reads "allowed, then refused by the policy …" instead of one
+that ran; such a refusal is always listed. Past `SH_REFUSED_PER_STEP` of the others the rest are counted
+(`shRefusedMore`). The words are `refusedSaid` (sh-call.ts), for the sidebar and both exports. When the tool itself
+throws, the step's record goes with the spans and the log keeps its own; a call from a detached task's code, whose step
+has already ended, leaves the log record alone. A session stored before the field, and a reader that does not know it,
+show the step as before.
 
 **Every call has an owner and a memory bound** (SHELL.md, host 0.3.0). Each `spawn`, the version probe's included,
 names `owner: { run, seq }` from the call's context (`ownerOf`), never from the script: an `owner` option is

@@ -99,6 +99,10 @@ first, the way the C preprocessor runs before the compiler.
 before the dialect: without it, `@tool:abc` is a tokenizer error and the survey falls to approval, while the same read
 spelled `ml.dereference("@tool:abc")` is free. The macro would be teaching the model the expensive spelling.
 
+In a run the worker built, `execSource` (`src/sw/exec-source.ts`) runs the macro and then reads an unquoted JSX template
+of `ml.view.compile` as a string ([PROVENANCE_TEMPLATES.md](../spec/PROVENANCE_TEMPLATES.md), "A template written as
+JSX"). The dialect gains no construct: it is given the script with the string, as every other reader of the script is.
+
 In the dialect a pointer read is a value, because facade calls are awaited for you. On the approved path (real
 `eval`), `tools.ts` resolves every pointer the script mentions before it runs, so there too `@tool:abc.length` is a
 number and not `undefined` read off a promise.
@@ -667,9 +671,9 @@ Tests: the `stored table` block in `tests/readonly-exec.test.mjs`.
   a survey needing both the page and the run's pointers goes to the approval gate. Each decision is an execution-log
   record, subsystem `routing`: `readonly-worker` (`no-page-reads`, `out-of-dialect`, `world-isolated` for a
   survey whose exec would run isolated, by its `world` or the default world, or `script-isolated` for one whose
-  SCRIPT names `ml.current`, `ml.tasks` or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
+  SCRIPT names `ml.current`, `ml.tasks`, `ml.dynamicTools` (function surface on) or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
   neither ever goes to the page's leg) or
-  `readonly-page` (`reads-page` or `refused-in-page`). The step's In is drawn in the worker too (`execCodeIn`), so a survey the
+  `readonly-page` (`reads-page` or `refused-in-page`). The step's In is drawn in the worker too (`execIn`), so a survey the
   worker answers never sends its script to the page.
 - **With no tab** (TABLESS_RUN.md, "As built, part 7"; JS_SANDBOX.md), nothing goes to the page's leg. A script that
   reaches for the page, names a world or throws reads C2 before any gate (`noTabExecNoPage`, no-tab.ts). One outside the
@@ -816,6 +820,13 @@ harmless, `npm test` or `git commit` is not). So:
 
 Tests: `tests/sw-survey-sh.test.mjs` (every exit, a denied call then a page read, counted before the answer, Stop mid-call, the
 before-any-call order), `tests/ml-sh-survey.test.mjs` (the rule end to end through the real run path), `tests/readonly-sh.test.mjs` and `tests/redteam-readonly-sh.test.mjs` (the facade and the evaluator rule).
+
+### ml.dynamicTools in a survey
+
+With the function surface on, the read-only survey does not answer a script that names `ml.dynamicTools`; it is put to the person.
+Reaching the member throws `NotInDialect` with its name (`asking`, `evaluator.ts`), a `typeof` or an existence guard included, and
+the script never goes to the page's leg. The survey and the route read the name the same way (`namesDynamicTools`,
+`exec-routing.ts`). With no tab the member is absent, as in the JS sandbox. Tests: `tests/exec-world.test.mjs`.
 
 ### ml.tasks.tail in a survey
 

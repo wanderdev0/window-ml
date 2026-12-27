@@ -13,7 +13,7 @@ import { CREDENTIAL_PROVIDERS, describeCall, flavourOf, hardenArgv, revealsRefus
 import { claimsTopLevelName, type EffectsData, type Resource } from "../effects";
 import type { HostDone, HostDoneEnvelope, HostEnvelope, HostFacts, HostPathArg, HostPlacement, HostProtectedChange, HostSpawn, HostStream, HostTilde, HostFilesMapped } from "./host-protocol";
 import { binaryKind } from "../sw/body-read";
-import { BOX_PREFIX, FILE_PREFIX, POINT_PREFIX, TOOL_TOKEN_PREFIX } from "../pointers/token-prefixes";
+import { BOX_PREFIX, FILE_PREFIX, POINT_PREFIX, TOOL_TOKEN_PREFIX, VIEW_PREFIX } from "../pointers/token-prefixes";
 import { applicable, storedMisses, type StoredManifest } from "./stored-manifests";
 import cat from "./manifests/cat.json";
 import cp from "./manifests/cp.json";
@@ -31,7 +31,7 @@ import rmdir from "./manifests/rmdir.json";
 import tail from "./manifests/tail.json";
 import unlink from "./manifests/unlink.json";
 import wc from "./manifests/wc.json";
-import type { ShCallSpan, ShUnasked, StepAsk } from "../contract";
+import type { ShCallSpan, ShPolicyRefusal, ShUnasked, StepAsk } from "../contract";
 
 /** The manifests shipped with the extension, by program name. A program not here is unannotated: its effects are
  *  `unknown`, the host resolves none of its arguments as paths, and every call to it asks. */
@@ -163,13 +163,15 @@ declare const __SH_LEASE_MS__: number | undefined;
  *  bench varies it per cell through `__SH_LEASE_MS__`; what ships is 15 s. */
 export const SH_LEASE_MS = typeof __SH_LEASE_MS__ === "number" ? __SH_LEASE_MS__ : 15_000;   // state: fixed
 
-/** The prefixes of a pointer token: a value window.ml holds, never a name on the host's disk. */
-const POINTER_PREFIXES = [TOOL_TOKEN_PREFIX, FILE_PREFIX, POINT_PREFIX, BOX_PREFIX] as const;
+/** The prefixes of a pointer token: a value window.ml holds (an output, an attachment, a place on the page, a compiled
+ *  view), never a name on the host's disk. */
+const POINTER_PREFIXES = [TOOL_TOKEN_PREFIX, FILE_PREFIX, POINT_PREFIX, BOX_PREFIX, VIEW_PREFIX] as const;
 
 /**
  * Why one argv item that is a pointer token is refused (SHELL.md, RULED 2026-10-28: one rule for every prefix, so a
  * manifest never repeats it). The program would be handed the token's characters as a path and open nothing, or a
  * file that happens to carry that name. An item that merely CONTAINS a token (`--in=@file:x`) is the program's text.
+ * `@focus` is ordinary text too: a fixed word with no id and no value behind it, which a program may well be given.
  * @param a the argument
  * @param i its index
  * @returns the sentence, or null when the item is not a pointer token
@@ -179,6 +181,7 @@ export function heldValueRefusal(a: string, i: number): string | null {
     if (!prefix) return null;
     const how = prefix === FILE_PREFIX ? `an attachment is not on the host's disk, so no program can open it by that name; write it there first with ml.sh.put(${JSON.stringify(a.slice(0, 80))}, "<folder>/<name>") into a folder that exists, and pass that path`
         : prefix === TOOL_TOKEN_PREFIX ? "read it with ml.dereference, or reduce it with ml.pipe, and pass the text"
+        : prefix === VIEW_PREFIX ? "it names a compiled view, which only an answer's embed can draw; to give a program the data, read the result the view was compiled over with ml.dereference and pass the text"
         : "it names a place on the page, which no program on the host can see";
     return `argv[${i}] is ${JSON.stringify(a.slice(0, 80))}, a held value, not a path: ${how}. A file that really has this name is ./${a.slice(0, 80)}`;
 }
@@ -1066,6 +1069,20 @@ export function unaskedLines(u: ShUnasked): ShCardLine[] {
     try { lines.push(...shOutcomeLines(u.outcome as unknown as ShOutcome)); } catch { /* an outcome of another shape: the line says who allowed it */ }
     return lines;
 }
+
+/** The calls of a step a policy refused with no one asked, in order; an entry of another shape is left out. */
+export const refusedOutright = (refused: readonly ShPolicyRefusal[] | undefined): ShPolicyRefusal[] =>
+    (Array.isArray(refused) ? refused : []).filter((r) => !!r && Array.isArray(r.argv) && r.ask === undefined);
+
+/**
+ * How a call a policy refused reads, on every surface that draws it.
+ * @param r the refusal
+ */
+export const refusedSaid = (r: Pick<ShPolicyRefusal, "policy" | "ask">): string => `${r.ask !== undefined ? "allowed, then " : ""}refused by the policy "${r.policy}"`;
+
+/** The refusal of a call an ask had allowed: that ask's call never ran. */
+export const refusalOfAsk = (refused: readonly ShPolicyRefusal[] | undefined, askId: string): ShPolicyRefusal | undefined =>
+    (Array.isArray(refused) ? refused : []).find((r) => !!r && r.ask === askId);
 
 /** The `ml.sh` calls of a step that ran without asking, in the order they finished. */
 export const unaskedCalls = (shCalls: readonly ShCallSpan[] | undefined): ShUnasked[] =>

@@ -7,9 +7,10 @@
 // files behind `ml.fs` (docs/spec/FILE_ATTACHMENTS.md, "`ml.fs`"). Such a script, and
 // every approved exec on a page the person has not approved, runs in a world of its own instead. Everything else runs
 // in the world the call names (`world`), else the default world: the main world, which is full parity with how the
-// page's own scripts see it, unless the build or the stored setting makes it the isolated one.
+// page's own scripts see it, unless the build or the stored setting makes it the isolated one. With the function surface
+// on, a script that names `ml.dynamicTools` is routed as one that names `ml.sh` is.
 
-import { expandPointers } from "../pointers/pointer-macro";
+import { execSource } from "./exec-source";
 import { namedReads } from "../pointers/named-reads";
 import type { ExecWorld } from "../contract/contract-config";
 
@@ -19,7 +20,7 @@ export interface ExecNames { current: boolean; pointers: boolean; sh: boolean; t
 
 /** Read what a script names. */
 export function execNames(js: string): ExecNames {
-    const { code, expansions } = expandPointers(js);
+    const { code, expansions } = execSource(js, true);
     return {
         current: /\bml\s*\.\s*current\b/.test(code),
         // The person's settings (docs/spec/MODEL_SETTINGS.md): read only in a world of the run's own, like ml.current.
@@ -39,19 +40,19 @@ export function execNames(js: string): ExecNames {
 
 /**
  * Whether a script names `ml.dynamicTools` (FUNCTION_SURFACE.md, "`ml.dynamicTools`"), read as {@link execNames} reads.
- * Not one of its names: it decides no route (the member is bound in an isolated world that runs for another reason;
- * routing on it is step 2's, under the switch), only whether that world binds the member.
+ * Not one of its names: it counts only where the function surface is on (`WorldAsk.surface`), and there it decides the
+ * route, whether the world binds the member, and whether the read-only survey puts the script to the person.
  * @param js the script
  */
 export function namesDynamicTools(js: string): boolean {
-    return /\bml\s*\.\s*dynamicTools\b/.test(expandPointers(js).code);
+    return /\bml\s*\.\s*dynamicTools\b/.test(execSource(js, true).code);
 }
 
 /** The mechanisms this browser offers for running a script in a world of its own, in order of preference. */
 export interface Isolation { userScripts: boolean; cdp: boolean }
 
 /** Every reason a route can give, as a runtime list, so a test can place each one (`surveyMayEnterPage`). */
-export const EXEC_REASONS = ["plain", "current", "settings", "sh", "tasks", "fs", "view", "pointer", "unapproved-page", "requested", "default"] as const;
+export const EXEC_REASONS = ["plain", "current", "settings", "sh", "tasks", "fs", "view", "dynamic-tools", "pointer", "unapproved-page", "requested", "default"] as const;
 
 /** Why a route was taken, for the execution log and the note the model is given. `requested`: the call's `world`;
  *  `default`: the default world, isolated. */
@@ -67,19 +68,21 @@ export type ExecRoute =
 const ENABLE = "Turn on Debugger-based actions, or allow user scripts, in window.ml Settings → Advanced → \"Debugger-based actions and user scripts\"";
 
 /** Why policy keeps a script out of the page's world, as a `world: "page"` refusal says it. */
-const FORCED: Record<"current" | "settings" | "sh" | "tasks" | "fs" | "view" | "pointer" | "unapproved-page", string> = {
+const FORCED: Record<"current" | "settings" | "sh" | "tasks" | "fs" | "view" | "dynamic-tools" | "pointer" | "unapproved-page", string> = {
     current: "it reads ml.current",
     settings: "it reads ml.settings",
     sh: "it runs programs through ml.sh",
     tasks: "it reads or ends tasks through ml.tasks",
     fs: "it reads the session's files through ml.fs",
     view: "it compiles views through ml.view",
+    "dynamic-tools": "it calls tools through ml.dynamicTools",
     pointer: "it reads pointer values",
     "unapproved-page": "this site is not approved for window.ml",
 };
 
-/** What the call asked for, and the default for a call that asks nothing. */
-export interface WorldAsk { world?: unknown; defaultWorld?: ExecWorld }
+/** What the call asked for, and the default for a call that asks nothing. `surface`: the function surface is on for this
+ *  run, so `ml.dynamicTools` is one of the members only an isolated world is given; not given, it is off. */
+export interface WorldAsk { world?: unknown; defaultWorld?: ExecWorld; surface?: boolean }
 
 /**
  * Decide where an approved exec of a worker-built run runs.
@@ -88,7 +91,7 @@ export interface WorldAsk { world?: unknown; defaultWorld?: ExecWorld }
  * `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view` or a pointer, and `world: "page"` never overrides it (refused, with why). With no isolation
  * available: refused on an unapproved page and for `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs` and `ml.view` (which the main world never has); a pointer-naming script on
  * an approved page runs in the main world as before, with a note (owner's decision, 2026-10-08), unless the call asked
- * for `world: "isolated"`.
+ * for `world: "isolated"`. With the function surface on, `ml.dynamicTools` is treated as `ml.sh` is.
  *
  * Then the CALL: `world: "isolated"` runs isolated or is refused, never downgraded to the main world; `world: "page"`
  * runs in the main world. A call without `world` takes the default: isolated where available, else the main world as
@@ -96,7 +99,7 @@ export interface WorldAsk { world?: unknown; defaultWorld?: ExecWorld }
  * @param js the approved source
  * @param approvedPage whether the tab's origin is approved now
  * @param iso what this browser offers
- * @param ask the call's `world` and the default world (`page` when not given)
+ * @param ask the call's `world`, the default world (`page` when not given), and whether the function surface is on
  * @returns the route
  */
 export function routeExec(js: string, approvedPage: boolean, iso: Isolation, ask: WorldAsk = {}): ExecRoute {
@@ -105,7 +108,7 @@ export function routeExec(js: string, approvedPage: boolean, iso: Isolation, ask
     if (world !== undefined && world !== "page" && world !== "isolated")
         return { where: "refused", reason: "requested", result: `Error: world must be "page" or "isolated", or omitted.` };
     const names = execNames(js);
-    const forced = !approvedPage ? "unapproved-page" : names.sh ? "sh" : names.tasks ? "tasks" : names.fs ? "fs" : names.view ? "view" : names.current ? "current" : names.settings ? "settings" : names.pointers ? "pointer" : null;
+    const forced = !approvedPage ? "unapproved-page" : names.sh ? "sh" : names.tasks ? "tasks" : names.fs ? "fs" : names.view ? "view" : ask.surface === true && namesDynamicTools(js) ? "dynamic-tools" : names.current ? "current" : names.settings ? "settings" : names.pointers ? "pointer" : null;
     const isolated = (reason: ExecReason): ExecRoute | null =>
         iso.userScripts ? { where: "isolated", how: "userScripts", reason } : iso.cdp ? { where: "isolated", how: "cdp", reason } : null;
     const unavailable = (reason: ExecReason): ExecRoute =>
@@ -130,6 +133,8 @@ export function routeExec(js: string, approvedPage: boolean, iso: Isolation, ask
                 ? `Error: this exec reads or ends tasks through ml.tasks, which only an isolated world is given, and none is available. The task tool awaits, tails and cancels them. ${ENABLE}.`
                 : forced === "view"
                 ? `Error: this exec compiles views through ml.view, which only an isolated world is given, and none is available. ${ENABLE}.`
+                : forced === "dynamic-tools"
+                ? `Error: this exec calls tools through ml.dynamicTools, which only an isolated world is given, and none is available. ${ENABLE}.`
                 : forced === "fs"
                 ? `Error: this exec reads the session's files through ml.fs, which only an isolated world is given, and none is available. python_exec reads them at /files. ${ENABLE}.`
                 : `Error: this page's site is not approved for window.ml, so an approved exec runs here only in an isolated world, and none is available. ${ENABLE}, or use the other tools.`,
@@ -147,13 +152,14 @@ const ANY_ISOLATION: Isolation = { userScripts: true, cdp: true };
 /**
  * Whether a read-only survey of a worker-built run's exec may be handed to the page to evaluate, decided on the SCRIPT
  * alone: only one whose route reason is `plain`. The page's mediated interpreter lives in its main world, so a script
- * naming `ml.sh`, `ml.current` or a pointer never goes there, whatever the setting or the browser offers; nor one a
- * reason added later reads off the script. The page's approval is not consulted: on an unapproved page the person's own
+ * naming `ml.sh`, `ml.current` or a pointer never goes there, whatever the setting or the browser offers; nor, with the
+ * function surface on, one naming `ml.dynamicTools`; nor one a reason added later reads off the script. The page's approval is not consulted: on an unapproved page the person's own
  * run keeps its survey (the site, not the script, is what is unapproved), and the exec itself is routed by `routeExec`.
  * @param js the exec's source
+ * @param surface whether the function surface is on for the run
  */
-export function surveyMayEnterPage(js: string): boolean {
-    return routeExec(js, true, ANY_ISOLATION).reason === "plain";
+export function surveyMayEnterPage(js: string, surface = false): boolean {
+    return routeExec(js, true, ANY_ISOLATION, { surface }).reason === "plain";
 }
 
 /** The one line an isolated exec's failure adds when the page's world was open to it: what it read is likely a global

@@ -27,6 +27,9 @@ export interface BridgeTheme {
     /** The size code is set at in the transcript, in px (`src/native/text-size.ts`). The APP owns it — it is a setting on
      *  its Settings screen — and the page applies it, like the scheme above. Absent keeps the page's default. */
     codeSize?: number;
+    /** "Show thinking in finished replies", the app's own switch. The page keeps finished thinking only for `true`; absent
+     *  (an older app) or anything else is off. While a reply is being written its thinking shows either way. */
+    showThinking?: boolean;
 }
 
 /** Where `resumeRun` picks a saved run back up: an open tab, a new one, or no tab (`fromTab`: off the tab it is on). */
@@ -62,7 +65,7 @@ export interface SessionChrome {
     canPeek: boolean;
     /** a saved agent run whose tab has closed, which this device may pick back up on a page (`resumeRun`) */
     canResume: boolean;
-    /** the worker says this run has no tab: the sentence for a banner in the resume bar's place (`noTabText`) */
+    /** the worker says this run has no tab: the sentence for a banner in the resume bar's place (`noTabText`), absent when it has nothing to say or offer */
     noTabText?: string;
     /** this device may bring a no-tab run to a page (`mayBringHere`), which the banner offers as a button */
     canBringHere: boolean;

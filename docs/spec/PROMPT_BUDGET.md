@@ -59,6 +59,11 @@ worker built is sent a description of 2,206 characters, 2,057 before. Read from 
 (src/python/ml-points.ts), only in a result whose search for `ml.Point` and `ml.Box` stopped early; nothing is added to a
 call that has none. It ends with what to do: return the points in a smaller value. Not measured against a bench.
 
+**2026-12-26: exec's sentence on `state`, +29 characters a call.** It advertised `ml.state`, which an exec in the
+isolated world does not have and an unasked survey reads as `undefined`, and did not say that a page change empties
+`state`. The details paragraph is paid only when read. The sentence goes when JavaScript names last across cells
+([`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 9). Not measured against a bench.
+
 ## How the problems were found: the model panel
 
 `converse` (`.claude/skills/converse/SKILL.md`) runs a real model in the built extension and lets a session talk to it
@@ -847,6 +852,10 @@ characters of the request's JSON and estimated at ~4 characters a token (`estTok
   byte-identical, and it is paid on every request of the run. Its ceiling is `BUDGET` in `tests/compile-view-host.test.mjs`.
 - The Views section and the `View component` sections are served only when the model asks `agent_api_docs`, so a run
   pays nothing for them otherwise.
+- What one docs fetch costs, measured on main at 12f0e630 (2026-12-26) as the characters `agent_api_docs` answers a run
+  that has the tool. `{ tool: "compile_view" }`, the language's reference: 2,588 characters, ~647 tokens.
+  `{ search: "View component" }`, all six component sections: 1,154 characters, ~289 tokens; the same search again names
+  the sections already seen, 207 characters. A model that reads both pays 3,742 characters, ~936 tokens.
 - The docs pointer always resolves (#2523): every run that offers `compile_view` also holds `agent_api_docs`, which the
   DEFAULT row in `tests/compile-view-host.test.mjs` asserts on both exec paths. A page-built run, and one handed over to the
   worker, is never offered `compile_view` (`PAGE_RUN_UNUSABLE_BUILTINS`), so `withToolDetails` never has to inline
@@ -859,7 +868,7 @@ zero characters, the same bytes. Measured with the origin `https://shop.example.
 
 | Text | Who pays | Characters | Tokens (÷4) |
 | --- | --- | ---: | ---: |
-| The prompt line, one tool named `add_to_basket` | every call of such a run | 287 | ~72 |
+| The prompt line, one tool named `add_to_basket` | every call of such a run | 286 | ~72 |
 | The prompt line, five tools | the same | 333 | ~83 |
 | The prompt line at its bound (32 names of 64 characters, 256 tools), without the origin | the same | 2,376 | ~594 |
 | The first line of the listing, and of one tool's help | one listing call | 151 | ~38 |
@@ -935,6 +944,21 @@ run that has `python_exec` and was offered `ml.sh`. Every other run's prompt is 
   `tests/agent-start.test.mjs` is 600.
 - It names no GPU: nothing tells the model whether the machine has one or the sandbox lets a program use it.
 
+## 2026-12-24: `chat_metadata` as fields on `ml.current` (FUNCTION_SURFACE.md)
+
+Measured on the first request of a worker-built run (the worker's real tools, tool tokens on, no vision model).
+
+| Part | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| `currentClause`, with `agent_api_docs` | 334 | 396 | +62 |
+| `currentClause`, without it (it carries the generated signature) | 1,594 | 1,831 | +237 |
+| `chat_metadata`'s definition: "or that it is not known" | 660 | 685 | +25 |
+| Per request, `functionSurface` off | 35,888 | 35,975 | +87, ~+22 tok |
+| Per request, `functionSurface` on: the tool is not offered | 30,753 | 30,154 | −599, ~−150 tok |
+
+The old sentence, "no such line means they are on it", was not true with `agentSeesFocus` off, on a covered tab, or when
+the browser did not answer.
+
 ## 2026-12-24: the cell queue (docs/spec/ASYNC_CALLS.md, "The cell queue")
 
 Nothing is added to a request: no tool, parameter or description changes, except the `status` values of `ml.current.tasks`
@@ -963,9 +987,49 @@ Nothing is added to a request. Once per cell whose stop ended the sandbox, the l
 agent level is 28 or 27 characters longer, counted from the strings (about 7 tokens). Before, the model learned of the loss
 only from its next cell. The texts are in docs/spec/ASYNC_CALLS.md, ruling (b).
 
+## 2026-12-25: which names a stopped cell left (`keptNamesText`, `src/python/py-lease.ts`)
+
+Nothing is added to a request. Once per stopped cell, where "its names are kept." (19 characters) stood or nothing did, the
+model reads one clause of 59 to 66 characters (about 16 tokens). The old words were wrong for a cell run unasked, whose own
+names are not kept. The table of clauses and sites is in docs/spec/ASYNC_CALLS.md, ruling (b).
+
 ## 2026-12-26: a navigate from no tab meets the person's move (`src/sw/no-tab-nav.ts`, TABLESS_RUN.md, part 3)
 
 Nothing is added to a request. Two answers to a `navigate` of a run with no tab, each paid once by the call that gets it:
 
 - No tab opened, since the person's move waits: 149 characters.
 - The tab opened while the person asked: 201 characters and the URL, where the usual answer is 103 and the URL.
+
+## 2026-12-26: what `propose_policy` says about how long a rule lasts (`src/tools/propose-policy-tool.ts`)
+
+Nothing is added to a request: the tool's description and parameters do not change. The texts below are paid once, by the
+call they answer. Characters, counted from the strings.
+
+| Text | Change |
+| --- | --- |
+| An added rule: "Added for this session: …" | +4 |
+| A repeated rule: "this session already held the rule …" | +5 per repeated rule |
+| A rule that does not lift: "an index other than argv[n] with n a whole number written in the code" | +11 |
+
+- "Session" is the word `propose_files_rule` and the cards use for the same lifetime.
+- The tool's `summary` changes too (8 characters shorter). It is the step's tooltip and a line of the export's tool list,
+  and no request carries it.
+
+## 2026-12-26: `python_exec` says a returned Series is a table (`src/python/python-tool.ts`)
+
+Its description's "a DataFrame → a table" becomes "a DataFrame or Series → a table": 10 characters more in every request
+that offers the tool. A returned Series read as `{}` before, and nothing said it could be returned. Not measured against a
+bench.
+
+The same words go into `ml.table`'s details (src/tools/tool-details.ts), 10 characters more. A run with `agent_api_docs`
+pays for them only when it asks for the details; a run without it has them in every request.
+
+Two texts change that are paid only by the result they are in: `POINTS_NOT_JSON` (src/python/ml-points.ts) no longer names
+a numpy array, which is a list now, 17 characters less; the error of an `ml.table` call on a pointer that is no table
+(src/agent/agent-loop.ts) names a Series beside the DataFrame, 10 more.
+
+## 2026-12-26: a tail of a queued cell that was sent and has not started (`pyTail`, `src/sw/sw-python-task.ts`)
+
+Nothing is added to a request. A `task` tail or `ml.tasks.tail` of a queued `python_exec` cell that was sent to the sandbox
+and has not started there says "It has not started yet." (23 characters), paid only by the call it answers. Nothing
+standing. Not measured against a bench.

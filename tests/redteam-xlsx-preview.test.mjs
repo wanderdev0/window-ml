@@ -149,7 +149,7 @@ test("RED TEAM (xlsx X2): a registered all-digit value stored in a numeric cell 
 
 // --- X3: the worker is sent no registered value, no path and no session ---
 
-test("RED TEAM (xlsx X3): the parse is sent only bytes, sheet, over and the time left; the worker message adds only its id and transfers the bytes; the relay sends the exact request with the sheet", T, async () => {
+test("RED TEAM (xlsx X3): the parse is sent only bytes, sheet, over and the time left; the worker message adds only its id and transfers the bytes; the relay sends the exact request with the sheet", T, async (t) => {
     const file = xlsx(`<row r="1">${c("A1", 1)}</row>`);
     const seen = [];
     const s = serve({ "a.xlsx": file }, {
@@ -185,16 +185,22 @@ test("RED TEAM (xlsx X3): the parse is sent only bytes, sheet, over and the time
         made.push(w);
         return w;
     };
-    const host = createXlsxHost(start), bytes = new ArrayBuffer(3), p = host.parse({ bytes, sheet: 2, over: 7 }, 5000);
-    await settle();
-    const msg = made[0].got[0];
-    assert.deepEqual(Object.keys(msg).sort(), ["bytes", "id", "over", "sheet"], "the worker got a field beyond id, bytes, sheet and over");
-    assert.equal(msg.bytes, bytes, "the bytes themselves are sent");
-    assert.equal(msg.sheet, 2);
-    assert.equal(msg.over, 7);
-    assert.deepEqual(made[0].transfers[0], [bytes], "the bytes are transferred");
-    made[0].answer({ none: "refused" });
-    assert.deepEqual(await p, { none: "refused" });
+    // The host's idle timer (worker-slot.ts) would keep this process alive 30 s; drive it on the mock clock.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+        const host = createXlsxHost(start), bytes = new ArrayBuffer(3), p = host.parse({ bytes, sheet: 2, over: 7 }, 5000);
+        await settle();
+        const msg = made[0].got[0];
+        assert.deepEqual(Object.keys(msg).sort(), ["bytes", "id", "over", "sheet"], "the worker got a field beyond id, bytes, sheet and over");
+        assert.equal(msg.bytes, bytes, "the bytes themselves are sent");
+        assert.equal(msg.sheet, 2);
+        assert.equal(msg.over, 7);
+        assert.deepEqual(made[0].transfers[0], [bytes], "the bytes are transferred");
+        made[0].answer({ none: "refused" });
+        assert.deepEqual(await p, { none: "refused" });
+    } finally {
+        t.mock.timers.reset();
+    }
 
     // The relay: the sheet is sent only when present, and 0 is a sheet.
     const sent = [];
@@ -439,7 +445,7 @@ test("RED TEAM (xlsx X7): a rels target with one leading / reads the same sheet 
 
 // --- X8: a hidden file, a hub client, an invalid sheet and a page cannot get a workbook ---
 
-test("RED TEAM (xlsx X8): a hidden workbook is refused with no byte read; the same file not hidden reads and parses; a hub client is refused before any dep; an invalid sheet asks no dep; a mount with a sheet is refused (slice 3 reverses it, through the coordinator)", T, async () => {
+test("RED TEAM (xlsx X8): a hidden workbook is refused with no byte read; the same file not hidden reads and parses; a hub client is refused before any dep; an invalid sheet asks no dep; a person's mount with a sheet reaches panelMounts with the sheet (slice 3)", T, async () => {
     const b = xlsx(`<row r="1">${c("A1", 1)}</row>`);
     const hiddenSrv = serve({ "a.xlsx": b }, { hidden: () => true });
     assert.deepEqual(await hiddenSrv.get("a.xlsx"), { fail: "forbidden", message: PREVIEW_SENTENCE.hidden });
@@ -474,10 +480,10 @@ test("RED TEAM (xlsx X8): a hidden workbook is refused with no byte read; the sa
     assert.equal((await run(cmd({}))).ok, true);
     assert.deepEqual(asked, [["file", HASH, "attached/h/a.xlsx", FILE_PREVIEW_MAX, 0], ["file", HASH, "attached/h/a.xlsx", FILE_PREVIEW_MAX]]);
 
-    // A mount with a sheet is refused (slice 2's rule). Slice 3's mount plan, delivered through the coordinator, reverses this row.
-    assert.deepEqual(await run(cmd({ sheet: 0, mount: "tok" })), { ok: false, error: { code: "invalid", message: PREVIEW_SENTENCE.sheet } });
-    assert.equal(asked.length, 2, "a mount with a sheet reached a dep");
-    // Control: a mount without a sheet reaches panelMounts on the same route.
+    // guards: session-commands.ts files.preview — a mount with a sheet passes the sheet as panelMounts.preview's last argument (slice 3).
+    assert.deepEqual(await run(cmd({ sheet: 0, mount: "tok" })), { ok: true, data: {} });
+    assert.deepEqual(asked.at(-1), ["mount", HASH, "tok", "attached/h/a.xlsx", FILE_PREVIEW_MAX, 0], "a mount with a sheet did not reach panelMounts with its sheet");
+    // Control: a mount without a sheet reaches panelMounts on the same route, with no sheet argument.
     assert.equal((await run(cmd({ mount: "tok" }))).ok, true);
     assert.deepEqual(asked.at(-1), ["mount", HASH, "tok", "attached/h/a.xlsx", FILE_PREVIEW_MAX]);
 });

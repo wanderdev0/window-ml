@@ -470,6 +470,23 @@ test("task detail poll: nothing is asked while the document is hidden, and askin
     } finally { t.end(); }
 });
 
+test("task detail poll: an answer that says only `same` leaves what is drawn as it is, and the next full answer replaces it", async () => {
+    const t = await openTab([R("t1")]);
+    try {
+        t.fx.outputs.t1 = { text: "line one" };
+        await t.click(t.toggles()[0]);
+        const box = outBox(t.el);
+        t.fx.outputs.t1 = { same: true };
+        await tick(1000);
+        assert.equal(t.fx.tailCalls.length, 2, "control: the second read was made");
+        sameNode(outBox(t.el), box, "the same box stands");
+        assert.equal(box.textContent, "line one");
+        t.fx.outputs.t1 = { text: "line two" };
+        await tick(1000);
+        assert.equal(outBox(t.el).textContent, "line two");
+    } finally { t.end(); }
+});
+
 // --- a read still in flight when a newer one has started ---
 
 test("task detail poll: an older read answering after a newer one does not overwrite it, and schedules no read of its own", async () => {

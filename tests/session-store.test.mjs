@@ -392,6 +392,30 @@ test("a chat turn's live previews wait for the batch, as an agent's do", T, asyn
     assert.equal(be.calls.append ?? 0, 0, "a streaming chat does not write a transaction per preview");
 });
 
+// --- what counts as activity, for the order and the expiry ---
+
+test("a worker's note is kept with an idle session and does not count as activity: its place and its expiry stay", T, async () => {
+    const DAY = 86_400_000, be = backend();
+    let now = 2000;
+    const store = new SessionStore(be, { flushMs: 60_000, now: () => now, retainMs: () => 30 * DAY });
+    store.put(summary("idle0001"), ev("idle0001", 0));
+    store.put(summary("newer001", { lastTs: 5000 }), ev("newer001", 0));
+    await store.flush();
+    // Twenty days on the worker says one line about the idle session. The index leaves its `lastTs` where it was.
+    now = 20 * DAY;
+    store.put(summary("idle0001"), { kind: "agent-note", id: "idle0001", ts: now, save: true, session: { hash: "idle0001", turn: 0 }, text: "NOTE late" });
+    await store.flush();
+    assert.deepEqual((await store.read("idle0001")).map((e) => e.kind), ["chat-result", "agent-note"], "the note itself is stored");
+    const rows = [...be._rows.values()];
+    assert.equal(be._rows.get("idle0001").lastTs, 1000);
+    assert.deepEqual(planEviction(rows, { maxSessions: 1 }), ["idle0001"], "still the oldest, so the first to go");
+    assert.deepEqual(planExpiry(rows, { now: 30 * DAY + 3000, retainMs: 30 * DAY }), ["idle0001"], "expires from its last activity, not from the note");
+    // The rule is about a note only: any other event of the session is activity.
+    store.put(summary("idle0001"), ev("idle0001", 1, { ts: now }));
+    await store.flush();
+    assert.equal(be._rows.get("idle0001").lastTs, now);
+});
+
 // --- the history as records (SESSION_HISTORY_STORE.md slice 2) ---
 
 const msg = (n, content = `m${n}`) => ({ role: n % 2 ? "assistant" : "user", content });

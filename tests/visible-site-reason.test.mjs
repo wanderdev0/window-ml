@@ -105,8 +105,8 @@ test("the reason is read only by the two files that draw it, and entries are han
         return n;
     };
     // A new reader: mark the reason where it is drawn, add a row that reads its DOM, then list it. Never a model or a page.
-    assert.deepEqual(uses(reason.name), { "src/popup.ts": 5, "src/sidebar/settings/requests-section.tsx": 4 });
+    assert.deepEqual(uses(reason.name), { "src/popup/waiting.tsx": 5, "src/sidebar/settings/requests-section.tsx": 4 });
     const handlers = new Set(["AccessRequest", "WaitingRequest", "RequestStore"].flatMap((name) =>
         Object.keys(uses(source.statements.find((s) => ts.isInterfaceDeclaration(s) && s.name.text === name).name))));
-    assert.deepEqual([...handlers].sort(), ["src/popup.ts", "src/sidebar/settings/requests-section.tsx", "src/sw/sw-access-requests.ts", "src/sw/sw-badge.ts"]);
+    assert.deepEqual([...handlers].sort(), ["src/popup/waiting.tsx", "src/sidebar/settings/requests-section.tsx", "src/sw/sw-access-requests.ts", "src/sw/sw-badge.ts"]);
 });

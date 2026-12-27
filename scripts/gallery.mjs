@@ -27,6 +27,7 @@ import path from "node:path";
 import { writeBuildInfo } from "./gen-build-info.mjs";
 import { writePkgShipped } from "./gen-pkg-shipped.mjs";
 import { writePkgCore } from "./gen-pkg-core.mjs";
+import { writeSidebarCss } from "./sidebar-css.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 /** The generator, loaded only by the commands that read the TypeScript program (not `remind`, which runs on every commit). */
@@ -89,7 +90,8 @@ async function build() {
             }],
         });
         cpSync(path.join(ROOT, "src/gallery/gallery.html"), path.join(stage, "index.html"));
-        for (const f of ["src/sidebar/sidebar.css", "src/chat/chat.css", "src/sidebar/page-kit.css", "src/gallery/gallery.css"]) cpSync(path.join(ROOT, f), path.join(stage, path.basename(f)));
+        writeSidebarCss(path.join(stage, "sidebar.css"));
+        for (const f of ["src/chat/chat.css", "src/sidebar/page-kit.css", "src/gallery/gallery.css"]) cpSync(path.join(ROOT, f), path.join(stage, path.basename(f)));
         // The bench page's stylesheet, applied only inside a bench component's tile (gallery-stage.tsx gives it
         // `gl-bench`): its page-wide rules (body, *, .dim) must not restyle every other component in the gallery.
         writeFileSync(path.join(stage, "bench-page.css"), `@scope (.gl-bench) {\n${readFileSync(path.join(ROOT, "tests/e2e/bench/page/page.css"), "utf8")}\n}\n`);

@@ -80,7 +80,7 @@ import { pageWorld } from "./page-world";
     else claimClosedRootReader();
 
     window.ml = {
-        /** The agent's persistent JS scratchpad (also injected into every `exec` body as `state`). A live
+        /** The agent's persistent JS scratchpad (also bound as `state` in an `exec` that runs in this page's world). A live
          *  page kernel: stash reusable functions/results here and pick them up on a later call. Page-lifetime,
          *  shared across runs. A GETTER (no setter) so it can't be reassigned/clobbered — mutate its props. */
         get state(): Record<string, unknown> { return agentState; },
@@ -104,7 +104,7 @@ import { pageWorld } from "./page-world";
          * store). The binding is what scopes it, not a permission check.
          *
          * ```js
-         *   const rows = JSON.parse(await ml.dereference("@tool:a1b2c3", { pipe: ".rows" }));
+         *   const rows = JSON.parse(await ml.dereference("@tool:a1b2c3f", { pipe: ".rows" }));
          *   rows.filter(r => r[2] > 100).length
          * ```
          *

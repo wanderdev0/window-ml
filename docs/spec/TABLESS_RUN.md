@@ -11,7 +11,7 @@ session whose tab closed is part of it (§Resuming with no page, 2026-11-17).
 
 ## Why
 
-The chat page's start form offers "New tab" first: a run that does not need a page yet is given one anyway, because a
+The chat page's start form offered "New tab" first: a run that does not need a page yet is given one anyway, because a
 run must have a tab. That one choice is most of `blank-start.ts`, a state machine for when the browser will not let
 the extension run on the page it just opened, so the start form can raise a permission dialog for a page nobody
 asked for.
@@ -257,11 +257,12 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
 - **The runtime**: `agent.start` calls `startDetached`, which is `startUserRun` on `NO_TAB`. No tab is opened and no
   page is adopted. The run carries no `pageOrigin`, `pageUrl` or `pageTitle`, and its page context is one line
   saying it has no page. Its session row has no `page`, and `background.noTab` is set from the start.
-- **The form**: the start page's tab picker offers "No tab" after "New tab" where the runtime has the capability. The
-  resume dialog does not offer it (step 4). A line under the row says what the run can and cannot do, and that
-  `ml.sh` works only from a Python cell, which asks on every call. The pick is remembered per runtime like any other.
-  A remembered "No tab" on a runtime that no longer offers it falls back to the usual first guess. The phone's
-  start sheet does not offer it yet.
+- **The form**: the start page's tab picker offers "No tab" first and no "New tab", where the runtime has the capability
+  and its runs can open a page themselves (`capabilities.detachedResume`). With the first alone it lists "No tab" after
+  "New tab". The resume dialog does not offer it (step 4). The row's tooltip, and an info button once it is picked, say what the run
+  can and cannot do (CHAT_PAGE.md §The start page). The pick is remembered per runtime like any other. A remembered "No
+  tab" on a runtime that no longer offers it falls back to the usual first guess. The phone's start sheet does not offer
+  it yet.
 - **Three gaps e3's red team found on #2106, closed here**: `chat_metadata` is answered by the loop, so it no
   longer reads as needing a page. A highlight or a screenshot of a session held with no tab is refused before
   anything is sent to the sentinel. `senderOwnsRun` takes a sender with no tab only when its URL is this
@@ -319,7 +320,10 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
   run in the worker's `bgRuns` on `NO_TAB` (`sw-sessions.ts`) and opens and adopts no tab. A run already held with no
   tab answers ok; one on an open tab answers `conflict`; a runtime without the dep answers `unsupported`. With
   `maxSteps` it continues, as a tab resume does. The `session-resumed` divider has no `url` (every reader and both
-  exports take it, "resumed with no tab"); `fromUrl` is the page it was on.
+  exports take it, "resumed with no tab"); `fromUrl` is the page it was on. The calm view draws no line for an
+  ordinary resume; the line stays when the run continued on a different page or Python's names were lost. Attaching a
+  run that had no tab to a page draws none either: the person picked the page, and the page chip names it. The dev view
+  and both exports keep every line.
 - **The model's line**, at the head of its next turn (the moved-note slot, `takeMovedNote`): "[this session was
   resumed with no tab: the tab it ran on (<url>) is not open. The tools that need a page answer that they need one;
   the others work.]", then, for a run with `python_exec` whose Python namespace the offscreen document does not hold

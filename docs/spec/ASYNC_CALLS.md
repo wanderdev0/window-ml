@@ -533,16 +533,16 @@ fails there.
 ## Sign-in prompts
 Some programs print a link and a code and wait for the person to approve (gh auth login, huggingface-cli login).
 1. Give the call a time limit long enough to approve in, e.g. ml.sh.run(["gh","auth","login","--web"], {timeoutMs: 900000}). It detaches.
-2. task({op: "tail", id: "t1a2b3c"}). The answer names a pointer to that output, e.g. @tool:a1b2.
-3. Optional: dereference({token: "@tool:a1b2", pipe: "grep -i -E 'https|code'"}) for only those lines; it names a new pointer.
+2. task({op: "tail", id: "t1a2b3c"}). The answer names a pointer to that output, e.g. @tool:a1b2c3f.
+3. Optional: dereference({token: "@tool:a1b2c3f", pipe: "grep -i -E 'https|code'"}) for only those lines; it names a new pointer.
 4. Answer the person with the pointer, never the link or code retyped, e.g.:
 To sign in, open this link and enter the code:
-![sign-in prompt](@tool:a1b2:out)
+![sign-in prompt](@tool:a1b2c3f:out)
 Tell me when you have approved it.
 5. Do not open the link yourself, and do not await the task before answering: the person cannot see your answer until you finish. Its result arrives as a [task <id> …] message.
 ```
 
-Measured: 864 characters, about 216 tokens at four characters a token, paid only when the model reads that section.
+Measured: 873 characters, about 218 tokens at four characters a token, paid only when the model reads that section.
 Two fixes from the proposed text, both caught by running it: step 1 named `ml.sh(...)`, which is not callable (every
 call is `ml.sh.run(`, and `timeoutMs` is a run option, `RUN_OPTIONS` in `sh-call.ts`); step 3's pipe was
 `grep -A1 -i 'https\|code'`, and the dialect is JavaScript's regex, where `\|` is a literal bar, so it returned nothing.
@@ -707,20 +707,26 @@ The build starts after this section and #2082 merge.
   the task list, and its cancel was not confirmed]"; an await waiting on it reads "task t3 cancelled after 12 s: the
   person stopped it from the task list".
 
-  A stop that ended the Python sandbox also says what is left of the run's names (RULED 2026-12-25), at every site that
-  reports one:
+  A stop of a Python cell also says what is left of the run's names (RULED 2026-12-25), at every site that reports one. A
+  cell run unasked works on a copy of the names, handed over only when it finishes; an approved one writes them as it goes.
 
   | The stopped cell | The clause |
   | --- | --- |
   | the stop ended the sandbox | `this run's names are lost.` |
+  | the interrupt ended it: approved, or it still finished | `this run's names are kept, including those this cell had set.` |
+  | the interrupt ended it: run unasked, and it did not finish | `this run's earlier names are kept, not those this cell set.` |
+  | the interrupt ended it, and the sandbox did not say which | `this run's earlier names are kept; those this cell set may not be.` |
 
   | Where the model reads it | The text |
   | --- | --- |
+  | `task cancel`'s answer, and the ended task's result | `interrupted (KeyboardInterrupt); <clause>`; when the sandbox was ended, why it was, then `; <clause>` |
   | the person's Stop: the inbox item, or an await's answer | `the person stopped it from the task list; <clause>` |
   | the site lost the agent level | `this site may no longer start agents; <clause>` |
+  | the turn's Stop on an attached cell the interrupt ended: its result's last line | `KeyboardInterrupt; <clause>` |
 
-  A queued cell that had not started has no clause, nor has a cancel its executor did not confirm, a stop whose interrupt
-  landed and left the sandbox running, or a task that is not Python.
+  An object of an earlier cell that the stopped one changed in place stays changed; the clause is about names. A queued
+  cell that had not started has no clause, nor has a cancel its executor did not confirm, a cell that had already ended, or
+  a task that is not Python.
 - **(c) `ml.current.tasks` in Python is deferred** (the open question below).
 - **(d) A parked task result is a notification event.** It carries only durable fields: the session id, the task's tool
   (`ml.sh` or `python_exec`), its status (a `TaskStatus`: done, failed, cancelled, orphaned) and the time. Never its
@@ -1254,8 +1260,8 @@ the coordinator first:
      | The worker restarted | `<reason>`: `the extension's service worker restarted while it was queued` |
      | Privacy mode covers the run at its start | `Not run: ` and privacy mode's own refusal |
      | The model cancels it while it waits | `it had not started; nothing of it ran.` (`cancelled`) |
-     | The person stops it from the task list | `the person stopped it from the task list` (`cancelled`); once it has started, a stop that ended the sandbox adds `; this run's names are lost.` (ruling (b)) |
-     | The site lost the agent level | `this site may no longer start agents.` (`cancelled`); once it has started, a stop that ended the sandbox reads `this site may no longer start agents; this run's names are lost.` (ruling (b)) |
+     | The person stops it from the task list | `the person stopped it from the task list` (`cancelled`); a Python cell that had started adds `; ` and the clause on its names (ruling (b)) |
+     | The site lost the agent level | `this site may no longer start agents.` (`cancelled`); a Python cell that had started reads `this site may no longer start agents; <clause>`, the clause on its names (ruling (b)) |
      | Its turn is stopped while it waits attached | `not run: its turn was stopped` |
 
      None of these raises a card. An approval that ended, or that belongs to another cell, has no text of its own: the
@@ -1949,10 +1955,22 @@ A run's waiting task asks are ONE container at the bottom of the run, not a list
   3. only when the shown card leaves (answered, settled by the worker, its task ended) does the least `expiresAt` pick
      the next shown card; ties go by raise order (`raisedAt`, then id).
   A reloaded panel has no shown card and starts from rule 3. The deck keeps no state the worker's events cannot rebuild.
-- The hold: when the shown card changes by anything but the person's own move, its answers ignore input for
-  DECK_INPUT_HOLD_MS (400 ms) and look it (`aria-disabled`). A press answers only the card it began on (the ask id at
-  pointerdown); a keyboard press is on the card it belongs to. The person's own move (previous, next, the arrow keys, a
-  swipe) starts no hold.
+- The hold: an approval card's answers ignore input for DECK_INPUT_HOLD_MS (400 ms) after the card appears or is moved by
+  anything but the person's own move, and look it (`aria-disabled`, dimmed). A press answers only the card it began on.
+  - It holds for the deck's cards, its first one included, a step's own approval card and an ask inside a running step:
+    every button of the shared answer row (`ApprovalRow`). The submit of the "Deny, and say why" dialog is outside it: it
+    only denies, and the dialog opens from a held button.
+  - A move is any of the card's buttons standing more than HOLD_TOLERANCE_PX (1 px) from where it stood when the hold last
+    started or, once that hold is over, from where it stood at its end, however slowly it got there. The hold then starts
+    again. A pointer press is also refused when its button no
+    longer stands where the hold last found it. The person's own scroll (a wheel, a finger and the momentum it leaves, a
+    scroll key) is no move, unless the content changed height in the DECK_INPUT_HOLD_MS before it: that scroll may be the
+    view following.
+  - A pointer press must begin and end on the same button, both while the answers are open. A keyboard press is on the
+    button it belongs to and waits for the same hold.
+  - The person's own move (previous, next, the arrow keys, a swipe) starts no hold.
+  - While a card waits and the view follows its bottom, the follow lands in the frame that grew instead of gliding, so the
+    card keeps its place and its answers stay open while an answer streams.
 - Each card shows its time left from its own `expiresAt`, with one timer per deck; never negative, never "0 s left"
   while its answers are live. Past `expiresAt` the answers and the time left go and the expiry line ("If no one
   answers by {HH:MM}, this call does not run.", with the date when the day differs) stays until the worker's event

@@ -3,9 +3,9 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
-const { sameNodeLoose } = require("./same-node.mjs");
+const { sameNode, sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, openSettings, sidebarCss } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, openSettings, sidebarCss, untilUnheld } = require("./sidebar-helpers");
 
 // Close every jsdom window after the file — the VRAM panel's setInterval keeps a
 // window's timers alive, which would otherwise hang the runner after all pass.
@@ -42,6 +42,7 @@ test("button #3 (sidebar step): 'Approve + remember' renders, unfurls its URLs, 
 
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await untilUnheld(w.shadow);
     remember.click();
     const msg = posted.find(m => m.__mlSidebarApp === "approval");
     assert.ok(msg, "clicking posts an approval message");
@@ -61,6 +62,7 @@ test("button #3 (sidebar step): plain Approve posts persist:false (one-off)", as
     w.window.postMessage = (d) => posted.push(d);
     // The plain Approve is the .yes button that is NOT .remember.
     const approve = [...w.shadow.querySelectorAll(".astep-approve .appr-btn.yes")].find(b => !b.classList.contains("remember"));
+    await untilUnheld(w.shadow);
     approve.click();
     const msg = posted.find(m => m.__mlSidebarApp === "approval");
     assert.equal(msg.decision, true);
@@ -125,6 +127,57 @@ test("button #3 (HUD card): plain Enter approves WITHOUT persisting (Keep is onl
     const msg = posted.find(m => m.__mlSidebarApp === "approval");
     assert.ok(msg && msg.decision === true, "Enter approves");
     assert.equal(msg.persist, false, "…but does NOT persist — Keep requires the deliberate combo");
+});
+
+// --- the HUD card over an unquoted JSX template: its box opens the source, and the preview's keys answer no gate ---
+
+test("HUD card: the template's box opens the model's source, and Enter or Escape there neither approves nor denies", async () => {
+    const w = await loadSidebarWorld();
+    await w.raw({ __mlSidebarSurface: "card" });
+    await w.dispatch(agentStart("tplcard", "draw a card"));
+    const from = "(d) => <p>\n  {d.title}\n</p>", text = `return ml.view.compile(${JSON.stringify(from)});`, start = text.indexOf('"');
+    await w.dispatch(agentStep("tplcard", 1, { seq: 1, pending: true, awaitingApproval: true, tool: "exec", arguments: { js: `return ml.view.compile(${from});` },
+        renderIn: { type: "code", text, lang: "javascript", format: true, templates: [{ start, end: start + JSON.stringify(from).length, from }] } }));
+    await w.flush();
+    const posted = [];
+    w.window.postMessage = (d) => posted.push(d);
+    const approvals = () => posted.filter((m) => m.__mlSidebarApp === "approval");
+    const key = (el, k) => el.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, composed: true }));
+
+    const box = w.shadow.querySelector('.action-codeblk .tpl-box[role="button"]');
+    assert.ok(box, "the card's code has the box");
+    key(box, "Enter");
+    await w.tick();
+    const body = w.shadow.querySelector(".tpl-pop .tpl-pop-body");
+    assert.equal(body.querySelector("pre code").textContent, from);
+    key(body, "Enter");
+    key(body, "Escape");
+    await w.tick();
+    sameNodeLoose(w.shadow.querySelector(".tpl-pop"), null);
+    assert.equal(approvals().length, 0);
+    key(box, "Escape");
+    assert.equal(approvals()[0]?.decision, false, "with the preview closed, Escape is the card's deny again");
+});
+
+test("HUD card: a direction or zero-width character is marked in the template's preview as it is in the code", async () => {
+    for (const [i, ch] of ["\u202e", "\u200b"].entries()) {
+        const w = await loadSidebarWorld();
+        await w.raw({ __mlSidebarSurface: "card" });
+        const hash = `tplctl${i}`, from = `(d) => <p>\n  a${ch}b\n</p>`, text = `return ml.view.compile(${JSON.stringify(from)});`, start = text.indexOf('"');
+        await w.dispatch(agentStart(hash, "draw a card"));
+        await w.dispatch(agentStep(hash, 1, { seq: 1, pending: true, awaitingApproval: true, tool: "exec", arguments: { js: "x" },
+            renderIn: { type: "code", text, lang: "javascript", format: true, templates: [{ start, end: start + JSON.stringify(from).length, from }] } }));
+        await w.flush();
+        const box = w.shadow.querySelector('.action-codeblk .tpl-box[role="button"]');
+        const inCode = [...w.shadow.querySelectorAll(".action-codeblk .tpl-box .ctl-mark")].map((m) => m.textContent);
+        assert.equal(inCode.length, 1, "marked in the code");
+        box.dispatchEvent(new w.window.MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
+        await w.tick();
+        const shown = w.shadow.querySelector(".tpl-pop pre code");
+        assert.deepEqual([...shown.querySelectorAll(".ctl-mark")].map((m) => m.textContent), inCode);
+        assert.ok(!shown.textContent.includes(ch), "no raw character left");
+        assert.equal(w.shadow.querySelector(".tpl-pop-sub").textContent, "turned into text");
+    }
 });
 
 // --- the HUD card's deny with a note: what the transcript's split Deny offers, in the card foot --------------
@@ -240,6 +293,7 @@ test("host access (fetch_url): a first-time origin shows the note; approving req
     // Approving requests that exact host pattern (gesture-preserved), then posts the decision.
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await untilUnheld(w.shadow);
     w.shadow.querySelector(".astep-approve .appr-btn.yes").click();
     await w.flush();
     assert.deepEqual(reqCalls[0], ["https://raw.githubusercontent.com/*"], "requested the target's host pattern");
@@ -278,6 +332,7 @@ test("host access (fetch_url): the user clicks NO on Chrome's host prompt → th
     await w.flush();
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await untilUnheld(w.shadow);
     w.shadow.querySelector(".astep-approve .appr-btn.yes").click();
     await w.flush();
     // The host grant was attempted (in-gesture) but DENIED — yet the approval is still sent: the tool
@@ -307,6 +362,7 @@ test("host access (navigate): approving a CROSS-SITE navigate grants the destina
     assert.match(note.textContent, /after navigating/, "the reason is navigate-specific, not the fetch wording");
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await untilUnheld(w.shadow);
     w.shadow.querySelector(".astep-approve .appr-btn.yes").click();
     await w.flush();
     assert.deepEqual(reqCalls[0], ["https://docs.other.dev/*"], "requested the destination's host pattern in-gesture");
@@ -388,6 +444,149 @@ test("Settings → Site access: 'On all sites' (<all_urls>) shows the note inste
     sameNodeLoose(sect.querySelector(".perm-add"), null, "no add form when everything is already allowed");
 });
 
+// --- the fetch hosts in Settings: a local address is named as it is typed ---
+
+/** The words for a host that is this machine or a local network. */
+const localWords = (host) => `This reaches your machine or local network: ${host} is not a public address.`;
+
+/** Settings → Permissions with a mocked permissions API that answers a request with `grant`, and the block's handles. */
+async function hostsBlock(grant = true, granted = []) {
+    const w = await loadSidebarWorld();
+    const requested = [];
+    let origins = granted.map((h) => `https://${h}/*`);
+    w.window.chrome.permissions = {
+        getAll: (cb) => cb({ origins }),
+        remove: ({ origins: o }, cb) => { origins = origins.filter((x) => !o.includes(x)); cb(true); },
+        request: ({ origins: o }, cb) => { requested.push(o); if (grant) origins = [...origins, ...o]; cb(grant); },
+        onAdded: { addListener() {}, removeListener() {} }, onRemoved: { addListener() {}, removeListener() {} },
+    };
+    await openSettings(w, "Permissions");
+    await w.flush();
+    const sect = () => [...w.shadow.querySelectorAll(".set-section")].find((s) => /Site access/.test(s.querySelector(".set-group")?.textContent || ""));
+    const input = () => sect().querySelector(".perm-add .perm-input");
+    const type = async (value) => { input().value = value; input().dispatchEvent(new w.window.Event("input", { bubbles: true })); await w.tick(); };
+    const add = async () => { sect().querySelector(".perm-add .test-btn").click(); await w.flush(); };
+    const typed = () => sect().querySelector("[data-local-preview]");
+    const added = () => sect().querySelector("[data-local-added]");
+    const button = () => sect().querySelector(".perm-add .test-btn");
+    const enter = async () => { input().dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await w.flush(); };
+    return { w, sect, type, add, typed, added, input, requested, button, enter };
+}
+
+/** A warning card says the title and the sentence for `host`. */
+const saysLocal = (card, host, why) => {
+    assert.equal(card?.querySelector(".warn-title").textContent, "Warning: a local address", why);
+    assert.equal(card.querySelector(".warn-body").textContent, localWords(host), why);
+};
+
+test("Settings → Site access: a local host is warned of while it is typed, before Add; a public one is not", async () => {
+    const b = await hostsBlock();
+    for (const [value, host] of [["localhost", "localhost"], ["127.0.0.1", "127.0.0.1"], ["printer.local", "printer.local"], ["192.168.1.20", "192.168.1.20"], ["mlbox", "mlbox"], ["  HTTP://Localhost:8080/x ", "localhost"]]) {
+        await b.type(value);
+        saysLocal(b.typed(), host, value);
+        assert.ok(b.typed().closest('[role="status"]'), "announced");
+        assert.equal(b.sect().querySelector(".perm-add .test-btn").disabled, false, value);
+    }
+    assert.deepEqual(b.requested, [], "nothing asked for yet");
+    for (const value of ["example.com", "raw.githubusercontent.com", "8.8.8.8", "localhost.example.com"]) {
+        await b.type(value);
+        sameNode(b.typed(), null, value);
+    }
+    await b.type("localhost");
+    assert.ok(b.typed());
+    await b.type("");
+    sameNode(b.typed(), null, "cleared");
+});
+
+test("Settings → Site access: the local warning stands after the host is added, until the box is typed in or the host revoked", async () => {
+    const b = await hostsBlock();
+    await b.type("localhost");
+    await b.add();
+    assert.deepEqual(b.requested, [["https://localhost/*"]]);
+    assert.equal(b.input().value, "");
+    sameNode(b.typed(), null, "one line, not two");
+    saysLocal(b.added(), "localhost", "after the grant");
+    assert.ok(b.added().closest('[role="status"]'), "announced");
+    await b.type("example.com");
+    sameNode(b.added(), null, "typed over");
+    await b.type("");
+    sameNode(b.added(), null, "and it does not come back");
+    await b.type("127.0.0.1");
+    await b.add();
+    saysLocal(b.added(), "127.0.0.1", "the next host");
+    b.sect().querySelector('.perm-x[aria-label="Revoke 127.0.0.1"]').click();
+    await b.w.flush();
+    sameNode(b.added(), null, "revoked");
+    await b.type("example.com");
+    await b.add();
+    sameNode(b.added(), null, "a public host");
+});
+
+test("Settings → Site access: a refused grant adds no local warning of its own", async () => {
+    const b = await hostsBlock(false);
+    await b.type("localhost");
+    await b.add();
+    assert.equal(b.requested.length, 1);
+    sameNode(b.added(), null);
+    saysLocal(b.typed(), "localhost", "the text is still in the box");
+    await b.type("");
+    sameNode(b.typed(), null);
+    sameNode(b.added(), null);
+});
+
+test("Settings → Site access: a hostile typed value makes no element and is not copied into the local warning", async () => {
+    const b = await hostsBlock();
+    const images = () => b.w.shadow.querySelectorAll("img").length;
+    const before = images();
+    for (const value of ["<img src=x onerror=alert(1)>", "localhost/<img src=x onerror=alert(1)>", "local\u202ehost", "http://localhost/\u202e<img src=x>"]) {
+        await b.type(value);
+        assert.equal(images(), before, JSON.stringify(value));
+        const said = b.typed()?.textContent ?? "";
+        assert.equal(/[<>\p{Cf}]/u.test(said), false, JSON.stringify(value));
+        if (said) saysLocal(b.typed(), "localhost", JSON.stringify(value));
+    }
+});
+
+test("Settings → Site access: a dotless word that is part of a granted host only filters the list", async () => {
+    const b = await hostsBlock(true, ["github.com", "api.github.com", "example.com"]);
+    for (const value of ["github", "GitHub", "api"]) {
+        await b.type(value);
+        assert.equal(b.button().disabled, true, value);
+        sameNode(b.typed(), null, value);
+        await b.enter();
+        assert.deepEqual(b.requested, [], value);
+    }
+});
+
+test("Settings → Site access: a dotless word that matches no granted host is a host to add, with the warning", async () => {
+    const b = await hostsBlock(true, ["github.com"]);
+    await b.type("mlbox");
+    assert.equal(b.button().disabled, false);
+    saysLocal(b.typed(), "mlbox", "typed");
+    await b.enter();
+    assert.deepEqual(b.requested, [["https://mlbox/*"]]);
+    saysLocal(b.added(), "mlbox", "added");
+});
+
+test("Settings → Site access: localhost is a host to add whatever is granted, its hint above the warning", async () => {
+    const b = await hostsBlock(true, ["localhost.example.com"]);
+    await b.type("localhost");
+    assert.equal(b.button().disabled, false);
+    saysLocal(b.typed(), "localhost", "typed");
+    const hint = [...b.sect().querySelectorAll(".set-hint")].find((e) => e.textContent.startsWith("Not granted yet"));
+    assert.ok(!hint, "a granted host matches the text, so the list shows it and no hint");
+    await b.enter();
+    assert.deepEqual(b.requested, [["https://localhost/*"]]);
+});
+
+test("Settings → Site access: the hint for a host not granted yet stands under the field, above the warning", async () => {
+    const b = await hostsBlock(true, ["github.com"]);
+    await b.type("localhost");
+    const hint = [...b.sect().querySelectorAll(".set-hint")].find((e) => e.textContent.startsWith("Not granted yet"));
+    sameNode(b.sect().querySelector(".perm-add").nextElementSibling, hint, "under the field");
+    sameNode(hint.nextElementSibling, b.typed().closest('[role="status"]'), "above the warning");
+});
+
 test("Settings CDP toggle: on by default; switching it just flips the `cdp` flag (no fragile runtime permission request)", async () => {
     const w = await loadSidebarWorld();
     let requested = false;
@@ -452,6 +651,7 @@ test("Deny splits: the plain press refuses, and the chevron sends the model a re
     assert.ok(more, "the chevron is there beside Deny");
     assert.equal(more.getAttribute("aria-haspopup"), "dialog");
 
+    await untilUnheld(w.shadow);
     more.click();
     await w.flush();
     const field = w.shadow.querySelector(".chat-dialog .appr-say");
@@ -871,6 +1071,7 @@ test("focus mode: a decided code step stays open while it runs and collapses onc
         // An awaiting step auto-unfurls, so you review the call before deciding — true in both modes.
         assert.ok(!w.shadow.querySelector(".astep-preview"), "a gate is open before you decide");
         w.window.postMessage = () => {};
+        await untilUnheld(w.shadow);
         w.shadow.querySelector(".astep-approve .appr-btn:not(.remember)").click();
         await w.tick();
         const whileRunning = !w.shadow.querySelector(".astep-preview");   // a preview line only shows while COLLAPSED
@@ -901,6 +1102,7 @@ const foldWorld = async (anims, step = grantStep("fold")) => {
     w.shadow.querySelector(".row").click();
     await w.tick();
     w.window.postMessage = () => {};
+    await untilUnheld(w.shadow);
     w.shadow.querySelector(".astep-approve .appr-btn:not(.remember)").click();
     await w.tick();
     return w;
@@ -1091,6 +1293,7 @@ for (const surface of ["sidebar step", "HUD card"]) {
         await w.dispatch(pkgStep(hash, verdict));
         if (surface === "sidebar step") { w.shadow.querySelector(".row").click(); }
         await w.flush();
+        await untilUnheld(w.shadow);
         const posted = [];
         w.window.postMessage = (d) => posted.push(d);
         const root = surface === "HUD card" ? w.window.document : w.shadow;

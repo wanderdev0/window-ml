@@ -9,7 +9,7 @@ import { isExtensionSender } from "./sw-site-access";
 import { recordHousekeeping, sessionArea } from "./sw-housekeeping";
 import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscreen";
 import { TURN_STOPPED } from "./sw-call-dispatch";
-import { cutSnapshot, secretFormsNow } from "./sw-scrub";
+import { cutSnapshot, forPerson, secretFormsNow } from "./sw-scrub";
 import { maskName } from "../secret-mask";
 import { fakeValue, type FakedForm } from "../secret-fake";
 import { sessionFakeForms } from "./sw-fake-key";
@@ -26,6 +26,7 @@ import { anchorDeadline, fakeKeyOf, openWireClient } from "./ml-wire-serve";
 import { hoistKey, tableOpts } from "../python/table-answer";
 import type { HoistedAnswer, TableAnswer, TableReadOpts } from "../python/table-answer";
 import { recordRunLog } from "./sw-run-log";
+import type { PythonTableCut } from "../table/table-fit";
 import { lostEntry, parkFilesLost } from "./sw-files-lost";
 import { hydrateTasks, rehydratedCellTask } from "./sw-tasks";
 import { plainPyOutcome } from "./sw-python-late";
@@ -36,6 +37,7 @@ import { defineState } from "../state-registry";
 import { DEFAULT_CONFIG, filesQuotaBytes } from "../contract/contract-config";
 import { idleMinutes } from "../python/py-reap";
 import { dropRunInstalls, runInstalls } from "./sw-pkg-installs";
+import type { KeptText } from "../agent/kept-output";
 
 // LIVE python_exec stdout streaming: maps a run's streamId (the page requestId) → its tabId, so a PY_STDOUT
 // chunk the offscreen doc forwards can be relayed to the RIGHT page. Set when a streaming PYTHON_EXEC starts,
@@ -413,6 +415,10 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         // Callbacks an earlier cell of this run handed to JavaScript fired after its result and ran nothing (cell-gate.ts).
         const dropped = (res as { dropped?: { count: number; afterCell: number } } | undefined)?.dropped;
         if (dropped && caller.wireRun) recordRunLog(caller.wireRun, { subsystem: "python", kind: "dropped", reason: "after-result", detail: { count: dropped.count, afterCell: dropped.afterCell } });
+        // A returned table cut to its limits (table-fit.ts `pythonTable`), told as a page's cut answer is.
+        const cuts = (res as { tableCuts?: unknown } | undefined)?.tableCuts;
+        // At most one per field and kind of cut: columns/columns, columns/cell, rows/rows, rows/cell, rows/cell-type.
+        if (Array.isArray(cuts) && caller.wireRun) for (const c of (cuts as (PythonTableCut | null)[]).slice(0, 5)) if (c && typeof c === "object") recordRunLog(caller.wireRun, { level: "warn", subsystem: "python", kind: "table-capped", reason: c.what, detail: { field: c.field, from: c.from, to: c.to } });
         // The offscreen document marked this cell's worker before posting it (py-mark.ts): no later cell there runs inside.
         if ((res as { markSet?: unknown } | undefined)?.markSet === true && caller.wireRun) recordRunLog(caller.wireRun, { subsystem: "python", kind: "outside-mark", reason: "outside-cell", detail: { principal } });
         if (key && caller.disclose && caller.tabId != null) claimValue(key, pageValueSession(caller.tabId));
@@ -612,8 +618,8 @@ export async function filesSpliced(message: any, sender: chrome.runtime.MessageS
     const restored: Record<string, number> = {};
     for (const [k, v] of Object.entries(message.restored ?? {})) if (Number.isSafeInteger(v) && (v as number) > 0) restored[String(k).slice(0, 128)] = v as number;
     const literal = Number.isSafeInteger(message.literal) ? message.literal as number : 0;
-    if (message.refused === "changed") recordRunLog(message.session, { subsystem: "secret", kind: "write-refused", level: "warn", reason: "changed", detail: { path: path.slice(0, 512) } });
-    else recordRunLog(message.session, { subsystem: "secret", kind: "write-restored", level: "info", detail: { path: path.slice(0, 512), restored: Object.values(restored).reduce((a, b) => a + b, 0), names: Object.entries(restored).map(([k, v]) => `${k}:${v}`).join(",").slice(0, 512), literal } });
+    if (message.refused === "changed") recordRunLog(message.session, { subsystem: "secret", kind: "write-refused", level: "warn", reason: "changed", detail: { path } });
+    else recordRunLog(message.session, { subsystem: "secret", kind: "write-restored", level: "info", detail: { path, restored: Object.values(restored).reduce((a, b) => a + b, 0), names: Object.entries(restored).map(([k, v]) => `${forPerson(k)}:${v}`).join(","), literal } });
 }
 
 /**
@@ -643,7 +649,7 @@ export async function filesLost(message: any, sender: chrome.runtime.MessageSend
     // (FILE_ATTACHMENTS.md, "Names under `/files`"); with no forms to show it by, only `agent/…` is recorded.
     let path: string;
     try { path = maskName(message.path, await secretFormsNow()); } catch { path = "agent/…"; }
-    recordRunLog(message.session, { subsystem: "files", kind: "discarded", level: "error", reason: "channel-ended", detail: { path: path.slice(0, 512) } });
+    recordRunLog(message.session, { subsystem: "files", kind: "discarded", level: "error", reason: "channel-ended", detail: { path } });
     await parkFilesLost(message.session, lostEntry(path, Number.isFinite(message.at) ? message.at : Date.now()));
 }
 
@@ -734,7 +740,7 @@ export async function cancelPyCell(cell: string): Promise<CellCancelAnswer> {
     try {
         const r = await chrome.runtime.sendMessage({ type: "PY_CANCEL", cell }) as CellCancelAnswer | undefined;
         if (!r?.how) return { how: "ended" };
-        return { how: r.how, ...(r.why ? { why: r.why } : {}) };
+        return { how: r.how, ...(r.why ? { why: r.why } : {}), ...(r.kept ? { kept: r.kept } : {}) };
     } catch { return { how: "ended" }; }
 }
 
@@ -747,6 +753,18 @@ export async function tailPyCell(cell: string): Promise<string | null> {
     try {
         const r = await chrome.runtime.sendMessage({ type: "PY_TAIL", cell }) as { running?: boolean; text?: string } | undefined;
         return r?.running ? String(r.text ?? "") : null;
+    } catch { return null; }
+}
+
+/**
+ * What the offscreen document keeps of a leased cell's output, with its line times and whether its front is gone: the
+ * person's read of a running task. Null when the cell is no longer running there.
+ * @param cell the cell's id
+ */
+export async function keptPyCell(cell: string): Promise<KeptText | null> {
+    try {
+        const r = await chrome.runtime.sendMessage({ type: "PY_TAIL", cell, kept: true }) as ({ running?: boolean } & Partial<KeptText>) | undefined;
+        return r?.running ? { text: String(r.text ?? ""), marks: r.marks ?? [], dropped: r.dropped === true, total: Number(r.total) || 0 } : null;
     } catch { return null; }
 }
 

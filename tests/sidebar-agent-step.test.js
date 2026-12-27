@@ -5,7 +5,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, locateRender, hoverTip } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, locateRender, hoverTip, sidebarCss } = require("./sidebar-helpers");
 
 // Close every jsdom window after the file — the VRAM panel's setInterval keeps a
 // window's timers alive, which would otherwise hang the runner after all pass.
@@ -740,4 +740,271 @@ test("agent-step: a step's delegated sub-call tokens surface as the '+N sub' usa
     assert.ok(sub, "the usage bar shows the delegated sub-call chip");
     assert.match(sub.textContent, /sub/, "labelled as sub-call spend");
     assert.match(sub.querySelector(".tt-pop").textContent, /2,860 tokens over 2 delegated/, "tooltip has the total + call count");
+});
+
+// --- an exec's unquoted JSX template: the string it runs as is boxed, and the box opens the model's source ---
+
+const TPL = '(d) => <p>\n    <img src=x onerror="alert(1)">{d.title}\n</p>';
+/** A `code` descriptor as the worker builds one: each source written as its string literal, with the offsets. */
+function templated(...froms) {
+    let text = "";
+    const templates = froms.map((from, i) => {
+        text += `const v${i} = ml.view.compile(`;
+        const start = text.length;
+        text += JSON.stringify(from);
+        const end = text.length;
+        text += ");\n";
+        return { start, end, from };
+    });
+    return { type: "code", text, lang: "javascript", format: true, note: "1 unquoted JSX template turned into text", templates };
+}
+async function showIn(hash, renderIn, world) {
+    const w = await loadSidebarWorld(world);
+    await w.dispatch(agentStart(hash, "compile a view"));
+    await w.dispatch(agentStep(hash, 1, { seq: 1, tool: "exec", arguments: { js: "x" }, result: "ok", renderIn }));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    w.shadow.querySelector('[data-astep-seq="1"] .astep-head').click();
+    await w.tick();
+    return { w, block: w.shadow.querySelector('[data-astep-seq="1"] [data-cite="in"]') };
+}
+const boxed = (block, cls = "tpl-box") => [...block.querySelectorAll(`.${cls}`)].map((e) => e.textContent).join("");
+
+/** An event a box or the preview listens for, `over`/`out` standing in for a mouse's pointer. */
+function fire(w, el, type, props = {}) {
+    const Ctor = type === "keydown" ? w.window.KeyboardEvent : type.startsWith("focus") ? w.window.FocusEvent : w.window.MouseEvent;
+    const { pointerType, ...init } = props;
+    const e = new Ctor(type, { bubbles: true, cancelable: true, composed: true, ...init });
+    if (pointerType) Object.defineProperty(e, "pointerType", { value: pointerType });
+    el.dispatchEvent(e);
+    return e;
+}
+const rest = (ms) => new Promise((r) => setTimeout(r, ms));
+/** The boxes that are controls, one per template. */
+const controls = (block) => [...block.querySelectorAll('.tpl-box[role="button"]')];
+const pop = (w) => w.shadow.querySelector(".tpl-pop");
+const popSource = (w) => pop(w)?.querySelector("pre code").textContent ?? null;
+
+test("template: the box is unpainted at rest, filled while its code block is hovered or focused, and underlined where nothing hovers", async () => {
+    const { block } = await showIn("tplcss", templated(TPL));
+    assert.ok(controls(block)[0].closest(".code-block"), "the container the fill's selector names");
+    const css = sidebarCss();
+    assert.match(css, /^\.tpl-box \{ border-radius: 2px; cursor: pointer; \}$/m, "no fill, outline or underline at rest");
+    assert.match(css, /^:where\(\.code-block, \.action-codeblk\):where\(:hover, :focus-within\) \.tpl-box \{ background: /m);
+    assert.match(css, /^@media \(hover: none\) \{ \.tpl-box \{ text-decoration: underline dotted var\(--accent\);/m);
+});
+
+test("template: the string in the code that runs is boxed as a control, and nothing else is drawn for it", async () => {
+    const d = templated(TPL);
+    const { w, block } = await showIn("tpl1", d);
+    assert.equal(boxed(block), JSON.stringify(TPL), "exactly the literal");
+    const [box] = controls(block);
+    assert.equal(box.getAttribute("aria-label"), "Template, turned into text");
+    assert.equal(box.getAttribute("aria-expanded"), "false");
+    assert.equal(box.getAttribute("tabindex"), "0");
+    assert.equal(box.getAttribute("title"), null);
+    sameNodeLoose(block.querySelector(".site-box, .cline-paused, .cline-pause-arrow, .pause-badge"), null);
+    sameNodeLoose(block.querySelector(".tpl-source, .rp-note"), null, "no second block, and no note line");
+    sameNodeLoose(pop(w), null);
+    assert.equal(block.querySelectorAll("pre").length, 1);
+    assert.doesNotMatch(block.innerHTML, /paused|waiting/i);
+});
+
+test("template: a note that says more than the template keeps the rest", async () => {
+    const d = templated(TPL);
+    const { block } = await showIn("tpl1n", { ...d, note: "1 pointer macro expanded. 1 unquoted JSX template turned into text" });
+    assert.equal(block.querySelector(".rp-note").textContent.trim(), "1 pointer macro expanded");
+});
+
+test("template: resting the pointer on the box shows the source with its line breaks, HTML in it staying text; leaving closes it", async () => {
+    const { w, block } = await showIn("tpl2", templated(TPL));
+    const [box] = controls(block);
+    fire(w, box, "pointerover");
+    sameNodeLoose(pop(w), null, "not on a pointer crossing");
+    await rest(520);
+    assert.equal(pop(w).querySelector(".tpl-pop-title").textContent, "Template, as the model wrote it");
+    assert.equal(pop(w).getAttribute("aria-label"), "Template, as the model wrote it");
+    assert.equal(popSource(w), TPL);
+    sameNodeLoose(pop(w).querySelector("img"), null, "no element made from the model's text");
+    assert.equal(box.getAttribute("aria-expanded"), "true");
+    fire(w, box, "pointerout");
+    await rest(380);
+    sameNodeLoose(pop(w), null);
+    assert.equal(box.getAttribute("aria-expanded"), "false");
+});
+
+test("template: a tap pins it with no hover, a second click closes it", async () => {
+    const { w, block } = await showIn("tpl2c", templated(TPL));
+    const [box] = controls(block);
+    fire(w, box, "pointerover", { pointerType: "touch" });
+    await rest(520);
+    sameNodeLoose(pop(w), null, "a touch opens nothing by itself");
+    fire(w, box, "click");
+    await w.tick();
+    assert.ok(pop(w).classList.contains("pinned"));
+    fire(w, box, "pointerout");
+    await rest(380);
+    assert.equal(popSource(w), TPL, "pinned stays");
+    fire(w, pop(w).querySelector("pre"), "pointerdown");
+    await w.tick();
+    assert.ok(pop(w), "a press inside it keeps it");
+    fire(w, box, "pointerdown");
+    fire(w, box, "pointerup");
+    fire(w, box, "click");
+    await w.tick();
+    sameNodeLoose(pop(w), null);
+});
+
+test("template: a press outside closes a pinned preview", async () => {
+    const { w, block } = await showIn("tpl2o", templated(TPL));
+    fire(w, controls(block)[0], "click");
+    await w.tick();
+    fire(w, block.querySelector(".hljs-keyword"), "pointerdown");
+    await w.tick();
+    sameNodeLoose(pop(w), null);
+});
+
+test("template: the focus a press gives the box does not open it; its click does", async () => {
+    const { w, block } = await showIn("tpl2p", templated(TPL));
+    const [box] = controls(block);
+    fire(w, box, "pointerdown");
+    box.focus();
+    await w.tick();
+    sameNodeLoose(pop(w), null);
+    fire(w, box, "pointerup");
+    fire(w, box, "click");
+    await w.tick();
+    assert.ok(pop(w).classList.contains("pinned"));
+});
+
+test("template: focus shows it, Enter and Space pin it, Escape closes it and gives the box its focus back", async () => {
+    const { w, block } = await showIn("tpl2k", templated(TPL));
+    const [box] = controls(block);
+    box.focus();
+    await w.tick();
+    assert.equal(popSource(w), TPL);
+    assert.ok(!pop(w).classList.contains("pinned"));
+    for (const key of ["Enter", " "]) {
+        const e = fire(w, box, "keydown", { key });
+        await w.tick();
+        assert.ok(e.defaultPrevented, key);
+        assert.ok(pop(w).classList.contains("pinned"), key);
+        sameNodeLoose(w.shadow.activeElement, pop(w).querySelector(".tpl-pop-body"), "the keyboard can scroll it");
+        const esc = fire(w, w.shadow.activeElement, "keydown", { key: "Escape" });
+        await w.tick();
+        assert.ok(esc.defaultPrevented);
+        sameNodeLoose(pop(w), null);
+        sameNodeLoose(w.shadow.activeElement, box, "and closing did not open it again");
+    }
+});
+
+test("template: two are boxed, numbered, and each shows its own", async () => {
+    const froms = ["(d) => <p>{d.a}</p>", "(d) => <b>\n  {d.b}\n</b>"];
+    const { w, block } = await showIn("tpl3", templated(...froms));
+    assert.equal(boxed(block), froms.map((f) => JSON.stringify(f)).join(""));
+    assert.deepEqual(controls(block).map((b) => b.getAttribute("aria-label")), ["Template 1 of 2, turned into text", "Template 2 of 2, turned into text"]);
+    for (const i of [1, 0]) {
+        fire(w, controls(block)[i], "click");
+        await w.tick();
+        assert.equal(popSource(w), froms[i]);
+        assert.equal(pop(w).querySelector(".tpl-pop-title").textContent, `Template ${i + 1} of 2, as the model wrote it`);
+        assert.deepEqual(controls(block).map((b) => b.getAttribute("aria-expanded")), [String(i === 0), String(i === 1)]);
+    }
+});
+
+test("template: the pointer on the middle of an argument outlines every piece of it and none of the other", async () => {
+    const froms = ["(d) => <p>\n  one\u200btwo\n  <b>{d.b}</b>\n</p>", "(d) => <i>{d.c}</i>"];
+    const { w, block } = await showIn("tpl3h", templated(...froms));
+    const pieces = (i) => [...block.querySelectorAll(`[data-tpl="${i}"]`)];
+    const outlined = () => [0, 1].map((i) => pieces(i).map((p) => p.classList.contains("is-hover")));
+    // The mark on the zero-width character is an element in the middle of the first argument, far from the box's start.
+    const middle = block.querySelector('[data-tpl="0"] .ctl-mark');
+    fire(w, middle, "pointerover");
+    assert.deepEqual(outlined(), [pieces(0).map(() => true), pieces(1).map(() => false)]);
+    fire(w, middle, "pointerout");
+    assert.ok(outlined().flat().every((v) => !v), "at rest nothing is outlined");
+    fire(w, pieces(1)[0], "pointerover");
+    assert.deepEqual(outlined(), [pieces(0).map(() => false), pieces(1).map(() => true)]);
+});
+
+/** The code view the worker builds for a script, by the worker's own function. */
+const workerIn = async (js) => (await import("../src/sw/exec-source.ts")).execIn(js, true);
+/** A world whose code blocks have the line-number gutter on. */
+const NUMBERED = { local: { ml_debug_codelines: true } };
+const rowsOf = (block) => [...block.querySelectorAll("pre.numbered .cline")].map((r) => [Number(r.dataset.line), r.querySelector(".lcode").textContent.trim()]);
+
+test("template: the blank rows the rewrite left are not drawn, one the model wrote is, and marks still land", async () => {
+    const d = await workerIn("const a = ml.view.compile((d) => <p>\n  {d.a}\n</p>\n\n);\nconst b = ml.view.compile((d) => <b>\n  {d.b}\n</b>);\nboom();");
+    const boom = d.text.split("\n").indexOf("boom();") + 1;
+    const w = await loadSidebarWorld(NUMBERED);
+    await w.dispatch(agentStart("tplpad", "compile"));
+    await w.dispatch(agentStep("tplpad", 1, { seq: 1, tool: "exec", arguments: { js: "x" }, result: "ReferenceError: boom is not defined", ok: false, renderIn: d,
+        renderOut: { type: "exec-out", error: "ReferenceError: boom is not defined", errorLine: boom } }));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    const head = w.shadow.querySelector('[data-astep-seq="1"] .astep-head');
+    if (!w.shadow.querySelector('[data-astep-seq="1"] .astep-body')) head.click();
+    await w.tick();
+    const block = w.shadow.querySelector('[data-astep-seq="1"] [data-cite="in"]');
+    const rows = rowsOf(block);
+    const blank = rows.filter(([, t]) => !t);
+    assert.equal(blank.length, 1, JSON.stringify(rows));
+    assert.equal(rows[rows.indexOf(blank[0]) + 1][1], ");", "the model's own blank line, before its bracket");
+    assert.ok(rows.some(([n], i) => i && n > rows[i - 1][0] + 1), "a hidden row's number is skipped, not given to the next");
+    assert.deepEqual(controls(block).map((c) => JSON.parse(c.textContent)), d.templates.map((t) => t.from));
+    assert.match(block.querySelector(".cline-fail")?.textContent ?? "", /boom\(\)/);
+});
+
+test("template: only the rewrite's own padding is left out; a one-line template or a hand-made descriptor keeps every row", async () => {
+    const one = await workerIn("const a = ml.view.compile((d) => <p>{d.a}</p>\n\n);\nreturn a;");
+    const { block } = await showIn("tplpad1", one, NUMBERED);
+    const { block: by } = await showIn("tplpad2", { ...one, templates: [{ ...one.templates[0], from: "(d) => <p>\n\n\n</p>" }] }, NUMBERED);
+    assert.ok(rowsOf(block).length, "numbered");
+    assert.deepEqual(rowsOf(block), rowsOf(by));
+    assert.equal(rowsOf(block).filter(([, t]) => !t).length, 1);
+});
+
+test("template: the preview goes when its step collapses", async () => {
+    const { w, block } = await showIn("tpl3c", templated(TPL));
+    fire(w, controls(block)[0], "click");
+    await w.tick();
+    w.shadow.querySelector('[data-astep-seq="1"] .astep-head').click();
+    await rest(400);
+    await w.tick();
+    sameNodeLoose(pop(w), null);
+});
+
+test("template: a pointer mark earlier on the line does not move the box", async () => {
+    const from = "(d) => <p>{d.a}</p>", macro = 'ml.dereference("@tool:a39f599")';
+    const text = `ml.view.compile(${JSON.stringify(from)}, ${macro});`;
+    const start = 'ml.view.compile('.length, at = text.indexOf(macro);
+    const after = `const r = ${macro}; ml.view.compile(${JSON.stringify(from)});`;
+    for (const [hash, code, t, m] of [["tpl4a", text, start, at], ["tpl4b", after, after.indexOf('"(d)'), after.indexOf(macro)]]) {
+        const { block } = await showIn(hash, { type: "code", text: code, lang: "javascript", marks: [{ start: m, end: m + macro.length, from: "@tool:a39f599" }], templates: [{ start: t, end: t + JSON.stringify(from).length, from }] });
+        assert.equal(boxed(block), JSON.stringify(from), hash);
+    }
+});
+
+test("template: an UPGRADE, a step stored before templates existed draws as it did", async () => {
+    const src = 'const n = ml.dereference("@tool:a39f599").length;';
+    const at = src.indexOf("ml.dereference");
+    const { block } = await showIn("tpl5", { type: "code", text: src, lang: "javascript", note: "1 pointer macro expanded", marks: [{ start: at, end: at + 'ml.dereference("@tool:a39f599")'.length, from: "@tool:a39f599" }] });
+    sameNodeLoose(block.querySelector(".tpl-box, .tpl-source, [data-tpl], .cline"), null);
+    assert.equal(block.querySelectorAll("pre").length, 1);
+    assert.equal(block.querySelectorAll(".expanded").length, 1);
+    assert.match(block.querySelector(".rp-note").textContent, /1 pointer macro expanded/);
+});
+
+test("template: offsets out of range or overlapping draw no box, and the source that then has none is shown under the code", async () => {
+    const d = templated(TPL);
+    const [ok] = d.templates;
+    for (const [i, bad] of [{ start: -1, end: 4 }, { start: 5, end: 9999 }, { start: 9, end: 9 }, { start: "0", end: 4 }, { start: 1.5, end: 4 }].entries()) {
+        const { block } = await showIn(`tpl6${i}`, { ...d, templates: [{ ...bad, from: TPL }] });
+        sameNodeLoose(block.querySelector(".tpl-box"), null, JSON.stringify(bad));
+        assert.equal(block.querySelector(".tpl-source pre code").textContent, TPL, "the source is still shown");
+    }
+    const { block } = await showIn("tpl7", { ...d, templates: [ok, { start: ok.start + 2, end: ok.end + 1, from: "x" }] });
+    assert.equal(boxed(block), JSON.stringify(TPL), "the overlapping one is skipped");
+    assert.deepEqual([...block.querySelectorAll(".tpl-source pre code")].map((e) => e.textContent), ["x"]);
+    assert.match(block.querySelector(".rp-note").textContent, /turned into text/, "the note stays while one has no box to say it");
 });

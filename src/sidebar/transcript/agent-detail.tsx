@@ -4,7 +4,7 @@
 // dividers, and the run container (AgentRunView / LiveStream / PendingNote). Extracted from app.tsx; it
 // sits above ./reply (uses ReplyBubble) and the ui-kit / answer-render / render-panel / debug-reducer layers.
 import { pythonResumeParts } from "../../python/ns-reset";
-import { ArrivingMsg, PROMPT_RAW_TIPS, RawToggle, SentAsIs, SentContext, hasFileContext, useAttachmentsWatch, SentImages, UserActions, UserText } from "./user-text";
+import { ArrivingMsg, PROMPT_RAW_TIPS, RawToggle, SentAsIs, SentContext, SentGroup, hasFileContext, useAttachmentsWatch, SentImages, UserActions, UserText } from "./user-text";
 import type { ComponentChildren } from "preact";
 import { services } from "../services";
 import { useState, useEffect, useRef, useContext } from "preact/hooks";
@@ -20,7 +20,7 @@ import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
 import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools, notTaken } from "../store";
 import type { Session, AgentStep, Status } from "../store";
-import { pretty, truncate, markdown, collapsedPreview, toolFailed } from "../format";
+import { pretty, truncate, markdown, collapsedPreview, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED, toolFailed } from "../format";
 import { sessionProfile } from "../model";
 import { cssDurationMs, useCloseAnimation } from "../use-close";
 import { IconChevron, IconWarn, IconCopy, IconCheck, IconIn, IconOut } from "../icons";
@@ -39,6 +39,7 @@ import { FeedbackBlock, ReusedBlock } from "./answer-render";
 import { foldStreaks, StepStreak, InStreak } from "./step-streak";
 import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
 import { FoldRail } from "./fold-rail";
+import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft } from "./thinking-quiet";
 import type { PauseSite } from "../code-block";
 import { AskList, pausedSites } from "./ask-card";
 import { TaskAskStepLines } from "./task-ask-card";
@@ -49,6 +50,7 @@ import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
 import { useHistoryPaint } from "./history-paint";
 import { deepestUserLine } from "../../python/py-format";
+import { STOPPED_SURVEY } from "../../agent/cut-call";
 import { StartAskCard, SiteWaitPrompt } from "../card/card-start";
 import { hostOf } from "../../agent-start";
 import { JsonNode, type JsonSchemaNode } from "./json-tree";
@@ -69,6 +71,7 @@ import { groupTurns } from "../debug-reducer";
 import { EarlierInThread, tail } from "./transcript-window";
 import type { AgentTurnGroup } from "../debug-reducer";
 import { ApprovalRow, acceptWait, approvalWords } from "./approval-row";
+import { AnswerScope, answersHere } from "./answer-scope";
 import { unseenRules } from "../card/rule-seen";
 import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
 import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
@@ -88,7 +91,7 @@ const slotOf = (label: string): "in" | "out" | undefined =>
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
  *  so a citation lands on the half it named. */
-export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args, limit }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown; limit?: StepLimit | null }) {
+export function IoBlock({ label, tip, preview, render, drawn, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args, limit }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; /** a view with no descriptor, drawn as the rendered one */ drawn?: ComponentChildren; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown; limit?: StepLimit | null }) {
     const [showRaw, setShowRaw] = useRawView();   // rendered by default when a descriptor targets this block
     // The capped, scrollable, FINDABLE cell wraps the RAW view of either slot — which is the view you go to
     // in order to search for a token, and the one with no structure of its own to cap it. It is also where an
@@ -108,11 +111,11 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
                 {/* The toggle is also rendered (DISABLED) while output is still streaming: the descriptor only
                     arrives when the step settles, and letting the row appear then pushed everything down — the
                     same jump as the live rail, vertically. `reserve` holds its space until it's usable. */}
-                {render || reserve
+                {render || drawn || reserve
                     ? <>
-                        <RawToggle raw={showRaw} onRaw={setShowRaw} disabled={!render}
-                            tips={render ? { rendered: "A debug visualisation for you — not shown to the model.", raw: "Exactly what the model sent/received. All it knows." } : { rendered: "Available once this step finishes.", raw: "Available once this step finishes." }} />
-                        {render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} args={args} /></ApprovalSurface.Provider>
+                        <RawToggle raw={showRaw} onRaw={setShowRaw} disabled={!render && !drawn}
+                            tips={render || drawn ? { rendered: "A debug visualisation for you — not shown to the model.", raw: "Exactly what the model sent/received. All it knows." } : { rendered: "Available once this step finishes.", raw: "Available once this step finishes." }} />
+                        {drawn && !showRaw ? <div data-cite={slotOf(label)}>{drawn}</div> : render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} args={args} /></ApprovalSurface.Provider>
                             /* RAW is shared by every tool and has no renderer-specific structure, so it
                                carries the DEFAULT anchor for the slot. A rendered view may declare a finer
                                one (python-in's code, python-out's value) and wins by being the visible
@@ -142,6 +145,16 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
  * @group card */
 export function ResumeResultMark() {
     return <div class="appr-note resume-result"><IconWarn /><span>No result: the run stopped while this call ran, and the resume told the model so. It may or may not have taken effect.</span></div>;
+}
+/** THE OUT OF A CALL THE PERSON STOPPED WHILE IT RAN: the lines it had printed under a heading that says the model was not given them, then what became of its result. The call itself may still be running.
+ * @gallery stopped with lines {"text":"SLEEP START\nrow 1 of 40\n"}
+ * @gallery stopped before it printed {}
+ * @group card */
+export function StoppedOut({ text, marks }: { text?: string; marks?: [number, number][] }) {
+    return <>
+        {text ? <><div class="io-sent">{STOPPED_CALL_PRINTED}</div><OutputCell text><SeenSplit text={text} marks={marks} /></OutputCell></> : null}
+        <div class="dim stopped-call">{STOPPED_CALL_NOTE}</div>
+    </>;
 }
 /** THE CALLS OF A CUT REPLY THAT NEVER STARTED, by tool name, one line. The names come from the model, so they are drawn as text and nothing else.
  * @gallery never started {"names":["fetch_url","<img src=x onerror=1>**bold**"]}
@@ -446,7 +459,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // Design A: a background-hosted call blocked on the human gate. Render approve/deny here — the
     // decision is made in this (extension-origin) iframe, unforgeable by the page. Needs the run hash +
     // the step seq to correlate; without them (a page-loop run) fall back to the plain pending view.
-    const awaiting = !!(ownGateWaiting(st) && !decided && hash && st.seq != null);
+    // Decided here only while that answer stands: a history sent again that still shows the gate waiting forgets it (`forgetUntakenAnswers`).
+    const awaiting = !!(ownGateWaiting(st) && hash && st.seq != null && !(decided && decidedSteps.has(stepKey(hash, st.seq))));
     // This gate's answer handed back as not taken (a nested ask's is the ask card's to say): the controls come back.
     const refusal = hash && st.seq != null ? notTaken.get(stepKey(hash, st.seq)) : undefined;
     const handedBack = refusal?.ask ? undefined : refusal;
@@ -515,7 +529,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     useEffect(() => { if (!open && handed) setHanded(false); }, [open, handed]);
     // What the body holds, as far as its height is concerned: the running output, the result, the commands it ran. A change in any of
     // them eases the body to its new height in the calm view, where it used to jump.
-    useHeightEase(bodyRef, `${st.pending ? 1 : 0}${awaiting ? 1 : 0}${decided ? 1 : 0}${st.approval ?? "-"}${st.result == null ? 0 : 1}${st.asks?.length ?? 0}.${st.shCalls?.length ?? 0}${st.renderOut ? 1 : 0}`, focusMode.value && !closing);
+    useHeightEase(bodyRef, `${st.pending ? 1 : 0}${awaiting ? 1 : 0}${decided ? 1 : 0}${st.approval ?? "-"}${st.result == null ? 0 : 1}${st.asks?.length ?? 0}.${st.shCalls?.length ?? 0}.${st.shRefused?.length ?? 0}${st.renderOut ? 1 : 0}`, focusMode.value && !closing);
     // Once a command has asked, the code stays open after it is answered too (the rest of the script is still running). The
     // reading view folds it when the step settles, as it does after its own approval; the panel never folds a step by itself.
     useEffect(() => { if (holdsForAsk) { if (focusMode.value) closeOnSettle.current = true; setExpanded(true); } }, [holdsForAsk]);
@@ -607,12 +621,14 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
         ? <Dot {...taskDot} ts={st.ts} onOpen={dotOpens ?? undefined} onLook={readTasks} />
         : <Dot status={inFlight ? "pending" : toolFailed(st.result) ? "err" : "ok"} ts={st.ts} ms={st.toolMs}
             tip={inFlight && !cut && (awaiting || askWaiting) ? (awaiting ? "Waiting for your approval to run it." : "Running, and waiting for your answer to the command it started.") : undefined}
-            warn={cut ? (awaiting ? "The run ended before anyone answered, so this call never ran." : "The run ended before this call finished.") : undefined} />;
+            warn={cut ? (awaiting ? "The run ended before anyone answered, so this call never ran." : "The run ended before this call finished.") : st.stoppedMidCall && !inFlight ? `You stopped the run while this call was running.${st.result === STOPPED_SURVEY ? "" : " It may still be running."}` : undefined} />;
     // The rail is drawn on a gate held open too, STILL (it cannot be folded yet): the line is there through the whole approval and
     // becomes the control in place when the call is decided, instead of appearing under the click.
     const railed = focusMode.value;
     const sheetGrants = gate ? externalSheetGrant(st.arguments) : [];
     const showGrants = gate && hasPersistGrants(st.grants);
+    // A device that may only watch gets no Keep and no Accept, so nothing on the card speaks of them.
+    const mayAnswer = gate && answersHere(hash) === true;
     return (
         // A batch of calls from one model answer enters as a short cascade rather than as a block: `slot` sets
         // each row's entrance delay on the custom property below (not `animationDelay`, which would also delay
@@ -645,7 +661,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                 {st.approval ? <ApprovalBadge approval={st.approval} /> : null}
                 {st.elements ? <span class="tt el-count">{st.elements} el<span class="tt-pop wrap" role="tooltip">DOM nodes returned (reach them in the console via onStep).</span></span> : null}
                 {issues ? <span class="arg-warn" {...cursorTipPlain(visibleControls(issues.join("; ")))}><IconWarn />{issues.length}</span> : null}
-                {!open ? <span class="astep-preview">{cut ? <span class="dim">{awaiting ? "never ran" : "never finished"}</span> : awaiting || askWaiting ? <span class="dim">needs approval</span> : gateOnComputer(st) ? <span class="dim">{GATE_ON_COMPUTER}</span> : inFlight ? (st.streamOutput ? <span class="astep-livepreview">{collapsedPreview(st.streamOutput).text}</span> : <span class="dim">running…{limit ? null : <RunningFor since={st.ts} />}</span>) : collapsedPreview(st.result || "").text}</span> : null}
+                {!open ? <span class="astep-preview">{cut ? <span class="dim">{awaiting ? "never ran" : "never finished"}</span> : st.stoppedMidCall && !inFlight ? <span class="dim">stopped</span> : awaiting || askWaiting ? <span class="dim">needs approval</span> : gateOnComputer(st) ? <span class="dim">{GATE_ON_COMPUTER}</span> : inFlight ? (st.streamOutput ? <span class="astep-livepreview">{collapsedPreview(st.streamOutput).text}</span> : <span class="dim">running…{limit ? null : <RunningFor since={st.ts} />}</span>) : collapsedPreview(st.result || "").text}</span> : null}
                 {/* Outside the preview, which a narrow row ellipsises, the reading view hides, and streamed output fills: a figure with
                     a limit is always here, a plain elapsed time only for the reading view. */}
                 {!open && inFlight && !awaiting && !askWaiting && !gateOnComputer(st) ? <span class={`astep-time${limit ? " always" : ""}`}><RunningFor since={st.ts} limit={limit} /></span> : null}
@@ -685,7 +701,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                            an approval gate is the step's time and none of the machine's work. Live, it ticks
                            from when the step started, which is the difference between "slow" and "stuck". */
                         live={inFlight} ranMs={st.toolMs} ranSince={st.ts} limit={limit} lineMap={inMap} remoteMs={st.remoteMs}
-                        preview={inFlight ? (st.streamOutput ? inlineText(st.streamOutput) : "running…") : inlineText(st.result || "")} render={outRender}
+                        preview={inFlight ? (st.streamOutput ? inlineText(st.streamOutput) : "running…") : st.stoppedMidCall ? "stopped" : inlineText(st.result || "")} render={outRender}
+                        drawn={st.stoppedMidCall && !inFlight ? <StoppedOut text={st.streamOutput} marks={st.streamMarks} /> : undefined}
                         raw={inFlight
                             ? (st.streamOutput != null
                                 // LIVE tool output (ctx.stream — console.log / print) filling in Jupyter-style while it runs.
@@ -727,7 +744,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     <HostAccessNote st={st} />
                     <JsBridgeNote tool={st.tool} args={st.arguments} why={st.askWhy} />
                     <OutputRaiseNote tool={st.tool} args={st.arguments} />
-                    {showGrants ? <GrantCard grants={st.grants!} /> : null}
+                    {showGrants && mayAnswer ? <GrantCard grants={st.grants!} /> : null}
                     {/* WHAT is being approved, in the same sentence the off-mode card uses. "Approve running
                         `fetch_url`?" named the least interesting part of the call: a person says yes to a HOST or
                         an element, not to a tool. Where a tool has no deterministic intent the old wording stands
@@ -741,9 +758,9 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         does not refuse one it has forgotten — it resolves nothing and reports it — so the buttons sat
                         there and silently did nothing, which is worse than being told no. What was ASKED is still
                         worth reading, so only the row is replaced. */}
-                    {live && acceptWait(ruleGate, st.tool, st.renderIn) ? <span class="appr-wait">{acceptWait(ruleGate, st.tool, st.renderIn)}</span> : null}
+                    {live && mayAnswer && acceptWait(ruleGate, st.tool, st.renderIn) ? <span class="appr-wait">{acceptWait(ruleGate, st.tool, st.renderIn)}</span> : null}
                     {live
-                        ? <ApprovalRow wait={!!unseenRules(ruleGate, st.renderIn)} tool={st.tool} render={st.renderIn} grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} />
+                        ? <AnswerScope session={hash}><ApprovalRow wait={!!unseenRules(ruleGate, st.renderIn)} tool={st.tool} render={st.renderIn} grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} /></AnswerScope>
                         : <span class="appr-dead">This run ended before anyone answered, so there is nothing left to approve.</span>}
                     {handedBack ? <div class="card-cmp-err" role="status">{handedBack.text}</div> : null}
                 </div>
@@ -962,15 +979,17 @@ export function UserBubble({ text, ts, images, steer, display, site, task, pin, 
     const shown = display && !raw ? display.typed : text;
     return (
         <ArrivingMsg ts={ts}>
-            <div class={`msg user${shown || display ? "" : " no-text"}${site ? " from-site" : ""}${task ? " from-task" : ""}`} data-prompt={pin}>
-                {/* A message a SITE sent carries its name, never "you" (docs/spec/SITE_ACCESS_SLICE3.md, Q2a). */}
-                <div class="mrow"><span class="who">{task ? `task ${task}` : site ? hostOf(site) : "you"}</span>{steer ? <SteerSeen seen={!!steer.seen} /> : null}{display ? <RawToggle raw={raw} onRaw={setRaw} tips={PROMPT_RAW_TIPS} /> : null}<span class="sp" />{shown ? <UserActions text={shown} editable={!task} /> : null}<Stamp ts={ts} /></div>
-                {shown ? <UserText text={shown} marks={!raw} cuts={display && !raw ? display.cuts : undefined} /> : null}
-            </div>
-            <SentImages images={images} />
-            {omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
-            {display && !raw ? <SentContext context={display.context} session={session} turn={turn} /> : null}
-            <SentAsIs names={display?.asIs} />
+            <SentGroup attached={!!images?.length || !!display?.context?.length}>
+                <div class={`msg user${shown || display ? "" : " no-text"}${site ? " from-site" : ""}${task ? " from-task" : ""}`} data-prompt={pin}>
+                    {/* A message a SITE sent carries its name, never "you" (docs/spec/SITE_ACCESS_SLICE3.md, Q2a). */}
+                    <div class="mrow"><span class="who">{task ? `task ${task}` : site ? hostOf(site) : "you"}</span>{steer ? <SteerSeen seen={!!steer.seen} /> : null}{display ? <RawToggle raw={raw} onRaw={setRaw} tips={PROMPT_RAW_TIPS} /> : null}<span class="sp" />{shown ? <UserActions text={shown} editable={!task} /> : null}<Stamp ts={ts} /></div>
+                    {shown ? <UserText text={shown} marks={!raw} cuts={display && !raw ? display.cuts : undefined} /> : null}
+                </div>
+                <SentImages images={images} />
+                {omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
+                {display && !raw ? <SentContext context={display.context} session={session} turn={turn} /> : null}
+                <SentAsIs names={display?.asIs} />
+            </SentGroup>
         </ArrivingMsg>
     );
 }
@@ -1041,23 +1060,38 @@ export function CapDivider({ stoppedAt, granted, text }: {
 }
 
 /**
+ * Which of a resume's two lines this view draws. The dev view draws all there is. The calm view draws only what changed
+ * for the person: the divider where the run continued on a DIFFERENT page (both addresses known), and the Python line
+ * where the names were lost, so later cells can fail. An ordinary resume draws neither.
+ */
+export function resumeLinesShown(r: { url?: string; fromUrl?: string; python?: object }, calm: boolean): { divider: boolean; python: boolean } {
+    if (!calm) return { divider: true, python: !!r.python };
+    return { divider: !!r.url && !!r.fromUrl && r.url !== r.fromUrl, python: !!r.python && !("kept" in r.python) };
+}
+
+/**
  * A RESUME divider in the run log: the session was picked up again on a different page, after a gap.
  *
  * Distinct from {@link NavDivider}, which marks the agent walking to a new page inside one run. This is the run
  * having STOPPED and been continued somewhere else, possibly days later, and the difference matters to a reader:
  * everything above it describes a page that is no longer there, and the model was told so too. What did not
  * survive is in the tip rather than the line, because it is a list and the line is a seam.
+ * The calm view draws only what changed for the person (`resumeLinesShown`).
  * @group sidebar/transcript
+ * @gallery ordinary {"r":{"id":"a-r0","ts":1800000000000,"url":"https://shop.example.com/pricing","fromUrl":"https://shop.example.com/pricing","afterMs":5400000,"dropped":["the page's state object"],"python":{"kept":{"count":3}}}}
+ * @gallery moved {"r":{"id":"a-r4","ts":1800000000000,"url":"https://docs.example.net/changelog","fromUrl":"https://shop.example.com/pricing","afterMs":600000,"dropped":["the page's state object"],"python":{"kept":{"count":3}}}}
  * @gallery kept {"r":{"id":"a-r1","ts":1800000000000,"afterMs":5400000,"dropped":["the page's state object"],"python":{"kept":{"count":12}}}}
  * @gallery reset {"r":{"id":"a-r2","ts":1800000000000,"fromUrl":"https://shop.example.com/pricing","afterMs":93600000,"dropped":["the page's state object"],"python":{"reset":{"at":1799990000000,"reason":"tab-closed","names":["df","prices","model","totals"],"total":12}}}}
  * @gallery gone {"r":{"id":"a-r3","ts":1800000000000,"url":"https://docs.example.net/changelog","afterMs":600000,"dropped":["the page's state object"],"python":{"gone":true}}}
  */
 export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number] }) {
+    const calm = focusMode.value;
+    const shown = resumeLinesShown(r, calm);
     // What the run's Python kept, under the seam (TABLESS_RUN.md, "As built, part 6"): text nodes only, a name is the cell's own text.
-    const py = r.python ? pythonResumeParts(r.python) : null;
+    const py = shown.python && r.python ? pythonResumeParts(r.python) : null;
     return (
         <>
-        <div class="nav-divider resume-divider">
+        {shown.divider ? <div class="nav-divider resume-divider">
             <span class="nav-rule" aria-hidden="true" />
             <span
                 class="nav-label"
@@ -1071,10 +1105,10 @@ export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number
                 )}
             >
                 <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4" /></svg>
-                {r.url ? <>resumed on <b class="nav-url">{prettyUrl(r.url)}</b></> : "resumed with no tab"} · after {fmtDur(r.afterMs)}
+                {r.url ? <>resumed on <b class="nav-url">{prettyUrl(r.url)}</b></> : "resumed with no tab"}{calm ? null : <> · after {fmtDur(r.afterMs)}</>}
             </span>
             <span class="nav-rule" aria-hidden="true" />
-        </div>
+        </div> : null}
         {py ? <div class="resume-python">{py.lead}{py.at !== undefined ? <Stamp ts={py.at} /> : null}{py.tail}</div> : null}
         </>
     );
@@ -1117,8 +1151,11 @@ export function RunStatsBar({ s }: { s: Session }) {
 
 /** A whole agent run, as a transcript: the task, each turn's thinking and tool steps, and the answer.
  *  A multi-turn session reads as a chat log, with the follow-ups interleaved where they arrived.
+ *  Calm view leaves finished thinking out (`thinking-quiet.tsx`): look at the two "thinking" examples in both views.
  *  @gallery grouped, thinking before the answer {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Write an exec so I see how it renders","config":{"system":"s","model":"model","think":true,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"reasoning":"The timeline needs its comments read, so survey the page first and look at what the markup gives.","usage":{"reasoningTokens":136}},{"step":1,"seq":1,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":2,"seq":2,"reasoning":"That selector matched nothing, so anchor on the id prefix instead.","usage":{"reasoningTokens":51}},{"step":2,"seq":2,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":3,"seq":3,"reasoning":"Both calls agree now; say what the second revised and why, then show the code.","usage":{"reasoningTokens":66}}],"answers":[{"text":"Here is a read-only survey of the page.","ts":2,"atStep":3,"status":"done"}]}}
  *  @gallery cut call and calls that never started {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Open the pricing page","config":{"system":"s","model":"model","think":false,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"tool":"exec","arguments":{"code":"document.title"},"result":"The run was stopped while this call ran, so there is no result. It may or may not have taken effect.","resumeResult":true,"neverStarted":["fetch_url"],"ts":1},{"step":2,"neverStarted":["exec","read_page"],"ts":2}],"answers":[{"text":"Stopped.","ts":3,"atStep":2,"status":"done"}]}}
+ *  @gallery thinking around one call {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Read the fare page","config":{"system":"s","model":"model","think":true,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"reasoning":"Survey the page first, then read the fare cards.","usage":{"reasoningTokens":36}},{"step":1,"seq":1,"tool":"exec","arguments":{"code":"document.title"},"result":"Fares","ts":1},{"step":2,"reasoning":"The title is enough to answer.","usage":{"reasoningTokens":28}}],"answers":[{"text":"It is the fares page.","ts":2,"atStep":2,"status":"ok"}]}}
+ *  @gallery stopped on thinking {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Read the fare page","config":{"system":"s","model":"model","think":true,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"reasoning":"The page has three fare cards, and the cheapest one hides its baggage rule behind a link, so","usage":{"reasoningTokens":41}}],"answers":[{"text":"","ts":2,"atStep":1,"status":"err","cancelled":true}]}}
  *  @gallery grouped, no final answer {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Write an exec so I see how it renders","config":{"system":"s","model":"model","think":true,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"reasoning":"The timeline needs its comments read, so survey the page first and look at what the markup gives.","usage":{"reasoningTokens":136}},{"step":1,"seq":1,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":2,"seq":2,"reasoning":"That selector matched nothing, so anchor on the id prefix instead.","usage":{"reasoningTokens":51}},{"step":2,"seq":2,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":3,"seq":3,"reasoning":"Both calls agree now; say what the second revised and why, then show the code.","usage":{"reasoningTokens":66}}],"answers":[{"text":"Stopped at the step cap.","ts":2,"atStep":3,"status":"done","hitCap":true}]}}
  */
 export function AgentRunView({ s }: { s: Session }) {
@@ -1191,6 +1228,12 @@ export function AgentRunView({ s }: { s: Session }) {
     if (s.liveStream?.calls?.length) noteStreamed(s.hash, s.liveStream.step);
     const foldWait = foldPauseOwed();
     const settleIn = noteSteps(s.hash, s.steps || []);
+    // THE READING VIEW'S FINISHED LOG LEAVES THINKING OUT (thinking-quiet.tsx), unless its setting says to draw it. Taken
+    // off the turns before anything folds them, so a group neither holds nor counts a turn that is not there.
+    const quiet = thinkingQuiet()
+        ? quietThinking(groups, { live: s.status === "pending" && runLive, ends: answers.map(a => ({ atStep: a.atStep, read: continuedPast(a) || (!a.hitCap && !a.cancelled && !a.error && !!a.text?.trim()) })) })
+        : { drawn: groups, hidden: [] };
+    const turns = quiet.drawn;
     useEffect(() => { const ms = Math.min(settleIn || Infinity, foldWait || Infinity); if (ms === Infinity) return; const t = setTimeout(() => { rev.value++; }, ms + 20); return () => clearTimeout(t); });
     const items: { pos: number; ts: number; el: preact.JSX.Element; weight?: number }[] = [
         { pos: -1, ts: s.createdTs, el: <UserBubble key="task" pin="task" text={s.task || ""} ts={s.createdTs} images={s.taskImages} display={s.taskDisplay} site={s.site} session={s.hash} turn={1} /> },
@@ -1202,14 +1245,18 @@ export function AgentRunView({ s }: { s: Session }) {
         // reader's own messages. A fold that spans one leaves that item rendering below the whole block, which is
         // how a "stopped at its step cap" seam ended up under the seven steps it sat in the middle of.
         ...((runGoing => focusMode.value
-            ? foldStreaks(groups, { live: runGoing, all: groupAllTools.value, finals: answers.filter(a => !a.hitCap && !a.cancelled && !a.error && a.text).map(a => a.atStep), settling: (st) => isSettling(s.hash, st), breaks: [...answers.map(a => a.atStep), ...(s.says || []).map(m => m.atStep)] })
-            : groups)(s.status === "pending" && runLive)).map(g =>
+            ? foldStreaks(turns, { live: runGoing, all: groupAllTools.value, finals: answers.filter(a => !a.hitCap && !a.cancelled && !a.error && a.text).map(a => a.atStep), settling: (st) => isSettling(s.hash, st), breaks: [...answers.map(a => a.atStep), ...(s.says || []).map(m => m.atStep)] })
+            : turns)(s.status === "pending" && runLive)).map(g =>
             "kind" in g
                 // `live` is the same answer `foldStreaks` is given, and it is what lets the streak tell a fold
                 // happening IN VIEW (collapse the rows you were reading) from one drawn into a transcript you just
                 // opened (already folded, no animation).
                 ? { pos: g.step, ts: 0, weight: g.turns.length, el: <StepStreak key={`k${g.step}`} s={g} hash={s.hash} render={t => <AgentTurn key={`t${t.step}${t.half ?? ""}`} turn={t} max={s.maxSteps} hash={s.hash} />} /> }
                 : { pos: g.step, ts: 0, el: <AgentTurn key={`t${g.step}${g.half ?? ""}`} turn={g} max={s.maxSteps} hash={s.hash} /> }),
+        // A thinking line that was on screen live folds away from where it was, above what its turn did, rather than
+        // vanishing when the turn settles. It weighs nothing in the window: it is gone in half a second.
+        ...quiet.hidden.filter(t => thoughtJustLeft(s.hash, t.step) && !(s.liveStream?.step === t.step && s.liveStream.reasoning))
+            .map(t => ({ pos: t.step - 0.01, ts: 0, weight: 0, el: <ThoughtAway key={`ta${t.step}`} joined={turns.some(d => d.step === t.step)}><ThoughtBlock thought={t.reasoning!} tokens={t.reasoningTokens} /></ThoughtAway> })),
         // A page-transition divider right after each SUCCESSFUL navigate turn (skip a denied/errored one — the
         // page didn't actually change). Sits at step+0.3: after the navigate group, before its next turn/answer.
         ...(s.steps || []).filter(st => st.tool === "navigate" && st.approval !== "denied" && !!st.result && !st.result.startsWith("Error") && !!navTargetOf(st))
@@ -1284,7 +1331,7 @@ export function LiveStream({ ls, s, rest, leaving }: { ls: NonNullable<Session["
             {ls.reasoning || ls.calls?.length
                 ? <div class="aturn">
                     {rest ? null : <div class="aturn-head"><StepPill step={ls.localStep ?? ls.step} max={s.maxSteps} /></div>}
-                    {ls.reasoning && !rest ? <ThoughtBlock thought={ls.reasoning} tokens={ls.reasoningTokens} live /> : null}
+                    {ls.reasoning && !rest ? <LiveThought session={s.hash} step={ls.step}><ThoughtBlock thought={ls.reasoning} tokens={ls.reasoningTokens} live /></LiveThought> : null}
                     {(ls.calls || []).map((c) => <LiveCall key={c.index} call={c} leaving={leaving?.has(c.index)} queued={rest} />)}
                   </div>
                 : null}

@@ -495,7 +495,8 @@ export class SessionStore {
         // "how old is this" put the eviction order and the list order out of step. Seeding a new row with `now`
         // instead is the version of this that looks right and is not — every row then reads as "just now", so the
         // oldest session evicted is whichever the worker happened to see first.
-        row.lastTs = Math.max(row.lastTs, summary.lastTs ?? 0, event.ts ?? 0) || now;
+        // A worker's note is no activity (the index leaves `lastTs` alone for it too), so its stamp is left out.
+        row.lastTs = Math.max(row.lastTs, summary.lastTs ?? 0, (event as { kind: string }).kind === "agent-note" ? 0 : event.ts ?? 0) || now;
         this.rows.set(hash, row);
         const queue = this.pending.get(hash) ?? [];
         queue.push(event);

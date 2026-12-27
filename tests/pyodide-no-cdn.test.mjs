@@ -75,7 +75,11 @@ test("no-cdn: Pyodide's default options try the CDN, and the preload refuses it 
 test("no-cdn: scripts/test.mjs and `npm run coverage` preload the guard into every test file", () => {
     const src = fs.readFileSync(path.resolve(import.meta.dirname, "../scripts/test.mjs"), "utf8");
     assert.match(src, /const NO_CDN = pathToFileURL\(path\.join\(ROOT, "tests", "no-cdn-fetch\.mjs"\)\)\.href;/);
-    assert.match(src, /const NODE_ARGS = \["--import", "tsx", "--import", NO_CDN, "--test",/);
+    assert.match(src, /const IMPORTS = \["--import", "tsx", "--import", NO_CDN\];/);
+    // Each start of test files passes them; tests/run-test-files.test.mjs holds that the runner hands them to every file.
+    const starts = src.split("\n").filter((l) => /`tests\/\$\{f\}`/.test(l) && /spawn(Sync)?\(process\.execPath/.test(l));
+    assert.equal(starts.length, 2);
+    for (const l of starts) assert.match(l, /spawn(Sync)?\(process\.execPath, \[\.\.\.IMPORTS, /);
     const pkg = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../package.json"), "utf8"));
     assert.match(pkg.scripts.coverage, /--import \.\/tests\/no-cdn-fetch\.mjs --test /);
 });

@@ -36,6 +36,7 @@ import type { RunDeref } from "./worker-readonly-ml";
 import type { FileResolution } from "../pointers/file-pointer";
 import { FILE_PREFIX } from "../pointers/token-prefixes";
 import { googleSheetCsvUrl, googleSheetId, isCurrentPage, typeFromExtension } from "../dom/dom";
+import { pythonTable } from "../table/table-fit";
 import { cellEditsLine } from "./sw-cell-edits-line";
 import { runPython } from "./sw-python";
 import type { CellEdits } from "../session/cell-edits";
@@ -295,18 +296,25 @@ function originCovers(ctx: RunCtx, url: string, mode: { credentials: boolean; re
 }
 
 /** Name the step seq of the fetch_url call about to run in the worker, for its task and run-log records; `undefined`
- *  clears it. Read once, as the call starts. */
-export function noteRunFetchSeq(runId: string, seq: number | undefined): void {
+ *  clears it, only while it still names `held` when that is given (as {@link pyGrantHeld}). Read once, as the call starts. */
+export function noteRunFetchSeq(runId: string, seq: number | undefined, held?: number): void {
     const ctx = runs.get(runId);
-    if (ctx) ctx.fetchSeq = seq;
+    if (ctx && (held === undefined || ctx.fetchSeq === held)) ctx.fetchSeq = seq;
 }
 
 /** Grant the python_exec call about to run in the worker what its approval covers, and the step it runs in (its `ml`
- *  calls' asks are shown there); `null` ends the call's grant. `bridges`: a person approved the cell with the card's
- *  JavaScript-bridge line showing (bridge-names.ts), so it runs with that refusal lifted. */
-export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; trySeq?: number; turn?: AbortSignal; approved?: boolean; inside?: boolean; bridges?: boolean; approveSheet?: (id: string) => void } | null): void {
+ *  calls' asks are shown there); `null` ends the call's grant, asked only while {@link pyGrantHeld}. `bridges`: a person approved the cell with the
+ *  card's JavaScript-bridge line showing (bridge-names.ts), so it runs with that refusal lifted. Returns the grant written. */
+export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; trySeq?: number; turn?: AbortSignal; approved?: boolean; inside?: boolean; bridges?: boolean; approveSheet?: (id: string) => void } | null): PyGrant | undefined {
     const ctx = runs.get(runId);
-    if (ctx) ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.trySeq !== undefined ? { trySeq: grant.trySeq } : {}), ...(grant.turn ? { turn: grant.turn } : {}), ...(grant.approved ? { approved: true as const } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}) } : undefined;
+    if (!ctx) return undefined;
+    return ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.trySeq !== undefined ? { trySeq: grant.trySeq } : {}), ...(grant.turn ? { turn: grant.turn } : {}), ...(grant.approved ? { approved: true as const } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}) } : undefined;
+}
+
+/** Whether the run's Python grant is still `grant`, the one this call was given. A stopped turn's call ends whenever its
+ *  tool answers, which can be after the next turn's call was granted: it must not end that one's. */
+export function pyGrantHeld(runId: string, grant: PyGrant | undefined): boolean {
+    return grant !== undefined && runs.get(runId)?.pyCall === grant;
 }
 
 // state: cache — "" once this worker's Python sandbox runs cells inside the dialect, else why it cannot; asked once
@@ -334,25 +342,23 @@ export function pythonDialectReady(runId: string): Promise<string> {
 }
 
 /**
- * Where the fork refused the inside try of the python_exec call now running (its `NotInDialect` text), or undefined
+ * Where the fork refused the inside try of the python_exec call `call` (its `NotInDialect` text), or undefined
  * when the cell ran inside to the end. Read once by the host's read-only try, which then asks the person.
- * @param runId the run
+ * @param call the call's own grant, as `grantRunPython` returned it
  * @returns the refusal, or undefined
  */
-export function takePyRefusal(runId: string): string | undefined {
-    const call = runs.get(runId)?.pyCall;
+export function takePyRefusal(call: PyGrant | undefined): string | undefined {
     const r = call?.refused;
     if (call) delete call.refused;
     return r;
 }
 
 /**
- * What the worker saw of the python_exec cell now running (`PyCellFacts`), for its recorded facts. Read by no decision.
- * @param runId the run
+ * What the worker saw of the python_exec cell `call` granted (`PyCellFacts`), for its recorded facts. Read by no decision.
+ * @param call the call's own grant, as `grantRunPython` returned it
  * @returns the facts, or undefined
  */
-export function takePyFacts(runId: string): PyCellFacts | undefined {
-    const call = runs.get(runId)?.pyCall;
+export function takePyFacts(call: PyGrant | undefined): PyCellFacts | undefined {
     const f = call?.facts;
     if (call) delete call.facts;
     return f;
@@ -779,7 +785,8 @@ function pythonShape(r: { data?: unknown; error?: string }, pyCall: RunCtx["pyCa
     if (forStep) extra.stepEdits = forStep;
     // What the sandbox saw, the crop transform a cast projects through, and the document a cast mints its token in.
     if (shot) { extra.inputImage = shot.image; extra.imageDocument = shot.documentId; if (shot.imageBox) extra.imageBox = shot.imageBox; }
-    if (res?.table) extra.resultTable = { ...res.table, ...(res.valueKey ? { value: res.valueKey } : {}) };
+    const table = pythonTable(res?.table);
+    if (table) extra.resultTable = { ...table, ...(res.valueKey ? { value: res.valueKey } : {}) };
     if (loaded.length) extra.inputTables = loaded.map(({ src, answer: l }) => ({
         name: src, source: l.source,
         ...previewRows(l),
@@ -843,7 +850,7 @@ function leasedFetchTool(ctx: RunCtx, ml: MlApi): MlTool {
             const seq = ctx.fetchSeq;
             const r = await leaseFetch<string | ToolResult>({
                 runId: ctx.runId, url: String(rest.url ?? ""), ...(seq !== undefined ? { seq } : {}), expectMs: fetchExpectMs(expect_ms),
-                run: async (signal) => fetchTool.call(runMl(ctx, signal)).run(rest, tctx),
+                run: async (signal) => await fetchTool.call(runMl(ctx, signal)).run(rest, tctx) as string | ToolResult,
                 late: (res) => fetchOutcome(res),
             });
             return typeof r === "object" && r && "detached" in r ? r.detached.text : r;

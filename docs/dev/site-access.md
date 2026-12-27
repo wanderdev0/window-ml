@@ -277,6 +277,9 @@ popup's "This site" block (the current tab's origin, read from `chrome.tabs`, ne
 the agent level on a line of its own, with the buttons that change it. Its Revoke, like every Settings row's, also
 removes a self-approval. The popup does not add to the self-approval list (slice 3, Q14).
 
+The popup and Settings → Site access share one copy of the host rules, `src/host-access.ts`. A single-label or local name
+can be added on both, and both draw the warning of `docs/spec/SITE_ACCESS.md`, "A fetch of your machine or local network".
+
 ### The upgrade (`migrateSiteAccess`)
 
 The worker migrates once, at start and before any reader (`siteSchemaReady`, which `readSiteLists` awaits, so a
@@ -458,7 +461,7 @@ reads the level again and decides each turn a page sends:
 - An ask belongs to the document that raised it: a top-frame commit on its tab, or the tab closing, answers it "gone"
   (refused as unanswered, and not counted as a denial), and after the person's answer the tab must still show the
   asking document (`webNavigation.getFrame`), for a document replaced with no commit the worker heard.
-- The asks: one waiting per origin per tab, `START_ASKS_MAX` (3) across the browser, 3 minutes each (a test shortens it
+- The asks: one waiting per origin per tab, `START_ASKS_MAX` (3) per origin over all its tabs, 3 minutes each (a test shortens it
   through a worker global), and three denials or timeouts quiet an origin for the browser session or until its level
   changes (`ml_start_denials`). An ask is in memory only: an eviction loses it, which refuses the start.
 - The decision is `SET_START_APPROVAL`, sent by the shell for a message from the card's frame over its private port, or
@@ -686,6 +689,7 @@ mouse ends a run that is typing. `src/sw/trusted-window.ts`:
   or a command passes only when `READS` or `COMMAND_READS` (`src/trusted-window-rules.ts`) names it as deciding nothing.
   A new message of our UI therefore says how it was made (`saysMade`, `withMade` in `src/sidebar/made.ts`, `sendDecision` in `src/sidebar/send-decision.ts`) or is added
   there. What a page sends on its own is judged by the origin gate and not here.
+  `POLICIES` is a read with no `op` or with exactly `session` (the Access tab's list); any other `op` is a decision, a new one included.
 - The window opens before the first event. After the last one the worker sends a mark to each of our documents in the tab,
   and the window closes when the mark is back on every route a decision takes (the document's own message, the shell, the
   sessions port) or the document is gone, by the browser's list and the worker's own ports, never by what a frame says.
@@ -785,9 +789,9 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   the tab (`withoutWorld`), exec's In is drawn in the worker, and its precheck runs there too (it used to be sent to the
   page, script and all; a `js` that is no string is refused there). A read-only survey whose exec would run isolated
   (asked, or by the default) skips the page's leg: it is answered in the worker or goes to the gate. So does one whose
-  SCRIPT names `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view`, `ml.current` or a pointer, on any setting (`surveyMayEnterPage`): the page leg is decided on
+  SCRIPT names `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view`, `ml.current` or a pointer, on any setting, or `ml.dynamicTools` with the function surface on (`surveyMayEnterPage`): the page leg is decided on
   the script alone, and only a `plain` reason keeps it. Each reason in `EXEC_REASONS` is either read off the script
-  (`sh`, `tasks`, `fs`, `view`, `current`, `pointer`: no page leg) or derived from the page or the call (`unapproved-page`, `requested`,
+  (`sh`, `tasks`, `fs`, `view`, `dynamic-tools`, `current`, `pointer`: no page leg) or derived from the page or the call (`unapproved-page`, `requested`,
   `default`: never the script's, so the person's own run on an unapproved page keeps its survey); a new reason fails
   the classification row in `tests/exec-world.test.mjs` until it is placed. A page-built run
   refuses `"isolated"` in the worker's precheck, at the call, and on the page (`pageWorldRefusal`), and its survey is
@@ -1068,8 +1072,9 @@ a cancel or its tab closing. At worker start it clears every open tab, since an 
 The sites asking for access (PR 4) are drawn on the DEFAULT badge (no `tabId`), since they wait on no tab: a tab with
 start asks draws the sum of both, every other tab is reset to the default. A refused start (`notStarted`) is not counted.
 
-The popup's "This site" block offers the agent level's buttons (`AGENT_BUTTONS`, popup.ts), each a `SITE_ACCESS` edit
-`{ op: "agents", origin, level }`; none while the site approves its own actions, which is set in DevTools Settings only.
+The popup's "This site" card offers the agent level as a choice of off, ask and always (`AgentsLine`,
+`src/popup/site-card.tsx`), each a `SITE_ACCESS` edit `{ op: "agents", origin, level }`; a denied level offers Stop
+denying, and there is no choice while the site approves its own actions, which is set in DevTools Settings only.
 Its "Waiting for you" block lists this tab's start asks from `START_ASKS`, an extension-only message
 (`isExtensionSender`) that answers a tab's asks and, given `show`, sends `ML_SHOW_START_ASK` to that tab's top frame only
 when the ask is on that tab. The shell unfolds the run's card (`__mlShowRun`) without focusing it: a start card never
@@ -1103,11 +1108,12 @@ waits as a request to use window.ml. A page a running agent
 opened (Q17) is refused and recorded on the driving run (`recordNotStarted`), never shown as a request. Every change runs
 one at a time (`serially`), and a change to the lists from anywhere settles the requests it answers (`settleByLists`).
 
-The person answers in the popup's "Waiting for you" block (`requestRow`; self-approval only through the confirmation,
+The person answers in the popup's "Waiting for you" block (`src/popup/waiting.tsx`; self-approval only through the confirmation,
 whose Allow is disabled for a second) or in DevTools Settings, both through `ACCESS_REQUESTS`, an extension-only message
 that lists the waiting requests (each with `allowed`) or applies `{ origin, decision }` (checked by `isRequestDecision`) as the list edits
 `answerRequest` returns. An allowed site asking for agents is offered "Let it start agents" (the level becomes Ask each time) and Deny
 (agents Denied). Nothing opens a window or takes focus (rule 5).
+In the popup, a row or card that has just moved because a request was answered does not answer for a second.
 
 ## Traps
 

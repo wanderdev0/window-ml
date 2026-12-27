@@ -396,9 +396,9 @@ row("printing a point shows its numbers and lists nothing; help reads the two se
     assert.deepEqual(d.value, [POINT_DOC, BOX_DOC]);
 });
 
-row("a point beside a value JSON cannot carry is still listed, so the tool can say it got no token", async () => {
-    // cell() parses the value, which is what fails here: read the raw texts.
-    for (const [code, raw] of [["return [ml.Point(1, 2), float('nan')]", '[{"x": 1, "y": 2}, NaN]'], ["import numpy as np\nreturn {'p': ml.Point(1, 2), 'a': np.array([1, 2])}", undefined]]) {
+row("a point beside a NaN is still listed, so the tool can say it got no token; an array beside one is plain JSON", async () => {
+    // cell() parses the value, which fails on the NaN: read the raw texts.
+    for (const [code, raw] of [["return [ml.Point(1, 2), float('nan')]", '[{"x": 1, "y": 2}, NaN]'], ["import numpy as np\nreturn {'p': ml.Point(1, 2), 'a': np.array([1, 2])}", '{"p": {"x": 1, "y": 2}, "a": [1, 2]}']]) {
         const ns = namespace();
         await cell(code, { ns }).catch((e) => { if (!(e instanceof SyntaxError)) throw e; });
         assert.equal(ns.get("_err") ?? undefined, undefined, code);
@@ -435,10 +435,11 @@ for (const name of READ_AFTER) {
         }
     });
 }
+// The task waits on an event nobody sets: a sleep's timer stays in the runtime after the cancel and holds the process.
 row("a task an approved cell left, which binds those names as it is cancelled, changes nothing of the points", async () => {
     const { ns, ...r } = await cell(`${LOOKALIKE}import asyncio
 async def late():
-    try: await asyncio.sleep(60)
+    try: await asyncio.Event().wait()
     finally:
         global ran
         ran = True
@@ -558,7 +559,7 @@ test("python_exec: points listed beside a value that is not JSON mint nothing, a
 });
 
 test("python_exec: the line for points beside a value that is not JSON is this text, and nothing the sandbox listed is in it", async () => {
-    const LINE = "The result holds ml.Point or ml.Box values, but no token was minted: something else in it is not plain JSON (a NaN or a numpy array, for example). Return the points alone, or beside plain values only.";
+    const LINE = "The result holds ml.Point or ml.Box values, but no token was minted: something else in it is not plain JSON (a NaN, for example). Return the points alone, or beside plain values only.";
     // The two shapes such a value arrives in: the text JSON.parse refused (a NaN), and what the worker's other path makes (an array).
     for (const [value, shown, path] of [['[{"x": 1, "y": 2}, NaN]', '[{"x": 1, "y": 2}, NaN]', [0]], [{ a: "other" }, '{"a":"other"}', ["p"]]]) {
         const a = tool(answer(value, [[path, [1, 2]]], { total: 7 }));

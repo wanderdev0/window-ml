@@ -16,11 +16,13 @@
 
 import { moveStepAsks } from "./sw-asks";
 import { onAskOf, onAskSentence } from "./sw-on-ask";
+import { KeptOutput, type KeptText } from "../agent/kept-output";
 import { detachTask, firstLine, TASK_AWAIT_MAX_MS, type TaskExecutor, type TaskOutcome } from "./sw-tasks";
 import { CDP_EXEC_CAP_MS, ensureDebuggerAttached, holdDebugger, touchDebugger } from "./sw-cdp";
 import { recordRunLog } from "./sw-run-log";
 import { runInboxes } from "./sw-runs";
 import { TURN_STOPPED, turnSignal, type StopCheck } from "./sw-call-dispatch";
+import { PERSON_TAIL_CHARS } from "./task-person-read";
 import { cutSnapshot, forModel } from "./sw-scrub";
 import { shiftCuts, type RedactionCut } from "../secret-registry";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
@@ -109,17 +111,19 @@ export function withExecLease<T extends { name: string; description?: string; pa
 
 /** The last characters of a detached exec's console, at most `cap`: what `task tail` reads. */
 export class ExecTail {
-    private text = "";
-    constructor(private readonly cap = EXEC_TAIL_BYTES) {}
-    /** Keep one chunk the stream showed. */
-    push(chunk: string): void {
-        this.text += chunk;
-        if (this.text.length > this.cap) {
-            let cut = this.text.slice(-this.cap);
-            if ((cut.charCodeAt(0) & 0xFC00) === 0xDC00) cut = cut.slice(1);
-            this.text = cut;
-        }
+    private readonly kept: KeptOutput;
+    constructor(cap = EXEC_TAIL_BYTES) {
+        this.kept = new KeptOutput((text, chunk) => {
+            const all = text + chunk;
+            if (all.length <= cap) return all;
+            const cut = all.slice(-cap);
+            return (cut.charCodeAt(0) & 0xFC00) === 0xDC00 ? cut.slice(1) : cut;
+        });
     }
+    /** Keep one chunk the stream showed, and when the script's own world printed it. */
+    push(chunk: string, ts?: number): void { this.kept.push(chunk, ts); }
+    /** All of it, with its line times and whether its front is gone: the person's read. */
+    read(): KeptText { return this.kept.read(); }
     /**
      * The last `lines` lines, cut to `cap` characters from the end, with a header that says so.
      * @param lines how many lines at most
@@ -127,12 +131,12 @@ export class ExecTail {
      * @param cut where the scrub after this may cut (sw-scrub.ts `cutSnapshot`)
      */
     lines(lines: number, cap: number, cut?: RawCut): string {
-        if (!this.text) return "console: nothing printed yet";
-        const t = tailLines(this.text, lines, cap, cut);
+        if (!this.kept.text) return "console: nothing printed yet";
+        const t = tailLines(this.kept.text, lines, cap, cut);
         return `console (${t.total > t.kept ? `last ${t.kept} lines` : `${t.kept} lines`} so far):\n${t.body}`;
     }
     /** Whether anything was printed. */
-    get empty(): boolean { return !this.text; }
+    get empty(): boolean { return !this.kept.text; }
 }
 
 // --- the debugger side ---
@@ -388,7 +392,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
         const stopped = (): boolean => cancelling || !!signal?.aborted;
         const ctl: ExecLeaseCtl = {
             tag,
-            ...(o.onStream ? { stream: (text: string, ts?: number) => { tail.push(text); if (!detached) o.onStream?.(text, ts); } } : {}),
+            ...(o.onStream ? { stream: (text: string, ts?: number) => { tail.push(text, ts); if (!detached) o.onStream?.(text, ts); } } : {}),
             // Every end of its task cancels the lease first (`cancelOnce`), and a Stop of its turn is read here too, so this refuses each call from then on, a policy's allow included.
             guard: (serve) => (req) => (stopped() ? Promise.resolve({ error: REFUSED }) : serve(req)),
             inner: async (f) => {
@@ -430,6 +434,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
                 cancel: async () => { const c = await cancelOnce("asked"); return { confirmed: confirmedVerdict(c.verdict), text: c.text }; },
                 // Each clip cuts where it splits no secret (`cutSnapshot`; none read, at the cap): the caller masks the text after.
                 tail: async (n) => (o.onStream ? tail.lines(n, OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined) : null),
+                kept: () => { if (!o.onStream) return null; const k = tail.read(); return { rev: String(k.total), parts: [{ ...k, label: "console", cap: PERSON_TAIL_CHARS }] }; },
                 tailAbsent: EXEC_TAIL_ABSENT,
                 settled,
             };

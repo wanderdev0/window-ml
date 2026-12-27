@@ -11,6 +11,7 @@ import type { ShCallEnd } from "./sw-shell-call";
 import { filesHideEntries, policiesReady } from "./sw-policies";
 import { forModel } from "./sw-scrub";
 import { ensureOffscreen } from "./sw-offscreen";
+import { mountBook } from "./sw-mount-book";
 
 /** The runtime's one set of panel mounts. State in worker memory: every token is unknown after the worker restarts. */
 export const panelMounts = new PanelMounts({
@@ -30,6 +31,7 @@ export const panelMounts = new PanelMounts({
         const r = await chrome.runtime.sendMessage({ type: "FILES_THUMB_DRAW", bytes: bytesToB64(req.bytes), width: req.width, height: req.height }) as ThumbDrawn | undefined;
         return r && typeof r === "object" ? r : { refused: "error" };
     },
+    book: mountBook,
 });
 
 /** How long the change hint waits after a call ends, so a script of many calls lists the open folders again once. */

@@ -115,7 +115,7 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
             "`return` a value → comes back as TEXT (or set `cast` to mint a clickable @pt/@box). " + POINTS_DESCRIPTION + " RETURN TYPE " +
             "auto-renders: a sympy expression → typeset LaTeX, a PIL Image (or to_base64()) or a matplotlib figure " +
             "(returned, or just left open) → an image, a DataFrame " +
-            "→ a table — so just `return sympy.diff(...)` / `return img` and cite `![…](@tool:…:out)` (no cast; add " +
+            "or Series → a table — so just `return sympy.diff(...)` / `return img` and cite `![…](@tool:…:out)` (no cast; add " +
             "`| raw` to force the literal text). " + stateClause + " In scope: " +
             PY_PACKAGE_LABELS + " + stdlib (io, math, collections, itertools…)." +
             " A cell the read-only dialect covers runs without asking; any other asks the user first. " + filesClause +
