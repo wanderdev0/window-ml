@@ -314,8 +314,8 @@ test("approval: a gated call approved and one declined on the chat page; the pag
         await tab.goto(site.url + "/");
         const title = await tab.title();
         fake.setScript([
-            { tool: "exec", args: { js: "document.body.dataset.first = 'ran'; return 'first ran';" } },
-            { tool: "exec", args: { js: "document.body.dataset.second = 'ran'; return 'second ran';" } },
+            { tool: "exec", args: { js: "document.body.dataset.first = 'ran'; return ['first', 'ran'].join(' ');" } },
+            { tool: "exec", args: { js: "document.body.dataset.second = 'ran'; return ['second', 'ran'].join(' ');" } },
             { content: "both answered" },
         ]);
         await chat.bringToFront();
