@@ -1,0 +1,188 @@
+// subcall-overlap.test.mjs — a run's sub-call total and each call's own report when two fetch_url calls that ask a reader
+// overlap: one detached or stopped while the other runs, in every order of ending.
+//
+// The built worker in node:vm (tests/helpers.js `loadBackground`), the model and the reader played by a script.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { jsonResponse, loadBackground } = require("./helpers");
+const { IDBFactory } = require("fake-indexeddb");
+
+const T = { timeout: 30000 };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, ms = 8000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await sleep(5); } };
+
+const START = "https://site.example/page";
+const DATA = "https://data.example/report";
+const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApproveReadonly: true };
+const call = (name, args) => ({ content: null, tool_calls: [{ id: `c-${name}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
+
+/**
+ * A run the worker built on tab 7. `steps[i](messages)` answers the model's i-th request: a `{ name, args }` tool call, a
+ * list of them (one round), or a string. The reader's answer about ALPHA (730 tokens) is held until `release()`; its
+ * answer about BETA (520) waits for `onBeta(release)`. Every card is approved.
+ */
+async function hostRun(steps, onBeta) {
+    const tab = { id: 7, windowId: 3, active: true, url: START, title: "Site" };
+    let bg, release, asked = false;
+    const held = new Promise((r) => { release = r; });
+    const seen = [], answered = new Set();
+    bg = loadBackground({
+        config, openTabs: [tab], siteGate: true, indexedDB: new IDBFactory(), local: { ml_site_always: ["https://site.example"] },
+        onFetch: async (c) => {
+            if (c.url.startsWith("https://data.example/")) {
+                return Object.defineProperty(new Response("REPORT", { status: 200, headers: { "content-type": "text/plain" } }), "url", { value: c.url });
+            }
+            if (!c.url.includes("/chat/completions")) return jsonResponse({});
+            if (!c.body.tools?.length) {   // the reader a fetch asks
+                const first = JSON.stringify(c.body.messages).includes("ALPHA");
+                if (first) { asked = true; await held; } else await onBeta?.(release);
+                return jsonResponse({ model: "reader", choices: [{ message: { content: first ? "answer A" : "answer B" } }], usage: first ? { prompt_tokens: 700, completion_tokens: 30, total_tokens: 730 } : { prompt_tokens: 500, completion_tokens: 20, total_tokens: 520 } });
+            }
+            seen.push(c.body);
+            const step = await steps[seen.length - 1]?.(c.body.messages);
+            if (step === undefined || typeof step === "string") return jsonResponse({ choices: [{ message: { content: step ?? "done" } }] });
+            // Several calls in one round: one model reply, one step, a seq for each.
+            if (Array.isArray(step)) return jsonResponse({ choices: [{ message: { content: null, tool_calls: step.map((c, i) => ({ id: `c-${c.name}-${i}`, type: "function", function: { name: c.name, arguments: JSON.stringify(c.args) } })) } }] });
+            return jsonResponse({ choices: [{ message: call(step.name, step.args) }] });
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: `You are on ${tab.url}` };
+            if (msg.type === "ML_DEBUG_TO_PAGE") {
+                const e = msg.event;
+                if (e?.awaitingApproval && !answered.has(`${e.id}:${e.seq}`)) { answered.add(`${e.id}:${e.seq}`); void bg.send({ type: "SET_APPROVAL", payload: { runId: e.id, seq: e.seq, decision: true } }); }
+                return undefined;
+            }
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            if (msg.payload?.precheck) return { result: "", precheckFailed: false };
+            return { result: "" };
+        },
+    });
+    bg.commit?.(7, { documentId: "doc-1", url: START });
+    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "read the report", surface: "hud", maxSteps: 8 });
+    const live = () => bg.context.__mlRunStateForTest().controllers.includes(hash);
+    return {
+        bg, hash, seen, release, live, reading: () => asked,
+        events: () => bg.tabMessages.filter(([t, m]) => t === 7 && m?.type === "ML_DEBUG_TO_PAGE").map(([, m]) => JSON.parse(JSON.stringify(m.event))),   // plain here: the worker's objects are its realm's
+        send: (text) => bg.context.__mlUserRunActionForTest(hash, "send", { text, surface: "hud" }),
+    };
+}
+
+const EXT = { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" };
+const NOOP = { name: "dereference", args: { token: "@tool:nope" } };   // a step of the run that spends nothing
+const ask = (q, ms) => ({ name: "fetch_url", args: { url: `${DATA}/${q}`, ask: `what of ${q}`, ...(ms ? { expect_ms: ms } : {}) } });
+const spend = (u) => (u ? u.prompt + u.completion : 0);
+/** The run's total as each event told it, in order. */
+const told = (r) => r.events().filter((e) => (e?.kind === "agent-step" && !e.pending && e.tool) || e?.kind === "agent-spend").map((e) => spend(e.subUsage));
+/** What each addition to the total was: one call's report each. */
+const reports = (r) => told(r).map((n, i, all) => n - (all[i - 1] ?? 0)).filter(Boolean);
+/** The model calls behind the total, each once. */
+const counted = (r) => { const e = r.events().filter((x) => x?.subUsage).at(-1); return (e.subUsage.calls_ ?? []).map((c) => c.prompt + c.completion).sort(); };
+const right = (r, each) => {
+    assert.equal(told(r).at(-1), 1250, "the total");
+    assert.deepEqual([reports(r), counted(r)], [each, [520, 730]]);
+};
+
+// --- one call detached ---
+
+test("a detached call answers after the other one: both are counted, each as its own", T, async () => {
+    const r = await hostRun([() => ask("ALPHA", 100), () => ask("BETA"), async () => { r.release(); await sleep(300); return NOOP; }, () => "done"]);
+    await until(() => r.seen.length >= 4 && !r.live());
+    right(r, [520, 730]);
+});
+
+test("a detached call answers while the other one is out: neither report holds the other's spend", T, async () => {
+    const r = await hostRun([() => ask("ALPHA", 100), () => ask("BETA"), () => NOOP, () => "done"], async (release) => { release(); await sleep(300); });
+    await until(() => r.seen.length >= 4 && !r.live());
+    right(r, [730, 520]);
+});
+
+test("a detached call with no other: its spend is counted as it ends", T, async () => {
+    const r = await hostRun([() => ask("ALPHA", 100), async () => { r.release(); await sleep(300); return NOOP; }, () => "done"]);
+    await until(() => r.seen.length >= 3 && !r.live());
+    assert.deepEqual([told(r).at(-1), reports(r), counted(r)], [730, [730], [730]]);
+});
+
+test("a detached call that is cancelled, its reader answering all the same: the spend is in the run's total", T, async () => {
+    let said;
+    const r = await hostRun([() => ask("ALPHA", 100), (messages) => ({ name: "task", args: { op: "cancel", id: /\bt[0-9a-f]{6}\b/.exec(String(messages.at(-1).content))?.[0] } }),
+        async (messages) => { said = String(messages.at(-1).content); r.release(); await sleep(300); return NOOP; }, () => "done"]);
+    await until(() => r.seen.length >= 4 && !r.live());
+    assert.match(said, /cancel/i);
+    assert.deepEqual([told(r).at(-1), reports(r)], [730, [730]]);
+});
+
+// --- one call stopped with its turn, the other in the next turn ---
+
+for (const during of [false, true]) test(`a stopped call answers ${during ? "while the next turn's call is out" : "after the next turn's call"}: each is counted once`, T, async () => {
+    const r = await hostRun([() => ask("ALPHA"), () => ask("BETA"), async () => { r.release(); await sleep(300); return NOOP; }, () => "done"],
+        during ? async (release) => { release(); await sleep(300); } : undefined);
+    await until(() => r.reading(), 8000);
+    await r.bg.send({ type: "CANCEL_RUN", payload: { runId: r.hash } }, EXT);
+    await until(() => !r.live());
+    void r.send("go on");
+    await until(() => r.seen.length >= 4 && !r.live());
+    right(r, during ? [730, 520] : [520, 730]);
+});
+
+// --- the line a finished fetch_url shows the person ---
+
+test("a fetch_url that asked a reader names that reader and its own tokens, whatever else was out", T, async () => {
+    const r = await hostRun([() => ask("ALPHA", 100), () => ask("BETA"), () => NOOP, () => "done"], async (release) => { release(); await sleep(300); });
+    await until(() => r.seen.length >= 4 && !r.live());
+    const beta = r.events().filter((e) => e?.kind === "agent-step" && !e.pending && String(e.arguments?.url).endsWith("BETA")).at(-1);
+    assert.deepEqual([beta.renderIn.answeredBy, beta.renderIn.tokens], ["default-model", 520]);
+});
+
+// --- the page, whose one meter every call shares ---
+
+const { registerRun, runDelegatedTool, endRun } = await import("../src/agent/run-delegation.ts");
+const { emitDebug, enterAgentRun, exitAgentRun, resetSubcallUsage } = await import("../src/bus.ts");
+const { defineTool, fetchTool } = await import("../src/ml/ml-tool-factories.ts");
+/** What a model call made in the page tells the meter as it ends. */
+const chatted = (promptTokens, completionTokens) => emitDebug({ kind: "chat-result", id: "c", ts: 1, model: "reader", usage: { promptTokens, completionTokens } });
+/** A tool of the page that makes one model call when it is let go. */
+const reader = (name, prompt, completion) => {
+    let go; const held = new Promise((r) => { go = r; });
+    return { go, tool: { name, description: "", parameters: { type: "object", properties: {} }, run: async () => { await held; chatted(prompt, completion); return "ok"; } } };
+};
+const inPage = async (body) => { resetSubcallUsage(); enterAgentRun(); try { await body(); } finally { exitAgentRun(); } };
+
+test("two calls of a run overlap in the page: the reports sum to what the meter counted", async () => {
+    for (const order of [["a", "b"], ["b", "a"]]) await inPage(async () => {
+        const by = { a: reader("a", 700, 30), b: reader("b", 500, 20) };
+        registerRun("p1", [by.a.tool, by.b.tool]);
+        const out = { a: runDelegatedTool("p1", "a", {}), b: runDelegatedTool("p1", "b", {}) };
+        const got = [];
+        for (const k of order) { by[k].go(); got.push(spend((await out[k]).subUsage)); }
+        assert.deepEqual(got, order[0] === "a" ? [730, 520] : [520, 730]);
+        endRun("p1");
+    });
+});
+
+// pin: one document has one meter, so a run's report can hold what another run's call in that document spent (docs/spec/ASYNC_CALLS.md)
+test("two runs that delegate to one page at once: the first to answer reports what both have spent", async () => {
+    await inPage(async () => {
+        const one = reader("a", 700, 30); let spentNow; const mid = new Promise((r) => { spentNow = r; });
+        let end; const ends = new Promise((r) => { end = r; });
+        registerRun("p1", [one.tool]);
+        registerRun("p2", [{ name: "b", description: "", parameters: { type: "object", properties: {} }, run: async () => { chatted(500, 20); spentNow(); await ends; return "ok"; } }]);
+        const a = runDelegatedTool("p1", "a", {}), b = runDelegatedTool("p2", "b", {});
+        await mid; one.go();
+        assert.equal(spend((await a).subUsage), 1250);
+        end();
+        assert.equal((await b).subUsage, undefined);
+        endRun("p1"); endRun("p2");
+    });
+});
+
+test("a fetch_url in the page names its reader and tokens only when the meter counted that one call", async () => {
+    for (const [others, shown] of [[0, ["reader", 730]], [1, [undefined, undefined]]]) await inPage(async () => {
+        const ml = { defineTool, fetch: async (url) => ({ url, status: 200, ok: true, type: "text", contentType: "text/plain", text: "REPORT" }),
+            chat: async () => { for (let i = 0; i < others; i++) chatted(500, 20); chatted(700, 30); return "answer"; } };
+        const r = await fetchTool.call(ml).run({ url: `${DATA}/x`, ask: "what" });
+        assert.deepEqual([r.renderIn.answeredBy, r.renderIn.tokens], shown);
+    });
+});

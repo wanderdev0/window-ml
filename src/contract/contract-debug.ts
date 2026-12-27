@@ -486,6 +486,14 @@ export interface SubcallUsage { prompt: number; completion: number; calls: numbe
     /** The individual calls behind `byModel`. Named `calls_` because `calls` is already the COUNT. */
     calls_?: SubcallRecord[]; }
 
+/** What one tool call's own model calls have spent, counted for that call alone. */
+export interface CallSpend {
+    /** Count one model call of it. */
+    count(one: SubcallRecord): void;
+    /** What it has spent so far; undefined when it made no model call. */
+    total(): SubcallUsage | undefined;
+}
+
 /** An agent run ENDED, and how: an answer, the step cap, a cancel, or an error. Every run emits exactly one,
  *  which is what lets a reader tell a finished run from one whose page went away. */
 export interface DebugAgentResult extends DebugBase { kind: "agent-result"; summary: string; steps: number; hitCap: boolean; cancelled?: boolean; error?: string | null; answerMedia?: AnswerMedia[];
@@ -500,7 +508,8 @@ export interface DebugAgentResult extends DebugBase { kind: "agent-result"; summ
  *  "STEP x/N" display. */
 export interface DebugAgentCap extends DebugBase { kind: "agent-cap"; maxSteps: number; }
 
-/** The run's sub-call spend, when a call's own model calls were counted after its turn had ended. The worker writes it,
+/** The run's sub-call spend, when a call's own model calls were counted after its step was reported: past its turn's
+ *  end, or by a call that had detached. The worker writes it,
  *  with the whole total and never the part that was added, so the same event twice changes nothing. Folded onto the run's
  *  last step, where every surface and both exports read the total. */
 export interface DebugAgentSpend extends DebugBase { kind: "agent-spend"; subUsage: SubcallUsage; }

@@ -736,7 +736,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     // + the UI "+N sub" chip on the background path, matching the page loop. CUMULATIVE across the session:
     // seeded from the resumed run's stored tally (a per-turn reset would make chat_metadata report "none"
     // on a turn that hadn't yet made a sub-call, even after prior turns spent thousands), persisted below.
-    // A spend that comes after the turn has ended counts too: in the run's live turn, else in the held and the stored run
+    // A spend no step reports counts too (a detached call's, or one that comes after the turn has ended): in the run's live
+    // turn, else in the held and the stored run
     // (`lateSpend`).
     const subTally = openTally(runId, priorSub, (spent, total) => lateSpend(runId, tabId, spent, total));
     const addSub = subTally.add, snapSub = subTally.snap;
@@ -895,7 +896,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     /** Whether this run offers a tool: the hints in its results name only what it has (survey-hints.ts). */
     const offered = (name: string): boolean => p.tools.some((t) => t?.name === name);
     const verifyHere = async (doc: string | null | undefined, req: WorkerVerify, verb: string): Promise<VerifyOutcome> =>
-        workerVerify(runId, tabId, doc, req, verb, { ...await visionFacts(), hasTool: offered }, tabUrlNow, { stopped: turnStopped });
+        workerVerify(runId, tabId, doc, req, verb, { ...await visionFacts(), hasTool: offered }, tabUrlNow, { stopped: turnStopped, late: subTally.addLate });
     /** Whether a script names `ml.dynamicTools` in a run that has it: one the worker built with the function surface on,
      *  while the setting is still on (docs/spec/FUNCTION_SURFACE.md, "The setting"). The one test behind the exec's
      *  route, what its world binds and the read-only survey. A setting that cannot be read counts as on here: the script
@@ -993,8 +994,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 const doc = pages ? null : await topDocument(tabId);
                 const vision = await visionFacts();
                 return payload.name === "look"
-                    ? workerLook(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped })
-                    : workerLocate(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped });
+                    ? workerLook(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped, late: subTally.addLate })
+                    : workerLocate(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped, late: subTally.addLate });
             }
         }
         // An attached document's drawn pages never go to the page: its run's `look` is the worker's (files are on worker-built runs only).
@@ -1016,7 +1017,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         };
         if (byWorker() && runsInWorker(p, payload.name)) {
             await ensureLocalTools(runId, p, tabId, tabUrl, pyMedia).catch(() => { /* answered below */ });
-            const local = await runLocalTool(payload, onStream, turnStopped);
+            const local = await runLocalTool(payload, onStream, turnStopped, subTally.addLate);
             if (local) { workerEnvelopes.add(local); return local; }
             // Nowhere else to run: a remote tool has no page side, and a worker builtin sent to the page would put what
             // it reads there and have the page send for it (site access part 5), so neither falls back to the page.
@@ -1027,7 +1028,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             if (payload.name === "look" || payload.name === "locate") return toPage();
             return { result: `Error: "${payload.name}" could not be set up for this run. Try again.` };
         }
-        const local = await runLocalTool(payload, onStream, turnStopped);
+        const local = await runLocalTool(payload, onStream, turnStopped, subTally.addLate);
         if (local) { workerEnvelopes.add(local); return local; }
         return toPage(documentId);
     };

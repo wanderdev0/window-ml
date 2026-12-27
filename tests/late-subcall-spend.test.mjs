@@ -144,7 +144,7 @@ test("UPGRADE: a surface older than a kind leaves the session as it was (an app 
 
 // --- the tally, whatever ended the turn: a stop, a timeout or its own end all settle it ---
 
-const { openTally } = await import("../src/sw/subcall-tally.ts");
+const { callSpend, openTally } = await import("../src/sw/subcall-tally.ts");
 
 test("a spend after its turn settled goes to the caller, whole and with no total when no turn is live", () => {
     const told = [];
@@ -170,15 +170,23 @@ test("a call that made no model call counts nothing, before or after the turn se
     assert.equal(t.calls(), 0);
 });
 
-// pin: a call reports what the run's meter gained while it ran, another call's spend included (docs/dev/architecture.md)
-test("two calls that were out together: the one that ends last reports both spends, and the total holds the first twice", async () => {
-    const { spendDelta } = await import("../src/sw/worker-tools.ts");
-    const none = { prompt: 0, completion: 0, calls: 0 }, one = spent(700, 30);
-    const both = { prompt: 1200, completion: 50, calls: 2, byModel: [{ model: "v", prompt: 1200, completion: 50, calls: 2 }] };
-    const t = openTally("t4", undefined, () => {});
-    t.add(spendDelta(none, one)); t.add(spendDelta(none, both));
-    assert.deepEqual(totals(t.snap()), [1900, 80, 3], "spent: 1200, 50, 2");
-    t.settle();
+test("a call's count holds that call alone, and what it spends after its report goes on", () => {
+    const later = [], one = callSpend((s) => later.push(totals(s))), two = callSpend();
+    const rec = (prompt, completion) => ({ model: "v", ts: 1, ms: 1, prompt, completion });
+    one.count(rec(700, 30)); two.count(rec(500, 20));
+    assert.deepEqual([totals(one.report()), totals(two.report())], [[700, 30, 1], [500, 20, 1]]);
+    one.count(rec(7, 3));
+    assert.deepEqual(later, [[7, 3, 1]]);
+    assert.equal(callSpend().report(), undefined, "no model call, no report");
+});
+
+test("a spend no step reports is in the live turn's total, and the caller is told that total", () => {
+    const told = [], t = openTally("t4", spent(1, 1), (s, total) => told.push([totals(s), totals(total)]));
+    t.addLate(spent(700, 30));
+    assert.deepEqual([totals(t.snap()), told], [[701, 31, 2], [[[700, 30, 1], [701, 31, 2]]]]);
+    t.settle(); t.addLate(spent(5, 5));
+    assert.deepEqual(told[1], [[5, 5, 1], undefined], "told once, with no total: the turn has ended");
+    assert.equal(told.length, 2);
 });
 
 // --- the stored run, which a restarted worker continues from ---

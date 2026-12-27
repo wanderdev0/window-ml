@@ -182,9 +182,8 @@ saying so, and a read-only survey's interpreter is halted where it runs
 A call that was stopped writes nothing after its stop. One that answered in the turn of its stop has
 finished: its answer is its step's, and nothing more is done for it. The one exception is a count: what a call's own model
 calls spent is added to the run's total whenever it arrives, also after the turn has ended. A spend whose reply never
-reached the worker is not counted. Each call reports what its run's meter gained while it ran, and the run's total is the
-sum of those reports: two calls of one run that were out at the same time can each report the other's spend, which the
-total then holds twice (`spendDelta`, `worker-tools.ts`; `withSubUsage`, `run-delegation.ts`).
+reached the worker is not counted. The run's total is the sum of its calls' reports (`callSpend`, `subcall-tally.ts`; on the
+page `takeSubcallUsage`, `bus.ts`): `docs/spec/ASYNC_CALLS.md`, "What a call's sub-calls cost".
 
 A late spend reaches the surfaces as `agent-spend` (`contract-debug.ts`): the run's whole total, never the part that was
 added. It starts no turn, changes no state of the run and draws no row; the panel and the chat page put it on the run's

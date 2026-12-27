@@ -158,7 +158,22 @@ const subByModel = new Map<string, { prompt: number; completion: number; calls: 
 // did the reader cost"; this answers "when, and inside which step" — which is what lets a sub-call be drawn
 // nested under the step that spawned it instead of summed into a number with no place on a timeline.
 let subCalls: import("./contract").SubcallRecord[] = [];
-export const resetSubcallUsage = (): void => { subUsage = { prompt: 0, completion: 0, calls: 0 }; subByModel.clear(); subCalls = []; };
+/** What the meter has counted since {@link takeSubcallUsage} last read it, per model. */
+const unreported = new Map<string, { prompt: number; completion: number; calls: number }>();   // state: plumbing — cleared as each report takes it
+/** Start the page's sub-call meter at nothing: a new session's first turn (ml-agent-run.ts). */
+export const resetSubcallUsage = (): void => { subUsage = { prompt: 0, completion: 0, calls: 0 }; subByModel.clear(); subCalls = []; unreported.clear(); };
+/**
+ * What the meter has counted since the last time this was read: a delegated call's report to the worker. The page cannot
+ * tell which call a sub-call belongs to, so each is reported once, by the call that answers next.
+ * @returns the counts, or undefined when there were none
+ */
+export function takeSubcallUsage(): import("./contract").SubcallUsage | undefined {
+    if (!unreported.size) return undefined;
+    const byModel = [...unreported.entries()].map(([model, u]) => ({ model, ...u }));
+    unreported.clear();
+    const sum = (k: "prompt" | "completion" | "calls"): number => byModel.reduce((n, m) => n + m[k], 0);
+    return { prompt: sum("prompt"), completion: sum("completion"), calls: sum("calls"), byModel };
+}
 export const subcallUsage = (): import("./contract").SubcallUsage => ({
     ...subUsage,
     ...(subByModel.size ? { byModel: [...subByModel.entries()].map(([model, u]) => ({ model, ...u })) } : {}),
@@ -179,6 +194,8 @@ export const emitDebug = (event: MlDebugEvent): void => {
             const model = (event as { model?: string | null }).model || "(unknown)";
             const m = subByModel.get(model) || { prompt: 0, completion: 0, calls: 0 };
             m.prompt += p; m.completion += c; m.calls += 1; subByModel.set(model, m);
+            const n = unreported.get(model) || { prompt: 0, completion: 0, calls: 0 };
+            n.prompt += p; n.completion += c; n.calls += 1; unreported.set(model, n);
             // Keep the individual call too: a span needs a start and a duration, and a sum has neither. `ts`
             // is when the call FINISHED (the result event), so the span runs back over its own generation.
             const ev = event as { ts?: number; usage?: import("./contract").TokenUsage | null };

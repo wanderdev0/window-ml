@@ -3,12 +3,14 @@
 // Each turn of a run counts into a tally of its own, seeded from the stored run's. A call can answer after its turn has
 // ended, when the tally it was counted into is in no snapshot any more, so a settled tally passes such a spend on.
 
-import type { SubcallUsage } from "../contract/contract-debug";
+import type { CallSpend, SubcallUsage } from "../contract/contract-debug";
 
 /** One turn's count of what the run's sub-calls have spent, the earlier turns included. */
 export interface SubcallTally {
     /** Count one call's spend. Nothing when it made no model call. */
     add(spent: SubcallUsage | undefined): void;
+    /** Count a spend that is in no step's report (a detached call's), and pass it on with the new total. */
+    addLate(spent: SubcallUsage): void;
     /** How many sub-calls the run has made. */
     calls(): number;
     /** The total as plain data, sharing nothing with the tally. */
@@ -43,7 +45,7 @@ export function sumSpent(a: SubcallUsage | undefined, b: SubcallUsage): SubcallU
  * The tally of a turn that starts, which is the run's live one until it settles.
  * @param runId the run
  * @param prior what the run had spent before this turn
- * @param late told of a spend that came after the turn settled: `total` is the live turn's new total when the run has one,
+ * @param late told of a spend no step reports, or that came after the turn settled: `total` is the live turn's new total when the run has one,
  *   and is absent when it has none, so the held run is to be counted up
  */
 export function openTally(runId: string, prior: SubcallUsage | undefined, late: (spent: SubcallUsage, total?: SubcallUsage) => void): SubcallTally {
@@ -56,10 +58,37 @@ export function openTally(runId: string, prior: SubcallUsage | undefined, late: 
             now?.add(spent);
             late(spent, now?.snap());
         },
+        addLate(spent) {
+            tally.add(spent);
+            if (!settled) late(spent, tally.snap());
+        },
         calls: () => sum.calls,
         snap: () => sumSpent(sum, { prompt: 0, completion: 0, calls: 0 }),
         settle() { settled = true; if (live.get(runId) === tally) live.delete(runId); },
     };
     live.set(runId, tally);
     return tally;
+}
+
+/** One tool call's own count, with the report its step carries. */
+export interface ReportedSpend extends CallSpend {
+    /** What the call has spent, for its step. What it spends from now on goes to `late`. */
+    report(): SubcallUsage | undefined;
+}
+
+/**
+ * A count for one tool call, so its report never holds what another call spent.
+ * @param late takes each spend counted after the call has reported (it had detached)
+ */
+export function callSpend(late?: (spent: SubcallUsage) => void): ReportedSpend {
+    let sum: SubcallUsage | undefined, reported = false;
+    return {
+        count(one) {
+            const spent = { prompt: one.prompt, completion: one.completion, calls: 1, byModel: [{ model: one.model, prompt: one.prompt, completion: one.completion, calls: 1 }], calls_: [one] };
+            sum = sumSpent(sum, spent);
+            if (reported) late?.(spent);
+        },
+        total: () => sum && sumSpent(undefined, sum),
+        report() { reported = true; return sum && sumSpent(undefined, sum); },
+    };
 }

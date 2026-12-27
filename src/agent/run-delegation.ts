@@ -15,7 +15,6 @@ import type { AnswerMedia } from "../contract/contract-render";
 import type { PageReadRequest, PageToolEnvelope } from "../contract/contract-messages";
 import { pageTable } from "../ml/ml-python";
 import { runOffered } from "../ml/ml-offer";
-import type { SubcallUsage } from "../contract/contract-debug";
 import { hintSession } from "../contract/contract-run";
 import { outputCapEscalated } from "../contract/contract-pointers";
 import { pageWorldRefusal } from "../tools/tool-details";
@@ -34,7 +33,7 @@ import { descriptorFor } from "../tools/render-descriptor";
 import { evalReadonly, Denied } from "../readonly-exec";
 import { makeStreamSender } from "./stream-sender";
 import { formatReadonlyExec, readonlyRefused } from "./approval";
-import { subcallUsage, emitDebug } from "../bus";
+import { takeSubcallUsage, emitDebug } from "../bus";
 import { defineState, readState, readableMembers } from "../state-registry";
 import { pageHostedAnswer } from "./page-run-state";
 import { type ChannelMessage, onIsolated, toIsolated } from "../page-channel";
@@ -42,23 +41,13 @@ import { surveyWhere } from "../tools/exec-trace";
 import { fetchFieldHint } from "../ml/fetch-field-hint";
 import type { StoredReadPlan } from "../table/table-plan";
 
-/** The delegated vision-sub-call tokens `fn` spent, as a DELTA around the page-side meter (bus.ts). The
- *  background loop can't read the page's accumulator, so each delegated tool call reports its own spend and
- *  the SW sums them per turn. Undefined when nothing was delegated (keeps the envelope clean). */
+/** Answer a delegated call with what the page's meter (bus.ts) has counted since its last report: the background loop
+ *  can't read the meter, so it sums these. It is not that call's own spend where calls overlap, and the total is right.
+ *  Undefined when nothing was delegated (keeps the envelope clean). */
 async function withSubUsage<T extends PageToolEnvelope>(fn: () => Promise<T>): Promise<T> {
-    const before = subcallUsage();
     const env = await fn();
-    const after = subcallUsage();
-    const sub: SubcallUsage = { prompt: after.prompt - before.prompt, completion: after.completion - before.completion, calls: after.calls - before.calls };
-    // Per-model DELTA too, so the background tally can attribute the spend (chat_metadata "which model cost
-    // what") on the delegated path — not just the page loop. after minus before, per model, calls>0 only.
-    const b = new Map((before.byModel || []).map(x => [x.model, x]));
-    const byModel = (after.byModel || []).map(a => {
-        const prev = b.get(a.model);
-        return { model: a.model, prompt: a.prompt - (prev?.prompt || 0), completion: a.completion - (prev?.completion || 0), calls: a.calls - (prev?.calls || 0) };
-    }).filter(d => d.calls > 0);
-    if (byModel.length) sub.byModel = byModel;
-    if (sub.calls > 0) env.subUsage = sub;
+    const sub = takeSubcallUsage();
+    if (sub) env.subUsage = sub;
     return env;
 }
 
@@ -341,7 +330,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
         }
     }
     // A tool (look/locate, or click/type/wait with verify) may make its own delegated vision sub-calls —
-    // meter their spend as a delta so the background loop can tally it (the page meter it can't read).
+    // report their spend so the background loop can tally it (the page meter it can't read).
     return withSubUsage(async () => {
         // The BACKGROUND-hosted path: the loop (and therefore the pointer store) lives in the service worker
         // while this tool runs in the page, so `ml.dereference` inside an approved exec has to ring back. Same

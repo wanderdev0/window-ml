@@ -25,7 +25,7 @@ import { autoApprovePython } from "../agent/auto-approve";
 import { makeBackgroundTaskPromise } from "../bridge";
 import { BUILD_INFO } from "../build-info.gen";
 import { setCdpEnabled } from "../tools/builtin-tools";
-import { agentRegistry, resetSubcallUsage, handleRegistry, emitDebug, enterAgentRun, exitAgentRun, subcallUsage } from "../bus";
+import { agentRegistry, resetSubcallUsage, handleRegistry, emitDebug, enterAgentRun, exitAgentRun, subcallUsage, takeSubcallUsage } from "../bus";
 import { type MlApi, type MlTool, type ApprovalRequest, type ApprovalDecision, type AgentResult, shortHash, type MlAgentHandle, type NeutralMessage, type RenderDescriptor, type ToolFeedback, type TokenUsage, hintSession, type DerefRead, type ToolRenderInput, outputCapEscalated, type Sampling, assertSampling } from "../contract";
 import { pageWorldRefusal } from "../tools/tool-details";
 import { setPierceClosedShadow, externalSheetIds, isCurrentPage, elLine, errText } from "../dom/dom";
@@ -588,7 +588,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
             // then re-throw so ml.agent() still rejects. (An abort already resolved cleanly inside.)
             if (!signal?.aborted) emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "", steps: 0, hitCap: false, error: (e as Error)?.message || String(e) });
             throw e;
-        } finally { exitAgentRun(); setPageContext(runHash, undefined); }
+        } finally { exitAgentRun(); takeSubcallUsage(); /* counted in this run's own steps: no delegated call reports it */ setPageContext(runHash, undefined); }
     };
     // Register the run so ml.agent(task, { resume }) can re-enter this turn's loop (createAgent uses
     // its own control instead). A resume continues control.messages just like a handle's run().
