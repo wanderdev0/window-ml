@@ -3,13 +3,20 @@
 // menu opens in. Each takes the palette, so light and dark come from one place (theme.ts).
 
 import { createContext, forwardRef, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
-import { ActivityIndicator, Animated, Platform, Pressable, StyleSheet, Text, TextInput, View, type PressableProps, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
+import { ActivityIndicator, Animated, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View, type PressableProps, type StyleProp, type SwitchProps, type TextInputProps, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import { BottomSheetBackdrop, BottomSheetModal, BottomSheetScrollView, BottomSheetTextInput, type BottomSheetBackdropProps } from "@gorhom/bottom-sheet";
 import { Check, ChevronDown, ChevronRight, Pin, Search, X } from "lucide-react-native";
 import { SIZE, usePalette, type Palette } from "./theme";
 import { anySheetOpen, dropSheet, presentSheet, sheetEvents, sheetListeners } from "./sheet-open";
+
+/** The app's on/off switch: the accent behind it when on, the panel grey when off, and a white thumb in both states
+ *  (Android's own thumb is teal). Every switch in the app is this one. */
+export function Toggle(props: Omit<SwitchProps, "trackColor" | "thumbColor" | "ios_backgroundColor">) {
+    const p = usePalette();
+    return <Switch {...props} trackColor={{ true: p.accent, false: p.panel2 }} thumbColor="#ffffff" ios_backgroundColor={p.panel2} />;
+}
 
 /** A round icon-only button, 44pt: the page's header buttons. `label` is its accessible name. */
 export function IconButton({ icon, label, onPress, tint, filled, disabled, style }: {
