@@ -4416,6 +4416,38 @@ test("an open chat session's footer usage figure follows a new usage sample with
     await page.close();
 });
 
+// --- the running token totals: off the calm page's composer line, on the session's Summary ---
+
+test("the calm page draws no token totals under the composer and keeps the gauge in its place; the dev view and the Summary tab give the same figures", async () => {
+    for (const viewport of [{ width: 1100, height: 800 }, PHONE]) {
+        const at = `#s=${encodeURIComponent(CHAT)}`;
+        const foot = async (page) => {
+            await expect(page.locator(".composer-foot .usage-gauge")).toBeVisible();
+            return page.locator(".composer-foot").evaluate((f) => {
+                const g = f.querySelector(".usage-gauge").getBoundingClientRect(), r = f.getBoundingClientRect();
+                return { height: r.height, gap: Math.round(r.right - g.right) };
+            });
+        };
+        const dev = await open(viewport, at, { "view.calm": false });
+        const stats = dev.page.locator(".composer-foot .run-stats");
+        await expect(stats).toContainText(/[\d,]+ in\s*[\d,]+ out/);
+        const [, inn, out] = (await stats.locator(".rstat").allTextContents()).join(" ").match(/([\d,]+) in ([\d,]+) out/).map(String);
+        const before = await foot(dev.page);
+        await dev.page.close();
+
+        const { page, errors } = await open(viewport, at);
+        const after = await foot(page);
+        await expect(page.locator(".composer-foot .run-stats")).toHaveCount(0);
+        expect(after.gap, "the gauge stays at the right end of the line").toBe(before.gap);
+        expect(after.height, "the line takes no more height than it did").toBeLessThanOrEqual(before.height);
+        await page.getByRole("button", { name: "Session options" }).click();
+        await page.getByRole("menuitem", { name: /^Summary/ }).click();
+        await expect(page.locator('.sum-line[data-field="tokens"] dd')).toHaveText(`${inn} in, ${out} out`);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 // --- background tasks on a row, and the banner for a run with no tab ---
 
 const setBackground = (page, key, background) => page.evaluate(([k, b]) => globalThis.__chatFake.updateSummary(k, { background: b }), [key, background]);

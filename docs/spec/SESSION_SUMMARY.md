@@ -75,7 +75,7 @@ the shared `sessionMap` `Session` (`src/sidebar/store.ts`), and "local" the `DUM
 | Capabilities | partial | `RuntimeInfo.capabilities` (host, per runtime); `run.init` (local, per run) | Nothing per session over the host (session-store). |
 | Started at, and by whom | have | `SessionSummary.createdTs`, `startedBy` (host) | — |
 | Open asks | have | `SessionSummary.pendingApprovals` (host); details in `run.approvals` (local) | — |
-| Tokens and cost so far | partial | Tokens: `usageSamples`, `sessionSubcall` (`usage.tsx`, reducer). Cost: `sessionCalls` priced through `services().priceCalls` (extension pages) | No cost on the web or hub chat page (session-store). |
+| Tokens and cost so far | partial | Tokens: `usageSamples` and the streaming call's `liveOutTokens` (`usage.tsx`, reducer), drawn as "Tokens" (`tokenTotalsWords`, `session-summary.tsx`), which the calm chat page draws nowhere else; no line for a session this page has not opened, or before a call reports. Sub-calls: `sessionSubcall`, on the Usage tab. Cost: `sessionCalls` priced through `services().priceCalls` (extension pages) | No cost on this tab; none at all on the web or hub chat page (session-store). |
 | Fork parent | have | `SessionSummary.forkedFrom` (host, 2026-11-19): `fork()` in `ml-agent.ts` and `ml-chat.ts` sends `session.forkOf`, kept when the parent is on the same tab | Absent means not known: a parent on another tab, or one the runtime no longer holds, is not recorded. A worker-hosted chat (`sw-chat.ts`) has no `fork()`. |
 
 ### Usage tab

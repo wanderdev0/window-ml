@@ -1,9 +1,9 @@
 // session-summary.tsx — the session summary page: what one session is and what it holds, opened from its "..." menu.
 //
 // docs/spec/SESSION_SUMMARY.md. The page READS: every line comes from a source that answers it for this session, and a
-// field with no source, or whose source answers "unknown", draws NOTHING (no zero, no "idle", no dash). This shell draws
-// the summary tab from the index row (`SessionSummary`) and the runtime (`RuntimeInfo`) only; the other tabs say in one
-// line what they would hold, until their PRs mount what fills them.
+// field with no source, or whose source answers "unknown", draws NOTHING (no zero, no "idle", no dash). The summary tab
+// draws from the index row (`SessionSummary`) and the runtime (`RuntimeInfo`), plus the token totals where this page has
+// read the session's calls (`sessionMap`); a tab with nothing to fill it says in one line what it would hold.
 
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -23,6 +23,9 @@ import { ResourcesTab, SessionUsage } from "./session-resources";
 import { TasksPill, TasksTab } from "./task-list";
 import { tasksPillWords } from "./task-rows";
 import { services } from "../sidebar/services";
+import { rev, sessionMap, type Session } from "../sidebar/store";
+import { liveOutTokens, usageSamples } from "../sidebar/transcript/usage";
+import { runStats } from "../contract/contract-chat";
 import { SummaryTab, SUMMARY_TABS } from "./route";
 import { AccessTab } from "./session-access";
 import type { PolicyRow } from "../sw/sw-policy-view";
@@ -55,6 +58,19 @@ const KIND_WORDS = { chat: "Chat", agent: "Agent run", embed: "Embed" } satisfie
 
 /** One line of the summary tab: a label and its value. `key` names the field, for a test and a stable list key. */
 export interface SummaryLine { key: string; label: string; value: string }
+
+/**
+ * A session's running token totals in words, "525,735 in, 6,190 out": every finished call's usage summed, plus the
+ * running count of the call streaming now. Null where no call has reported anything; a figure with no source is left out.
+ * @param sess the reducer's session, undefined while this page has not read it
+ */
+export function tokenTotalsWords(sess: Session | undefined): string | null {
+    if (!sess) return null;
+    const rs = runStats(usageSamples(sess));
+    const out = rs.outTokens + liveOutTokens(sess);
+    if (!rs.calls) return out > 0 ? `${out.toLocaleString()} out` : null;
+    return `${rs.inTokens.toLocaleString()} in, ${out.toLocaleString()} out`;
+}
 
 /**
  * WHERE A SESSION IS NOW, as a tab: on one (`tab`), on a tab the person cannot see (`hidden`, which no runtime reports
@@ -107,8 +123,9 @@ function hostOf(url: string): string {
  * @param s the index row
  * @param rt the runtime the session is on
  * @param now this client's clock, epoch ms
+ * @param tokens the session's token totals in words (`tokenTotalsWords`), where the caller has them
  */
-export function summaryLines(s: SessionSummary, rt: RuntimeInfo, now: number): SummaryLine[] {
+export function summaryLines(s: SessionSummary, rt: RuntimeInfo, now: number, tokens?: string | null): SummaryLine[] {
     const off = rt.clockOffsetMs ?? 0;
     const local = (ts: number) => ts - off;
     const out: SummaryLine[] = [];
@@ -118,6 +135,7 @@ export function summaryLines(s: SessionSummary, rt: RuntimeInfo, now: number): S
     if (Number.isFinite(s.lastTs)) out.push({ key: "last", label: "Last activity", value: `${fmtAge(Math.max(0, now - local(s.lastTs)))} ago` });
     out.push({ key: "kind", label: "Kind", value: KIND_WORDS[s.kind] });
     if (typeof s.model === "string" && s.model) out.push({ key: "model", label: "Model", value: s.model });
+    if (tokens) out.push({ key: "tokens", label: "Tokens", value: tokens });
     out.push({ key: "runtime", label: "Runtime", value: rt.online ? rt.name : `${rt.name} (offline)` });
     // The tab it is on NOW, or that it is on none (Shane, 2026-12-16: where it started is history the person can no longer
     // act on, since a run moves between tabs and can start or carry on with none).
@@ -208,6 +226,16 @@ function AccessPane({ s, focus, onAll }: { s: SessionSummary; focus?: string; on
     return <AccessTab rows={got?.key === key ? got.rows : undefined} focus={focus} onAll={onAll} />;
 }
 
+/** The summary tab's list. It subscribes to `rev` (the session is mutated in place), so the totals move while a run goes. */
+function SummaryList({ s, rt, now, mapKey, showTab }: { s: SessionSummary; rt: RuntimeInfo; now: number; mapKey: string; showTab?: () => void }) {
+    const r = rev.value;   // kept in the output below: the minifier drops a bare read
+    const lines = summaryLines(s, rt, now, tokenTotalsWords(sessionMap.get(mapKey)));
+    return (
+        <dl class="sum-lines" data-rev={r}>{lines.map((l) => <div class="sum-line" key={l.key} data-field={l.key}><dt>{l.label}</dt>
+            <dd>{l.key === "tab" && showTab ? <button type="button" class="sum-go" data-inline-target {...cursorTipOn("Bring this tab to the front")} onClick={showTab}>{l.value}</button> : l.value}</dd></div>)}</dl>
+    );
+}
+
 /**
  * One session's summary page: its title and id, a tab strip, and the open tab. Drawn inside whatever frame the
  * surface gives it (the dialog below; the gallery draws it bare).
@@ -253,8 +281,7 @@ export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sid
             </div>
             <div id="sum-panel" role="tabpanel" aria-labelledby={`sum-tab-${tab}`} class="sum-panel">
                 {tab === "summary"
-                    ? <dl class="sum-lines">{summaryLines(s, rt, now).map((l) => <div class="sum-line" key={l.key} data-field={l.key}><dt>{l.label}</dt>
-                        <dd>{l.key === "tab" && showTab ? <button type="button" class="sum-go" data-inline-target {...cursorTipOn("Bring this tab to the front")} onClick={showTab}>{l.value}</button> : l.value}</dd></div>)}</dl>
+                    ? <SummaryList s={s} rt={rt} now={now} mapKey={bareKeys ? s.id.hash : sessionKey(s.id)} showTab={showTab} />
                     : tab === "usage" ? <SessionUsage mapKey={bareKeys ? s.id.hash : sessionKey(s.id)} />
                     : tab === "resources" ? <ResourcesTab s={s} rt={rt} extras={extras} sidebar={sidebar} />
                     : tab === "tasks" ? <TasksTab s={s} />
