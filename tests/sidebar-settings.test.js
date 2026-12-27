@@ -923,7 +923,7 @@ test("header ⋮ on a session: the session's rows, a divider, then the panels; E
     await w.flush();
     oneDots(w, "Session options and panels").click();
     await w.flush();
-    assert.deepEqual(rows(w), ["Summary", "Pin to the top", "Rename…", "Look at the page", "Copy session id", "Delete…", "Housekeeping log"]);
+    assert.deepEqual(rows(w), ["Summary", "Pin to the top", "Rename…", "Open current tab", "Copy session id", "Delete…", "Housekeeping log"]);
     const rule = w.shadow.querySelector('.sb-head-menu [role="separator"]');
     const items = [...w.shadow.querySelectorAll('.sb-head-menu [role="menuitem"]')];
     sameNode(rule.previousElementSibling, items.at(-2), "the divider follows the session's last row");
@@ -1006,7 +1006,7 @@ async function loadPortWorld(ids, { index = {}, unknown = [], answer = () => ({ 
                 index = true;
                 port.opened++;
                 const send = () => {
-                    say({ type: "runtime", runtime: { id: "local", name: "This browser", kind: "browser", online: true, contractVersion: 1, capabilities: { chat: true, agent: true, persistence: true, screenshots: true }, grants: [{ scope: "view" }, { scope: "drive" }, { scope: "screen" }] } });
+                    say({ type: "runtime", runtime: { id: "local", name: "This browser", kind: "browser", online: true, contractVersion: 1, capabilities: { chat: true, agent: true, tabs: true, persistence: true, screenshots: true }, grants: [{ scope: "view" }, { scope: "drive" }, { scope: "screen" }] } });
                     say({ type: "index", update: { type: "snapshot", runtime: "local", sessions: ids.filter((h) => !unknown.includes(h)).map(row) } });
                 };
                 if (hold) held.push(send); else send();
@@ -1071,11 +1071,12 @@ test("header ⋮ Delete, refused: the view and the list are unchanged, and a not
     assert.deepEqual(listed(w), ["task bb000002", "task bb000001"]);
 });
 
-test("header ⋮ Look at the page, refused: the plain note shows the runtime's sentence, and its × takes it away", async () => {
-    const w = await loadPortWorld(["cc000001"], { answer: (c) => (c.type === "tab.screenshot" ? { ok: false, error: { code: "conflict", message: "the run's tab is not in front in its window" } } : { ok: true, data: {} }) });
+test("header ⋮ Open current tab, refused: the plain note shows the runtime's sentence, and its × takes it away", async () => {
+    const w = await loadPortWorld(["cc000001"], { answer: (c) => (c.type === "tab.focus" ? { ok: false, error: { code: "not-found", message: "that tab has closed" } } : { ok: true, data: {} }) });
     await w.open(true);
-    await pickFor(w, "task cc000001", "Look at the page");
-    assert.match(notes(w).join(), /the run's tab is not in front in its window/);
+    await pickFor(w, "task cc000001", "Open current tab");
+    assert.deepEqual(w.port.sent.map((c) => c.type), ["tab.focus"]);
+    assert.match(notes(w).join(), /that tab has closed/);
     w.shadow.querySelector(".chat-notice-x").click();
     await w.flush();
     assert.deepEqual(notes(w), []);
