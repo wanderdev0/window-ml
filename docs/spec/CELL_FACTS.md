@@ -132,6 +132,10 @@ object above, and today it stops at the offscreen document: no step, export, pag
   and `ns` and `order` (which namespace, which cell in it) are stamped by the offscreen document, never by the worker.
 - **It changes nothing of the cell.** It runs no code of a value or a key (only `id()`, and a key only once its type is
   exactly `str`), keeps numbers and never the objects, and is in no namespace a cell has by name.
+- **Beside VS Code and Jupyter.** VS Code answers from the source: its language server (Pylance, on the static checker
+  Pyright) chains the notebook's cells and runs none. Jupyter's variable inspector, a JupyterLab extension, lists what the
+  kernel's namespace holds now, not which cell set it. A model runs a cell again, out of order or refused, so this records
+  what each run set, and the source says where in the cell.
 
 ## Half 2: the offline classifier
 
