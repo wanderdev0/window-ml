@@ -4,13 +4,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { NEVER_LEAVES, boxMark, partNames, partOnBox, partPlan, PART_RUN_MAX_MS } from "../scripts/test-slot-part.mjs";
+import { NEVER_LEAVES, TOO_LONG_FOR_PART, boxMark, partNames, partOnBox, partPlan, pushedBase, setBoxMark, sharedNever, PART_RUN_MAX_MS } from "../scripts/test-slot-part.mjs";
+import { CHANGE_MAX_BYTES, CHANGE_MAX_FILES, CHANGE_MAX_PACKED } from "../scripts/box-patch.mjs";
 import { attemptBoxJob, autoPartsEnabled, failedTitles } from "../scripts/test-slot-box.mjs";
-import { acquire, placePart, routeToBox, startTime } from "../scripts/test-slot.mjs";
+import { acquire, beforeLeaving, look, placePart, routeToBox, startTime, stayedWhy } from "../scripts/test-slot.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIN = 60_000, NODE = process.execPath, SHA = "a".repeat(40);
@@ -61,17 +63,15 @@ function clone(t) {
     return { main, other, sha: git(main, "rev-parse", "HEAD"), edit: (cwd, f = "a", text = "two\n") => fs.writeFileSync(path.join(cwd, "tests", `${f}.test.mjs`), text) };
 }
 
-test("testslot.box: a yes counts from the worktree alone, a no from anywhere, and unset sends commits only", (t) => {
+test("testslot.box: never is the only no, from the worktree or the clone, and unset and changes both send the worktree as it is", (t) => {
     const c = clone(t), marks = () => [boxMark(c.main), boxMark(c.other)];
-    assert.deepEqual(marks(), ["commits", "commits"], "unset");
+    assert.deepEqual(marks(), ["changes", "changes"], "unset");
     git(c.main, "config", "testslot.box", "changes");
-    assert.deepEqual(marks(), ["commits", "commits"], "a shared yes is no yes, also where git reads --worktree as the shared config");
+    assert.deepEqual(marks(), ["changes", "changes"]);
     git(c.main, "config", "extensions.worktreeConfig", "true");
-    assert.deepEqual(marks(), ["commits", "commits"], "a shared yes is no yes");
-    git(c.main, "config", "--worktree", "testslot.box", "changes");
-    assert.deepEqual(marks(), ["changes", "commits"], "the worktree's own yes, and no other's");
     git(c.other, "config", "--worktree", "testslot.box", "never");
-    assert.deepEqual(marks(), ["changes", "never"], "the worktree's own no");
+    assert.deepEqual(marks(), ["changes", "never"], "one worktree's no is no other's");
+    git(c.other, "config", "--worktree", "testslot.box", "changes");
     git(c.main, "config", "testslot.box", "never");
     assert.deepEqual(marks(), ["never", "never"], "a shared no wins over a worktree's yes");
     git(c.main, "config", "testslot.box", "changes");
@@ -79,52 +79,127 @@ test("testslot.box: a yes counts from the worktree alone, a no from anywhere, an
     assert.equal(boxMark(path.join(c.main, "missing")), "never", "git cannot answer");
 });
 
+test("the box command writes one worktree's mark, removes it again, and a shared never still holds and is told apart", (t) => {
+    const c = clone(t), marks = () => [boxMark(c.main), boxMark(c.other)];
+    assert.deepEqual(setBoxMark(c.main, "unset"), { mark: "changes" }, "nothing to remove");
+    assert.deepEqual(setBoxMark(c.main, "never"), { mark: "never" });
+    assert.deepEqual([marks(), sharedNever(c.main)], [["never", "changes"], false], "the other worktree keeps its own");
+    git(c.main, "worktree", "add", "-q", "--detach", path.join(c.main, "..", "third"));
+    assert.equal(boxMark(path.join(c.main, "..", "third")), "never", "git copies the mark into a worktree made from this one");
+    assert.deepEqual([setBoxMark(c.main, "unset"), setBoxMark(c.main, "unset")], [{ mark: "changes" }, { mark: "changes" }]);
+    git(c.main, "config", "--local", "testslot.box", "never");
+    assert.deepEqual([setBoxMark(c.other, "changes"), sharedNever(c.other)], [{ mark: "never" }, true]);
+    assert.match(setBoxMark(c.main, "commits").refused, /never, changes or unset/);
+    assert.match(setBoxMark(os.tmpdir(), "never").refused, /not a git worktree/);
+});
+
+test("the box command leaves a clone alone whose shared config cannot be split by worktree", (t) => {
+    const c = clone(t);
+    git(c.main, "config", "core.worktree", c.main);
+    assert.match(setBoxMark(c.main, "never").refused, /core\.worktree or core\.bare/);
+    assert.equal(git(c.main, "config", "--local", "--list").includes("worktreeconfig"), false, "nothing was written");
+});
+
 // --- what would be sent ---
 
-test("partPlan: each condition that keeps a run here, and what goes when all hold", (t) => {
-    const c = clone(t), plan = (names, cwd = c.main) => partPlan({ names, cwd, table: TABLE });
+/** Commit everything in a worktree and answer the new sha. */
+const commit = (cwd, text = "more") => { git(cwd, "add", "-A"); git(cwd, "commit", "-q", "-m", text); return git(cwd, "rev-parse", "HEAD"); };
+/** A plan for a worktree when the remote holds `heads`. */
+const planned = (cwd, heads, names = ["a.test.mjs"], table = TABLE) => partPlan({ names, cwd, table, remoteHeads: () => heads });
+
+test("partPlan: each condition that keeps a run here, and a clean pushed commit goes alone", (t) => {
+    const c = clone(t), plan = (names) => planned(c.main, [c.sha], names);
     assert.deepEqual(plan(["a.test.mjs", "tests/b.test.mjs"]), { sha: c.sha, only: "tests/a.test.mjs tests/b.test.mjs", change: null });
     assert.deepEqual(plan(["core"]), { sha: c.sha, only: "core", change: null });
     assert.match(plan(["a.test.mjs", "core"]).stays, /not both/);
-    assert.match(partPlan({ names: ["core"], cwd: c.main, table: null }).stays, /cannot read/);
-    fs.writeFileSync(path.join(c.main, "tests", "new.test.mjs"), "new\n");
-    assert.deepEqual(plan(["a.test.mjs"]).change, null, "an untracked file that is not named changes nothing for a clean commit");
-    const named = plan(["new.test.mjs"]);
-    assert.equal(named.stays, "a named test file is not in the commit");
-    assert.doesNotMatch(JSON.stringify(named), /new\.test/, "its name is in nothing that is handed on");
-    fs.rmSync(path.join(c.main, "tests", "new.test.mjs"));
-    c.edit(c.main);
-    assert.equal(plan(["b.test.mjs"]).stays, "there are uncommitted changes");
-    git(c.main, "add", "-A");
-    assert.equal(plan(["b.test.mjs"]).stays, "there are uncommitted changes", "staged ones too");
-    git(c.main, "reset", "-q", "--hard");
+    assert.match(planned(c.main, [c.sha], ["core"], null).stays, /cannot read/);
+    assert.equal(plan(["new.test.mjs"]).stays, "a named test file is not in the commit");
+    for (const none of [null, []]) assert.equal(planned(c.main, none).stays, "cannot read pushed branch heads from the GitHub remote");
+    assert.match(planned(c.main, ["c".repeat(40)]).stays, /no ancestor of this commit is on a pushed branch/);
+    assert.match(planned(os.tmpdir(), [c.sha]).stays, /./);
     git(c.main, "config", "testslot.box", "never");
-    assert.match(plan(["a.test.mjs"]).stays, /keeps this worktree's runs here/);
-    assert.match(partPlan({ names: ["core"], cwd: os.tmpdir(), table: TABLE }).stays, /./);
+    assert.equal(partPlan({ names: ["a.test.mjs"], cwd: c.main, table: TABLE, remoteHeads: () => assert.fail("the remote was asked") }).stays, NEVER_LEAVES);
 });
 
-test("partPlan with a worktree's yes: a tracked change goes as the diff, a new file, staged or not, or a private name keeps the run here", (t) => {
-    const c = clone(t), plan = (...names) => partPlan({ names, cwd: c.main, table: TABLE });
+test("partPlan: a file that may not end inside the box's limit keeps the run here, named or through its genre", (t) => {
+    const c = clone(t), long = TOO_LONG_FOR_PART[0], table = { ALL: ["a.test.mjs", ...TOO_LONG_FOR_PART], GENRES: { slow: { files: ["a.test.mjs", long] }, quick: { files: ["a.test.mjs"] } } };
+    for (const f of TOO_LONG_FOR_PART) assert.match(planned(c.main, [c.sha], ["a.test.mjs", f], table).stays, /may not end inside the box's limit/);
+    assert.ok(planned(c.main, [c.sha], ["slow"], table).stays.includes(long));
+    assert.equal(planned(c.main, [c.sha], ["quick"], table).only, "quick");
+});
+
+test("partPlan with nothing set: tracked edits, new files under the four folders and commits that are not pushed go as one diff on the pushed ancestor", (t) => {
+    const c = clone(t), plan = (...names) => planned(c.main, [c.sha], names);
+    c.edit(c.main);
+    const edit = plan("a.test.mjs");
+    assert.deepEqual([edit.sha, edit.only, edit.change.files], [c.sha, "tests/a.test.mjs", ["tests/a.test.mjs"]]);
+    assert.match(edit.change.patch.toString(), /\+two/);
+    const head = commit(c.main);
+    assert.notEqual(head, c.sha);
+    assert.deepEqual([plan("a.test.mjs").sha, plan("a.test.mjs").change.files], [c.sha, ["tests/a.test.mjs"]], "a clean tree whose commit is not pushed");
+    c.edit(c.main, "new", "new\n");
+    for (const dir of ["src", "scripts", "docs"]) { fs.mkdirSync(path.join(c.main, dir)); fs.writeFileSync(path.join(c.main, dir, "n.txt"), "n\n"); }
+    assert.deepEqual(plan("new.test.mjs").change.files, ["docs/n.txt", "scripts/n.txt", "src/n.txt", "tests/a.test.mjs", "tests/new.test.mjs"]);
+    git(c.main, "add", "tests/new.test.mjs");
+    assert.ok(plan("new.test.mjs").change.files.includes("tests/new.test.mjs"), "staged or not");
+    assert.deepEqual(planned(c.main, [c.sha, head]).sha, head, "pushed, it is the base itself");
+});
+
+test("partPlan with nothing set: a new file elsewhere, a refused name, a deleted test that is named or a change over the limits keeps the run here and is named", (t) => {
+    const c = clone(t), stays = () => planned(c.main, [c.sha]).stays, put = (f, text = "x\n") => { fs.mkdirSync(path.dirname(path.join(c.main, f)), { recursive: true }); fs.writeFileSync(path.join(c.main, f), text); };
+    const clear = () => { git(c.main, "reset", "-q", "--hard", c.sha); git(c.main, "clean", "-fdq"); };
+    for (const stray of ["notes.txt", "tools/x.mjs", "srcs/x.ts"]) {
+        put(stray);
+        assert.equal(stays(), `"${stray}": a new file in no commit, outside src/, tests/, scripts/, docs/`);
+        git(c.main, "add", "-A");
+        assert.ok(stays().startsWith(`"${stray}": a new file`), "staged too");
+        clear();
+    }
+    for (const name of ["src/.env", "tests/id_rsa"]) { put(name); assert.match(stays(), /: a private name$/, name); commit(c.main); assert.match(stays(), /: a private name$/, `${name}, committed`); clear(); }
+    fs.rmSync(path.join(c.main, "tests", "b.test.mjs"));
+    assert.equal(planned(c.main, [c.sha], ["b.test.mjs"]).stays, "a named test file is deleted here");
+    assert.deepEqual(planned(c.main, [c.sha], ["a.test.mjs"]).change.deleted, ["tests/b.test.mjs"], "a run of another file takes the deletion along");
+    clear();
+    put("src/big.ts", "x".repeat(CHANGE_MAX_BYTES));
+    assert.match(stays(), /^the diff is \d+ bytes; the limit is /);
+    clear();
+    put("src/dense.ts", randomBytes(CHANGE_MAX_PACKED).toString("hex"));
+    assert.match(stays(), /^the compressed diff is \d+ characters; the limit is /);
+    clear();
+    const many = Array.from({ length: 3_000 }, (_, i) => `a-test-file-with-quite-a-long-name-${i}.test.mjs`);
+    assert.equal(planned(c.main, [c.sha], many, { ...TABLE, ALL: [...TABLE.ALL, ...many] }).stays, "the change and the names of the tests are together over the box's limit");
+    clear();
+    for (let i = 0; i <= CHANGE_MAX_FILES; i++) put(`src/f${i}.ts`);
+    assert.equal(stays(), `${CHANGE_MAX_FILES + 1} files changed; the limit is ${CHANGE_MAX_FILES}`);
+    clear();
+    assert.equal(planned(c.main, [c.sha]).change, null, "and a tree put back goes as the commit alone");
+});
+
+test("pushedBase: the newest ancestor the remote holds, over a merge too, and a head this clone lacks is passed over", (t) => {
+    const c = clone(t), at = (n) => { process.env.GIT_COMMITTER_DATE = `2026-01-0${n}T00:00:00Z`; };
+    t.after(() => { delete process.env.GIT_COMMITTER_DATE; });
+    at(2); c.edit(c.main, "a", "2\n"); const second = commit(c.main);
+    at(3); c.edit(c.main, "a", "3\n"); const third = commit(c.main);
+    assert.deepEqual([[c.sha], [c.sha, second], [second, "d".repeat(40)], [third], ["d".repeat(40)]].map((h) => pushedBase(c.main, third, h)), [c.sha, second, second, third, null]);
+    // main moved on and was merged into the unpushed work: the diff is then against main, not against the old branch point.
+    at(4); fs.writeFileSync(path.join(c.other, "tests", "b.test.mjs"), "main\n"); const main = commit(c.other);
+    at(5); git(c.main, "merge", "-q", "--no-edit", main);
+    const merged = git(c.main, "rev-parse", "HEAD");
+    assert.deepEqual([pushedBase(c.main, merged, [main]), pushedBase(c.main, merged, [main, second])], [main, main]);
+    assert.deepEqual(planned(c.main, [main]).change.files, ["tests/a.test.mjs"]);
+});
+
+test("upgrade: marks written for version 12 are read under the new default", (t) => {
+    // Upgrade fixture: every state `testslot.box` could be in when unset meant pushed commits only.
+    const c = clone(t), state = () => (c.edit(c.main), planned(c.main, [c.sha])), sends = (p) => p.change?.files.length === 1;
+    assert.ok(sends(state()), "unset: an edit goes now");
+    git(c.main, "config", "testslot.box", "changes");
+    assert.ok(sends(state()), "a shared changes, which counted for nothing");
     git(c.main, "config", "extensions.worktreeConfig", "true");
     git(c.main, "config", "--worktree", "testslot.box", "changes");
-    c.edit(c.main);
-    const p = plan("a.test.mjs");
-    assert.deepEqual([p.sha, p.only, p.change.files], [c.sha, "tests/a.test.mjs", ["tests/a.test.mjs"]]);
-    assert.match(p.change.patch.toString(), /\+two/);
-    c.edit(c.main, "new", "new\n");
-    assert.match(plan("a.test.mjs").stays, /1 new file\(s\) in no commit are not sent/);
-    git(c.main, "add", "tests/new.test.mjs");
-    assert.match(plan("new.test.mjs").stays, /1 new file\(s\) in no commit are not sent/, "staging a new file does not send it");
-    git(c.main, "rm", "-q", "-f", "tests/new.test.mjs");
-    fs.writeFileSync(path.join(c.main, ".env"), "K=1\n");
-    git(c.main, "add", "-f", ".env");
-    git(c.main, "commit", "-q", "-m", "a private name in a commit");
-    fs.writeFileSync(path.join(c.main, ".env"), "K=2\n");
-    assert.match(plan("a.test.mjs").stays, /private name/);
-    git(c.main, "reset", "-q", "--hard");
-    assert.equal(plan("a.test.mjs").change, null, "a clean tree sends the commit alone");
-    c.edit(c.other);
-    assert.equal(partPlan({ names: ["a.test.mjs"], cwd: c.other, table: TABLE }).stays, "there are uncommitted changes", "the other worktree said nothing");
+    assert.ok(sends(state()), "the worktree's own changes");
+    git(c.main, "config", "--worktree", "testslot.box", "never");
+    assert.equal(state().stays, NEVER_LEAVES, "never stays never");
 });
 
 // --- where it runs ---
@@ -181,7 +256,7 @@ function start(t, dir, deps, env = {}) {
     const ac = new AbortController(), said = [], printed = [];
     t.after(() => ac.abort(new Error("the test is over")));
     const got = acquire({ cmd: ["npm", "test", "--", "core"], cwd: ROOT, env: { TEST_SLOT_DIR: dir, TEST_SLOT_POLL_MS: "20", PATH: process.env.PATH, ...env }, log: (s) => said.push(s), out: (s) => printed.push(s), signal: ac.signal,
-        deps: { autoRouteEnabled: () => true, autoPartsEnabled: () => true, boxReadMs: 20, readParts: async () => ({ free: true }), partPlan: () => ({ sha: SHA, only: "core", change: null }), ...deps } });
+        deps: { autoRouteEnabled: () => true, autoPartsEnabled: () => true, boxReadMs: 20, readParts: async () => ({ free: true }), partPlan: () => ({ sha: SHA, only: "core", change: null }), boxMark: () => "changes", boxRefusal: () => ({ ok: true }), ...deps } });
     got.catch(() => { /* a failed row never awaits it */ });
     return { got, ac, said, printed };
 }
@@ -198,7 +273,7 @@ test("a waiting part goes to the box as planned, and a failed test there is the 
 
 test("the plan's change goes to the box with the run, and the tree is looked at again just before it is sent", { timeout: 30_000 }, async (t) => {
     // guards: scripts/test-slot.mjs routePart (change, cleanTree)
-    const c = clone(t), change = { patch: Buffer.from("diff"), sha256: "b".repeat(64), files: ["tests/a.test.mjs"] };
+    const c = clone(t), change = { patch: Buffer.from("diff"), sha256: "b".repeat(64), files: ["tests/a.test.mjs"], deleted: [] };
     let sent = null;
     const { got } = start(t, fullLaptop(t), { partPlan: () => ({ sha: SHA, only: "core", change }), attemptBoxJob: async (o) => { sent = o; return { ok: true, exit: 0, summary: "s", label: "l", rawLogPath: null }; } });
     await got;
@@ -254,12 +329,113 @@ test("a part stays without a word to the box when the switch is off, the plan sa
     }
 });
 
+const decisions = (dir) => fs.readFileSync(path.join(dir, "decisions.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+test("a run that may not be sent keeps its one ticket and makes no request: a commit that is not pushed, an unreadable remote, a marked worktree", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs beforeLeaving (boxMark, boxRefusal, asked before withdraw)
+    for (const [what, heads, mark, why] of [
+        ["not pushed", ["c".repeat(40)], "changes", "commit is not reachable from a pushed branch of window-ml on GitHub"],
+        ["the remote cannot be read", null, "changes", "cannot read pushed branch heads from the GitHub remote"],
+        ["marked never, though pushed", [SHA], "never", NEVER_LEAVES],
+    ]) {
+        const dir = fullLaptop(t);
+        let reads = 0, asks = 0;
+        const { got, ac, said } = start(t, dir, { boxRefusal: undefined, boxMark: () => mark, readParts: async () => { reads++; return { free: true }; },
+            boxAttemptOptions: { headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => { asks++; return heads; }, isAncestor: () => false, fetchImpl: () => assert.fail("a request was made") }, partPlan: () => ({ sha: SHA, only: "core", change: { patch: Buffer.from("d"), sha256: "b".repeat(64), files: [] } }) });
+        await until("decided", () => fs.existsSync(path.join(dir, "decisions.jsonl")));
+        await new Promise((r) => setTimeout(r, 300));
+        assert.deepEqual(mine(dir).map((j) => j.state), ["queued"], what);
+        assert.deepEqual([reads > 0, asks], mark === "never" ? [false, 0] : [true, 1], `${what}: a marked worktree is no candidate`);
+        assert.equal(said.filter((s) => s === `test-slot: this run stays on the laptop: ${why}`).length, 1, said.join("\n"));
+        assert.deepEqual(decisions(dir).map((d) => [d.what, d.went, d.why, d.ticket]), [["part", "laptop", why, mine(dir)[0].ticket]], what);
+        ac.abort(new Error("enough"));
+        await assert.rejects(got, /enough/);
+    }
+});
+
+test("a part's decision line: back with the box's reason, or run there, each with the estimates and the free slot", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs acquire (sent, onBack)
+    for (const [answer, went, why] of [[{ ok: false, reason: "busy", busy: true }, "back", "busy"], [{ refused: "working tree is dirty" }, "back", "working tree is dirty"], [{ ok: true, exit: 1, summary: "s", label: "l", rawLogPath: null }, "box", "ran there"]]) {
+        const dir = fullLaptop(t), { ac } = start(t, dir, { attemptBoxJob: async () => answer });
+        await until("decided", () => fs.existsSync(path.join(dir, "decisions.jsonl")));
+        const [d, ...more] = decisions(dir);
+        assert.deepEqual([d.what, d.went, d.why, d.free, more.length], ["part", went, why, true, 0]);
+        assert.ok(d.est.box > 0 && d.est.laptop > d.est.box && Number.isFinite(d.tookMs));
+        ac.abort(new Error("enough"));
+    }
+});
+
+test("a part granted a slot here leaves one line, with the reason of the last read", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs acquire (the grant of a named-tests run)
+    const dir = fullLaptop(t), bin = tmp(t), file = path.join(dir, "queue.json");
+    fs.writeFileSync(path.join(bin, "npm"), `#!/bin/sh\ntouch "${bin}/ran-here"\n`, { mode: 0o755 });
+    let reads = 0;
+    const { got } = start(t, dir, { readParts: async () => { reads++; return { free: false }; }, attemptBoxJob: async () => assert.fail("a full box is not asked") }, { PATH: `${bin}:${process.env.PATH}` });
+    await until("read, and looked at again", () => reads >= 3);
+    fs.writeFileSync(file, JSON.stringify({ jobs: mine(dir) }));
+    await got;
+    assert.ok(fs.existsSync(path.join(bin, "ran-here")));
+    assert.deepEqual(decisions(dir).map((d) => [d.what, d.went, d.why, d.free]), [["part", "laptop", "no free slot on the box", false]]);
+});
+
+test("a part that came back from the box, or may not go there, and is then granted a slot here leaves only that one line", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs acquire (the grant of a named-tests run, partDone)
+    for (const [deps, went, why] of [[{ attemptBoxJob: async () => ({ ok: false, reason: "busy", busy: true }) }, "back", "busy"], [{ boxMark: () => "never" }, "laptop", NEVER_LEAVES]]) {
+        const dir = fullLaptop(t), bin = tmp(t), file = path.join(dir, "queue.json");
+        fs.writeFileSync(path.join(bin, "npm"), "#!/bin/sh\n", { mode: 0o755 });
+        const { got } = start(t, dir, deps, { PATH: `${bin}:${process.env.PATH}` });
+        await until("decided, and waiting again", () => fs.existsSync(path.join(dir, "decisions.jsonl")) && mine(dir).some((j) => j.state === "queued"));
+        fs.writeFileSync(file, JSON.stringify({ jobs: mine(dir).filter((j) => j.state === "queued") }));
+        await got;
+        assert.deepEqual(decisions(dir).map((d) => [d.what, d.went, d.why]), [["part", went, why]]);
+    }
+});
+
+test("beforeLeaving: a part may be sent from a worktree with one untracked file, and a whole suite may not", (t) => {
+    // guards: scripts/test-slot.mjs beforeLeaving (trackedClean)
+    const c = clone(t), deps = { boxMark: () => "changes", boxAttemptOptions: { remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => [c.sha] } };
+    const may = () => [beforeLeaving({ job: "part", plan: { sha: c.sha, only: "core", change: null }, cwd: c.main, deps }).refused, beforeLeaving({ job: "unit", cwd: c.main, deps }).refused];
+    assert.deepEqual(may(), [undefined, undefined]);
+    fs.writeFileSync(path.join(c.main, "notes.txt"), "untracked\n");
+    assert.deepEqual(may(), [undefined, "working tree is dirty or not a git checkout"]);
+    c.edit(c.main);
+    assert.equal(may()[0], "working tree is dirty or not a git checkout", "an edit to a tracked file keeps it");
+});
+
+test("beforeLeaving: the sender is given the pushed branches already read, so the remote is asked once", () => {
+    let asks = 0;
+    const o = { headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => { asks++; return [SHA]; }, isAncestor: () => false };
+    const may = beforeLeaving({ job: "part", plan: { sha: SHA, only: "core", change: {} }, cwd: ROOT, deps: { boxMark: () => "changes", boxAttemptOptions: o } });
+    assert.deepEqual([may.refused, may.deps.boxAttemptOptions.remoteHeads(), asks], [undefined, [SHA], 1]);
+});
+
+test("stayedWhy: every state of the box has its own reason", () => {
+    const est = { laptop: 5, box: 1 }, on = true, asked = true;
+    const why = [{ on: false }, { on, asked: false }, { on, asked: false, back: "busy" }, { on, asked, back: "busy", box: null }, { on, asked, box: { free: false }, est: { laptop: 5 } }, { on, asked, box: { free: true }, est: { laptop: 5 } }, { on, asked, box: { free: true }, est }, { on, asked, box: { free: false }, est }].map((o) => stayedWhy(o));
+    assert.equal(new Set(why).size, 8, why.join("\n"));
+    assert.match(why[4], /no free slot/);
+    assert.match(why[5], /too long/);
+});
+
+test("tickets written by version 11, waiting and gone to the box, are read by this version", (t) => {
+    // Upgrade fixture: the fields version 11 wrote for a waiting part, a waiting suite and a run that left for the box.
+    const dir = tmp(t), started = startTime(process.pid), at = iso(Date.now());
+    const v11 = (ticket, extra) => ({ ticket, mode: "attached", kind: "unit", cmd: ["npm", "test", "--", "core"], shape: ticket, cwd: ROOT, key: ticket, clone: "/c", head: "h", dirty: "", by: { pid: process.pid, started }, state: "queued", sv: 11, submittedAt: at, capMs: 60 * MIN, workers: 1, ...extra });
+    fs.writeFileSync(path.join(dir, "script-version"), "11\n");
+    fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({ jobs: [v11("part", { part: true }), v11("suite", { full: true, cmd: ["npm", "test"], hold: { until: iso(Date.now() + 3 * MIN) } }), v11("gone", { part: true, state: "boxed", endedAt: at, exit: null, groupGoneAt: at })] }));
+    const seen = ["part", "suite", "gone"].map((x) => look(x, { dir }).job);
+    assert.deepEqual(seen.map((j) => [j.sv, j.submittedAt]), [[11, at], [11, at], [11, at]]);
+    assert.equal(seen[0].state, "running", "the waiting part is started");
+    assert.equal(seen[2].state, "boxed", "a run that left stays ended");
+    assert.ok(["queued", "running"].includes(seen[1].state));
+});
+
 test("testslot.box never keeps a full suite here as well, before any request, and says so", async (t) => {
     const refused = [], ask = (mark) => routeToBox({ cmd: ["npm", "test"], cwd: ROOT, env: { TEST_SLOT_DIR: tmp(t) }, log: () => {}, out: () => {}, onRefused: (why) => refused.push(why),
         deps: { autoRouteEnabled: () => true, autoRouteConfigDir: tmp(t), headSha: () => SHA, boxMark: () => mark, attemptBoxJob: async () => { assert.notEqual(mark, "never", "the box was asked"); return { ok: true, exit: 0, summary: "s", label: "l", rawLogPath: null }; } } });
     assert.equal(await ask("never"), null);
     assert.deepEqual(refused, [NEVER_LEAVES]);
-    assert.deepEqual([(await ask("commits")).code, (await ask("changes")).code], [0, 0]);
+    assert.equal((await ask("changes")).code, 0);
 });
 
 test("a tree that changed after the plan was made is refused before any request", async (t) => {

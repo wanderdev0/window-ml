@@ -946,6 +946,37 @@ test("row 7: on the overlay sidebar the waiting card is drawn at its final place
     } finally { await env.close(); }
 });
 
+test("row 7b: on the overlay sidebar a line that arrives above the waiting card while its button is pressed leaves the button in its place, and the press answers once", async () => {
+    // guards: the follow goes on under a press on the card, so the button keeps its screen y within 1px and the release is on it.
+    test.setTimeout(150_000);
+    const env = await extensionSetup({ debugMode: "overlay" });
+    try {
+        const frame = await openOverlayFrame(env.page);
+        await openSidebarRun(frame, "change the title");
+        env.release();
+        const SEL = ".astep-approve:not(.task-ask-card):not(.closing) .appr-row .appr-btn.yes";
+        await frame.locator(SEL).waitFor({ timeout: 20_000 });
+        await waitLive(frame, SEL, 20_000);
+        await frames(frame, 4);
+        const box = await frame.locator(SEL).boundingBox();
+        await env.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await env.page.mouse.down();
+        const grew = await frame.evaluate(() => {
+            const view = document.querySelector(".view"), was = view.scrollHeight;
+            view.firstElementChild.style.paddingTop = "80px";
+            return view.scrollHeight - was;
+        });
+        expect(grew, "the transcript grew above the card").toBeGreaterThan(40);
+        await frames(frame, 4);
+        const after = await frame.locator(SEL).boundingBox();
+        expect(Math.abs(after.y - box.y), "the pressed button kept its place").toBeLessThanOrEqual(1);
+        await env.page.mouse.up();
+        await expect.poll(() => env.page.title(), { timeout: 20_000, message: "the press answered the card" }).toBe("hold");
+        await expect.poll(() => env.fake.calls().length, { timeout: 20_000 }).toBe(2);
+        await expect.poll(() => env.ext.sw.evaluate((h) => globalThis.__mlRunStateForTest().controllers.includes(h), env.hash), { timeout: 20_000, message: "the run settled" }).toBe(false);
+    } finally { await env.close(); }
+});
+
 // --- row 8: the DevTools panel ---
 
 test("row 8: on the DevTools panel the waiting card is drawn held, a trusted CDP press inside the hold runs nothing, and after the hold one press answers once", async () => {

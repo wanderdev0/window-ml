@@ -1309,6 +1309,43 @@ test("the pointer chip joins the footer line when there is one, and keeps its ow
     await page.close();
 });
 
+test("at a phone's width the pointer chip lies on no part of a cold start's run time @mobile", async () => {
+    const hash = "f0110415", key = `laptop:${hash}`;
+    const { page, errors } = await open(PHONE, "", { "view.groupAll": false }, true);
+    await page.evaluate(([k, h]) => globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Cold start" }), [key, hash]);
+    const emit = (e) => page.evaluate(([k, h, ev]) => globalThis.__chatFake.emit(k, { id: h, ts: Date.now(), save: true, session: { hash: h, turn: 0 }, ...ev }), [key, hash, e]);
+    await emit({ kind: "agent", task: "Cold start", model: "fake", maxSteps: 10 });
+    await emit({ kind: "agent-step", step: 1, seq: 1, tool: "python_exec", token: "c15a59e", arguments: { code: "1" }, result: "1", toolMs: 5500, remoteMs: { durationMs: 30, bootMs: 3900 }, renderIn: { type: "python-in", mode: "script", code: "1" }, renderOut: { type: "python-out", value: "1" } });
+    await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+    await page.locator(".astreak-head, .astep-head").first().waitFor();
+    for (const head of await page.locator(".astreak:not(.open) > .astreak-head").all()) await head.click();
+    const step = page.locator('.astep.tool[data-astep-seq="1"]');
+    if (!/\bopen\b/.test(await step.getAttribute("class"))) await step.locator(".astep-head").click();
+    await expect(step.locator(".astep-token .tok-chip")).toBeVisible();
+    // Each drawn box of the line's words: clear of the chip, and itself what is drawn at its middle.
+    const bad = () => step.evaluate((s) => {
+        const line = s.querySelector(".r-ranfor");
+        line.scrollIntoView({ block: "center" });
+        const range = document.createRange(), walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT), hit = [];
+        const at = s.querySelector(".astep-token .tok-chip").getBoundingClientRect();
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+            if (!n.textContent.trim()) continue;
+            range.selectNodeContents(n);
+            for (const r of range.getClientRects()) {
+                if (r.left < at.right && r.right > at.left && r.top < at.bottom && r.bottom > at.top) hit.push(`under the chip: ${n.textContent}`);
+                if (!line.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) hit.push(`not drawn: ${n.textContent}`);
+            }
+        }
+        return hit;
+    });
+    for (const width of [390, 340]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect.poll(bad, { message: `${width}px` }).toEqual([]);
+    }
+    expect(errors).toEqual([]);
+    await page.context().close();
+});
+
 test("desktop: a picker inside a dialog opens against its own pill, not somewhere else on the page", async () => {
     // The pickers place their popovers in VIEWPORT coordinates (position: fixed). Any ancestor with a transform —
     // including the identity one an `animation-fill-mode: both` leaves behind after a dialog's entrance — becomes
@@ -8609,6 +8646,100 @@ test("the start page's No tab tip: a second Enter closes it, a click keeps the t
     await page.close();
 });
 
+// --- the phone layout: equal margins beside a reserved scrollbar, 44px tap areas, the code sample ---
+
+// A headless browser hides scrollbars, so one with a bar that takes room is launched for the margins.
+test("the sheet pages keep equal margins beside the scrollbar's room, scrolling or not @mobile", async () => {
+    const barred = await chromium.launch({ channel: "chromium", ignoreDefaultArgs: ["--hide-scrollbars"] });
+    try {
+        for (const [vp, bar] of [[PHONE, true], [DESKTOP, true], [PHONE, false]]) {
+            const page = await barred.newPage({ viewport: vp });
+            await page.goto(server.url);
+            await page.locator(".chat").waitFor();
+            // A bar that takes no room, as an overlay scrollbar and the native app's (chat.css) are.
+            if (!bar) await page.addStyleTag({ content: ".view::-webkit-scrollbar { width: 0 !important; }" });
+            let bothSides = 0;
+            for (const hash of ["#/settings/page", "#/tasks", "#/search", "#/attention"]) {
+                // These two are long enough to scroll in the short window; the other two are measured whether or not they do.
+                const fills = hash === "#/settings/page" || hash === "#/tasks";
+                await page.evaluate((h) => { location.hash = h; }, hash);
+                await page.setViewportSize(vp);
+                const col = page.locator(".chat-sheet-scroll > .chat-sheet-col");
+                await expect(col).toHaveCount(1);
+                await col.waitFor();
+                const measure = () => col.evaluate((c) => {
+                    const v = c.parentElement, a = v.getBoundingClientRect(), b = c.getBoundingClientRect();
+                    return { left: b.left - a.left, right: a.right - b.right, bar: v.offsetWidth - v.clientWidth, scrolls: v.scrollHeight > v.clientHeight };
+                });
+                const seen = [];
+                // Very tall, nothing to scroll; very short, something to scroll.
+                for (const height of [4000, 320]) {
+                    await page.setViewportSize({ width: vp.width, height });
+                    if (fills) await expect.poll(async () => (await measure()).scrolls).toBe(height === 320);
+                    const m = await measure();
+                    const at = `${hash} at ${vp.width}x${height}, ${bar ? "a bar with a width" : "no room for a bar"}: ${JSON.stringify(m)}`;
+                    expect(m.bar > 0, at).toBe(bar);
+                    expect(Math.abs(m.left - m.right), at).toBeLessThan(0.6);
+                    seen.push(m.left);
+                    bothSides = m.bar;
+                }
+                expect(Math.abs(seen[0] - seen[1]), `${hash}: nothing shifts when it starts to scroll: ${seen}`).toBeLessThan(0.6);
+            }
+            // The transcript is no sheet: it keeps the one side every view does (sidebar.css `.view`), not a second.
+            await page.setViewportSize({ width: vp.width, height: 4000 });
+            await page.evaluate((id) => { location.hash = `#/s/${encodeURIComponent(id)}`; }, WAITING);
+            const transcript = page.locator(".chat-transcript");
+            await transcript.waitFor();
+            await expect.poll(() => transcript.evaluate((v) => ({ gutter: v.offsetWidth - v.clientWidth, scrolls: v.scrollHeight > v.clientHeight }))).toEqual({ gutter: bothSides / 2, scrolls: false });
+            await page.close();
+        }
+    } finally { await barred.close(); }
+});
+
+test("the session info dialog's X, copy and tabs take a 44px tap on touch, drawn as they are @mobile", async () => {
+    const drawn = {};
+    for (const touch of [false, true]) {
+        const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(WAITING)}/summary/summary`, null, touch);
+        await page.locator(".sum-page").waitFor();
+        const targets = page.locator(".sum-close, .sum-hash .icon-btn, .sum-tab");
+        const count = await targets.count();
+        expect(count).toBeGreaterThan(3);
+        drawn[touch] = await targets.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }));
+        for (let i = 0; i < count; i++) {
+            const probe = await targets.nth(i).evaluate((e) => {
+                e.scrollIntoView({ block: "nearest", inline: "center" });
+                const r = e.getBoundingClientRect(), cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+                // The control's 44px tall area, 44px wide too: every point of it must answer with the control itself.
+                const at = (dx, dy) => e.contains(document.elementFromPoint(cx + dx, cy + dy));
+                const w = 21.5;
+                const span = e.classList.contains("sum-tab")
+                    // A tab grows upward only (the strip clips below its line), so its 44px end at its own bottom edge.
+                    ? [[-w, r.bottom - cy - 43.5], [w, r.bottom - cy - 43.5], [-w, r.bottom - cy - 0.5], [w, r.bottom - cy - 0.5]]
+                    // The copy button grows mostly upward, clear of the tabs under it.
+                    : e.closest(".sum-hash")
+                        ? [[-21.5, -25.5], [21.5, -25.5], [-21.5, 17], [21.5, 17]]
+                        : [[-21.5, -21.5], [21.5, -21.5], [-21.5, 21.5], [21.5, 21.5]];
+                return { name: e.getAttribute("aria-label") || e.textContent, own: span.map(([x, y]) => at(x, y)) };
+            });
+            const at = `${probe.name}, ${touch ? "touch" : "mouse"}: ${probe.own}`;
+            if (touch) expect(probe.own, at).toEqual([true, true, true, true]);
+            else expect(probe.own.every(Boolean), at).toBe(false);
+        }
+        expect(errors).toEqual([]);
+        await page.context().close();
+    }
+    expect(drawn[true], "the drawn sizes are a mouse's").toEqual(drawn[false]);
+});
+
+test("the Code size sample is padded on every side as the other code blocks are", async () => {
+    const { page } = await open(PHONE, "#/settings/page");
+    const sample = page.locator(".chat-set-sample");
+    await sample.waitFor();
+    const pad = await sample.evaluate((e) => { const s = getComputedStyle(e); return { sides: [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft].map(parseFloat), em: parseFloat(s.fontSize) }; });
+    for (const side of pad.sides) expect(side, JSON.stringify(pad)).toBeCloseTo(0.75 * pad.em, 1);
+    await page.close();
+});
+
 // --- THE LINE-NUMBER GUTTER UNDER A SIDEWAYS SCROLL: the number cell covers the code that passes beneath it ---
 /**
  * Scroll a numbered block sideways as far as `left` says and report what its first rows' number cells look like.
@@ -8811,6 +8942,58 @@ test("a runtime restart that lost the person's answer brings the answers of the 
     expect((await commands(page)).filter((c) => c.type === "approval.answer").length, "and the second press is sent").toBe(2);
     expect(errors).toEqual([]);
     await page.close();
+});
+
+// --- the line under the composer at a narrow width ---
+
+/** A chat whose counts are long, open under a mouse at `vp`: the page, its errors and the line under its composer. */
+async function longCounts(vp) {
+    const hash = "f0110413", key = `laptop:${hash}`;
+    const { page, errors } = await open(vp);
+    await page.evaluate(([k, h]) => globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash: h }, kind: "chat", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Long count" }), [key, hash]);
+    const emit = (e) => page.evaluate(([k, h, ev]) => globalThis.__chatFake.emit(k, { id: `${h}-0`, ts: Date.now(), save: true, session: { hash: h, turn: 0 }, ...ev }), [key, hash, e]);
+    await emit({ kind: "chat", streaming: false, request: { model: "a-cloud-model", extend: null, messages: [{ role: "user", content: "hello" }], images: null, toolIds: null, schema: false, think: null, maxTokens: null }, config: { system: null, model: "a-cloud-model", think: null, schema: false, toolIds: null, maxTokens: null, save: true } });
+    await emit({ kind: "chat-result", model: "a-cloud-model", content: "hi", extend: null, reasoning: null, sources: null, structured: false, usage: { promptTokens: 1180000, completionTokens: 30000, totalTokens: 1210000 } });
+    await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+    const foot = page.locator(".composer-foot");
+    await expect(foot.locator(".usage-total")).toContainText("tok");
+    return { page, errors, foot };
+}
+
+test("a phone-wide composer draws no keyboard hint, counts stay on one line, and a wide composer keeps the hint whole", async () => {
+    for (const vp of [PHONE, { width: 761, height: 800 }, { width: 1100, height: 800 }]) {
+        // A mouse throughout: a touch screen's phone layout drops the hint by itself.
+        const { page, errors, foot } = await longCounts(vp);
+        // The counts one line high: a count broken in two makes its group twice this.
+        const tall = () => foot.locator(".run-stats, .usage-gauge").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)).filter((h) => h > 24));
+        const at = `${vp.width}px`;
+        await expect(foot.locator(".run-stats, .usage-gauge")).toHaveCount(2);
+        await expect.poll(tall, { message: at }).toEqual([]);
+        const hint = foot.locator(".chint");
+        if (vp.width === 1100) {
+            await expect(hint).toBeVisible();
+            expect(await hint.evaluate((e) => e.scrollWidth - e.clientWidth), `${at}: the whole hint`).toBeLessThanOrEqual(0);
+        } else if (vp === PHONE) await expect(hint, at).toBeHidden();
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("the send hint is drawn whole or not at all, beside long counts", async () => {
+    for (const [width, want] of [[761, "not drawn"], [1100, "whole"]]) {
+        const { page, errors, foot } = await longCounts({ width, height: 800 });
+        // The words against their own box: inside it, or wholly under it, where the box clips them away.
+        const drawn = () => foot.locator(".chint").evaluate((hint) => {
+            const box = hint.getBoundingClientRect(), range = document.createRange();
+            range.selectNodeContents(hint);
+            const words = range.getBoundingClientRect();
+            if (!box.width || words.top >= box.bottom - 0.5) return "not drawn";
+            return words.left >= box.left - 0.5 && words.right <= box.right + 0.5 && words.bottom <= box.bottom + 0.5 ? "whole" : "cut";
+        });
+        await expect.poll(drawn, { message: `${width}px` }).toBe(want);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
 });
 
 // --- an answer the runtime refused after it was sent ---

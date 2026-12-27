@@ -1,4 +1,5 @@
-// SETTINGS ON THE CHAT PAGE, MEASURED: the site rows' layout, and the policy and hiding-rule dialogs under real input.
+// SETTINGS, MEASURED: the site rows' layout and the policy and hiding-rule dialogs on the chat page, and the remove
+// button's size in the panel's app.
 // What opens a dialog and what it draws are tests/settings-policy-dialog.test.mjs; here is only what jsdom has no layout
 // or input for.
 import { test, expect } from "./fake-log-fixture.mjs";
@@ -300,3 +301,192 @@ test("real input: a held Enter and a press begun before the dialog drew add noth
         await expect.poll(stored).toBe(1);
     } finally { await ext.close(); }
 });
+
+// --- the remove button (.perm-x) under a finger, in the panel's and the overlay's app ---
+
+const ORIGINS = ["https://a.co", "https://b.co", "https://a.test", "https://b.test", "https://c.test", "https://d.test", "https://alpha.example.com", "https://bravo.example.org", "https://charlie-reporting.example.net", "https://delta.example", "https://echo.example.com", "https://foxtrot-internal.example.org"];
+/** Each list that has a remove button, by the selector of its buttons. */
+const LISTS = {
+    "allowed sites": ".perm-row .perm-x",
+    "can see window.ml": ".perm-chip[data-visible] .perm-x",
+    "denied": '.perm-chip .perm-x[aria-label^="Stop denying"]',
+    "site access": '.perm-chip .perm-x[aria-label^="Revoke "][title]',
+    "self-approving": '.perm-chip .perm-x[aria-label^="Remove "]',
+    "policies": '.pol-row .perm-x[aria-label^="Remove policy"]',
+    "hiding rules": '.pol-row .perm-x[aria-label^="Remove hiding"]',
+    "manifests": ".man-row .perm-x",
+    "libraries": ".lib-row .perm-x",
+    "secrets": ".secrets-row .perm-x",
+};
+const CHIP_LISTS = ["can see window.ml", "denied", "site access", "self-approving"];
+
+/** The extension with something in every such list, and the app's page (sidebar.html, or the chat page) open on Settings.
+ *  Host grants, manifests and libraries cannot be made from here (a browser prompt, a process host, an approved card),
+ *  so the page is answered for them. */
+async function openLists(args, size, chat = false) {
+    const ext = await launchExtension({ args });
+    await configureExtension(ext.sw, { chatUrl: "http://127.0.0.1:1/", apiKey: "", apiFormat: "openai", model: "m" });
+    const page = await ext.context.newPage();
+    await page.setViewportSize(size);
+    await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" });
+    await page.goto(`chrome-extension://${ext.extensionId}/popup.html`);
+    await page.evaluate(async (o) => {
+        const send = (type, payload) => chrome.runtime.sendMessage({ type, payload });
+        const site = (edit) => send("SITE_ACCESS", { edit });
+        for (const origin of o.slice(0, 2)) await site({ op: "allow", origin, scope: "always" });
+        for (const origin of o) {
+            await site({ op: "visible", origin: origin.replace("://", "://see."), on: true });
+            await site({ op: "deny", origin: origin.replace("://", "://no.") });
+            await site({ op: "selfApprove", origin: origin.replace("://", "://own."), on: true });
+        }
+        for (const label of ["Block tracking pages", "Ask before the billing pages"]) await send("POLICIES", { op: "add", consumer: "fetch", effect: "deny", label, source: '(c) => c.kind === "page"' });
+        for (const source of ["/files/agent/private", "/files/agent/example/*.log"]) await send("POLICIES", { op: "addFiles", effect: "hide", source });
+        for (const name of ["EXAMPLE_TOKEN", "EXAMPLE_PASSWORD"]) await send("SECRET_REGISTRY", { op: "add", name, value: `${name}-not-a-real-value` });
+    }, ORIGINS);
+    await page.addInitScript((hosts) => {
+        const manifest = (id, program) => ({ id, scope: "global", manifest: { program, version: { range: "*", args: [], pattern: "" }, command: { effects: ["read"], paths: "operands", flags: {} } }, origin: "person", created: 1760000000000, pin: { path: `/usr/bin/${program}`, fingerprint: "1:2:3:4", inRoot: false } });
+        const library = (id, module) => ({ id, module, path: `/home/example/${module}.py`, root: "/home/example", sha256: "a".repeat(64), source: "SCALE = 2\n", names: [{ name: "SCALE", kind: "constant", signature: "" }], origin: "proposed", created: 1760000000000 });
+        const answers = { MANIFESTS: { global: [manifest("m1", "mytool"), manifest("m2", "othertool")], workspace: [], shipped: ["cat"] }, LIBRARIES: { libraries: [library("l1", "stats_lib"), library("l2", "text_lib")] } };
+        const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+        chrome.runtime.sendMessage = (...a) => {
+            const data = answers[a[0]?.type];
+            if (!data) return send(...a);
+            a[a.length - 1]({ data });
+        };
+        chrome.permissions.getAll = (cb) => cb({ origins: hosts.map((h) => `${h}/*`) });
+    }, ORIGINS);
+    await page.goto(`chrome-extension://${ext.extensionId}/${chat ? "chat.html#/settings/extension" : "sidebar.html"}`);
+    if (!chat) await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.locator(".settings .set-search").waitFor();
+    return { ext, page };
+}
+
+/** Bring every list's section into the document and open it, tab by tab, and run `each` on the tab while it is drawn. */
+async function onEachTab(page, each) {
+    const tabs = page.locator(".settings [role=tab]");
+    const names = await tabs.count() ? ["Permissions", "Advanced"] : [null];
+    for (const name of names) {
+        if (name) await tabs.filter({ hasText: name }).click();
+        if (name !== "Advanced") await expect(page.locator(".perm-row")).toHaveCount(ORIGINS.length + 2);
+        if (name !== "Permissions") await expect(page.locator(".lib-row")).toHaveCount(2);
+        await page.evaluate(() => { for (const d of document.querySelectorAll("details.set-section")) d.open = true; });
+        await each(name);
+    }
+}
+
+/** Every remove button drawn: its list, its box, the area that takes its press (the box, or the `::before` reaching past
+ *  it), what that area runs into (another control or its press area, another chip), how many points across its 40px, around its
+ *  middle press something else, and on a chip the chip's size, its line and the gap drawn between its text and the x. */
+const measureRemoves = (page) => page.evaluate((lists) => {
+    const hit = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+    const area = (e) => {
+        const r = e.getBoundingClientRect(), before = getComputedStyle(e, "::before");
+        const out = (side) => (e.matches(".perm-x") && before.content !== "none" ? Math.max(0, -parseFloat(before[side]) || 0) : 0);
+        return { left: r.left - out("left"), right: r.right + out("right"), top: r.top - out("top"), bottom: r.bottom + out("bottom") };
+    };
+    const inked = (e) => { const range = document.createRange(); range.selectNodeContents(e); return range.getBoundingClientRect(); };
+    const others = [...document.querySelectorAll(".settings button, .settings input, .settings select, .settings textarea, .settings summary, .settings a, .perm-chip")]
+        .filter((e) => e.getClientRects().length);
+    const found = [];
+    let sideways = 0;
+    for (const [list, selector] of Object.entries(lists)) {
+        for (const x of document.querySelectorAll(selector)) {
+            if (!x.getClientRects().length) continue;
+            x.scrollIntoView({ block: "center" });
+            const r = x.getBoundingClientRect(), press = area(x), chip = x.closest(".perm-chip");
+            const overlaps = others.filter((o) => o !== x && !o.contains(x) && hit(press, area(o)))
+                .map((o) => o.getAttribute("aria-label") || `${o.tagName}.${o.className} ${o.textContent.slice(0, 30)}`);
+            const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+            // A row's button is round, so only a chip's area is asked for its corners. The points stop 1px inside the 40px: the
+            // edge itself is where the next area starts.
+            const points = [[0, 0], [-19, 0], [19, 0], [0, -19], [0, 19], ...(chip ? [[-19, -19], [19, -19], [-19, 19], [19, 19]] : [])];
+            const missed = points.filter(([dx, dy]) => document.elementFromPoint(cx + dx, cy + dy) !== x).length;
+            for (let e = x.parentElement; e; e = e.parentElement) if (/auto|scroll/.test(getComputedStyle(e).overflowX)) sideways = Math.max(sideways, e.scrollWidth - e.clientWidth);
+            found.push({
+                list, name: x.getAttribute("aria-label"), width: r.width, height: r.height,
+                areaWidth: press.right - press.left, areaHeight: press.bottom - press.top, overlaps, missed,
+                chip: chip ? chip.getBoundingClientRect().height : null, chipWidth: chip ? chip.getBoundingClientRect().width : null,
+                top: chip ? chip.offsetTop : null, gap: chip ? inked(x).left - inked(chip.querySelector(".perm-host")).right : null,
+            });
+        }
+    }
+    return { found, overflow: Math.max(sideways, document.scrollingElement.scrollWidth - innerWidth) };
+}, LISTS);
+
+/** The measurements of both tabs together. */
+async function removes(page) {
+    const found = [];
+    await onEachTab(page, async () => {
+        const m = await measureRemoves(page);
+        expect(m.overflow).toBeLessThanOrEqual(0);
+        found.push(...m.found);
+    });
+    return found;
+}
+
+for (const width of [390, 1100]) {
+    test(`touch, ${width}px: every list's remove button takes a press over 40px and runs into nothing`, async () => {
+        const { ext, page } = await openLists(TOUCH, { width, height: 844 });
+        try {
+            const found = await removes(page);
+            expect([...new Set(found.map((f) => f.list))].sort()).toEqual(Object.keys(LISTS).sort());
+            for (const f of found) {
+                expect.soft(Math.min(f.areaWidth, f.areaHeight), `${f.name}: ${f.areaWidth} x ${f.areaHeight}`).toBeGreaterThanOrEqual(39.5);
+                expect.soft(f.overlaps, `${f.name}: what its area covers`).toEqual([]);
+                expect.soft(f.missed, `${f.name}: points of 40px that press something else`).toBe(0);
+            }
+            // The chips under test wrap, and at the wider size also stand side by side.
+            for (const list of CHIP_LISTS) {
+                const chips = found.filter((f) => f.list === list), lines = new Set(chips.map((f) => f.top)).size;
+                expect(lines, `${list}: the chips wrap`).toBeGreaterThan(1);
+                if (width === 1100) expect(lines, `${list}: some chips share a line`).toBeLessThan(chips.length);
+                for (const f of chips) expect.soft(f.chip, `${list}: a chip's height`).toBeLessThanOrEqual(32.5);
+            }
+        } finally { await ext.close(); }
+    });
+}
+
+test("touch, 390px: a chip is drawn about as wide as under a mouse, with its x close to the text", async () => {
+    const chipsOf = async (args) => {
+        const { ext, page } = await openLists(args, { width: 390, height: 844 });
+        try { return (await removes(page)).filter((f) => CHIP_LISTS.includes(f.list)); } finally { await ext.close(); }
+    };
+    const mouse = await chipsOf([]), touch = await chipsOf(TOUCH);
+    expect(touch.map((f) => f.name)).toEqual(mouse.map((f) => f.name));
+    for (const [i, f] of touch.entries()) {
+        expect.soft(f.chipWidth - mouse[i].chipWidth, `${f.name}: wider than under a mouse`).toBeLessThanOrEqual(6);
+        expect.soft(f.gap, `${f.name}: between the text and the x`).toBeLessThanOrEqual(8.5);
+    }
+    // The same chips share each line as under a mouse, two short names among them.
+    const lines = (found) => CHIP_LISTS.map((list) => {
+        const chips = found.filter((f) => f.list === list);
+        return chips.map((f, i) => i > 0 && f.top === chips[i - 1].top);
+    });
+    expect(lines(touch)).toEqual(lines(mouse));
+    const short = ["Revoke a.co", "Revoke b.co"].map((name) => touch.find((f) => f.name === name));
+    expect(short[1].top, "a.co and b.co stand side by side").toBe(short[0].top);
+});
+
+test("mouse: every list's remove button is 18 x 18", async () => {
+    const { ext, page } = await openLists([], { width: 390, height: 844 });
+    try {
+        for (const f of await removes(page)) expect.soft([f.width, f.height], f.list).toEqual([18, 18]);
+    } finally { await ext.close(); }
+});
+
+// The chat page sizes these buttons itself (chat.css), over the same stylesheet.
+for (const [pointer, args, side] of [["touch", TOUCH, 44], ["mouse", [], 32]]) {
+    test(`chat page, ${pointer}: the remove buttons are ${side}px and the chips keep their own padding`, async () => {
+        const { ext, page } = await openLists(args, { width: 390, height: 844 }, true);
+        try {
+            const found = await removes(page);
+            expect([...new Set(found.map((f) => f.list))].sort()).toEqual(Object.keys(LISTS).sort());
+            for (const f of found) expect.soft([f.width, f.height], f.list).toEqual([side, side]);
+            const chips = new Set();
+            await onEachTab(page, async () => {
+                for (const s of await page.evaluate(() => [...document.querySelectorAll(".perm-chip")].filter((c) => c.getClientRects().length).map((c) => getComputedStyle(c).padding))) chips.add(s);
+            });
+            expect([...chips]).toEqual(["3px 4px 3px 10px"]);
+        } finally { await ext.close(); }
+    });
+}

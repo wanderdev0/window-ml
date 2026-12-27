@@ -1006,10 +1006,14 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .py-env .test-btn { align-self: auto; margin: 8px 4px; }
 .py-env-ok { color: var(--fg-dim); font: 0.85em var(--mono); }
 .py-env-err { color: var(--err); font-size: 0.85em; }
-.test-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; }
-.test-row { display: flex; align-items: center; gap: 7px; font-size: 0.92em; min-width: 0; position: relative; }
+/* Two roles to a line. Each row takes the grid's own tracks (mark, name of the role, model), so the models of a column
+   start at one x, past its longest role name. The margin widens the gap between the two columns to 16px. */
+.test-grid { display: grid; grid-template-columns: repeat(2, auto max-content minmax(0, 1fr)); gap: 6px 7px; }
+/* One role of the model status card: its pass mark, the role's name and the model's, in the card's columns. */
+.test-row { display: grid; grid-column: span 3; grid-template-columns: subgrid; align-items: center; font-size: 0.92em; min-width: 0; position: relative; }
+.test-row:nth-child(2n) { margin-left: 9px; }
 
-.test-row .role { color: var(--fg-dim); min-width: 62px; flex: 0 0 auto; }
+.test-row .role { color: var(--fg-dim); }
 .test-row .name { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .test-ic { width: 14px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; }
 .test-ic.ok { color: var(--ok); } .test-ic.err { color: var(--err); font-weight: 700; }
@@ -3071,6 +3075,15 @@ html[data-surface="card"] ::-webkit-scrollbar-thumb:hover { background: var(--pa
 /* the APPROVAL footer stacks (an optional grant note above the button row); the composer footer stays a row. */
 .card-foot-appr { flex-direction: column; }
 .card-foot-row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+/* The line in a waiting approval card's header naming the shortcut that brings the keyboard to it: one line, however long the key's name. */
+/* With too little room for the title, the words after the key drop to a second line, which is not drawn: the key stays whole. */
+.appr-keys { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 1em .3em; flex: 0 1000000 auto; min-width: min-content; height: 17px; overflow: hidden; color: var(--fg-dim); font-size: .84em; white-space: nowrap; }
+.appr-keys > .kb { line-height: 11px; }
+.appr-keys > span { line-height: 17px; }
+/* A key's hint on an answer button, kept in its place while the key does not work, so that no answer moves. */
+.appr-btn .kb.off { visibility: hidden; }
+/* What a screen reader is told when an approval card appears: read, never seen. */
+.appr-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .card-foot .appr-btn { padding: 6px 18px; font-size: 1em; }
 /* 3-button approval footer (Deny · Approve · Keep): tighten padding so all three — WITH their kbd hints —
    fit ONE line in the card. */
@@ -3641,11 +3654,22 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* A stored entry's chips, together under its name. */
 .row-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
 /* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
-.secrets-row .row-actions .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn, .warn-card .test-btn { background: var(--bg); border: 1px solid var(--border); }
-.secrets-row .row-actions .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover, .warn-card .test-btn:hover { background: var(--panel); }
-/* A stored secret's remove x under a finger: 40px to press, a larger mark. The margins give the row back what the box adds. */
+.secrets-row .row-actions .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn, .warn-card .test-btn, .req-row .test-btn, .req-confirm .test-btn { background: var(--bg); border: 1px solid var(--border); }
+.secrets-row .row-actions .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover, .warn-card .test-btn:hover, .req-row .test-btn:hover, .req-confirm .test-btn:hover { background: var(--panel); }
+/* A remove x under a finger: 40px to press, a larger mark. The margins give the row back what the box adds. */
 @media (hover: none), (pointer: coarse) {
-    .secrets-row .perm-x { width: 40px; height: 40px; margin: -8px -4px -8px 0; font-size: 15px; }
+    .perm-x { flex: none; width: 40px; height: 40px; margin: -8px -4px -8px 0; font-size: 15px; }
+    /* A site's x stays level with its address's first line, and clear of the dropdown under it. */
+    .perm-top .perm-x { margin-block: -4px; }
+    .perm-top:where(:not(.chat-settings-body *)) { margin-bottom: 4px; }
+    /* A chip is drawn close: the button stays the 18px circle the hover fill and focus ring are drawn on, and its 40px
+       press area (`::before`) lies over the end of the text, which does nothing when pressed, and into the space around
+       the chip. 32px chips with 8px between lines and 6px between chips keep two areas from crossing. The chat page sizes
+       its own chips. */
+    .perm-list:has(> .perm-chip > .perm-x) { row-gap: 8px; }
+    .perm-chip:has(> .perm-x):where(:not(.chat-settings-body *)) { padding-block: 6px; }
+    .perm-chip > .perm-x:where(:not(.chat-settings-body *)) { position: relative; width: 18px; height: 18px; margin: 0; }
+    .perm-chip > .perm-x:where(:not(.chat-settings-body *))::before { content: ""; position: absolute; inset: -11px; }
 }
 /* A stored secret's one-line row: the name's first line is padded to the height of the button box beside it (--btn-box), so
    the two are level and the name sits in the middle of the row, and a name that wraps keeps its own line spacing. The `code`
@@ -3667,6 +3691,14 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* A second, quieter block of a warning card. */
 .warn-note { color: var(--fg-dim); }
 .warn-card .pol-actions { margin-top: 6px; }
+/* The toast's slot (toast.tsx): a row of no height above a view's composer, which the note stands on. */
+.toast-slot { position: relative; flex: 0 0 0; height: 0; z-index: 2147481000; }
+/* The toast's clipping box, whose height is animated as it opens and collapses. In a slot it grows up from the row. */
+.toast-box { overflow: hidden; pointer-events: none; }
+.toast-slot > .toast-box { position: absolute; left: 0; right: 0; bottom: 0; }
+/* The toast's place in its box: the margin is inside the box and holds the shadow. */
+.toast { max-width: 34em; margin: 8px auto; padding: 0 8px; pointer-events: auto; }
+.toast .chat-notice { animation: none; box-shadow: 0 4px 14px rgb(0 0 0 / .18); }
 /* The chips of a stored entry's row, one shape: what it does (`.pol-effect`, in its tone) and facts about it (`.pol-tag`). */
 .pol-effect, .pol-tag { font-size: 0.8em; line-height: 1.5; padding: 0 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg-dim) 40%, transparent); }
 /* The chip saying whether a policy allows or refuses ("allows" / "asks" / "refuses"). */
@@ -3737,7 +3769,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-add { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 /* The room under such a form. */
 .pol-add { margin-bottom: 10px; }
-.pol-add select { align-self: flex-start; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
+.pol-add select { align-self: flex-start; max-width: 100%; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
 /* One session's run policies, under its hash. */
 .pol-run { margin-top: 8px; }
 /* The one-time notice that the self-approval list moved from hosts to origins, with its Dismiss. */
@@ -4009,6 +4041,10 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 .appr-btn.held { opacity: 0.45; cursor: default; }
 /* Held for a moment (answer-hold.ts): lighter than an answer that waits for something, and the dimming's own start. */
 .appr-btn.held.hold { opacity: 0.6; }
+/* A split Deny is dimmed as one control, by its wrapper, so the outline and the divider dim with the words. */
+.appr-deny-wrap:has(> .held) { opacity: 0.45; }
+.appr-deny-wrap:has(> .hold) { opacity: 0.6; }
+.appr-deny-wrap > .appr-btn.held { opacity: 1; }
 /* The deck's foot: one line per card that left without an answer, so its count never changes unexplained. */
 .task-ask-deck-foot { color: var(--fg-dim); font-size: 0.84em; }
 /* The deck's screen-reader announcement of an arrival: read, never seen. */
@@ -4422,6 +4458,8 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
    handed (named `<bundle>__<fn>`), not the bundle. */
 .srv-fn { margin-left: 10px; gap: 6px; }
 .srv-fn code { color: var(--fg); }
+/* A function's name, with its description under it, beside the function's switch. */
+.srv-fn-text { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; overflow-wrap: anywhere; }
 .srv-fn .hint { min-width: 0; overflow-wrap: anywhere; }
 
 /* A fixed slot, so "playing" and "paused" are the same width and the button does not move under the cursor
@@ -5013,6 +5051,8 @@ pre.code.dlines > code.hljs { display: block; }
 .stor-toolrow > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stor-toolbar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
 .stor-toolbar > span { display: block; height: 100%; background: var(--warn); }
+/* A largest session has no bar, so its title takes the bar's column too. */
+.stor-largest .stor-toolrow > :first-child { grid-column: span 2; }
 /* A largest session you can OPEN (when the surface can open one): a button spanning its row, its cells still on the
    list's grid through `subgrid`, so the size column lines up with the plain rows and the button has a box to hover,
    focus and click — a `display: contents` button has none. */
@@ -5553,18 +5593,29 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* `.sum-tabs`: the summary page's tab strip; on a narrow card it scrolls sideways and never wraps. A box that
    scrolls has no minimum height in a flex column, so `flex-shrink: 0` keeps a long page from squashing it. */
 .sum-tabs { display: flex; flex-shrink: 0; overflow-x: auto; gap: 4px; margin: 8px 0 4px; border-bottom: 1px solid var(--border); }
-/* The strip fades at an edge it can still be scrolled toward (`fade-edges.ts` marks it), or a strip that ends between two
+/* The strip, and the Settings sheet's row of tabs, fade at an edge it can still be scrolled toward (`fade-edges.ts` marks it), or a strip that ends between two
    tabs says nothing about the ones past it. A MASK, so it needs no colour of the card behind it, takes no click and
    no height. */
-.sum-tabs.more-left, .sum-tabs.more-right { --fade-l: 0px; --fade-r: 0px;
+.sum-tabs.more-left, .sum-tabs.more-right, .chat-set-tabs.more-left, .chat-set-tabs.more-right { --fade-l: 0px; --fade-r: 0px;
     -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
     mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent); }
-.sum-tabs.more-left { --fade-l: 40px; }
-.sum-tabs.more-right { --fade-r: 40px; }
+.sum-tabs.more-left, .chat-set-tabs.more-left { --fade-l: 40px; }
+.sum-tabs.more-right, .chat-set-tabs.more-right { --fade-r: 40px; }
 /* `.sum-tab`: one tab in the summary page's strip; `.on` marks the open one. */
 .sum-tab { flex: 0 0 auto; white-space: nowrap; padding: 6px 10px; border: none; border-bottom: 2px solid transparent; background: none; color: var(--fg-dim); font: inherit; cursor: pointer; }
 .sum-tab:hover, .sum-tab:focus-visible { color: var(--fg); outline: none; }
 .sum-tab.on { color: var(--fg); border-bottom-color: var(--fg); }
+/* Under a finger the dialog's X, its copy button and its tabs take taps in a 44px area, drawn as they are. The X grows
+   6px every way; the copy button mostly upward, clear of the tabs; a tab upward into the strip's own padding, since the
+   strip scrolls and clips what reaches outside it. */
+@media (pointer: coarse) {
+    .sum-close, .sum-hash .icon-btn, .sum-tab { position: relative; }
+    .sum-close::before, .sum-hash .icon-btn::before, .sum-tab::before { content: ""; position: absolute; }
+    .sum-close::before { inset: -6px; }
+    .sum-hash .icon-btn::before { inset: -14px -10px -6px; }
+    .sum-tabs { margin-top: 1px; padding-top: 7px; }
+    .sum-tab::before { inset: -7px 0 0; }
+}
 /* `.sum-panel`: the open tab's body on the summary page, held at a height so switching tabs does not jump the card. */
 .sum-panel { min-height: 120px; }
 /* `.sum-access`: the summary page's Access tab (session-access.tsx): a session's rules, one `.pol-row` each, one under another. */
@@ -5633,6 +5684,9 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; line-height: 1.5; }
 /* What a background task runs, model-written, cut to one line; whole in its tip and while the row is open. */
 .task-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The summary where it opens its step: the same text, underlined under the pointer. */
+.task-go { max-width: 100%; align-self: flex-start; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+.task-go:hover { text-decoration: underline; text-underline-offset: 2px; }
 /* A task row with its detail open shows the whole of what it runs: a phone has no hover for the tip. */
 .task-open .task-sum { white-space: normal; overflow-wrap: anywhere; }
 /* A background task's second line: its kind, where it stands, and whether it survives the browser closing. */

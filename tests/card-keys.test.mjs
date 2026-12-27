@@ -8,10 +8,12 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-import { T, until, STEP, GRANTS, gated, nested, approval } from "./trusted-window-ui-harness.mjs";
+import { T, until, STEP, GRANTS, gated, nested, approval, ui, mouse, keydown } from "./trusted-window-ui-harness.mjs";
 import { sameNode } from "./same-node.mjs";
 
-const { closeSidebarWorlds } = createRequire(import.meta.url)("./helpers");
+const require = createRequire(import.meta.url);
+const { closeSidebarWorlds } = require("./helpers");
+const { actInCard, agentStart, agentStep, fire, untilUnheld } = require("./sidebar-helpers");
 after(closeSidebarWorlds);
 
 const RULE = { effect: "allow", title: "Run matching ml.sh calls without asking", under: [], rows: [{ label: "Program", value: "git", code: true }],
@@ -32,15 +34,147 @@ const KINDS = {
     "a nested ask": () => nested({ card: true }),
 };
 
-/** Press a key at an element (or at the page with nothing focused) and say whether the card took it. */
+/** Press a key at an element (or at the page with nothing focused), after the person has acted in the card, and say whether the card took it. */
 async function pressAt(u, el, key, init = {}) {
     if (el !== u.doc.body) { el.focus(); sameNode(el.getRootNode().activeElement, el, "the control has the focus"); }
-    const ev = new u.win.KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true, ...init });
-    el.dispatchEvent(ev);
+    await actInCard(u.win);
+    const ev = fire(el, new u.win.KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true, ...init }));
     await u.w.flush();
     return ev.defaultPrevented;
 }
 const nameOf = (b) => b.getAttribute("aria-label") || b.textContent.trim().slice(0, 40) || b.className;
+
+// --- what a key needs before it answers ---
+
+for (const [kind, answers] of [["a step that can be kept", [["Enter"], ["Escape"], ["k", { metaKey: true }]]], ["a nested ask", [["Enter"], ["Escape"]]]])
+    for (const [key, init = {}] of answers) {
+        const made = (u) => new u.win.KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true, ...init });
+        test(`${kind}: ${key} made by a script answers nothing after the person has acted, and the person's own does`, T, async () => {
+            const u = await KINDS[kind]();
+            await actInCard(u.win);
+            for (const at of [u.doc.body, u.win]) at.dispatchEvent(made(u));
+            await u.w.flush();
+            assert.equal(approval(u), undefined);
+            fire(u.doc.body, made(u));
+            await until(() => approval(u), "the answer to the person's key");
+        });
+        if (key !== "Escape") test(`${kind}: the person's ${key} answers nothing before they have acted in the card, and does after`, T, async () => {
+            const u = await KINDS[kind]();
+            await until(() => u.$(".card-app .appr-btn"), "the card's buttons");
+            await untilUnheld(u.doc);
+            for (let i = 0; i < 2; i++) fire(u.doc.body, made(u));
+            await u.w.flush();
+            assert.equal(approval(u), undefined);
+            await actInCard(u.win);
+            fire(u.doc.body, made(u));
+            await until(() => approval(u), "the answer after the act");
+        });
+    }
+
+// --- an answer while the card's answers are held, and once they are open ---
+
+/** The person's own run waiting on the card with its answers held: the clock stands still until `open`, so the hold cannot end first. */
+async function heldCard(t) {
+    const u = await ui({ card: true }), at = Date.now();
+    const clocks = [...new Set([Date, u.win.Date])].map((d) => [d, d.now]);
+    const go = () => { for (const [d, now] of clocks) d.now = now; };
+    t.after(go);
+    for (const [d] of clocks) d.now = () => at;
+    await u.w.dispatch(agentStart("g1", "do it"));
+    await u.w.dispatch({ kind: "agent-person", id: "g1", ts: at, save: false, session: { hash: "g1", turn: 0 } });
+    await u.w.dispatch(agentStep("g1", 1, STEP));
+    await until(() => u.$(".card-foot .appr-btn.yes"), "Approve");
+    u.held = () => assert.deepEqual(u.$$(".card-foot .appr-btn").map((b) => b.classList.contains("hold")), [true, true, true], "Deny, its message and Approve are held");
+    u.answers = () => u.toHost("approval").map((m) => [m.hash, m.seq, m.decision]);
+    u.open = async () => { go(); await untilUnheld(u.doc); };
+    u.held();
+    return u;
+}
+
+test("Escape answers nothing while the answers are held, and refuses once when they are open", T, async (t) => {
+    const u = await heldCard(t);
+    await until(() => keydown(u.win, u.doc.body, "Escape").defaultPrevented, "the card to take the key");
+    await u.w.flush();
+    u.held();
+    assert.deepEqual(u.answers(), []);
+    await u.open();
+    assert.deepEqual(u.answers(), [], "the approval still waits");
+    for (let i = 0; i < 2; i++) { keydown(u.win, u.doc.body, "Escape"); await u.w.flush(); }
+    assert.deepEqual(u.answers(), [["g1", 0, false]]);
+});
+
+test("a press on Approve or Deny of the card answers nothing while they are held, and once when they are open", T, async (t) => {
+    const u = await heldCard(t);
+    const press = async (kind) => {
+        const b = u.$(`.card-foot .appr-btn.${kind}`);
+        mouse(u.win, b, "pointerdown");
+        mouse(u.win, b, "click");
+        await u.w.flush();
+    };
+    for (const kind of ["yes", "no"]) {
+        await press(kind);
+        u.held();
+        assert.deepEqual(u.answers(), [], `a press on .${kind} while held`);
+    }
+    await u.open();
+    assert.deepEqual(u.answers(), []);
+    await press("yes");
+    assert.deepEqual(u.answers(), [["g1", 0, true]]);
+});
+
+test("the start of the worker's hold on the card starts the act over", T, async () => {
+    const u = await gated({ card: true, step: STEP });
+    await actInCard(u.win);
+    for (const held of [true, false]) { await u.w.raw({ __mlCardInputHeld: held }); await u.w.flush(); }
+    keydown(u.win, u.doc.body, "Enter");
+    await u.w.flush();
+    assert.equal(u.toHost("approval").length, 0, "Enter with no new act");
+    await actInCard(u.win);
+    keydown(u.win, u.doc.body, "Enter");
+    await u.w.flush();
+    assert.equal(u.toHost("approval").length, 1, "a new act, then Enter");
+});
+
+// --- whose the command shortcut is ---
+
+const BAR = ".card-head .card-x[aria-label=Cancel]";   // the command bar, by its own way out
+
+/** Press the command shortcut: whether the command bar is open afterwards, and whether the card asked for the focus for it. */
+async function shortcut(u) {
+    u.posted.length = 0;
+    await u.w.raw({ __mlSidebarComposer: "key" });
+    await u.w.flush();
+    return { bar: !!u.$(BAR), card: u.posted.some((m) => m.__mlSidebarCardFocus === true) };
+}
+
+test("the command shortcut is the card's while an approval waits there that the person has not acted on", T, async () => {
+    assert.deepEqual(await shortcut(await gated({ card: true, step: STEP })), { bar: false, card: true });
+});
+
+const BARS = {
+    "after an act in the card": async () => {
+        const u = await gated({ card: true, step: STEP });
+        await actInCard(u.win);
+        await u.w.flush();
+        return u;
+    },
+    "with a run on the card and no approval waiting": async () => {
+        const u = await ui({ card: true });
+        await u.w.dispatch(agentStart("g1", "do it"));
+        await u.w.dispatch(agentStep("g1", 1, { ...STEP, pending: false, awaitingApproval: false, approved: true, result: "ok" }));
+        await until(() => u.$(".card-app"), "the card");
+        return u;
+    },
+    "with the command bar open": async () => {
+        const u = await gated({ card: true, step: STEP });
+        await u.w.raw({ __mlSidebarComposer: "open" });
+        await until(() => u.$(BAR), "the command bar");
+        return u;
+    },
+};
+for (const [when, world] of Object.entries(BARS)) test(`${when}, the command shortcut is the command bar's`, T, async () => {
+    assert.deepEqual(await shortcut(await world()), { bar: true, card: false });
+});
 
 // --- Enter and Space with a control of the card focused ---
 
