@@ -213,8 +213,8 @@ for (const line of SAME) {
 test("a dict given to include= has its values judged too; a cell cannot read a column's or an array's .dtype", T, async (t) => {
     if (skip) return t.skip(skip);
     asks(await cell(PRE + `df.select_dtypes(include={"float64": 1})`), "select_dtypes", "include", VALUE, "a dict of ints");
-    // to_string's dtype= is a flag, and is judged by its name like any other.
-    asks(await cell(PRE + `s.to_string(dtype=False)`), "to_string", "dtype", VALUE, "to_string");
+    // to_string's dtype= is a flag; a value that is neither a flag nor a dtype is judged like any other.
+    asks(await cell(PRE + `s.to_string(dtype=5)`), "to_string", "dtype", VALUE, "to_string");
     for (const code of [`s.dtype`, `df["b"].values.dtype`]) assert.ok((await cell(PRE + code)).refused, code);
 });
 
@@ -398,6 +398,21 @@ test("pandas' dtypes that hold no zone pass; a SparseDtype is judged by its subt
         assert.strictEqual(direct(`import pandas as pd\nO = ${d}`), "", d);
     }
     assert.strictEqual(direct(`import pandas as pd\nO = pd.core.dtypes.dtypes.NumpyEADtype("float64")`), said(VALUE));
+});
+
+test("a flag of a parameter named after dtype is no dtype: it runs, and True as a zone asks", T, async (t) => {
+    if (skip) return t.skip(skip);
+    for (const call of ['df["a"].to_string(dtype=False)', 'df["a"].to_string(dtype=True)', 'df["a"].map(str, convert_dtype=True)']) {
+        const r = await cell(PRE + call);
+        assert.ok(!r.refused, `${call}: ${JSON.stringify(r)}`);
+    }
+    assert.ok((await cell(PRE + 'pd.DataFrame({"a": [1]}).astype("int64", tz=True)')).refused);
+    // Where the parameter is a dtype, the cell ends as plain pandas does.
+    for (const call of ["df.astype(True)", "s.astype(False)", "s.to_numpy(dtype=True)", 'str(pd.DataFrame({"a": []}, dtype=True))', "df.select_dtypes(include=[True])"]) {
+        const inside = await cell(PRE + call);
+        ran(inside, call);
+        assert.deepStrictEqual(inside, await cell(PRE + call, { full: true }), call);
+    }
 });
 
 // --- text in CSV data is data ---

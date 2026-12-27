@@ -94,6 +94,8 @@ def _ml_zone_judge(restricted):
                 _bad = None if zone(_v) or _t in _stock else _ZONE
             elif _t is str:
                 _bad = _dtype_text(_v)
+            elif _t is bool:
+                pass            # a flag (to_string(dtype=False), convert_dtype=True), not a dtype
             elif _t in (dict, list, tuple, set, frozenset):
                 if id(_v) not in _seen:
                     _seen.add(id(_v))

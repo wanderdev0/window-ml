@@ -758,6 +758,7 @@ const GENRES = {
         "python-dialect-vectors-wasm.test.mjs",
         "python-dialect-vocab.test.mjs",
         "python-dialect-zone.test.mjs",
+        "python-dialect-zone-files.test.mjs",
         "python-inside-drawn.test.mjs",
         "python-inside-posts.test.mjs",
         "python-kernel-death.test.mjs",
