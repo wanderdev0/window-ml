@@ -269,6 +269,7 @@ const GENRES = {
             "pause-site-export.test.mjs",
             "pause-site.test.mjs",
             "pause-values.test.mjs", "pause-values-kept.test.mjs",
+            "refused-at.test.mjs",
             "set-approval-between-turns.test.mjs",
             "sign-in-docs.test.mjs",
             "task-ask-card-lines.test.mjs",
