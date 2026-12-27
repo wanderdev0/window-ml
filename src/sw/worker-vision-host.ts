@@ -17,6 +17,7 @@ import { workerRaster, type Raster } from "../raster";
 import { checkGeometry, DPR_MAX, GEOMETRY_MOVED, GEOMETRY_REFUSED, GEOMETRY_SLOW, GEOMETRY_UNREACHABLE, STITCH_TILES, STITCH_TILES_SHORT, type GeoAsked, type GeoOp } from "./geometry-check";
 import { delegateSend } from "./delegate-send";
 import { PageUnreachable } from "./page-reachable";
+import { PrivacyRefused } from "./sw-privacy";
 import { recordRunLog } from "./sw-run-log";
 import { notePoint } from "./run-points";
 import { TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
@@ -129,6 +130,8 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
             // The tab itself cannot be reached (its renderer died, it closed, it stopped answering): not a layout fault, and
             // a retry once the page settles would meet the same tab.
             if (e instanceof PageUnreachable) { unreachable ??= e; return fail(e.message); }
+            // Privacy mode refused the question: its own sentence, never one that says to retry.
+            if (e instanceof PrivacyRefused) return fail(e.message);
             if (stopped?.()) return fail(TURN_STOPPED);
             // A send pinned to a document the tab no longer holds is refused by the browser, and is a document change.
             return fail((await sameDocument()) ? GEOMETRY_UNREACHABLE : GEOMETRY_MOVED);
@@ -145,8 +148,8 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
     const shoot = async (): Promise<Required<Shot>> => {
         if (refused) throw new Error(refused);
         let shot: Required<Shot>;
-        try { shot = await workerShot(tabId, { documentId, ...(stopped ? { stopped } : {}), ...(opts.rectsMs !== undefined ? { rectsMs: opts.rectsMs } : {}), ...(opts.cdpTimeoutMs !== undefined ? { cdpTimeoutMs: opts.cdpTimeoutMs } : {}) }); }
-        catch (e) { if (!(await sameDocument())) fail(GEOMETRY_MOVED); throw e; }
+        try { shot = await workerShot(tabId, { runId, documentId, ...(stopped ? { stopped } : {}), ...(opts.rectsMs !== undefined ? { rectsMs: opts.rectsMs } : {}), ...(opts.cdpTimeoutMs !== undefined ? { cdpTimeoutMs: opts.cdpTimeoutMs } : {}) }); }
+        catch (e) { if (e instanceof PrivacyRefused) fail(e.message); if (!(await sameDocument())) fail(GEOMETRY_MOVED); throw e; }
         dims = { w: shot.w, h: shot.h };
         return shot;
     };

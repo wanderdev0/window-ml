@@ -38,7 +38,9 @@ export type AnswerSegment =
 // an embed, with a well-formed id and nothing after it; the link form, a pipe or a slot stays prose.
 // A label starts at its own bracket: it holds none, so an unclosed one before it (`on [0, 1) see [9](…)`) stays text.
 // In both forms the view may be written by its NAME instead (view-name.ts); what has an id's form is an id.
-const tokenLinkRe = (): RegExp => new RegExp(`(!?)\\[([^\\[\\]]*)\\]\\((?:@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})(?::(in|out))?(?:\\s*\\|\\s*(?:view:(?:@view:)?(${VIEW_REF_SRC})|([a-z][a-z0-9]*)))?|@view:(${VIEW_REF_SRC}))\\)`, "g");
+// Two spellings are read as the bare view form only when the caller's `isView` says this session has that view:
+// `![caption](view:<id or name>)` (group 8), and `![caption](@tool:<id>)` where the id is a view's and no output's.
+const tokenLinkRe = (): RegExp => new RegExp(`(!?)\\[([^\\[\\]]*)\\]\\((?:@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})(?::(in|out))?(?:\\s*\\|\\s*(?:view:(?:@view:)?(${VIEW_REF_SRC})|([a-z][a-z0-9]*)))?|@view:(${VIEW_REF_SRC})|view:(${VIEW_REF_SRC}))\\)`, "g");
 const isHex6 = (s: string): boolean => isTokenShape(s);
 /** Whether a match wrote `| view:` in a form that is not a view embed, and so is no token at all. */
 const badViewForm = (m: RegExpMatchArray): boolean =>
@@ -46,23 +48,32 @@ const badViewForm = (m: RegExpMatchArray): boolean =>
 /** Whether a match is the bare view form written as one: an embed with a well-formed view id. */
 const bareView = (m: RegExpMatchArray): boolean => m[7] !== undefined && m[1] === "!" && isViewRef(m[7]);
 
+/** Whether this session has the view `ref` names; for `asOutput`, a ref written as an output's id (`@tool:<ref>`), also that no output has that id. */
+export type IsView = (ref: string, asOutput: boolean) => boolean;
+/** The view a match names in one of the two spellings only a session's own view is read from, or undefined. */
+const ownView = (m: RegExpMatchArray, isView?: IsView): string | undefined => {
+    if (!isView || m[1] !== "!") return undefined;
+    if (m[8] !== undefined) return isViewRef(m[8]) && isView(m[8], false) ? m[8] : undefined;
+    return m[3] !== undefined && isHex6(m[3]) && m[4] !== "in" && m[5] === undefined && m[6] === undefined && isView(m[3], true) ? m[3] : undefined;
+};
+
 /** Every citation written in `md`, drawn or only mentioned, in order. */
-function candidates(md: string, isAlias: (name: string) => boolean): RegExpMatchArray[] {
+function candidates(md: string, isAlias: (name: string) => boolean, isView?: IsView): RegExpMatchArray[] {
     // A view embed names the output by its minted id, as an embed of its result, and the view by a well-formed id:
     // anything else written with `| view:` is not a token (an alias, `:in`, the link form, a bad check character).
-    return [...md.matchAll(tokenLinkRe())].filter((m) => m[7] !== undefined ? bareView(m) : !badViewForm(m) && (isHex6(m[3]) || isAlias(m[3])));
+    return [...md.matchAll(tokenLinkRe())].filter((m) => m[8] !== undefined ? ownView(m, isView) !== undefined : m[7] !== undefined ? bareView(m) : !badViewForm(m) && (isHex6(m[3]) || isAlias(m[3])));
 }
 /** Which of the citations written in `md` are drawn, by their place in that order. */
-function drawnPlaces(md: string, isAlias: (name: string) => boolean): Set<number> {
-    const spans = candidates(md, isAlias).map((m): [number, number] => [m.index ?? 0, (m.index ?? 0) + m[0].length]);
+function drawnPlaces(md: string, isAlias: (name: string) => boolean, isView?: IsView): Set<number> {
+    const spans = candidates(md, isAlias, isView).map((m): [number, number] => [m.index ?? 0, (m.index ?? 0) + m[0].length]);
     const drawn = drawnCitations(md, spans);
     return new Set(spans.flatMap((s, i) => drawn.has(s) ? [i] : []));
 }
 /** The citations of `md` that are DRAWN, in order: each written as a token (`isAlias` confirms a tool name) and used, not mentioned (citation-mention.ts). What every reader below starts from, so none disagrees. */
-function citations(md: string, isAlias: (name: string) => boolean, among?: string): RegExpMatchArray[] {
-    const found = candidates(md, isAlias);
+function citations(md: string, isAlias: (name: string) => boolean, among?: string, isView?: IsView): RegExpMatchArray[] {
+    const found = candidates(md, isAlias, isView);
     const spans = found.map((m): [number, number] => [m.index ?? 0, (m.index ?? 0) + m[0].length]);
-    const also = among === undefined ? null : drawnPlaces(among, isAlias);
+    const also = among === undefined ? null : drawnPlaces(among, isAlias, isView);
     const drawn = drawnCitations(md, also ? spans.filter((_, i) => also.has(i)) : spans);
     return found.filter((_, i) => drawn.has(spans[i]));
 }
@@ -72,12 +83,13 @@ function citations(md: string, isAlias: (name: string) => boolean, among?: strin
  * only when `isAlias(name)` confirms that tool ran (accommodating `@tool:python_exec`). Everything else — a
  * malformed id with no such tool, a bare `@tool:`, a normal link — stays `prose`. No tokens → one prose segment.
  * `among` is the reply as written, when `md` is it with its open Markdown closed (streaming-md.tsx): only a citation drawn there is drawn here.
+ * `isView` confirms a view of this session, for the two spellings read as `@view:` only then; without it they are what they were.
  */
-export function splitAnswer(md: string, isAlias?: (name: string) => boolean, among?: string): AnswerSegment[] {
+export function splitAnswer(md: string, isAlias?: (name: string) => boolean, among?: string, isView?: IsView): AnswerSegment[] {
     const out: AnswerSegment[] = [];
     let last = 0;
-    for (const m of citations(md, (name) => !!isAlias?.(name), among)) {
-        const [full, bang, label, id, slot, view, fmt, bare] = m;
+    for (const m of citations(md, (name) => !!isAlias?.(name), among, isView)) {
+        const [full, bang, label, id, slot, view, fmt] = m, bare = m[7] ?? ownView(m, isView);
         const at = m.index ?? 0;
         if (at > last) out.push({ kind: "prose", text: md.slice(last, at) });
         last = at + full.length;
@@ -89,9 +101,9 @@ export function splitAnswer(md: string, isAlias?: (name: string) => boolean, amo
 }
 
 /** Does this answer contain at least one real `@tool` token? (Lets a surface skip the split/toggle entirely.)
- *  Same alias gate as `splitAnswer` — pass `isAlias` so a tool-name alias counts. */
-export const hasTokens = (md: string, isAlias?: (name: string) => boolean): boolean =>
-    splitAnswer(md, isAlias).some(s => s.kind === "token");
+ *  Same gates as `splitAnswer`: pass `isAlias` so a tool-name alias counts, and `isView` so a view's other spellings do. */
+export const hasTokens = (md: string, isAlias?: (name: string) => boolean, isView?: IsView): boolean =>
+    splitAnswer(md, isAlias, undefined, isView).some(s => s.kind === "token");
 
 /** The set of tool-output ids referenced in a piece of markdown (the model's final answer) — EMBED or LINK form,
  *  hex OR a tool-name alias `isAlias` confirms, exactly the ones {@link splitAnswer} draws given the same `isAlias`. Used to DEDUP the bottom-of-answer render (an output shown inline shouldn't also be

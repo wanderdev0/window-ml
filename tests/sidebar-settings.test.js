@@ -1117,6 +1117,26 @@ test("sidebar list: the sessions port is held only while the sidebar is open, an
     assert.deepEqual(listed(w), ["task ff000001 (pinned)", "task ff000002"], "and nothing reorders as it slides shut");
 });
 
+test("sidebar list: a session opened and left before the next frame gives its hold on the port back", async () => {
+    const w = await loadPortWorld(["ff000003", "ff000004"]);
+    await w.open(true);
+    // No frame comes, nor the timer Preact runs an effect by when none does, until the row lets them.
+    const late = [], { setTimeout: set, requestAnimationFrame: frame } = w.window;
+    w.window.requestAnimationFrame = (f) => late.push(f);
+    w.window.setTimeout = (f, ms, ...a) => (ms === 35 ? late.push(f) : set.call(w.window, f, ms, ...a));
+    [...w.shadow.querySelectorAll(".view .row")][0].click();
+    await w.flush();
+    assert.ok(w.shadow.querySelector(".head .nav"), "the session is open");
+    assert.ok(late.length, "control: an effect waits for the frame");
+    w.shadow.querySelector(".head .nav").click();
+    await w.flush();
+    assert.equal(listed(w).length, 2, "and left again");
+    Object.assign(w.window, { setTimeout: set, requestAnimationFrame: frame });
+    for (const f of late.splice(0)) f();
+    await w.open(false);
+    assert.deepEqual([w.port.opened, w.port.closed], [1, 1]);
+});
+
 // --- searching every setting, across the tabs --------------------------------------------------------------
 
 test("settings search: finds a flag on another tab by what it does, and clearing it gives the tabs back", async () => {
@@ -1441,6 +1461,50 @@ test("policy page: Add sends op add with the effect, label and source typed", as
     await w.flush(); await w.flush();
     assert.deepEqual(calls.at(-1), { type: "POLICIES", payload: { op: "add", consumer: "fetch", effect: "deny", label: "no tracker", source: '(c) => c.kind === "fetch" && c.host === "example.com"' } });
     sameNodeLoose(dialog(w), null, "an add the worker took closes the dialog");
+});
+
+/** A Policies page whose `edit` is answered by `reply`, the rest by the stored view; its edit dialog open on policy a, with a new label typed. */
+async function editingPolicy(reply) {
+    const w = await loadSidebarWorld();
+    const real = w.window.chrome.runtime.sendMessage;
+    w.window.chrome.runtime.sendMessage = (msg, cb) => {
+        if (!msg || msg.type !== "POLICIES") return real(msg, cb);
+        cb(msg.payload?.op === "edit" ? reply : { data: policyView() });
+    };
+    await openSettings(w, "Permissions");
+    await w.flush(); await w.flush();
+    const row = () => section(w, "Policies").querySelector('.pol-row[data-policy-id="a"]');
+    press(row(), "Edit");
+    await w.flush();
+    const label = field(w, "Label"); label.value = "typed"; fire(w, label, "input");
+    await w.flush();
+    return { w, row };
+}
+
+test("policy page: an edit that gets no answer keeps the dialog open and says the extension could not be reached", async () => {
+    const { w } = await editingPolicy(undefined);
+    press(dialog(w), "Save");
+    await w.flush(); await w.flush();
+    assert.match(dialog(w)?.textContent ?? "", /The extension could not be reached\./);
+    assert.equal(field(w, "Label").value, "typed", "what was typed is still there");
+});
+
+test("policy page: an edit the worker took updates the row from its answer and closes the dialog", async () => {
+    const view = policyView();
+    view.global[0].label = "as the worker stored it";
+    const { w, row } = await editingPolicy({ data: view });
+    press(dialog(w), "Save");
+    await w.flush(); await w.flush();
+    assert.match(row().textContent, /as the worker stored it/);
+    sameNodeLoose(dialog(w), null);
+});
+
+// The dialog holds no focus trap, so a keyboard reaches the row's Edit button behind it.
+test("policy page: Edit pressed again behind an open dialog starts the form afresh from the stored policy", async () => {
+    const { w, row } = await editingPolicy(undefined);
+    press(row(), "Edit");
+    await w.flush();
+    assert.equal(field(w, "Label").value, "label a");
 });
 
 // --- the approval card of a broken policy (ruling 108): which policy, why in plain words, and an edit that opens it ---

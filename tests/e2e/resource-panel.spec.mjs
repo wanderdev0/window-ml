@@ -3855,7 +3855,15 @@ test("resource panel: where the header has no room for \"in use\", it reads the 
 
         await width(560);
         await expect.poll(layout).toEqual({ figureWhole: true, unit: "whole", oneLine: true });
+        await width(450);
+        await expect.poll(layout).toEqual({ figureWhole: true, unit: "not drawn", oneLine: true });
+        // Narrower, the controls go under the figure, and the first line has room for its words again.
+        const twoLines = () => frame.locator(".vram-head").first().evaluate((h) =>
+            h.querySelector(".vram-controls").getBoundingClientRect().top >= h.querySelector(".vram-total").getBoundingClientRect().bottom);
+        expect(await twoLines(), "one line at 450 px").toBe(false);
         await width(360);
+        await expect.poll(async () => ({ ...await layout(), twoLines: await twoLines() })).toEqual({ figureWhole: true, unit: "whole", oneLine: true, twoLines: true });
+        await width(450);
         await expect.poll(layout).toEqual({ figureWhole: true, unit: "not drawn", oneLine: true });
         // Not drawn, and still read out: the text is whole.
         await expect(total).toHaveText("18.00 GiB in use");
@@ -3933,10 +3941,12 @@ test("resource panel: scrubbed back, the header reads the instant the tracks do"
         // …and the figure is that instant's, not the present's: the model was resident then and is not now.
         expect(await headline(), "the reading is from the drawn edge").toMatch(/18\.00 GiB in use/);
 
-        // IT READS AS ONE LINE WITH THE FIGURE. The row is centre-aligned — it holds buttons and selects,
-        // which baseline-aligning would drag around — and centring only yields a shared baseline when the
-        // boxes are the same SIZE. At 1em against the figure's 0.92em it sat visibly off, in what looked like
-        // a different font. Lighter and fainter is what makes it recede; a different size just looked broken.
+        // IT READS WITH THE FIGURE. Where there is room it shares the figure's line; at the default 460 px, with
+        // the scope switch in the row, there is not, and it goes under the figure from the same left edge, with no
+        // header text cut. The row is centre-aligned — it holds buttons and selects, which baseline-aligning would
+        // drag around — and centring only yields a shared baseline when the boxes are the same SIZE. At 1em against
+        // the figure's 0.92em it sat visibly off, in what looked like a different font. Lighter and fainter is what
+        // makes it recede; a different size just looked broken.
         const metrics = await frame.locator(".vram-head").first().evaluate((el) => {
             const at = el.querySelector(".vram-at"), tot = el.querySelector(".vram-total");
             const a = at.getBoundingClientRect(), t = tot.getBoundingClientRect();
@@ -3946,7 +3956,18 @@ test("resource panel: scrubbed back, the header reads the instant the tracks do"
         });
         expect(metrics.size, "the same type as the figure it stamps").toBe(metrics.totalSize);
         expect(metrics.colour, "…but dimmer, which is what makes it recede").not.toBe(metrics.totalColour);
-        expect(metrics.dTop, `not on the same line: ${JSON.stringify(metrics)}`).toBeLessThan(2);
+        const stampPlace = () => frame.locator(".vram-head").first().evaluate((el) => {
+            const a = el.querySelector(".vram-at").getBoundingClientRect(), t = el.querySelector(".vram-total").getBoundingClientRect();
+            return { below: a.top - t.bottom, dLeft: Math.abs(a.left - t.left), dTop: Math.abs(a.top - t.top) };
+        });
+        const narrow = await stampPlace();
+        expect(narrow.below, `not under the figure: ${JSON.stringify(narrow)}`).toBeGreaterThan(-0.5);
+        expect(narrow.dLeft, `not at the figure's left edge: ${JSON.stringify(narrow)}`).toBeLessThan(1);
+        expect(await cutIn(frame.locator("body"), ".vram-head"), "no header text is cut").toEqual([]);
+        const panelWidth = (w) => inShell(page, (roots, px) => { roots.sidebar.getElementById("ml-sb-host").style.width = px; }, w);
+        await panelWidth("600px");
+        await expect.poll(async () => (await stampPlace()).dTop, { message: "on the figure's line where there is room" }).toBeLessThan(2);
+        await panelWidth("460px");
         // …and never broken across two, which a clock cannot survive.
         expect(metrics.lines, "one line").toBe(1);
 
@@ -5124,5 +5145,292 @@ test("resource panel: swiping the window back and forth keeps its width, and it 
             // Back at live after each round trip: at the width it started with, not a little narrower.
             expect(await seconds(), `${sel}: a round trip kept the window's width`).toBeGreaterThanOrEqual(4);
         }
+    } finally { await ext.close(); await fake.stop(); }
+});
+
+// --- the chat page's session information: the header and the chart at any phone width ---
+
+/** The chat page's session information on its Resources tab, the narrowest place the panel is drawn. No stored view, so
+ *  it opens on Overview, whose one track is headed "% of each pool". */
+async function openSessionResources(fake, ext) {
+    await configureExtension(ext.sw, {
+        chatUrl: `${fake.url}/api/chat/completions`, apiKey: "", apiFormat: "openai",
+        model: "fake-model", debugMode: "overlay",
+    });
+    fake.setScript([{ content: "hello" }]);
+    const site = await ext.context.newPage();
+    await site.goto(`${fake.url}/api/version`);
+    await waitForMl(site);   // a page for the run to start on
+    const chat = await ext.context.newPage();
+    await chat.setViewportSize({ width: 1100, height: 850 });
+    await chat.goto(`chrome-extension://${ext.extensionId}/chat.html`);
+    await chat.locator(".chat-start-box textarea").fill("hi");
+    await chat.locator(".chat-start-box textarea").press("Enter");
+    await chat.waitForFunction(() => /#\/s\//.test(location.hash), null, { timeout: 20000 });
+    const session = await chat.evaluate(() => location.hash.split("/summary")[0]);
+    await chat.goto(`chrome-extension://${ext.extensionId}/chat.html${session}/summary/resources`);
+    const dialog = chat.locator(".chat-dialog");
+    await expect(dialog.locator(".vram-head .rc-scope")).toBeVisible({ timeout: 25000 });
+    await expect(dialog.locator(".rc-track").first()).toBeVisible({ timeout: 25000 });
+    return { chat, dialog };
+}
+
+/** Every phone width in steps of ten, and a desktop's. */
+const PANEL_WIDTHS = [...Array.from({ length: 13 }, (_, i) => 340 + i * 10), 1100];
+
+/** What is cut or outside the panel among the elements under `root` (a selector inside the dialog): a box past the
+ *  panel's or the card's edge, a box narrower than its own content, or words past any box that holds them. */
+const cutIn = (dialog, root) => dialog.evaluate((card, selector) => {
+    const panel = card.querySelector(".vram");
+    const c = card.getBoundingClientRect(), p = panel.getBoundingClientRect();
+    const left = Math.max(c.left, p.left), right = Math.min(c.right, p.right);
+    const out = (r, a, b) => r.left < a - 0.5 || r.right > b + 0.5;
+    const name = (el) => el.getAttribute("class")?.split(" ").join(".") || el.tagName.toLowerCase();
+    const bad = [];
+    for (const top of card.querySelectorAll(selector)) {
+        for (const el of [top, ...top.querySelectorAll("*")]) {
+            if (el.closest(".tt-pop, svg")) continue;
+            const r = el.getBoundingClientRect();
+            if (!r.width) continue;
+            if (out(r, left, right)) bad.push(`${name(el)} is outside the panel`);
+            const words = [...el.childNodes].filter((n) => n.nodeType === 3 && n.data.trim());
+            if (!words.length) continue;
+            if (el.clientWidth && el.scrollWidth > el.clientWidth) bad.push(`${name(el)} is cut`);
+            for (const n of words) {
+                const range = document.createRange();
+                range.selectNodeContents(n);
+                const t = range.getBoundingClientRect();
+                for (let a = el; a !== panel; a = a.parentElement) {
+                    const box = a.getBoundingClientRect();
+                    if (box.width && out(t, box.left, box.right)) { bad.push(`"${n.data.trim()}" is cut by ${name(a)}`); break; }
+                }
+                if (out(t, left, right)) bad.push(`"${n.data.trim()}" is outside the panel`);
+            }
+        }
+    }
+    return bad;
+}, root);
+
+/** `cutIn` at each width, as `{width: what is cut}` for the widths where anything is. */
+async function cutAtEachWidth(chat, dialog, root) {
+    const found = {};
+    for (const width of PANEL_WIDTHS) {
+        await chat.setViewportSize({ width, height: 850 });
+        await chat.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        const bad = await cutIn(dialog, root);
+        if (bad.length) found[width] = bad;
+    }
+    return found;
+}
+
+/** Where the view picker, the free-VRAM chip and the cog do not share one line: `{width: their three middles}`. */
+async function controlsSplitAtEachWidth(chat, dialog) {
+    const found = {};
+    for (const width of PANEL_WIDTHS) {
+        await chat.setViewportSize({ width, height: 850 });
+        await chat.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        const middles = await dialog.evaluate((card) => [".rc-preset", ".vram-free", ".rc-cog"].map((selector) => {
+            const r = card.querySelector(`.vram-head ${selector}`).getBoundingClientRect();
+            return Math.round(r.top + r.height / 2);
+        }));
+        if (Math.max(...middles) - Math.min(...middles) > 2) found[width] = middles;
+    }
+    return found;
+}
+
+for (const [figures, held, shown, cardBytes, model] of [
+    ["short", 18 * GiB, "18.00 GiB", IDLE + GiB, "gemma4:31b"],
+    ["long", 188 * GiB, "188.0 GiB", 192 * GiB, "hf.co/unsloth/Qwen3-235B-A22B-Thinking-2507-GGUF:UD-Q4_K_XL"],
+]) {
+    const fill = async (fake) => {
+        const capacity = box(cardBytes - held, IDLE);
+        for (const gpu of capacity.compute.supported_gpus) gpu.total_memory = gpu.physical_memory = cardBytes;
+        fake.setCapacity(capacity);
+        fake.setResident([resident(model, held, 0)]);
+    };
+
+    test(`resource panel: with ${figures} figures, no header text is cut at any width of the session information`, async () => {
+        const fake = await startFakeLlm({ model: "fake-model" });
+        const ext = await launchExtension();
+        try {
+            await fill(fake);
+            await ext.sw.evaluate(() => chrome.storage.local.set({ ml_res_window: 4 }));
+            const { chat, dialog } = await openSessionResources(fake, ext);
+            await expect(dialog.locator(".vram-total")).toContainText(shown, { timeout: 25000 });
+            expect(await cutAtEachWidth(chat, dialog, ".vram-head")).toEqual({});
+            expect(await controlsSplitAtEachWidth(chat, dialog)).toEqual({});
+            // Scrubbed back, the header also carries the instant it reads. The strip is there once the session
+            // outlasts the short window seeded above.
+            await chat.setViewportSize({ width: 1100, height: 850 });
+            await expect.poll(async () => {
+                const strip = await dialog.locator(".rc-scrub-track").boundingBox({ timeout: 1000 }).catch(() => null);
+                const win = strip && await dialog.locator(".rc-scrub-win").boundingBox();
+                if (!win) return 0;
+                const y = strip.y + strip.height / 2;
+                await chat.mouse.move(win.x + win.width / 2, y);
+                await chat.mouse.down();
+                await chat.mouse.move(strip.x + strip.width * 0.25, y, { steps: 5 });
+                await chat.mouse.up();
+                return dialog.locator(".vram-at").count();
+            }, { timeout: 40000 }).toBe(1);
+            expect(await cutAtEachWidth(chat, dialog, ".vram-head")).toEqual({});
+            expect(await controlsSplitAtEachWidth(chat, dialog)).toEqual({});
+            // A larger text size moves the width the header runs out at.
+            await chat.addStyleTag({ content: ".chat-dialog .vram { font-size: 18px !important; }" });
+            expect(await cutAtEachWidth(chat, dialog, ".vram-head")).toEqual({});
+            expect(await controlsSplitAtEachWidth(chat, dialog)).toEqual({});
+        } finally { await ext.close(); await fake.stop(); }
+    });
+
+    test(`resource panel: with ${figures} figures, the chart and "% of each pool" stay inside at any width`, async () => {
+        const fake = await startFakeLlm({ model: "fake-model" });
+        const ext = await launchExtension();
+        try {
+            await fill(fake);
+            const { chat, dialog } = await openSessionResources(fake, ext);
+            await expect(dialog.locator(".rc-head .rc-total").first()).toContainText("% of each pool");
+            expect(await cutAtEachWidth(chat, dialog, ".rc")).toEqual({});
+        } finally { await ext.close(); await fake.stop(); }
+    });
+}
+
+// --- the header keeps its height between live and scrubbed back ---
+
+/** The widths the header is compared at: a phone's to past the overlay's default, and a desktop's. The room held for the
+ *  time decides the height in two bands only, 6 and 8 px wide, so the steps are narrower than either. */
+const HEIGHT_WIDTHS = [...Array.from({ length: 41 }, (_, i) => 340 + 5 * i), 600, 1100];
+
+/** The header's height and the scrub strip's top within the panel, and where the figure, the stamp and the controls
+ *  are: `gap` is the space after the figure's last drawn word when the stamp shares its line, `null` otherwise, and
+ *  `indent` how far in from the figure's edge a second line of controls starts. */
+const headerShape = (scope) => scope.evaluate((card) => {
+    const panel = card.querySelector(".vram"), head = panel.querySelector(".vram-head");
+    const strip = panel.querySelector(".rc-scrub-track");
+    const total = head.querySelector(".vram-total"), at = head.querySelector(".vram-at");
+    const t = total.getBoundingClientRect();
+    let gap = null;
+    if (at) {
+        const a = at.getBoundingClientRect();
+        if (Math.abs((a.top + a.bottom) - (t.top + t.bottom)) < 6) {
+            let right = t.left;
+            const words = document.createTreeWalker(total, NodeFilter.SHOW_TEXT);
+            for (let n = words.nextNode(); n; n = words.nextNode()) {
+                if (n.parentElement.closest(".tt-pop")) continue;
+                const range = document.createRange();
+                range.selectNodeContents(n);
+                const r = range.getBoundingClientRect();
+                if (r.top < t.bottom - 1) right = Math.max(right, r.right);
+            }
+            gap = Math.round(a.left - right);
+        }
+    }
+    // The controls that are on a line below the figure's; the leftmost of them is where that line starts.
+    const below = [...head.querySelectorAll(".rc-scope, .rc-preset")].map((e) => e.getBoundingClientRect()).filter((r) => r.top > t.bottom);
+    const scopeSwitch = head.querySelector(".rc-scope")?.getBoundingClientRect();
+    return {
+        offCentre: scopeSwitch ? Math.abs((scopeSwitch.top + scopeSwitch.bottom) - (t.top + t.bottom)) / 2 : null,
+        head: Math.round(head.getBoundingClientRect().height * 2) / 2,
+        strip: strip ? Math.round((strip.getBoundingClientRect().top - panel.getBoundingClientRect().top) * 2) / 2 : null,
+        gap,
+        indent: below.length ? Math.round(Math.min(...below.map((r) => r.left)) - t.left) : 0,
+    };
+});
+
+for (const [figures, held, cardBytes, model] of [
+    ["short", 18 * GiB, IDLE + GiB, "gemma4:31b"],
+    ["long", 188 * GiB, 192 * GiB, "hf.co/unsloth/Qwen3-235B-A22B-Thinking-2507-GGUF:UD-Q4_K_XL"],
+]) {
+    test(`resource panel: with ${figures} figures, the session information's header is as high scrubbed back as live`, async () => {
+        const fake = await startFakeLlm({ model: "fake-model" });
+        const ext = await launchExtension();
+        try {
+            const capacity = box(cardBytes - held, IDLE);
+            for (const gpu of capacity.compute.supported_gpus) gpu.total_memory = gpu.physical_memory = cardBytes;
+            fake.setCapacity(capacity);
+            fake.setResident([resident(model, held, 0)]);
+            const { chat, dialog } = await openSessionResources(fake, ext);
+            await expect(dialog.locator(".rc-scrub-track")).toBeVisible({ timeout: 40000 });
+            const settle = () => chat.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+            const sweep = async () => {
+                const shapes = {};
+                for (const width of HEIGHT_WIDTHS) {
+                    await chat.setViewportSize({ width, height: 850 });
+                    await settle();
+                    shapes[width] = await headerShape(dialog);
+                    expect(await cutIn(dialog, ".vram-head"), `cut at ${width}`).toEqual([]);
+                }
+                return shapes;
+            };
+            const heights = (shapes) => Object.fromEntries(Object.entries(shapes).map(([w, s]) => [w, [s.head, s.strip]]));
+            const live = await sweep();
+            // Live, the figure is level with the switch beside it: the time's held room takes no height.
+            for (const width of [390, 460]) expect(live[width].offCentre, `figure off the switch's centre at ${width}`).toBeLessThanOrEqual(1);
+            await chat.setViewportSize({ width: 1100, height: 850 });
+            await expect.poll(async () => {
+                const strip = await dialog.locator(".rc-scrub-track").boundingBox();
+                const win = await dialog.locator(".rc-scrub-win").boundingBox();
+                const y = strip.y + strip.height / 2;
+                await chat.mouse.move(win.x + win.width / 2, y);
+                await chat.mouse.down();
+                await chat.mouse.move(strip.x + strip.width * 0.25, y, { steps: 5 });
+                await chat.mouse.up();
+                return dialog.locator(".vram-at").count();
+            }, { timeout: 40000 }).toBe(1);
+            const back = await sweep();
+            expect(heights(back)).toEqual(heights(live));
+            for (const [width, shape] of Object.entries(back)) {
+                if (shape.gap !== null) expect(shape.gap, `space before the time at ${width}`).toBeLessThan(12);
+                expect(shape.indent, `the second line's indent at ${width}`).toBeLessThan(2);
+            }
+            // The longest range the history can hold takes the same room.
+            await dialog.locator(".vram-zoom").evaluate((chip) => { chip.firstChild.textContent = "44m 59s ✕"; });
+            expect(heights(await sweep())).toEqual(heights(live));
+        } finally { await ext.close(); await fake.stop(); }
+    });
+}
+
+test("resource panel: the overlay's header is as high scrubbed back as live, at its default width and at 600 px", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, {
+            chatUrl: `${fake.url}/api/chat/completions`, apiKey: "", apiFormat: "openai",
+            model: "fake-model", debugMode: "overlay",
+        });
+        fake.setCapacity(box(IDLE - 18 * GiB, IDLE));
+        fake.setResident([resident("gemma4:31b", 18 * GiB, 0)]);
+        await seedStacked(ext);
+        const { page, frame } = await openPanel(fake, ext);
+        await expect(frame.locator(".rc-scrub-track")).toBeVisible({ timeout: 40000 });
+        const sweep = async () => {
+            const shapes = {};
+            for (const width of [460, 600]) {
+                await inShell(page, (roots, px) => { roots.sidebar.getElementById("ml-sb-host").style.width = px; }, `${width}px`);
+                await expect.poll(() => frame.evaluate(() => window.innerWidth), { message: `${width}` }).toBeLessThan(width + 1);
+                await expect.poll(() => frame.evaluate(() => window.innerWidth)).toBeGreaterThan(width - 60);
+                await frame.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+                shapes[width] = await headerShape(frame.locator("body"));
+                expect(await cutIn(frame.locator("body"), ".vram-head"), `cut at ${width}`).toEqual([]);
+            }
+            return shapes;
+        };
+        const heights = (shapes) => Object.values(shapes).map((s) => [s.head, s.strip]);
+        const live = await sweep();
+        await inShell(page, (roots) => { roots.sidebar.getElementById("ml-sb-host").style.width = "460px"; });
+        await expect.poll(async () => {
+            const strip = await frame.locator(".rc-scrub-track").boundingBox();
+            const win = await frame.locator(".rc-scrub-win").boundingBox();
+            const y = strip.y + strip.height / 2;
+            await page.mouse.move(win.x + win.width / 2, y);
+            await page.mouse.down();
+            await page.mouse.move(strip.x + strip.width * 0.25, y, { steps: 5 });
+            await page.mouse.up();
+            return frame.locator(".vram-at").count();
+        }, { timeout: 40000 }).toBe(1);
+        const back = await sweep();
+        expect(heights(back)).toEqual(heights(live));
+        for (const [width, shape] of Object.entries(back)) if (shape.gap !== null) expect(shape.gap, `space before the time at ${width}`).toBeLessThan(12);
+        // One row at the default width, live and scrubbed.
+        expect([live[460].head, back[460].head].every((h) => h < 40), `two rows: ${JSON.stringify([live[460], back[460]])}`).toBe(true);
     } finally { await ext.close(); await fake.stop(); }
 });

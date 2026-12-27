@@ -245,11 +245,13 @@ function ServerToolsSection() {
                                     const on = !(c.serverToolsOff || []).includes(name);
                                     return (
                                         <label class="set-check srv-fn" key={name} {...cursorTipPlain(SETTING_TEXT.serverToolsOff!.tip!)}>
-                                            <input type="checkbox" checked={on}
+                                            <OnOff checked={on}
                                                 onChange={(e: any) => setField("serverToolsOff",
                                                     toggled(c.serverToolsOff || [], name, !e.target.checked))} />
-                                            <code><VisibleText text={f.name} line /></code>
-                                            {f.description ? <span class="hint"><VisibleText text={f.description} /></span> : null}
+                                            <span class="srv-fn-text">
+                                                <code><VisibleText text={f.name} line /></code>
+                                                {f.description ? <span class="hint"><VisibleText text={f.description} /></span> : null}
+                                            </span>
                                         </label>
                                     );
                                 })}
