@@ -308,10 +308,13 @@ test("an earlier cell that cannot be read may hold such a writer, unless its rec
     assert.deepEqual(ask(rec("def f(:"), ...next), only(sure("1:1:0")));
 });
 
-test("a dynamic write is known as an attribute and in an import too", () => {
-    for (const line of ["builtins.exec('x=2')", "f.__globals__['x'] = 2", "sys._getframe().f_globals['x'] = 2", "from builtins import exec as run"]) {
+test("a dynamic write is known as an attribute, in an import and by a word in a string too", () => {
+    for (const line of ["builtins.exec('x=2')", "f.__globals__['x'] = 2", "sys._getframe().f_globals['x'] = 2", "from builtins import exec as run",
+        "getattr(f, '__globals__')['x'] = 2", "getattr(b, f'exec')('x=2')", "getattr(b, 'a' 'exec')"]) {
         assert.deepEqual(one(`x = 1\n${line}\n§x`), partly(may("0:1:0")), line);
     }
+    // A whole word only, and not in a comment.
+    assert.deepEqual(one("x = 1\nprint('executed, evaluated') # exec\n§x"), only(sure("0:1:0")));
 });
 
 test("a name the setup binds again before every cell is never sure of an earlier cell's site", () => {

@@ -3,8 +3,8 @@
 // Pure: the cells' stored sources and their `names` records in, sites out. It reads Lezer's syntax tree and runs nothing.
 // The answer is DISPLAY ONLY. Wherever the source and the records cannot decide, it claims less: "may" rather than "sure",
 // `incomplete` rather than a whole list, no site rather than a guess. A missing record means unknown, never "no definition".
-// Code that can write a name no syntax shows is known by the words in DYNAMIC, as a name, an attribute or an import. One
-// spelled only in a string (`getattr(f, "__globals__")`) is not seen.
+// Code that can write a name no syntax shows is known by the words in DYNAMIC, as a name, an attribute, an import or inside a
+// string. A word put together at run time (`"__glo" + "bals__"`) is not seen.
 
 import { parser } from "@lezer/python";
 import { PY_RESERVED_NAMES } from "../../python/python-env";
@@ -63,7 +63,7 @@ export const DEFINITION_LIMITS = {
 /** The longest name a record can hold, so a longer one is unknown to every record. */
 const MAX_RECORDED_NAME = 120;
 
-/** Words whose use, as a name or an attribute, means a cell can write names no syntax shows. */
+/** Words whose use, as a name, an attribute or inside a string, means a cell can write names no syntax shows. */
 // state: fixed
 const DYNAMIC = new Set(["exec", "eval", "globals", "locals", "vars", "__globals__", "f_globals", "f_locals"]);
 
@@ -168,8 +168,15 @@ function analyse(source: string): Analysis | null {
     let nodes = 0;
     let depth = 0;
     let broken = false;
+    let dynamic = false;
+    let lasting = false;
+    const note = (word: string): void => { if (DYNAMIC.has(word)) dynamic = lasting = true; };
     tree.iterate({
         enter(n) {
+            // `getattr(f, "__globals__")`: the word may be used by what is handed the string.
+            if (n.name === "String" || n.name === "FormatString") {
+                for (const [word] of source.slice(n.from, n.to).matchAll(/\w+/g)) note(word);
+            }
             if (n.type.isError || ++nodes > DEFINITION_LIMITS.nodes || ++depth > DEFINITION_LIMITS.depth) broken = true;
             return !broken;
         },
@@ -180,8 +187,6 @@ function analyse(source: string): Analysis | null {
     const module = newScope("module", null, top, false);
     const scopes: Scope[] = [module];
     const reads: Read[] = [];
-    let dynamic = false;
-    let lasting = false;
     const written: { scope: Scope; binding: Binding }[] = [];
 
     let seq = 0;
@@ -197,8 +202,6 @@ function analyse(source: string): Analysis | null {
         ctx.scope.locals.add(name);
         written.push({ scope: ctx.scope, binding });
     };
-
-    const note = (word: string): void => { if (DYNAMIC.has(word)) dynamic = lasting = true; };
 
     const read = (ctx: Ctx, node: Node): void => {
         const name = text(node);

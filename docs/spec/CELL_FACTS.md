@@ -135,10 +135,9 @@ object above, and today it stops at the offscreen document: no step, export, pag
   exactly `str`), keeps numbers and never the objects, and is in no namespace a cell has by name.
 - **What the reader does with it** (`src/sidebar/code/py-definitions.ts`). It says "sure" for one site only, and says the
   list may not be whole where the source and the records cannot decide: a cell, or an earlier one, that names `exec`,
-  `eval`, `globals`, `locals`, `vars`, `__globals__`, `f_globals` or `f_locals` (as a name, an attribute or an import); a
-  name no record holds; and a name an earlier cell set that the setup binds again before each cell (`np`, `pd`; `img` when
-  the cell has an image). Such a word spelled only in a string (`getattr(f, "__globals__")`) is not seen, so there a
-  "sure" can be wrong.
+  `eval`, `globals`, `locals`, `vars`, `__globals__`, `f_globals` or `f_locals` (as a name, an attribute, an import or a
+  word in a string); a name no record holds; and a name an earlier cell set that the setup binds again before each cell
+  (`np`, `pd`; `img` when the cell has an image). A word put together at run time (`"__glo" + "bals__"`) is not seen.
 - **Beside VS Code and Jupyter.** VS Code answers from the source: its language server (Pylance, on the static checker
   Pyright) chains the notebook's cells and runs none. Jupyter's variable inspector, a JupyterLab extension, lists what the
   kernel's namespace holds now, not which cell set it. A model runs a cell again, out of order or refused, so this records
