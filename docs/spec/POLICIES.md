@@ -181,6 +181,10 @@ card shows the call's resolved facts, not the script.
   hosts (`window.ml.agent`) answers its cards with the page's own `approve`: a card in either place would bind nothing,
   since the page can skip it with a plain `fetch()`. What the page could NOT do itself, it loses: a consent the tab
   remembers from an earlier approval is withdrawn while an `ask` or a `deny` matches the URL (red-team recheck of #999).
+
+  One consumer has no `ask`: `files-edit` ([`FILE_MANAGE.md`](FILE_MANAGE.md), "The `files-edit` consumer"). Its call
+  runs inside a script with no card to show, so the editor and `propose_policy` do not offer `ask` for it, and a stored one
+  REFUSES, over any `allow` on the same call. A broken `deny` or `ask` of that consumer refuses too.
 - It changes only **whether the person is asked**, never what is enforced: whatever bounds the call (for a shell call
   the container, the OS sandbox and the workspace roots) bounds it whatever a policy says.
 - It never reaches the refused tier: a call from a page, or one made from the page's world, is refused before any policy
