@@ -1211,11 +1211,11 @@ function usePolicies(): [PolicyView | null, (v: PolicyView) => void] {
  * @gallery ended {"ends": "2026-01-31T18:00:00Z", "policy": {"id": "p6f7a8b", "scope": "global", "consumer": "fetch", "effect": "allow", "source": "(c) => c.host === \"docs.python.org\" && c.now < \"2026-01-31T18:00:00Z\"", "label": "docs.python.org until the end of the month", "origin": "person", "created": 1760000000000}}
  * @gallery person deny {"policy": {"id": "p4d5e6f", "scope": "global", "consumer": "fetch", "effect": "deny", "source": "(c) => c.kind === \"fetch\" && c.host === \"tracker.example\"", "label": "never reach tracker.example", "origin": "person", "created": 1760000000000}}
  */
-export function PolicyRow({ policy, broken, ends, notDerived, onEdit, onRemove }: { policy: PolicyRecord; broken?: string; /** the last instant it can hold, from the worker */ ends?: string; notDerived?: boolean; onEdit: (patch: PolicyPatch) => Promise<string | undefined> | void; onRemove: () => void }) {
+export function PolicyRow({ policy, broken, ends, notDerived, onEdit, onRemove }: { policy: PolicyRecord; broken?: string; /** the first instant at which it no longer holds, from the worker */ ends?: string; notDerived?: boolean; onEdit: (patch: PolicyPatch) => Promise<string | undefined> | void; onRemove: () => void }) {
     // The open edit dialog and why its last Save was refused. `id` tells it from a dialog a late answer was for.
     const [editing, setEditing] = useState<{ id: number; error?: string } | null>(null);
     const opened = useRef(0);
-    const past = !broken && !!ends && policyNow() > ends;
+    const past = !broken && !!ends && policyNow() >= ends;
     const sending = useRef(false);
     const open = (): void => setEditing({ id: ++opened.current });
     // A broken-policy card's "Edit policy" lands here with the dialog already open.

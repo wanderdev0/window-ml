@@ -6,10 +6,6 @@
  *  cap's name. Never read by a decision, and never its message text: a reader takes these fields or nothing. */
 export interface RefusalFacts { name?: string; budget?: boolean }
 
-/** What a policy that reads the time in any way but the one is broken with (policy-time.ts). It names the accepted form and
- *  repeats nothing of the source. */
-export const NOW_REFUSAL = 'c.now can only be compared (<, <=, >, >=) with a UTC time written in the comparison, as in c.now < "2026-01-31T18:00:00Z"';
-
 /** The script uses a shape outside the dialect: the caller falls back to the human approval path. */
 export class NotInDialect extends Error {
     /** The refused name, or the tripped cap's, when the thrower knows it. */

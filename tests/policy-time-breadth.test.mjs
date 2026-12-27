@@ -9,13 +9,14 @@ import { SHIPPED_MANIFESTS } from "../src/shell/sh-call.ts";
 import { liftPolicy } from "../src/readonly-exec/policy-lift.ts";
 import { evalTree, renderPredicate, renderSentence, treeAt } from "../src/readonly-exec/policy-tree.ts";
 import { evalPolicy } from "../src/readonly-exec.ts";
-import { laterInstants, localInstant, measureTimes, policyNow } from "../src/readonly-exec/policy-time.ts";
+import { UNMEASURED_LINE, laterInstants, localInstant, policyNow, timesOf } from "../src/readonly-exec/policy-time.ts";
 import { ROOT } from "../src/sw/sh-ways.ts";
 import { DEFAULT_CONFIG } from "../src/contract/contract-config.ts";
 
 const NOW = "2026-06-30T12:00:00Z", T = "2026-06-30T18:00:00Z", T1 = "2026-06-30T18:00:01Z", U = "2026-07-02T06:30:00Z", PAST = "2026-06-30T11:00:00Z";
 const later = (n) => Array.from({ length: n }, (_, i) => policyNow(Date.parse(T) + i * 60_000));
 const prop = (when, over = {}, run = {}) => { const r = checkProposal({ consumer: "fetch", effect: "allow", when, label: "x", ...over }, { now: NOW, ...run }); assert.equal(r.error, undefined, r.error); return r.proposal; };
+const measureTimes = (source, now) => timesOf(source, now, "fetch").times;
 const LINE = /What this rule covers changes with time, at [^.]*\. This card counts what it covers now and at any of those times\./;
 
 // --- the times a rule is measured at ---
@@ -39,18 +40,43 @@ test("an instant equal to the card's own second is later only for a compare that
         assert.deepEqual(laterInstants(`(c) => c.now ${op} "${NOW}"`, NOW), still ? [NOW] : [], op);
 });
 
-test("a proposal may name 8 later instants, a setting rule 3, counted once each, and one more is refused; past ones do not count", () => {
-    const over = (ts) => `(c) => ${ts.map((t) => `c.now < "${t}"`).join(" || ")}`;
-    prop(over([...later(8), PAST, later(1)[0]]));
-    for (const [consumer, most] of [["fetch", 8], ["act", 8], ["setting", 3], ["sh", 8]])
-        assert.equal(checkProposal({ consumer, effect: "allow", when: over(later(most + 1)), label: "x" }, { now: NOW, shell: true }).error, `Error: this rule names ${most + 1} later times; at most ${most} are allowed. It is not proposed.`, consumer);
-    assert.equal(checkProposals({ rules: [{ effect: "allow", when: over(later(8)), label: "a" }, { effect: "allow", when: over(later(8)), label: "b" }] }, { now: NOW }).proposals.length, 2, "each rule of a deck on its own");
+test("a proposal is refused for none of its reads of the time: past 8 later instants, 3 for a setting rule, the breadth is of the card's time and the fixed line says so", () => {
+    const over = (ts, more = "") => `(c) => ${ts.map((t) => `c.now < "${t}"`).join(" || ")}${more}`;
+    const deps = { config: DEFAULT_CONFIG, models: null };
+    const said = (consumer, when) => {
+        const p = prop(when, { consumer });
+        const b = consumer === "act" ? measureActBreadth(p, [], ["https://other.example/"], NOW) : consumer === "setting" ? measureSettingBreadth(p, deps, [], undefined, NOW) : measureBreadth(p, [], ["https://other.example/"], NOW);
+        return { b, note: consumer === "act" ? actBreadthNote(p, b) : consumer === "setting" ? settingBreadthNote(p, b) : breadthNote(p, b) };
+    };
+    for (const [consumer, most] of [["fetch", 8], ["act", 8], ["setting", 3]]) {
+        const at = said(consumer, over([...later(most), PAST, later(1)[0]])), past = said(consumer, over(later(most + 1)));
+        assert.deepEqual([at.b.later.length, at.b.unmeasured], [most, undefined], `${consumer}: counted once each, a past one not at all`);
+        assert.match(at.note, LINE, consumer);
+        assert.deepEqual([past.b.later, past.b.unmeasured], [[], true], consumer);
+        assert.ok(past.note.includes(UNMEASURED_LINE) && !LINE.test(past.note), consumer);
+    }
+    assert.equal(checkProposals({ rules: [{ effect: "allow", when: over(later(8)), label: "a" }, { effect: "allow", when: over(later(9)), label: "b" }] }, { now: NOW }).proposals.length, 2);
 });
 
-test("a literal in another form is refused in the fixed sentence for every consumer, with none of the model's text", () => {
-    for (const consumer of ["fetch", "act", "setting", "sh"])
-        assert.equal(checkProposal({ consumer, effect: "allow", when: '(c) => c.argv === 1 || c.now < "MARKER tomorrow"', label: "x" }, { now: NOW, shell: true }).error,
-            'Error: the policy does not run: not allowed in a policy: c.now can only be compared (<, <=, >, >=) with a UTC time written in the comparison, as in c.now < "2026-01-31T18:00:00Z". It is not proposed.', consumer);
+test("a rule that reads the time in another way is counted now only, and the card says so for every consumer but sh, which refuses it as outside the fragment", () => {
+    const other = '(c) => c.now.slice(0, 10) === "2026-06-30"', p = prop(other);
+    const b = measureBreadth(p, [], ["https://other.example/"], NOW);
+    assert.deepEqual([b.strays, b.unmeasured], [["https://other.example/"], true], "what it covers now is counted");
+    assert.ok(breadthNote(p, b).includes(UNMEASURED_LINE));
+    const act = prop(other, { consumer: "act" });
+    assert.ok(actBreadthNote(act, measureActBreadth(act, [], ["https://other.example/"], NOW)).includes(UNMEASURED_LINE));
+    const sh = (when) => checkProposal({ consumer: "sh", effect: "allow", when: `(c) => c.argv[0] === "git" && ${when}`, label: "x" }, { now: NOW, shell: true }).error;
+    for (const when of ['c.now.slice(0, 10) === "2026-06-30"', `c.now === "${T}"`, 'c.now < "2026-07-01"'])
+        assert.ok(sh(when)?.includes("(reads now in a form other than a compare (<, <=, >, >=) with a UTC time written in the code)"), when);
+    assert.ok(sh(`c.argv.some((x) => c.now < "${T}")`)?.includes("(compares now inside .some or .every)"));
+});
+
+test("a setting allow that covers nothing is refused only when its times are derived and none of them covers anything", () => {
+    const deps = { config: DEFAULT_CONFIG, models: null };
+    const err = (when) => measureSettingRows([prop(when, { consumer: "setting" })], deps, [], undefined, NOW).error;
+    assert.match(err(`(c) => c.key === "theme" && c.now < "${PAST}"`), /covers no setting a policy can free/);
+    assert.equal(err(`(c) => c.key === "theme" && c.now >= "${T}"`), undefined, "nothing now, something later");
+    assert.equal(err('(c) => c.key === "theme" && c.now.slice(0, 10) === "2026-07-01"'), undefined, "nothing now, the rest not measured");
 });
 
 test("a rule that breaks only at a later time is refused as one that does not run", () => {
@@ -91,12 +117,14 @@ test("a setting rule is counted over its later times, and each time spends the o
     const deps = { config: DEFAULT_CONFIG, models: null };
     const theme = (b) => b.keys.find((k) => k.key === "theme");
     const plain = prop('(c) => c.key === "theme"', { consumer: "setting" }), timed = prop(`(c) => c.key === "theme" && c.now >= "${T}"`, { consumer: "setting" });
+    // A sampled setting's pairs are drawn afresh for each measure, so each is held to the pairs it tried itself.
+    const pairs = (b) => b.keys.reduce((n, k) => n + k.tried, 0);
     const a = measureSettingBreadth(plain, deps, [], undefined, NOW), b = measureSettingBreadth(timed, deps, [], undefined, NOW);
     assert.ok(theme(a).matched > 0);
     assert.deepEqual([theme(b).matched, theme(b).tried], [theme(a).matched, theme(a).tried]);
-    assert.ok(b.evaluations < 1.2 * a.evaluations, "a value the rule answers without the time is tried once");
+    assert.equal(b.evaluations, pairs(b) + theme(b).tried, "a value the rule answers without the time is tried once");
     const first = measureSettingBreadth(prop(`(c) => c.now >= "${T}" && c.key === "theme"`, { consumer: "setting" }), deps, [], undefined, NOW);
-    assert.ok(first.evaluations > 1.9 * a.evaluations, "one that reads the time first is tried at both");
+    assert.equal(first.evaluations, 2 * pairs(first), "one that reads the time first is tried at both");
     assert.match(settingBreadthNote(timed, b), LINE);
     assert.match(measureSettingRows([timed], deps, [], 200, NOW).error, /takes too long to measure over every setting/);
 });

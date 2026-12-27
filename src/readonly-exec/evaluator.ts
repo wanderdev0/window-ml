@@ -6,7 +6,7 @@ import type { CurrentSnapshot } from "../agent/current-context";
 import { CURRENT_READ_ONLY, currentWriteText } from "../agent/current-read-only";   // imports nothing
 import { isEmbedding } from "../ml/embedding";   // by brand, as a table is; embedding.ts imports nothing
 import { isTable, isStoredTable, isFrozenTablePart, isEditableTable, READ_ONLY_TABLE } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
-import { NotInDialect, NOW_REFUSAL, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_HASH_ELEMENTS_PER_STEP, HOST_NAMED_ELEMENTS_PER_STEP, HOST_PRINT_CHARS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
+import { NotInDialect, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_HASH_ELEMENTS_PER_STEP, HOST_NAMED_ELEMENTS_PER_STEP, HOST_PRINT_CHARS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
 import { Node } from "./parser";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
@@ -690,16 +690,17 @@ export class Evaluator {
      *  not count, so a policy that never named the fact has no say over a call that sends one (docs/spec/POLICIES.md, "A
      *  call that sends the person's credential"). */
     credentialRead = false;
-    /** The instant a policy's `c.now` stands for, in {@link policyNow}'s form, which `evalPolicy` gives; undefined when the
-     *  caller gave none, and a compare with it is then refused. Never a field of `c`. */
+    /** The instant a policy's `c.now` is, in {@link policyNow}'s form, which `evalPolicy` gives; undefined when the caller gave
+     *  none, and `now` is then a field the call does not have. Never an own field of `c`, so a wholesale read (`Object.keys(c)`,
+     *  `JSON.stringify(c)`, a spread) does not carry it. */
     now: string | undefined;
-    /** Whether this evaluation compared `now`, so its verdict holds for that instant only. */
+    /** Whether this evaluation read `now`, so its verdict holds for that instant only. */
     nowRead = false;
-    /** Answer a policy's compare of the instant with a literal; both are in one form, so the text order is the time's. */
-    private clockHolds(root: unknown, node: Node): boolean {
-        if (this.now === undefined || root === undefined || root !== this.factsRoot) throw new NotInDialect(NOW_REFUSAL);
+    /** The instant, when this read is `now` by name off the call's root facade and there is one; else undefined. */
+    private instantRead(obj: unknown, key: string): string | undefined {
+        if (key !== "now" || this.now === undefined || obj === undefined || obj !== this.factsRoot) return undefined;
         this.nowRead = true;
-        return this.applyBinary(node.op, this.now, node.at) as boolean;
+        return this.now;
     }
     /** Strict facades, to whether one holds a `null` field anywhere beneath it (they are frozen, so it is fixed). */
     private nullBeneath = new WeakMap<object, boolean>();
@@ -866,6 +867,8 @@ export class Evaluator {
     private prop(obj: unknown, key: string): unknown {
         this.guardKey(key);
         if (this.ml !== null && obj === this.ml && !Object.prototype.hasOwnProperty.call(this.ml, key)) this.absentRead(key);
+        const instant = this.instantRead(obj, key);
+        if (instant !== undefined) return instant;
         this.strictRead(obj, key);
         const v = (obj as any)?.[key];
         if (typeof v === "function") return METHOD_REF;
@@ -894,6 +897,8 @@ export class Evaluator {
         if (node.optional && obj == null) return SHORT;        // this `?.` short-circuits the rest of the chain
         const key = node.computed ? this.guardKey(yield* this.eval(node.prop, scope)) : this.guardKey(node.prop);
         if (this.ml !== null && obj === this.ml && !Object.prototype.hasOwnProperty.call(this.ml, key)) this.absentRead(key);
+        const instant = this.instantRead(obj, key);
+        if (instant !== undefined) return instant;
         this.strictRead(obj, key);
         const v = (obj as any)?.[key];
         if (typeof v === "function") return METHOD_REF;
@@ -1283,8 +1288,6 @@ export class Evaluator {
                     const l: any = yield* this.eval(node.left, scope), r: any = yield* this.eval(node.right, scope);
                     return this.applyBinary(node.op, l, r);
                 }
-                // `c.now < "<instant>"` in a policy: policy-time.ts writes this node when a policy is parsed, no parser does.
-                case "Clock": return this.clockHolds(yield* this.eval(node.obj, scope), node);
                 case "Cond": return (yield* this.eval(node.cond, scope)) ? yield* this.eval(node.cons, scope) : yield* this.eval(node.alt, scope);
                 // The chain result is CONSUMED here (not another chain link) → unwrap a short-circuit to undefined.
                 case "Member": { const v = yield* this.readMember(node, scope); return v === SHORT ? undefined : v; }

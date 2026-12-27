@@ -137,6 +137,30 @@ test("the same allow leaves a pending GUARDED setting card for the person", asyn
     } finally { removePolicy(p.id); pendingApprovals.delete(card.key); }
 });
 
+test("a card a changed policy answers leaves a run log record naming the policy, its verdict and the instant it was judged at; one it leaves alone leaves none", async () => {
+    const rows = async (id) => (await runLog.forRun(id)).filter((e) => e.kind === "answered-card");
+    for (const [effect, source, timed] of [["allow", '(c) => c.key === "theme" && c.now > "2001-01-01T00:00:00Z"', true], ["deny", "(c) => true", false]]) {
+        const card = await settingCard("ordinary", `glue-log-${effect}`);
+        const p = addGlobalPolicy({ consumer: "setting", effect, source, label: `timed ${effect}` });
+        try {
+            await new Promise((r) => setTimeout(r, 0));
+            assert.equal(card.get().source, "policy", effect);
+            const [row, ...more] = await rows(`glue-log-${effect}`);
+            assert.deepEqual(more, []);
+            const { now, ...said } = row.detail;
+            assert.deepEqual(said, { policy: p.id, label: `timed ${effect}`, scope: "global", decision: effect, tool: "change_setting" });
+            if (timed) assert.match(now, /^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ$/); else assert.equal(now, undefined, "a rule that reads no time records none");
+        } finally { removePolicy(p.id); pendingApprovals.delete(card.key); }
+    }
+    const held = await settingCard("guarded", "glue-log-held");
+    const p = addGlobalPolicy({ consumer: "setting", effect: "allow", source: "(c) => true", label: "every setting" });
+    try {
+        await new Promise((r) => setTimeout(r, 0));
+        assert.equal(held.get(), "pending");
+        assert.deepEqual(await rows("glue-log-held"), []);
+    } finally { removePolicy(p.id); pendingApprovals.delete(held.key); }
+});
+
 // --- export: a setting step and a denied step's result ---
 
 const session = (steps) => ({ hash: "set1", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t", answers: [], steps });

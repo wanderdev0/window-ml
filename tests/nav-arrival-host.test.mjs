@@ -572,6 +572,16 @@ for (const [what, kind, tool, calls, opts] of LABEL_SITES) test(`the run log's $
     assert.ok(!JSON.stringify(await r.bg.context.__mlRunLog.all()).includes(SECRET));
 });
 
+test("the run log's record of an arrival says the instant it was judged at when the policy read the time, and none when it did not", T, async () => {
+    for (const [effect, kind] of [["deny", "arrival-denied"], ["ask", "arrival-asks"]]) for (const timed of [true, false]) {
+        const source = `(c) => c.url.startsWith("https://b.example/")${timed ? ' && c.now > "2001-01-01T00:00:00Z"' : ""}`;
+        const r = await hostRun([{ name: "click", args: { selector: "#go" } }], { policies: [policy("p-timed", effect, source, "Timed")], clickTo: { "#go": OTHER }, ask: () => undefined });
+        const recs = (await r.log()).filter((x) => x.kind === kind);
+        assert.equal(recs.length, 1, `${kind}, timed ${timed}`);
+        if (timed) assert.match(recs[0].detail.now, /^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ$/); else assert.ok(!("now" in recs[0].detail));
+    }
+});
+
 test("the run log's record of an arrival whose saved policies could not be read says unread, with no label", T, async () => {
     const r = await hostRun([{ name: "click", args: { selector: "#go" } }], { clickTo: { "#go": OTHER }, localFails: (key) => Array.isArray(key) && key.includes("ml_policies_global") });
     const recs = (await r.log()).filter((x) => x.kind === "arrival-asks");

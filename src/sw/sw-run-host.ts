@@ -146,6 +146,7 @@ import type { Copies } from "./js-names-copies";
 import type { UsedName } from "../contract";
 import type { SurveyLeft, SurveyNames } from "../readonly-exec";
 import { checkCopy, type NameCopy } from "../readonly-exec/name-copy";
+import { policyNow } from "../readonly-exec/policy-time";
 import { namesToPage, readLeft, type NamesToPage } from "../readonly-exec/names-wire";
 import type { NamesReport } from "./js-scope";
 import { pageUrlShown } from "./page-url-shown";
@@ -1546,7 +1547,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             if (now?.kind === v.kind && now.url === v.url) return;   // the same page judged again: its card stands
             holdArrival(runId, v);
             denyCarded = false; askAnswer = undefined; unreadAnswer = undefined;
-            recordRunLog(runId, { level: "warn", subsystem: "policy", kind: v.kind === "deny" ? "arrival-denied" : "arrival-asks", ...(v.label === undefined ? { reason: "unread" } : {}), detail: { ...(v.label === undefined ? {} : { label: v.label }), tool: "arrival", url: v.url } });
+            recordRunLog(runId, { level: "warn", subsystem: "policy", kind: v.kind === "deny" ? "arrival-denied" : "arrival-asks", ...(v.label === undefined ? { reason: "unread" } : {}), detail: { ...(v.label === undefined ? {} : { label: v.label }), ...judgedNow(j), tool: "arrival", url: v.url } });
             if (v.kind === "deny") raiseDenyCard(); else void answerArrival();
         };
         unwatchArrivals = watchArrivals(tabId, runId, judgeHere);
@@ -2768,7 +2769,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (name === "propose_policy") {
                         if (!offersProposals()) return `Error: propose_policy is not offered in this run.`;
                         // "sh" only in a run the worker started with the shell (`shell` is stripped from a page's payload).
-                        const c = checkProposals(args, { shell: p.shell === true });
+                        // One reading of the clock for the whole check, so no two of its measures see two times.
+                        const now = policyNow();
+                        const c = checkProposals(args, { shell: p.shell === true, now });
                         if ("error" in c) {
                             // Only the cause and the atom count: never a token of the rule (sh-proposal.ts).
                             if (c.log) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: c.log.kind, reason: c.log.kind, detail: c.log.detail });
@@ -2776,13 +2779,13 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         }
                         // An sh rule's derivation is tested on the calls this run made too, before its card counts them.
                         for (const q of c.proposals) {
-                            const d = q.sh && probeRecordedCalls(q.sh, shCallsOf(runId).calls);
+                            const d = q.sh && probeRecordedCalls(q.sh, shCallsOf(runId).calls, now);
                             if (d) { recordRunLog(runId, { level: "warn", subsystem: "policy", kind: d.log.kind, reason: d.log.kind, detail: d.log.detail }); return d.error; }
                         }
                         // A `setting` row is measured here, once: an allow that frees nothing, or a rule too costly to measure,
                         // is refused before any card, and the measure that passed is the one the card shows (`settingMeasures`).
                         if (c.proposals.some((q) => q.consumer === "setting")) {
-                            const m = measureSettingRows(c.proposals, await settingMeasureDeps(), recordedSettingKeys(runMessages()));
+                            const m = measureSettingRows(c.proposals, await settingMeasureDeps(), recordedSettingKeys(runMessages()), undefined, now);
                             if ("error" in m) return m.error;
                             settingMeasures.set(args, m.measures);
                         }
@@ -2856,7 +2859,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // the person approves is `proposal`, and only that is added (the resolve below).
                     let proposal: PolicyProposal[] | undefined;
                     if (tool === "propose_policy") {
-                        const c = offersProposals() ? checkProposals(args, { shell: p.shell === true }) : undefined;
+                        const now = policyNow();   // the card's time, for every line of it
+                        const c = offersProposals() ? checkProposals(args, { shell: p.shell === true, now }) : undefined;
                         if (c && "proposals" in c) {
                             proposal = c.proposals;
                             const messages = runMessages();
@@ -2870,10 +2874,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             // One card, each rule its own section with its own measured note; one answer adds them all.
                             // A repeat inside the call is drawn once, and a rule the session holds says that nothing is added for it.
                             const drawn = newToRun(runId, proposal), at = drawn.map((d) => proposal!.indexOf(d.rule));
-                            renderIn = proposalRender(drawn.map((d) => d.rule), (q, i) => q.consumer === "act" ? actBreadthNote(q, measureActBreadth(q, actsOf(runId)))
-                                : q.consumer === "setting" ? settingBreadthNote(q, measured?.[at[i]] ?? measureSettingBreadth(q, settings!, recordedSettingKeys(messages)))
-                                : q.consumer === "sh" ? shCardNote(q, shCalls)
-                                : breadthNote(q, measureBreadth(q, calls)), (q) => q.consumer === "sh" ? shRuleCard(q, shCalls) : undefined, drawn.map((d) => d.held));
+                            renderIn = proposalRender(drawn.map((d) => d.rule), (q, i) => q.consumer === "act" ? actBreadthNote(q, measureActBreadth(q, actsOf(runId), undefined, now))
+                                : q.consumer === "setting" ? settingBreadthNote(q, measured?.[at[i]] ?? measureSettingBreadth(q, settings!, recordedSettingKeys(messages), undefined, now))
+                                : q.consumer === "sh" ? shCardNote(q, shCalls, now)
+                                : breadthNote(q, measureBreadth(q, calls, undefined, now)), (q) => q.consumer === "sh" ? shRuleCard(q, shCalls, now) : undefined, drawn.map((d) => d.held));
                         } else renderIn = { type: "code", text: "", lang: "javascript", note: "This proposal cannot be added: the run does not offer propose_policy, or it does not run." };
                     }
                     // propose_manifest's card is the worker's too: the draft pinned to what the host resolved, led by how it

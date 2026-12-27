@@ -1033,14 +1033,15 @@ Nothing is added to a request. A `task` tail or `ml.tasks.tail` of a queued `pyt
 and has not started there says "It has not started yet." (23 characters), paid only by the call it answers. Nothing
 standing. Not measured against a bench.
 
-## 2026-12-27: a proposed rule that reads the time is refused in two cases (`src/sw/policy-proposal.ts`, POLICIES.md)
+## 2026-12-27: a proposed rule may read the time (`src/sw/policy-proposal.ts`, POLICIES.md)
 
-Nothing is added to a request: `propose_policy`'s description and parameters do not change. Two answers, each paid once by
-the call that gets it. Characters, counted from the strings.
+Nothing is added to a request: `propose_policy`'s description and parameters do not change, and no answer is new for
+`fetch`, `act` and `setting`. An `sh` rule that reads the time outside the fragment gets the refusal every such rule gets,
+with one of two reasons in it, paid once by the call it answers. Characters, counted from the strings.
 
-| Answer | Characters |
+| Reason | Characters |
 | --- | --- |
-| `c.now` read in a form that is not allowed: "Error: the policy does not run: not allowed in a policy: c.now can only be compared …" | 199 |
-| More later times than the measure can try: "Error: this rule names 9 later times; at most 8 are allowed. It is not proposed." | 80 |
+| "reads now in a form other than a compare (<, <=, >, >=) with a UTC time written in the code" | 91 |
+| "compares now inside .some or .every" | 35 |
 
 Not measured against a bench.

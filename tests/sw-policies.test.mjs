@@ -192,15 +192,15 @@ test("the policy page's view lists the global policies, each session's, the buil
     assert.ok(v.global.length >= 1);
 });
 
-test("the policy page's view says a rule that misreads the time is broken before any call meets it, and when a bounded one ends", () => {
+test("the policy page's view says when a rule bounded by the time ends, and nothing of one that reads the time in another way", () => {
     const add = (source, label) => P.addRunPolicy("h-ends", { consumer: "fetch", effect: "allow", source, label, origin: "person" });
-    const bad = add('(c) => c.host === "a.example" && c.now < "tomorrow"', "bad"), until = add('(c) => c.host === "a.example" && c.now < "2026-01-31T18:00:00Z"', "until"), plain = add("(c) => true", "plain");
+    const other = add('(c) => c.host === "a.example" && c.now.slice(0, 10) === "2026-01-31"', "other"), until = add('(c) => c.host === "a.example" && c.now < "2026-01-31T18:00:00Z"', "until"), plain = add("(c) => true", "plain");
     const v = P.policyView();
-    assert.match(v.broken[bad.id], /^not allowed in a policy: c\.now can only be compared/);
     assert.equal(v.ends[until.id], "2026-01-31T18:00:00Z");
-    assert.deepEqual([bad.id in v.ends, plain.id in v.ends, until.id in v.broken, plain.id in v.broken], [false, false, false, false]);
+    for (const p of [other, plain]) assert.ok(!(p.id in v.ends), p.label);
+    for (const p of [other, until, plain]) assert.ok(!(p.id in v.broken), p.label);
     const rows = P.sessionPolicies("h-ends").rows;
-    assert.match(rows.find((r) => r.entry.id === bad.id).entry.broken, /c\.now can only be compared/, "the session's own view too");
+    assert.ok(rows.every((r) => r.entry.broken === undefined), "the session's own view too");
 });
 
 test("what the model reads lists the global and the run's policies, as written", () => {
