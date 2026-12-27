@@ -703,6 +703,8 @@ const WRITER = { ...runtime, capabilities: { ...runtime.capabilities, manageFile
 async function renameFromViewer(changedAfter) {
     await setup([{ name: "agent", children: [file("a.txt", { preview: { text: "body\n" } })] }, { name: "other", children: [file("o.txt")] }], { runtime: WRITER });
     if (changedAfter) { const say = host.filesChanged.bind(host); host.filesChanged = (...a) => setTimeout(() => say(...a), 80); }
+    // the answer is held until the listing that follows the change has settled
+    else { const send = host.send.bind(host); host.send = async (c, o) => { const r = await send(c, o); if (c.type === "files.rename") await new Promise((done) => setTimeout(done, 80)); return r; }; }
     await click(rowOf("agent").querySelector(".tri"));
     await until(() => rowOf("a.txt"));
     await openFile("a.txt");
