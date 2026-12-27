@@ -272,6 +272,7 @@ const GENRES = {
             "answer-hold.test.mjs",
             "card-answer-covers.test.mjs",
             "sidebar-answer-covers.test.js",
+            "shell-viewer-said.test.mjs",
             "task-ask-deck-rules.test.mjs",
             "task-ask-deck.test.js",
             "task-ask-detached-exec.test.mjs",

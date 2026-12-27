@@ -657,6 +657,7 @@ function tip(text: string): HTMLElement {
 }
 
 function hideLightbox(): void {
+    if (lightbox) toApp({ __mlLightboxOpen: false });
     lightbox?.remove(); lightbox = null;
     window.removeEventListener("keydown", onLightboxKey);
 }
@@ -684,6 +685,7 @@ function showLightbox(src: string): void {
     x.addEventListener("click", hideLightbox);
     lightbox.append(x, img);
     root.append(lightbox);
+    toApp({ __mlLightboxOpen: true });   // it lies over the app: an approval card's answers count it as a cover (answer-covers.ts)
     window.addEventListener("keydown", onLightboxKey);
 }
 

@@ -70,14 +70,16 @@ test("ENUMERATED: a window over the card closed by its button, by Escape and by 
     }
 });
 
-test("the menu the page's shell draws over the card: held once the shell says it is closed", async () => {
-    const { w, posts } = await openCard("covmenu");
-    await w.raw({ __mlCornerMenuOpen: true });
-    await new Promise((r) => setTimeout(r, 60));
-    again(w);
-    assert.equal(posts.length, 0, "a press while it is open");
-    await w.raw({ __mlCornerMenuOpen: false });
-    await heldThenOpen(w, posts, "menu");
+test("ENUMERATED: what the page's shell draws over the card, its menu and its image viewer: held once the shell says it is closed", async () => {
+    for (const said of ["__mlCornerMenuOpen", "__mlLightboxOpen"]) {
+        const { w, posts } = await openCard(`cov${said.length}`);
+        await w.raw({ [said]: true });
+        await new Promise((r) => setTimeout(r, 60));
+        again(w);
+        assert.equal(posts.length, 0, `${said}: a press while it is open`);
+        await w.raw({ [said]: false });
+        await heldThenOpen(w, posts, said);
+    }
 });
 
 test("Settings opened over the transcript and left again: the card is drawn anew and its answers are held", async () => {
