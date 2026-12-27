@@ -2,7 +2,7 @@
 // prompt or the tools is judged by how models in general read it rather than by the one model at hand.
 //
 //   USE_ENV=1 node --import tsx tests/e2e/panel.mjs tests/e2e/panel/bloat.json \
-//       --models deepseek.deepseek-v4-pro,litellm.google/gemini-flash-latest,openrouter.anthropic/claude-sonnet-5.5
+//       --models deepseek.deepseek-v4-pro,litellm.google/gemini-4-helium,litellm.anthropic/claude-sonnet-5-6
 //
 // It IS the bench, without its page: `bench/run.mjs <interview> --models …` with the same options, so a panel is a
 // sweep under tests/e2e/artifacts/bench/<interview name>/ like any other (summary.md with every answer side by side,

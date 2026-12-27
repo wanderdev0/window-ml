@@ -264,12 +264,16 @@ const GENRES = {
             "ml-tasks-readonly-python.test.mjs",
             "ml-tasks-readonly.test.mjs",
             "ml-tasks-wire.test.mjs",
+            "ml-view-wire.test.mjs",
             "set-approval-between-turns.test.mjs",
             "sign-in-docs.test.mjs",
             "task-ask-card-lines.test.mjs",
             "task-ask-card.test.js",
             "task-ask-code-cut.test.mjs",
             "answer-hold.test.mjs",
+            "card-answer-covers.test.mjs",
+            "sidebar-answer-covers.test.js",
+            "shell-viewer-said.test.mjs",
             "task-ask-deck-rules.test.mjs",
             "task-ask-deck.test.js",
             "task-ask-detached-exec.test.mjs",
@@ -346,12 +350,26 @@ const GENRES = {
             "survey-hints.test.mjs",
         ],
     },
+    // An approved exec of a run: its route, and the names that last across execs (docs/spec/ONE_EXECUTOR.md section 9).
+    exec: {
+        about: "an approved exec: which world it runs in, the names it leaves for later execs, its label and its trace",
+        files: [
+            "exec-names-host.test.mjs",
+            "exec-names-plan.test.mjs",
+            "exec-names-scope.test.mjs",
+            "exec-names.test.mjs",
+            "exec-page-label.test.mjs",
+            "exec-trace.test.mjs",
+            "exec-world.test.mjs",
+        ],
+    },
     // The read-only exec dialect: the parser and mediated evaluator, and each member a survey may call for free
     // (`ml.pipe`, `ml.jsonPath`, `ml.current`). Four files, so a change to the dialect has its own suite; its rule
     // (adversarial + halting + failure tests on every extension) is in AGENTS.md.
     readonly: {
         about: "the read-only exec dialect (src/readonly-exec.ts) and the free members a survey calls",
         files: [
+            "current-kept-names.test.mjs",
             "current-page-run.test.mjs",
             "readonly-convert.test.mjs",
             "readonly-current.test.mjs",
@@ -361,6 +379,7 @@ const GENRES = {
             "readonly-idioms.test.mjs",
             "readonly-jsonpath.test.mjs",
             "readonly-ml-table.test.mjs",
+            "readonly-names.test.mjs",
             "readonly-owned-result.test.mjs",
             "readonly-pipe.test.mjs",
             "readonly-sh.test.mjs",
@@ -723,6 +742,8 @@ const GENRES = {
         "python-bench-values.test.mjs",
         "python-bench-vars-monitoring.test.mjs",
         "python-cell-names.test.mjs",
+        "python-name-record.test.mjs",
+        "python-name-recorder.test.mjs",
         "python-ctx-slot.test.mjs",
         "python-dialect-buffer-args.test.mjs",
         "python-dialect-callers.test.mjs",

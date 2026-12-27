@@ -108,6 +108,7 @@ function stepToJson(st: AgentStep): ExportStep {
         approval: st.approval,
         grants: st.grants?.length ? st.grants : undefined,
         askWhy: st.askWhy,
+        usesNames: st.usesNames,
         reused: st.reused?.length ? st.reused : undefined,
         resumeResult: st.resumeResult ? true : undefined,
         neverStarted: st.neverStarted?.length ? st.neverStarted : undefined,
