@@ -33,6 +33,9 @@ the one call shape, that each call is decided by their policies or asked of them
 `ml.current.runtime.capabilities` has `shellHost`. Not measured against a bench: it is a pointer added to a feature
 the person has switched on, and costs nothing while it is off.
 
+**2026-12-25: `agent_api_docs`' entry for `CurrentSnapshot` grew by 253 characters (719 to 972):** a write to
+`ml.current` throws, and how to copy what is needed. The system prompt did not change.
+
 **2026-11-23: the shell clause also needs a process host that answers at the run's start** (`shellOffered`,
 sw-shell.ts, which `sw-run-start.ts` now reads in place of `shellTurnedOn`). A person with `ml.sh` turned on and no
 host installed, or one that does not answer its hello within 3 s, no longer pays the clause (the 356 to 469 characters
@@ -56,10 +59,9 @@ worker built is sent a description of 2,206 characters, 2,057 before. Read from 
 (src/python/ml-points.ts), only in a result whose search for `ml.Point` and `ml.Box` stopped early; nothing is added to a
 call that has none. It ends with what to do: return the points in a smaller value. Not measured against a bench.
 
-**2026-12-26: exec's sentence on `state`, +29 characters a call.** It advertised `ml.state`, which an exec in the
-isolated world does not have and an unasked survey reads as `undefined`, and did not say that a page change empties
-`state`. The details paragraph is paid only when read. The sentence goes when JavaScript names last across cells
-([`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 9). Not measured against a bench.
+**2026-12-26: JavaScript names persist, +74 characters a call in a run the worker drives with `exec`.** exec's sentence on `state` (121
+characters) becomes one on names (130), and the lifetimes list gains one entry (65; 42 when the idle time is 0). The
+details paragraph is paid only when read ([`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 9). Not measured against a bench.
 
 ## How the problems were found: the model panel
 
@@ -70,7 +72,7 @@ which half you would keep. What several models agree on is a candidate; every fa
 `run.json` before anything changes (a model will state a wrong mechanism confidently).
 
 - Models that work through OpenWebUI, multi-turn included: `deepseek.deepseek-v4-pro` (the most useful: measures
-  and quotes), `deepseek.deepseek-flash`, `litellm.google/gemini-flash-latest`. `litellm.google/gemini-pro-latest`
+  and quotes), `deepseek.deepseek-flash`, `litellm.google/gemini-4-helium`. `litellm.google/gemini-pro-latest`
   answered without reading anything, so it is weighted low. MiniMax had no balance on 2026-10-08.
 - `SURFACE=hud` (#447) reviews the run a person starts; without it the panel reviews a console run, which has no
   `click`/`type`/`python_exec` and so finds "missing tools" that a UI run has.

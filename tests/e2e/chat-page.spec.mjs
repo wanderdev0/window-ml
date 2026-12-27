@@ -236,8 +236,7 @@ test("starting a chat from the page: the worker hosts it, with no tab behind it,
         const { page: chat, errors } = await openChatPage(ext);
 
         // With nothing open the page is the start box; this browser can start both kinds, so Chat is one click.
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         await chat.locator(".chat-start-box textarea").fill("what is a service worker?");
         await chat.locator(".chat-start-box textarea").press("Enter");
 
@@ -268,8 +267,7 @@ test("a PDF attached to a chat is read by the runtime: its text in <page> sectio
         await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off", defaultModelVision: "yes" });
         fake.setScript([{ content: "read it" }]);
         const { page: chat, errors } = await openChatPage(ext);
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         await chat.locator('.chat-start-box input[type="file"]').setInputFiles([fixture("text.pdf"), fixture("scan.pdf")]);
         await expect(chat.locator(".chat-start-box .cfiles .file-pill")).toHaveCount(2);
         await chat.locator(".chat-start-box textarea").fill("what do these say?");
@@ -298,8 +296,7 @@ test("a chat's PDF past the text a message takes: the note names read_pages, a c
         await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off" });
         fake.setScript([{ tool: "read_pages", args: { file: "large-text.pdf", pages: "1" } }, { content: "read the held page" }]);
         const { page: chat, errors } = await openChatPage(ext);
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         // One page of more than 40,000 characters: past the 32,000 a message takes when the context is not known.
         await chat.locator('.chat-start-box input[type="file"]').setInputFiles([fixture("large-text.pdf")]);
         await expect(chat.locator(".chat-start-box .cfiles .file-pill")).toHaveCount(1);
@@ -643,13 +640,11 @@ test("the execution log is what the machinery did under the open run, which its 
         // this narrow that width is what turns a one-record line into two. It is still in the records.
         await expect(panel.locator(".r-outcell")).not.toContainText("tab=");
 
-        // Escape closes the menu, but the key can land in the frame between the menu appearing and the effect
-        // that listens for it registering — invisible to a hand, reachable by a driver — so press until it takes
-        // rather than once and hope, or with a sleep long enough to hide the question.
-        const dismiss = () => expect.poll(async () => {
+        // The menu listens from the moment it is drawn, so one press closes it.
+        const dismiss = async () => {
             await chat.keyboard.press("Escape");
-            return panel.locator(".runlog-menu .menu").count();
-        }, { timeout: 5000 }).toBe(0);
+            await expect(panel.locator(".runlog-menu .menu")).toHaveCount(0);
+        };
 
         // THE PANEL IS THE LOG. Its controls are in the DOCK'S bar, not in a row above the records — a toolbar
         // and a paragraph were competing for the one width this region does not have.
@@ -1358,8 +1353,7 @@ test("Enter pressed the moment the worker is stopped: the message arrives once, 
             };
         });
         await chat.goto(`chrome-extension://${ext.extensionId}/chat.html`);
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         await chat.locator(".chat-start-box textarea").fill("first question");
         await chat.locator(".chat-start-box textarea").press("Enter");
         await expect(chat.locator(".chat-transcript")).toContainText("the first answer", { timeout: 30_000 });
@@ -1499,6 +1493,39 @@ test("a worker restart does not redraw Settings: Runtimes keeps its scroll and n
         expect(await scroller.evaluate((el) => el.scrollTop)).toBe(at);
         expect(errors).toEqual([]);
     } finally { await ext.context.close(); await fake.stop(); }
+});
+
+test("the display preferences saved on the chat page are there after a reload, and the panel's font size never resizes the page", async () => {
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, {});
+        const { page: chat, errors } = await openChatPage(ext);
+        const url = `chrome-extension://${ext.extensionId}/chat.html#/settings/extension`;
+        const lines = chat.getByRole("switch", { name: "Show line numbers" }), speed = chat.getByRole("switch", { name: /Show generation speed/ });
+        const wrap = chat.locator('select:has(option[value="scroll"])'), font = chat.locator(".stepper .set-val").first();
+        const open = async () => {
+            await chat.goto(url);
+            await chat.reload();
+            await chat.getByRole("tab", { name: "Appearance", exact: true }).or(chat.getByRole("button", { name: "Appearance", exact: true })).first().click();
+            await expect(lines).toBeVisible();
+        };
+        const root = () => chat.evaluate(() => { const r = document.documentElement; return [r.dataset.codewrap, r.dataset.codelines, getComputedStyle(r).getPropertyValue("--fs").trim()]; });
+        await open();
+        expect(await root()).toEqual(["on", "off", "14px"]);
+        await lines.check();
+        await speed.check();
+        await wrap.selectOption("scroll");
+        await chat.getByTitle("Larger").first().click();
+        await expect(font).toHaveText("110%");
+        expect.soft(await root()).toEqual(["off", "on", "14px"]);
+        await open();   // the reload
+        await expect.soft(lines).toBeChecked();
+        await expect.soft(speed).toBeChecked();
+        await expect.soft(wrap).toHaveValue("scroll");
+        await expect.soft(font).toHaveText("110%");
+        expect.soft(await root()).toEqual(["off", "on", "14px"]);
+        expect(errors).toEqual([]);
+    } finally { await ext.context.close(); }
 });
 
 test("the page follows the extension's Theme from the start, and offers to keep following it or choose its own", async () => {

@@ -77,6 +77,8 @@ export interface DocsSource {
     freeSettings?(): boolean;
     /** Whether the run has `ml.current`: true only for a run the worker started for the person (absent: it does not). */
     hasCurrent?(): boolean;
+    /** Whether the run's JavaScript names persist: true only for a run the worker drives (absent: they do not). */
+    jsNames?(): boolean;
 }
 
 /** A page-hosted run's source: the background, through the content-script relay. */
@@ -301,11 +303,11 @@ export function signInPromptsSection(): string {
         "## Sign-in prompts",
         "Some programs print a link and a code and wait for the person to approve (gh auth login, huggingface-cli login).",
         "1. Give the call a time limit long enough to approve in, e.g. ml.sh.run([\"gh\",\"auth\",\"login\",\"--web\"], {timeoutMs: 900000}). It detaches.",
-        "2. task({op: \"tail\", id: \"t1a2b3c\"}). The answer names a pointer to that output, e.g. @tool:a1b2.",
-        "3. Optional: dereference({token: \"@tool:a1b2\", pipe: \"grep -i -E 'https|code'\"}) for only those lines; it names a new pointer.",
+        "2. task({op: \"tail\", id: \"t1a2b3c\"}). The answer names a pointer to that output, e.g. @tool:a1b2c3f.",
+        "3. Optional: dereference({token: \"@tool:a1b2c3f\", pipe: \"grep -i -E 'https|code'\"}) for only those lines; it names a new pointer.",
         "4. Answer the person with the pointer, never the link or code retyped, e.g.:",
         "To sign in, open this link and enter the code:",
-        "![sign-in prompt](@tool:a1b2:out)",
+        "![sign-in prompt](@tool:a1b2c3f:out)",
         "Tell me when you have approved it.",
         "5. Do not open the link yourself, and do not await the task before answering: the person cannot see your answer until you finish. Its result arrives as a [task <id> …] message.",
     ].join("\n");
@@ -397,7 +399,7 @@ export function apiDocsTool(define: typeof defineTool, src: DocsSource): MlTool 
         // drill, which shouldn't pay two background round-trips for context it didn't ask for.
         run: async (args: ApiDocsQuery & { diff?: boolean; pipe?: string; tool?: string } = {}, ctx?: ToolContext): Promise<string> => {
             if (args.diff) return dirtyDiffSection();   // explicit: the exact local diff (never in the default view)
-            if (typeof args.tool === "string" && args.tool.trim()) return toolDetailsSection(args.tool.trim(), (n) => ctx?.hasTool ? ctx.hasTool(n) : true);
+            if (typeof args.tool === "string" && args.tool.trim()) return toolDetailsSection(args.tool.trim(), (n) => ctx?.hasTool ? ctx.hasTool(n) : true, src.jsNames?.() ?? false);
             const wantEnv = isDefaultQuery(args) || !!(args.search && args.search.trim());
             const env = wantEnv
                 ? [

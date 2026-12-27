@@ -903,6 +903,11 @@
           "description": "User only: how `text` was SHOWN, when that is not what the person typed: their words and what they attached (a right-clicked element, whose content `text` has folded in). `text` stays what the model got.",
           "$ref": "#/$defs/PromptDisplay"
         },
+        "omitted": {
+          "description": "User role only: the message was left out on its way over a hub (too large), so `text` is empty in this export, though the session holds it on the computer that ran it.",
+          "type": "boolean",
+          "const": true
+        },
         "task": {
           "description": "User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run inbox carried to the model. No person typed it.",
           "type": "string"
@@ -1327,6 +1332,11 @@
             "maxItems": 2
           }
         },
+        "stoppedMidCall": {
+          "description": "Present, and `true`, when the person's Stop landed while this call ran and its result was not waited for. The call may still have been running then. `result` is what the model was told; `streamOutput` is what the call had printed, which the person saw and the model was not given. Absent otherwise, and in every step stored before it was recorded (2026-12-26), where such a step has neither this nor a result.",
+          "type": "boolean",
+          "const": true
+        },
         "token": {
           "description": "The `@tool:<id>` token minted for this output, when one was, so a citation in an answer can be resolved back to the step that produced it. Volatile.",
           "type": "string"
@@ -1345,6 +1355,13 @@
         "askWhy": {
           "description": "Why the call asked when a policy that used to allow it was gone; `detail` is the sentence the model read.",
           "$ref": "#/$defs/AskWhy"
+        },
+        "usesNames": {
+          "description": "The names earlier `exec` calls left that this script used or deleted, each with the step that had last written it before this one ran. Absent when it used none, and in a session from an older build.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UsedName"
+          }
         },
         "reused": {
           "type": "array",
@@ -3004,7 +3021,7 @@
           "$ref": "#/$defs/TokenUsage"
         },
         "subUsage": {
-          "description": "Tokens spent by delegated sub-calls made DURING this step.",
+          "description": "Tokens spent by delegated sub-calls in the run SO FAR, this step's included: a tally, not this step's part. Adding the steps' figures counts a sub-call once for every step after it; `session.totals.subcallTokens` is the total.",
           "$ref": "#/$defs/SubcallUsage"
         }
       },
@@ -3207,7 +3224,7 @@
     },
     "AskWhy": {
       "type": "object",
-      "description": "Why a call asks: a policy that used to cover it is gone, or a Python cell is outside the read-only dialect. `line` for the approval card, `detail` the sentence the model read in the tool result (so the tooltip and the export show what the model saw).",
+      "description": "Why a call asks: a policy that used to cover it is gone, or a Python cell is outside the read-only dialect or in a run with auto-approval of Python off. `line` for the approval card, `detail` the sentence the model read in the tool result (so the tooltip and the export show what the model saw).",
       "properties": {
         "line": {
           "type": "string"
@@ -3216,7 +3233,7 @@
           "type": "string"
         },
         "cause": {
-          "description": "Why it asks, as a slug: why the policy is gone (`archived`, `removed`, `narrowed`), `outside-dialect`, `ask-policy` (an `ask` policy matched, and the card offers no \"remember\"), `nav-only` (a read of an origin a policy lets the run go to, not read), `start-left` (a read of the start origin once the tab has left it), or `reveals` (a call whose program shows other processes and is not in `shellRevealsAllow`, and would otherwise run unasked), `sandbox-marked` (a python_exec cell not tried inside the dialect because an earlier cell ran outside it in the same worker), or `broken-policy` (a `deny` or an `ask` policy would not run, so the call asks and the card offers no \"remember\" but an edit of that policy).",
+          "description": "Why it asks, as a slug: why the policy is gone (`archived`, `removed`, `narrowed`), `outside-dialect`, `ask-policy` (an `ask` policy matched, and the card offers no \"remember\"), `nav-only` (a read of an origin a policy lets the run go to, not read), `start-left` (a read of the start origin once the tab has left it), or `reveals` (a call whose program shows other processes and is not in `shellRevealsAllow`, and would otherwise run unasked), `sandbox-marked` (a python_exec cell not tried inside the dialect because an earlier cell ran outside it in the same worker), `auto-approval-off` (a python_exec cell of a run with auto-approval of Python off, where every cell asks), or `broken-policy` (a `deny` or an `ask` policy would not run, so the call asks and the card offers no \"remember\" but an edit of that policy).",
           "type": "string"
         },
         "policy": {
@@ -3232,7 +3249,7 @@
           "type": "string"
         },
         "bridged": {
-          "description": "`outside-dialect` only: an earlier cell of the run ran with the JavaScript bridges lifted, so this cell's namespace can hold what it took (the card shows `JS_BRIDGE_KEPT_LINE`).",
+          "description": "`outside-dialect` and `auto-approval-off` only: an earlier cell of the run ran with the JavaScript bridges lifted, so this cell's namespace can hold what it took (the card shows `JS_BRIDGE_KEPT_LINE`).",
           "type": "boolean",
           "const": true
         }
@@ -3241,6 +3258,27 @@
         "line",
         "detail",
         "cause"
+      ],
+      "additionalProperties": true
+    },
+    "UsedName": {
+      "type": "object",
+      "description": "One name an earlier `exec` of the run left that a script uses.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "step": {
+          "description": "The session-wide number of the step that last wrote it (`AgentStep.seq`); null when it is not known.",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "step"
       ],
       "additionalProperties": true
     },

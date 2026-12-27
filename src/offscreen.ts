@@ -200,11 +200,11 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
  * slice 6). The IPC bytes never go further: an ArrayBuffer does not survive the message to the service worker. A
  * frame the budget cannot hold is reported and left unstored; the run still succeeds with its preview.
  */
-async function storeReturnedTable(r: PyResult & { ipc?: ArrayBuffer; valueKey?: string }, budget: unknown): Promise<PyResult> {
+async function storeReturnedTable(r: PyResult & { ipc?: ArrayBuffer }, budget: unknown): Promise<PyResult> {
     const { ipc, ...rest } = r;
     if (!ipc || !(typeof budget === "number" && budget > 0)) return rest;
     writeBudget = budget;
-    try { return { ...rest, valueKey: (await store().put(new Blob([ipc]), { format: "arrow-file", source: "python_exec" })).key } as PyResult; }
+    try { return { ...rest, valueKey: (await store().put(new Blob([ipc]), { format: "arrow-file", source: "python_exec" })).key }; }
     catch (e) {
         reportHousekeeping({ subsystem: "value-store", kind: "refuse", reason: (e as Error)?.name === "ValueTooLarge" ? "budget" : "error", bytes: ipc.byteLength, detail: { source: "python_exec" } });
         return rest;
@@ -214,11 +214,13 @@ async function storeReturnedTable(r: PyResult & { ipc?: ArrayBuffer; valueKey?: 
 // `bootMs`/`runMs` come from the WORKER, which is the executor — anything measured downstream of it is
 // measuring the message bus as well. See python-worker.ts.
 type PyEnv = { python: string; pyodide: string; packages: { name: string; version?: string }[] };
-type PyResult = { edits?: CellEdits; stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string; repr?: string }[] }; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
+type PyResult = { edits?: CellEdits; names?: import("./python/name-record").NameRecord; stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string; repr?: string }[] }; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
     /** This document's word, never the worker's: the inside try was refused by the outside mark (py-mark.ts). */
     marked?: true;
     /** This document's word, never the worker's: this cell's post set the outside mark. */
-    markSet?: true };
+    markSet?: true;
+    /** This document's word, never the worker's: the key it stored the returned table's whole under. */
+    valueKey?: string };
 
 // One worker per PRINCIPAL (PYODIDE_LOCKDOWN.md step 1): a worker-hosted run, a page, `full`. A principal
 // change is a new worker, never a reused one — a patch one principal left in module state must not reach
@@ -673,9 +675,10 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         }
         const { id, ...result } = e.data as { id: number } & PyResult;
         const entry = own(id, "result");
-        // The mark's two fields are this document's alone: whatever the worker sent under those names is dropped.
+        // These fields are this document's alone: whatever the worker sent under those names is dropped.
         delete result.marked;
         delete result.markSet;
+        delete result.valueKey;
         if (entry?.markSet) result.markSet = true;
         // THE KERNEL'S DEATH (ruling 26): the worker says its interpreter fatally failed. The cell is answered with that,
         // and the worker is ended, so the run's next cell starts a fresh one and opens with the loss line. An install's
@@ -877,7 +880,9 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
     return new Promise((settle) => {
         // Every way the cell ends (its result, a kill, a refused post) closes its edit scope first, so its rows go
         // with it; the edits ride on the result.
-        const resolve = (r: PyResult): void => {
+        // Which names the cell set (`names`, name-record.ts) goes no further than this document: nobody keeps it yet, and no
+        // page, model, step or export may be handed it.
+        const resolve = ({ names: _names, ...r }: PyResult): void => {
             const scope = own.scope;
             if (scope === undefined) { settle(r); return; }
             void endCellEdits(principal, scope).then((e) => settle(e ? { ...r, edits: e } : r), () => settle(r));

@@ -107,12 +107,12 @@ function stopText(kind: StopKind, o: { budget?: number; left?: number; shell?: b
 //      on its input before it runs (regex-cost.ts), since one quantifier is enough to make it quadratic. A step is only a fair unit if
 //      no single step does unbounded work, so a host call is also charged for the size of what it scans or expands
 //      (HOST_CHARS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP,
-//      EXPANDED_PARTS_PER_STEP), and a value that would expand past
+//      HOST_HASH_ELEMENTS_PER_STEP, HOST_NAMED_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP), and a value that would expand past
 //      MAX_EXPANDED parts is refused before anything expands it.
 
 /** Evaluation steps one survey may take: every AST node evaluated and every element iterated costs one. Measured at
- *  about 3.2 million steps a second (M-series laptop), so a runaway holds the page's main thread for under a second,
- *  while a filter-and-map survey over 20,000 table rows uses 207k steps, 7% of it. Deterministic: the same script on
+ *  about 3.2 million steps a second (M-series laptop), so a runaway of its own code holds the page's main thread for about a second and one
+ *  of host calls for under ten (an expectation, held by tests/readonly-charges.test.mjs), while a filter-and-map survey over 20,000 table rows uses 207k steps, 7% of it. Deterministic: the same script on
  *  the same page always gets the same answer. */
 export const STEP_BUDGET = 3_000_000;
 
@@ -162,10 +162,27 @@ export const HOST_CHARS_PER_STEP = 64;
  *  fixed-slice read of a long one (which flattens a string built by `+` first). Measured: `includes` 673 characters a
  *  step, `normalize` 336, `localeCompare` 442, hashing an 8M-character rope about 500. */
 export const HOST_SCAN_CHARS_PER_STEP = 256;
+/**
+ * How many characters of a string PRINTED one step pays for. Several strings in one call are joined, which copies them: 14
+ * million characters took about 0.7 ms (`notebooks/readonly/op-cost.ipynb`); past the output ceiling the line is only counted
+ * (output-clip.ts). A survey that prints far too much is to finish and be told so, not be stopped.
+ */
+export const HOST_PRINT_CHARS_PER_STEP = 16_384;
 
 /** What one `ml.tasks.tail` costs read-only code, whatever it answers: each may ask the process host, which the steps of a
  *  loop around it would not bound. {@link STEP_BUDGET} divided by it is the most one script makes. Its text is bounded, so it needs no charge of its own here. */
 export const TASK_TAIL_STEPS = 30_000;
+
+/** What one `ml.view.compile` costs read-only code, charged before it runs: this many steps a character of its template, and
+ *  the value it binds at {@link HOST_CHARS_PER_STEP}. A compile's work grows with both, inside one host call no step counts.
+ *  Measured (Node 24, M-series laptop): the slowest template of 8,000 characters over the largest values took 91 ms, about
+ *  290,000 steps' time at 3.2M steps a second, so 40 a character covers it. */
+export const VIEW_STEPS_PER_TEMPLATE_CHAR = 40;
+/** The steps of a compile whatever its size: resolving the handle and reading the session's registered forms. */
+export const VIEW_COMPILE_STEPS = 500;
+/** The most `ml.view.compile` calls one survey makes, refused ones counted: what an approved exec may send the worker
+ *  (`ISO_ASK_MAX`, sw/iso-channel.ts). Past it the script is put to the person whole, never answered in part. */
+export const VIEW_SURVEY_CALLS = 256;
 
 /** A fixed-slice read (`charAt`, `slice`, `startsWith`) is O(1) on a flat string, so a receiver up to this long is not
  *  charged. A longer one may be a rope that the read flattens, so it pays {@link HOST_SCAN_CHARS_PER_STEP}: an indexed
@@ -181,6 +198,18 @@ export const HOST_SCAN_ELEMENTS_PER_STEP = 256;
  *  (`Object.keys`, `Array.from`, `new Set(arr)`), a destructured iterable. Measured: `concat` 262 to 390 a step, `slice`
  *  528. */
 export const HOST_COPY_ELEMENTS_PER_STEP = 128;
+
+/** Elements a host call HASHES into a collection, or reads out of a Map as pairs, that cost one step: `new Set(x)`,
+ *  `new Map(x)`, `Array.from(map)`, and the cells of a table that one of its methods builds anew. Measured: `new Set` over
+ *  100k objects 0.04 microseconds an element, `new Map(map)` 0.08, a table's `copy` 0.07 a cell, against about 0.4 for a
+ *  step. */
+export const HOST_HASH_ELEMENTS_PER_STEP = 32;
+
+/** Elements a host call reads BY NAME, or makes an object for, that cost one step: `Object.keys`, `values` and `entries` of
+ *  an object, a `[key, value]` pair each (`entries`), a promise each (`Promise.all`). `Object.assign` reads and writes, so
+ *  it pays twice. Measured: `Object.entries` of 100k string keys 0.18 microseconds a key, `Object.assign` 0.52,
+ *  `Promise.allSettled` 0.3 an element. */
+export const HOST_NAMED_ELEMENTS_PER_STEP = 8;
 
 /** Parts (array elements, object members) a value EXPANDS to that cost one step when a host call or a coercion walks
  *  it whole: `JSON.stringify`, `flat`, `join`, a default `sort`, and every coercion of an array to a string (which is

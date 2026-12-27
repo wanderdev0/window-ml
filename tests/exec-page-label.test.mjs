@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 const { loadDomWorld } = require("./helpers");
 const { PAGE_WORLD_HEAD, pageWorldResult } = await import("../src/agent/output-clip.ts");
 const { formatReadonlyExec } = await import("../src/agent/approval.ts");
+const { EMPTY_TEXT } = await import("../src/tools/tool-answer.ts");
 const { toolFailed } = await import("../src/sidebar/format.ts");
 
 const T = { timeout: 15000 };
@@ -75,7 +76,7 @@ function cdpChrome(logs) {
                 // The top frame F1's main world is context 1, reported as Runtime is enabled, as Chrome does.
                 if (method === "Runtime.enable") { [...listeners].forEach((fn) => fn({ tabId: 7 }, "Runtime.executionContextCreated", { context: { id: 1, auxData: { isDefault: true, frameId: "F1" } } })); return undefined; }
                 if (method !== "Runtime.evaluate") return undefined;
-                return { result: { value: logs.threw ? { __mlWrapped: true, threw: logs.threw, logs: [] } : { __mlWrapped: true, v: "42", logs: logs.lines } } };
+                return { result: { value: logs.threw ? { __mlWrapped: true, threw: logs.threw, logs: [] } : { __mlWrapped: true, v: logs.v ?? "42", logs: logs.lines } } };
             },
         },
     };
@@ -87,6 +88,8 @@ test("a CDP exec's text leads with the heading, with and without console output,
     assert.equal((await cdpEval(7, "doc-7", "1")).text, `${PAGE_WORLD_HEAD}\nconsole:\nalpha\n\nvalue: 42`);
     cdpChrome({ lines: [] });
     assert.equal((await cdpEval(7, "doc-7", "1")).text, `${PAGE_WORLD_HEAD}\n42`);
+    cdpChrome({ lines: [], v: "" });
+    assert.equal((await cdpEval(7, "doc-7", "1")).text, `${PAGE_WORLD_HEAD}\n${EMPTY_TEXT}`, "an empty value is said in words");
     cdpChrome({ threw: "Error: from the page" });
     const bad = await cdpEval(7, "doc-7", "1");
     assert.equal(bad.pageShaped, true);

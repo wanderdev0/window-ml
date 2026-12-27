@@ -34,7 +34,7 @@ import { EXEC_ARM_MS, EXEC_DETACHED_MAX_MS, EXEC_LEASE_MAX_MS, EXEC_LEASE_MS, EX
 export { EXEC_ARM_MS, EXEC_DETACHED_MAX_MS, EXEC_LEASE_MAX_MS, EXEC_LEASE_MS, EXEC_PAUSE_WAIT_MS, EXEC_TAIL_BYTES, EXEC_TERMINATE_MS };
 
 /** The longest the turn's end waits for its exec tasks' cancels before the debugger is released anyway. */
-export const EXEC_CANCEL_BOUND_MS = EXEC_PAUSE_WAIT_MS + 2 * EXEC_TERMINATE_MS + 500;   // state: fixed
+export const EXEC_CANCEL_BOUND_MS = EXEC_PAUSE_WAIT_MS + 3 * EXEC_TERMINATE_MS + 500;   // state: fixed
 
 const secs = (ms: number): string => `${Math.round(ms / 1000)} s`;
 
@@ -306,6 +306,8 @@ export interface ExecLeaseCtl {
     tag: string;
     /** The CDP world's context, once created: its frames are the task's too. */
     onContext: (id: number) => void;
+    /** Given what records the names a stopped script had set (js-scope.ts): run once its cancel has its verdict. */
+    atStop: (end: () => Promise<void>) => void;
     /** Whether the call was stopped, read right before its script is sent to the tab. */
     stopped: () => boolean;
     /** Aborted when the call ends, when a Stop reaches it attached, and when its task's end begins: what ends a served
@@ -374,6 +376,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
     let innerMs = 0, innerOpen = 0, innerSince = 0;
     let detached = false, ended = false, cancelling = false;
     let contextId: number | undefined;
+    let endNames: (() => Promise<void>) | undefined;
     const over = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settleTask: ((x: { ok: R } | { err: unknown } | { cancelled: string; confirmed: boolean }) => void) | undefined;
@@ -400,6 +403,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
                 try { return await f(); } finally { if (--innerOpen === 0) { innerMs += Date.now() - innerSince; check(); } }
             },
             onContext: (id) => { contextId = id; },
+            atStop: (end) => { endNames = end; },
             stopped,
             signal: over.signal,
         };
@@ -423,6 +427,9 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
                 cancelling = true;
                 over.abort();
                 const c = await cancelExecTask(o.tabId, { tag, ...(contextId !== undefined ? { contextId } : {}) });
+                // On every verdict: a script idle at an await, or one no stop could be sent to, is over for the run too. Bounded,
+                // since a thread still busy answers only once it frees; the names are recorded then all the same.
+                if (endNames) await Promise.race([endNames().catch(() => {}), sleep(EXEC_TERMINATE_MS, undefined)]);
                 // A real result that came within the verify window wins (measured M5); an error then is the terminate's.
                 if (!ended) settleTask?.({ cancelled: why === "cap" ? execCapText(id, c.verdict) : c.text, confirmed: confirmedVerdict(c.verdict) });
                 recordRunLog(o.runId, { level: "warn", subsystem: "exec", kind: "cancelled", reason: c.verdict, ms: Date.now() - t0, detail: { id, why } });

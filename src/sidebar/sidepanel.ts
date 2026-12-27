@@ -64,7 +64,7 @@ window.addEventListener("message", (e: MessageEvent) => {
     }
     // The card's state: "hidden" is no run to show, which the empty note says; any other state shows the app.
     if (typeof d.__mlSidebarCard === "string") { document.body.toggleAttribute("data-empty", d.__mlSidebarCard === "hidden"); return; }
-    if (typeof d.__mlLightbox === "string") { showLightbox(d.__mlLightbox); return; }
+    if (typeof d.__mlLightbox === "string") { showLightbox(d.__mlLightbox, (m) => frame.contentWindow?.postMessage(m, "*")); return; }
     // The composer's "start this task" for this tab. The worker builds the run, as from the page's card (sw-run-start.ts).
     if (d.__mlSidebarApp === "startRun" && typeof d.task === "string" && (d.task.trim() || cleanFiles(d.files))) {
         const payload = {

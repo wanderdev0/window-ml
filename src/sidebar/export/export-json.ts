@@ -98,6 +98,7 @@ function stepToJson(st: AgentStep): ExportStep {
         modelResult: st.modelResult && st.modelResult !== st.result ? st.modelResult : undefined,
         streamOutput: st.streamOutput,
         streamMarks: st.streamMarks,
+        stoppedMidCall: st.stoppedMidCall,
         redactions: st.redactions?.length ? st.redactions : undefined,
         strippedInside: st.strippedInside && Object.keys(st.strippedInside).length ? st.strippedInside : undefined,
         edits: st.edits?.files.length ? st.edits : undefined,
@@ -107,6 +108,7 @@ function stepToJson(st: AgentStep): ExportStep {
         approval: st.approval,
         grants: st.grants?.length ? st.grants : undefined,
         askWhy: st.askWhy,
+        usesNames: st.usesNames,
         reused: st.reused?.length ? st.reused : undefined,
         resumeResult: st.resumeResult ? true : undefined,
         neverStarted: st.neverStarted?.length ? st.neverStarted : undefined,
@@ -195,6 +197,7 @@ function turnToMessages(t: Turn): ExportMessage[] {
         at: iso(t.ts) || new Date(0).toISOString(),
         images: t.images?.length ? t.images : undefined,
         display: t.display,
+        omitted: t.omitted,
     })];
 
     // A turn with no reply yet (in flight, or it errored before answering) contributes
@@ -265,18 +268,47 @@ function agentMessages(s: Session): ExportMessage[] {
     return msgs;
 }
 
+/** A count read from stored data: a finite number >= 0, capped at MAX_SAFE_INTEGER, and 0 for anything else (never a string
+ *  concatenated in). */
+const count = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.min(x, Number.MAX_SAFE_INTEGER) : 0);
+
+type SubTally = NonNullable<ExportStep["subUsage"]>;
+
+/** Whether `b` is the tally `a` gone on, and not one that started again: no count fell, and both list the same first call. */
+function goesOn(a: SubTally, b: SubTally): boolean {
+    if (count(b.prompt) < count(a.prompt) || count(b.completion) < count(a.completion) || count(b.calls) < count(a.calls)) return false;
+    const first = (u: SubTally): unknown => (Array.isArray(u.calls_) ? u.calls_[0]?.ts : undefined);
+    const x = first(a), y = first(b);
+    return x == null || y == null || x === y;
+}
+
+/**
+ * The delegated spend a session's steps record, as the tallies to add up. Each step carries the run's tally SO FAR, so
+ * the latest one is the total and adding the steps counts a call once for every step after it. The tally goes on across
+ * turns, resumes and worker restarts; where it did start again (the stored run had none), the last tally of each stretch
+ * is one entry. Latest is by time: of two calls that overlapped, the row with the lower number can be the later record.
+ */
+function subTallies(steps: ExportStep[]): SubTally[] {
+    const at = (st: ExportStep): number => { const t = Date.parse(st.at ?? ""); return Number.isFinite(t) ? t : 0; };
+    const out: SubTally[] = [];
+    const had = steps.filter((st) => st.subUsage && (count(st.subUsage.calls) || count(st.subUsage.prompt) || count(st.subUsage.completion)));
+    for (const { subUsage } of had.sort((a, b) => at(a) - at(b) || count(a.subUsage!.calls) - count(b.subUsage!.calls))) {
+        if (out.length && goesOn(out[out.length - 1], subUsage!)) out[out.length - 1] = subUsage!;
+        else out.push(subUsage!);
+    }
+    return out;
+}
+
 /** Sum a run's own model calls and its delegated sub-calls, keeping a per-model breakdown of both so a sweep can
  *  attribute cost when a run used several (a driver plus a utility reader). */
 function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportTotals {
     const byModel = new Map<string, ExportModelUsage>();
     let tokensIn = 0, tokensOut = 0, subcallTokens = 0;
 
-    // Every figure here is read from stored data (a restore, the archive), so it is read defensively: a count is a
-    // finite number >= 0 or 0 (never a string concatenated in), capped at MAX_SAFE_INTEGER, and every sum is clamped
-    // there too (`plus`), so no total is Infinity (which serialises as null) or an inexact integer. A model that is
+    // Every figure here is read from stored data (a restore, the archive), so it is read defensively (`count`), and every
+    // sum is clamped at MAX_SAFE_INTEGER too (`plus`), so no total is Infinity (which serialises as null) or an inexact integer. A model that is
     // not a non-empty string is "(unknown)" (the sort's localeCompare needs strings), and a row whose calls and tokens
     // would all be zero is not made.
-    const count = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.min(x, Number.MAX_SAFE_INTEGER) : 0);
     const plus = (a: number, b: number): number => Math.min(a + b, Number.MAX_SAFE_INTEGER);
     const tally = (model: unknown, calls: number, inTok: number, outTok: number) => {
         const key = typeof model === "string" && model ? model : "(unknown)";
@@ -295,7 +327,7 @@ function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportT
         tokensOut = plus(tokensOut, c);
         tally(model, 1, p, c);
     };
-    // A step's sub-calls by the model each went to; what its byModel does not name (a record from before it
+    // A tally's sub-calls by the model each went to; what its byModel does not name (a record from before it
     // existed) goes to "(unknown)", so the rows still sum to tokensIn + tokensOut + subcallTokens. A byModel that is
     // not an array is absent, an entry that is not an object with a string model is skipped, and entries that name
     // more than the aggregate are not believed: the whole sub-call goes to "(unknown)".
@@ -314,10 +346,8 @@ function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportT
         if (p - sumP > 0 || c - sumC > 0) tally(undefined, n - sumN, p - sumP, c - sumC);
     };
 
-    for (const st of steps) {
-        add(s.model ?? undefined, st.usage);
-        if (st.subUsage) addSub(st.subUsage);
-    }
+    for (const st of steps) add(s.model ?? undefined, st.usage);
+    for (const sub of subTallies(steps)) addSub(sub);
     // A chat session has no steps; its usage rides the assistant messages.
     if (!steps.length) for (const m of msgs) if (m.role === "assistant") add(m.model, m.usage);
 

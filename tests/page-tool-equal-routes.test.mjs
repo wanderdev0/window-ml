@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isoWorld, execIso, answerOf, probeScript, offerInPage, ptCalls, toolMessages, runToEnd, T } from "./redteam-page-tool-harness.mjs";
+import { isoWorld, execIso, answerOf, policyRec, probeScript, offerInPage, offerRawInPage, ptCalls, toolMessages, runToEnd, T } from "./redteam-page-tool-harness.mjs";
 import { gen, plain, until, flush, SITE_ORIGIN } from "./offer-tools-harness.mjs";
 import { wireCall } from "./ml-wire-harness.mjs";
 import { pagePromptLine, pageToolLabel } from "../src/sw/page-tool-text.ts";
@@ -77,7 +77,7 @@ const ERRORS = {
  * tool's name.
  */
 const EMPTY = {
-    "empty text": ['""', (name) => `Error: the page returned nothing for tool "${name}".`],
+    "empty text": ['""', "The tool ran and returned empty text."],
 };
 
 /** A handler body that makes the value `args.k` names in `shapes`. */
@@ -147,6 +147,31 @@ test("declining that ask runs no handler", T, async () => {
     assert.deepEqual(ptCalls(r.page), []);
     assert.equal(r.got.call.err, true, JSON.stringify(r.got));
     assert.match(r.got.call.message, /was declined$/);
+});
+
+test("a policy's label in a page tool's refusal reaches an exec with a bare marker for a registered value", T, async () => {
+    const name = `fares_${gen(6)}`, value = "hunter2-correct-horse";
+    const w = isoWorld({
+        script: [callFromCode(name, {}), null], decide: () => true,
+        local: { ml_secret_registry: [{ name: "DB_PASS", value }], ml_policies_global: [policyRec({ effect: "deny", source: "(c) => true", label: `no ${value} here` })] },
+    });
+    const page = w.join(7);
+    await offerInPage(page, [{ name, description: "d", body: "return 1;" }]);
+    await runToEnd(w);
+    const told = JSON.stringify(answerOf(toolMessages(w).at(-1)));
+    assert.equal(ptCalls(page).length, 0, "control: the policy refused it");
+    assert.ok(told.includes("no [REDACTED] here"), told);
+});
+
+test("the record of a page tool's call names the tool with a registered value as its marker, the value holding a character the listing shows as its code", T, async () => {
+    const value = "hunter2\u200Bcorrect-horse", name = `page ${value}`;
+    const w = isoWorld({ script: [callFromCode(name, {}), null], decide: () => true, local: { ml_secret_registry: [{ name: "DB_PASS", value }] } });
+    const page = w.join(7);
+    const offer = await offerRawInPage(page, [{ name, description: "d", capabilities: [] }]);
+    assert.equal(offer.value?.offered, 1, `control: the page offered one tool: ${JSON.stringify(offer)}`);
+    const { hash } = await runToEnd(w);
+    const recs = (await w.log()).filter((r) => r.run === hash && r.kind === "page-tool");
+    assert.deepEqual(recs.map((r) => r.detail.fn), ['"page [REDACTED:DB_PASS]"']);
 });
 
 // --- one answer, the same text on every route ---
@@ -283,14 +308,14 @@ test("a returned Error reads as its text at top level and fails a python_exec ce
     }
 });
 
-// --- an empty text: said to be nothing at top level, the empty string from code ---
+// --- an empty text: said in words at top level, the empty string from code ---
 
-test("an empty text reads as the no-result error at top level and as the empty string from an isolated exec", T, async () => {
+test("an empty text is said in words at top level and as the empty string from an isolated exec", T, async () => {
     const { kinds, got } = await fromExec(EMPTY);
     for (const k of kinds) assert.equal(got[k]?.ok, "", `${k}, from exec: ${JSON.stringify(got[k])}`);
 });
 
-test("an empty text reads as the no-result error at top level and as the empty string from a python_exec cell", T, async () => {
+test("an empty text is said in words at top level and as the empty string from a python_exec cell", T, async () => {
     const { kinds, got } = await fromCell(EMPTY);
     for (const k of kinds) assert.equal(got[k]?.value, "", `${k}, from a cell: ${JSON.stringify(got[k])}`);
 });

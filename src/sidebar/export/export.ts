@@ -23,7 +23,7 @@ import { exportedAsks, offeredToolsOf, serializeSessionJson } from "./export-jso
 import { answeredByPolicy, taskAskLine, taskAskLook } from "../../task-asks";
 import type { HeldTaskAsk } from "../../task-asks";
 import type { Session, AgentStep } from "../store";
-import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate } from "../format";
+import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED } from "../format";
 import { promptLine, type PromptDisplay } from "../../contract/contract-run";
 import { sentAsIsNames } from "../transcript/turn-scan";
 import { fileSummary } from "../../attached-files";
@@ -33,6 +33,7 @@ import { runStats, fmtTokPerSec } from "../../contract/contract-chat";
 import { fmtDur, timedText } from "../timestamps";
 import { BUILD_INFO } from "../../build-info.gen";
 import { deletedLine, slotDeleted } from "../../session/deleted-slot";
+import { OMITTED_NOTE } from "../../session/fit-event";
 import type { SessionAttachments } from "../../session/session-host";
 
 // A rough token estimate for a string — the ubiquitous ~4-chars/token heuristic (good enough to gauge how much
@@ -517,6 +518,11 @@ function writeAgent(s: Session, d: Sink): void {
         const said = typeof st.arguments?.[CALL_TITLE] === "string" ? String(st.arguments[CALL_TITLE]).trim() : "";
         d.head(`Step ${st.step} · ${st.tool || "?"}${said ? ` — “${said}”` : ""}`);
         if (st.approval) d.note(approvalNote(st.approval));
+        // What a script took from earlier ones is not in its text: each name, and the step that had last written it.
+        if (st.usesNames?.length) d.note(["names from earlier steps: ", ...st.usesNames.flatMap((u, i) => {
+            const by = u.step == null ? undefined : (s.steps || []).find((x) => x.seq === u.step);
+            return [i ? ", " : "", { code: u.name }, by ? ` (step ${by.step})` : ""];
+        })]);
         // Each nested ask: what was asked while the step ran, how it was answered, and the facts it was judged on.
         for (const a of exportedAsks(st.asks ?? [])) {
             d.note(askNote(a, refusalOfAsk(st.shRefused, a.id)));
@@ -688,11 +694,16 @@ function writeAgent(s: Session, d: Sink): void {
             if (lk.prompt) d.details("prompt sent", () => d.code(lk.prompt as string));
             if (lk.output) d.code(lk.output);
         }
-        if (st.result != null && st.result !== "") d.block("Out", st.result);
+        if (st.stoppedMidCall) {
+            // What the person saw it print, apart from what the model read (the raw block).
+            if (st.streamOutput) d.block(STOPPED_CALL_PRINTED, st.streamOutput);
+            d.note(STOPPED_CALL_NOTE);
+            if (st.result) d.details("Out · raw (as the model saw it)", () => d.block("", st.modelResult ?? st.result!));
+        } else if (st.result != null && st.result !== "") d.block("Out", st.result);
         else if (st.elements != null) d.inline("Out", `${st.elements} element(s)`);
         // The AGENTS raw-view rule: when the model was fed MORE than the clean Out (an appended `@tool:<id>`
         // token line), the exact text it saw must stay recoverable — a collapsed disclosure beside the clean Out.
-        if (st.modelResult && st.modelResult !== st.result) d.details("Out · raw (as the model saw it)", () => d.block("", st.modelResult!));
+        if (!st.stoppedMidCall && st.modelResult && st.modelResult !== st.result) d.details("Out · raw (as the model saw it)", () => d.block("", st.modelResult!));
         stepEditsBlock(st, d);
         // The result above is the line the RESUME gave the model, not the tool's: said beside it, with the calls that never started.
         if (st.resumeResult) d.note(RESUME_RESULT_NOTE);
@@ -765,7 +776,9 @@ function writeChat(s: Session, d: Sink): void {
     workerNotes(0);
     s.turns.forEach((t, i) => {
         d.head(`Turn ${i + 1} · ${fullStamp(t.ts)}`);
-        if (!t.display) d.speech("User", null, personWords(t.user || ""), false, RAW_TYPED);
+        // Not here is not empty: a message a hub left out is said to be missing.
+        if (t.omitted && !t.display) d.note(`User: ${OMITTED_NOTE}`);
+        else if (!t.display) d.speech("User", null, personWords(t.user || ""), false, RAW_TYPED);
         else {
             // Files folded in: the words, the files named, and the text the model got, whole (a `<file>` tag written
             // bare would vanish from a rendered Markdown page).
@@ -773,7 +786,7 @@ function writeChat(s: Session, d: Sink): void {
             // Nothing typed: the line naming what was attached, which is not the person's words.
             if (!t.display.typed) d.note(promptLine(t.user || "", t.display));
             for (const [k, v] of attachedRows(t.display, attachments)) d.note([`${k}: `, ...spansOf(v)]);
-            d.details("User · raw (as the model got it)", () => d.code(t.user || ""));
+            d.details("User · raw (as the model got it)", () => d.code(t.omitted ? OMITTED_NOTE : t.user || ""));
         }
         (t.images || []).forEach((img, j) => d.image(img, `turn-${i + 1}-img-${j + 1}`, `turn ${i + 1} image ${j + 1}`));
         // The turn's tool calls (`read_pages`), raw: the arguments as the model wrote them, the result as it read it.

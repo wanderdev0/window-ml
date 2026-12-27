@@ -139,7 +139,7 @@ export interface CurrentFocus { where: "chat-this-session" | "chat-other" | "oth
 /** What the HOST knows and the loop does not, given with each request for a snapshot. */
 export interface CurrentExtra {
     model?: string | null;
-    log?: readonly RunLogEvent[];
+    log?: ModelRunLog;
     /** The label of `run.backend` (chat-meta.ts `backendLabel`). */
     backend?: string | null;
     /** The fixed part of each request, estimated (chat-meta.ts `overheadTokens`). */
@@ -165,16 +165,21 @@ export type CurrentLog = CurrentLogRecord[] & { text: string };
 /** Everything `ml.current` is, at one instant: the moment the exec reading it runs. So it holds the assistant message
  *  that made that call, and not the call's result, and every later read has more messages than this one.
  *
+ *  It is read-only, at every depth and in both kinds of `exec`: a write throws a TypeError and changes nothing. To work
+ *  on it as data, copy what you need, one level at a time: `{ ...ml.current.run }`,
+ *  `ml.current.meta.map(r => ({ ...r }))`.
+ *
  *  Read it in a read-only `exec`, where it is read in place. In an approved `exec` of a run the extension's UI started,
- *  `ml.current` is a deep-frozen copy, and the exec runs in an isolated world: it shares the page's DOM but not the
+ *  `ml.current` is a copy made when the exec started, and the exec runs in an isolated world: it shares the page's DOM but not the
  *  page's own globals, and of `ml` it has only `current` and `dereference`. Where no isolated world is available
  *  (Debugger-based actions turned off and user scripts not allowed), such an exec is refused: read `ml.current` in a
  *  read-only exec, and act on the page in the next. */
 export interface CurrentSnapshot {
     run: CurrentRun;
-    /** The NeutralMessage[] the next model call gets, verbatim: the system prompt first, then every user and assistant
-     *  message, tool call and tool result. A COPY, so nothing a script does reaches the loop's. In an approved `exec` an
-     *  image's data URL is replaced by a stub that says how big it was (`images` keeps its length); a read-only exec reads them in place. */
+    /** The NeutralMessage[] the next model call gets, verbatim but for registered secrets' values, which read
+     *  `[REDACTED:<NAME>]`: the system prompt first, then every user and assistant message, tool call and tool result. A
+     *  COPY, so nothing a script does reaches the loop's. In an approved `exec` an image's data URL is replaced by a stub
+     *  that says how big it was (`images` keeps its length); a read-only exec reads them in place. */
     messages: NeutralMessage[];
     /** Parallel to `messages`: same length, same order. */
     meta: MessageMeta[];
@@ -299,10 +304,15 @@ export function logText(records: readonly CurrentLogRecord[]): string {
  *  (docs/spec/ASYNC_CALLS.md, "The contract"). */
 const MODEL_WITHHELD: ReadonlyMap<string, readonly string[]> = new Map([["consent/task-ask", ["end", "ask"]]]);   // state: fixed
 
+declare const forModelRead: unique symbol;
+/** A run's records with their text masked for the model: only the worker's `runLogForModel` (sw-run-log.ts) makes one, so
+ *  a caller that hands the raw log to a model-facing view does not compile. */
+export type ModelRunLog = readonly RunLogEvent[] & { readonly [forModelRead]: true };
+
 /** Execution-log records as the model reads them in `ml.current.log`, oldest first: never `key`, `tab` or `origin`, nor a
  *  detail key {@link MODEL_WITHHELD} names. Also what the state inspector shows for `run.log`, so the panel draws the
  *  model's view, not a fuller one. */
-export function currentLogRecords(log: readonly RunLogEvent[]): CurrentLogRecord[] {
+export function currentLogRecords(log: ModelRunLog): CurrentLogRecord[] {
     // NEVER MODEL-FACING (docs/spec/CELL_FACTS.md, rule 1): a cell's recorded facts are for the person and the export.
     // The one place every model-facing view of the log passes (`ml.current.log`, its `.text`, the state inspector).
     return log.filter((e) => !isCellFactsRecord(e)).map((e): CurrentLogRecord => {
@@ -318,7 +328,7 @@ export function snapshotCurrent(src: {
     run: Omit<CurrentRun, "backend"> & { backend?: string | null };
     messages: readonly NeutralMessage[];
     recorded: readonly (RecordedMeta | undefined)[];
-    log?: readonly RunLogEvent[];
+    log?: ModelRunLog;
     usage: CurrentUsage;
     now: number;
 }): CurrentSnapshot {
@@ -343,7 +353,7 @@ export function snapshotCurrent(src: {
             truncated: r.truncated,
         };
     });
-    const records = currentLogRecords(src.log ?? []);
+    const records = src.log ? currentLogRecords(src.log) : [];
     const log = Object.assign(records, { text: logText(records) });
     let lastUser: MessageMeta | undefined;
     // A task's result is no one's message: the latest SENDER is whoever wrote the last one someone did.
@@ -367,7 +377,7 @@ export interface ExecCurrent {
 const imageStub = (url: string): string => `[image omitted: ${String(url).length} characters]`;
 
 /**
- * What an approved exec is sent for `ml.current` (the site-access work binds it, frozen, in the exec's own world).
+ * What an approved exec is sent for `ml.current` (sw-isolated-exec.ts binds it, refusing writes, in the exec's own world).
  * @param snap the run's snapshot, as the worker made it (shared watches included)
  * @param enabled the run's `selfIntrospection`; off, there is no `ml.current` at all
  * @returns undefined when there is none to send; `error`, the sentence the script is given, when it is over

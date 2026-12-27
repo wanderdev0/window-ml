@@ -19,6 +19,7 @@ import { startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, py
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
 import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
+import { nameRecorder, type NameRecord, type NameRecorder } from "./name-record";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
 import { lockdownReadonly } from "./lockdown";
 import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
@@ -29,6 +30,7 @@ import { cellBoundary, cellDropped, onSpending } from "./cell-gate";
 import { cutText, shownText } from "./pkg-card";
 import { unpackWheel } from "./pkg-archive";
 import { sharePackages, type SharedPackages } from "./shared-packages";
+import { pythonTable, type PythonTable, type PythonTableCut } from "../table/table-fit";
 
 // Captured BEFORE the lockdown's strip removes `postMessage` from `self` (`STRIPPED_NAMES`). Every reply
 // in this file goes through `post`, never `self.postMessage` — which is gone once `lockdownReadonly` runs
@@ -86,7 +88,7 @@ type WheelBytes = { filename: string; sha256: string; bytes: ArrayBuffer };
 // two never have to be inferred from one another.
 // `prewarm` is on the first run after a pre-warm started the runtime: whether that run found it `warm` or still
 // `starting`.
-type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; ipc?: ArrayBuffer; table?: { columns: string[]; rows: (string | number | null)[][]; rowCount?: number }; render?: "latex" | "img" | "figure"; points?: unknown; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean };
+type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; ipc?: ArrayBuffer; table?: PythonTable; tableCuts?: PythonTableCut[]; render?: "latex" | "img" | "figure"; points?: unknown; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean; names?: NameRecord };
 /** A kept-state bench namespace after a run: which one it is (`id`, new whenever it is created afresh — a
  *  reset, or the worker restarting under it) and the variables the USER has in it, prelude names excluded. */
 type BenchSession = { id: string; vars: { name: string; type: string; repr?: string }[] };
@@ -125,6 +127,7 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
 
 let pyodideReady: Promise<any> | null = null;
 let names: CellNames | null = null;   // state: plumbing — takes our names out of a namespace for an inside cell; built at boot
+let recorder: NameRecorder | null = null;   // state: plumbing — which names each cell set, for the panel; built at boot
 let interpreter: any = null;   // state: plumbing — the started interpreter, for the kernel-death probe; dies with the worker
 let fatalCause: string | null = null;   // state: plumbing — what Pyodide's own fatal-error handler caught; dies with the worker
 // Whether the runtime has finished starting. A run that finds it false WAITED for the start, and that wait is
@@ -192,6 +195,7 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
         });
         // Before any cell can run, and before the lockdown: it keeps the builtins as they are now.
         names = cellNames(py);
+        recorder = nameRecorder(py);
         if (READONLY) {
             // The readonly worker's security model: ses `lockdown()` + the allow-list strip + the harness's
             // captured refs, once at boot, never undone. `harden()`/`unharden()` no longer gate anything —
@@ -270,6 +274,7 @@ function runNamespace(py: any, runId: string): { ns: any; id: string } {
 function deleteRunNamespace(runId: string): void {
     const entry = runs.get(runId);
     if (!entry) return;
+    recorder?.forget(entry.ns);
     releaseNamespace(entry.ns);
     runs.delete(runId);
 }
@@ -374,10 +379,13 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     // The names a table answer's bytes were bound under (`bindTableBytes`), dropped after the cell if the frame builder
     // did not take them (a cell that ended between the answer and the build).
     const tableBufs: string[] = [];
+    // WHAT THE CELL DID TO THE RUN'S NAMES (name-record.ts), for the panel alone: compared around a run's kept namespace,
+    // before the host writes into it, and outside everything the cell can reach.
+    const watch = keptRun ? recorder!.open(ns) : null;
     // An inside cell's setup and script read none of our names as an earlier cell left them: taken out here, before the host
     // binds its own, and put back right after the script, or in the `finally` when it never ran.
     let was: any = inside ? names!.aside(ns) : null;
-    if (inside && !was) { endInterrupt(); return timed({ ok: false, stdout: "", notInDialect: ODD_KEY }); }
+    if (inside && !was) { endInterrupt(); watch?.close(); return timed({ ok: false, stdout: "", notInDialect: ODD_KEY }); }
     let at = ns;   // where the script's results are read
     const putBack = () => { if (!was) return; const w = was; was = null; at = names!.back(ns, w); w.destroy(); };
     try {
@@ -411,6 +419,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         await py.runPythonAsync(setup, { globals: ns });
         // Again, last before the script: the setup, or a library's load, can run what an approved cell left (a __del__).
         if (inside && names!.changed()) return timed({ ok: false, stdout: "", notInDialect: ODD_BUILTIN });
+        watch?.start();
         // THE USER'S CELL IS ABOUT TO RUN. Said out loud so the offscreen watchdog swaps the generous START
         // bound for the script's own 15s at the only moment that 15s is meant to measure.
         onStarted?.();
@@ -433,10 +442,11 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // namespace is as it was. The host asks the person, saying where the cell left the dialect.
         const refused = inside ? at.get("_ml_not_in_dialect") : undefined;
         if (refused) return timed({ ok: false, stdout: "", notInDialect: String(refused) });
+        const named = watch?.end(code);
         const stdout = String(at.get("_stdout") ?? "") + (cancelled?.out ?? "");
         // Characters printed past the ceiling and not kept (python-runtime.ts _MlTee); rides every result below.
         const dropped = Number(at.get("_ml_stdout_dropped") ?? 0) || 0;
-        const over = dropped ? { stdoutDropped: dropped } : {};
+        const over = { ...(dropped ? { stdoutDropped: dropped } : {}), ...(named ? { names: named } : {}) };
         // A refusal from the cancel (a task that would not stop) refuses the result, as the wrapper's own did.
         const err = cancelled?.refusal ? `${String(at.get("_err") ?? "")}${cancelled.refusal}` : at.get("_err");
         // A kept-state run reports its namespace either way — what you defined before the line that failed
@@ -446,10 +456,12 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // A DataFrame/Series result also arrives structurally ({columns, rows}) so the UI can draw a real table.
         const tableJson = at.get("_json_table");
         let table: RunResult["table"];
-        if (typeof tableJson === "string") { try { table = JSON.parse(tableJson); } catch { /* keep text */ } }
+        const tableCuts: PythonTableCut[] = [];
+        if (typeof tableJson === "string") { try { table = pythonTable(JSON.parse(tableJson), (c) => tableCuts.push(c)); } catch { /* keep text */ } }
         // The whole returned frame as Arrow IPC, when it is larger than its preview: copied out of Pyodide once and
         // transferred to the offscreen document, which stores it. Never from the bench, whose results nothing points at.
-        const ipc = bench ? undefined : takeIpc(at);
+        // With no table there is no pointer to read it by, so it is dropped with the table.
+        const whole = bench ? undefined : takeIpc(at), ipc = table ? whole : undefined;
         const jsonResult = at.get("_json_result");
         // Auto-render hint from the return TYPE ('latex' for a sympy expr; 'img' folded into a data: value; 'figure' for
         // matplotlib figures the cell left open, drawn as that value).
@@ -461,14 +473,14 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         let points: unknown; if (typeof jsonPoints === "string") { try { points = JSON.parse(jsonPoints); } catch { /* none */ } }
         if (typeof jsonResult === "string") {
             let value: unknown; try { value = JSON.parse(jsonResult); } catch { value = jsonResult; }
-            return timed({ ok: true, value, stdout, ...over, ...(table ? { table } : {}), ...(ipc ? { ipc } : {}), ...(render ? { render } : {}), ...(points ? { points } : {}), ...keptResult });
+            return timed({ ok: true, value, stdout, ...over, ...(table ? { table } : {}), ...(tableCuts.length ? { tableCuts } : {}), ...(ipc ? { ipc } : {}), ...(render ? { render } : {}), ...(points ? { points } : {}), ...keptResult });
         }
         // Fallback for a return json cannot write (a cycle, say): convert via toJs, then destroy the proxy so it can't
         // leak. The table goes with it, as above: a stored whole whose table is left out has no pointer to read it.
         const r = ns.get("result");
         const value = r && r.toJs ? r.toJs({ dict_converter: Object.fromEntries }) : r;
         if (r && r.destroy) r.destroy();
-        return timed({ ok: true, value: sanitize(value), stdout, ...over, ...(table ? { table } : {}), ...(ipc ? { ipc } : {}), ...(points ? { points } : {}), ...keptResult });
+        return timed({ ok: true, value: sanitize(value), stdout, ...over, ...(table ? { table } : {}), ...(tableCuts.length ? { tableCuts } : {}), ...(ipc ? { ipc } : {}), ...(points ? { points } : {}), ...keptResult });
     } catch (e: any) {
         // The wrapper itself failed (a user syntax error is caught INSIDE it, as `_err`). A kept namespace still exists,
         // and may hold the names earlier cells defined, so the scope manifest rides this result too.
@@ -478,6 +490,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     } finally {
         endInterrupt();
         putBack();
+        watch?.close();
         if (at !== ns) at.destroy();
         if (!kept) injectInputs(ns, null, harness);
         if (wire) { try { ns.delete("_ml_send"); } catch { /* the wrapper dropped it */ } }

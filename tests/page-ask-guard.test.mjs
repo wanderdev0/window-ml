@@ -5,6 +5,7 @@ import { sameNodeLoose } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
+const { untilUnheld } = require_("./sidebar-helpers.js");
 
 let h, render, AskList, P, services, installServices, doc, win, original;
 
@@ -13,6 +14,8 @@ before(async () => {
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
     globalThis.Node = dom.window.Node;
+    globalThis.HTMLElement = dom.window.HTMLElement;
+    globalThis.ShadowRoot = dom.window.ShadowRoot;
     globalThis.NodeFilter = dom.window.NodeFilter;
     globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
     doc = dom.window.document;
@@ -54,6 +57,7 @@ async function withCard(args, body, { asks } = {}) {
         const list = asks ?? [askOf(runs, args)];
         draw(list);
         const card = await until(() => root.querySelector(".astep-approve.ask"), "the card");
+        await untilUnheld(root);
         await body({ root, answers, card, draw, list });
     } finally {
         render(null, root);

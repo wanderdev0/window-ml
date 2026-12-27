@@ -16,7 +16,7 @@ import { runPipe, splitStages, type PipeLimits } from "./text-pipe";
 import type { TokenKind } from "../contract/contract-render";
 import { type TableLike } from "../table/table-data";
 export type { DerefRead, DerefMeta } from "../contract/contract-pointers";
-import { isTokenShape } from "./token-id";
+import { isTokenShape, TOOL_NAME_SRC } from "./token-id";
 import { editDistance, lexicalSimilarity, type LexicalMetric } from "./label-match";
 import { FileShelf } from "./file-pointer";
 import { bindTable, tableTotals } from "../view/view-table";
@@ -273,20 +273,20 @@ export class TokenStore {
     }
 
     /** Resolve `@tool:<id>`, a bare id, a tool-name alias, or the model's own LABEL — quoted
-     *  (`@tool:"the sales table"`, unambiguous) or, as a last resort, bare. Null when nothing matches.
+     *  (`@tool:"the sales table"`). Null when nothing matches.
      *
      *  A label is the most reliable handle a model has, because it CHOSE it at the moment it knew what the
      *  output was for: it is recalled rather than transcribed, so it degrades gracefully where a hex id
      *  degrades into garbage. Before this, a labelled output could be named in a fault's candidate list but
      *  not actually resolved — the store knew the name and still refused it.
      *
-     *  Order matters. A QUOTED ref is a label lookup and nothing else. An UNQUOTED one tries id, then tool
-     *  name, then label — label last, so a label can never shadow a real id or a tool alias. */
+     *  The form decides, and nothing falls through: a QUOTED ref is a label, an UNQUOTED one with an id's shape is
+     *  an id, any other unquoted one is a tool name. A label written without quotes resolves to nothing, and
+     *  {@link memoryFault} answers with the quoted form. */
     get(ref: string): TokenValue | null { return this.resolveRef(ref).value; }
 
-    /** {@link get}, plus HOW it resolved — so a caller can hand back the canonical handle. An unquoted label
-     *  works but teaches nothing; the reply says what the quoted form would have been, the same way reading
-     *  through a tool-name alias hands over the stable id. */
+    /** {@link get}, plus HOW it resolved, so a caller can hand back the canonical handle: reading through a
+     *  tool-name alias hands over the stable id, and a near match on a label names the label it matched. */
     resolveRef(ref: string, metric?: LexicalMetric): { value: TokenValue | null; via: "id" | "tool" | "label"; matched?: string; score?: number } {
         const { label, id } = parseRef(ref);
         const touch = (v: TokenValue | null): TokenValue | null => { if (v) this.used.set(v.id, ++this.clock); return v; };
@@ -316,7 +316,7 @@ export class TokenStore {
     }
 
     /** The captured pointers most similar to a reference that didn't resolve. Models hallucinate token-SHAPED
-     *  ids — six plausible hex characters that were never minted — so a bare "no such pointer" just invites
+     *  ids — seven plausible hex characters that were never minted — so a bare "no such pointer" just invites
      *  another guess. Ranked by edit distance over the id, with the tool name considered too (a model that
      *  half-remembers "the python one" gets steered there). */
     nearest(ref: string, limit = 3): TokenValue[] {
@@ -428,6 +428,20 @@ const labelKey = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, "
 /** The LABEL a quoted reference names, or null if the reference isn't the quoted form. Exported so a caller
  *  can echo back what the model actually asked for when reporting a soft match. */
 export const parseLabel = (ref: string): string | null => parseRef(ref).label ?? null;
+
+const TOOL_NAME = new RegExp(`^${TOOL_NAME_SRC}$`);
+
+/** Whether a string is exactly ONE pointer in its plain spelling, `@tool:"a label"`, `@tool:<id>` or `@tool:<tool>`, so a
+ *  line of our own may show it without quotes around it. It is for writing a name into text the model reads, and is no
+ *  second parser: {@link parseRef} says what a reference means. {@link parseRef} alone does not say this: it reads everything
+ *  between the first and the last quote as the label, so `@tool:"a" (9×9). "b"` is one label to it. A label holding a
+ *  quote, a backslash or a control character is not plain. */
+export function isPlainPointer(s: string): boolean {
+    if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(s)) return false;
+    const { label, id } = parseRef(s);
+    if (label != null) return !/["\\]/.test(label) && s === `@tool:"${label}"`;
+    return s === `@tool:${id}` && (isTokenShape(id) || TOOL_NAME.test(id));
+}
 
 /** Split a reference into "this is a label" vs "this is an id or a tool name". */
 function parseRef(ref: string): { label?: string; id: string } {

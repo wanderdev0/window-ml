@@ -31,6 +31,7 @@ export function answerMediaShape(els: Element[], show?: "inline" | "highlight"):
 }
 import { truncate, clipOut, clipValue, errText, elPath, normalizeText, clickSelector, elLine, describeSkeleton, queryAll, deepQueryAll, closedShadowHosts, frameHostOf, selectorError, isCspEvalBlocked, firstHopSealed, isSealedHost } from "../dom/dom";
 import { expandPointers, execCodeIn } from "../pointers/pointer-macro";   // `@tool:` fantasy syntax → a real dereference call
+import { EMPTY_TEXT } from "./tool-answer";
 import { fetchFieldHint } from "../ml/fetch-field-hint";
 import { execErrorLine, execErrorExcerpt, evalWrapper, asyncWrapper } from "./exec-trace";       // a stack frame → the model's own line number
 import { runPipe, pipeHint, PIPE_SYNTAX, PIPE_REF } from "../pointers/text-pipe";
@@ -473,13 +474,13 @@ export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, ver
                 const t0 = Date.now();
                 let pointerMs = 0;
                 // Pointer MACRO: `@tool:abc1234` in code position becomes `ml.dereference("@tool:abc1234")`.
-                // A lexical pass, because that syntax does not parse and a parser cannot find what it rejects
-                // — and one that leaves strings and comments alone, exactly as a C macro does. What runs from
+                // JavaScript's own grammar decides what is code, so a pointer in a string, a comment or a regex
+                // literal is left alone. What runs from
                 // here on is the EXPANDED source; the model's own text stays in `arguments.js` for the raw
                 // view, and the render below shows the expansion so the two are never confused.
                 const { code: js, expansions } = expandPointers(source);
                 // SYNC POINTERS. Every handle the script mentions is known before a line of it runs — that is
-                // what a lexical pass buys — so they are resolved UP FRONT and `ml.dereference` becomes an
+                // what expanding first buys — so they are resolved UP FRONT and `ml.dereference` becomes an
                 // ordinary synchronous read for the duration of this call.
                 //
                 // Which is what makes the macro worth having. A model that writes `@tool:abc.length` on a
@@ -648,7 +649,7 @@ export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, ver
                 const overNote = capture.dropped ? ceilingNote(capture.dropped) : "";
                 const logged = logs.length ? `console:\n${clipOut(logs.join("\n"), cap)}${overNote ? `\n${overNote}` : ""}` : "";
                 const clampNote = clamped ? `\n\n${clampedNote(cap)}` : "";
-                const withLogs = (value: string) => (logged ? `${logged}\n\nvalue: ${value}` : value) + clampNote;
+                const withLogs = (value: string) => (logged ? `${logged}\n\nvalue: ${value}` : value || EMPTY_TEXT) + clampNote;
                 // The whole result of code that ran in the page's world carries the heading (output-clip.ts): the value went
                 // through the page's own JSON.stringify and an error's text is whatever the page threw.
                 const labelled = (value: string) => pageWorldResult(withLogs(value));

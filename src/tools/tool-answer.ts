@@ -8,6 +8,9 @@ export const NO_VALUE = "The tool ran and returned no value.";
 /** What a call reads as when the tool's `run` returned something neither text nor JSON can carry. */
 export const NOT_WRITABLE = "The tool ran. It returned no value that can be written as text or JSON.";
 
+/** What the model reads when a tool it called answered with an empty string. Code that called the tool gets the string itself. */
+export const EMPTY_TEXT = "The tool ran and returned empty text.";
+
 /** Whether an object is a plain one (`{}`, or one with no prototype), of this realm or another. */
 function isPlain(o: object): boolean {
     const proto = Object.getPrototypeOf(o) as object | null;

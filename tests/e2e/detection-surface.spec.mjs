@@ -310,7 +310,7 @@ test.describe("exec", () => {
 
     test("isolated world (unapproved page, CDP): Runtime.enable and nothing the page can see but the DOM effect", async () => {
         const row = await scenario("exec-isolated", { host: "other.test", script: () => [{ tool: "exec", args: { js: ISO_JS } }] });
-        expect(row.cdp).toEqual(["(attach)", "Runtime.enable", "Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.evaluate", "Runtime.evaluate", "(detach)"]);
+        expect(row.cdp).toEqual(["(attach)", "Runtime.enable", "Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.evaluate", "(detach)"]);
         expect(row.during).toMatchObject({ ...NO_CDP, consoleSwapped: [] });
         // observed today: the isolated world's btn.click() arrives untrusted but WITH user activation (userGesture: true).
         expect(row.during.pointer).toEqual([expect.objectContaining({ type: "click", isTrusted: false, activation: [true, true], clientXY: [0, 0], screenXY: [0, 0] })]);
@@ -331,7 +331,7 @@ test.describe("exec", () => {
 
     test("isolated world with streaming: the binding is named for the world, so the page never sees it", async () => {
         const row = await scenario("exec-isolated-stream", { host: "other.test", req: { stream: true }, script: () => [{ tool: "exec", args: { js: ISO_JS } }] });
-        expect(row.cdp).toEqual(["(attach)", "Runtime.enable", "Runtime.addBinding", "Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.evaluate", "Runtime.evaluate", "Runtime.removeBinding", "(detach)"]);
+        expect(row.cdp).toEqual(["(attach)", "Runtime.enable", "Runtime.addBinding", "Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.evaluate", "Runtime.removeBinding", "(detach)"]);
         expect(row.during).toMatchObject(NO_CDP);
         expect(row.load.final.mlIsoStream).toBe(false);
         expect(row.during.domAdded.filter((d) => /ml-sb-card/.test(d)), "a hidden page was given the HUD card").toEqual([]);
