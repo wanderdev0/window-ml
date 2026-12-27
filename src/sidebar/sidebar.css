@@ -3911,8 +3911,9 @@ html[data-focus] .action-verb { font-weight: 500; }
 .cline.cline-paused { background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .cline.cline-paused .lno { color: var(--warn); font-weight: 600; background: color-mix(in srgb, var(--warn) 14%, var(--code-surface)); }
 /* The arrow in the gutter of the line a paused cell is on (an img with its own label), drawn as a shape rather than a glyph so no
-   font's metrics place it: centred on the row, whose `.lno` is the positioned ancestor. */
-.cline-pause-arrow { position: absolute; left: 2px; top: 50%; width: 5px; height: 7px; transform: translateY(-50%); background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+   font's metrics place it: centred on the row, whose `.lno` is the positioned ancestor, in the space after the number, which
+   is there whatever the number's digits. */
+.cline-pause-arrow { position: absolute; right: 1px; top: 50%; width: 5px; height: 7px; transform: translateY(-50%); background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
 /* The exact expression a paused cell is on, boxed: drawn as adjacent pieces (the highlighter's tags split it), so only the
    first and last piece carry a side edge. */
 .site-box { background: color-mix(in srgb, var(--warn) 30%, transparent); box-shadow: inset 0 1px var(--warn), inset 0 -1px var(--warn); }
