@@ -1,7 +1,7 @@
 // redteam-pointer-macro.test.mjs — the red-team pass for the pointer macro's regex-vs-division rule
 // (src/pointers/pointer-macro.ts expandPointers): shapes where the macro and a real JS parser still disagree on
 // whether a `@tool:` pointer is code. The engine is acorn and V8 over the source with the pointer standing as a name
-// of the same length. Seventeen rows:
+// of the same length. Eighteen rows:
 //   R1. `for (… of /…/)`: the right of `of` is an expression, so a regex literal there is not expanded;
 //   R2. `for await (…) /…/`: the body after a `for await` head is a statement, so a regex literal there is not expanded;
 //   R3. `extends /…/`: a class's heritage is an expression, so a regex literal there is not expanded;
@@ -10,9 +10,10 @@
 //   R6. an optional `catch` binding (`catch {}`) opens a block, so a regex literal right after it is not expanded;
 //   R7. a division followed by a regex literal (`a / /re/`) is not an expansion inside the regex;
 //   R8. a hashbang line (`#!…`) is a comment, so a regex literal on the next line is not expanded;
-//   R9. a function EXPRESSION followed by a division (`function() {} / ptr / 2`) is code: the pointer IS expanded; the
-//       anonymous async form is pinned to acorn's own limit (acorn rejects it though V8 accepts it, so the pointer is
-//       left as written and nothing runs);
+//   R9. a function EXPRESSION followed by a division (`function() {} / ptr / 2`, the anonymous `async function` form
+//       included) is code: the pointer IS expanded;
+//   R18. a line break before the `/` after an anonymous async function still divides: a pointer inside the string or
+//        template literal that follows stays as written and the script's value is unchanged;
 //   R10. an object literal directly inside a template's `${ }` followed by a division (`${ {a:1} / ptr / 2 }`) is code:
 //        the pointer IS expanded;
 //   R11. controls that already agree with acorn (function declaration, class expression, object then division,
@@ -83,6 +84,18 @@ function expands(src) {
     assert.equal(codePlaces(src).length, 1, `${src}: one pointer is code`);
     assert.deepEqual(expandedPlaces(src), codePlaces(src), src);
     assert.doesNotThrow(() => acorn.parse(expandPointers(src).code, PARSE), src);
+}
+
+/** As `expands`, for a shape plain acorn cannot read (a division after an anonymous `async function () { }`): V8 is
+ * the oracle — the pointer as written does not parse, the NAME-substituted source does, and the one pointer is the
+ * one the macro expands. */
+function expandsByV8(src) {
+    assert.ok(v8Parses(src.replaceAll(PTR, NAME)), `${src}: V8 accepts the pointer as a name`);
+    assert.ok(!v8Parses(src), `${src}: the pointer as written does not parse`);
+    const out = expandPointers(src);
+    assert.deepEqual(expandedPlaces(src), [src.indexOf(PTR)], `${src}: the pointer the engine reads as code`);
+    assert.ok(v8Parses(out.code), `${src}: V8 accepts the expanded source`);
+    assert.ok(out.code.includes(`ml.dereference("${PTR}")`), `${src}: expanded to the dereference`);
 }
 
 // --- R1: the right of `of` is an expression ---
@@ -182,7 +195,7 @@ test("R8: a hashbang line is a comment, so a regex literal on the next line is n
 
 // --- R9: a function expression is a value ---
 
-test("R9: a pointer divided out of a function expression is expanded (the anonymous async form is pinned to acorn's limit)", () => {
+test("R9: a pointer divided out of a function expression is expanded", () => {
     for (const src of [
         `x = function() {} / ${PTR} / 2;`,
         `x = function f() {} / ${PTR} / 2;`,
@@ -193,15 +206,47 @@ test("R9: a pointer divided out of a function expression is expanded (the anonym
         `x = (function() {} / ${PTR} / 2);`,
         `f(function() {} / ${PTR} / 2);`,
     ]) expands(src);
-    // acorn rejects the anonymous async form though V8 accepts it: its reader takes the `/` for a regex start, so the
-    // macro leaves the pointer as written, the engine stops at the `@` and nothing runs. This pins that limit; it goes
-    // red if a later acorn reads the division correctly.
-    const anon = `x = async function() {} / ${PTR} / 2;`;
-    assert.ok(v8Parses(anon.replaceAll(PTR, NAME)), anon);
-    assert.throws(() => acorn.parse(anon.replaceAll(PTR, NAME), PARSE), anon);
-    const anonOut = expandPointers(anon);
-    assert.deepEqual(anonOut.expansions, [], anon);
-    assert.equal(anonOut.code, anon, anon);
+    // Plain acorn reads the `/` after an anonymous `async function () { }` as a regex start; V8 divides by the
+    // function, so the pointer is code.
+    for (const src of [
+        `x = async function() {} / ${PTR} / 2;`,
+        `x = async function () {} / ${PTR} / 2;`,
+        `x = async function*() {} / ${PTR} / 2;`,
+        `x = async function* () {} / ${PTR} / 2;`,
+        `x = async function (a, b) { return a } / ${PTR} / 2;`,
+        `x = (async function() {} / ${PTR} / 2);`,
+        `f(async function() {} / ${PTR} / 2);`,
+        `x = async function () { return 1 }\n/ ${PTR} / 2;`,
+    ]) expandsByV8(src);
+});
+
+// --- R18: a line break before the `/` after an anonymous async function still divides ---
+
+test("R18: a line break before `/` leaves a pointer inside the string as written and the script's value unchanged", () => {
+    for (const src of [
+        `x = async function () { }\n/ ' / ${PTR} / '`,
+        `x = async function () { }\n/ " / ${PTR} / "`,
+        `x = async function () { }\n/ \` / ${PTR} / \``,
+        `x = async function* () { }\n/ ' / ${PTR} / '`,
+        `x = async function (a, b) { return a }\r\n/ ' / ${PTR} / '`,
+        `x = async function () { }\r/ ' / ${PTR} / '`,
+        `x = async function () { }\u2028/ ' / ${PTR} / '`,
+        `x = async function () { }\u2029/ ' / ${PTR} / '`,
+        `x = async function () { }\n/* c */\n/ ' / ${PTR} / '`,
+        `x = async function () { }\n// c\n/ ' / ${PTR} / '`,
+        `x = async function () { return 1 }\n/ ' / ${PTR} / '`,
+        `x = async function f () { }\n/ ' / ${PTR} / '`,
+        `x = async function () {} / ' / ${PTR} / '`,
+        `a = 1\nx = async function () { }\n/ ' / ${PTR} / '`,
+    ]) {
+        assert.ok(v8Parses(src.replaceAll(PTR, NAME)), `${src}: V8 divides by the string`);
+        const out = expandPointers(src);
+        assert.deepEqual(out.expansions, [], `${src}: expansions`);
+        assert.equal(out.code, src, `${src}: the pointer inside the string stays as written`);
+        assert.ok(out.code.includes(PTR), `${src}: the string keeps its pointer`);
+        const before = vm.runInNewContext(src, {}), after = vm.runInNewContext(out.code, {});
+        assert.ok(Object.is(before, after), `${src}: the script's value changed (${before} -> ${after})`);
+    }
 });
 
 // --- R10: an object literal inside `${ }` is a value ---
