@@ -87,7 +87,7 @@ import { EXEC_FS_WRITES, namesMounts, withMounts } from "./sw-current-mounts";
 import { ISO_DYN_OFF, isolationAvailable, pageApproved, runIsolatedExec } from "./sw-isolated-exec";
 import { handOverSettled } from "./nav-handover";
 import { fetchTarget } from "./sw-fetch-url";
-import { grantRunFetch, grantRunOrigin, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, noteRunFetchSeq, takePyRefusal, takePyFacts, pythonDialectReady, retabWorkerRun } from "./worker-tools";
+import { grantRunFetch, grantRunOrigin, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, pyGrantHeld, noteRunFetchSeq, takePyRefusal, takePyFacts, pythonDialectReady, retabWorkerRun } from "./worker-tools";
 import { composeCellFacts, sanitizeCellFacts, type CellNote } from "../agent/cell-facts";
 import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
@@ -872,7 +872,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         const j = judgeCall(runId, "fetch", navigateFacts(href));
         const v = arrivalVerdict(href, j);
         if (v.kind !== "deny" || !j.by || j.by === "builtin") return undefined;
-        recordRunLog(runId, { subsystem: "policy", kind: "deny", reason: saidLabel(j.by.label), detail: { policy: j.by.id, scope: j.by.scope, tool: "click", url: v.url } });
+        recordRunLog(runId, { subsystem: "policy", kind: "deny", detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: "click", url: v.url } });
         return clickDeniedText(v);
     };
     /** What the policies say of a click or a type (the `act` consumer, docs/spec/POLICIES.md), judged on the element the page resolves for it. */
@@ -890,7 +890,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         const j = judgeCall(runId, "act", actFacts(url, name, element));
         for (const b of j.broken) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: "broken", reason: maskedReason(b.reason), detail: { policy: b.policy.id, tool: name } });
         if (j.decision && j.by && j.by !== "builtin") {
-            recordRunLog(runId, { subsystem: "policy", kind: j.brokenAsk ? BROKEN_POLICY_CAUSE : j.decision, reason: saidLabel(j.by.label), detail: { policy: j.by.id, scope: j.by.scope, tool: name, url, element: element.name ?? "" } });
+            recordRunLog(runId, { subsystem: "policy", kind: j.brokenAsk ? BROKEN_POLICY_CAUSE : j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: name, url, element: element.name ?? "" } });
             return { decision: j.decision, label: saidLabel(j.by.label) };
         }
         // What lets an unmatched act run is named in the act default row's words (`DEFAULT_ROWS`, sw-policies.ts): add one, name it there.
@@ -1458,7 +1458,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             if (now?.kind === v.kind && now.url === v.url) return;   // the same page judged again: its card stands
             holdArrival(runId, v);
             denyCarded = false; askAnswer = undefined; unreadAnswer = undefined;
-            recordRunLog(runId, { level: "warn", subsystem: "policy", kind: v.kind === "deny" ? "arrival-denied" : "arrival-asks", reason: v.label ?? "unread", detail: { tool: "arrival", url: v.url } });
+            recordRunLog(runId, { level: "warn", subsystem: "policy", kind: v.kind === "deny" ? "arrival-denied" : "arrival-asks", ...(v.label === undefined ? { reason: "unread" } : {}), detail: { ...(v.label === undefined ? {} : { label: v.label }), tool: "arrival", url: v.url } });
             if (v.kind === "deny") raiseDenyCard(); else void answerArrival();
         };
         unwatchArrivals = watchArrivals(tabId, runId, judgeHere);
@@ -1654,12 +1654,12 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // Stamped as a dispatched call is, so a cell that detaches is judged by when it was handed on.
             const trySeq = seq === undefined ? undefined : seqBase + seq;
             if (!noteDispatch(runId, trySeq, abortCtl.signal)) return { result: `Error: ${TURN_STOPPED}.` };
-            grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: null, ...(trySeq !== undefined ? { trySeq } : {}), turn: abortCtl.signal, inside: true });
+            const pyGrant = grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: null, ...(trySeq !== undefined ? { trySeq } : {}), turn: abortCtl.signal, inside: true });
             let env: Partial<import("../contract").PageToolEnvelope> | null;
             let refused: string | undefined;
             let facts: CellNote | undefined;
             try { env = await sendTool({ runId, name: "python_exec", args }) as Partial<import("../contract").PageToolEnvelope> | null; }
-            finally { refused = takePyRefusal(runId); facts = pyNote(takePyFacts(runId)); grantRunPython(runId, null); }
+            finally { refused = takePyRefusal(pyGrant); facts = pyNote(takePyFacts(pyGrant)); if (pyGrantHeld(runId, pyGrant)) grantRunPython(runId, null); }
             noteCell(seq, facts);
             if (refused !== undefined) {
                 recordRunLog(runId, { subsystem: "routing", kind: "python-outside", reason: "not-in-dialect", detail: { tool: "python_exec", where: refused } });
@@ -1804,7 +1804,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 return env && env.readonly ? { result: env.result || "", renderIn: env.renderIn, renderOut: env.renderOut, reused: env.reused } : null;
             } finally {
                 abortCtl.signal.removeEventListener("abort", tellStop);
-                if (live) delegateStreams.delete(runId);
+                if (live && delegateStreams.get(runId) === live.push) delegateStreams.delete(runId);
             }
         };
         /**
@@ -2171,6 +2171,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // A fetch_url the worker runs is leased (sw-fetch-task.ts): its task and run-log records name this step.
                     const fetchInWorker = name === "fetch_url" && byWorker() && runsInWorker(p, name);
                     if (fetchInWorker && call) noteRunFetchSeq(runId, seqBase + call.seq);
+                    let pyGrant: ReturnType<typeof grantRunPython>;
                     if (pyInWorker) {
                         await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia).catch(() => { /* nothing granted: fails closed */ });
                         const pyCode = String((args as { code?: unknown }).code ?? "");
@@ -2178,7 +2179,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         // The JavaScript bridges only for a cell a PERSON approved with the card's line showing (bridge-names.ts).
                         const bridges = outsideCode !== null && call?.person === true && namesJsBridge(outsideCode);
                         if (bridges) await markPythonBridged(runId);
-                        grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: outsideCode, turn: abortCtl.signal, ...(call?.person || call?.external ? { approved: true } : {}), ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}) });
+                        pyGrant = grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: outsideCode, turn: abortCtl.signal, ...(call?.person || call?.external ? { approved: true } : {}), ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}) });
                     }
                     // What this call puts on the TAB for its own sub-ops (tabGrantsForCall, grant-extract.ts): an exec's literal
                     // fetch URLs, a server tool's exact call, and a page-built run's python_exec's outside-the-dialect code and sheets.
@@ -2508,10 +2509,13 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         return { result: (typeof env?.result === "string" ? env.result || (execNote ? EMPTY_TEXT : "") : `Error: the page returned nothing for tool "${name}".`) + (execNote ? `\n\n${execNote}` : ""), renderIn: env?.renderIn, renderOut: env?.renderOut, feedback: env?.feedback, image: env?.image, imageLabel: env?.imageLabel, images: env?.images, remoteMs: env?.remoteMs, ...(env && workerEnvelopes.has(env) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env) && env.edits ? { edits: env.edits } : {}) };
                     } finally {
                         dropCallGrants(tabId, callKey);   // grants were for THIS approved call's sub-ops only; another run's call on the tab keeps its own
-                        if (pyInWorker) { noteCell(call?.seq, pyNote(takePyFacts(runId))); grantRunPython(runId, null); }
-                        if (fetchInWorker) noteRunFetchSeq(runId, undefined);
-                        if (reads) execReads.delete(runId);
-                        if (onStream) delegateStreams.delete(runId);   // the call is done — stop routing live chunks to it
+                        // Each is cleared only while it is still THIS call's: after a Stop the loop does not wait for the call
+                        // (agent-loop.ts `orStopped`), so this can run once the next turn's call has set its own.
+                        if (pyInWorker) noteCell(call?.seq, pyNote(takePyFacts(pyGrant)));
+                        if (pyGrantHeld(runId, pyGrant)) grantRunPython(runId, null);
+                        if (fetchInWorker && call) noteRunFetchSeq(runId, undefined, seqBase + call.seq);
+                        if (reads && execReads.get(runId) === reads) execReads.delete(runId);
+                        if (onStream && delegateStreams.get(runId) === onStream) delegateStreams.delete(runId);   // the call is done — stop routing live chunks to it
                     }
                 }))),
                 // Pre-run In render for a PENDING step (streaming runs): ask the page to compute the tool's
@@ -2853,7 +2857,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                             // The store keeps main's fields: an sh rule's tree, breadth and the place of its text are the card's, never stored.
                                             const { sh: _card, written: _place, ...stored } = q;
                                             const added = addRunPolicy(runId, { ...stored, origin: "proposed", proposal: group });
-                                            if (!held) recordRunLog(runId, { subsystem: "policy", kind: "added", reason: saidLabel(added.label), detail: { policy: added.id, effect: added.effect, tool, ...(group ? { proposal: group } : {}) } });
+                                            if (!held) recordRunLog(runId, { subsystem: "policy", kind: "added", detail: { policy: added.id, label: saidLabel(added.label), effect: added.effect, tool, ...(group ? { proposal: group } : {}) } });
                                         }
                                     }
                                 } catch (e) {
@@ -2922,7 +2926,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (j.decision === "ask" && !j.by) return "unknown";
                     for (const b of j.broken) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: "broken", reason: maskedReason(b.reason), detail: { policy: b.policy.id, tool: "navigate" } });
                     if (!j.decision || !j.by || j.by === "builtin") return undefined;
-                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, reason: saidLabel(j.by.label), detail: { policy: j.by.id, scope: j.by.scope, tool: "navigate", url: dest.href } });
+                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: "navigate", url: dest.href } });
                     return { decision: j.decision, label: saidLabel(j.by.label) };
                 },
                 fetchNeedsConsent: (spelled) => { const url = fetchJudgedAs(spelled); return !(runFetchConsented(runId, url) ?? fetchConsent.get(tabId)?.has(url)); },   // a NEW url → gate; an already-approved one → auto
@@ -2961,7 +2965,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // An `ask` policy puts the call to the person where a free tier or a remembered consent would run it; it
                     // judges any run the loop gates, as a `deny` does.
                     if (j.decision === "allow" && !(byWorker() && runsInWorker(p, "fetch_url"))) return undefined;
-                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, reason: saidLabel(j.by.label), detail: { policy: j.by.id, scope: j.by.scope, tool: "fetch_url", url } });
+                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: "fetch_url", url } });
                     return { decision: j.decision, label: saidLabel(j.by.label) };
                 },
                 // An UNCREDENTIALED fetch to an origin the run is at / has been consented to (relative, or in

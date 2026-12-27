@@ -20,7 +20,7 @@ export interface TaskOutcome {
     /** the model's final answer for the measured turn */
     answer: string;
     /** the tool steps it took (deduplicated, in order) */
-    steps: { tool?: string; arguments?: Record<string, unknown>; result?: unknown }[];
+    steps: { tool?: string; arguments?: Record<string, unknown>; result?: unknown; shRefused?: { call: string; argv: string[]; policy: string }[] }[];
     /** the raw debug events, if a predicate needs something the summary doesn't carry */
     events: Record<string, unknown>[];
     result: { summary?: string; steps?: number; cancelled?: boolean } | null;
@@ -88,6 +88,11 @@ export interface BenchTask {
      * python_exec cell where `approve` names it), and every ml.sh ask is denied. Needs a UI `surface`. Part of the task's hash.
      */
     shell?: { files?: Record<string, string>; manifests?: Record<string, unknown>[]; approve?: ("exec" | "python_exec")[] };
+    /**
+     * GLOBAL policies in place before the run (run-once.mjs `policies`), as a person's own: judged before any ask, so a
+     * `deny` refuses a call the approver never sees. Part of the task's hash.
+     */
+    policies?: { global?: { consumer: string; effect: "allow" | "deny" | "ask"; source: string; label: string }[] };
     /**
      * Start the run with NO TAB, as "No tab" in the start form does (docs/spec/TABLESS_RUN.md): on the sentinel host, never
      * on a page, so `start` is not set. Needs a UI `surface`. With `shell`, name `approve: ["python_exec"]`: a Python cell

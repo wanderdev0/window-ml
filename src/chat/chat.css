@@ -1226,6 +1226,8 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* The request itself, in the approval card: room around it, so it reads as the card's sentence rather than a line
    pressed against the grant summary above it and the card's edge. */
 .chat.calm .action-sentence { padding: 8px 10px 4px; }
+/* The line drawn in place of the answers starts where the sentence above it starts. */
+.chat.calm .action-sentence ~ .appr-dead { padding-inline: 10px; }
 .chat.calm .appr-grant {
     background: color-mix(in srgb, var(--fg) 4%, transparent);
     border-color: var(--border);
@@ -2013,6 +2015,9 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-settings-body .secrets-row:not(.secrets-bad) { --btn-box: 26px; }
 .chat-settings-body .secrets-unnamed { --btn-box: 33px; }
 .chat-settings-body .pol-row .warn-card { margin: 8px 0 0; }
+/* Under Site access's Add field, the hint for an ungranted host and the local-address warning: a gap above each. */
+.chat-settings-body .perm-local .warn-card { margin-top: 8px; }
+.chat-settings-body .perm-add + .set-hint { margin-top: 8px; }
 .chat-settings-body .warn-head { gap: 8px; }
 .chat-settings-body .warn-card .pol-actions { margin-top: 10px; gap: 8px; }
 .chat-settings-body .set-check { gap: 10px; margin: 0; }

@@ -289,6 +289,7 @@ const GENRES = {
             "task-tail-pointer.test.mjs",
             "task-turn.test.mjs",
             "task-waits.test.mjs",
+            "view-only-answers.test.mjs",
         ],
     },
     // The exports of a session (docs/dev/export.md): the Markdown and print documents, the JSON one with its schema.
@@ -436,6 +437,7 @@ const GENRES = {
             "pipe-backtracking.test.mjs",
             "relay.test.js",
             "replay.test.mjs",
+            "start-card-cap.test.mjs",
             "tools-shadow.test.mjs",
             "trusted-input.test.mjs",
             "vision-characterize.test.mjs",

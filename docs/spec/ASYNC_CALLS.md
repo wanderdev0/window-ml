@@ -542,7 +542,7 @@ Tell me when you have approved it.
 5. Do not open the link yourself, and do not await the task before answering: the person cannot see your answer until you finish. Its result arrives as a [task <id> …] message.
 ```
 
-Measured: 864 characters, about 216 tokens at four characters a token, paid only when the model reads that section.
+Measured: 873 characters, about 218 tokens at four characters a token, paid only when the model reads that section.
 Two fixes from the proposed text, both caught by running it: step 1 named `ml.sh(...)`, which is not callable (every
 call is `ml.sh.run(`, and `timeoutMs` is a run option, `RUN_OPTIONS` in `sh-call.ts`); step 3's pipe was
 `grep -A1 -i 'https\|code'`, and the dialect is JavaScript's regex, where `\|` is a literal bar, so it returned nothing.
