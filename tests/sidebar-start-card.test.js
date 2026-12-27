@@ -7,7 +7,7 @@
 const { test, after, before } = require("node:test");
 const assert = require("node:assert");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep } = require("./sidebar-helpers");
+const { agentStart, agentStep, actInCard, fire } = require("./sidebar-helpers");
 
 after(closeSidebarWorlds);
 let visibleControls;
@@ -126,7 +126,8 @@ test("start card: no keyboard answer: Enter and Escape in the card decide nothin
     await w.dispatch(ask("s4"));
     await sleep(1100);
     await w.flush();
-    for (const key of ["Enter", "Escape", " "]) w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key, bubbles: true }));
+    await actInCard(w.window);
+    for (const key of ["Enter", "Escape", " "]) fire(w.window.document.body, new w.window.KeyboardEvent("keydown", { key, bubbles: true }));
     await w.flush();
     assert.ok(!posted.some((m) => m.__mlSidebarApp === "startDecision" || m.__mlSidebarApp === "approval"));
     assert.ok(!posted.some((m) => m.__mlSidebarCardFocus), "the start card asked for focus");

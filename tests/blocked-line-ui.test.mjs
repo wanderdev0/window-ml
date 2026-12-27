@@ -93,7 +93,7 @@ function scroller(t, { limited = true } = {}) {
         const tall = isPre(this) ? (limited ? 100 : 400) : 10;
         return { top, bottom: top + tall, height: tall, left: 0, right: 100, width: 100 };
     };
-    const at = async (line) => { render(h(CodeBlock, { text: long, lang: "python", pause: { line: 1, col: 0, endLine: 1, endCol: 2, at: line && { line, col: 0, endLine: line, endCol: 2 } } }), root); await new Promise((r) => setTimeout(r, 50)); };
+    const at = async (line, slice) => { render(h(CodeBlock, { text: long, lang: "python", slice, pause: { line: 1, col: 0, endLine: 1, endCol: 2, at: line && { line, col: 0, endLine: line, endCol: 2 } } }), root); await new Promise((r) => setTimeout(r, 50)); };
     t.after(() => { render(null, root); transcript.remove(); proto.getBoundingClientRect = rect; Object.defineProperty(dom.window.Element.prototype, "clientHeight", height); Object.defineProperty(dom.window.Element.prototype, "scrollHeight", full); });
     return { at, pre: () => root.querySelector("pre"), transcript, pass: (ms) => { now += ms; } };
 }
@@ -118,6 +118,14 @@ test("a block the person has just scrolled is left alone, and follows again once
     s.pass(MARK_SCROLL_WAIT_MS);
     await s.at(32);
     assert.equal(s.pre().scrollTop, 310 - 45);
+});
+
+test("a slice from line 1 without the marked line, then the whole text: the line is brought into view when it is first drawn", async (t) => {
+    const s = scroller(t);
+    await s.at(30, { first: 1, cuts: Array.from({ length: 3 }, () => ({ s: 0, e: 7 })) });
+    assert.equal(s.pre().scrollTop, 0);
+    await s.at(30);
+    assert.equal(s.pre().scrollTop, 290 - 45);
 });
 
 test("a block with no scroller of its own scrolls nothing", async (t) => {
