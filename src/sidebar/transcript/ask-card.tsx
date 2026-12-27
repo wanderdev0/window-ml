@@ -72,6 +72,9 @@ export function pausedSite(st: AgentStep, hash: string | undefined, live: boolea
     return undefined;
 }
 
+/** Where an ask's cell is stopped, as a mark reads it: `at` checked, null for a bad one, absent where the ask has none. */
+export const stopOf = (a: Pick<StepAsk, "at">): { at?: AskSite | null } => a.at === undefined ? {} : { at: askSiteOf(a.at) ?? null };
+
 /** What ties an ask's card to its box in the code: the ask within its STEP, since the wire counter restarts per cell and two steps can carry equal ids. */
 const markKey = (st: AgentStep, id: string): string => `${st.step}:${st.seq}:${id}`;
 
@@ -92,7 +95,7 @@ export function pausedSites(st: AgentStep, hash: string | undefined, live: boole
     // The four numbers only (`askSiteOf`), never the stored object spread: a site read from storage or a hub can carry any
     // other key, `n` and `of` included, and those reach the badge's markup. The number is computed here, never read.
     // The values' tip says where the facts stand: `AskList` draws a step's cards below its code.
-    return waiting.flatMap((a, i) => { const site = askSiteOf(a.site), values = pauseValuesOf(a.values); return site ? [{ ...site, ask: markKey(st, a.id), ...(values ? { values, factsAt: "below" as const } : {}), ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []; });
+    return waiting.flatMap((a, i) => { const site = askSiteOf(a.site), values = pauseValuesOf(a.values); return site ? [{ ...site, ...stopOf(a), ask: markKey(st, a.id), ...(values ? { values, factsAt: "below" as const } : {}), ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []; });
 }
 
 /**
