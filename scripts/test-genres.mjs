@@ -521,6 +521,7 @@ const GENRES = {
     hub: {
         about: "the hub client (src/hub/): HPKE, seals, keyring, pairing, revocation, streams",
         files: [
+            "hub-chat-words.test.mjs",
             "hub-client.test.mjs",
             "hub-connection.test.mjs",
             "hub-host.test.mjs",
