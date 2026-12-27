@@ -682,7 +682,7 @@ lie is the one it never merges and the person reads. `merge-when-green` skill.
 Work goes on a **branch and through a PR**, not straight onto main: several sessions work this repo at
 once (this one on the UI, another on the benchmark/pointers), and the PR is what runs CI — which is what
 catches what one session broke for another. A green local `npm test` is not that check: it does not run
-the e2e suite or the real-CPython tests. Node is pinned to the exact patch 26.13.1 in `.nvmrc`, which every CI job
+the e2e suite or the real-CPython tests. Node is pinned to the exact patch 26.15.1 in `.nvmrc`, which every CI job
 reads (setup-node installs it); `engines` with `engine-strict` and `npm test` require major 26 or newer. The gate's
 matrix names only that major, because `test (node 26)` is the required ruleset check's name. The 22 and 24 legs were
 dropped on 2026-10-15 (the reason is beside the matrix in `tests.yml`).

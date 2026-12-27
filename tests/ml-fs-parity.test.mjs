@@ -304,8 +304,12 @@ test("EISDIR: readFile of a directory; open a directory, then handle.read", T, a
     });
 });
 
-test("EISDIR from readFile of a directory carries the path, as Node's does", T, async () => {
-    await both((fs, P) => fs.readFile(P("attached/h1")));
+test("EISDIR from readFile of a directory carries the path", T, async () => {
+    // Node versions differ on whether this error has a `path`, so it is left out of the comparison and ml.fs's is pinned.
+    const script = (fs, P) => fs.readFile(P("attached/h1"));
+    await both(script, { noPath: true });
+    const m = await outcome(script, mine, ML_P);
+    assert.equal(m.err.path, ML_P("attached/h1"));
 });
 
 // --- narrower by design ---
