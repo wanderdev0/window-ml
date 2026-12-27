@@ -1115,6 +1115,8 @@ A survey takes part in the names that last across a run's execs (`docs/spec/ONE_
   copy is not the live value, and an edit here would leave two values under one name.
 - **A copy is all of a value or none of it.** `takeCopy` reads own data properties by descriptor. An accessor, function, class instance,
   node, symbol key or hidden field anywhere in it means the name has no copy (`"kind"`); so does passing the bound (`"large"`).
+  So does a part of `ml.current` an approved exec kept as it is (`const u = ml.current.usage`), since its guard is a Proxy: a later
+  survey that reads `u` asks. Data taken out of it (`{ ...ml.current.run }`, a mapped list) has a copy (`tests/current-kept-names.test.mjs`).
 - **A copy may be the page's word.** `checkCopy` rebuilds one field by field: only its eight node shapes, byte arrays by a fixed list of
   constructors, references inside the table, and no index or `length` as an extra field.
 - **`delete name`** parses with a bare name only; `delete o.k` and `delete rows[0]` are refused by the parser, whatever they are on. The

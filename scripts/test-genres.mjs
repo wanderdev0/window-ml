@@ -365,6 +365,7 @@ const GENRES = {
     readonly: {
         about: "the read-only exec dialect (src/readonly-exec.ts) and the free members a survey calls",
         files: [
+            "current-kept-names.test.mjs",
             "current-page-run.test.mjs",
             "readonly-convert.test.mjs",
             "readonly-current.test.mjs",
