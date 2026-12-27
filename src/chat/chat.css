@@ -2015,6 +2015,9 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-settings-body .secrets-row:not(.secrets-bad) { --btn-box: 26px; }
 .chat-settings-body .secrets-unnamed { --btn-box: 33px; }
 .chat-settings-body .pol-row .warn-card { margin: 8px 0 0; }
+/* Under Site access's Add field, the hint for an ungranted host and the local-address warning: a gap above each. */
+.chat-settings-body .perm-local .warn-card { margin-top: 8px; }
+.chat-settings-body .perm-add + .set-hint { margin-top: 8px; }
 .chat-settings-body .warn-head { gap: 8px; }
 .chat-settings-body .warn-card .pol-actions { margin-top: 10px; gap: 8px; }
 .chat-settings-body .set-check { gap: 10px; margin: 0; }
