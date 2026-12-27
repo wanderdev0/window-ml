@@ -1869,6 +1869,8 @@ test("a thing that cannot be done stays on the menu and says why: a tooltip with
     // And it does nothing when pressed, rather than being merely painted grey. FORCED, because Playwright honours
     // `aria-disabled` and will not click it otherwise — which is itself the evidence that the row is properly
     // marked rather than just dimmed. The menu staying open is what says no handler ran.
+    // The menu settles first: one opening upwards travels its own height as it pops, and a forced click does not wait.
+    await page.locator(".chat-row-menu").evaluate((m) => Promise.all(m.getAnimations().map((x) => x.finished)));
     await look.click({ force: true });
     await expect(page.locator(".chat-row-menu")).toBeVisible();
     expect(errors).toEqual([]);
@@ -9285,7 +9287,7 @@ test("the session menu is in four groups, the rules drawn a pixel tall and passe
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(WAITING)}`);
     await page.locator(".chat-head-more").first().click();
     expect(await menuDrawn(page, ".chat-head-menu")).toEqual(["Summary", "Files", "Look at the page", "-", "Pin to the top", "Add to group…", "Rename…", "-", "Export chat…", "Copy session id", "-", "Delete…"]);
-    expect(await page.locator(".chat-head-menu [role=separator]").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))).toEqual([1, 1, 1]);
+    expect(await page.locator(".chat-head-menu [role=separator]").evaluateAll((els) => els.map((e) => e.offsetHeight))).toEqual([1, 1, 1]);
     // Every stop of the Tab key inside the menu is a row.
     await page.locator(".chat-head-menu .chat-menu-item").first().focus();
     const stops = [];
