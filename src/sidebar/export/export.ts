@@ -517,6 +517,11 @@ function writeAgent(s: Session, d: Sink): void {
         const said = typeof st.arguments?.[CALL_TITLE] === "string" ? String(st.arguments[CALL_TITLE]).trim() : "";
         d.head(`Step ${st.step} · ${st.tool || "?"}${said ? ` — “${said}”` : ""}`);
         if (st.approval) d.note(approvalNote(st.approval));
+        // What a script took from earlier ones is not in its text: each name, and the step that had last written it.
+        if (st.usesNames?.length) d.note(["names from earlier steps: ", ...st.usesNames.flatMap((u, i) => {
+            const by = u.step == null ? undefined : (s.steps || []).find((x) => x.seq === u.step);
+            return [i ? ", " : "", { code: u.name }, by ? ` (step ${by.step})` : ""];
+        })]);
         // Each nested ask: what was asked while the step ran, how it was answered, and the facts it was judged on.
         for (const a of exportedAsks(st.asks ?? [])) {
             d.note(askNote(a, refusalOfAsk(st.shRefused, a.id)));
