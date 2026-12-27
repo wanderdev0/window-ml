@@ -8401,7 +8401,7 @@ test("the start page's No tab tip: a second Enter closes it, a click keeps the t
 // --- the phone layout: equal margins beside a reserved scrollbar, 44px tap areas, the code sample ---
 
 // A headless browser hides scrollbars, so one with a bar that takes room is launched for the margins.
-test("the settings and Tasks pages keep equal margins beside the scrollbar's room, scrolling or not @mobile", async () => {
+test("the sheet pages keep equal margins beside the scrollbar's room, scrolling or not @mobile", async () => {
     const barred = await chromium.launch({ channel: "chromium", ignoreDefaultArgs: ["--hide-scrollbars"] });
     try {
         for (const [vp, bar] of [[PHONE, true], [DESKTOP, true], [PHONE, false]]) {
@@ -8410,10 +8410,14 @@ test("the settings and Tasks pages keep equal margins beside the scrollbar's roo
             await page.locator(".chat").waitFor();
             // A bar that takes no room, as an overlay scrollbar and the native app's (chat.css) are.
             if (!bar) await page.addStyleTag({ content: ".view::-webkit-scrollbar { width: 0 !important; }" });
-            for (const hash of ["#/settings/page", "#/tasks"]) {
+            let bothSides = 0;
+            for (const hash of ["#/settings/page", "#/tasks", "#/search", "#/attention"]) {
+                // These two are long enough to scroll in the short window; the other two are measured whether or not they do.
+                const fills = hash === "#/settings/page" || hash === "#/tasks";
                 await page.evaluate((h) => { location.hash = h; }, hash);
                 await page.setViewportSize(vp);
                 const col = page.locator(".chat-sheet-scroll > .chat-sheet-col");
+                await expect(col).toHaveCount(1);
                 await col.waitFor();
                 const measure = () => col.evaluate((c) => {
                     const v = c.parentElement, a = v.getBoundingClientRect(), b = c.getBoundingClientRect();
@@ -8423,15 +8427,22 @@ test("the settings and Tasks pages keep equal margins beside the scrollbar's roo
                 // Very tall, nothing to scroll; very short, something to scroll.
                 for (const height of [4000, 320]) {
                     await page.setViewportSize({ width: vp.width, height });
-                    await expect.poll(async () => (await measure()).scrolls).toBe(height === 320);
+                    if (fills) await expect.poll(async () => (await measure()).scrolls).toBe(height === 320);
                     const m = await measure();
                     const at = `${hash} at ${vp.width}x${height}, ${bar ? "a bar with a width" : "no room for a bar"}: ${JSON.stringify(m)}`;
                     expect(m.bar > 0, at).toBe(bar);
                     expect(Math.abs(m.left - m.right), at).toBeLessThan(0.6);
                     seen.push(m.left);
+                    bothSides = m.bar;
                 }
                 expect(Math.abs(seen[0] - seen[1]), `${hash}: nothing shifts when it starts to scroll: ${seen}`).toBeLessThan(0.6);
             }
+            // The transcript is no sheet: it keeps the one side every view does (sidebar.css `.view`), not a second.
+            await page.setViewportSize({ width: vp.width, height: 4000 });
+            await page.evaluate((id) => { location.hash = `#/s/${encodeURIComponent(id)}`; }, WAITING);
+            const transcript = page.locator(".chat-transcript");
+            await transcript.waitFor();
+            await expect.poll(() => transcript.evaluate((v) => ({ gutter: v.offsetWidth - v.clientWidth, scrolls: v.scrollHeight > v.clientHeight }))).toEqual({ gutter: bothSides / 2, scrolls: false });
             await page.close();
         }
     } finally { await barred.close(); }
