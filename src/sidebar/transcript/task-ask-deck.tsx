@@ -17,7 +17,7 @@ import { VisibleText } from "../visible-text";
 import { visibleControls } from "../../agent/security";
 import { services } from "../services";
 import { afterOwnAnimations } from "../after-animations";
-import { FactList, askLines } from "./ask-card";
+import { AskDetails, FactList, shownLines } from "./ask-card";
 import { AnswerScope } from "./answer-scope";
 import { IconWarn } from "../icons";
 import { scrollToStepSeq } from "./step-scroll";
@@ -265,7 +265,8 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
                 {at < 0 ? sub : <>{sub.slice(0, at)}<a href="#" class="task-ask-step-link" onClick={reveal}>{stepText}</a>{sub.slice(at + stepText.length)}</>}
             </span>
             {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
-            <FactList lines={askLines(a)} />
+            <FactList lines={shownLines(a)} />
+            <AskDetails key={`details-${a.id}`} a={a} />
             <CellExcerpt key={a.id} a={a} hash={hash} />
             {open && left ? <span class="task-ask-left">{left}</span> : null}
             {expiry ? <span class="task-ask-expiry">{expiry}</span> : null}

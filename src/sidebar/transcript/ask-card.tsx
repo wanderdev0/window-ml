@@ -27,6 +27,8 @@ import { serverCardLines } from "../../tools/server-ask";
 import { PAGE_ASK_KIND, pageCardLines } from "../../page-ask";
 import { PageAskFacts, pageAskGuard } from "./page-ask-card";
 import { made } from "../made";
+import { Disclosure } from "../disclosure";
+import { foldFacts } from "./fact-fold";
 
 /** What each kind of ask is, said as the card's question. A kind this build does not know is asked about plainly. */
 const ASK_TITLE: Readonly<Record<string, string>> = {
@@ -140,6 +142,20 @@ export function FactList({ lines, cls = "ask-facts", skipCommand }: { lines: ShC
     );
 }
 
+/** The lines an ask's card keeps in sight: a fetch's by `foldFacts`, every other ask's in full. */
+export const shownLines = (a: StepAsk): ShCardLine[] => a.kind === "fetch" ? foldFacts(a.kind, a.facts).shown : askLines(a);
+
+/**
+ * The closed "Details" of an ask's card: the facts its visible lines already say or that are the plain default. It goes
+ * ABOVE the answers: a deck stands on its bottom and a transcript is kept at its end, so what opens above them leaves them
+ * where they are. Nothing for an ask that folds nothing.
+ * @param a the ask
+ */
+export function AskDetails({ a }: { a: StepAsk }) {
+    const { folded } = foldFacts(a.kind, a.facts);
+    return folded.length ? <div class="ask-details"><Disclosure label="Details"><FactList lines={folded} /></Disclosure></div> : null;
+}
+
 /** The handlers that light a card's own box in the code while the pointer or focus is on the card. */
 function hotOn(id: string): Record<string, () => void> {
     const on = () => { hotAsk.value = id; }, off = () => { if (hotAsk.value === id) hotAsk.value = null; };
@@ -200,7 +216,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                 <div key={`leave-${a.id}`} class="astep-approve ask leaving" aria-hidden="true">
                     <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <VisibleText text={String(a.kind)} line />}</span>
                     {a.why ? <div class="appr-note"><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
-                    <FactList lines={askLines(a)} />
+                    <FactList lines={shownLines(a)} />
                     <AnswerScope session={hash}><div class="ask-leave-row" inert><ApprovalRow grants={false} decide={() => {}} /></div></AnswerScope>
                 </div>
             ))}
@@ -222,7 +238,8 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                                     ? <PageAskFacts a={a} />
                                     : <>
                                         {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
-                                        <FactList lines={askLines(a)} />
+                                        <FactList lines={shownLines(a)} />
+                                        <AskDetails a={a} />
                                     </>}
                             </>}
                         {!live
