@@ -2,8 +2,8 @@
 //
 // A formula is typeset while it stays within fixed limits of length and expansion; otherwise its source is shown. This is
 // the one module that calls KaTeX (tests/typeset.test.mjs reads the imports), so its limits and options hold wherever a
-// formula is drawn. A formula may define commands (`\newcommand`, `\renewcommand`, `\providecommand`, a plain `\def`); they
-// hold for the later formulas of the same text.
+// formula is drawn. A formula may define commands (`\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareMathOperator`,
+// a plain `\def`); they hold for the later formulas of the same text.
 
 import katex from "katex";
 
@@ -21,9 +21,6 @@ export const MESSAGE_FORMULA_CHARS = 20_000;
 
 /** The most tokens the formulas of one text may write together, and the most characters of HTML they are drawn in; one that does not fit shows its source. */
 export const MESSAGE_FORMULA_TOKENS = 40_000, MESSAGE_HTML_CHARS = 2_000_000;
-
-/** The most formulas kept typeset, and the most characters of their HTML: either holds one text's formulas whole. */
-export const KEPT_FORMULAS = 5000, KEPT_HTML_CHARS = 8_000_000;
 
 /** KaTeX's commands that define a command in a way that is not counted here, and the two prefixes one may carry: a formula with one shows its source. */
 export const DEFINING: ReadonlySet<string> = new Set(["gdef", "edef", "xdef", "let", "futurelet", "global", "long"]);
@@ -92,9 +89,9 @@ function command(body: Token[], count: number): Command {
     return made;
 }
 
-/** The name a definition gives, or a refusal: a command, which no brace, `$` or other special character is, and never {@link START}. */
+/** The name a definition gives, or a refusal: a command, which no brace, `$` or other special character is, and none of {@link DEFINERS}. */
 function named(token: Token | undefined): string {
-    if (!token || token.text === START || !/^(?:\\(?:[a-zA-Z@]+|[^{}])|~)$/.test(token.text)) throw new Error("not a command's name");
+    if (!token || Object.hasOwn(DEFINERS, token.text) || !/^(?:\\(?:[a-zA-Z@]+|[^{}])|~)$/.test(token.text)) throw new Error("not a command's name");
     return token.text;
 }
 
@@ -126,8 +123,20 @@ const def: Command = (ctx) => {
     return "";
 };
 
-/** What every formula finds defined beside KaTeX's own commands. */
-const DEFINERS: Commands = { [START]: start, "\\newcommand": newcommand(false), "\\renewcommand": newcommand(false), "\\providecommand": newcommand(true), "\\def": def };
+/** `\DeclareMathOperator{\name}{body}`, and with a star for limits above and below: the name stands for the body set as an operator's name. The body defines nothing. */
+const operator: Command = (ctx) => {
+    ctx.consumeSpaces();
+    const next = ctx.popToken(), star = next.text === "*";
+    if (!star) ctx.pushToken(next);
+    const at = ctx.consumeArg().tokens, name = named(at.length === 1 ? at[0] : undefined), body = ctx.consumeArg().tokens;
+    if (body.some((t) => Object.hasOwn(DEFINERS, t.text))) throw new Error("an operator's name defines nothing");
+    const token = (text: string): Token => ({ text });
+    ctx.macros.set(name, command([token("}"), ...body, token("{"), ...(star ? [token("*")] : []), token("\\operatorname")], 0));
+    return "";
+};
+
+/** What every formula finds defined beside KaTeX's own commands. No formula defines one of these names again. */
+export const DEFINERS: Commands = { [START]: start, "\\newcommand": newcommand(false), "\\renewcommand": newcommand(false), "\\providecommand": newcommand(true), "\\DeclareMathOperator": operator, "\\def": def };
 
 /** A text's commands before its first formula. */
 const NONE: Commands = {};
@@ -161,40 +170,6 @@ const defines = (tex: string): boolean => [...tex.matchAll(/(\\+)([a-zA-Z@]+)/g)
 /** A formula drawn: its HTML or null, the tokens it wrote, and the commands that hold after it. */
 type Drawn = { html: string | null; used: number; after: Commands };
 
-/** Each formula drawn lately as KaTeX answered it, the longest unused first: a streaming reply is drawn again at every update. */
-const kept = new Map<string, Drawn>();   // state: cache (dies with the page; a formula not in it is typeset again)
-let keptChars = 0;   // state: cache (the HTML characters in `kept`)
-
-/** A number for each set of commands, for the keys of {@link kept}: the same formula under other commands is another formula. */
-const ids = new WeakMap<Commands, number>([[NONE, 0]]);   // state: cache (an entry goes with its commands)
-let lastId = 0;   // state: cache (the last number given)
-
-/** Keeps a formula's drawing under `key`: asked for again, it is not made again while it is among the {@link KEPT_FORMULAS} latest. */
-function keep(key: string, drawn: Drawn): Drawn {
-    const had = kept.delete(key);
-    kept.set(key, drawn);
-    if (!had) keptChars += drawn.html?.length ?? 0;
-    for (const [k, d] of kept) {
-        if (k === key || (kept.size <= KEPT_FORMULAS && keptChars <= KEPT_HTML_CHARS)) break;
-        kept.delete(k);
-        keptChars -= d.html?.length ?? 0;
-    }
-    return drawn;
-}
-
-/** A formula under a text's commands, writing at most `left` tokens. A refusal for a smaller limit than every formula's own is not kept. */
-function drawn(tex: string, display: boolean, commands: Commands, left: number): Drawn {
-    const src = tex.trim(), refused = { html: null, used: 0, after: commands };
-    if (src.length > FORMULA_MAX_CHARS || defines(src)) return refused;
-    const key = `${ids.get(commands)}${display ? "D" : "I"}${src}`, had = kept.get(key);
-    if (had) {
-        keep(key, had);
-        return had.used <= left ? had : refused;
-    }
-    const limit = Math.min(left, FORMULA_MAX_TOKENS), made = draw(src, display, commands, limit);
-    return made.html === null && limit < FORMULA_MAX_TOKENS ? made : keep(key, made);
-}
-
 /**
  * A formula as HTML, or null where its source is to be shown: it is longer than {@link FORMULA_MAX_CHARS}, expands past
  * {@link FORMULA_MAX_TOKENS}, is drawn in more than {@link FORMULA_HTML_CHARS} or deeper than {@link FORMULA_DEPTH}, or
@@ -202,12 +177,14 @@ function drawn(tex: string, display: boolean, commands: Commands, left: number):
  * @param tex the formula, without its delimiters
  * @param display on a line of its own, rather than in a sentence
  */
-export const typeset = (tex: string, display: boolean): string | null => drawn(tex, display, NONE, FORMULA_MAX_TOKENS).html;
+export const typeset = (tex: string, display: boolean): string | null => draw(tex, display, NONE, FORMULA_MAX_TOKENS).html;
 
-/** KaTeX's answer for a formula: no HTML where it does not take all of it within the limits, and then it defines nothing either. */
-function draw(src: string, display: boolean, commands: Commands, limit: number): Drawn {
+/** KaTeX's answer for a formula under a text's commands, writing at most `left` tokens: no HTML where it does not take all of it within the limits, and then it defines nothing either. */
+function draw(tex: string, display: boolean, commands: Commands, left: number): Drawn {
+    const src = tex.trim();
+    if (src.length > FORMULA_MAX_CHARS || defines(src)) return { html: null, used: 0, after: commands };
     const macros: Record<string, string | object> = { ...DEFINERS, ...commands };
-    meter = { left: limit, used: 0 };
+    meter = { left: Math.min(left, FORMULA_MAX_TOKENS), used: 0 };
     let html: string | null = null;
     try {
         // `globalGroup`: a command defined outside every group is left in `macros`. Every expansion takes a token from the
@@ -217,10 +194,7 @@ function draw(src: string, display: boolean, commands: Commands, limit: number):
     } catch { /* its source is shown */ }
     const { used } = meter;
     if (html === null) return { html, used, after: commands };
-    const defined = Object.entries(macros).filter((e): e is [string, Command] => own.has(e[1] as Command));
-    if (defined.length === Object.keys(commands).length && defined.every(([name, made]) => commands[name] === made)) return { html, used, after: commands };
-    const after = Object.fromEntries(defined);
-    ids.set(after, ++lastId);
+    const after = Object.fromEntries(Object.entries(macros).filter((e): e is [string, Command] => own.has(e[1] as Command)));
     return { html, used, after };
 }
 
@@ -233,7 +207,7 @@ export function typesetter(): (tex: string, display: boolean) => string | null {
     let left = MESSAGE_FORMULA_CHARS, room = MESSAGE_HTML_CHARS, tokens = MESSAGE_FORMULA_TOKENS, commands = NONE;
     return (tex, display) => {
         if (tex.length > FORMULA_MAX_CHARS || (left -= tex.length) < 0) return null;
-        const { html, used, after } = drawn(tex, display, commands, tokens);
+        const { html, used, after } = draw(tex, display, commands, tokens);
         tokens -= used;
         if (html === null || html.length > room) return null;
         room -= html.length;

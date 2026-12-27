@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import katex from "katex";
 
-const { typeset, typesetter, onlyDrawn, DEFINING, FORMULA_MAX_CHARS, FORMULA_MAX_TOKENS, FORMULA_HTML_CHARS, FORMULA_DEPTH, MESSAGE_FORMULA_CHARS, MESSAGE_FORMULA_TOKENS, MESSAGE_HTML_CHARS, KEPT_FORMULAS } = await import("../src/sidebar/typeset.ts");
+const { typeset, typesetter, onlyDrawn, DEFINING, DEFINERS, FORMULA_MAX_CHARS, FORMULA_MAX_TOKENS, FORMULA_HTML_CHARS, FORMULA_DEPTH, MESSAGE_FORMULA_CHARS, MESSAGE_FORMULA_TOKENS, MESSAGE_HTML_CHARS } = await import("../src/sidebar/typeset.ts");
 const { markdown } = await import("../src/sidebar/format.ts");
 const { setAsideTokens } = await import("../src/sidebar/transcript/streaming-md.tsx");
 const { closeStreaming } = await import("../src/sidebar/transcript/stream-close.ts");
@@ -29,8 +29,8 @@ test("typeset.ts is the only source file that imports KaTeX", () => {
     assert.deepEqual(callers, ["src/sidebar/typeset.ts"]);
 });
 
-/** The defining commands that are counted, so a formula may use them. */
-const COUNTED = ["newcommand", "renewcommand", "providecommand", "def"];
+/** The defining commands of KaTeX's that are counted, so a formula may use them. */
+const COUNTED = Object.keys(DEFINERS).map((c) => c.slice(1)).filter((c) => COMMANDS.includes(`\\${c}`));
 
 // --- a formula is typeset while it stays within fixed limits of length and expansion ---
 
@@ -106,6 +106,13 @@ function counted(tex) {
     } } });
     return { html, written };
 }
+/** A formula drawn in `n` characters of HTML exactly. */
+function sized(n) {
+    const row = (k, x) => `\\begin{smallmatrix}${"&".repeat(k)}\\end{smallmatrix}\\text{${"x".repeat(x)}}`;
+    const at = (k) => counted(row(k, 1)).html.length;
+    const cell = (at(200) - at(100)) / 100, k = Math.floor((n - at(1)) / cell) - 1;
+    return row(k, 1 + n - at(k));
+}
 /** A formula that writes `n` tokens and draws little: its command's argument is dropped. */
 const writes = (n) => {
     const each = 100, times = Math.floor(n / each), rest = n - times * each;
@@ -170,18 +177,35 @@ test("ENUMERATED: a command that calls itself, or two that call each other, show
 });
 
 test("a formula drawn in more HTML than its bound, or deeper, shows the source", () => {
-    const row = (n) => `\\begin{smallmatrix}${"&".repeat(n)}\\end{smallmatrix}`, cell = counted(row(200)).html.length / 200;
-    const n = Math.floor(FORMULA_HTML_CHARS / cell);
-    assert.ok(row(n + 50).length < FORMULA_MAX_CHARS && counted(row(n + 50)).html.length > FORMULA_HTML_CHARS, "control");
-    assert.ok(typeset(row(n - 50), false));
-    assert.equal(typeset(row(n + 50), false), null);
-    const deep = (k) => `${"\\sqrt{".repeat(k)}x${"}".repeat(k)}`;
+    assert.equal(counted(sized(FORMULA_HTML_CHARS)).html.length, FORMULA_HTML_CHARS, "control: the exact size");
+    assert.ok(typeset(sized(FORMULA_HTML_CHARS), false));
+    assert.equal(typeset(sized(FORMULA_HTML_CHARS + 1), false), null);
     const depth = (html) => { let d = 0, most = 0; for (const [t] of html.matchAll(/<[^>]*>/g)) { if (t[1] === "/") d--; else if (!t.endsWith("/>")) most = Math.max(most, ++d); } return most; };
-    let k = 1;
-    while (depth(counted(deep(k + 1)).html) <= FORMULA_DEPTH) k++;
-    assert.ok(k > 20, `control: ${k} roots inside one another`);
-    assert.ok(typeset(deep(k), false));
-    assert.equal(typeset(deep(k + 1), false), null);
+    const flat = depth(counted("{x}").html) - 1, deep = (n) => `${"{".repeat(n - flat)}x${"}".repeat(n - flat)}`;
+    assert.deepEqual([FORMULA_DEPTH, FORMULA_DEPTH + 1].map((n) => depth(counted(deep(n)).html)), [FORMULA_DEPTH, FORMULA_DEPTH + 1], "control: the exact depths");
+    assert.ok(typeset(deep(FORMULA_DEPTH), false));
+    assert.equal(typeset(deep(FORMULA_DEPTH + 1), false), null);
+});
+
+test("a long derivation with the writer's own commands is typeset, and a reply of two", () => {
+    const line = (i) => `\\norm{x_{${i}}}^2 &= \\ip{x_{${i}}}{x_{${i}}} + \\ip{Ax}{y} \\le \\frac{1}{N}\\sum_{i=1}^{N} \\E[f(x_i)],\\; x\\in\\RR^n \\\\ `;
+    const defs = "\\newcommand{\\RR}{\\mathbb{R}}\\newcommand{\\ip}[2]{\\left\\langle #1, #2\\right\\rangle}\\newcommand{\\norm}[1]{\\left\\lVert #1\\right\\rVert}\\DeclareMathOperator{\\E}{E}";
+    const draw = typesetter(), derivation = (head, from) => { let b = ""; for (let i = from; head.length + b.length < FORMULA_MAX_CHARS - 200; i++) b += line(i); return `${head}\\begin{aligned}${b}\\end{aligned}`; };
+    assert.ok(draw(derivation(defs, 0), true));
+    assert.ok(draw(derivation("", 100), true), "the second uses the first's commands");
+});
+
+test("\\DeclareMathOperator, plain and starred, names an operator as KaTeX's \\operatorname sets one; it is counted as a command's body is", () => {
+    const text = (html) => html?.replace(/<[^>]*>/g, "") ?? null;
+    for (const [tex, as] of [["\\DeclareMathOperator{\\Tr}{Tr}\\Tr A", "\\operatorname{Tr} A"], ["\\DeclareMathOperator\\Tr{Tr}\\Tr A", "\\operatorname{Tr} A"], ["\\DeclareMathOperator*{\\am}{arg\\,min}\\am_x f", "\\operatorname*{arg\\,min}_x f"],
+        ["\\DeclareMathOperator{\\sin}{Sin}\\sin x", "\\operatorname{Sin} x"], ["\\DeclareMathOperator{\\a}{A}\\DeclareMathOperator{\\a}{B}\\a", "\\operatorname{B}"]])
+        assert.equal(typeset(tex, true), katex.renderToString(as, { output: "html", displayMode: true }), tex);
+    for (const tex of ["\\DeclareMathOperator{\\a}{\\a}\\a", "\\DeclareMathOperator{\\a}{x\\a}\\a", "\\DeclareMathOperator{\\a}", "\\DeclareMathOperator{ab}{x}", ...Object.keys(DEFINERS).map((c) => `\\DeclareMathOperator{\\a}{${c}\\b{x}}`)]) assert.equal(typeset(tex, false), null, tex);
+    const big = Math.ceil(FORMULA_MAX_TOKENS / 9);
+    assert.equal(typeset(`\\def\\w#1{${"#1".repeat(9)}}\\DeclareMathOperator{\\a}{\\w{${"x".repeat(big)}}}\\a`, false), null, "over the total");
+    const draw = typesetter();
+    assert.deepEqual(["\\DeclareMathOperator{\\Tr}{Tr}", "\\Tr"].map((t) => text(draw(t, false))), ["", "Tr"], "it holds for the text's later formulas");
+    assert.equal(typesetter()("\\Tr", false), null);
 });
 
 // --- one text's formulas together ---
@@ -198,6 +222,35 @@ test("a text's formulas are typeset until their characters add up to the bound, 
     assert.equal(html.split('class="katex"').length - 1, fits);
     assert.equal(html.split(`<p><code class="tex-source">$${f}$</code></p>`).length - 1, 2);
     assert.ok(markdown(`$${f}$`, { math: true }).includes("katex"), "the next text has its own");
+});
+
+test("a text's bounds are met exactly, and one more is past each", () => {
+    const text = (n) => `\\text{${"x".repeat(n - 7)}}`;
+    const cases = { characters: [text, FORMULA_MAX_CHARS, MESSAGE_FORMULA_CHARS], tokens: [writes, FORMULA_MAX_TOKENS, MESSAGE_FORMULA_TOKENS], HTML: [sized, FORMULA_HTML_CHARS, MESSAGE_HTML_CHARS] };
+    for (const [what, [of, each, all]] of Object.entries(cases)) for (const more of [0, 1]) {
+        const draw = typesetter(), first = Math.floor(each / 2);
+        let left = all;
+        for (; left > first; left -= first) assert.ok(draw(of(first), false), `control: ${what}`);
+        assert.equal(draw(of(left + more), false) !== null, more === 0, `${what}: ${left + more} with ${left} left`);
+    }
+});
+
+test("a formula that shows its source is charged what it wrote: many just past the HTML bound write no more than the text's tokens, and the last ones none", () => {
+    const { flat } = Array.prototype, draw = typesetter(), written = [];
+    // Each differs, so none is one drawn before.
+    const over = (i) => `\\def\\a#1{${"#1".repeat(8)}}\\begin{smallmatrix}\\a{${"&".repeat(480)}}\\end{smallmatrix}${i}`;
+    assert.ok(counted(over(0)).html.length > FORMULA_HTML_CHARS && counted(over(0)).written < FORMULA_MAX_TOKENS, "control");
+    const n = Math.floor(MESSAGE_FORMULA_CHARS / over(10).length);
+    for (let i = 0; i < n; i++) {
+        let copied = 0;
+        Array.prototype.flat = function (...a) { const r = flat.apply(this, a); copied += r.length; return r; };
+        try { assert.equal(draw(over(i), false), null); } finally { Array.prototype.flat = flat; }
+        written.push(copied);
+    }
+    const all = written.reduce((a, b) => a + b, 0), fits = Math.floor(MESSAGE_FORMULA_TOKENS / counted(over(0)).written);
+    assert.ok(n > fits + 5, `control: ${n} formulas, ${fits} of them within the tokens`);
+    assert.ok(all > 0 && all <= MESSAGE_FORMULA_TOKENS, `${all} tokens`);
+    assert.deepEqual(written.slice(fits), written.slice(fits).map(() => 0));
 });
 
 test("a formula past the length takes nothing from the ones after it", () => {
@@ -261,14 +314,23 @@ test("a text's formulas are typeset while their tokens fit its bound; one that d
     assert.ok(typesetter()(fresh, false), "that refusal was the other text's");
 });
 
-test("ENUMERATED: no formula redefines what counts the tokens", () => {
-    const src = fs.readFileSync(new URL("../src/sidebar/typeset.ts", import.meta.url), "utf8");
-    const name = JSON.parse(src.match(/START = ("[^"]+")/)[1]);
-    for (const tex of [`\\def${name}{}`, `\\newcommand{${name}}{}`, `\\renewcommand${name}{}`, `\\providecommand{${name}}{}x`, name, name.repeat(50), "\\def\\def{}", "\\def\\newcommand{}", `\\def\\a{\\def${name}{}}\\a`]) {
-        const draw = typesetter();
-        draw(tex, false);
-        assert.equal(draw(`\\newcommand{\\a}{x}\\a ${writes(FORMULA_MAX_TOKENS + 1)}`, false), null, tex);
-        assert.equal(draw("\\neq".repeat(FORMULA_MAX_CHARS / 4), false), typesetter()("\\neq".repeat(FORMULA_MAX_CHARS / 4), false), `${tex}: KaTeX's own commands`);
+test("ENUMERATED: no name the count registers is defined again or given another name, by any defining command, and writing one gains nothing", () => {
+    const names = Object.keys(DEFINERS), past = writes(FORMULA_MAX_TOKENS + 1);
+    assert.ok(names.length >= 6, "control");
+    const ways = [...DEFINING, ...COUNTED, "DeclareMathOperator"].flatMap((c) => [(n) => `\\${c}${n}{x}`, (n) => `\\${c}{${n}}{x}`, (n) => `\\${c} ${n} x`, (n) => `\\${c}${n}=x`, (n) => `{\\${c}${n}{x}}`]);
+    ways.push((n) => `\\let\\zz${n}\\zz`, (n) => `\\futurelet\\zz\\zz${n}`, (n) => `\\global\\let\\zz=${n}`, (n) => `\\global\\def${n}{x}`, (n) => `\\def\\zz{\\def${n}{x}}\\zz`, (n) => `\\DeclareMathOperator*{${n}}{x}`);
+    for (const name of names) {
+        for (const way of ways) {
+            const tex = way(name), draw = typesetter();
+            assert.equal(draw(tex, false), null, tex);
+            assert.equal(draw(past, false), null, `after ${tex}`);
+        }
+        for (const tex of [name, `x${name}`, `${name.repeat(20)}x`, `${name} ${past}`, `\\def\\zz{${name}}\\zz ${past}`, `x{${name}}${past}`]) {
+            const draw = typesetter();
+            draw(tex, false);
+            assert.equal(draw(past, false), null, `after ${tex.slice(0, 60)}`);
+            if (tex.includes(past)) assert.equal(typeset(tex, false), null, tex.slice(0, 60));
+        }
     }
 });
 
@@ -363,7 +425,24 @@ test("text that spells a citation's placeholder stays text while a reply streams
     assert.equal(setAsideTokens("@@TOK3@@", undefined, true).restore("@@TOK3@@"), "@@TOK3@@");
 });
 
-// --- a formula drawn again is not typeset again ---
+// --- nothing of one text is found by another, nor by its own next draw ---
+
+test("the same formula under other commands is another drawing", () => {
+    const one = typesetter(), two = typesetter();
+    one("\\def\\k{1}", false);
+    two("\\def\\k{2}", false);
+    assert.deepEqual([one, two, one].map((d) => d("\\k", false).replace(/<[^>]*>/g, "")), ["1", "2", "1"]);
+});
+
+test("a text drawn again is counted again in full: a formula repeated past a bound shows its source each time", () => {
+    const body = "x".repeat(990), big = Array.from({ length: 15 }, (_, i) => `\\def\\r{${body}}${"\\r ".repeat(10)}_${String.fromCharCode(97 + i)}`);
+    const all = () => { const draw = typesetter(); return big.map((tex) => draw(tex, false) !== null); };
+    const first = all();
+    assert.ok(first.includes(true) && first.includes(false), "control: some are drawn and some are past the bound");
+    assert.deepEqual(all(), first);
+    const same = typesetter(), one = Array.from({ length: 15 }, () => same(big[0], false) !== null);
+    assert.deepEqual(one, first, "one formula repeated costs what as many different ones cost");
+});
 
 /** KaTeX as this file and as typeset.ts load it: the loader may give each its own copy. */
 const COPIES = [...new Set([katex, createRequire(import.meta.url)("katex"), createRequire(import.meta.url)("katex").default])].filter(Boolean);
@@ -376,31 +455,7 @@ function calls(draw) {
     return n;
 }
 
-test("a second draw of the same text calls KaTeX zero times, also for a formula it refuses", () => {
-    const text = "one $k_1$, $$k_2$$ and \\(k_3\\), none $\\nosuch_k$";
-    let first, second;
-    assert.equal(calls(() => { first = markdown(text, { math: true }); }), 4, "control");
-    assert.equal(calls(() => { second = markdown(text, { math: true }); }), 0);
-    assert.equal(second, first);
-    assert.equal(calls(() => typeset("k_1", true)), 1, "on a line of its own it is another drawing");
-});
-
-test("the same formula under other commands is another drawing", () => {
-    const one = typesetter(), two = typesetter();
-    one("\\def\\k{1}", false);
-    two("\\def\\k{2}", false);
-    assert.deepEqual([one, two, one].map((d) => d("\\k", false).replace(/<[^>]*>/g, "")), ["1", "2", "1"]);
-});
-
-test("a streamed reply typesets each formula once", () => {
-    const text = Array.from({ length: 20 }, (_, i) => `step ${i}: $s_{${i}}$ holds.`).join("\n\n");
-    assert.equal(calls(() => { for (let n = 1; n <= text.length; n++) markdown(closeStreaming(text.slice(0, n)), { math: true }); }), 20);
-});
-
-test("the kept formulas are bounded: the longest unused one goes first", () => {
-    typeset("b_{first}", false);
-    typeset("b_{used}", false);
-    for (let i = 0; i < KEPT_FORMULAS - 1; i++) { typeset(`b_{${i}}`, false); if (i % 500 === 0) typeset("b_{used}", false); }
-    assert.equal(calls(() => typeset("b_{used}", false)), 0);
-    assert.equal(calls(() => typeset("b_{first}", false)), 1);
+test("nothing drawn is kept: each draw of the same reply calls KaTeX once for every formula, a repeated and a refused one too", () => {
+    const text = "one $k_1$, again $k_1$, $$k_2$$ and \\(k_3\\), none $\\nosuch_k$", draw = () => calls(() => markdown(text, { math: true }));
+    assert.deepEqual([draw(), draw(), draw()], [5, 5, 5]);
 });
