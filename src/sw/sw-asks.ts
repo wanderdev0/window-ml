@@ -507,7 +507,7 @@ const REFUSED_CAUSES: ReadonlySet<string> = new Set<NonNullable<StepAsk["refused
  * @param state the ask's settled state
  * @param refused the StepAsk's `refused`, when it was refused with no card
  */
-export function taskAskLogOf(state: string, refused: unknown): { kind: "task-ask-refused"; reason: string; cause: string } | { kind: "task-ask"; reason: string } {
+export function taskAskLogOf(state: AskOutcome["state"], refused: StepAsk["refused"]): { kind: "task-ask-refused"; reason: NonNullable<StepAsk["refused"]>; cause: string } | { kind: "task-ask"; reason: AskOutcome["state"] } {
     return typeof refused === "string" && REFUSED_CAUSES.has(refused) ? { kind: "task-ask-refused", reason: refused, cause: refused } : { kind: "task-ask", reason: state };
 }
 

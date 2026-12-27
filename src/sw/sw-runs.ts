@@ -21,6 +21,7 @@ import { dropLocalTools } from "./sw-local-tools";
 import { bgRunResumable, pushReplay } from "../contract/contract-run";
 import { moveTabKey } from "./tab-replaced";
 import { recordRunLog } from "./sw-run-log";
+import type { RunLogEmit } from "../log/run-log";
 import { type DerefRead } from "../contract/contract-pointers";
 import { type NeutralMessage } from "../contract/contract-chat";
 import { type StartRunPayload } from "../contract/contract-messages";
@@ -649,7 +650,7 @@ export const activeRuns = new Map<number, Set<string>>();   // tabId → runIds 
 /** Records a mechanic for whichever run(s) this TAB is hosting — the shape every tab-keyed emitter needs, since
  *  the machinery that reloads a discarded tab or attaches a debugger is addressed to a tab and the log is read
  *  per run. Silent when no run is on the tab: this log is a run's, and there is no run to tell. */
-export const noteRunMechanic = (tabId: number, report: Parameters<typeof recordRunLog>[1]): void => {
+export const noteRunMechanic = <const R extends string = never>(tabId: number, report: RunLogEmit<R>): void => {
     for (const runId of activeRuns.get(tabId) ?? []) recordRunLog(runId, report);
 };
 
@@ -698,6 +699,18 @@ export const bufferReplay = (tabId: number, event: unknown): void => {
     let buf = runReplayBuffer.get(tabId);
     if (!buf) { buf = []; runReplayBuffer.set(tabId, buf); }
     pushReplay(buf, event, REPLAY_CAP);
+};
+
+/**
+ * Drop a deleted run's events from every replay ring, so a page that loads later rebuilds no card for it.
+ * @param runId the run
+ */
+export const forgetReplay = (runId: string): void => {
+    noTabReplay.delete(runId);
+    for (const [tabId, ring] of runReplayBuffer) {
+        const kept = ring.filter((e) => (e as { id?: unknown } | null)?.id !== runId);
+        if (kept.length) runReplayBuffer.set(tabId, kept); else runReplayBuffer.delete(tabId);
+    }
 };
 
 // KEEPING A RUN'S TAB. The browser discards a background tab under memory pressure (and, with Memory Saver on,

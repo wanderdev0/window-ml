@@ -365,36 +365,120 @@ test("a page a running agent's navigation reached starts no agent: refused with 
 
 // --- floods ---
 
-test("floods: a second start while one waits is refused at once; three denials quiet the site; three asks across the browser is the cap", T, async () => {
-    const w = world({ extraOrigins: ["https://b.example", "https://c.example", "https://d.example"],
-        local: { ml_site_agents: { [ORIGIN]: "ask", "https://b.example": "ask", "https://c.example": "ask", "https://d.example": "ask" } },
-        openTabs: [7, 8, 9, 10].map((id) => ({ id, url: URL0 })) });
-    void w.bg.send({ type: "START_RUN", payload: payload() }, page());
+test("floods: a second start on a waiting tab is refused at once; three denials quiet the site; three asks of one site is the cap, and another site's cards change nothing", T, async () => {
+    const A = ORIGIN, B = "https://b.example", C = "https://c.example", D = "https://d.example";
+    const w = world({ extraOrigins: [B, C, D],
+        local: { ml_site_agents: { [A]: "ask", [B]: "ask", [C]: "ask", [D]: "ask" } },
+        openTabs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((id) => ({ id, url: URL0 })) });
+    const at = (origin, tab) => page({ tab, url: `${origin}/` });
+    const cardsOf = (origin) => w.events.filter((e) => e.kind === "agent-start-ask" && (!origin || e.ask.origin === origin));
+    const decided = new Set();
+    const answer = async (c, d) => { decided.add(c.ask.requestId); await decide(w.bg, c.ask.requestId, d, c.tabId); };
+    // A's first card on tab 1; a second start on the same waiting tab is refused at once.
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "a1" }) }, at(A, 1));
     assert.ok(await until(() => w.asks().length === 1));
-    const second = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "r2" }) }, page());
+    const second = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "a2" }) }, at(A, 1));
     assert.equal(second.error, START_REFUSED.waiting);
-    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "b1" }) }, page({ tab: 8, url: "https://b.example/" }));
-    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "c1" }) }, page({ tab: 9, url: "https://c.example/" }));
+    // A's own tabs 2 and 3 fill its three; a fourth A start, on a fresh tab or in a frame, raises no card.
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "a3" }) }, at(A, 2));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "a4" }) }, at(A, 3));
     assert.ok(await until(() => w.asks().length === 3));
-    const fourth = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "d1" }) }, page({ tab: 10, url: "https://d.example/" }));
+    const fourth = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "a5" }) }, at(A, 4));
     assert.equal(fourth.error, START_REFUSED.tooMany);
-    for (const a of w.asks()) await decide(w.bg, a.requestId, "deny", a.origin === ORIGIN ? 7 : a.origin.includes("b.") ? 8 : 9);
-    // Two more denials of ORIGIN quiet it.
-    for (let i = 0; i < 2; i++) {
-        const p = w.bg.send({ type: "START_RUN", payload: payload({ runId: `q${i}` }) }, page());
-        assert.ok(await until(() => w.asks().length === 4 + i));
-        await decide(w.bg, w.asks().at(-1).requestId, "deny");
-        await p;
-    }
-    const quiet = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "q9" }) }, page());
-    assert.equal(quiet.error, START_REFUSED.quieted);
-    assert.equal(w.asks().length, 5, "a quieted site raised a card");
-    // Changing its level lifts the quiet.
-    await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: ORIGIN, level: "always" } } }, EXT);
-    await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: ORIGIN, level: "ask" } } }, EXT);
+    assert.equal(START_REFUSED.tooMany, "Refused: this site already has 3 agent starts waiting for an answer. Try again later.");
+    const framed = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "a6" }) }, { ...at(A, 5), frameId: 3, documentId: "doc-frame" });
+    assert.ok(framed.error, "a frame of A started without a card");
+    assert.equal(w.asks().length, 3, "A raised a card past its three");
+    // Another origin's start raises its card whatever A has waiting: no limit over all origins.
+    const b1 = w.bg.send({ type: "START_RUN", payload: payload({ runId: "b1" }) }, at(B, 4));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "c1" }) }, at(C, 5));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "d1" }) }, at(D, 6));
+    assert.ok(await until(() => w.asks().length === 6));
+    assert.deepEqual(plain([...new Set(w.asks().map((x) => x.origin))].sort()), [A, B, C, D].sort());
+    // B fills its own three on tabs 7 and 8; its fourth is refused with the same number, its own.
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "b2" }) }, at(B, 7));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "b3" }) }, at(B, 8));
+    assert.ok(await until(() => w.asks().length === 8));
+    const b4 = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "b4" }) }, at(B, 9));
+    assert.equal(b4.error, START_REFUSED.tooMany);
+    // C, at one card, still raises its second.
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "c2" }) }, at(C, 10));
+    assert.ok(await until(() => w.asks().length === 9));
+    // Three denials of A quiet A only.
+    const aCards = cardsOf(A);
+    assert.deepEqual(plain(aCards.map((e) => e.tabId)), [1, 2, 3]);
+    for (const c of aCards) await answer(c, "deny");
     await flush(20);
-    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "q10" }) }, page());
-    assert.ok(await until(() => w.asks().length === 6), "the quiet outlived a change of level");
+    const quiet = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "a7" }) }, at(A, 11));
+    assert.equal(quiet.error, START_REFUSED.quieted);
+    assert.equal(w.asks().length, 9, "a quieted site raised a card");
+    // B's waiting card is still the person's to allow, B runs, and C still raises its third (its fourth is refused).
+    const bCards = cardsOf(B);
+    assert.deepEqual(plain(bCards.map((e) => e.tabId)), [4, 7, 8]);
+    await answer(bCards[0], "allow");
+    assert.equal((await b1).data?.summary, "done", "B's allowed card did not run");
+    assert.equal(w.models.length, 1, "B's allowed card ran no model");
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "c3" }) }, at(C, 12));
+    assert.ok(await until(() => w.asks().length === 10), "C was refused under A's quiet");
+    const c4 = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "c4" }) }, at(C, 13));
+    assert.equal(c4.error, START_REFUSED.tooMany);
+    // Changing A's level lifts A's quiet; A raises a card again.
+    await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: A, level: "always" } } }, EXT);
+    await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: A, level: "ask" } } }, EXT);
+    await flush(20);
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "q10" }) }, at(A, 11));
+    assert.ok(await until(() => w.asks().length === 11), "the quiet outlived a change of level");
+    for (const c of cardsOf()) if (!decided.has(c.ask.requestId)) await answer(c, "deny");
+});
+
+test("many sites each with a start waiting: each site's card sits on its own tab, a tab never holds two of one site, and each is refused past its own three", T, async () => {
+    const origins = ["https://a.example", "https://b.example", "https://c.example", "https://d.example", "https://e.example", "https://f.example"];
+    const tabs = Array.from({ length: 24 }, (_, i) => i + 1);
+    const w = world({ extraOrigins: origins,
+        local: { ml_site_agents: Object.fromEntries(origins.map((o) => [o, "ask"])) },
+        openTabs: tabs.map((id) => ({ id, url: URL0 })) });
+    const at = (origin, tab) => page({ tab, url: `${origin}/` });
+    // One card per origin, on the tab it came from: each start raises its site's own card.
+    for (const [i, o] of origins.entries()) {
+        void w.bg.send({ type: "START_RUN", payload: payload({ runId: `s${i}-1` }) }, at(o, i + 1));
+        assert.ok(await until(() => w.asks().length === i + 1), `${o} raised no card`);
+    }
+    const cards = () => w.events.filter((e) => e.kind === "agent-start-ask");
+    assert.deepEqual(plain(cards().map((e) => [e.tabId, e.ask.origin])), origins.map((o, i) => [i + 1, o]));
+    // A tab lists only its own site's card.
+    for (const [i, o] of origins.entries()) {
+        const got = await w.bg.send({ type: "START_ASKS", payload: { tabId: i + 1 } }, EXT);
+        assert.deepEqual(plain(got.data.asks.map((x) => x.origin)), [o], `tab ${i + 1} lists`);
+    }
+    // A frame of site A inside site B's tab raises no card and takes none of A's or B's three places.
+    const framed = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "frame-a" }) },
+        { ...at(origins[0], 2), tab: { id: 2, url: `${origins[1]}/` }, url: `${origins[1]}/`, frameId: 5, documentId: "doc-frame" });
+    assert.ok(framed.error, "a frame of A inside B's tab started without a card");
+    assert.equal(w.asks().length, origins.length, "the frame raised a card");
+    // A second start of the same site on a tab already showing one of its cards is refused at once, whatever its runId.
+    for (const [i, o] of origins.entries()) {
+        const again = await send(w.bg, { type: "START_RUN", payload: payload({ runId: `s${i}-dup` }) }, at(o, i + 1));
+        assert.equal(again.error, START_REFUSED.waiting, `${o} on its waiting tab`);
+    }
+    assert.equal(w.asks().length, origins.length, "a duplicate raised a card");
+    // Two more tabs each site fill its three (the frame took no place); a fourth on a fresh tab is refused.
+    for (const [i, o] of origins.entries()) {
+        for (const k of [1, 2]) void w.bg.send({ type: "START_RUN", payload: payload({ runId: `s${i}-${k + 1}` }) }, at(o, origins.length + i * 2 + k));
+    }
+    assert.ok(await until(() => w.asks().length === origins.length * 3), `cards reached ${w.asks().length}`);
+    for (const [i, o] of origins.entries()) {
+        const past = await send(w.bg, { type: "START_RUN", payload: payload({ runId: `s${i}-4` }) }, at(o, origins.length * 3 + i + 1));
+        assert.equal(past.error, START_REFUSED.tooMany, `${o}'s fourth`);
+    }
+    const all = cards();
+    assert.equal(all.length, origins.length * 3, "a fourth raised a card");
+    assert.equal(new Set(all.map((e) => e.tabId)).size, all.length, "two cards of one site sat on one tab");
+    for (const o of origins) {
+        const mine = all.filter((e) => e.ask.origin === o);
+        assert.equal(mine.length, 3, `${o}`);
+        assert.equal(new Set(mine.map((e) => e.tabId)).size, 3, `${o}'s cards shared a tab`);
+    }
+    for (const c of all) await decide(w.bg, c.ask.requestId, "deny", c.tabId);
 });
 
 // --- the decision message ---

@@ -6,12 +6,14 @@ import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, secretFieldsOf, secretsOf,
 import type { MlConfig } from "../contract/contract-config";
 import type { SourceMask } from "../contract/contract-agent";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
-import { findSpans, heldCut, heldTail, missingFront, REGISTRY_FORM_MAX, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
+import { bareMarkers, findSpans, heldCut, heldTail, missingFront, REGISTRY_FORM_MAX, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { onRegistryChanged, registryIsReady, registryNeedsRepair, registryReady, registryStateNow, registrySubsNow, type RegistryState } from "./sw-secret-registry";
 import { maskName, type SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
 import type { SessionSummary } from "../session/session-host";
 import type { RawCut } from "../dom/dom";
+import type { PrintedOutput } from "../agent/agent-loop";
+import { gapNote, tailStart } from "../agent/output-clip";
 
 /** The settings `secretsOf` reads. With the legacy site list, exactly the `secret` class of
  *  setting-class.ts (tests/setting-class.test.mjs holds the two together). */
@@ -110,19 +112,40 @@ export function shownNameNow(name: string): string | undefined {
 }
 
 /**
- * A response bound for a page, with every `error` string scrubbed: the config's secrets, then each registered value as
- * a bare `[REDACTED]`, so a page never learns a name. Applied by the router to every answer to a page-started message
- * and to the streaming port's error. Fails closed: a config or a registry that cannot be read leaves an error carrying
- * nothing but that the request failed, or, for exactly that sentence of ours, that it was not sent ({@link REQUEST_HELD}).
+ * A response bound for a page, scrubbed as {@link forRunError} does, and with a marker an earlier mask wrote made bare
+ * too, so a page never learns a name. Applied by the router to every answer to a page-started message and to the
+ * streaming port's error.
  * @param response what the handler answered
  * @returns the response a page may read
  */
-export async function forPage<T>(response: T): Promise<T> {
+export const forPage = <T>(response: T): Promise<T> => errorsScrubbed(response, bareMarkers);
+
+/**
+ * An error answering the run's own cell, or the model: every `error` string scrubbed of the config's secrets, then of each
+ * registered value as a bare `[REDACTED]`. A marker an earlier mask wrote keeps its name, which the run may read. Fails
+ * closed: a config or a registry that cannot be read leaves an error carrying nothing but that the request failed, or,
+ * for exactly that sentence of ours, that it was not sent ({@link REQUEST_HELD}).
+ * @param response what the call answered
+ * @returns the response the run may read
+ */
+export const forRunError = <T>(response: T): Promise<T> => errorsScrubbed(response, (s) => s);
+
+/**
+ * An error thrown into a script by its code: a refusal (`Denied`) as {@link forPage} gives it, since it may name a policy,
+ * and a policy's label reads the same in every refusal a script catches; any other as {@link forRunError} does.
+ * @param response what the call answered
+ * @param code the error's code, if it has one
+ * @returns the response the script may read
+ */
+export const forCodeError = <T>(response: T, code: unknown): Promise<T> => code === "Denied" ? forPage(response) : forRunError(response);
+
+/** What {@link forPage} and {@link forRunError} share; `last` is applied to each scrubbed string. */
+async function errorsScrubbed<T>(response: T, last: (s: string) => string): Promise<T> {
     try {
         const secrets = await configSecrets();
         await registryReady();
         const subs = bareSubs();
-        return mapErrorStrings(response, (s) => scrubAll(s, secrets, subs).text);
+        return mapErrorStrings(response, (s) => last(scrubAll(s, secrets, subs).text));
     } catch {
         if (!response || typeof response !== "object" || !("error" in response)) return response;
         return { error: response.error === REQUEST_HELD ? REQUEST_HELD : "The request failed." } as T;
@@ -643,6 +666,28 @@ export function forLive(text: string): string {
     if (!subs.length) return text;
     const t = scrubRegistry(text, subs).text;
     return t.slice(0, t.length - heldTail(t, subs));
+}
+
+/**
+ * What a call Stop landed on had printed, as its step, the exports and the stored session keep it: masked as a finished
+ * result is ({@link forStored}: the config's secrets, the registered values, the GitHub token's shape), over the whole text.
+ * @param p the printed output as the fan held it (agent-loop.ts)
+ * @returns the text, in the live view's shape (the head, a line for what is missing, the latest lines); undefined when the
+ *  secrets cannot be read, so nothing is kept
+ */
+export async function forKeptOutput(p: PrintedOutput): Promise<string | undefined> {
+    let secrets: SecretSub[];
+    try { secrets = await configSecrets(); await registryReady(); } catch { return undefined; }
+    const subs = registrySubsNow();
+    const ended = (raw: string): string => raw.slice(0, heldCut(raw, secrets, subs));
+    const shown = p.head.length + p.room;
+    if (p.total <= shown) return scrubAll(ended(p.head + p.tail), secrets, subs).text;
+    const { clip } = await personSnapshot();
+    const tail = ended(p.tail), t = clip(tail, Math.max(0, p.room - (p.tail.length - tail.length)), true);
+    const j = tailStart(t.text, tail[t.from - 1] === "\n");
+    const head = p.missing ? ended(p.head) : scrubClip(p.head + tail, p.head.length, "head", secrets, subs);
+    const front = typeof head === "string" ? { text: scrubAll(head, secrets, subs).text, to: head.length } : head;
+    return `${front.text}${gapNote(Math.max(0, p.total - front.to - (tail.length - t.from) + j - (p.tail.length - tail.length)))}${t.text.slice(j)}`;
 }
 
 /** The registry's substitutions with the bare marker: a page-started request names no secret to the model it drives. */
