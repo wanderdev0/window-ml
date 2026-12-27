@@ -3,8 +3,10 @@
 // switch covers the RUN is not shown, though the tab itself is not listed. A line already shown stays; every later one
 // is judged by the run, at delivery, and once any judgement during an exec found the run covered that exec's RESULT is
 // the fixed privacy sentence, also when the cover has ended by the end (live lines after it still show). A cover that
-// begins and ends between two judgements is not noticed (pinned). The same exec runs as a user-script world and as a CDP
-// world (context 11), the two routes an isolated exec takes.
+// begins and ends between two judgements while the script runs is judged by the switch's change, so the result is
+// withheld too; a cover that begins and ends after the last change the worker was told of before the result was decided
+// is not seen (pinned). The same exec runs as a user-script world and as a CDP world (context 11), the two routes an
+// isolated exec takes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -48,7 +50,9 @@ const NOWHERE = `ml.current.env; console.log("shown-before"); await __sleep(150)
 const DROPPED_THEN_OFF = `ml.current.env; console.log("shown-before"); await __sleep(150); __testCover(); await __sleep(150); console.log(${MARK_EXPR}); await __sleep(150); __uncover(); await __sleep(150); console.log("shown-after"); await __sleep(150); return "first-done";`;
 const LATER_STEP = `ml.current.env; console.log("later-step"); await __sleep(150); return "second-done";`;
 /** Logs, starts the cover and ends it again between two judgements, logs, and returns. */
-const PIN_BETWEEN = `ml.current.env; console.log("pin-before"); await __sleep(150); __testCover(); await __sleep(20); __uncover(); await __sleep(150); console.log("pin-after"); await __sleep(150); return "pin-done";`;
+const COVER_BETWEEN = `ml.current.env; console.log("between-before"); await __sleep(150); __testCover(); await __sleep(20); __uncover(); await __sleep(150); console.log("between-after"); await __sleep(150); return "between-done";`;
+/** Logs, writes the switch covered and back off with the worker told of neither change, logs, and returns. */
+const UNTOLD_COVER = `ml.current.env; console.log("untold-before"); await __sleep(150); __testCover(); await __sleep(20); __uncover(); await __sleep(150); console.log("untold-after"); await __sleep(150); return "untold-done";`;
 
 /** Deliver a CDP binding's stream line one tick late, as a pending delivery; everything else goes at once. */
 const deferCdpStream = (bg) => {
@@ -68,15 +72,18 @@ const deferCdpStream = (bg) => {
  * exec. `route`: "userScripts" (a vm context per user-script world) or "cdp" (context 11 through the debugger fake).
  * `coverLocal`: what the script's `__testCover()` writes to local storage; `uncover` writes the switch off.
  * `deferStream`: a console line's delivery is deferred one tick behind the print, on both routes.
+ * `quietSwitch`: `__testCover()` and `__uncover()` write the stored switch without firing storage.onChanged (which the
+ * harness fires inside the write), so the worker is told of neither change.
  * Returns the panel's step events, the live console text it showed, the model's results, the run log and the page's
  * debug events.
  */
-async function consoleRun(route, scripts, { coverLocal = hold(HELD_RUN_PAGE()), localExtra = {}, deferStream = false, onBg } = {}) {
+async function consoleRun(route, scripts, { coverLocal = hold(HELD_RUN_PAGE()), localExtra = {}, deferStream = false, quietSwitch = false, onBg } = {}) {
     let n = 0, bg, hash;
+    const writeSwitch = (b, obj) => { if (quietSwitch) Object.assign(b.localStore, obj); else b.setLocal(obj); };
     const worlds = new Map();
     const onEvaluate = (b, _params, ctx) => {
-        ctx.__testCover = () => b.setLocal(coverLocal);
-        ctx.__uncover = () => b.setLocal(hold(OFF()));
+        ctx.__testCover = () => writeSwitch(b, coverLocal);
+        ctx.__uncover = () => writeSwitch(b, hold(OFF()));
         ctx.__sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     };
     const userScripts = route !== "userScripts" ? undefined : {
@@ -89,8 +96,8 @@ async function consoleRun(route, scripts, { coverLocal = hold(HELD_RUN_PAGE()), 
                     return bg.emitUserScriptMessage(m, OWN_SENDER);
                 } } },
                 __sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-                __testCover: () => bg.setLocal(coverLocal),
-                __uncover: () => bg.setLocal(hold(OFF())),
+                __testCover: () => writeSwitch(bg, coverLocal),
+                __uncover: () => writeSwitch(bg, hold(OFF())),
             });
             worlds.set(inj.worldId, ctx);
             const r = vm.runInContext(inj.js[0].code, ctx);
@@ -277,17 +284,33 @@ for (const route of ROUTES) {
         assert.equal(JSON.stringify(r.pageEvents).includes(MARK), false, "a debug event carried the withheld line");
     });
 
-    // --- a cover that begins and ends between two judgements is not noticed ---
+    // --- a cover that begins and ends between two judgements is judged too ---
 
-    test(`PIN: a ${route} cover that begins and ends between two judgements is not noticed`, T, async () => {
-        // pin: coverage is judged at each judgement (a console line, a call to the worker); a cover that starts and ends
-        // between two is never seen by one, so the exec's result and live view are as they would be uncovered.
-        const r = await consoleRun(route, [PIN_BETWEEN]);
+    test(`RED TEAM: a ${route} cover that begins and ends between two judgements withholds the exec's result, and the lines printed while uncovered still reach the live view`, T, async () => {
+        // guards: every change of the switch while the script runs is judged for the run (sw-isolated-exec.ts
+        // runIsolatedExec: onPrivacyChange, runCoveredBy)
+        const r = await consoleRun(route, [COVER_BETWEEN]);
         assertRoute(r, route, route);
         const text = String(r.results[0] ?? "");
-        assert.ok(text.startsWith(consoleText(["pin-before", "pin-after"], "pin-done")), `the result kept both lines: ${text.slice(0, 200)}`);
+        assert.equal(text, PRIVACY_REFUSAL, `a cover that began and ended between two judgements still withholds the result: ${text.slice(0, 240)}`);
+        assert.equal(text.includes("between-done"), false, "the withheld result holds no value of the script");
+        assert.ok(r.streamOutputs.some((s) => s.includes("between-before")), `the line printed before the cover reached the live view: ${JSON.stringify(r.streamOutputs).slice(0, 300)}`);
+        assert.ok(r.streamOutputs.some((s) => s.includes("between-after")), `the line printed after the cover ended reached the live view: ${JSON.stringify(r.streamOutputs).slice(0, 300)}`);
+    });
+
+    // --- the stated limit: a cover whose change the worker is not told of before the result is decided is not seen ---
+
+    test(`PIN: a ${route} cover that begins and ends with the worker told of neither change before the result is decided is not seen`, T, async () => {
+        // pin (docs/spec/PRIVACY_MODE.md, "In flight"): a cover that begins and ends after the last change the worker was
+        // told of before the result was decided is not seen, so the result and the live view are as they would be
+        // uncovered. The harness fires storage.onChanged inside a write, so the switch is written stored and the worker
+        // is told of neither change (in a browser the two events arrive after the result was decided).
+        const r = await consoleRun(route, [UNTOLD_COVER], { quietSwitch: true });
+        assertRoute(r, route, route);
+        const text = String(r.results[0] ?? "");
+        assert.ok(text.startsWith(consoleText(["untold-before", "untold-after"], "untold-done")), `the result kept both lines: ${text.slice(0, 200)}`);
         assert.ok(!text.includes(PRIVACY_REFUSAL), `not refused: ${text.slice(0, 200)}`);
-        assert.ok(r.streamOutputs.some((s) => s.includes("pin-before")), "the first line reached the live view");
-        assert.ok(r.streamOutputs.some((s) => s.includes("pin-after")), "the second line reached the live view");
+        assert.ok(r.streamOutputs.some((s) => s.includes("untold-before")), "the first line reached the live view");
+        assert.ok(r.streamOutputs.some((s) => s.includes("untold-after")), "the second line reached the live view");
     });
 }
