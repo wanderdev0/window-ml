@@ -97,7 +97,7 @@ export function refusedOnShown(at: RefusedAt | undefined, written: unknown, text
 
 /** Why a code block marks a line, each with the row's class and what a screen reader is told of its arrow. One line of a
  *  block is marked at a time; the numbered boxes of the waiting calls stand beside it. */
-const LINE_MARKS = { stopped: { row: "cline-paused", says: PAUSED_AT_LABEL } } as const;
+const LINE_MARKS = { stopped: { row: "cline-paused", says: PAUSED_AT_LABEL }, refused: { row: "cline-paused", says: REFUSED_LABEL } } as const;
 /** The line a block marks: what kind of mark, its first line (the arrow's) and its last, in the block's own numbers. */
 export interface LineMark { kind: keyof typeof LINE_MARKS; line: number; endLine: number }
 
@@ -300,7 +300,7 @@ export interface CodeProps { text: string; lang?: string; format?: boolean; mark
     /** where the cell paused, in THIS text's own lines (1-based) and columns (0-based, the end exclusive), already held to it:
      *  the span boxed, and an arrow in the gutter of the line the cell is stopped on, its rows tinted ({@link lineMarksOf}). A list when several asks wait. Display only. */ pause?: PauseSite | PauseSite[];
     /** the model's unquoted JSX templates, with offsets into `text`: each literal that stands for one is boxed, with no arrow, tint or gutter of its own, and the box opens the model's source in a preview. Display only. */ templates?: Templates;
-    /** where the read-only dialect refused the code: a span underlined, or lines alone tinted, with no arrow. Never with `slice`. Display only. */ refused?: RefusedMark;
+    /** where the read-only dialect refused the code, drawn as a paused call is: its lines and the arrow, and a box where the span is known. A waiting call (`pause`) is drawn instead of it. Never with `slice`. Display only. */ refused?: RefusedMark;
     onMap?: (map: number[] | null) => void;
     /** draw only lines `first`.. of `text` (1-based), line `first + i` cut to the columns `cuts[i]` = `[s, e)` of its raw text with an ellipsis at each end that was cut. The WHOLE text is highlighted, so the kept tokens are coloured as in the whole text; the gutter keeps the text's own numbers, and `pause`, `markLine` and `lineIds` name lines of the whole text, `pause` columns being the DRAWN row's (an ellipsis is one). Display only. */
     slice?: { first: number; cuts: { s: number; e: number }[] };
@@ -320,19 +320,20 @@ export const lnoWidth = (last: number): preact.JSX.CSSProperties | undefined =>
  *
  *  Everything the panel's setting and tooltip decide comes in as props (`lineNumbers`, `markTip`), so a page with no
  *  panel draws the same block; `Code` is the panel's, with both filled in. */
-export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, refused, templates, onMap, slice, links, lineNumbers = false, markTip, visible: visibleIn }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
+export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, refused: refusedIn, templates, onMap, slice, links, lineNumbers = false, markTip, visible: visibleIn }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
     const surface = useContext(ApprovalSurface);
     const visible: MarkForm | undefined = visibleIn ?? (surface ? (lang === "json" ? "json" : "prose") : undefined);
     const src = displaySource(text, lang, format, marks);
     const pause = pauseIn ? (Array.isArray(pauseIn) ? pauseIn : [pauseIn]) : [];
-    const lineMarks = lineMarksOf(pause);
+    // One line of a block is marked at a time: where the cell is stopped comes before where it was refused.
+    const refused = pause.length ? undefined : refusedIn;
+    const lineMarks: LineMark[] = refused ? [{ kind: "refused", ...refusedLinesOf(refused, null) }] : lineMarksOf(pause);
     const lit = hotAsk.value;
     const tpls = useMemo(() => templateSites(text, src, templates), [text, src, templates]);
     // Blank rows the template rewrite left: not drawn. The numbering keeps them, so every line-keyed mark is where it was.
     const padding = useMemo(() => paddingRows(text, src, templates), [text, src, templates]);
     const drawn = (n: number) => !padding.has(n) || n === markLine || !!notes?.has(n);
-    const refusedSpan = refused?.col !== undefined && refused.endCol !== undefined ? { col: refused.col, endCol: refused.endCol } : null;
-    const isRefused = (n: number): boolean => !!refused && n >= refused.line && n <= refused.endLine;
+    const refusedSpan = refused?.col !== undefined && refused.endCol !== undefined ? [{ line: refused.line, endLine: refused.endLine, col: refused.col, endCol: refused.endCol, who: {} }] : [];
     // BEAUTIFYING MOVES LINE NUMBERS, and js-beautify hands back no map — so one is derived from the two
     // texts (see line-map.ts). Without it a JS stack trace read against this block names a line that has
     // since moved, which is the same silent disagreement the Python side had.
@@ -381,9 +382,8 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
         const n = i + 1 + off;
         const text = rawLines[i] ?? "";
         const indent = text.length - text.trimStart().length;
-        // Cut first: it adds no column, so the boxes and badges after it count the same text.
-        if (refused && refusedSpan && isRefused(n)) ln = boxLineHtml(ln, n === refused.line ? refusedSpan.col : indent, n === refused.endLine ? refusedSpan.endCol : text.length, n === refused.line, n === refused.endLine, { cls: "refused-mark" });
         const here = [
+            ...refusedSpan,
             ...pause.map((p) => ({ ...p, who: { ask: p.ask, hot: p.ask != null && p.ask === lit, n: p.n, of: p.of, task: p.task } })),
             ...tpls.map((t) => ({ ...t, who: { cls: "tpl-box", label: t.label, tpl: t.i } })),
         ].filter((p) => n >= p.line && n <= p.endLine);
@@ -402,10 +402,10 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
                 // one waits about a second, which on a mark you are hovering to find out what it MEANS is
                 // long enough to have given up. `.tt` makes the row the trigger; the pop is read into the
                 // shared floating layer.
-                <span class={`cline${markLine === i + 1 + off ? " cline-fail" : ""}${!refusedSpan && isRefused(i + 1 + off) ? " cline-refused" : ""}${[...new Set(lineMarks.filter((m) => i + 1 + off >= m.line && i + 1 + off <= m.endLine).map((m) => ` ${LINE_MARKS[m.kind].row}`))].join("")}`} key={i}
+                <span class={`cline${markLine === i + 1 + off ? " cline-fail" : ""}${[...new Set(lineMarks.filter((m) => i + 1 + off >= m.line && i + 1 + off <= m.endLine).map((m) => ` ${LINE_MARKS[m.kind].row}`))].join("")}`} key={i}
                     {...(markLine === i + 1 + off && markTitle && markTip ? markTip(markTitle) : {})}
                     {...(lineIds ? { "data-line": String(i + 1 + off) } : {})}>
-                    <span class="lno">{refused?.line === i + 1 + off ? <span class="refused-say" role="img" aria-label={REFUSED_LABEL} /> : null}{lineMarks.filter((m) => m.line === i + 1 + off).slice(0, 1).map((m) => <span class="cline-pause-arrow" role="img" aria-label={LINE_MARKS[m.kind].says} />)}{i + 1 + off}</span>
+                    <span class="lno">{lineMarks.filter((m) => m.line === i + 1 + off).slice(0, 1).map((m) => <span class="cline-pause-arrow" role="img" aria-label={LINE_MARKS[m.kind].says} />)}{i + 1 + off}</span>
                     {(() => {
                         const calls = pause.filter((p) => p.values?.length && lastLine(p) === i + 1 + off) as PausedValues[];
                         // The one element that takes the line's HTML, whether the row holds values or not.

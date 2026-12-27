@@ -717,8 +717,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                             /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`), or a task it detached asks
                                (task-ask-deck.tsx `taskPauseSites`): drawn on python_exec's code. */
                             pause={[...pausedSites(st, hash ?? undefined, live), ...taskPauses]}
-                            /* WHERE THE DIALECT REFUSED IT, which stays on the settled step. */
-                            refusedAt={refusedPlaceOf(st.askWhy)}
+                            /* WHERE THE DIALECT REFUSED IT, while the step waits for its answer: drawn as a stopped line is, and a step that was answered is stopped nowhere. */
+                            refusedAt={awaiting ? refusedPlaceOf(st.askWhy) : undefined}
                             /* The names it takes from earlier scripts are not in its text, so they stand under it, in the raw view only. */
                             raw={<><RawArgs args={args || {}} schema={paramSchema} />{st.usesNames?.length ? <RawArgs args={{ usesNames: st.usesNames }} /> : null}</>} rawText={rawArgsText(args || {})} />
                         : null}

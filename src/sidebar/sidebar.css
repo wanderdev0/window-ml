@@ -3898,13 +3898,6 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* Beside a bench traceback frame whose line has since been EDITED in the editor: the click cannot point at it,
    and saying so beats a link that visibly does nothing. */
 .code.tb .tb-changed { color: var(--fg-faint); font-style: italic; }
-/* WHERE THE READ-ONLY DIALECT REFUSED A CELL (`askWhy.at`): a span underlined as an editor marks an error, or whole
-   lines tinted with a bar in the gutter, lighter than a failed line's. Declared first, so a failed or paused row's ground wins. */
-.refused-mark { text-decoration: underline wavy var(--err); text-decoration-thickness: 1px; text-decoration-skip-ink: none; text-underline-offset: 3px; }
-.cline.cline-refused { background: color-mix(in srgb, var(--err) 7%, transparent); }
-.cline.cline-refused .lno { color: var(--err); box-shadow: inset 2px 0 var(--err); background: color-mix(in srgb, var(--err) 7%, var(--code-surface)); }
-/* A screen reader's words for either mark, adding no text. */
-.refused-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* WHERE IT BROKE, on the code itself. The traceback gives you a number; this is the line it names — which is
    the thing you were going to go looking for. */
 .cline.cline-fail { background: color-mix(in srgb, var(--err) 13%, transparent); cursor: help; }
@@ -3919,7 +3912,7 @@ html[data-focus] .action-verb { font-weight: 500; }
    font's metrics place it: centred on the row, whose `.lno` is the positioned ancestor, in the space after the number, which
    is there whatever the number's digits. */
 .cline-pause-arrow { position: absolute; right: 1px; top: 50%; width: 5px; height: 7px; transform: translateY(-50%); background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
-/* The exact expression a paused cell is on, boxed: drawn as adjacent pieces (the highlighter's tags split it), so only the
+/* The exact expression a paused cell is on, or the one the read-only dialect refused (`askWhy.at`), boxed: drawn as adjacent pieces (the highlighter's tags split it), so only the
    first and last piece carry a side edge. */
 .site-box { background: color-mix(in srgb, var(--warn) 30%, transparent); box-shadow: inset 0 1px var(--warn), inset 0 -1px var(--warn); }
 /* The first piece of the box on the row the expression starts: its left edge. */
