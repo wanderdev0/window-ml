@@ -548,7 +548,7 @@ test("with no isolated world, an exec naming ml.view is refused and nothing runs
 
 // --- ml.fs: the session's files, in the run's own world ---
 
-test("an exec naming ml.fs asks the person even with the read-only auto-approve on, runs isolated, and reads the run's own session masked", T, async () => {
+test("an exec outside the dialect that names ml.fs asks the person with the read-only auto-approve on, runs isolated, and reads the run's own session masked", T, async () => {
     const { RangedReader } = await import("../src/session/ranged-reader.ts");
     const { fsServer } = await import("../src/session/fs-serve.ts");
     const SECRET = "sk-live-0123456789abcdef";
@@ -562,8 +562,8 @@ test("an exec naming ml.fs asks the person even with the read-only auto-approve 
     const reader = new RangedReader({ source });
     const server = fsServer(() => reader.openChannel("files"));
     const onFsCall = (m) => { fsMsgs.push(JSON.parse(JSON.stringify(m))); return m.type === "FS_CALL" ? server.call(m.key, m.session, m.op, m.args) : (server.end(m.key), undefined); };
-    const { results, log, approvals, hash, toPage } = await isoRun(["return await ml.fs.readFile('/files/attached/h1/env.txt', 'utf8')"], { us: true, auto: true, onFsCall });
-    assert.equal(approvals.length, 1, "the person was asked: the dialect has no ml.fs, and its survey does not answer for it");
+    const { results, log, approvals, hash, toPage } = await isoRun(["return new TextDecoder().decode(await ml.fs.readFile('/files/attached/h1/env.txt'))"], { us: true, auto: true, onFsCall });
+    assert.equal(approvals.length, 1, "the person was asked: the dialect reads text, and this script reads bytes (ml-fs-readonly.test.mjs)");
     assert.equal(toPage.length, 0, "nothing of it reached the page's world");
     assert.deepEqual(log.map((r) => [r.kind, r.reason]), [["exec-isolated", "fs"]]);
     assert.match(results[0], new RegExp(`KEY=\\*{${SECRET.length}}`));

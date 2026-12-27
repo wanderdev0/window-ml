@@ -4,6 +4,7 @@
 import { isTable } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
 import { isEmbedding } from "../ml/embedding";   // an embedding is recognised by BRAND too; embedding.ts imports nothing
 import { VARS_CALLS, varToWire, type VarsCallName } from "../ml/ml-vars";
+import { ML_FS_ROOTS, resolveFsPath } from "../ml/ml-fs";
 import type { PipeLimits } from "../pointers/text-pipe";
 import { Denied, ResourceStop, riskyRegex, PIPE_CHARS_PER_STEP, MAX_STRING, NotInDialect, NeedsPage, EMBED_SURVEY_CHARS, EMBED_SURVEY_CALLS, EMBED_CALL_INPUTS, HOST_SCAN_CHARS_PER_STEP, TASK_TAIL_STEPS, HOST_CHARS_PER_STEP, VIEW_STEPS_PER_TEMPLATE_CHAR, VIEW_COMPILE_STEPS, VIEW_SURVEY_CALLS, VARS_CALL_STEPS } from "./limits";
 import { viewCallArgs, type ViewCall } from "../view/view-call";
@@ -95,8 +96,27 @@ const isTokenListHere = tokenListBrand();
 // Set, and must not be mutable.
 type MethodKind =
     | "array" | "string" | "number" | "date" | "regexp" | "set" | "map" | "promise"
-    | "element" | "document" | "collection" | "tokenlist" | "style" | "console" | "table" | "embedding"
+    | "element" | "document" | "collection" | "tokenlist" | "style" | "console" | "table" | "embedding" | "fsnode"
     | "Math" | "JSON" | "ObjectCtor" | "ArrayCtor" | "PromiseCtor" | "DateCtor" | "NumberCtor";
+
+/** What Node's `Stats` and `Dirent` can be asked, each a yes or no. */
+const FS_NODE_METHODS = ["isFile", "isDirectory", "isSymbolicLink", "isBlockDevice", "isCharacterDevice", "isFIFO", "isSocket"] as const;
+/** The `Stats` and `Dirent` objects `fsNode` made, each with whether it is a folder. */
+const FS_NODES = new WeakMap<object, boolean>();   // state: plumbing — gone with the objects
+const FS_NODE_ANSWERS = Object.fromEntries(FS_NODE_METHODS.map((name) => [name, {
+    value: function (this: object): boolean { const dir = FS_NODES.get(this); return name === "isDirectory" ? dir === true : name === "isFile" && dir === false; },
+}]));
+
+/**
+ * What a survey holds of a `Stats` or a `Dirent`: its plain fields and its questions, frozen, with nothing of the host's object. The
+ * questions are not listed (`Object.keys`, JSON), as Node's are not.
+ * @param n the host's object
+ */
+function fsNode(n: unknown): object {
+    const out = Object.defineProperties({ ...(n as object) }, FS_NODE_ANSWERS);
+    FS_NODES.set(out, (n as { isDirectory(): boolean }).isDirectory());
+    return Object.freeze(out);
+}
 
 const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     // Harmless on anything. `then` is here because the dialect APPLIES a callback to a non-thenable (the shape
@@ -157,6 +177,8 @@ const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     // An `ml.embed` result (embedding.ts): a unit vector and the two comparisons on it. Each is O(dimensions x
     // candidates), charged before it runs (evaluator.ts `preflight`), and neither reads anything but other embeddings.
     embedding: ["dot", "rank"],
+    // What `ml.fs` says a path is (`fsNode`): membership by identity, as a table's.
+    fsnode: [...FS_NODE_METHODS],
     Math: ["max", "min", "floor", "ceil", "round", "abs", "pow", "sqrt", "sign", "trunc"],
     JSON: ["stringify", "parse"],
     ObjectCtor: ["keys", "values", "entries", "fromEntries", "assign"],
@@ -234,6 +256,7 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
     tokenlist: { forEach: "callback", keys: NONE, values: NONE, entries: NONE },
     console: { log: "recorded through printable(), never converted", info: "as log", warn: "as log", error: "as log", debug: "as log" },
     embedding: { dot: "arguments are validated as embeddings by preflight", rank: "as dot" },
+    fsnode: { isFile: NONE, isDirectory: NONE, isSymbolicLink: NONE, isBlockDevice: NONE, isCharacterDevice: NONE, isFIFO: NONE, isSocket: NONE },
     table: { copy: NONE },
     ObjectCtor: { keys: "property reads, not conversion", values: "as keys", entries: "as keys", fromEntries: "as keys", assign: "as keys" },
     ArrayCtor: { from: "its first argument is an iterable judged by `iterates` (an array-like included), its mapper by onlyOurFunctions", isArray: DATA, of: DATA },
@@ -334,6 +357,7 @@ export function kindOf(obj: unknown, isTokenList: (o: unknown) => boolean = isTo
     if (isTable(obj)) return "table";
     // The same for an embedding: only `Embedding.from` grants it, so a page object cannot claim `dot`.
     if (isEmbedding(obj)) return "embedding";
+    if (FS_NODES.has(obj)) return "fsnode";
     const o = obj as Record<string, unknown>;
     // A String OBJECT, not a primitive: `ml.dereference` returns a String subclass (DerefText) so a pointer
     // read is usable as the string it is. It must get the string methods, or the wrapper silently costs the
@@ -535,6 +559,23 @@ const TASKS_ASKING = ["wait", "cancel"];
  *  script has ended for good (sw-vars-door.ts `surveyVars`), so a script put to the person has changed nothing. The worker's survey
  *  has them, and no other realm does. */
 export const VARS_READONLY_METHODS: ReadonlySet<string> = new Set(VARS_CALLS);
+
+/** The `ml.fs` members a survey may call: Node's reads that answer data (docs/spec/FILE_ATTACHMENTS.md, "`ml.fs`"). An allow list, so
+ *  every member that writes, one that hands out a live handle, and any added later, puts the script to the person. The worker's
+ *  survey has them, and no other realm does. */
+export const FS_READONLY_METHODS: ReadonlySet<string> = new Set(["readFile", "readdir", "stat", "lstat", "access", "statfs", "realpath"]);
+
+/** The folders at the top of `ml.fs`'s disk a survey reads without asking. A list of its own: a root `ml.fs` serves later asks until it
+ *  is named here. `/` itself is free, since it holds only the roots' names. */
+export const FS_READONLY_ROOTS: ReadonlySet<string> = new Set(["files"]);
+
+/** The host's side of a survey's `ml.fs` (sw-fs-survey.ts `surveyFs`): its members, each request charged through `charge` before it is sent. */
+export type SurveyFsHost = (charge: (steps: number) => void) => Record<string, unknown>;
+
+/** The refusal of an `ml.fs` member, or a form of one, that a survey may not call. */
+export function fsAsks(what: string, name = what): NotInDialect {
+    return new NotInDialect(`ml.fs.${what} is not in the read-only dialect: it is put to the person`, { name: `ml.fs.${name}` });
+}
 
 /** The refusal of an `ml.tasks` member outside {@link TASKS_READONLY_METHODS}. */
 export function tasksAsks(key: string): NotInDialect {
@@ -821,6 +862,41 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
             return (hostVars as (call: VarsCallName, a: unknown[], l: PipeLimits) => unknown)(name, plain, pipeLimits("ml.vars.get"));
         };
         out.vars = Object.freeze(vars);
+    }
+    // `ml.fs` — the run's own files, read through the reader an approved exec reads them through (sw-fs-survey.ts `surveyFs`). The host gets
+    // plain copies, and what it answers is rebuilt as data. The host charges each request before it is sent. Dispatched by IDENTITY
+    // (`onFs` in evaluator.ts).
+    const hostFs = (ml as Record<string, unknown>)["fs"];
+    if (worker && typeof hostFs === "function") {
+        const host = (hostFs as SurveyFsHost)((steps) => meter?.charge(steps));
+        const fs: Record<string, unknown> = Object.create(null);
+        for (const name of Object.keys(host)) if (typeof host[name] === "function" && !FS_READONLY_METHODS.has(name)) fs[name] = (): never => { throw fsAsks(name); };
+        for (const name of FS_READONLY_METHODS) fs[name] = (...args: unknown[]): unknown => {
+            const [path, opts] = args.slice(0, 2).map((x) => x === undefined ? undefined : plainCopy(x, 0, "ml.fs"));
+            const o = (opts !== null && typeof opts === "object" ? opts : {}) as Record<string, unknown>;
+            if (typeof path === "string") {
+                const { root } = resolveFsPath(path);
+                const asking = root === "/" ? o.recursive ? ML_FS_ROOTS.find((r) => !FS_READONLY_ROOTS.has(r)) : undefined : root !== null && !FS_READONLY_ROOTS.has(root) ? root : undefined;
+                if (asking !== undefined) throw fsAsks(`${name} under /${asking}`, name);
+            }
+            let wide = 0;
+            if (name === "readFile") {
+                if (o.flag !== undefined && o.flag !== null && o.flag !== "r") throw fsAsks(`${name} with a flag other than "r"`, name);
+                const enc = typeof opts === "string" ? opts : o.encoding;
+                if (enc === undefined || enc === null || enc === "buffer") throw fsAsks(`${name} without a text encoding, which answers bytes,`, name);
+                wide = enc === "hex" || enc === "base64" ? 1 : 0;
+            }
+            if (name === "statfs" && o.bigint) throw fsAsks(`${name} with bigint`, name);
+            return (host[name] as (...a: unknown[]) => Promise<unknown>)(path, opts).then((r) => {
+                // Text longer than the bytes it was read from, which were charged at the open.
+                if (wide && typeof r === "string") meter?.charge(Math.ceil(r.length / HOST_CHARS_PER_STEP));
+                if (name === "stat" || name === "lstat") return fsNode(r);
+                return Array.isArray(r) ? r.map((e) => typeof e === "string" ? e : fsNode(e)) : r;
+            });
+        };
+        fs.constants = Object.freeze({ ...(host.constants as object) });
+        Object.defineProperty(fs, "promises", { value: fs });
+        out.fs = Object.freeze(fs);
     }
     // `ml.view.compile` — compile a view against an output of this run (sw-view-exec.ts). It gives a survey nothing it could
     // not read itself, and leaves nothing: a view is recorded on the step only when the survey is answered. The call is

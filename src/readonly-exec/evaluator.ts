@@ -10,7 +10,7 @@ import { Node } from "./parser";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
+import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
 import { PrintSwap, abridgeRow, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -1369,6 +1369,8 @@ export class Evaluator {
             // `ml.vars` — the run's kept values, with its OWN allowlist (VARS_READONLY_METHODS), by identity too. Its `set` and
             // `delete` change the script's buffer in the worker, so the rules for writing into a container do not apply.
             const onVars = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).vars;
+            // `ml.fs` — the run's files, with its OWN allowlist (FS_READONLY_METHODS: the reads), by identity too.
+            const onFs = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).fs;
             // `ml.view` — compiling a view, with its OWN allowlist (VIEW_READONLY_METHODS: compile), by identity too.
             const onView = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).view;
             // THE CURATED FACADES FIRST, where absence is a REFUSAL rather than a typo. `ml` holds only the
@@ -1392,6 +1394,8 @@ export class Evaluator {
                 if (!TASKS_READONLY_METHODS.has(key)) throw tasksAsks(key);
             } else if (onVars) {
                 if (!VARS_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.vars.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.vars.${key}` });
+            } else if (onFs) {
+                if (!FS_READONLY_METHODS.has(key)) throw fsAsks(key);
             } else if (onView) {
                 if (!VIEW_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.view.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.view.${key}` });
             } else if (!methodAllowed(obj, key, this.isTokenList)) {
@@ -1461,10 +1465,10 @@ export class Evaluator {
             const kind = kindOf(obj, this.isTokenList);
             this.convertingArgsAreData(kind, key, args);
             this.regexIsOurs(kind, obj, key, args);
-            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onVars ? "vars" : onView ? "view" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
+            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onVars ? "vars" : onFs ? "fs" : onView ? "view" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
             // The cell's meter (CELL_FACTS.md): from the preflight to the copy's charge every step is this call's, but a callback's.
-            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onVars ? `ml.vars.${key}` : onView ? `ml.view.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
-            if (row !== null && (onMl || onSh || onTasks || onVars || onView)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : onVars ? `vars.${key}` : onView ? `view.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
+            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onVars ? `ml.vars.${key}` : onFs ? `ml.fs.${key}` : onView ? `ml.view.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
+            if (row !== null && (onMl || onSh || onTasks || onVars || onFs || onView)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : onVars ? `vars.${key}` : onFs ? `fs.${key}` : onView ? `view.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
             const chargedBefore = this.chargeTo;
             if (row !== null) this.chargeTo = row;
             let out: unknown;
@@ -1507,6 +1511,12 @@ export class Evaluator {
             // It may hold more than MAX_COLLECTION elements: the read was charged by its stored size, and every later step by the list's length.
             // The promise itself is handed over, so `Promise.all(names.map((n) => ml.vars.get(n)))` works.
             if (onVars && out instanceof Promise) return buildsResult("vars", key, args, out) ? out.then((v) => this.own(v)) : out;
+            // So is what `ml.fs` lists; its text is held to the string cap, as any call's.
+            if (onFs && out instanceof Promise) {
+                const read = out.then((v) => buildsResult("fs", key, args, v) ? this.own(this.sized(v)) : this.sized(v));
+                read.catch(() => {});   // one the script never waits for is no error of the worker's
+                return read;
+            }
             // A STORED table's reads are requests too (POINTER_VALUES slice 7), awaited the same way. Inside a `.map`
             // callback there is nowhere to await, so one there falls out of dialect rather than handing back a promise.
             if (onMl || isStoredTable(obj)) return done((out != null && typeof (out as { then?: unknown }).then === "function") ? yield out : out);

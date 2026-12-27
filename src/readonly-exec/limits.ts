@@ -170,6 +170,18 @@ export const TASK_TAIL_STEPS = 30_000;
 /** What one `ml.vars` call costs read-only code besides the size of its value: each reads the run's names from the store and
  *  the session's secrets, whose time no step counts. {@link STEP_BUDGET} divided by it is the most one script makes. */
 export const VARS_CALL_STEPS = 5_000;
+
+/** What one request of `ml.fs` to the reader costs read-only code, taken before it is sent: a `stat`, an open, one range of a
+ *  file, or one page of a folder's names. A member makes several (`readFile` opens, then reads by 512 KiB), and a recursive
+ *  listing at least one a folder. {@link STEP_BUDGET} divided by it is the most one script makes. */
+export const FS_CALL_STEPS = 5_000;
+/** What one page of a folder's names costs instead: up to 500 entries, each looked up and asked of the hide rules. Taken whole before the
+ *  page is asked for; what a shorter page did not use is given back. */
+export const FS_PAGE_STEPS = 50_000;
+/** What one `ml.fs.statfs` costs instead: it adds up every file the session holds. */
+export const FS_SPACE_STEPS = 30_000;
+/** Bytes of a file per step of read-only code, the whole file charged at its open, before its first byte is asked for. */
+export const FS_BYTES_PER_STEP = 64;
 /** What one `ml.view.compile` costs read-only code, charged before it runs: this many steps a character of its template, and
  *  the value it binds at {@link HOST_CHARS_PER_STEP}. A compile's work grows with both, inside one host call no step counts.
  *  Measured (Node 24, M-series laptop): the slowest template of 8,000 characters over the largest values took 91 ms, about

@@ -1,0 +1,200 @@
+// ml-fs-readonly.test.mjs — `ml.fs`'s reads in the read-only dialect (src/readonly-exec/policy.ts `mlFacade`, evaluator.ts `onFs`) over the worker's
+// channel for one survey (src/sw/sw-fs-survey.ts) and the real reader: what a survey reads, what it is charged, and the adversarial probes the
+// dialect's rule asks for (docs/dev/readonly-exec.md, "The rule for extending the dialect").
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { evalReadonly, NotInDialect, Denied, NeedsPage } from "../src/readonly-exec.ts";
+import { STEP_BUDGET, FS_CALL_STEPS, FS_PAGE_STEPS, FS_BYTES_PER_STEP, ResourceStop } from "../src/readonly-exec/limits.ts";
+import { FS_READONLY_METHODS, FS_READONLY_ROOTS } from "../src/readonly-exec/policy.ts";
+import { surveyFs } from "../src/sw/sw-fs-survey.ts";
+import { fsOver } from "./ml-fs-harness.mjs";
+import { runOn } from "./isolated-harness.mjs";
+
+const FILES = [{ handle: "h1", name: "notes.txt", bytes: "alpha\nbeta\n" }, { handle: "h2", name: "data.csv", bytes: "a,b\n1,2\n" }];
+/** One run's files behind a survey's `ml.fs`; `sent` is every message that reached the reader's server. */
+function host(o = {}, gate = async () => null) {
+    const over = fsOver({ sessions: { s1: FILES, s2: [{ handle: "zz", name: "other.txt", bytes: "OTHER" }] }, writes: true, quotaBytes: 1 << 30, ...o });
+    const sent = [];
+    const survey = surveyFs("s1", gate, { send: async (m) => {
+        sent.push(m);
+        if (m.type === "FS_CALL") return over.server.call(m.key, m.session, m.op, m.args);
+        over.server.end(m.key);
+    } });
+    return { ...over, sent, survey, ops: () => sent.filter((m) => m.type === "FS_CALL").map((m) => m.op) };
+}
+const run = async (js, h = host(), opts = {}) => (await evalReadonly(js, null, { fs: h.survey.host }, undefined, { realm: "worker", ...opts })).value;
+const asks = (e) => (e instanceof NotInDialect || e instanceof Denied) && !(e instanceof NeedsPage);
+const NOTES = "/files/attached/h1/notes.txt";
+
+// --- what a survey reads ---
+
+test("a survey reads text, lists, and asks what a path is, as an approved exec does", async () => {
+    const h = host();
+    await h.fs.mkdir("/files/agent/out"); await h.fs.writeFile("/files/agent/out/a.txt", "made");
+    assert.equal(await run(`return await ml.fs.readFile("${NOTES}", "utf8")`, h), "alpha\nbeta\n");
+    assert.equal(await run(`return await ml.fs.readFile("${NOTES}", { encoding: "base64" })`, h), btoa("alpha\nbeta\n"));
+    assert.deepEqual(await run(`return await ml.fs.readdir("/files/agent", { recursive: true })`, h), await h.fs.readdir("/files/agent", { recursive: true }));
+    assert.equal(await run(`return await ml.fs.realpath("out/a.txt")`, h), "/files/agent/out/a.txt");
+    assert.equal(await run(`return await ml.fs.access("${NOTES}", ml.fs.constants.R_OK)`, h), undefined);
+    for (const p of ["/", "/files", NOTES, "/files/agent/out/a.txt"]) assert.deepEqual({ ...await run(`return await ml.fs.stat("${p}")`, h) }, { ...await h.fs.stat(p) }, p);
+    assert.deepEqual(await run(`return await ml.fs.statfs("/files")`, h), await h.fs.statfs("/files"));
+    assert.equal(await run(`return await ml.fs.promises.readFile("${NOTES}", "latin1")`, h), "alpha\nbeta\n");
+});
+
+test("a listing is the script's own to change, and its entries answer what they are and take no write", async () => {
+    const js = `const l = await ml.fs.readdir("/files/attached/h1", { withFileTypes: true }); l.push(1); const [e] = l; const s = await ml.fs.stat("/files");
+        return [e.name, e.parentPath, e.isFile(), e.isDirectory(), e.isSymbolicLink(), s.isDirectory(), s.isFile(), Object.keys(e), l.length];`;
+    assert.deepEqual(await run(js), ["notes.txt", "/files/attached/h1", true, false, false, true, false, ["name", "parentPath", "path"], 2]);
+    for (const w of ["s.size = 1", "s.isFile = () => 1", "delete s.size", "Object.assign(s, { size: 1 })", "s.constructor", "s.__proto__", "s.isFile.constructor", "s.isFile.call({})", "const { isFile } = s; isFile()", "({ ...s }).isFile()", "s.mode()"])
+        await assert.rejects(run(`const s = await ml.fs.stat("${NOTES}"); return ${w.startsWith("const") || w.startsWith("delete") ? `(() => { ${w} })()` : w}`), undefined, w);
+});
+
+test("files are read together inside a callback, and an error is caught with Node's code", async () => {
+    assert.deepEqual(await run(`const l = await ml.fs.readdir("/files/attached"); return (await Promise.all(["${NOTES}", "/files/attached/h2/data.csv"].map((p) => ml.fs.readFile(p, "utf8")))).map((t) => t.length)`), [11, 8]);
+    assert.deepEqual(await run(`try { await ml.fs.readFile("/files/none", "utf8") } catch (e) { return [e.code, e.message] }`), ["ENOENT", "ENOENT: no such file or directory, open '/files/none'"]);
+    assert.equal(await run(`try { await ml.fs.readFile("/files", "utf8") } catch (e) { return e.code }`), "EISDIR");
+});
+
+// --- what asks ---
+
+test("every member but the reads asks, by whatever spelling, and nothing reaches the reader", async () => {
+    const h = host(), members = Object.keys(h.fs).filter((n) => typeof h.fs[n] === "function" && !FS_READONLY_METHODS.has(n));
+    assert.ok(members.includes("writeFile") && members.includes("open") && members.includes("rm") && members.length > 20, members.join());
+    for (const m of members) for (const js of [`await ml.fs.${m}("/files/agent/x", "y")`, `await ml.fs.promises.${m}("/files/agent/x")`, `const { ${m} } = ml.fs; await ${m}("/files/agent/x", "y")`, `const k = "${m}"; await ml.fs[k]("/files/agent/x", "y")`])
+        await assert.rejects(run(js, h), asks, js);
+    for (const js of [`ml.fs.readFileSync("${NOTES}")`, `ml.fs.nothing()`, `await ml.fs.readFile("${NOTES}")`, `await ml.fs.readFile("${NOTES}", {})`, `await ml.fs.readFile("${NOTES}", "buffer")`,
+        ...["w", "a", "r+", "wx", "rs", 2].map((f) => `await ml.fs.readFile("${NOTES}", { encoding: "utf8", flag: ${JSON.stringify(f)} })`), `await ml.fs.statfs("/files", { bigint: true })`])
+        await assert.rejects(run(js, h), asks, js);
+    assert.deepEqual(h.ops(), []);
+});
+
+test("the members are not replaced, detached or called indirectly", async () => {
+    for (const js of [`ml.fs.readFile = () => 1`, `ml.fs.x = 1`, `delete ml.fs.stat`, `ml.fs = {}`, `Object.assign(ml.fs, { stat: 1 })`, `ml.fs.constants.R_OK = 9`,
+        `const f = ml.fs.readFile; await f("${NOTES}", "utf8")`, `await ml.fs.readFile.call(null, "${NOTES}", "utf8")`, `await ml.fs.readFile.bind(ml.fs)("${NOTES}", "utf8")`,
+        `await ["${NOTES}"].map(ml.fs.stat)`, `const o = { ...ml.fs }; await o.stat("${NOTES}")`, `return ml.fs.constructor`, `return ml.fs.__proto__`, `await ml.fs.stat.constructor("return 1")()`]) {
+        const h = host();
+        await assert.rejects(run(js, h), undefined, js);
+        assert.deepEqual(h.ops(), [], js);
+    }
+});
+
+test("the page's realm has no ml.fs", async () => {
+    const h = host();
+    await assert.rejects(run(`return await ml.fs.stat("/files")`, h, { realm: "page" }));
+    assert.deepEqual(h.ops(), []);
+});
+
+test("a root the survey's own list does not name asks, a listing of everything under / included", async () => {
+    FS_READONLY_ROOTS.delete("files");
+    try {
+        const h = host();
+        for (const js of [`await ml.fs.stat("/files")`, `await ml.fs.readdir("x/..")`, `await ml.fs.readFile("/a/../files/agent/x", "utf8")`, `await ml.fs.readdir("/", { recursive: true })`]) await assert.rejects(run(js, h), asks, js);
+        assert.deepEqual(h.ops(), []);
+    } finally { FS_READONLY_ROOTS.add("files"); }
+});
+
+// --- whose files, and what is hidden ---
+
+test("a path outside the session's files is the ENOENT a missing file gets", async () => {
+    const h = host();
+    for (const p of ["/shared/x", "/etc/passwd", "/files/../../etc/passwd", "/files/attached/zz/other.txt", "/files/s2/attached/zz/other.txt", "/files/%2e%2e/x"])
+        assert.equal(await run(`try { return await ml.fs.readFile(${JSON.stringify(p)}, "utf8") } catch (e) { return e.code }`, h), "ENOENT", p);
+    assert.ok(h.sent.every((m) => m.type === "FS_END" || m.session === "s1"));
+});
+
+test("a hidden file is listed by name, and its content refused, as for an approved exec", async () => {
+    const h = host({ hidden: (_s, p) => p.includes("h1") });
+    const got = await run(`const l = await ml.fs.readdir("/files/attached", { recursive: true }); let e = null; try { await ml.fs.readFile("${NOTES}", "utf8") } catch (x) { e = x } return [l, e.code, e.message, await ml.fs.stat("${NOTES}")];`, h);
+    assert.deepEqual(got[0], await h.fs.readdir("/files/attached", { recursive: true }));
+    assert.ok(got[0].includes("h1/notes.txt"));
+    const theirs = await h.fs.readFile(NOTES, "utf8").catch((e) => e);
+    assert.deepEqual([got[1], got[2]], ["EACCES", theirs.message]);
+    assert.deepEqual({ ...got[3] }, { ...await h.fs.stat(NOTES) });
+    assert.doesNotMatch(JSON.stringify(got), /alpha|beta/);
+});
+
+test("an argument that is not plain data is refused before anything is asked", async () => {
+    const h = host();
+    for (const a of ["() => 1", `{ toString() { return "${NOTES}" } }`, "new Map()", `"${NOTES}", { get encoding() { return "utf8" } }`, `"${NOTES}", { encoding: "utf8", signal: () => 1 }`]) await assert.rejects(run(`return await ml.fs.readFile(${a})`, h), undefined, a);
+    assert.deepEqual(h.ops(), []);
+});
+
+// --- what it is charged, and its end ---
+
+test("a file too large for what is left of the budget is stopped before its first byte is read", async () => {
+    const size = 1 << 20, h = host({ sessions: { s1: [{ handle: "b", name: "big.txt", bytes: "x".repeat(size) }] } });
+    const js = `try { return (await ml.fs.readFile("/files/attached/b/big.txt", "utf8")).length } catch (e) { return "caught" }`;
+    await assert.rejects(run(js, h, { stepBudget: FS_CALL_STEPS + size / FS_BYTES_PER_STEP - 10 }), (e) => e instanceof ResourceStop);
+    assert.deepEqual(h.ops().filter((o) => o !== "close"), ["open"]);
+    assert.equal(await run(js, h), size);
+});
+
+test("a loop of reads that catches its own refusal, and a deep tree, end by the budget", async () => {
+    const h = host();
+    await assert.rejects(run(`let n = 0; while (n < 100000) { n++; try { await ml.fs.stat("/files") } catch (e) {} } return n;`, h), (e) => e instanceof ResourceStop);
+    assert.ok(h.ops().length <= STEP_BUDGET / FS_CALL_STEPS, String(h.ops().length));
+    const all = host();
+    await assert.rejects(run(`return await Promise.all(Array.from({ length: 5000 }, () => ml.fs.stat("/files")))`, all), (e) => e instanceof ResourceStop);
+    assert.ok(all.ops().length <= STEP_BUDGET / FS_CALL_STEPS, String(all.ops().length));
+});
+
+test("a page of names is paid for whole before it is asked for, and settled by what it held", async () => {
+    const h = host();
+    await assert.rejects(run(`return await ml.fs.readdir("/files/attached")`, h, { stepBudget: FS_CALL_STEPS + FS_PAGE_STEPS - 1 }), (e) => e instanceof ResourceStop);
+    assert.ok(!h.ops().includes("opendir"), h.ops().join());
+    const folders = `["/files/attached/h1", "/files/attached/h2"]`, n = 120;
+    const js = `const l = await Promise.all(Array.from({ length: ${n} }, (_, i) => ml.fs.readdir(${folders}[i % 2]))); return l.flat().length;`;
+    assert.equal(await run(js, h), n);
+    assert.ok(n * FS_PAGE_STEPS > STEP_BUDGET, "unsettled, these folders would not fit the budget");
+});
+
+test("after its end, or while the tab is covered, nothing more is asked for", async () => {
+    const h = host();
+    h.survey.end();
+    await assert.rejects(run(`return await ml.fs.stat("/files")`, h), /has ended/);
+    const covered = host({}, async () => "covered");
+    await assert.rejects(run(`return await ml.fs.readFile("${NOTES}", "utf8")`, covered), /covered/);
+    assert.deepEqual([...h.ops(), ...covered.ops()], []);
+});
+
+// --- in a whole run ---
+
+const HT = { timeout: 60000 };
+/** Whole runs whose files are served by the real reader; `cards` counts what was put to the person, all of it declined. */
+async function runs(scripts, { files, ...over } = {}) {
+    let hash; const { server } = fsOver({ sessions: { s1: FILES }, ...files, writes: true, quotaBytes: 1 << 30 }), msgs = [], state = { cards: 0 };
+    const onFsCall = (m) => { msgs.push(m); hash ??= m.session; return m.type === "FS_CALL" ? server.call(m.key, m.session === hash ? "s1" : m.session, m.op, m.args) : (server.end(m.key), undefined); };
+    const r = await runOn("userScripts", scripts.map((s) => () => s), { fetches: [], configExtra: { autoApproveReadonly: true }, onFsCall, onApproval: () => { state.cards++; return false; }, ...over });
+    return { ...r, msgs, state };
+}
+
+test("a script that only reads files raises no card, and its channel is closed; one that also writes, or reads bytes, asks", HT, async () => {
+    const r = await runs([`return await ml.fs.readFile("${NOTES}", "utf8");`, `return await ml.fs.readdir("/files/attached");`]);
+    assert.match(r.results[0], /alpha\nbeta/);
+    assert.match(r.results[1], /h1/);
+    assert.deepEqual([r.state.cards, r.log.map((x) => x.kind)], [0, ["readonly-worker", "readonly-worker"]]);
+    const keys = new Set(r.msgs.map((m) => m.key));
+    assert.deepEqual([keys.size, r.msgs.filter((m) => m.type === "FS_END").length], [2, 2], "one channel a script, each closed");
+    const w = await runs([`await ml.fs.writeFile("/files/agent/a.txt", "x"); return 1;`, `return (await ml.fs.readFile("${NOTES}")).length;`]);
+    assert.deepEqual([w.state.cards, w.msgs.filter((m) => m.type === "FS_CALL").length], [2, 0]);
+});
+
+test("a registered secret in a file reaches a survey masked, split over two ranges or not", HT, async () => {
+    const secret = "sk-live-0123456789abcdef", at = (n) => "x".repeat(n) + secret + "\n";
+    const h = host({ forms: [{ find: secret }], sessions: { s1: [{ handle: "h1", name: "env.txt", bytes: at(4) }, { handle: "h2", name: "split.txt", bytes: at(512 * 1024 - 8) }] } });
+    for (const [p, n] of [["h1/env.txt", 4], ["h2/split.txt", 512 * 1024 - 8]]) {
+        const got = await run(`return await ml.fs.readFile("/files/attached/${p}", "utf8")`, h);
+        assert.equal(got, await h.fs.readFile(`/files/attached/${p}`, "utf8"), p);
+        assert.deepEqual([got.length, got.includes(secret), got.includes(secret.slice(0, 8)), got.includes(secret.slice(-8))], [n + secret.length + 1, false, false, false], p);
+    }
+});
+
+test("a read of a file the person deleted says so, as an approved exec's result does", HT, async () => {
+    const id = "0a1b2c3d4e5f", said = `'/files/attached/${id}/gone.txt' was deleted by the user.`;
+    const onFsCall = (m) => m.type === "FS_CALL" ? { code: "ENOENT", hint: said } : undefined;
+    const r = await runs([`return await ml.fs.readFile("/files/attached/${id}/gone.txt", "utf8");`], { onFsCall });
+    assert.equal(r.state.cards, 0);
+    assert.match(r.results[0], /^Error: ENOENT/);
+    assert.ok(r.results[0].includes(said), r.results[0]);
+});
