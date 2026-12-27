@@ -93,7 +93,7 @@ async function heldCard(t) {
 
 test("Escape answers nothing while the answers are held, and refuses once when they are open", T, async (t) => {
     const u = await heldCard(t);
-    keydown(u.win, u.doc.body, "Escape");
+    await until(() => keydown(u.win, u.doc.body, "Escape").defaultPrevented, "the card to take the key");
     await u.w.flush();
     u.held();
     assert.deepEqual(u.answers(), []);
