@@ -46,6 +46,9 @@ export const PY_PACKAGES: PyPackage[] = [
     // fallback. bs4 + html5lib are pure-Python (light) vs lxml's heavy WASM C-extension.
     { load: "beautifulsoup4", prelude: "", label: "" },
     { load: "html5lib", prelude: "", label: "" },
+    // Load-only + hidden: the zone data `zoneinfo` (and so pandas' `tz="US/Pacific"`) reads. The sandbox has no system
+    // zone files, pandas does not name it as a dependency, and nothing can fetch it later.
+    { load: "tzdata", prelude: "", label: "" },
     // The bench EDITOR's completion (static analysis of the script being typed, plus a live namespace once
     // one persists). Lazy: loaded the first time someone asks for a completion, never at start-up, and
     // hidden from the model — it is not something a script is meant to import. Pulls in parso via the lock.
