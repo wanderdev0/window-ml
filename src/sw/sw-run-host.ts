@@ -13,7 +13,7 @@ import { mayBeBridged, pythonAutoOffWhy, pythonCellInDialect, pythonOutsideWhy }
 import { namesJsBridge } from "../python/bridge-names";
 import { evalReadonlyInWorker } from "./sw-readonly";
 import { surveySh, guardSurvey } from "./sw-survey-sh";
-import { endPythonTurn, markPythonBridged, pythonNamespace, pythonRunBridged } from "./sw-python";
+import { type BridgeMark, endPythonTurn, markPythonBridged, pythonNamespace, pythonRunBridged } from "./sw-python";
 import { pyKernelBusy, pyQueueFull } from "./sw-python-task";
 import { MARKED_AGAIN } from "../python/py-mark";
 import { workerReadonlyMl, derefWhole, fakedMember, fakeToken, FORMS_UNREADABLE } from "./worker-readonly-ml";
@@ -23,10 +23,10 @@ import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { maskedReason, recordRunLog, runLogForModel } from "./sw-run-log";
 import { registryNeedsRepair, registryReady, registryStateNow, SECRETS_NEED_REPAIR } from "./sw-secret-registry";
-import { cutSnapshot, forHistory, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forCodeError, forRunError, forLive, forPerson, forStored, forTurn, historyCheck, redactedNote, REQUEST_HELD, stepHeld, withAsIs } from "./sw-scrub";
+import { cutSnapshot, forHistory, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forCodeError, forRunError, forLive, forPerson, forKeptOutput, forStored, forTurn, historyCheck, redactedNote, REQUEST_HELD, stepHeld, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
-import { execIn, execSource } from "./exec-source";
+import { execIn, execSource, TEMPLATE_AS_STRING_NOTE } from "./exec-source";
 import { namedReads, type PreRead } from "../pointers/named-reads";
 import type { CurrentSnapshot } from "../agent/current-context";
 import type { ToolMeta, ToolRunResult } from "../agent/agent-loop";
@@ -45,7 +45,7 @@ import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run
 import { externalSheetIds, clipOut, clipValue, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
 import { sealedRefused } from "../tools/builtin-tools";
-import { misplacedAsk, misplacedRefusal } from "./reply-asks";
+import { misplacedAsk, misplacedRefusal, REPLY_ASKS } from "./reply-asks";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
 import { holdCardFocus } from "./card-focus-hold";   // our card leaves the keyboard alone while a trusted click or type is sent
@@ -103,7 +103,8 @@ import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColum
 import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
 import { surveyTail, tasksCall, type TasksCall } from "./sw-ml-tasks";
 import { TaskCallError, type CodeCell } from "./task-waits";
-import { compileView, heldValues, noteViewAsks, unreadErrorsNote, viewCallFor, viewRecordOf, type HeldValues } from "./sw-view-compile";
+import { compileView, heldValues, refuseLongValue, viewRecordOf, type HeldValues } from "./sw-view-compile";
+import { execViews, type ExecViews } from "./sw-view-exec";
 import { compileViewTool, COMPILE_VIEW_NOT_RUN, COMPILE_VIEW_PAGE_RUN } from "../tools/compile-view-tool";
 import { defineTool } from "../ml/ml-tool-factories";
 import { fetchFieldHint } from "../ml/fetch-field-hint";
@@ -135,7 +136,7 @@ import { approvalFor, cancelReasons, dropRevoked, gatePageTurn, noteRunEnd, note
 import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
-import { coveredNow, PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
+import { coveredNow, PRIVACY_REFUSAL, PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
 import { runCovered } from "./run-covered";
 import { pageUrlShown } from "./page-url-shown";
 import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
@@ -338,7 +339,7 @@ function wholeDerefFor(runId: string): IsoDeps["deref"] {
  * @returns {HeldValues} What `compileView` reads through.
  */
 function runHeldValues(runId: string, forTool?: boolean): HeldValues {
-    return { ...heldValues(sessionTokens(runId), (key) => readStoredText(key, runId), () => sessionFakeForms(runId), forTool), scrub: scrubForModel };
+    return { ...heldValues(sessionTokens(runId), (key) => readStoredText(key, runId, refuseLongValue), () => sessionFakeForms(runId), forTool), scrub: scrubForModel };
 }
 
 // LIVE tool-output streaming on the BACKGROUND path: the in-flight delegated tool's onStream, keyed by runId.
@@ -912,12 +913,19 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     const offered = (name: string): boolean => p.tools.some((t) => t?.name === name);
     const verifyHere = async (doc: string | null | undefined, req: WorkerVerify, verb: string): Promise<VerifyOutcome> =>
         workerVerify(runId, tabId, doc, req, verb, { ...await visionFacts(), hasTool: offered }, tabUrlNow, { stopped: turnStopped });
+    /** Whether a script names `ml.dynamicTools` in a run that has it: one the worker built with the function surface on,
+     *  while the setting is still on (docs/spec/FUNCTION_SURFACE.md, "The setting"). The one test behind the exec's
+     *  route, what its world binds and the read-only survey. A setting that cannot be read counts as on here: the script
+     *  runs isolated, and each call reads the setting again. */
+    const callsDynamicTools = async (js: unknown): Promise<boolean> => typeof js === "string" && namesDynamicTools(js) && p.builtBy === "worker" && p.functionSurface === true
+        && await getConfig().then((c) => c.functionSurface === true, () => true);
     /** Where an approved exec of this run would go now (exec-routing.ts): the tab's site as the browser reports it, the
      *  isolation it offers, the call's `world`, and the default world (the stored setting, else the build's). */
     const execRoute = async (js: string, world: unknown): Promise<ExecRoute> => {
+        const surface = await callsDynamicTools(js);
         const url = (await tabNow(tabId))?.url || tabPageUrl.get(tabId) || "";
         const cfg = await getConfig();
-        return routeExec(js, await pageApproved(url), await isolationAvailable(!!cfg.cdp), { world, defaultWorld: defaultExecWorld(cfg.execDefaultWorld) });
+        return routeExec(js, await pageApproved(url), await isolationAvailable(!!cfg.cdp), { world, defaultWorld: defaultExecWorld(cfg.execDefaultWorld), surface });
     };
     // The envelopes the worker made itself, by running the tool here (runLocalTool). Only these may name a stored text
     // body (`textValue`): a page's answer is deserialized, so it can never be one of them, and a copy made on the way
@@ -1025,7 +1033,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         };
         if (byWorker() && runsInWorker(p, payload.name)) {
             await ensureLocalTools(runId, p, tabId, tabUrl, pyMedia).catch(() => { /* answered below */ });
-            const local = await runLocalTool(payload, onStream);
+            const local = await runLocalTool(payload, onStream, turnStopped);
             if (local) { workerEnvelopes.add(local); return local; }
             // Nowhere else to run: a remote tool has no page side, and a worker builtin sent to the page would put what
             // it reads there and have the page send for it (site access part 5), so neither falls back to the page.
@@ -1036,7 +1044,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             if (payload.name === "look" || payload.name === "locate") return toPage();
             return { result: `Error: "${payload.name}" could not be set up for this run. Try again.` };
         }
-        const local = await runLocalTool(payload, onStream);
+        const local = await runLocalTool(payload, onStream, turnStopped);
         if (local) { workerEnvelopes.add(local); return local; }
         return toPage(documentId);
     };
@@ -1227,10 +1235,11 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         // the ask rides the event every surface already renders (sw-asks.ts). A turn's own; gone with it.
         const lastStepEv = new Map<number, Record<string, unknown>>();   // state: plumbing — one turn's step events, for re-emitting a step with its asks
         const emitStep = (ev: Record<string, unknown>, liveAsks?: StepAsk[]): void => {
-            // Once the run is aborted (CANCEL_RUN), stop fanning steps: an in-flight tool's DONE resolves
-            // AFTER the abort (the page tool round-trip isn't cancellable), and a straggler landing after the
-            // page's cancelled result would wrongly re-show "running" in the panel. Drop it at the source.
-            if (abortCtl.signal.aborted) return;
+            // Once the run is aborted (CANCEL_RUN) only one thing more is said of a step: how the call that was already
+            // shown as running, or as waiting for its answer, ended. Without it the turn's result settles that row with no
+            // result, which reads as a call that succeeded and printed nothing. It re-opens nothing (`stepReopens`,
+            // run-seal.ts). A call that never started, a live delta and a second end are dropped.
+            if (abortCtl.signal.aborted && (ev.tool == null || ev.pending || !lastStepEv.get(ev.seq as number)?.pending)) return;
             // Offset this turn's step/seq past the handle's prior turns so the sidebar's turn groups stay
             // distinct (the background twin of the page loop's control.stepBase/seqBase). Track the raw max
             // so the page can advance its bases for the next turn (returned in the response below).
@@ -1423,6 +1432,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
          */
         const passArrival = async (seq?: number): Promise<{ allowed: boolean; text: string } | undefined> => {
             await arrivalSettled(tabId);
+            if (turnStopped()) return { allowed: false, text: `Error: ${TURN_STOPPED}.` };
             const h = arrivalHold(runId);
             if (!h) {
                 // The person answered an ask no call waited on: the tab is where their answer left it, so the call runs.
@@ -1684,6 +1694,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         // The wrapper itself is no-tab.ts `noTabExecOnly`: never a throw for an exec while the run has no tab.
         const noTabExecOnly = (inner: ReadonlyTry): ReadonlyTry => noTabExecOnlyWrap(() => isNoTab(tabId), inner, noTabAnswer,
             (e) => recordRunLog(runId, { level: "warn", subsystem: "routing", kind: "no-tab-exec-threw", key: thrownKey(e), detail: { tool: "exec" } }));
+        /** `ml.view.compile` for the exec at a step of this run, whichever route it takes (sw-view-exec.ts). */
+        const stepViews = (seq: number): ExecViews => execViews({ runHash: runId, seq: seqBase + seq }, runHeldValues(runId), scrubForModel,
+            async (e) => (await forPage({ error: (e as Error)?.message || String(e) })).error);
         /**
          * The run's read-only try of a call (the loop's `tryReadonly`): a python_exec cell inside the dialect, or an exec's
          * survey in the worker, then on the page. Null sends the call on to the gate.
@@ -1714,7 +1727,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // Nor one policy isolates for what the SCRIPT names (`ml.sh`, `ml.current`, a pointer), on any setting.
             // A page-built run keeps its page leg for any script: its approved exec is never routed and runs in the
             // page's world too (`js` above, in the tool call), so the survey answers where the exec would.
-            const scriptLegOk = !byWorker() || typeof args.js !== "string" || surveyMayEnterPage(args.js);
+            const dynamic = await callsDynamicTools(args.js);
+            const scriptLegOk = !byWorker() || typeof args.js !== "string" || surveyMayEnterPage(args.js, dynamic);
             let pageLegOk = !worldAsked || world === "page";
             if (pageLegOk && !worldAsked && byWorker() && typeof args.js === "string" && defaultExecWorld((await getConfig()).execDefaultWorld) === "isolated") {
                 const r = await execRoute(args.js, undefined);
@@ -1747,6 +1761,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const tail = typeof args.js === "string" && call && byWorker() && execNames(args.js).tasks
                 ? surveyTail({ cell: { runId, key: `survey-${seqBase + call.seq}`, signal: abortCtl.signal }, step: { step: call.step, seq: call.seq }, tokens: sessionTokens(runId) })
                 : undefined;
+            // ml.view.compile, for a script that names ml.view: this run's own outputs, minted at this step as an approved exec's are. What it
+            // makes is kept only for an answered survey (below). A run covered meanwhile compiles nothing, as in the isolated route's channel.
+            const views = typeof args.js === "string" && call && byWorker() && execNames(args.js).view ? stepViews(call.seq) : undefined;
+            const viewGate = async (): Promise<string | null> => !isNoTab(tabId) && await runCovered(runId, tabId) ? PRIVACY_REFUSAL : null;
             // The prompt's own condition for naming `ml.sh` (a run the worker built, offered it at its start): a budget trip then names it.
             const shellOffered = byWorker() && !!p.shell;
             // What the survey's members serve reaches it faked (ruling 133), with this run's session's fakes.
@@ -1756,7 +1774,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const w = await guardSurvey(sh, () => evalReadonlyInWorker(args, {
                 ...(snap ? { current: () => current ?? snap({ model: modelNow(), log }) } : {}),
                 // ml.settings: a free read, only in a run the worker built (decided from its record, never the script).
-                ml: { ...workerReadonlyMl(shownUrl(tabId, tabPageUrl.get(tabId) ?? ""), derefByRun.get(runId), runId, surveyForms, byWorker()), ...(sh ? { sh: sh.host } : {}), ...(tail ? { tasks: { tail: fakedMember("tasks.tail", tail, surveyForms) } } : {}) },
+                ml: { ...workerReadonlyMl(shownUrl(tabId, tabPageUrl.get(tabId) ?? ""), derefByRun.get(runId), runId, surveyForms, byWorker()), ...(sh ? { sh: sh.host } : {}), ...(tail ? { tasks: { tail: fakedMember("tasks.tail", tail, surveyForms) } } : {}), ...(views ? { view: views.survey(viewGate) } : {}) },
+                // With no tab no approved exec is given the member either, so nothing is put to the person for it.
+                ...(dynamic && !isNoTab(tabId) ? { asking: new Set(["dynamicTools"]) } : {}),
                 ...(readsCurrent(p) ? {} : { hidden: new Map([["current", noCurrentText(holdsTool)]]) }),
                 live,
                 signal: abortCtl.signal,
@@ -1771,7 +1791,12 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             if (w.kind !== "needs-page") {
                 recordRunLog(runId, { subsystem: "routing", kind: "readonly-worker", reason: w.kind === "answered" ? "no-page-reads" : "out-of-dialect", detail: { tool: name } });
                 noteCell(call?.seq, w.cell);
-                if (w.kind === "answered") return { result: w.result, renderIn: w.renderIn, renderOut: w.renderOut };
+                if (w.kind === "answered") {
+                    // As an approved exec's step carries them, and none for a script a budget or a Stop ended.
+                    const made = views && !w.cell?.stopped ? await views.end(w.result) : undefined;
+                    const notes = made ? [...(execSource(args.js as string, true).templates.length ? [TEMPLATE_AS_STRING_NOTE] : []), ...(made.unread ? [made.unread] : [])] : [];
+                    return { result: notes.length ? `${w.result}\n\n${notes.join("\n")}` : w.result, renderIn: w.renderIn, renderOut: w.renderOut, ...(made?.views.length && !abortCtl.signal.aborted ? { views: made.views } : {}) };
+                }
                 // Outside the dialect: to the gate, with a tab or without (with none, approved, it runs in the JS sandbox).
                 return null;
             }
@@ -1978,6 +2003,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 },
                 scrubText: (text, live) => live ? forLive(text) : forPerson(text),
                 scrubStored: forStored,
+                // Judged when the step is written: a tab covered while the call ran keeps none of its lines (PRIVACY_MODE.md).
+                keepOutput: async (printed) => await runCovered(runId, isNoTab(tabId) ? null : tabId) ? undefined : forKeptOutput(printed),
                 // A call routed for the page-built run it was, whose run is handed to the worker before it is sent (a revoke while
                 // it was being built, nav-handover.ts), is built again as the worker's run: never sent to the page as it was.
                 // A page the run is held on (nav-arrival.ts) runs nothing of it: the call is answered by the hold, or waits for
@@ -1995,6 +2022,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (name === "compile_view") {
                         if (!byWorker()) return { result: COMPILE_VIEW_PAGE_RUN };
                         if (!call) return { result: COMPILE_VIEW_NOT_RUN };
+                        if (turnStopped()) return { result: `Error: ${TURN_STOPPED}.` };
                         const mint = { runHash: runId, seq: seqBase + call.seq, n: 0 };
                         // A tool's name is a handle here, bound to its latest output's id (the record keeps that id, `r.handle`),
                         // and a value past the panel's copy is refused.
@@ -2002,7 +2030,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         // The step's saved record of the view, for the sidebar's `| view:` embed (ViewRecord): written here only.
                         let record: Promise<import("../contract").ViewRecord | null> = Promise.resolve(null);
                         try {
-                            const result = await compileViewTool(defineTool, { compile: async (t, h, name) => { const r = await compileView(t, h, mint, held, name); record = viewRecordOf(r, t, "handle" in r ? r.handle : h, 0, scrubForModel, name); return r; } }).run(args) as string;
+                            const result = await compileViewTool(defineTool, { compile: async (t, h, name) => { const r = await compileView(t, h, mint, held, name); refuseIfStopped(turnStopped); record = viewRecordOf(r, t, "handle" in r ? r.handle : h, 0, scrubForModel, name); return r; } }).run(args) as string;
                             const v = await record;
                             return { result, ...(v ? { views: [v] } : {}) };
                         }
@@ -2079,23 +2107,15 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             const fsCall = execNames(js).fs ? fsCallFor(runId) : undefined;
                             // ml.view, for a script that names it: compiles against THIS run's own handles, minted at this step
                             // (sw-view-compile.ts). Its answer carries no value; an error crosses scrubbed, as ml.sh's does.
-                            // Each view the cell compiles is recorded on the step (ViewRecord), by this host only.
-                            const viewRecords: Promise<import("../contract").ViewRecord | null>[] = [];
-                            // Every ml.view request's answer, a refused one's included, whether or not the script waited for it.
-                            const viewAsks: Promise<IsoAnswer>[] = [];
-                            const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq }, runHeldValues(runId),
-                                (r, t, h, k, name) => { viewRecords.push(viewRecordOf(r, t, h, k, scrubForModel, name)); }) : undefined;
-                            const view = viewCall ? async (template: string, handle: string, name?: string | false): Promise<IsoAnswer> => {
-                                try { return { ok: await viewCall(template, handle, name) }; }
-                                catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error }; }
-                            } : undefined;
+                            // Each view the cell compiles is recorded on the step (ViewRecord), by this host only (sw-view-exec.ts).
+                            const view = execNames(js).view && call ? stepViews(call.seq) : undefined;
                             // What the worker serves the script reaches it faked (ruling 133): its stored columns and settings.
                             const forms = await sessionFakeForms(runId).catch(() => null);
                             // ml.dynamicTools, for a script that names it in a run the worker built with the function surface on, while it
                             // is still on (docs/spec/FUNCTION_SURFACE.md, "The setting"):
                             // the run's own server tools, each call asked of the person inside THIS step (sw-ml-dynamic.ts). Its
                             // answer crosses faked, its error scrubbed, as ml.sh's does.
-                            const dynOn = namesDynamicTools(js) && !!call && p.builtBy === "worker" && p.functionSurface === true && await getConfig().then((c) => c.functionSurface === true, () => false);
+                            const dynOn = !!call && await callsDynamicTools(js);
                             const cuts = dynOn ? answerCuts() : undefined;
                             const dyn = dynOn && call ? async (a: readonly unknown[]): Promise<IsoAnswer> => {
                                 const at = taskNow();
@@ -2118,7 +2138,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 ...(cut ? { cut } : {}), ...(cuts ? { cuts } : {}),
                                 tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, stopped: ctl.stopped, documentId: docNow, sh: !!sh, tasks: !!tasks, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
                                 // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.tasks, ml.fs and ml.view.
-                                serve: ctl.guard(noteViewAsks(viewAsks, isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(tasks ? { tasks } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view } : {}), ...(dyn ? { dyn } : {}) }))),
+                                serve: ctl.guard((view?.noted ?? ((x) => x))(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(tasks ? { tasks } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view: view.serve } : {}), ...(dyn ? { dyn } : {}) }))),
                                 // Made only for a script that names it, as a survey's is (tryReadonly below).
                                 // The person's settings, read now, for a script that names them in a run the worker built.
                                 ...(p.builtBy === "worker" && execNames(js).settings ? { settings: fakedMember("settings", async () => settingEntries(await getConfig()), forms) as () => Promise<Record<string, unknown>> } : {}),
@@ -2126,10 +2146,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             }).finally(() => fsCall?.end());
                             // A reading taken after a wait for the person is not simultaneous with one taken before: say so.
                             // A compile the script did not wait for is still finished here, so its view or its refusal is not lost.
-                            const viewAnswers = (await Promise.all(viewAsks)).map((a) => "error" in a ? { error: a.error } : a.ok as import("../contract").ViewCompileResult);
-                            const views = (await Promise.all(viewRecords)).filter((v): v is import("../contract").ViewRecord => !!v);
-                            // A compile that failed and whose answer the script dropped: said here, or the run embeds a view that was never made.
-                            const unread = unreadErrorsNote(viewAnswers, out.result);
+                            const { views, unread } = view ? await view.end(out.result) : { views: [], unread: "" };
                             const spaced = { ...out, result: withDeletedSaid(withNoSpace(out.result, fsCall?.noSpace()), fsCall?.deletedSaid() ?? []) + (unread ? `\n${unread}` : ""), ...(views.length ? { views } : {}) };
                             return shWaited >= 1000 ? { ...spaced, result: `${spaced.result}\n(ml.sh waited ${Math.round(shWaited / 1000)} s for the person to approve.)` } : spaced;
                                 },
@@ -2143,9 +2160,6 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         // A page's-world exec never detaches: an estimate it was given is said to be ignored.
                         if (execExpectMs((args as { expect_ms?: unknown }).expect_ms) !== null) execNote = execNote ? `${execNote}\n${EXEC_EXPECT_IGNORED_NOTE}` : EXEC_EXPECT_IGNORED_NOTE;
                     }
-                    // Live output: register this call's stream sink under the runId so a PAGE_TOOL_STREAM chunk
-                    // the page posts mid-run reaches the loop's throttled fan. Cleared in the finally below.
-                    if (onStream) delegateStreams.set(runId, onStream);
                     // Reaching here means the call is AUTHORIZED (approved / auto / cached alike). Mint the
                     // choke-point grants for the privileged sub-ops this tool will make, bound to the exact
                     // resources in its args — an untrusted page's FETCH_SHEET / full PYTHON_EXEC checks them.
@@ -2155,7 +2169,6 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // The pointer reads an approved script names, resolved here and sent with it: the page answers only
                     // those, so it cannot read the rest of the run's store while the call is in flight (named-reads.ts).
                     const reads = name === "exec" && typeof (args as { js?: unknown }).js === "string" ? await preReadsFor(runId, (args as { js: string }).js, false, byWorker()) : undefined;
-                    if (reads) execReads.set(runId, reads);
                     // A remote tool's args LEAVE THE MACHINE, so the grant is minted for the exact call the
                     // human saw — never for the tool in general. The identity comes from the tool's declared
                     // `remote` target rather than its name, which is what keeps the approval card and the
@@ -2170,25 +2183,40 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     const pyInWorker = name === "python_exec" && byWorker() && runsInWorker(p, name);
                     // A fetch_url the worker runs is leased (sw-fetch-task.ts): its task and run-log records name this step.
                     const fetchInWorker = name === "fetch_url" && byWorker() && runsInWorker(p, name);
-                    if (fetchInWorker && call) noteRunFetchSeq(runId, seqBase + call.seq);
-                    let pyGrant: ReturnType<typeof grantRunPython>;
+                    let outsideCode: string | null = null, bridges = false, bridgeMark: BridgeMark | undefined;
                     if (pyInWorker) {
                         await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia).catch(() => { /* nothing granted: fails closed */ });
                         const pyCode = String((args as { code?: unknown }).code ?? "");
-                        const outsideCode = pythonCellInDialect(pyCode) ? null : pyCode;
+                        outsideCode = pythonCellInDialect(pyCode) ? null : pyCode;
                         // The JavaScript bridges only for a cell a PERSON approved with the card's line showing (bridge-names.ts).
-                        const bridges = outsideCode !== null && call?.person === true && namesJsBridge(outsideCode);
-                        if (bridges) await markPythonBridged(runId);
-                        pyGrant = grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: outsideCode, turn: abortCtl.signal, ...(call?.person || call?.external ? { approved: true } : {}), ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}) });
+                        bridges = outsideCode !== null && call?.person === true && namesJsBridge(outsideCode);
+                        if (bridges && !turnStopped()) bridgeMark = await markPythonBridged(runId);
                     }
                     // What this call puts on the TAB for its own sub-ops (tabGrantsForCall, grant-extract.ts): an exec's literal
                     // fetch URLs, a server tool's exact call, and a page-built run's python_exec's outside-the-dialect code and sheets.
                     // Minted only when there is something to mint, so a call with none holds no entry.
                     const minted = tabGrantsForCall({ name, args: args as Record<string, unknown>, builtByWorker: byWorker(), pyInWorker, fetchJudgedAs,
                         ...(remote ? { remoteKey: serverToolKey(remote.toolId, remote.fn, args as Record<string, unknown>) } : {}) });
-                    if (minted.fetchUrls) grantsFor(tabId, callKey).fetchUrls = new Set(minted.fetchUrls);
+                    // Every wait is above. The stop is read once more here, and all the call's state is written in this same
+                    // synchronous step: a call that was stopped writes nothing after its stop.
+                    if (turnStopped()) { const notRun = { result: `Error: ${TURN_STOPPED}.` }; return bridgeMark ? bridgeMark.release().then(() => notRun) : notRun; }
+                    // Live output: register this call's stream sink under the runId so a PAGE_TOOL_STREAM chunk
+                    // the page posts mid-run reaches the loop's throttled fan. Cleared in the finally below.
+                    if (onStream) delegateStreams.set(runId, onStream);
+                    if (reads) execReads.set(runId, reads);
+                    if (fetchInWorker && call) noteRunFetchSeq(runId, seqBase + call.seq);
+                    const pyGrant = pyInWorker ? grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => { if (!turnStopped()) approvedSheets.add(id); }, code: outsideCode, turn: abortCtl.signal, ...(call?.person || call?.external ? { approved: true } : {}), ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}), ...(bridgeMark ? { mark: bridgeMark } : {}) }) : undefined;
+                    // The tab its grants are put on, kept for their drop: a live move changes the run's tab while the call runs.
+                    const grantTab = tabId;
+                    // What it was given ends with its turn: at the Stop, not once its own wait has ended.
+                    const dropGiven = (): void => {
+                        dropCallGrants(grantTab, callKey);
+                        if (reads && execReads.get(runId) === reads) execReads.delete(runId);
+                    };
+                    abortCtl.signal.addEventListener("abort", dropGiven, { once: true });
+                    if (minted.fetchUrls) grantsFor(grantTab, callKey).fetchUrls = new Set(minted.fetchUrls);
                     if (minted.serverTools.length || minted.sheets.length || minted.pyCode.length) {
-                        const g = grantsFor(tabId, callKey);
+                        const g = grantsFor(grantTab, callKey);
                         for (const k of minted.serverTools) g.serverTools.add(k);
                         for (const id of minted.sheets) g.sheets.add(id);
                         for (const code of minted.pyCode) g.pyCode.add(code);
@@ -2210,6 +2238,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         if (name === "navigate") { const to = navDest(String((args as { url?: unknown }).url ?? "")); namedNav = to ? unfragmented(to.href) : undefined; }
                         /** The destination's pageInfo, unless it came from the document this call left. */
                         const takeInfo = async (): Promise<string | undefined> => {
+                            if (turnStopped()) return undefined;   // left for the call it is for
                             const r = readoptPageInfo.get(tabId); readoptPageInfo.delete(tabId);
                             // The destination's own text, folded into this call's result: held as the call's answer is.
                             if (!r || (sentTo !== undefined && r.doc === sentTo)) return undefined;
@@ -2226,10 +2255,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             // A reply asks for a debugger action only where the call takes one (reply-asks.ts). One that does not is not
                             // used at all, so this comes before anything of it is read.
                             if (misplacedAsk(name, args as Record<string, unknown>, env)) { env = { result: misplacedRefusal(name) }; workerMade = true; }
-                            if (answerShape && env?.answerOps !== undefined) await replayOps(env.answerOps);
+                            if (answerShape && env?.answerOps !== undefined && !turnStopped()) await replayOps(env.answerOps);
                         } catch (e) {
                             if (e instanceof HandedOverMidCall) throw e;
-                            const emsg = (e as Error)?.message || String(e);
+                            const emsg = turnStopped() ? TURN_STOPPED : (e as Error)?.message || String(e);
                             // Privacy mode (gate 1), decided at the send or on the answer: the fixed text ALONE. Wrapped as
                             // "could not reach the page" it would read as a passing fault and invite the retry it forbids.
                             // `delegateSend` already logged the refusal.
@@ -2242,6 +2271,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 // re-adopt beat us); else engage the barrier and wait for it (bounded by the barrier's
                                 // own timeout, then a generic "still loading" note).
                                 let info = await takeInfo();
+                                if (turnStopped()) return { result: `Error: ${TURN_STOPPED}.` };
                                 if (!info) { navBarrier.noteNavigating(tabId, sentTo); await navBarrier.whenReady(tabId); info = await takeInfo(); }
                                 const arrived = await passArrival(call ? seqBase + call.seq : undefined);
                                 if (arrived) info = arrived.text;
@@ -2251,6 +2281,11 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             }
                         }
                         addSub(env?.subUsage);   // this tool's own delegated vision sub-call spend (look/locate)
+                        const answered = (): ToolRunResult => ({ result: (typeof env?.result === "string" ? env.result || (execNote ? EMPTY_TEXT : "") : `Error: the page returned nothing for tool "${name}".`) + (execNote ? `\n\n${execNote}` : ""), renderIn: env?.renderIn, renderOut: env?.renderOut, feedback: env?.feedback, image: env?.image, imageLabel: env?.imageLabel, images: env?.images, remoteMs: env?.remoteMs, ...(env && workerEnvelopes.has(env) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env) && env.edits ? { edits: env.edits } : {}) });
+                        // Past its spend, nothing below is done for a call stopped while it was out. One that answered in the same turn as
+                        // the Stop did finish, and its answer is its step's (agent-loop.ts `orStopped`, which drops a later one); a reply
+                        // that asks for a debugger action has not acted yet, and now does not.
+                        if (turnStopped()) return REPLY_ASKS.some((field) => env?.[field] !== undefined) ? { result: `Error: ${TURN_STOPPED}.` } : answered();
                         // The document a verify of this call is pinned to: the one the call was sent to, else (a navigation was in
                         // flight) the tab's top document once the answer is in. A navigation the action itself caused lands the
                         // verify on a document it does not describe, which the vision host refuses (worker-verify.ts).
@@ -2506,16 +2541,17 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         // The page already computed the rendered In/Out slots (descriptorFor) — forward them so
                         // the sidebar shows the rich view. `image` rides along for INLINE VISION (native look):
                         // the loop injects it into the model's next turn (pushToolImages).
-                        return { result: (typeof env?.result === "string" ? env.result || (execNote ? EMPTY_TEXT : "") : `Error: the page returned nothing for tool "${name}".`) + (execNote ? `\n\n${execNote}` : ""), renderIn: env?.renderIn, renderOut: env?.renderOut, feedback: env?.feedback, image: env?.image, imageLabel: env?.imageLabel, images: env?.images, remoteMs: env?.remoteMs, ...(env && workerEnvelopes.has(env) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env) && env.edits ? { edits: env.edits } : {}) };
+                        return answered();
                     } finally {
-                        dropCallGrants(tabId, callKey);   // grants were for THIS approved call's sub-ops only; another run's call on the tab keeps its own
+                        abortCtl.signal.removeEventListener("abort", dropGiven);
+                        dropGiven();   // grants were for THIS approved call's sub-ops only; another run's call on the tab keeps its own
                         // Each is cleared only while it is still THIS call's: after a Stop the loop does not wait for the call
                         // (agent-loop.ts `orStopped`), so this can run once the next turn's call has set its own.
                         if (pyInWorker) noteCell(call?.seq, pyNote(takePyFacts(pyGrant)));
                         if (pyGrantHeld(runId, pyGrant)) grantRunPython(runId, null);
                         if (fetchInWorker && call) noteRunFetchSeq(runId, undefined, seqBase + call.seq);
-                        if (reads && execReads.get(runId) === reads) execReads.delete(runId);
                         if (onStream && delegateStreams.get(runId) === onStream) delegateStreams.delete(runId);   // the call is done — stop routing live chunks to it
+                        await bridgeMark?.release();   // its cell was never sent: the mark it set goes
                     }
                 }))),
                 // Pre-run In render for a PENDING step (streaming runs): ask the page to compute the tool's

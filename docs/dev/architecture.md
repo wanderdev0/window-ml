@@ -179,6 +179,16 @@ cancel — no waiting on a slow local generation. A TOOL call running when Stop 
 waited for either: the loop races each call against the signal (`orStopped`), ends the step
 saying so, and a read-only survey's interpreter is halted where it runs
 (docs/dev/readonly-exec.md, "Stopped by the run").
+A call that was stopped writes nothing after its stop. One that answered in the turn of its stop has
+finished: its answer is its step's, and nothing more is done for it.
+
+The step of such a call says it was stopped (`stoppedMidCall`) and keeps the lines the call had printed (`streamOutput`),
+masked again over the whole text (`forKeptOutput`, sw-scrub.ts); a tab covered before the step ended keeps none. The
+person saw those lines and the model was not given them, so the panel and both exports draw them apart from what the
+model read. After the abort `emitStep` (sw-run-host.ts) lets through one end for a step already shown as running or as
+waiting, and nothing else. The call itself may still be running: a real result that comes later is DROPPED, and the step
+keeps the stopped line. A step stored before 2026-12-26 has neither the mark nor a result and is drawn as it was.
+`tests/stopped-call-step.test.mjs`.
 
 ## The cut call
 
