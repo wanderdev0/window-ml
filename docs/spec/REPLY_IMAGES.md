@@ -9,6 +9,23 @@ is this spec's choice, not yet ruled.
 A run writes a plot to `/files/agent/plot.png`. Today its reply can link the file (LINKS.md, slice 4a) or embed a tool's
 own image output (`![…](@tool:…)`); it cannot show the file. The person opens the files panel to see it.
 
+## In the file viewer (the command's first caller)
+
+The files panel's viewer (FILE_ATTACHMENTS.md, "The overlay") showed "Not a text file" for a PNG. It is the first
+caller of `files.image`, before any reply draws a picture.
+
+- **What it asks.** An image file by its extension, on a runtime that lists `fileImages`: `files.image` in place of
+  `files.preview`. The answer is drawn whole, never enlarged. A refusal is its fixed sentence, except `unsupported` (text
+  under an image's name): then the file's start is asked for, as for any other file.
+- **A folder on disk.** `files.image` takes the optional `mount` token exactly as `files.thumbnail` does. Another
+  session's token and an unknown one answer `invalid` with the same sentence.
+- **What it says.** When the picture is smaller than the file, the line under the bar gives both sizes.
+- **How long it is held.** In the overlay's memory only, as a text preview is: dropped on close, on another file, and
+  when the next listing drops or hides the file. A late answer for a file no longer open is not drawn.
+- **Another way to do it.** VS Code's image viewer shows the file's own bytes, with zoom. Here the runtime draws a
+  bounded re-encoded copy, so a hostile file meets only the runtime's killable worker and the file's bytes never reach
+  the page. The cost is that there is no zoom past the drawn size; Download gives the file itself.
+
 ## The form
 
 `![label](/files/agent/<name>)` or `![label](/files/attached/<name>)`: the target follows every rule of slice 4a's form,
@@ -21,8 +38,8 @@ and the same rule. Any other `![…](…)` target draws as it does today: no `ht
 - **A picture the runtime drew, never the file's bytes**, for the reason FILE_THUMBNAILS.md gives: the runtime's worker
   decodes, bounded and killable, and the page decodes only re-encoded pixels.
 - **Larger than a tile.** `files.thumbnail` answers 160 px and takes no size on purpose, so it cannot be stepped up into
-  a full read. This adds a second command, `files.image {session, path}`, with one fixed size of its own: longest side
-  1024 px, at most 512 KiB of WebP, never enlarged. "The bounds" below has the measurements. Same source bounds, same
+  a full read. This adds a second command, `files.image {session, path, mount?}`, with one fixed size of its own, for the
+  viewer and for replies: longest side 2048 px **(proposed)**, at most CAP of WebP, never enlarged. No request carries a size. "The bounds" below has the measurements. Same source bounds, same
   worker, same fixed refusals but for one ("The bounds"). It is absent from `HANDLE_MAP` and refused from a page, a content script and every hub
   sender.
 - **Rasters only, by magic bytes**: PNG, JPEG, GIF (first frame), WebP, BMP. SVG and PDF are not drawn.
@@ -115,10 +132,11 @@ The rows are the red-team session's to write, before the build.
 
 1. No page, content script or hub client gets an answer from `files.image`, by message or forged sender.
 2. A hidden file's bytes are never read, including one hidden after its picture was drawn, whose picture is dropped, and
-   one hidden or deleted between the ask and the answer, whose answer is discarded. That row waits on a counted bound,
-   never on a clock.
+   one hidden or deleted between the ask and the answer, whose answer is discarded. The same holds in the viewer, where
+   closing it or opening another file also drops the picture. That row waits on a counted bound, never on a clock.
 3. A reply cannot name another session's file, a mount or an address on the network; drawing one makes no network
-   request.
+   request. The viewer may name a folder on disk by its token: another session's token and an unknown one get the same
+   `invalid`.
 4. A model-written label or name ends no attribute and starts no tag.
 5. The hostile files of FILE_THUMBNAILS.md rows 10 to 16 hold at the new size.
 6. An answer over the bounds, or not a clean raster data URL, is not drawn (rows 17 to 20 at the new size).
@@ -134,7 +152,7 @@ The rows are the red-team session's to write, before the build.
 
 ## Slices
 
-1. The command and its red-team rows.
+1. The command, the file viewer's use of it, and their red-team rows.
 2. Drawing, the placeholder, the click and the menu, built in the gallery first.
 3. The prompt sentence, last, so no model is told a form that does not draw.
 
