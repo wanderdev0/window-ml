@@ -76,7 +76,7 @@ async function withHost(host, body) {
         installServices(before_);
     }
 }
-const fakeStore = () => { const sent = []; return { sent, store: { send: async (c) => { sent.push(c); return { ok: true, data: {} }; } } }; };
+const fakeStore = () => { const sent = []; return { sent, store: { send: async (c) => { sent.push(c); return { ok: true, data: {} }; }, runtime: () => undefined, index: { value: new Map() } } }; };
 const platform = { kind: "web", prefs: { get: () => undefined, set() {} }, openImage() {}, saveFile() {}, copyText: async () => true };
 
 // --- which host draws Deny the rest ---

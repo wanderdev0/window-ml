@@ -1,0 +1,1172 @@
+{
+  "pricesAt": "2026-12-26T20:07:01Z",
+  "tasks": [
+    "price",
+    "count",
+    "icon",
+    "list",
+    "open-shadow",
+    "closed-shadow",
+    "log",
+    "form",
+    "loop-discount",
+    "loop-boxes",
+    "own-tokens",
+    "own-model",
+    "sales-total",
+    "find-out"
+  ],
+  "arms": 2,
+  "repeats": 10,
+  "models": [
+    {
+      "model": "litellm.anthropic/claude-sonnet-5-6",
+      "past": 18,
+      "rates": {
+        "input": 2e-06,
+        "output": 1e-05,
+        "cacheRead": 1e-07,
+        "cacheWrite": 2.5e-06,
+        "reasoning": null
+      },
+      "basis": "litellm_model_info",
+      "offPeak": null,
+      "standIn": null,
+      "runs": [
+        {
+          "at": "2026-12-25T10:49:50.957Z",
+          "task": "current-keep",
+          "calls": 2,
+          "prompt": 35498,
+          "cached": 17663,
+          "completion": 276,
+          "cost": 0.040196300000000004
+        },
+        {
+          "at": "2026-12-25T10:49:44.569Z",
+          "task": "current-keep",
+          "calls": 3,
+          "prompt": 53416,
+          "cached": 35492,
+          "completion": 319,
+          "cost": 0.0425872
+        },
+        {
+          "at": "2026-12-25T10:49:37.529Z",
+          "task": "current-keep",
+          "calls": 2,
+          "prompt": 35498,
+          "cached": 17663,
+          "completion": 217,
+          "cost": 0.0396063
+        },
+        {
+          "at": "2026-12-25T10:49:01.772Z",
+          "task": "current-page",
+          "calls": 3,
+          "prompt": 59476,
+          "cached": 38421,
+          "completion": 357,
+          "cost": 0.04952209999999999
+        },
+        {
+          "at": "2026-12-25T10:48:39.430Z",
+          "task": "current-page",
+          "calls": 2,
+          "prompt": 35716,
+          "cached": 17674,
+          "completion": 452,
+          "cost": 0.042371400000000004
+        },
+        {
+          "at": "2026-12-25T10:48:31.877Z",
+          "task": "current-page",
+          "calls": 3,
+          "prompt": 53920,
+          "cached": 35603,
+          "completion": 397,
+          "cost": 0.0441643
+        },
+        {
+          "at": "2026-12-25T10:48:09.291Z",
+          "task": "current-annotate",
+          "calls": 4,
+          "prompt": 72124,
+          "cached": 53774,
+          "completion": 646,
+          "cost": 0.0485374
+        },
+        {
+          "at": "2026-12-25T10:47:58.414Z",
+          "task": "current-annotate",
+          "calls": 3,
+          "prompt": 54084,
+          "cached": 35792,
+          "completion": 402,
+          "cost": 0.0441832
+        },
+        {
+          "at": "2026-12-25T10:47:50.365Z",
+          "task": "current-annotate",
+          "calls": 4,
+          "prompt": 71947,
+          "cached": 53689,
+          "completion": 546,
+          "cost": 0.047344899999999995
+        },
+        {
+          "at": "2026-12-25T10:24:45.488Z",
+          "task": "current-keep",
+          "calls": 3,
+          "prompt": 53284,
+          "cached": 35426,
+          "completion": 267,
+          "cost": 0.0419286
+        },
+        {
+          "at": "2026-12-25T10:24:39.274Z",
+          "task": "current-keep",
+          "calls": 3,
+          "prompt": 53291,
+          "cached": 35426,
+          "completion": 253,
+          "cost": 0.0418026
+        },
+        {
+          "at": "2026-12-25T10:24:32.821Z",
+          "task": "current-keep",
+          "calls": 3,
+          "prompt": 53284,
+          "cached": 35426,
+          "completion": 253,
+          "cost": 0.0417886
+        },
+        {
+          "at": "2026-12-25T10:24:25.672Z",
+          "task": "current-page",
+          "calls": 2,
+          "prompt": 35694,
+          "cached": 17674,
+          "completion": 362,
+          "cost": 0.041427399999999996
+        },
+        {
+          "at": "2026-12-25T10:24:18.768Z",
+          "task": "current-page",
+          "calls": 2,
+          "prompt": 35717,
+          "cached": 17674,
+          "completion": 474,
+          "cost": 0.042593400000000003
+        },
+        {
+          "at": "2026-12-25T10:23:56.690Z",
+          "task": "current-page",
+          "calls": 3,
+          "prompt": 54001,
+          "cached": 35691,
+          "completion": 408,
+          "cost": 0.0442691
+        },
+        {
+          "at": "2026-12-25T10:23:48.552Z",
+          "task": "current-annotate",
+          "calls": 3,
+          "prompt": 53688,
+          "cached": 35583,
+          "completion": 402,
+          "cost": 0.0437883
+        },
+        {
+          "at": "2026-12-25T10:23:26.004Z",
+          "task": "current-annotate",
+          "calls": 3,
+          "prompt": 53618,
+          "cached": 35548,
+          "completion": 345,
+          "cost": 0.0431448
+        },
+        {
+          "at": "2026-12-25T10:22:32.727Z",
+          "task": "current-annotate",
+          "calls": 3,
+          "prompt": 53632,
+          "cached": 35555,
+          "completion": 427,
+          "cost": 0.0439795
+        }
+      ]
+    },
+    {
+      "model": "litellm.google/gemini-4-helium",
+      "past": 19,
+      "rates": {
+        "input": 1.5e-06,
+        "output": 7.5e-06,
+        "cacheRead": 7.5e-08,
+        "cacheWrite": null,
+        "reasoning": 7.5e-06
+      },
+      "basis": "litellm_model_info",
+      "offPeak": null,
+      "standIn": "litellm.google/gemini-4-hydrogen",
+      "runs": [
+        {
+          "at": "2026-12-25T10:46:40.215Z",
+          "task": "current-keep",
+          "calls": 4,
+          "prompt": 67740,
+          "cached": 44883,
+          "completion": 1331,
+          "cost": 0.047634225
+        },
+        {
+          "at": "2026-12-25T10:46:22.901Z",
+          "task": "current-keep",
+          "calls": 4,
+          "prompt": 72974,
+          "cached": 48426,
+          "completion": 973,
+          "cost": 0.04775145
+        },
+        {
+          "at": "2026-12-25T10:45:50.349Z",
+          "task": "current-keep",
+          "calls": 4,
+          "prompt": 68199,
+          "cached": 45074,
+          "completion": 1331,
+          "cost": 0.04805055
+        },
+        {
+          "at": "2026-12-25T10:45:33.483Z",
+          "task": "current-page",
+          "calls": 3,
+          "prompt": 43381,
+          "cached": 25653,
+          "completion": 695,
+          "cost": 0.033728475
+        },
+        {
+          "at": "2026-12-25T10:45:16.028Z",
+          "task": "current-page",
+          "calls": 4,
+          "prompt": 59588,
+          "cached": 39485,
+          "completion": 905,
+          "cost": 0.039903375000000005
+        },
+        {
+          "at": "2026-12-25T10:45:03.144Z",
+          "task": "current-page",
+          "calls": 5,
+          "prompt": 75356,
+          "cached": 53152,
+          "completion": 898,
+          "cost": 0.0440274
+        },
+        {
+          "at": "2026-12-25T10:44:47.451Z",
+          "task": "current-annotate",
+          "calls": 4,
+          "prompt": 53387,
+          "cached": 32807,
+          "completion": 1545,
+          "cost": 0.044918025
+        },
+        {
+          "at": "2026-12-25T10:44:30.316Z",
+          "task": "current-annotate",
+          "calls": 3,
+          "prompt": 39580,
+          "cached": 21530,
+          "completion": 1172,
+          "cost": 0.037479750000000006
+        },
+        {
+          "at": "2026-12-25T10:44:01.720Z",
+          "task": "current-annotate",
+          "calls": 3,
+          "prompt": 40000,
+          "cached": 21598,
+          "completion": 1325,
+          "cost": 0.039160350000000003
+        },
+        {
+          "at": "2026-12-25T10:20:14.168Z",
+          "task": "current-keep",
+          "calls": 3,
+          "prompt": 48280,
+          "cached": 15630,
+          "completion": 1124,
+          "cost": 0.05857725
+        },
+        {
+          "at": "2026-12-25T10:19:57.829Z",
+          "task": "current-keep",
+          "calls": 4,
+          "prompt": 67765,
+          "cached": 44871,
+          "completion": 1114,
+          "cost": 0.046061325
+        },
+        {
+          "at": "2026-12-25T10:19:28.803Z",
+          "task": "current-keep",
+          "calls": 6,
+          "prompt": 101386,
+          "cached": 73048,
+          "completion": 1722,
+          "cost": 0.0609006
+        },
+        {
+          "at": "2026-12-25T10:19:05.900Z",
+          "task": "current-page",
+          "calls": 4,
+          "prompt": 55735,
+          "cached": 34633,
+          "completion": 815,
+          "cost": 0.040362975
+        },
+        {
+          "at": "2026-12-25T10:18:51.067Z",
+          "task": "current-page",
+          "calls": 4,
+          "prompt": 66501,
+          "cached": 44108,
+          "completion": 809,
+          "cost": 0.0429651
+        },
+        {
+          "at": "2026-12-25T10:18:18.525Z",
+          "task": "current-page",
+          "calls": 6,
+          "prompt": 99582,
+          "cached": 71293,
+          "completion": 1257,
+          "cost": 0.057207974999999994
+        },
+        {
+          "at": "2026-12-25T10:17:41.972Z",
+          "task": "current-annotate",
+          "calls": 4,
+          "prompt": 53487,
+          "cached": 32781,
+          "completion": 1287,
+          "cost": 0.043170075
+        },
+        {
+          "at": "2026-12-25T10:17:10.851Z",
+          "task": "current-annotate",
+          "calls": 3,
+          "prompt": 39635,
+          "cached": 21293,
+          "completion": 1268,
+          "cost": 0.038619975
+        },
+        {
+          "at": "2026-12-25T10:16:54.397Z",
+          "task": "current-annotate",
+          "calls": 4,
+          "prompt": 64567,
+          "cached": 40656,
+          "completion": 1505,
+          "cost": 0.0502032
+        },
+        {
+          "at": "2026-12-19T13:35:44.751Z",
+          "task": "python-detach",
+          "calls": 9,
+          "prompt": 91293,
+          "cached": 63115,
+          "completion": 5862,
+          "cost": 0.09096562500000001
+        }
+      ]
+    },
+    {
+      "model": "deepseek.deepseek-v4-pro",
+      "past": 214,
+      "rates": {
+        "input": 1.32e-06,
+        "output": 3.96e-06,
+        "cacheRead": 4.4e-08,
+        "cacheWrite": null,
+        "reasoning": null
+      },
+      "basis": "litellm_map",
+      "offPeak": true,
+      "standIn": null,
+      "runs": [
+        {
+          "at": "2026-12-25T10:47:41.298Z",
+          "task": "current-keep",
+          "calls": 3,
+          "prompt": 40303,
+          "cached": 40064,
+          "completion": 1273,
+          "cost": 0.007119376
+        },
+        {
+          "at": "2026-12-25T10:47:16.285Z",
+          "task": "current-keep",
+          "calls": 3,
+          "prompt": 39783,
+          "cached": 39424,
+          "completion": 1051,
+          "cost": 0.006370496
+        },
+        {
+          "at": "2026-12-25T10:46:55.083Z",
+          "task": "current-keep",
+          "calls": 3,
+          "prompt": 38716,
+          "cached": 38400,
+          "completion": 414,
+          "cost": 0.00374616
+        },
+        {
+          "at": "2026-12-25T10:46:43.354Z",
+          "task": "current-page",
+          "calls": 4,
+          "prompt": 52535,
+          "cached": 51968,
+          "completion": 915,
+          "cost": 0.006658432
+        },
+        {
+          "at": "2026-12-25T10:46:23.959Z",
+          "task": "current-page",
+          "calls": 6,
+          "prompt": 81193,
+          "cached": 80384,
+          "completion": 1528,
+          "cost": 0.010655656
+        },
+        {
+          "at": "2026-12-25T10:45:38.766Z",
+          "task": "current-page",
+          "calls": 4,
+          "prompt": 53330,
+          "cached": 52608,
+          "completion": 947,
+          "cost": 0.007017912
+        },
+        {
+          "at": "2026-12-25T10:45:18.639Z",
+          "task": "current-annotate",
+          "calls": 6,
+          "prompt": 80951,
+          "cached": 80128,
+          "completion": 1609,
+          "cost": 0.010983631999999998
+        },
+        {
+          "at": "2026-12-25T10:44:46.518Z",
+          "task": "current-annotate",
+          "calls": 5,
+          "prompt": 67242,
+          "cached": 66304,
+          "completion": 4193,
+          "cost": 0.020759816
+        },
+        {
+          "at": "2026-12-25T10:43:02.220Z",
+          "task": "current-annotate",
+          "calls": 7,
+          "prompt": 109350,
+          "cached": 108032,
+          "completion": 12336,
+          "cost": 0.05534372800000001
+        },
+        {
+          "at": "2026-12-25T10:22:24.441Z",
+          "task": "current-keep",
+          "calls": 4,
+          "prompt": 52257,
+          "cached": 51712,
+          "completion": 737,
+          "cost": 0.005913247999999999
+        },
+        {
+          "at": "2026-12-25T10:21:51.744Z",
+          "task": "current-keep",
+          "calls": 3,
+          "prompt": 38673,
+          "cached": 38400,
+          "completion": 521,
+          "cost": 0.00411312
+        },
+        {
+          "at": "2026-12-25T10:21:37.928Z",
+          "task": "current-keep",
+          "calls": 3,
+          "prompt": 38878,
+          "cached": 38400,
+          "completion": 735,
+          "cost": 0.00523116
+        },
+        {
+          "at": "2026-12-25T10:21:22.063Z",
+          "task": "current-page",
+          "calls": 7,
+          "prompt": 100967,
+          "cached": 99328,
+          "completion": 2910,
+          "cost": 0.018057512
+        },
+        {
+          "at": "2026-12-25T10:20:32.297Z",
+          "task": "current-page",
+          "calls": 5,
+          "prompt": 67830,
+          "cached": 66816,
+          "completion": 1869,
+          "cost": 0.011679624000000001
+        },
+        {
+          "at": "2026-12-25T10:19:58.225Z",
+          "task": "current-page",
+          "calls": 8,
+          "prompt": 123175,
+          "cached": 121984,
+          "completion": 6325,
+          "cost": 0.031986416000000004
+        },
+        {
+          "at": "2026-12-25T10:17:50.437Z",
+          "task": "current-annotate",
+          "calls": 3,
+          "prompt": 39162,
+          "cached": 38656,
+          "completion": 729,
+          "cost": 0.005255624
+        },
+        {
+          "at": "2026-12-25T10:17:19.503Z",
+          "task": "current-annotate",
+          "calls": 3,
+          "prompt": 38951,
+          "cached": 30464,
+          "completion": 1155,
+          "cost": 0.017117056000000002
+        },
+        {
+          "at": "2026-12-25T10:16:09.233Z",
+          "task": "current-annotate",
+          "calls": 3,
+          "prompt": 38852,
+          "cached": 25984,
+          "completion": 430,
+          "cost": 0.019831856000000002
+        },
+        {
+          "at": "2026-12-19T13:31:27.421Z",
+          "task": "python-detach",
+          "calls": 9,
+          "prompt": 92202,
+          "cached": 80640,
+          "completion": 2064,
+          "cost": 0.026983440000000004
+        },
+        {
+          "at": "2026-12-05T08:54:00.929Z",
+          "task": "exec-detach",
+          "calls": 5,
+          "prompt": 47364,
+          "cached": 37248,
+          "completion": 2556,
+          "cost": 0.025113792000000003
+        }
+      ]
+    },
+    {
+      "model": "deepseek.deepseek-flash",
+      "past": 534,
+      "rates": {
+        "input": 3e-07,
+        "output": 1.2e-06,
+        "cacheRead": 6e-09,
+        "cacheWrite": null,
+        "reasoning": null
+      },
+      "basis": "litellm_map",
+      "offPeak": true,
+      "standIn": null,
+      "runs": [
+        {
+          "at": "2026-12-25T10:43:46.818Z",
+          "task": "current-keep",
+          "calls": 4,
+          "prompt": 72521,
+          "cached": 65152,
+          "completion": 684,
+          "cost": 0.003422412
+        },
+        {
+          "at": "2026-12-25T10:41:54.111Z",
+          "task": "current-keep",
+          "calls": 4,
+          "prompt": 66011,
+          "cached": 60672,
+          "completion": 549,
+          "cost": 0.002624532
+        },
+        {
+          "at": "2026-12-25T10:41:15.825Z",
+          "task": "current-keep",
+          "calls": 4,
+          "prompt": 66072,
+          "cached": 60800,
+          "completion": 619,
+          "cost": 0.0026891999999999997
+        },
+        {
+          "at": "2026-12-25T10:41:07.954Z",
+          "task": "current-page",
+          "calls": 3,
+          "prompt": 38820,
+          "cached": 38144,
+          "completion": 180,
+          "cost": 0.0006476639999999999
+        },
+        {
+          "at": "2026-12-25T10:40:32.772Z",
+          "task": "current-page",
+          "calls": 6,
+          "prompt": 81261,
+          "cached": 79744,
+          "completion": 1328,
+          "cost": 0.0025271639999999997
+        },
+        {
+          "at": "2026-12-25T10:40:20.691Z",
+          "task": "current-page",
+          "calls": 7,
+          "prompt": 95975,
+          "cached": 94208,
+          "completion": 1003,
+          "cost": 0.002298948
+        },
+        {
+          "at": "2026-12-25T10:40:09.130Z",
+          "task": "current-annotate",
+          "calls": 5,
+          "prompt": 76554,
+          "cached": 70912,
+          "completion": 1169,
+          "cost": 0.003520872
+        },
+        {
+          "at": "2026-12-25T10:39:58.096Z",
+          "task": "current-annotate",
+          "calls": 5,
+          "prompt": 76352,
+          "cached": 70784,
+          "completion": 1312,
+          "cost": 0.003669504
+        },
+        {
+          "at": "2026-12-25T10:39:47.053Z",
+          "task": "current-annotate",
+          "calls": 6,
+          "prompt": 89697,
+          "cached": 83968,
+          "completion": 1332,
+          "cost": 0.003820908
+        },
+        {
+          "at": "2026-12-25T10:11:39.961Z",
+          "task": "current-keep",
+          "calls": 4,
+          "prompt": 79736,
+          "cached": 68992,
+          "completion": 1216,
+          "cost": 0.005096352
+        },
+        {
+          "at": "2026-12-25T10:11:28.200Z",
+          "task": "current-keep",
+          "calls": 3,
+          "prompt": 38935,
+          "cached": 38272,
+          "completion": 514,
+          "cost": 0.001045332
+        },
+        {
+          "at": "2026-12-25T10:11:21.371Z",
+          "task": "current-keep",
+          "calls": 4,
+          "prompt": 72380,
+          "cached": 65152,
+          "completion": 885,
+          "cost": 0.003621312
+        },
+        {
+          "at": "2026-12-25T10:11:10.758Z",
+          "task": "current-page",
+          "calls": 6,
+          "prompt": 88029,
+          "cached": 86400,
+          "completion": 3170,
+          "cost": 0.004811099999999999
+        },
+        {
+          "at": "2026-12-25T10:10:49.718Z",
+          "task": "current-page",
+          "calls": 2,
+          "prompt": 25893,
+          "cached": 25344,
+          "completion": 283,
+          "cost": 0.000656364
+        },
+        {
+          "at": "2026-12-25T10:10:44.654Z",
+          "task": "current-page",
+          "calls": 5,
+          "prompt": 69483,
+          "cached": 68352,
+          "completion": 1832,
+          "cost": 0.002947812
+        },
+        {
+          "at": "2026-12-25T10:10:30.616Z",
+          "task": "current-annotate",
+          "calls": 10,
+          "prompt": 148673,
+          "cached": 145792,
+          "completion": 4383,
+          "cost": 0.006998652000000001
+        },
+        {
+          "at": "2026-12-25T10:04:36.054Z",
+          "task": "current-annotate",
+          "calls": 5,
+          "prompt": 80661,
+          "cached": 74624,
+          "completion": 6135,
+          "cost": 0.009620844
+        },
+        {
+          "at": "2026-12-25T10:04:00.209Z",
+          "task": "current-annotate",
+          "calls": 4,
+          "prompt": 52730,
+          "cached": 39424,
+          "completion": 3116,
+          "cost": 0.007967544
+        },
+        {
+          "at": "2026-12-19T13:35:11.694Z",
+          "task": "python-detach",
+          "calls": 9,
+          "prompt": 92062,
+          "cached": 80128,
+          "completion": 1450,
+          "cost": 0.005800968
+        },
+        {
+          "at": "2026-12-05T08:53:44.691Z",
+          "task": "exec-detach",
+          "calls": 5,
+          "prompt": 47046,
+          "cached": 36992,
+          "completion": 1275,
+          "cost": 0.004768152
+        }
+      ]
+    },
+    {
+      "model": "moonshot.kimi-k3",
+      "past": 111,
+      "rates": {
+        "input": 3e-06,
+        "output": 1.5e-05,
+        "cacheRead": 3e-07,
+        "cacheWrite": 3e-06,
+        "reasoning": null
+      },
+      "basis": "litellm_map",
+      "offPeak": false,
+      "standIn": null,
+      "runs": [
+        {
+          "at": "2026-12-25T10:53:34.844Z",
+          "task": "current-keep",
+          "calls": 4,
+          "prompt": 60394,
+          "cached": 54528,
+          "completion": 2381,
+          "cost": 0.0696714
+        },
+        {
+          "at": "2026-12-25T10:52:07.244Z",
+          "task": "current-keep",
+          "calls": 6,
+          "prompt": 85801,
+          "cached": 79360,
+          "completion": 903,
+          "cost": 0.056676000000000004
+        },
+        {
+          "at": "2026-12-25T10:51:12.328Z",
+          "task": "current-keep",
+          "calls": 3,
+          "prompt": 34814,
+          "cached": 34048,
+          "completion": 696,
+          "cost": 0.0229524
+        },
+        {
+          "at": "2026-12-25T10:50:44.176Z",
+          "task": "current-page",
+          "calls": 4,
+          "prompt": 47376,
+          "cached": 45824,
+          "completion": 866,
+          "cost": 0.031393199999999996
+        },
+        {
+          "at": "2026-12-25T10:50:08.854Z",
+          "task": "current-page",
+          "calls": 3,
+          "prompt": 35091,
+          "cached": 34048,
+          "completion": 629,
+          "cost": 0.0227784
+        },
+        {
+          "at": "2026-12-25T10:49:23.981Z",
+          "task": "current-page",
+          "calls": 4,
+          "prompt": 47202,
+          "cached": 45824,
+          "completion": 755,
+          "cost": 0.0292062
+        },
+        {
+          "at": "2026-12-25T10:48:33.596Z",
+          "task": "current-annotate",
+          "calls": 4,
+          "prompt": 47083,
+          "cached": 45824,
+          "completion": 927,
+          "cost": 0.031429200000000004
+        },
+        {
+          "at": "2026-12-25T10:47:41.656Z",
+          "task": "current-annotate",
+          "calls": 4,
+          "prompt": 47282,
+          "cached": 45824,
+          "completion": 440,
+          "cost": 0.0247212
+        },
+        {
+          "at": "2026-12-25T10:47:05.396Z",
+          "task": "current-annotate",
+          "calls": 4,
+          "prompt": 46943,
+          "cached": 34560,
+          "completion": 489,
+          "cost": 0.054852
+        },
+        {
+          "at": "2026-12-25T10:29:25.602Z",
+          "task": "current-keep",
+          "calls": 4,
+          "prompt": 65173,
+          "cached": 56320,
+          "completion": 1800,
+          "cost": 0.070455
+        },
+        {
+          "at": "2026-12-25T10:28:02.482Z",
+          "task": "current-keep",
+          "calls": 4,
+          "prompt": 47332,
+          "cached": 45824,
+          "completion": 1175,
+          "cost": 0.0358962
+        },
+        {
+          "at": "2026-12-25T10:27:19.423Z",
+          "task": "current-keep",
+          "calls": 5,
+          "prompt": 70471,
+          "cached": 66304,
+          "completion": 870,
+          "cost": 0.045442199999999995
+        },
+        {
+          "at": "2026-12-25T10:25:27.113Z",
+          "task": "current-page",
+          "calls": 5,
+          "prompt": 60103,
+          "cached": 58112,
+          "completion": 1634,
+          "cost": 0.0479166
+        },
+        {
+          "at": "2026-12-25T10:24:34.976Z",
+          "task": "current-page",
+          "calls": 5,
+          "prompt": 60103,
+          "cached": 57856,
+          "completion": 1175,
+          "cost": 0.041722800000000004
+        },
+        {
+          "at": "2026-12-25T10:23:36.982Z",
+          "task": "current-page",
+          "calls": 5,
+          "prompt": 60543,
+          "cached": 58368,
+          "completion": 1645,
+          "cost": 0.048710399999999994
+        },
+        {
+          "at": "2026-12-25T10:22:14.792Z",
+          "task": "current-annotate",
+          "calls": 3,
+          "prompt": 34830,
+          "cached": 34048,
+          "completion": 413,
+          "cost": 0.0187554
+        },
+        {
+          "at": "2026-12-25T10:21:40.817Z",
+          "task": "current-annotate",
+          "calls": 2,
+          "prompt": 23083,
+          "cached": 22528,
+          "completion": 440,
+          "cost": 0.0150234
+        },
+        {
+          "at": "2026-12-25T10:21:23.152Z",
+          "task": "current-annotate",
+          "calls": 10,
+          "prompt": 125561,
+          "cached": 110592,
+          "completion": 1894,
+          "cost": 0.10649460000000001
+        },
+        {
+          "at": "2026-12-19T13:37:59.743Z",
+          "task": "python-detach",
+          "calls": 9,
+          "prompt": 85010,
+          "cached": 73216,
+          "completion": 2232,
+          "cost": 0.09082679999999999
+        },
+        {
+          "at": "2026-12-05T08:55:36.529Z",
+          "task": "exec-detach",
+          "calls": 5,
+          "prompt": 43107,
+          "cached": 33280,
+          "completion": 3611,
+          "cost": 0.09362999999999999
+        }
+      ]
+    },
+    {
+      "model": "openrouter.minimax/minimax-m3",
+      "past": 512,
+      "rates": {
+        "input": 3e-07,
+        "output": 1.2e-06,
+        "cacheRead": 6e-08,
+        "cacheWrite": null,
+        "reasoning": null
+      },
+      "basis": "openrouter",
+      "offPeak": null,
+      "standIn": null,
+      "runs": [
+        {
+          "at": "2026-11-13T14:41:18.732Z",
+          "task": "find-out",
+          "calls": 3,
+          "prompt": 29201,
+          "cached": 10088,
+          "completion": 602,
+          "cost": 0.00706158
+        },
+        {
+          "at": "2026-11-13T14:41:07.007Z",
+          "task": "find-out",
+          "calls": 3,
+          "prompt": 29536,
+          "cached": 19072,
+          "completion": 1050,
+          "cost": 0.00554352
+        },
+        {
+          "at": "2026-11-13T14:40:40.125Z",
+          "task": "find-out",
+          "calls": 3,
+          "prompt": 29299,
+          "cached": 19067,
+          "completion": 462,
+          "cost": 0.0047680199999999996
+        },
+        {
+          "at": "2026-11-13T14:40:30.203Z",
+          "task": "find-out",
+          "calls": 5,
+          "prompt": 48798,
+          "cached": 38608,
+          "completion": 868,
+          "cost": 0.006415079999999999
+        },
+        {
+          "at": "2026-11-13T14:40:14.641Z",
+          "task": "find-out",
+          "calls": 5,
+          "prompt": 49825,
+          "cached": 39119,
+          "completion": 1108,
+          "cost": 0.00688854
+        },
+        {
+          "at": "2026-11-13T14:39:28.756Z",
+          "task": "find-out",
+          "calls": 3,
+          "prompt": 27952,
+          "cached": 17592,
+          "completion": 144,
+          "cost": 0.004336319999999999
+        },
+        {
+          "at": "2026-11-13T14:39:18.916Z",
+          "task": "find-out",
+          "calls": 2,
+          "prompt": 18011,
+          "cached": 17408,
+          "completion": 245,
+          "cost": 0.0015193799999999999
+        },
+        {
+          "at": "2026-11-13T14:38:52.459Z",
+          "task": "find-out",
+          "calls": 3,
+          "prompt": 27457,
+          "cached": 26496,
+          "completion": 305,
+          "cost": 0.00224406
+        },
+        {
+          "at": "2026-11-13T14:38:40.660Z",
+          "task": "find-out",
+          "calls": 2,
+          "prompt": 18736,
+          "cached": 9600,
+          "completion": 147,
+          "cost": 0.0034931999999999997
+        },
+        {
+          "at": "2026-11-13T14:38:31.558Z",
+          "task": "find-out",
+          "calls": 4,
+          "prompt": 40678,
+          "cached": 29696,
+          "completion": 936,
+          "cost": 0.006199559999999999
+        },
+        {
+          "at": "2026-11-13T14:38:01.072Z",
+          "task": "find-out",
+          "calls": 2,
+          "prompt": 18194,
+          "cached": 9344,
+          "completion": 165,
+          "cost": 0.00341364
+        },
+        {
+          "at": "2026-11-13T14:37:39.246Z",
+          "task": "find-out",
+          "calls": 2,
+          "prompt": 20187,
+          "cached": 10112,
+          "completion": 159,
+          "cost": 0.0038200199999999995
+        },
+        {
+          "at": "2026-11-13T14:37:26.968Z",
+          "task": "find-out",
+          "calls": 3,
+          "prompt": 30934,
+          "cached": 29824,
+          "completion": 224,
+          "cost": 0.0023912399999999998
+        },
+        {
+          "at": "2026-11-13T14:37:04.282Z",
+          "task": "find-out",
+          "calls": 3,
+          "prompt": 32420,
+          "cached": 21120,
+          "completion": 366,
+          "cost": 0.005096399999999999
+        },
+        {
+          "at": "2026-11-13T14:36:48.625Z",
+          "task": "find-out",
+          "calls": 2,
+          "prompt": 20538,
+          "cached": 19584,
+          "completion": 189,
+          "cost": 0.00168804
+        },
+        {
+          "at": "2026-11-13T14:36:26.225Z",
+          "task": "find-out",
+          "calls": 2,
+          "prompt": 20539,
+          "cached": 9728,
+          "completion": 234,
+          "cost": 0.00410778
+        },
+        {
+          "at": "2026-11-13T14:36:18.108Z",
+          "task": "find-out",
+          "calls": 3,
+          "prompt": 33423,
+          "cached": 21376,
+          "completion": 380,
+          "cost": 0.0053526599999999995
+        },
+        {
+          "at": "2026-11-13T14:36:04.669Z",
+          "task": "find-out",
+          "calls": 3,
+          "prompt": 32488,
+          "cached": 30848,
+          "completion": 385,
+          "cost": 0.00280488
+        },
+        {
+          "at": "2026-11-13T14:35:31.946Z",
+          "task": "find-out",
+          "calls": 2,
+          "prompt": 21140,
+          "cached": 19840,
+          "completion": 217,
+          "cost": 0.0018407999999999996
+        },
+        {
+          "at": "2026-11-13T14:35:19.444Z",
+          "task": "find-out",
+          "calls": 3,
+          "prompt": 31312,
+          "cached": 19840,
+          "completion": 365,
+          "cost": 0.00507
+        }
+      ]
+    }
+  ]
+}

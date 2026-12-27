@@ -103,6 +103,16 @@ const GENRES = {
             "archive-section.test.mjs",
         ],
     },
+    // The browser's tabs as the worker sees them: a tab's favicon, whether it is ready or was replaced, and the list of sends to one.
+    tab: {
+        about: "tabs as the worker sees them: favicons, readiness, a tab replaced under its id, and the list of every send by tab id",
+        files: [
+            "tab-favicons.test.mjs",
+            "tab-ready.test.mjs",
+            "tab-replaced.test.mjs",
+            "tab-send-sites.test.mjs",
+        ],
+    },
     // Reading a PDF (docs/dev/pdf.md): the page measurements and the classifier, the reader over pdf.js's legacy build and
     // the synthetic fixtures, the host over a fake worker.
     pdf: {
@@ -120,6 +130,7 @@ const GENRES = {
     view: {
         about: "the view language: what level 1 admits and refuses, level 2 against a value, the reference render against tsc's emit, the TSX type-check, LITERAL text against tsc's emit, the iteration cap, the worker's compile and ml.view from code, and the `| view:` embed that finds, checks and draws a compiled view, and the View component docs sections against the compile",
         files: [
+            "view-compile-readonly.test.mjs",
             "view-compile-worker.test.mjs",
             "view-conformance.test.mjs",
             "view-copy-trust.test.mjs",
@@ -289,6 +300,7 @@ const GENRES = {
             "task-tail-pointer.test.mjs",
             "task-turn.test.mjs",
             "task-waits.test.mjs",
+            "view-only-answers.test.mjs",
         ],
     },
     // The exports of a session (docs/dev/export.md): the Markdown and print documents, the JSON one with its schema.
