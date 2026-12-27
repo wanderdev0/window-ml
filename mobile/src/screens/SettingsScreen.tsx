@@ -93,8 +93,8 @@ export function SettingsScreen() {
                             <Text style={[s.rowText, { color: p.fg }]}>Show thinking in finished replies</Text>
                             <Text style={{ color: p.fgDim, fontSize: SIZE.small, marginTop: 2 }}>While a reply is being written, its thinking always shows.</Text>
                         </View>
-                        <Switch testID="thinking-switch" accessibilityLabel="Show thinking in finished replies" value={thinking}
-                            onValueChange={setShowThinking} trackColor={{ true: p.accent, false: p.panel2 }} />
+                        <Toggle testID="thinking-switch" accessibilityLabel="Show thinking in finished replies" value={thinking}
+                            onValueChange={setShowThinking} />
                     </View>
                 </View>
 
