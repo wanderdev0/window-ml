@@ -53,14 +53,16 @@ const PLAIN = "return document.title.length";
 // property this file holds is unchanged and still measured: the page is asked nothing (0 tries, asserted above).
 // `fs`: the worker's survey has no `ml.fs` at all (the files live in the offscreen document behind an isolated exec's
 // own channel), so it comes back `needs-page` and the leg is closed by the SCRIPT, not answered: `script-isolated`.
-// `view`: as `fs`, the worker's survey has no `ml.view`, so the SCRIPT closes the leg.
+// `view`: the worker's survey answers `ml.view.compile` itself (sw-view-exec.ts: views are compiled in the worker
+// and served to any world, never evaluated by the page), so, like `settings` and `tasks`, a script naming it is answered
+// on the worker and never needs the page: `no-page-reads`. The leg is closed by the SCRIPT too (DUTY.view "never").
 // `tasks`: the worker's own survey answers `ml.tasks.tail` (sw-run-host.ts, bound to its run through sw-ml-tasks.ts),
 // so, like `settings`, a script naming it is answered on the worker and never needs the page: `no-page-reads`. The leg is
 // closed by the SCRIPT too (DUTY.tasks "never"): `tail` is the one member a survey has, and a script naming `wait` or
 // `cancel` is refused on the worker, never handed to the page.
 // `dynamic-tools`: with the function surface on (`survey()`'s surface option), the worker's own survey puts the member
 // to the person (`asking`, src/readonly-exec/evaluator.ts), so it answers `out-of-dialect` and never needs the page.
-const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-page-reads", settings: "no-page-reads", tasks: "no-page-reads", fs: "script-isolated", view: "script-isolated", "dynamic-tools": "out-of-dialect" };
+const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-page-reads", settings: "no-page-reads", tasks: "no-page-reads", fs: "script-isolated", view: "no-page-reads", "dynamic-tools": "out-of-dialect" };
 /** What the model read for each, where the survey answered it. Only the sh gate can answer an `ml.sh` call, so the
  *  settings-off sentence (`src/sw/sw-shell.ts`) is how this row sees the call was JUDGED, not skipped. `fs` is refused
  *  by the exec's own route (`src/sw/exec-routing.ts`), whose sentence names the remedy: the same script through
@@ -69,7 +71,7 @@ const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-pag
 const ANSWERED = {
     sh: /Running programs \(ml\.sh\) is turned off in Settings/,
     fs: /reads the session's files through ml\.fs, which only an isolated world is given.*python_exec reads them at \/files/,
-    view: /compiles views through ml\.view, which only an isolated world is given/,
+    view: /^0\n\n\(An ml\.view\.compile call in this exec did not compile and made no view: unknown handle @tool:a1b2c3d\. Use return await ml\.view\.compile\(\.\.\.\) to see its answer\.\)$/,
     "dynamic-tools": /calls tools through ml\.dynamicTools, which only an isolated world is given, and none is available/,
 };
 

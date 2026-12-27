@@ -10,12 +10,14 @@
 // carries tokens), never anything about a private window, and always the moment it was read, since focus moves.
 
 import type { CurrentFocus } from "../agent/current-context";
+import { parseRoute } from "../chat/route";
 
 /** What the worker knows about the user's focus at one moment. */
 export interface FocusSnapshot {
     /** Is a browser window focused at all? False when the user is in another application. */
     browserFocused: boolean;
-    /** The active tab of the focused window, when there is one. */
+    /** The active tab of the focused window, when there is one. `url` is "" for a tab that is no page of ours and whose
+     *  address the browser withholds. */
     tab?: { tabId: number; url: string; title: string; incognito: boolean };
     /** when it was read, epoch ms */
     at: number;
@@ -40,12 +42,15 @@ function clock(ms: number): string {
     return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
-/** The session a chat page URL has open (`#s=<runtime>:<hash>`), or null. */
+/**
+ * The session a chat page URL has open: null when it shows none, undefined when the URL is not the chat page. Read with
+ * the page's own `parseRoute`, so its addresses have one grammar.
+ */
 function chatPageSession(url: string, chatPageUrl: string): { runtime: string; hash: string } | null | undefined {
-    if (!url.startsWith(chatPageUrl)) return undefined;   // not the chat page at all
-    const m = /[#&]s=([^&]+)/.exec(url.slice(chatPageUrl.length));
-    if (!m) return null;
-    const key = decodeURIComponent(m[1]);
+    const [page, ...rest] = url.split("#");
+    if (page !== chatPageUrl) return undefined;
+    let key: string;
+    try { key = parseRoute(`#${rest.join("#")}`).session ?? ""; } catch { return null; }   // a broken escape names no session
     const at = key.lastIndexOf(":");
     return at > 0 ? { runtime: key.slice(0, at), hash: key.slice(at + 1) } : null;
 }

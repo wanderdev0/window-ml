@@ -9,7 +9,7 @@ import { Node } from "./parser";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, tasksAsks, VARS_READONLY_METHODS, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
+import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
 import { PrintSwap, abridgeRow, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -1329,6 +1329,8 @@ export class Evaluator {
             // `ml.vars` — the run's kept values, with its OWN allowlist (VARS_READONLY_METHODS), by identity too. Its `set` and
             // `delete` change the script's buffer in the worker, so the rules for writing into a container do not apply.
             const onVars = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).vars;
+            // `ml.view` — compiling a view, with its OWN allowlist (VIEW_READONLY_METHODS: compile), by identity too.
+            const onView = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).view;
             // THE CURATED FACADES FIRST, where absence is a REFUSAL rather than a typo. `ml` holds only the
             // read-only API, and `ml.answer` only its four curate methods — the real `window.ml` has
             // `setModel`/`chat`/`pythonExec`, so a missing name here means "the dialect withheld it", which
@@ -1350,6 +1352,8 @@ export class Evaluator {
                 if (!TASKS_READONLY_METHODS.has(key)) throw tasksAsks(key);
             } else if (onVars) {
                 if (!VARS_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.vars.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.vars.${key}` });
+            } else if (onView) {
+                if (!VIEW_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.view.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.view.${key}` });
             } else if (!methodAllowed(obj, key, this.isTokenList)) {
                 // WHICH KIND OF "no" IS THIS? The distinction decides whether a human gets interrupted.
                 //
@@ -1417,10 +1421,10 @@ export class Evaluator {
             const kind = kindOf(obj, this.isTokenList);
             this.convertingArgsAreData(kind, key, args);
             this.regexIsOurs(kind, obj, key, args);
-            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onVars ? "vars" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
+            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onVars ? "vars" : onView ? "view" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
             // The cell's meter (CELL_FACTS.md): from the preflight to the copy's charge every step is this call's, but a callback's.
-            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onVars ? `ml.vars.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
-            if (row !== null && (onMl || onSh || onTasks || onVars)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : onVars ? `vars.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
+            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onVars ? `ml.vars.${key}` : onView ? `ml.view.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
+            if (row !== null && (onMl || onSh || onTasks || onVars || onView)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : onVars ? `vars.${key}` : onView ? `view.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
             const chargedBefore = this.chargeTo;
             if (row !== null) this.chargeTo = row;
             let out: unknown;

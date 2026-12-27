@@ -170,6 +170,16 @@ export const TASK_TAIL_STEPS = 30_000;
 /** What one `ml.vars` call costs read-only code besides the size of its value: each reads the run's names from the store and
  *  the session's secrets, whose time no step counts. {@link STEP_BUDGET} divided by it is the most one script makes. */
 export const VARS_CALL_STEPS = 5_000;
+/** What one `ml.view.compile` costs read-only code, charged before it runs: this many steps a character of its template, and
+ *  the value it binds at {@link HOST_CHARS_PER_STEP}. A compile's work grows with both, inside one host call no step counts.
+ *  Measured (Node 24, M-series laptop): the slowest template of 8,000 characters over the largest values took 91 ms, about
+ *  290,000 steps' time at 3.2M steps a second, so 40 a character covers it. */
+export const VIEW_STEPS_PER_TEMPLATE_CHAR = 40;
+/** The steps of a compile whatever its size: resolving the handle and reading the session's registered forms. */
+export const VIEW_COMPILE_STEPS = 500;
+/** The most `ml.view.compile` calls one survey makes, refused ones counted: what an approved exec may send the worker
+ *  (`ISO_ASK_MAX`, sw/iso-channel.ts). Past it the script is put to the person whole, never answered in part. */
+export const VIEW_SURVEY_CALLS = 256;
 
 /** A fixed-slice read (`charAt`, `slice`, `startsWith`) is O(1) on a flat string, so a receiver up to this long is not
  *  charged. A longer one may be a rope that the read flattens, so it pays {@link HOST_SCAN_CHARS_PER_STEP}: an indexed

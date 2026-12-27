@@ -7,7 +7,7 @@
 // walks the whitelists to fail for a name in neither or in both. A name in neither is not marked: a write to its result
 // is put to the person.
 //
-// Six kinds here are not receivers of `kindOf`: `ml`, `answer`, `sh`, `vars` and `effects` are the facades, told by identity,
+// Nine kinds here are not receivers of `kindOf`: `ml`, `answer`, `sh`, `tasks`, `vars`, `view` and `effects` are the facades, told by identity,
 // `new` is the constructors and `call` the bare roots.
 
 /** Whether one admitted call built what it returned: always, or judged from its arguments and its result. */
@@ -84,6 +84,7 @@ export const KEEPS_MARK: Readonly<Record<string, Readonly<Record<string, string>
     sh: kept("a promise of the worker's answer", "run", "read"),
     tasks: kept("a promise of the worker's answer", "tail"),
     vars: kept("a promise of nothing", "set", "delete"),
+    view: kept("a promise of the worker's answer", "compile"),
     effects: kept(PRIMITIVE, "has", "uses"),
     call: keeps(kept(PRIMITIVE, "String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite"), kept(NODE, "getComputedStyle"),
         kept("a new array, left unmarked: `[]` and `new Array(n)` are the forms a script writes to", "Array")),
