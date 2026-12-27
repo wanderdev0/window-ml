@@ -962,8 +962,9 @@ Where Node's own answer differs by operating system, `ml.fs` gives Linux's, the 
 programs see (2026-12-07): a positional `handle.write` on a handle opened with `a` appends, and a new name with a
 trailing slash is `EISDIR`. Those rows assert Linux's answer and compare with Node only on Linux
 (`tests/ml-fs-writes.test.mjs`).
-Where Node versions differ on whether an error carries `path`, `ml.fs` carries it: EISDIR from `readFile` of a directory
-names the path, which Node 26.15.1 leaves out. The row asserts `ml.fs`'s own path and compares the rest with Node.
+Where Node versions differ on whether an error names its path, `ml.fs` names it, in `path` and in the message: EISDIR
+from `readFile` of a directory does, and Node 26.15.1 leaves both out. The row asserts `ml.fs`'s own path and message and
+compares the rest with Node.
 
 **Python is not this API.** Python gets the mount and its own `open` and `os`; nobody builds an `ml.fs` binding there.
 
