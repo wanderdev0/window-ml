@@ -5,6 +5,7 @@
     --fs: 12px;   /* base content font-size; the settings panel overrides it inline for scaling */
     /* THE code font stack, whole. Chromium does not resolve `ui-monospace`, so a shorter one ends at its own default. */
     --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+    --hljs-bg: #282c34;   /* the default code theme's surface (atom-one), for what has to match it */
     --bg: #1e1f24; --panel: #27272a; --panel-2: #3f3f46; --panel-2-hover: #52525b;
     --user-bg: #141519;   /* your messages: SUNKEN below --bg so they stand out (Claude-Code inset look) */
     --border: #3f3f46; --fg: #e4e4e7; --fg-dim: #a1a1aa; --fg-faint: #71717a;
@@ -32,6 +33,7 @@
 }
 :root[data-theme="light"] {
     color-scheme: light;
+    --hljs-bg: #fafafa;
     --bg: #ffffff; --panel: #f4f4f5; --panel-2: #e4e4e7; --panel-2-hover: #d4d4d8;
     --user-bg: #eceef1;   /* your messages: a touch darker than the white canvas so they stand out */
     --border: #d4d4d8; --fg: #18181b; --fg-dim: #52525b; --fg-faint: #a1a1aa;
@@ -61,6 +63,21 @@ html[data-unhosted] body { visibility: hidden !important; }
 .view::-webkit-scrollbar-track { background: transparent; }
 .view::-webkit-scrollbar-thumb { background: var(--panel-2); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
 .view::-webkit-scrollbar-thumb:hover { background: var(--panel-2-hover); background-clip: padding-box; }
+
+/* EVERY SCROLLING BOX INSIDE A VIEW OR A DIALOG draws the same bar: no track, so the box's own background reaches its
+   edge, and a thin thumb held 2px inside it. `:where()` adds no specificity, so a box that hides its bar or sizes its
+   own still does, and `.view`'s bar is the rule above. Mouse only: a touch screen keeps its overlay bars. */
+@media (hover: hover) and (pointer: fine) {
+    :where(.view, .chat-dialog) ::-webkit-scrollbar { width: 10px; height: 10px; }
+    :where(.view, .chat-dialog) ::-webkit-scrollbar-track, :where(.view, .chat-dialog) ::-webkit-scrollbar-corner { background: transparent; }
+    /* A mix of the faint text colour, which shows on the panel's greys and on a code theme's surface alike. */
+    :where(.view, .chat-dialog) ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--fg-faint) 55%, transparent); background-clip: padding-box; border: 2px solid transparent; border-radius: 6px; }
+    :where(.view, .chat-dialog) ::-webkit-scrollbar-thumb:hover { background: var(--fg-faint); background-clip: padding-box; }
+    /* Chrome ignores the rules above once `scrollbar-width` or `scrollbar-color` is set, so these are for other engines. */
+    @supports not selector(::-webkit-scrollbar) { :where(.view, .chat-dialog) * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--fg-faint) 55%, transparent) transparent; } }
+    /* A capped pane keeps the bar's room whether or not it scrolls yet, so output growing past the cap moves no text. */
+    .r-outscroll, .r-df-scroll, .task-out, .live-scroll, .live-call .astep-body, .task-ask-excerpt .code { scrollbar-gutter: stable; }
+}
 
 /* ------------------------------- app shell ------------------------------ */
 body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -apple-system, sans-serif; }
@@ -2270,6 +2287,16 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
    stops drawing a second one. */
 .io-raw > .r-outcell { background: var(--code-bg, var(--bg)); border: 1px solid var(--border); border-radius: 5px; }
 .io-raw > .r-outcell > .r-outscroll > .code { background: none; border: none; border-radius: 0; }
+/* The same for a code block or a tree in any capped cell: its scrollbar is drawn by `.r-outscroll`, outside the block, so
+   the block's surface and edge are the cell's and the bar sits inside them. `--hljs-bg` is what the default highlighter
+   theme paints on `code.hljs`; a chosen theme sets `--code-bg`. A filled cell has its pane's surface already. */
+.r-outcell:not(.fill):has(> .r-outscroll > .code) { background: var(--code-bg, var(--hljs-bg)); border: 1px solid var(--border); border-radius: 5px; }
+.r-outcell:not(.fill):has(> .r-outscroll > .jt-value) { background: var(--code-bg, var(--bg)); border: 1px solid var(--border); border-radius: 5px; }
+.r-outcell:not(.fill) > .r-outscroll { border-radius: inherit; }
+.r-outcell:not(.fill) > .r-outscroll > :is(.code, .jt-value) { border: none; border-radius: 0; }
+.io-raw > .r-outcell:not(.fill):has(> .r-outscroll > .code) { background: var(--code-bg, var(--hljs-bg)); }
+/* A tall excerpt scrolls the `pre` itself: its surface is the highlighter's, so the bar's column matches the text's. */
+.task-ask-excerpt .code { --code-surface: var(--code-bg, var(--hljs-bg)); }
 /* A cell that takes its height from what CONTAINS it instead of from the cap — the bench's output pane,
    where the divider you dragged already said how much room you wanted, and a capped box would leave dead
    space under it that reads as output having been cut off. */
