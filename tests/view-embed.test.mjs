@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 const { splitAnswer, tokenIdsIn, answerWithoutShown } = await import("../src/pointers/answer-tokens.ts");
 const { toolToken } = await import("../src/util.ts");
 const { viewId } = await import("../src/view/view-id.ts");
-const { findViewRecord, drawViewEmbed, viewNotInSession, viewPastCap, VIEW_WHY_MAX_CHARS } = await import("../src/view/view-embed.ts");
+const { findViewRecord, ownViews, drawViewEmbed, viewNotInSession, viewPastCap, VIEW_WHY_MAX_CHARS } = await import("../src/view/view-embed.ts");
 const { VIEW_EMBEDS_PER_ANSWER } = await import("../src/view/view-node.ts");
 const { withoutPageCuts, withoutPageWhy } = await import("../src/event-admission.ts");
 const V = { cls: "verbatim" };   // a direct tool call's output: these rows are about the draw, not the class
@@ -134,6 +134,39 @@ test("BARE: inside a code span, a fence or a link's text the form is being menti
     const v = hex(record(COMPILE_STEP));
     for (const md of ["`![x](@view:" + v + ")`", "```\n![x](@view:" + v + ")\n```", `[see ![x](@view:${v}) here](https://example.com)`, `[![x](@view:${v})](https://example.com)`])
         assert.ok(splitAnswer(md).every((s) => s.kind === "prose"), md);
+});
+
+// --- two spellings read as the bare form only for a view of this session: `view:<ref>` and `@tool:<view id>` ---
+
+const outputSteps = (...recs) => [{ seq: HANDLE_STEP, step: 1, token: H }, { seq: COMPILE_STEP, step: 2, views: recs }];
+const tokensOf = (md, isView) => splitAnswer(md, undefined, undefined, isView).filter((s) => s.kind === "token");
+
+test("OWN VIEW: `view:<name>`, `view:<id>` and `@tool:<view id>` are the bare embed of a view this session has", () => {
+    const r = { ...record(COMPILE_STEP), name: "hotels" }, v = hex(r), isView = ownViews(outputSteps(r), RUN);
+    for (const [md, ref] of [["![h](view:hotels)", "hotels"], [`![h](view:${v})`, v], [`![h](@tool:${v})`, v], [`![h](@tool:${v}:out)`, v]])
+        assert.deepEqual(tokensOf(md, isView), [{ kind: "token", embed: true, label: "h", id: "", slot: "out", view: ref, bare: true }], md);
+    // The output's own id is still the output.
+    assert.deepEqual(tokensOf(`![h](@tool:${H})`, isView).map((t) => [t.id, t.view]), [[H, undefined]]);
+});
+
+test("OWN VIEW: without a view of this session by that name or id, each spelling is what it was", () => {
+    const r = { ...record(COMPILE_STEP), name: "hotels" }, v = hex(r);
+    const theirs = hex({ view: viewId({ runHash: "ffffffff", seq: COMPILE_STEP, n: 0 }, TPL, `@tool:${H}`) });
+    const gates = { "no gate": undefined, "no views": ownViews(outputSteps(), RUN), "another run": ownViews(outputSteps(r), "ffffffff"), "compiled after the message": ownViews(outputSteps(r), RUN, 1) };
+    for (const [why, isView] of Object.entries(gates)) assert.deepEqual(tokensOf("![h](view:hotels)", isView), [], why);
+    const own = ownViews(outputSteps(r), RUN);
+    for (const md of ["![h](view:other)", `![h](view:${theirs})`, "![h](view:)"]) assert.deepEqual(tokensOf(md, own), [], md);
+    assert.deepEqual(tokensOf(`![h](@tool:${theirs})`, own).map((t) => [t.id, t.bare]), [[theirs, undefined]], "an unknown id stays an unresolved output");
+    // An output that has the id is the output, whatever view has it too.
+    assert.deepEqual(tokensOf(`![h](@tool:${v})`, ownViews([...outputSteps(r), { seq: 9, token: v }], RUN)).map((t) => [t.id, t.bare]), [[v, undefined]]);
+});
+
+test("OWN VIEW: only an embed with nothing after the reference: a link, `:in`, a cast, a second view, prose, code and a mention are not read so", () => {
+    const r = { ...record(COMPILE_STEP), name: "hotels" }, v = hex(r), isView = ownViews(outputSteps(r), RUN);
+    const forms = ["[h](view:hotels)", "![h](view:hotels:out)", "![h](view:hotels | raw)", "![h](VIEW:hotels)", "view:hotels", "(view:hotels)", "`![h](view:hotels)`", "```\n![h](view:hotels)\n```",
+        "[see ![h](view:hotels) here](https://example.com)", `[h](@tool:${v})`, `![h](@tool:${v}:in)`, `![h](@tool:${v} | raw)`, `![h](@tool:${v} | view:hotels)`, "`![h](@tool:" + v + ")`"];
+    for (const md of forms) assert.ok(tokensOf(md, isView).every((t) => !t.bare), md);
+    assert.equal(tokenIdsIn("![h](view:hotels)").size, 0, "it names no output");
 });
 
 // --- finding the view: the step's record, and only when the id is what it mints ---
@@ -390,6 +423,16 @@ test("the Markdown export draws a bare `@view:` embed as the output its record n
     assert.match(md, /Ambra/, "the record's output is exported");
     assert.ok(md.includes(`⟨${viewNotInSession(forged)}⟩`), "the forged id is named as not in this session");
     assert.ok(!md.includes("⟨unresolved @tool:⟩"), "no empty unresolved citation");
+    // The other two spellings of a view of this session export the same.
+    const named = [steps[0], { ...steps[1], views: [{ ...r, name: "hotels" }] }];
+    for (const ref of ["view:hotels", `@tool:${hex(r)}`]) {
+        const out = serializeSession({ ...base, steps: named, summary: `Here:\n\n![h](${ref})` }).md;
+        assert.match(out.slice(out.indexOf("Here:")), /Ambra/, ref);
+        assert.ok(!out.includes("⟨unresolved"), ref);
+        // The Result section under the answer reads them too.
+        const under = serializeSession({ ...base, steps: named, summary: "Done.", answer: `![h](${ref})` }).md;
+        assert.match(under.split(/^#+ Result$/m)[1] ?? "", /Ambra/, `Result: ${ref}`);
+    }
     // A session keyed `runtime:hash`: the record is found under the run's own hash, the part after the last colon.
     const prefixed = serializeSession({ ...base, hash: `local:${RUN}`, steps, summary: `Here:\n\n![h](@view:${hex(r)})` }).md;
     assert.match(prefixed, /Ambra/, "the record's output is exported under a prefixed session key");
