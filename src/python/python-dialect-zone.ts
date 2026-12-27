@@ -3,6 +3,8 @@
 /** The areas an `Area/Name` text starts with: the tz database's own continents, oceans and countries. */
 export const ZONE_AREAS = ["Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic", "Australia", "Brazil", "Canada", "Chile",
     "Etc", "Europe", "Indian", "Mexico", "Pacific", "US"] as const;
+/** The folders inside an area: only under these does a name have a third part (`America/Argentina/Salta`). */
+export const ZONE_FOLDERS = ["America/Argentina", "America/Indiana", "America/Kentucky", "America/North_Dakota"] as const;
 /** The longest zone text read inside. The longest name in the tz database has 32 characters. */
 export const ZONE_TEXT_MAX = 64;
 
@@ -16,11 +18,11 @@ export const ZONE_TEXT_MAX = 64;
  */
 export const ZONE_SETUP = /* python */ `
 def _ml_zone_judge(restricted):
-    # guards: A dtype text may name a zone as a fixed offset or an \`Area/Name\` text; any other asks.
+    # guards: A dtype text may name a zone as a fixed offset or an \`Area/Name\` text, with a further \`/Name\` only where the zone data has one; any other asks.
     import inspect, re, sys
     _full = re.compile
     _offset = r"(?:UTC|utc|GMT|(?:UTC)?[+-][0-9]{2}:?[0-9]{2})"
-    _named = r"(?:${ZONE_AREAS.join("|")})(?:/[A-Za-z][A-Za-z0-9_+-]*){1,2}"
+    _named = r"(?:${[...ZONE_FOLDERS, ...ZONE_AREAS].join("|")})/[A-Za-z][A-Za-z0-9_+-]*"
     _zone_re = _full(_offset + "|" + _named, re.ASCII)
     _unit = r"(?:s|ms|us|ns)"
     _stamp_re = _full(r"(?:datetime64|M8)\\[" + _unit + r", ([^,\\[\\]]+)\\]", re.ASCII)

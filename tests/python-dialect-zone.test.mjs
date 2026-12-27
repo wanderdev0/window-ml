@@ -1,4 +1,4 @@
-// python-dialect-zone.test.mjs — a dtype text may name a zone as a fixed offset or an `Area/Name` text; any other asks.
+// python-dialect-zone.test.mjs — a dtype text may name a zone as a fixed offset or an `Area/Name` text, with a further `/Name` only where the zone data has one; any other asks.
 //
 // The rule is python-dialect-zone.ts. These rows run cells on the shipped core, as python-dialect-buffer-args and
 // python-read-csv-inside do, each in a fresh namespace. Self-SKIPS without the fork core in dist/pyodide. Genre: python.
@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { startPackages } from "../src/python/python-env.ts";
 import { wrapUserSetup, wrapUserScript, LOADERS_INSTALL } from "../src/python/python-runtime.ts";
 import { dialectSetup } from "../src/python/python-dialect-run.ts";
-import { ZONE_AREAS, ZONE_TEXT_MAX } from "../src/python/python-dialect-zone.ts";
+import { ZONE_AREAS, ZONE_FOLDERS, ZONE_TEXT_MAX } from "../src/python/python-dialect-zone.ts";
 
 const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
 const DATA_DIR = path.resolve(import.meta.dirname, "../notebooks/python-dialect/data");
@@ -420,13 +420,28 @@ test("the zone function: what it accepts and what it refuses", T, (t) => {
     if (skip) return t.skip(skip);
     const long = (n) => "Europe/" + "a".repeat(n - "Europe/".length);
     for (const s of ["UTC", "utc", "GMT", "+09:00", "-0330", "UTC+05:00", "Etc/GMT+5", "Etc/UTC", "America/Argentina/Buenos_Aires",
-        "America/Port-au-Prince", long(ZONE_TEXT_MAX), ...ZONE_AREAS.map((a) => `${a}/Town`)]) {
+        "America/Port-au-Prince", long(ZONE_TEXT_MAX), ...[...ZONE_AREAS, ...ZONE_FOLDERS].map((a) => `${a}/Town`)]) {
         assert.strictEqual(zone(s), true, s);
     }
-    for (const s of ["", "EST", "Japan", "Europe", "Europe/", "/Europe/Paris", "Europe//Paris", "Europe/../Paris", "Europe/Paris/a/b",
+    for (const s of ["", "EST", "Japan", "Europe", "Europe/", "/Europe/Paris", "Europe//Paris", "Europe/../Paris", "Europe/Paris/a/b", "Europe/Paris/x",
+        "America/New_York/x", "America/a/b", "America/Argentina/Salta/x", "Asia/Argentina/Salta",
         "europe/Paris", "Other/Name", " UTC", "UTC ", "UTC\n", "Europe/Paris\n", "Europe/Par\u0000is", "Europe/P\u00e4ris", "+9", "+09:00:00",
-        "local", "dateutil/x", long(ZONE_TEXT_MAX + 1)]) {
+        "local", "Other/x/y", long(ZONE_TEXT_MAX + 1)]) {
         assert.strictEqual(zone(s), false, JSON.stringify(s));
+    }
+});
+
+test("a zone text with a part that is no plain name asks, in each of the three positions", T, (t) => {
+    if (skip) return t.skip(skip);
+    const parts = ["America", "Argentina", "Salta"];
+    assert.strictEqual(zone(parts.join("/")), true);
+    for (const odd of ["", ".", "..", ".Salta", "~", "/Salta", "Salta/", "a\\b", "\\Salta", "Salta\u0000", "\u0000", "C:", "C:Salta", "file:", "file:Salta", " Salta", "Salta ", "Sal.ta", "%2e%2e"]) {
+        for (let i = 0; i < 3; i++) {
+            for (const n of [i + 1, 3]) {
+                const text = parts.slice(0, n).map((p, k) => (k === i ? odd : p)).join("/");
+                assert.strictEqual(zone(text), false, JSON.stringify(text));
+            }
+        }
     }
 });
 
@@ -437,19 +452,21 @@ test("every Area/Name zone this Node knows, under a listed area, is accepted", T
     assert.deepStrictEqual(names.filter((n) => !zone(n)), []);
 });
 
-test("ZONE_AREAS is the zone data's top-level directories", T, (t) => {
+test("ZONE_AREAS and ZONE_FOLDERS are the zone data's directories", T, (t) => {
     if (skip) return t.skip(skip);
     const wheel = fs.existsSync(WHEEL_DIR) ? fs.readdirSync(WHEEL_DIR).find((f) => /^tzdata-.*\.whl$/.test(f)) : null;
     if (!wheel) return t.skip("no tzdata wheel in pyodide-wheels: the zone data is not shipped here yet");
     py.FS.writeFile("/tmp/tzdata.whl", fs.readFileSync(path.join(WHEEL_DIR, wheel)));
     const dirs = py.runPython(`
 import json, zipfile
-_dirs = set()
+_dirs, _deeper = set(), set()
 for _n in zipfile.ZipFile("/tmp/tzdata.whl").namelist():
     _p = _n.split("/")
     if len(_p) > 3 and _p[:2] == ["tzdata", "zoneinfo"] and not _p[-1].endswith((".py", ".pyc")):
         _dirs.add(_p[2])
-json.dumps(sorted(_dirs))
+        if len(_p) > 4:
+            _deeper.add("/".join(_p[2:-1]))
+json.dumps([sorted(_dirs), sorted(_deeper)])
 `);
-    assert.deepStrictEqual(JSON.parse(String(dirs)), [...ZONE_AREAS].sort());
+    assert.deepStrictEqual(JSON.parse(String(dirs)), [[...ZONE_AREAS].sort(), [...ZONE_FOLDERS].sort()]);
 });

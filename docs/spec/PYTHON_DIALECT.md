@@ -101,7 +101,7 @@ list of CVEs look the way they do:
    never compiles a string, in Python as in JavaScript. If the corpus shows `query` common enough to matter, the
    later answer is a parser of our own over a closed grammar of comparisons on column names, as `ml.pipe` has, never
    pandas' engine.
-   A dtype text may name a zone as a fixed offset or an `Area/Name` text; any other asks.
+   A dtype text may name a zone as a fixed offset or an `Area/Name` text, with a further `/Name` only where the zone data has one; any other asks.
    `EST` and `Japan` ask; write `America/New_York` or `+09:00`.
    (b) An unlifted builtin that looks a method up by name (`sorted` reaching `list.sort` on the list it
    just built) is judged by the SAME kind tables as user code, no separate list of internal names: the list is owned,
