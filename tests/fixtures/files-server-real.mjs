@@ -33,10 +33,12 @@ const store = {
     },
 };
 const reader = new RangedReader({
-    source: { attached: async () => [], blob: async () => { throw new Error("no attachments here"); }, secretForms: async () => workerData?.forms ?? [], deleted: async () => workerData?.deleted ?? [] },
+    source: { attached: async () => workerData?.attached ?? [], blob: async () => { throw new Error("no attachments here"); }, secretForms: async () => workerData?.forms ?? [], deleted: async () => workerData?.deleted ?? [] },
     agent: store,
     quotaBytes: async () => workerData?.quotaBytes ?? 1 << 30,
     onLost: (rec) => lost.push(rec),
+    // A run's delete of an attached file: refused with the given sentence, or the file goes.
+    ...(workerData?.refuseDelete ? { runDelete: async (_s, path) => (path.endsWith("/keep.csv") ? { fail: "forbidden", message: workerData.refuseDelete } : { ok: true }) } : {}),
     hidden: async (s, p) => (hideEntries ? hideRule.rule(s, p) : false),
     hiddenAt: async (s) => (hideEntries ? hideRule.at(s) : () => false),
 });
