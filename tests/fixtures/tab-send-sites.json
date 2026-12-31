@@ -56,6 +56,7 @@
     {"file":"src/sw/sw-debug.ts","in":"resetDebug","send":"port of devtoolsPorts","kind":"to the DevTools panel","count":1},
     {"file":"src/sw/sw-exec-task.ts","in":"armExecTask>send","send":"chrome.debugger.sendCommand","kind":"debugger command","count":1},
     {"file":"src/sw/sw-exec-task.ts","in":"leaseExec>detach","send":"armExecTask","kind":["debugger attach","debugger command"],"count":1},
+    {"file":"src/sw/sw-exec-task.ts","in":"leaseExec>stopAttached","send":"armExecTask","kind":["debugger attach","debugger command"],"count":1},
     {"file":"src/sw/sw-fetch.ts","in":"emulateForeground","send":"chrome.debugger.sendCommand","kind":"debugger command","count":2},
     {"file":"src/sw/sw-fetch.ts","in":"fetchRenderedContent","send":"chrome.scripting.executeScript","kind":"run code in the page","count":1},
     {"file":"src/sw/sw-fetch.ts","in":"settleRender","send":"chrome.scripting.executeScript","kind":"run code in the page","count":2},
