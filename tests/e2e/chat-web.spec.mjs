@@ -4461,8 +4461,10 @@ test("the calm page draws no token totals under the composer and keeps the gauge
         const foot = async (page) => {
             await expect(page.locator(".composer-foot .usage-gauge")).toBeVisible();
             return page.locator(".composer-foot").evaluate((f) => {
-                const g = f.querySelector(".usage-gauge").getBoundingClientRect(), r = f.getBoundingClientRect();
-                return { height: r.height, gap: Math.round(r.right - g.right) };
+                const g = f.querySelector(".usage-gauge").getBoundingClientRect(), box = f.parentElement.querySelector(".composer-row").getBoundingClientRect();
+                // What the line is taller than the tallest thing still on it (14 px is its min-height): empty height.
+                const tallest = Math.max(14, ...[...f.children].map((c) => c.getBoundingClientRect().height));
+                return { spare: Math.round(f.getBoundingClientRect().height - tallest), gap: Math.round(box.right - g.right) };
             });
         };
         const dev = await open(viewport, at, { "view.calm": false });
@@ -4473,10 +4475,10 @@ test("the calm page draws no token totals under the composer and keeps the gauge
         await dev.page.close();
 
         const { page, errors } = await open(viewport, at);
-        const after = await foot(page);
         await expect(page.locator(".composer-foot .run-stats")).toHaveCount(0);
-        expect(after.gap, "the gauge stays at the right end of the line").toBe(before.gap);
-        expect(after.height, "the line takes no more height than it did").toBeLessThanOrEqual(before.height);
+        // Polled: the calm page's gauge slides in from the right (`chat-foot-from-right`), and each read takes both edges at once.
+        await expect.poll(async () => (await foot(page)).gap, { message: "the gauge ends where it did against the message box" }).toBe(before.gap);
+        expect((await foot(page)).spare, "the line holds no empty height").toBe(0);
         await page.getByRole("button", { name: "Session options" }).click();
         await page.getByRole("menuitem", { name: /^Summary/ }).click();
         await expect(page.locator('.sum-line[data-field="tokens"] dd')).toHaveText(`${inn} in, ${out} out`);
