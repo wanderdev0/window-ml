@@ -96,6 +96,8 @@ import { hostPageTools, promptWithPageTools } from "./page-tool-route";
 import { answerCuts } from "./page-tool-text";
 import { noCurrentText } from "../ml/ml-member-tools";
 import { readsCurrent, endWithheld, withholdEnds, workerTellsEnds, pageToolsDropOf, onSessionRelease, WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
+import { openTally } from "./subcall-tally";
+import { lateSpend } from "./sw-late-spend";
 import { historiesWritten, ingestSessionEvent, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer, sessionsLoaded } from "./sw-sessions";
 import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
@@ -120,7 +122,7 @@ import { EMPTY_TEXT } from "../tools/tool-answer";
 import { GATED_BUILTINS, pageRealm } from "../tools/tool-registry";
 import { runJsCell, endJsRun } from "./sw-js-run";
 import { formatReadonlyExec } from "../agent/approval";
-import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
+import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, missingInSandbox, namesPage, noTabExecMissing, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { navigateFromNoTab, NO_TAB_RELATIVE, noTabNavRender, noTabNavTarget } from "./no-tab-nav";
 import { checkVerifyRequest, verifyAsked, verifyVerb, withoutPageVision, workerVerify, VERIFY_REFUSED, VERIFY_WITHHELD, type VerifyOutcome, type WorkerVerify } from "./worker-verify";
@@ -139,6 +141,7 @@ import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
 import { coveredNow, PRIVACY_REFUSAL, PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
 import { runCovered } from "./run-covered";
+import { keptAskValues } from "./sw-ask-values";
 import { changeJsNames, jsNameCopies, jsNamesKey, jsNames } from "./sw-js-names";
 import { touchJsNames, usingJsNames } from "./sw-js-idle";
 import { scriptNames, type ScriptNames } from "./js-names";
@@ -232,7 +235,7 @@ sendUnhostedTaskAsksTo((runId, ev) => {
  */
 function hostRunTaskAsks(runId: string, o: { routing: "ui" | "both" | "external"; unattended: boolean; tabId: number; origin?: string; crossPage: boolean; byWorker: () => boolean }): void {
     taskAskHosts.set(runId, hostTaskAsks({
-        runId, routing: o.routing, unattended: o.unattended, keep: forStored,
+        runId, routing: o.routing, unattended: o.unattended, keep: forStored, values: (sent) => keptAskValues(runId, bgRuns.get(runId)?.tabId ?? o.tabId, sent),
         emit: (ev, live) => {
             const tabId = bgRuns.get(runId)?.tabId ?? o.tabId;
             const event = { ...ev, id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 } };
@@ -745,32 +748,14 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     // + the UI "+N sub" chip on the background path, matching the page loop. CUMULATIVE across the session:
     // seeded from the resumed run's stored tally (a per-turn reset would make chat_metadata report "none"
     // on a turn that hadn't yet made a sub-call, even after prior turns spent thousands), persisted below.
-    const subTally = { prompt: priorSub?.prompt || 0, completion: priorSub?.completion || 0, calls: priorSub?.calls || 0 };
-    // Per-vision-model breakdown of the tally (chat_metadata "which model cost what"), seeded from the
-    // resumed run's stored breakdown and merged from each delegated tool's byModel delta. A Map for O(1)
-    // merge; snapSub() flattens it to a plain SubcallUsage for events/storage (deep — no shared refs).
-    const subByModel = new Map<string, { prompt: number; completion: number; calls: number }>();
-    for (const bm of priorSub?.byModel || []) subByModel.set(bm.model, { prompt: bm.prompt, completion: bm.completion, calls: bm.calls });
-    // Each sub-call itself (with what spend reads: raw usage, prices, electricity), appended from each delta.
-    const subCalls: import("../contract").SubcallRecord[] = (priorSub?.calls_ || []).map((c) => ({ ...c }));
-    const addSub = (s: import("../contract").SubcallUsage | undefined): void => {
-        if (!s || !s.calls) return;
-        subTally.prompt += s.prompt; subTally.completion += s.completion; subTally.calls += s.calls;
-        for (const bm of s.byModel || []) {
-            const cur = subByModel.get(bm.model) || { prompt: 0, completion: 0, calls: 0 };
-            cur.prompt += bm.prompt; cur.completion += bm.completion; cur.calls += bm.calls; subByModel.set(bm.model, cur);
-        }
-        for (const c of s.calls_ || []) subCalls.push({ ...c });
-    };
+    // A spend no step reports counts too (a detached call's, or one that comes after the turn has ended): in the run's live
+    // turn, else in the held and the stored run
+    // (`lateSpend`).
+    const subTally = openTally(runId, priorSub, (spent, total) => lateSpend(runId, tabId, spent, total));
+    const addSub = subTally.add, snapSub = subTally.snap;
     // Serialized visuals of `answer`-designated elements (data URLs), accumulated from each delegated
     // answer envelope → attached to the run's result + agent-result for the HUD completion card.
     const runAnswerMedia: import("../contract").AnswerMedia[] = [];
-    // Flatten the tally to a serializable SubcallUsage (fresh objects → safe to store/emit repeatedly).
-    const snapSub = (): import("../contract").SubcallUsage => ({
-        ...subTally,
-        ...(subByModel.size ? { byModel: [...subByModel.entries()].map(([model, u]) => ({ model, ...u })) } : {}),
-        ...(subCalls.length ? { calls_: subCalls.map((c) => ({ ...c })) } : {}),
-    });
     // Every tool send that names a tool goes through here. A run the worker built (sw-run-start.ts) runs its REMOTE tools
     // and the builtins that never read the page itself (sw-local-tools.ts, worker-tools.ts); everything else, and every
     // run a page built, goes to the page as before.
@@ -923,7 +908,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     /** Whether this run offers a tool: the hints in its results name only what it has (survey-hints.ts). */
     const offered = (name: string): boolean => p.tools.some((t) => t?.name === name);
     const verifyHere = async (doc: string | null | undefined, req: WorkerVerify, verb: string): Promise<VerifyOutcome> =>
-        workerVerify(runId, tabId, doc, req, verb, { ...await visionFacts(), hasTool: offered }, tabUrlNow, { stopped: turnStopped });
+        workerVerify(runId, tabId, doc, req, verb, { ...await visionFacts(), hasTool: offered }, tabUrlNow, { stopped: turnStopped, late: subTally.addLate });
     /** Whether a script names `ml.dynamicTools` in a run that has it: one the worker built with the function surface on,
      *  while the setting is still on (docs/spec/FUNCTION_SURFACE.md, "The setting"). The one test behind the exec's
      *  route, what its world binds and the read-only survey. A setting that cannot be read counts as on here: the script
@@ -1081,8 +1066,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 const doc = pages ? null : await topDocument(tabId);
                 const vision = await visionFacts();
                 return payload.name === "look"
-                    ? workerLook(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped })
-                    : workerLocate(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped });
+                    ? workerLook(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped, late: subTally.addLate })
+                    : workerLocate(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped, late: subTally.addLate });
             }
         }
         // An attached document's drawn pages never go to the page: its run's `look` is the worker's (files are on worker-built runs only).
@@ -1104,7 +1089,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         };
         if (byWorker() && runsInWorker(p, payload.name)) {
             await ensureLocalTools(runId, p, tabId, tabUrl, pyMedia).catch(() => { /* answered below */ });
-            const local = await runLocalTool(payload, onStream, turnStopped);
+            const local = await runLocalTool(payload, onStream, turnStopped, subTally.addLate);
             if (local) { workerEnvelopes.add(local); return local; }
             // Nowhere else to run: a remote tool has no page side, and a worker builtin sent to the page would put what
             // it reads there and have the page send for it (site access part 5), so neither falls back to the page.
@@ -1115,7 +1100,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             if (payload.name === "look" || payload.name === "locate") return toPage();
             return { result: `Error: "${payload.name}" could not be set up for this run. Try again.` };
         }
-        const local = await runLocalTool(payload, onStream, turnStopped);
+        const local = await runLocalTool(payload, onStream, turnStopped, subTally.addLate);
         if (local) { workerEnvelopes.add(local); return local; }
         return toPage(documentId);
     };
@@ -1133,7 +1118,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     let unhostAsks: (() => void) | undefined;   // set once the run's steps may raise nested asks (sw-asks.ts)
     let unwatchArrivals: (() => void) | undefined;   // set once the run judges its tab's arrivals (nav-arrival.ts)
     let rewatchArrivals: (() => void) | undefined;   // the same judge, moved to the turn's tab now
-    const settle = (): void => { endJs(); turnTabCells.delete(runId); unhostAsks?.(); unwatchArrivals?.(); if (unwatchArrivals) watchBetweenTurns(tabId, runId); cancelReasons.delete(runId); noteRunEnd(runId); const crashTab = crashedThisTurn(runId); endTurn(runId); if (crashTab !== undefined) markCrashed(runId, crashTab); dropActs(runId); runControllers.delete(runId); runInboxes.delete(runId); closeTurnTasks(runId); void rearmAfterTurn(runId); untrackRun(tabId, runId); deleteRun(runId); endPythonTurn(runId); void touchJsNames(runId); endTurnTasksThenRelease(runId, tabId); moveAfterTurn(runId); };   // detach the run's CDP debugger (attached once, reused across execs/clicks); the turn's end: the run's Python namespace stays, the shared full worker's dict goes
+    const settle = (): void => { subTally.settle(); endJs(); turnTabCells.delete(runId); unhostAsks?.(); unwatchArrivals?.(); if (unwatchArrivals) watchBetweenTurns(tabId, runId); cancelReasons.delete(runId); noteRunEnd(runId); const crashTab = crashedThisTurn(runId); endTurn(runId); if (crashTab !== undefined) markCrashed(runId, crashTab); dropActs(runId); runControllers.delete(runId); runInboxes.delete(runId); closeTurnTasks(runId); void rearmAfterTurn(runId); untrackRun(tabId, runId); deleteRun(runId); endPythonTurn(runId); void touchJsNames(runId); endTurnTasksThenRelease(runId, tabId); moveAfterTurn(runId); };   // detach the run's CDP debugger (attached once, reused across execs/clicks); the turn's end: the run's Python namespace stays, the shared full worker's dict goes
     /** Ends the run's session on every surface when the setup throws after its start event went out; set once the fan exists. */
     let endSession: ((error: string) => void) | undefined;
     try {
@@ -1342,7 +1327,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 // Running delegated-sub-call tally for the SESSION (seeded from the stored run's, so it carries across
                 // turns), so the UI "+N sub" chip works on the background path too (the page path attaches
                 // subcallUsage() the same way). Omit when nothing delegated.
-                ...(subTally.calls ? { subUsage: snapSub() } : {}),
+                ...(subTally.calls() ? { subUsage: snapSub() } : {}),
             };
             // Always fan to the PAGE (overlay / off card). For devtools ALSO fan to the panel — and the
             // page fan lets the optional corner card coexist with the panel (agentHudInDevtools); the
@@ -1392,7 +1377,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         };
         stepsByRun.set(runId, stepsOf);
         const unhostTurnAsks = hostAsks({
-            runId, unattended: !!p.unattended, routing: p.approvalRouting || "ui", signal: abortCtl.signal, keep: forStored,
+            runId, unattended: !!p.unattended, routing: p.approvalRouting || "ui", signal: abortCtl.signal, keep: forStored, values: (sent) => keptAskValues(runId, bgRuns.get(runId)?.tabId ?? tabId, sent),
             emit: (seq, asks, live) => { const base = lastStepEv.get(seq - seqBase); if (base) emitStep({ ...base, asks }, live); },
             stepOf: (seq) => stepBase + (Number(lastStepEv.get(seq - seqBase)?.step) || 0),
             running: (seq) => !!lastStepEv.get(seq - seqBase)?.pending,
@@ -1912,7 +1897,17 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     const said = await withNames(w.result, inWorker?.left);
                     return { result: notes.length ? `${said}\n\n${notes.join("\n")}` : said, renderIn: w.renderIn, renderOut: w.renderOut, ...(made?.views.length && !abortCtl.signal.aborted ? { views: made.views } : {}) };
                 }
-                // Outside the dialect: to the gate, with a tab or without (with none, approved, it runs in the JS sandbox).
+                // With no tab an approved one runs in the JS sandbox: a script that uses the page or a name the sandbox lacks would
+                // fail there, so nobody is asked about it. One that uses an earlier exec's name goes on, and reads that name's own refusal.
+                const alone = isNoTab(tabId) && named?.keptName === undefined ? named?.script ?? null : null;
+                if (namesPage(alone)) return noTabAnswer({ kind: "needs-page" }, args);
+                const missing = missingInSandbox(alone);
+                if (missing.length) {
+                    const text = noTabExecMissing(missing, noTabExecOffer());
+                    recordRunLog(runId, { subsystem: "routing", kind: "no-tab-missing-name", reason: "sandbox-lacks", detail: { tool: name, names: missing.length } });
+                    return { result: text, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: text.replace(/^Error: /, "") } };
+                }
+                // Outside the dialect: to the gate, with a tab or without.
                 return null;
             }
             // Nor a page leg with no tab.
@@ -3272,6 +3267,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 // The same snapshot `bgRuns` holds, where it outlives the run: `resumeP` so a later turn continues
                 // AFTER this one's steps rather than colliding with them.
                 saveRunHistory(runId, { messages, payload: resumeP, sub: snapSub() });
+                subTally.settle();
                 // A line the turn's last step drained is in no snapshot (the last step has no checkpoint): its entries leave
                 // storage once this history is written; a failed turn does the same with the history it reached (below).
                 void filesLostHeld(runId, historiesWritten);
@@ -3322,6 +3318,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     bgRuns.set(runId, { p: resumeP, tabId, messages: reached, sub: snapSub(), ...keptOnRebuild(runId) });
                     firstTurnLeftTabs.delete(runId);
                     saveRunHistory(runId, { messages: reached, payload: resumeP, sub: snapSub() });
+                    subTally.settle();
                     // The history it reached holds a line its steps drained: its entries leave storage once that history is.
                     void filesLostHeld(runId, historiesWritten);
                 } else filesLostKept(runId);   // no history kept: a line drained in the failed turn stays parked, for the next turn
