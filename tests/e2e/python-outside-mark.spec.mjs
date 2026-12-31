@@ -31,11 +31,15 @@ const AFTER = "df.head(2).shape[0]";
 const AGAIN = "len(df)";
 /** An approved cell copies a zone file of the library's to `folder` under a name the library has not, then runs `more`. */
 const zoneFile = (folder, more) => `import os, shutil, pytz, zoneinfo\nos.makedirs("${folder}/Europe", exist_ok=True)\nshutil.copy(os.path.join(os.path.dirname(pytz.__file__), "zoneinfo/Asia/Tokyo"), "${folder}/Europe/Seen")\n${more}str(zoneinfo.ZoneInfo("Europe/Seen").utcoffset(__import__("datetime").datetime(2026, 1, 1)))`;
+/** The same zone file inside a package named tzdata, which zoneinfo reads through the import path. */
+const TZ_PACKAGE = `import sys\nsys.path.insert(0, "/home/pyodide/tzpkg")\nfor _m in [m for m in sys.modules if m.split(".")[0] == "tzdata"]: del sys.modules[_m]\n`
+    + zoneFile("/home/pyodide/tzpkg/tzdata/zoneinfo", `for _d in ("", "/zoneinfo", "/zoneinfo/Europe"): open("/home/pyodide/tzpkg/tzdata" + _d + "/__init__.py", "w").close()\n`);
 const ZONED = `import pandas as pd\nprint(pd.Timestamp("2026-12-24", tz="Europe/Seen"))`;
 const CASES = [
     ...Object.entries(PLANTS).map(([label, plant]) => ({ label: `plants into ${label}`, plant, after: AFTER })),
     { label: "plants a zone file where zoneinfo looks by default", plant: zoneFile("/usr/share/zoneinfo", ""), after: ZONED, planted: "9:00:00" },
     { label: "plants a zone file and points zoneinfo at its folder", plant: zoneFile("/home/pyodide/tzdir", `zoneinfo.reset_tzpath(["/home/pyodide/tzdir"])\n`), after: ZONED, planted: "9:00:00" },
+    { label: "plants a tzdata package and puts it first on sys.path", plant: TZ_PACKAGE, after: ZONED, planted: "9:00:00" },
 ];
 
 /** Serve a blank page on 127.0.0.1. */

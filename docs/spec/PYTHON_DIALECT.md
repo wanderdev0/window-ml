@@ -426,6 +426,8 @@ inside run. The rule has three layers, and none is another's substitute:
    | any cell after an approved cell replaced one of the functions the setup covers | the check on that function is no longer there |
    | any cell after an approved cell changed `zoneinfo.TZPATH` | a zone text would be looked up in other folders |
 
+   In a worker no approved cell ran in, a zone text opens no file outside the library folder. What an approved cell changed in Python's own state, beyond the functions and the zone path named here, is not checked here; the outside mark is the rule for it.
+
 A refused try leaves no output either: its captured stdout is discarded with its env, and whether text the tee already
 wrote to the real stdout reaches the model in a streamed call is measured before it is called closed (rule 8), not
 inferred. Each part is mutation-checked alone: revert it and the red team's test fails again.

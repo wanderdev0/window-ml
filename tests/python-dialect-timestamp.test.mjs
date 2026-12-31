@@ -247,7 +247,7 @@ test("the goal cell runs inside and prints what plain Python prints", { timeout:
     assert.deepStrictEqual([r.refused, r.error, r.out], ["", "", PLAIN[GOAL("UTC")]]);
 });
 test("the goal cell with US/Pacific", { skip: "waiting: tzdata is not shipped (#3039)" }, () => {});
-test("no zone text makes an inside cell open a file outside the library folder, or reach the network; a cell that raised opens only what formatting its error opens", { timeout: 60000 }, async (t) => {
+test("in a worker no approved cell ran in, no zone text makes an inside cell open a file outside the library folder, or reach the network; a cell that raised opens only what formatting its error opens", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     const opened = [], fetched = [];
     const open = py.FS.open, fetch = globalThis.fetch;
@@ -354,7 +354,7 @@ test("each function the setup covers: one an approved cell put on the class stay
         assert.strictEqual((await cell(ns, "1")).refused, "", `${cls}.${name} is back`);
     }
 });
-test("an approved cell that changes where zone files are read from: a later cell asks, and opens nothing, until a new interpreter's list is back", { timeout: 60000 }, async (t) => {
+test("an approved cell that changes where zone files are read from: a later cell asks, and opens nothing, until the recorded list is back; a plain reset_tzpath() asks too", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     withRestricted();
     const ns = await fresh("");
