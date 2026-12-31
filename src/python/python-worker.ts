@@ -21,7 +21,7 @@ import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectI
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
 import { nameRecorder, type NameRecord, type NameRecorder } from "./name-record";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
-import { loadRecord, trackLibraries } from "./load-record";
+import { loadRecord, sourceHash, trackLibraries } from "./load-record";
 import { lockdownReadonly } from "./lockdown";
 import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
 import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
@@ -328,8 +328,10 @@ function libraryReserved(py: any): string[] {
  * @param libs the libraries, each pinned
  * @returns the load script's answer ({@link libraryLoad})
  */
-const loadLibraries = (py: any, libs: DialectLibrary[]): Promise<unknown> =>
-    trackLibraries(loads, libs, () => ownRun(py, libraryLoad(libs, DIALECT_NODES, libraryReserved(py))));
+async function loadLibraries(py: any, libs: DialectLibrary[]): Promise<unknown> {
+    const hashed = await Promise.all(libs.map(async ({ name, source }) => ({ name, sha256: await sourceHash(source) })));
+    return trackLibraries(loads, hashed, () => ownRun(py, libraryLoad(libs, DIALECT_NODES, libraryReserved(py))));
+}
 
 /**
  * A library op on the dialect (READONLY_LIBRARY_MANIFEST.md, tier 3): `shape`, the card's verdict with nothing run;
@@ -595,8 +597,15 @@ async function installWheels(wheels: WheelBytes[]): Promise<{ text: string; clas
         if (installedWheels.has(w.sha256)) continue;
         const unpacked = await unpackWheel(new Uint8Array(w.bytes));
         if (!unpacked.ok) return { text: shownText(`${w.filename} could not be unpacked (${unpacked.why})`).text, clash: false };
-        try { await loads.track({ kind: "wheel", name: w.filename, sha256: w.sha256 }, () => { packages!.put(unpacked.files); return true; }); }
-        catch (e) { return { text: `${cutText(shownText(w.filename).text)}: ${String((e as Error)?.message ?? e)}`, clash: (e as { clash?: unknown })?.clash === true }; }
+        const failed = (e: unknown, clash: boolean) => ({ text: `${cutText(shownText(w.filename).text)}: ${String((e as Error)?.message ?? e)}`, clash });
+        let clash: unknown;   // a refusal, before anything was written; any other failure may have left part of the wheel
+        try {
+            const put = await loads.track({ kind: "wheel", name: w.filename, sha256: w.sha256 }, () => {
+                try { packages!.put(unpacked.files); return true; }
+                catch (e) { if ((e as { clash?: unknown })?.clash !== true) throw e; clash = e; return false; }
+            });
+            if (!put) return failed(clash, true);
+        } catch (e) { return failed(e, false); }
         installedWheels.add(w.sha256);
     }
     return null;

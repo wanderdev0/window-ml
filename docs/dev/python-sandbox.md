@@ -787,6 +787,12 @@ library lands in memory then differs from start to start; a saved image needs th
 wheel that fails is reported by Pyodide and the rest still load, as before; a missing dependency is tried again by each
 package that needs it.
 
+The worker keeps the list of what it loaded, in order (`loadRecord`, load-record.ts): the start-up and lazy packages, each
+installed wheel and each approved tier 3 library, with their hashes. A saved image will be bound to it
+(docs/spec/PYTHON_SNAPSHOT.md, Conditions 2). A load added anywhere goes through it: `loadInOrder(py, names, recorded)` for a
+package, `loads.track` or `loadLibraries` for the rest. A name or a hash in it comes from the lock file or from what the
+worker was handed, never from the interpreter's answer, which an approved cell can choose.
+
 `PyPackage.prepare` runs once, before the lockdown, right after the start-up packages load (`PY_STARTUP_PREPARE`, in
 `getPyodide`, then `lockdownReadonly`). pyarrow needs it: its `unix_timezones` dependency does `import js` at import time, and a locked-down
 run has no `js` — while its prelude's `import pandas` imports pyarrow. Importing it first, where `js` exists, puts
