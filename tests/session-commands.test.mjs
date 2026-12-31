@@ -1486,6 +1486,22 @@ test("a highlight on a restored session's tab goes to the document that was chec
     assert.deepEqual(sent, [[TAB, { selector: "h1" }, "d1"]]);
 });
 
+const UNREPORTED = { code: "unavailable", message: "that page did not answer; it may still be loading" };
+
+test("a highlight on a restored session's tab is refused, and nothing is sent, when the browser reports no document for it", async () => {
+    const w = world({ getTab: async () => ranTab(), documentOf: async () => undefined });
+    restoredOn(w, "feed0010");
+    assert.deepEqual((await w.run({ type: "page.highlight", session: { runtime: "local", hash: "feed0010" }, ref: { selector: "h1" } })).error, UNREPORTED);
+    assert.equal(w.named("highlight").length, 0);
+});
+
+test("a screenshot of a restored session's tab is refused, and nothing is captured, when the browser reports no document for it", async () => {
+    const w = world({ getTab: async () => ranTab(), documentOf: async () => undefined });
+    restoredOn(w, "feed0011");
+    assert.deepEqual((await w.run({ type: "tab.screenshot", runtime: "local", target: { session: { runtime: "local", hash: "feed0011" } } })).error, UNREPORTED);
+    assert.equal(w.named("captureTab").length, 0);
+});
+
 test("a restored run goes back on its tab with the site it was last on and the document read before that was compared; on another site its tab is not asked at all", async () => {
     let url = "https://ran.example/b";
     const order = [];

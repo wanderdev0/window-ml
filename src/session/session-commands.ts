@@ -420,10 +420,13 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
     /** Its two refusals, one site each: the tab is closed, or open and on another page. */
     const closedTab = (): CommandResult<any> => fail("unavailable", TAB_CLOSED);
     const movedTab = (): CommandResult<any> => fail("unavailable", TAB_MOVED);
+    /** The refusal for a page that gave no answer, or whose document the browser does not report. */
+    const noAnswer = (): CommandResult<any> => fail("unavailable", "that page did not answer; it may still be loading");
     /**
      * The tab a look at a session's page (a highlight, a screenshot) goes to: its bound one, else the open tab its row
      * names, only while that tab is still on the site the run was last on. `documentId` is the document read before that
-     * was compared, for the caller to hold to. Privacy mode is asked before anything of the tab is read.
+     * was compared, for the caller to hold to: with none reported nothing was checked, so the look is refused. Privacy
+     * mode is asked before anything of the tab is read.
      */
     const lookAt = async (hash: string): Promise<{ tabId: number; documentId?: string; error?: undefined } | { tabId?: undefined; documentId?: undefined; error: CommandResult<any> }> => {
         const bound = tabOf(hash), tabId = deps.index.get(hash)?.page?.tabId;
@@ -434,7 +437,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         const tab = await deps.getTab(tabId);
         if (!tab) return bound;
         const site = lastSite(hash);
-        return site && webOrigin(tab.url) === site ? { tabId, documentId } : { error: movedTab() };
+        if (!site || webOrigin(tab.url) !== site) return { error: movedTab() };
+        return documentId ? { tabId, documentId } : { error: noAnswer() };
     };
     /**
      * Is this session a chat with no page behind it, and therefore this worker's to answer?
@@ -513,7 +517,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             return { refused: fail("unavailable", "that page is not reachable; the extension may not run there") };
         }
         if (outcome === "adopted" || outcome === "other-site") return outcome;
-        if (outcome === "no-answer") return { refused: fail("unavailable", "that page did not answer; it may still be loading") };
+        if (outcome === "no-answer") return { refused: noAnswer() };
         if (outcome === "busy") return { refused: fail("conflict", "the session is running: wait for its turn to end, or stop it, then resume it") };
         return { refused: fail("failed", "that page did not take the session") };
     };

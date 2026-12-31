@@ -544,7 +544,8 @@ same thing with the tab left open.
   to the origin that made it.
 - **A highlight and a screenshot** by session go to the row's tab under the same privacy and site checks, for the checked
   document; a screenshot during which the tab navigated is dropped. Otherwise they are refused: "the tab this session ran
-  on is now on another page".
+  on is now on another page", or, when the browser reports no document for the tab (one that is asleep, or between two
+  pages), "that page did not answer; it may still be loading".
 - Every surface takes this path, a hub client's command included: the rule is in the command, not in the client.
 - Tests: `tests/no-tab-send.test.mjs`, `tests/session-commands.test.mjs`, `tests/send-dedupe-sent.test.mjs`, and
   `tests/resume-note-upgrade.test.mjs`, which holds the older event without `tabMoved`.
