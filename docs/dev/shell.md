@@ -139,7 +139,9 @@ says what the command left that it should not have. Before a `remove` starts, `i
 the folder's ignored files with a `git ls-files` of its own: `null` means they could not be listed and never "none". A
 folder outside the roots, secret-looking or held by a rule is not listed, whoever allowed the removal. The names are
 masked, then cut at `GRANT_NAME_CHARS`. The list goes to the card (`ShFacts.ignored`) and to `shell`/`ignored-files`; the
-script's result does not carry it.
+script's result does not carry it. While a folder is being removed the host answers `Busy` to file calls into or out of
+it, and on macOS to every call that may write its root (window-ml-host's PROTOCOL.md, `start`); a script sees a refused
+`ml.sh` call as `Failed`, with the host's `Busy: ` sentence as its text.
 
 **A result's facts come before its streams** (`ShResult`, `shResult` in `sh-call.ts`): exec cuts what the model reads
 of a returned value, so a plain `return await ml.sh.run(...)` loses output, which has a pointer, before any fact (with
