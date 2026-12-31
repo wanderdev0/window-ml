@@ -139,7 +139,7 @@ test("a fetch_url that asked a reader names that reader and its own tokens, what
 // --- the page, whose one meter every call shares ---
 
 const { registerRun, runDelegatedTool, endRun } = await import("../src/agent/run-delegation.ts");
-const { emitDebug, enterAgentRun, exitAgentRun, enterHostedTurn, exitHostedTurn, resetSubcallUsage } = await import("../src/bus.ts");
+const { emitDebug, enterAgentRun, exitAgentRun, enterHostedTurn, exitHostedTurn, resetSubcallUsage, subcallUsage } = await import("../src/bus.ts");
 const { defineTool, fetchTool } = await import("../src/ml/ml-tool-factories.ts");
 /** What a model call made in the page tells the meter as it ends. */
 const started = (id) => emitDebug({ kind: "chat", id, ts: 1, session: { hash: id, turn: 1 } });
@@ -162,6 +162,20 @@ test("two calls of a run overlap in the page: the reports sum to what the meter 
         assert.deepEqual(got, order[0] === "a" ? [730, 520] : [520, 730]);
         endRun("p1");
     });
+});
+
+test("two embeddings of one session overlap: each is judged by its own start", async () => {
+    const embed = (kind, turn) => emitDebug({ kind, id: "embed", ts: 1, session: { hash: "embed", turn }, ...(kind === "chat-result" ? { model: "embedder", usage: { promptTokens: 10 * turn, completionTokens: 0 } } : {}) });
+    await inPage(async () => {
+        embed("chat", 1); embed("chat", 2); embed("chat-result", 1); embed("chat-result", 2);
+        assert.equal(subcallUsage().prompt, 30, "both started in the run");
+        embed("chat", 3);
+    });
+    const before = subcallUsage().prompt;
+    embed("chat", 4); embed("chat-result", 4);
+    assert.equal(subcallUsage().prompt, before, "started after the run");
+    embed("chat-result", 3);
+    assert.equal(subcallUsage().prompt, before + 30, "started in the run, answered after it");
 });
 
 // pin: one document has one meter, so a run's report can hold what another run's call in that document spent (docs/spec/ASYNC_CALLS.md)
@@ -403,6 +417,14 @@ test("a run whose own caller waits in the document keeps its record at an `ifLef
         assert.doesNotMatch((await send({ name: again ? "pageInfo" : "quiet", args: {} })).result, /no active agent run/);
     }
     await w.end();
+});
+
+test("a document the run moved to ends its registration at an `ifLeft` end, also when it was sent the run twice", T, async () => {
+    const w = await movedTo();
+    await w.adopt();
+    assert.doesNotMatch((await w.send({ name: "pageInfo", args: {} })).result, /no active agent run/);
+    await w.end();
+    assert.match((await w.send({ name: "pageInfo", args: {} })).result, /no active agent run/);
 });
 
 // --- what overlaps with a run hosted in the page ---
