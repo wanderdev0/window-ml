@@ -16,11 +16,12 @@ import type { TokenUsage } from "../../contract/contract-chat";
 import type {
     ExportDocument, ExportDeletedFile, ExportSession, ExportBuild, ExportPage, ExportResume, ExportNote, ExportStep, ExportMessage,
     ExportOutcome, ExportTotals, ExportModelUsage, ExportStatus, IsoTimestamp,
-    ExportEvent, ExportEventCost, ExportedAsk,
+    ExportEvent, ExportEventCost,
 } from "../../export-schema";
 import { EXPORT_SCHEMA_VERSION, schemaUrl } from "../../export-schema";
 import type { StepAsk } from "../../contract";
 import type { DebugOfferedTool, DebugPageTools } from "../../contract/contract-debug";
+import type { ExportedAsk } from "../../export-schema";
 
 /** What an export writes for the facts of an ask still waiting for the person. */
 export const ASK_FACTS_WAITING = { withheld: "the ask is waiting for the person; its facts are exported once it is answered" };

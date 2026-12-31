@@ -1,7 +1,5 @@
 // sub-tallies.ts — which of the sub-call tallies recorded on a run's steps to add up, each step holding the run's total so far.
 
-// sub-tallies.ts — which of the sub-call tallies recorded on a run's steps to add up, each step holding the run's total so far.
-
 /** A count read from stored data: a finite number >= 0, capped at MAX_SAFE_INTEGER, and 0 for anything else (never a string
  *  concatenated in). */
 export const count = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.min(x, Number.MAX_SAFE_INTEGER) : 0);
