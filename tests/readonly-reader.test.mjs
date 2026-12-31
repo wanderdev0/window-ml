@@ -199,6 +199,7 @@ test("a text that is not JavaScript is refused with one character of it at most,
         ["return \"a", "unterminated string constant (line 1)"], ["const secret = 1;\nconst secret = 2", "a name is declared twice (line 2)"], ["throw\n1", "illegal newline after throw (line 1)"],
         ["return /secret(/", "a regular expression is not valid (line 1)"], ["a \u200b", "unexpected '\\u{200b}' (line 1)"], ["a \u202e", "unexpected '\\u{202e}' (line 1)"], ["a \u0007", "unexpected '\\u{7}' (line 1)"],
         ["return 😀", "unexpected '😀' (line 1)"], ["#!x", "unexpected '#' (line 1)"],
+        ["return a.#secret", "it does not parse (line 1)"], ["let enum = 1", "it does not parse (line 1)"],
     ]) {
         let message = "";
         try { readScript(src); } catch (e) { assert.ok(e instanceof NotInDialect, src); message = e.message; }
@@ -302,6 +303,10 @@ test("a function expression whose body reads, deletes or constructs its own name
 });
 
 test("`for await` asks", () => asksFor("for await (const x of [1]) return x", /^`for await` is not supported$/));
+
+test("a generator function asks, as a value and as a declaration", async () => {
+    for (const src of ["const f = function* () { return 1 }; return typeof f()", "function* f() {} return 1"]) await asksFor(src, /^a generator function is not supported$/);
+});
 
 test("a getter, a setter or a method in an object asks", async () => {
     for (const src of ["return ({ get a() { return 1 } }).a", "const o = { set a(v) {} }; return typeof o.a", "return ({ a() { return 1 } }).a()"]) await asksFor(src, /a method, a getter or a setter in an object is not supported/);
