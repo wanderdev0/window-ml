@@ -56,6 +56,8 @@ export function showLightbox(src: string, toApp: (m: unknown) => void): void {
  * @returns whether the message was one of these
  */
 export function relayAppToWorker(d: any, tabId: number, surface: string, toApp: (m: unknown) => void): boolean {
+    // The frame's window can also carry a message that is not the app's, a bare string say, and `in` below throws on one.
+    if (typeof d !== "object" || d === null) return false;
     // Design A reverse channel: the app's approve/deny for a background-hosted run's gate. Forward it to
     // the background as SET_APPROVAL. Unforgeable by the inspected page — this fires ONLY for a message
     // from the real panel-app iframe (the e.source check above), and a web page can't postMessage into an

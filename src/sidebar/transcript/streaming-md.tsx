@@ -17,7 +17,7 @@ import { fileOpt } from "./file-links";
 import { cssDurationMs } from "../use-close";
 import { closeStreaming } from "./stream-close";
 import { splitAnswer } from "../../pointers/answer-tokens";
-import { escapeHtml } from "../format";
+import { escapeHtml, placeholderBase } from "../format";
 import { useDrawnWithHistory } from "./history-paint";
 
 /** The elements that draw a box of their own around the words in them, which fade with their first word (`b-in`). */
@@ -93,13 +93,14 @@ export function fadeWords(root: Element, starts: number[], now: number, fadeMs: 
  *  Markdown is closed first, and a citation is set aside only if `src` as it stands draws it too: never one the settled reply shows as text. */
 export function setAsideTokens(src: string, isAlias?: (name: string) => boolean, live = false): { md: string; restore: (html: string) => string } {
     const kept: string[] = [];
+    const base = placeholderBase(src);
     const text = splitAnswer(live ? closeStreaming(src) : src, isAlias, live ? src : undefined).map((seg) => {
         if (seg.kind === "prose") return seg.text;
         const label = escapeHtml(seg.label || (seg.bare ? `@view:${seg.view}` : `@tool:${seg.id}`));
         kept.push(`<span class="${seg.embed ? "tok-streaming" : "tok-streaming-link"}">${label}</span>`);
-        return `@@TOK${kept.length - 1}@@`;
+        return `@@TOK${base + kept.length - 1}@@`;
     }).join("");
-    const restore = (html: string): string => html.replace(/@@TOK(\d+)@@/g, (_, i: string) => kept[+i]);
+    const restore = (html: string): string => html.replace(/@@TOK(\d+)@@/g, (m, i: string) => kept[+i - base] ?? m);
     return { md: text, restore };
 }
 

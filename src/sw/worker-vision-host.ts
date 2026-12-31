@@ -12,6 +12,7 @@
 
 import type { GeoView, Geometry, Shot, StitchBegin, TargetQuery, VisionHost } from "../tools/vision-host";
 import type { VisionMemory } from "../contract/contract-render";
+import type { CallSpend, SubcallUsage } from "../contract/contract-debug";
 import { shootVia } from "../ml/ml-vision";
 import { workerRaster, type Raster } from "../raster";
 import { checkGeometry, DPR_MAX, GEOMETRY_MOVED, GEOMETRY_REFUSED, GEOMETRY_SLOW, GEOMETRY_UNREACHABLE, STITCH_TILES, STITCH_TILES_SHORT, type GeoAsked, type GeoOp } from "./geometry-check";
@@ -62,8 +63,9 @@ export interface WorkerVisionHost extends VisionHost {
     end(): void;
 }
 
-/** The call's own `stopped`, the check of the turn it belongs to; and what a test may set: the per-question bound, the raster (a vm has no OffscreenCanvas), and the capture's bounds. */
-export interface WorkerVisionHostOpts { stopped?: StopCheck; opMs?: number; raster?: Raster; rectsMs?: number; cdpTimeoutMs?: number }
+/** The call's own `stopped`, the check of the turn it belongs to; its count (`spend`), and where a spend goes that no report
+ *  carries (`late`: the call failed after its model call); and what a test may set: the per-question bound, the raster (a vm has no OffscreenCanvas), and the capture's bounds. */
+export interface WorkerVisionHostOpts { stopped?: StopCheck; spend?: CallSpend; late?: (spent: SubcallUsage) => void; opMs?: number; raster?: Raster; rectsMs?: number; cdpTimeoutMs?: number }
 
 /**
  * The worker's VisionHost for one vision call of a run on `tabId`, pinned to `documentId`: every layout question and
@@ -262,7 +264,7 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
         shoot: (target, o) => shootVia(host, target, o),
         chat: (prompt, o) => {
             if (refused) return Promise.reject(new Error(refused));
-            return workerVisionChat(runId, prompt, o);
+            return workerVisionChat(runId, prompt, o, opts.spend);
         },
         raster: opts.raster ?? defaultRaster ?? workerRaster,
         memory,

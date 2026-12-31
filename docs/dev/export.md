@@ -68,6 +68,35 @@ neither a numbered item's start nor a `www.` address. Such a value makes no mark
 its span apart. Every other value gets a code block of its own, in both exports, so a value such as `a[0]` or `{"a":1}`
 leaves its sentence.
 
+A formula is typeset while it stays within fixed limits of length and expansion; otherwise its source is shown.
+`src/sidebar/typeset.ts` holds the limits and is the only caller of KaTeX, for the sidebar, the chat page, the phone app
+and the print document.
+
+| | a formula | a reply |
+| --- | --- | --- |
+| characters of source | 10,000 | 20,000 |
+| tokens written while commands expand | 20,000 | 40,000 |
+| characters of HTML | 1,500,000 | 2,000,000 |
+| elements inside one another | 400 | |
+
+A formula may define commands with `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareMathOperator` (also starred)
+or a plain `\def`; one defined outside every group holds for the later formulas of the same reply. MathJax, in Jupyter and
+VS Code, takes `\newcommand` and `\DeclareMathOperator`; we take the same forms under a count of the tokens they write.
+`\newcommand` on a name that exists defines it again, as MathJax does.
+
+The time to draw a formula follows its HTML. Measured on one laptop in Chromium, for formulas of about 10,000 characters
+in a 720 px column; expect a few times more on a slow machine:
+
+| shape | typeset | layout and paint | HTML |
+| --- | --- | --- | --- |
+| an aligned derivation | 10 ms | 32 ms | 0.63M |
+| the same with its own commands | 8 ms | 21 ms | 0.49M |
+| rows of 20 matrix cells | 10 ms | 47 ms | 1.07M |
+| fractions, 40 deep | 8 ms | 81 ms | 1.08M |
+
+Nothing drawn is kept: every redraw of a streaming reply typesets all of its formulas again, and pays the layout and paint
+of the whole reply.
+
 A cited formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own. It is typeset only
 when every character is printable ASCII, so `x − y` with a typographic minus is shown as code. And one that Markdown
 could read as something else is a code block too (`citedMath`): it holds a character Markdown acts on, an address, a
@@ -160,9 +189,13 @@ otherwise. `ExportPhaseKind` is open for the same reason; the variant in sight i
 ended up, since an in-process tool can reach a VM/container over IPC unobservably. When that endpoint ships
 it must report its own measured eval time, or the span is the tool plus the network as one number — the trap
 
-**`totals.subcallTokens` counts a delegated sub-call once** (2026-12-27, no version bump: the fields and their meaning are
-unchanged, the value was wrong). A step's `subUsage` is the run's tally so far, so the total is the latest tally, added to
-an earlier one only where the tally started again (`subTallies`, `export-json.ts`). `totals.subcallTokens` in a JSON export made before this change is the sum of cumulative tallies and is too high for a run with more than one step after a delegated call; so are the sub-call rows of `totals.byModel`. A tally that started again, lists no single calls (`calls_`) and is already higher in every count at its first record is read as the earlier one gone on, so the earlier spend is left out. `tests/export-subcall-total.test.mjs`.
+**`totals.subcallTokens` counts a delegated sub-call once** (2026-12-27, no version bump: the fields and their meaning
+are unchanged, the value was wrong). A step's `subUsage` is the run's tally so far, so the total is the latest tally,
+added to an earlier one only where the tally started again (`subTallies`, `export-json.ts`). `totals.subcallTokens` in a
+JSON export made before this change is the sum of cumulative tallies and is too high for a run with more than one step
+after a delegated call; so are the sub-call rows of `totals.byModel`. A tally that started again, lists no single calls
+(`calls_`) and is already higher in every count at its first record is read as the earlier one gone on, so the earlier
+spend is left out. `tests/export-subcall-total.test.mjs`.
 
 **Schema widening, 2026-11-28 (no version bump).** `ExportResume.url` is optional: a resume with NO tab
 (`session.resume` with a `detached` target, TABLESS_RUN.md, "Resuming with no page") names no page, so the field is

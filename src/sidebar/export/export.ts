@@ -56,6 +56,7 @@ import { putSubject } from "../../shell/sh-put";
 import { shownText } from "../../python/pkg-card";
 import { settingValueLines } from "../../setting-text";
 import { templateSources } from "../code/code-templates";
+import { pauseValuesOf } from "../pause-values";
 import { asMarkdown, codeSpan, fence, mdLine, plainLine, spansOf, standsInSentence, withoutTags, type Markdown, type Text } from "./export-text";
 
 type Sidecar = { name: string; bytes: Uint8Array };
@@ -531,6 +532,7 @@ function writeAgent(s: Session, d: Sink): void {
         // Each nested ask: what was asked while the step ran, how it was answered, and the facts it was judged on.
         for (const a of exportedAsks(st.asks ?? [])) {
             d.note(askNote(a, refusalOfAsk(st.shRefused, a.id)));
+            writeAskValues(a, d);
             // Once an allowed call ran, what it reported: the same lines as the card under the step.
             for (const l of askOutcomeLines(a)) d.note(`${l.label}: ${l.value}`);
             d.details(`Asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(a.facts, null, 2), "json"));
@@ -747,6 +749,13 @@ function writeAgent(s: Session, d: Sink): void {
     if (unplaced.length) { d.head("Task asks at steps not in this export"); drawTaskAsks(unplaced); }
 }
 
+/** What the cell reported of its variables at an ask's call, as one line of code spans under its own label, so a reader
+ *  takes it for neither a fact nor something the model saw; nothing for an ask with none. */
+function writeAskValues(a: Pick<import("../../contract").StepAsk, "values">, d: Sink): void {
+    const values = pauseValuesOf(a.values);
+    if (values) d.note(["values the code reported at the call, not shown to the model: ", ...values.flatMap((v, i) => [i ? " " : "", { code: `${v.name} = ${v.text}` }])]);
+}
+
 /**
  * One task ask in the Markdown export: its task, what it would run, how it ended, and its facts (withheld while it
  * waits). An export is read with no live run, so a waiting ask reads lost (docs/spec/ASYNC_CALLS.md, "Readers without
@@ -763,6 +772,7 @@ function writeTaskAsk(a: HeldTaskAsk, d: Sink): void {
     // A policy's answer is the line itself: its note (a denial's) would only say it again.
     const tail = !a.refused && answeredByPolicy(a) !== undefined ? "" : askNoteTail(a);
     d.note(`Task ${a.task.id} asked ${askSubject(shown)}: ${outcome}${tail}${count}`);
+    writeAskValues(shown, d);
     d.details(`Task ${a.task.id} asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(shown.facts, null, 2), "json"));
 }
 
