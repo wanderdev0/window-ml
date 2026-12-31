@@ -64,7 +64,7 @@ test("acorn's version is one exact release, and its options are the pointer macr
 
 // --- V8's answer, or a question ---
 
-test("literals, comments and line ends a hand-written reader gets wrong", () => agree([
+test("literals, comments and line ends are read as V8 reads them", () => agree([
     String.raw`return "\u00e9"`, String.raw`return "\x41"`, "return \"a\\\nb\"", String.raw`return "\0".length + "\b".charCodeAt(0)`, "return `\\u00e9`", "return 0x10", "return 1e3", "return 1_000",
     "return 0b11", "return .5", "return 010", "return 1.5.toFixed(0)", "return `a\\`b`", "return \"a\nb\"", "return ({ 1e3: 1 })[1000]",
     "const o = { n: 0 }; // c\ro.n = 5\nreturn o.n", "const o = { n: 0 }; // c\u2028o.n = 5\nreturn o.n",
