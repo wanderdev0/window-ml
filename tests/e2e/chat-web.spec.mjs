@@ -324,6 +324,31 @@ test("a reload keeps the open session", async () => {
     await page.close();
 });
 
+// --- a formula wider than the text ---
+
+test("phone: a formula in a sentence that is wider than it scrolls to its end by touch and by wheel, and one that fits has nothing to scroll", async () => {
+    const { page } = await open(PHONE, "", null, true);
+    await row(page, CHAT).click();
+    const pieces = page.locator(".chat-transcript .tex-piece"), wide = pieces.filter({ hasText: "n6" });
+    await wide.scrollIntoViewIfNeeded();
+    const at = () => wide.evaluate((el) => ({ left: el.scrollLeft, end: el.scrollWidth - el.clientWidth }));
+    const { end } = await at();
+    expect(end).toBeGreaterThan(20);
+    const box = await wide.boundingBox(), cdp = await page.context().newCDPSession(page);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(PHONE.width);
+    for (const gestureSourceType of ["touch", "mouse"]) {
+        await wide.evaluate((el) => { el.scrollLeft = 0; });
+        await cdp.send("Input.synthesizeScrollGesture", { x: box.x + box.width / 2, y: box.y + box.height / 2, xDistance: -end - 40, yDistance: 0, gestureSourceType, preventFling: true });
+        await expect.poll(async () => (await at()).left, { message: gestureSourceType }).toBeGreaterThanOrEqual(end - 1);
+    }
+    expect(await pieces.evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight).length)).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.close();
+});
+
+// --- the start page ---
+
 test("phone: starting a chat from the list, and the start page asks only what it must @mobile", async () => {
     const { page, errors } = await open(PHONE);
     // The compose button opens the start page, on Agent: a run on a page is what this page is for.
