@@ -15,11 +15,11 @@ import cssLang from "highlight.js/lib/languages/css";
 import mdLang from "highlight.js/lib/languages/markdown";
 import { js_beautify } from "js-beautify/js/lib/beautify.js";
 import { mermaidBlock, mermaidStatic } from "../mermaid/mermaid-block";
-import katex from "katex";
 import type { NeutralMessage } from "../contract/contract-chat";
 import type { Session, Status } from "./store";
 import { PAGE_WORLD_HEAD } from "../agent/output-clip";
 import { MATH_SPANS } from "../pointers/citation-mention";
+import { typesetter } from "./typeset";
 
 for (const [name, lang] of [
     ["json", json], ["javascript", javascript], ["typescript", typescript], ["python", python],
@@ -159,6 +159,14 @@ export const DRAWN_LINKS = {
     web: new RegExp(String.raw`\[${LINK_LABEL}\]\((https?:\/\/[^)\s]+)\)`, "g"),
 } as const;
 
+/** Where one rendering of `src` starts to number what it sets aside: a random place whose leading digits `src` does not hold,
+ *  so no text names a number of it. */
+export function placeholderBase(src: string): number {
+    let lead: number;
+    do lead = 1e9 + crypto.getRandomValues(new Uint32Array(1))[0]!; while (src.includes(String(lead)));
+    return lead * 1e6;   // under 2^53, with room for a million placeholders behind the same leading digits
+}
+
 /**
  * Model-written Markdown as escaped HTML: fenced code highlighted, tables, links with their destination as the tip.
  * `math: true` renders LaTeX ($…$, $$…$$, \(…\), \[…\]) with KaTeX. A ```mermaid fence is a diagram block from the
@@ -167,7 +175,10 @@ export const DRAWN_LINKS = {
  * gloss, whose writer read a tool's output: ruling 163); the default draws them.
  */
 export function markdown(src: string, opts: { math?: boolean; diagrams?: "light" | "dark"; addr?: (address: string) => string | null; msg?: (n: number) => boolean; file?: (target: string) => { path: string; tip: string } | "label" | null; links?: boolean } = {}): string {
-    const codeBlocks: string[] = [];
+    const codeBlocks: string[] = [], codeSources: string[] = [];
+    // The placeholders below are numbered from here, so no text can name one: a number outside a list is text somebody wrote.
+    const base = placeholderBase(src);
+    const from = (list: string[]) => (m: string, i: string): string => list[+i - base] ?? m;
     // Pull fenced code from the RAW source first (highlighted, not double-escaped),
     // stashed behind an ASCII placeholder restored at the end.
     // Fences are read line by line (md-fence.ts), so four backticks, tildes and a closing line of the same kind all hold;
@@ -177,20 +188,36 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
         // `diagrams` names a static document's theme: the drawing alone, from the cache, and nothing pending.
         codeBlocks.push(lang === "mermaid" ? (opts.diagrams ? mermaidStatic(code.replace(/\n$/, ""), opts.diagrams === "dark") : mermaidBlock(code.replace(/\n$/, "")))
             : `<pre class="code"><code class="hljs">${highlight(code.replace(/\n$/, ""), lang || undefined)}</code></pre>`);
-        return `\n@@CODE${codeBlocks.length - 1}@@\n`;
+        codeSources.push(`\`\`\`${lang ?? ""}\n${code.replace(/\n$/, "")}\n\`\`\``);
+        return `\n@@CODE${base + codeBlocks.length - 1}@@\n`;
     };
     const stashed = replaceFences(src, (lang, code) => fence("", lang, code)).replace(MIDLINE_FENCE, fence);
     // Stash rendered math behind placeholders BEFORE escaping — KaTeX output is trusted HTML that must
     // NOT be re-escaped or mangled by the inline formatter. Display ($$…$$ / \[…\]) before inline
     // ($…$ / \(…\)). The inline-`$` guards (no space just inside, no trailing digit) skip currency.
-    const mathBlocks: string[] = [];
-    const renderMath = (tex: string, display: boolean): string => {
-        try { return katex.renderToString(tex.trim(), { displayMode: display, throwOnError: false, output: "html" }); }
-        catch { return escapeHtml(tex); }
-    };
-    const stashMath = (tex: string, display: boolean): string => { mathBlocks.push(renderMath(tex, display)); return `@@MATH${mathBlocks.length - 1}@@`; };
-    const mathed = !opts.math ? stashed
-        : MATH_SPANS.reduce((s, { re, display }) => s.replace(re, (_, t: string) => stashMath(t, display)), stashed);
+    const maths: { source: string; tex: string; display: boolean }[] = [], mathBlocks: string[] = [];
+    /** A piece of the text with each formula and fence set aside in it as its source again. */
+    const asWritten = (t: string): string => t.replace(/@@MATH(\d+)@@/g, (m, i: string) => maths[+i - base]?.source ?? m).replace(/\n@@CODE(\d+)@@\n/g, (m, i: string) => codeSources[+i - base] ?? m);
+    const found = !opts.math ? stashed : MATH_SPANS.reduce((s, { re, display }) => s.replace(re, (m, t: string) =>
+        `@@MATH${base + maths.push({ source: asWritten(m), tex: asWritten(t), display }) - 1}@@`), stashed);
+    // Drawn once all are found, in the order they stand in the text: a text's bounds go to its first formulas, so one that
+    // is drawn stays drawn as the text grows. One that is not typeset is its source as code, delimiters included, and no
+    // later pass reads it: a block where it has its lines to itself, in the sentence otherwise.
+    const draw = typesetter();
+    const mathed = found.replace(/@@MATH(\d+)@@/g, (m, i: string, at: number) => {
+        const f = maths[+i - base];
+        if (!f) return m;
+        const html = draw(f.tex, f.display);
+        const alone = (): boolean => {
+            let a = at - 1, b = at + m.length;
+            while (a >= 0 && found[a] !== "\n" && /\s/.test(found[a])) a--;
+            while (b < found.length && found[b] !== "\n" && /\s/.test(found[b])) b++;
+            return (a < 0 || found[a] === "\n") && (b === found.length || found[b] === "\n");
+        };
+        if (html === null && f.display && alone()) return `@@CODE${base + codeBlocks.push(`<pre class="code tex-source"><code class="hljs">${escapeHtml(f.source)}</code></pre>`) - 1}@@`;
+        mathBlocks[+i - base] = html ?? `<code class="tex-source">${escapeHtml(f.source)}</code>`;
+        return m;
+    });
     const text = escapeHtml(mathed);
     // Recursively resolve emphasis so it NESTS: `**a _b_ c**` → <strong>a <em>b</em> c</strong>. Each match
     // re-runs emph on its own inner content, so an italic inside a bold (or vice-versa) still resolves — the old
@@ -211,9 +238,9 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
         // inside `<code>` or a URL (e.g. `…/foo_bar_baz`) must stay literal. Link TEXT is still emph'd. (Content
         // is HTML-escaped upstream, so the stashed HTML is safe.)
         const spans: string[] = [];
-        const stash = (html: string): string => { spans.push(html); return `@@IS${spans.length - 1}@@`; };
+        const stash = (html: string): string => { spans.push(html); return `@@IS${base + spans.length - 1}@@`; };
         // The span a placeholder names; one that names none is text somebody wrote, and stays as written.
-        const span = (m: string, i: string): string => spans[+i] ?? m;
+        const span = from(spans);
         // A label's own stashed spans, put back before the label is stashed itself: a code span as code, a link or button
         // as its text, so no element of ours ever sits inside another.
         const putBack = (s: string): string => s.replace(/@@IS(\d+)@@/g, (m, i: string) => { const h = span(m, i); return h.startsWith("<code>") ? h : h.replace(/<[^>]*>/g, ""); });
@@ -359,8 +386,8 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
         return out.join("");
     };
     return renderBlocks(text.split("\n"))
-        .replace(/@@MATH(\d+)@@/g, (_, i: string) => mathBlocks[+i])
-        .replace(/@@CODE(\d+)@@/g, (_, i: string) => codeBlocks[+i]);
+        .replace(/@@MATH(\d+)@@/g, from(mathBlocks))
+        .replace(/@@CODE(\d+)@@/g, from(codeBlocks));
 }
 
 // A ONE-LINE label rendered as markdown+math with the lone wrapping <p> stripped — for a caption / summary /

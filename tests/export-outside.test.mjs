@@ -220,8 +220,10 @@ test("a plain value stands in the sentence, and any other is a code block of its
     }
 });
 
+/** The code a formula's source stands in where it is not typeset: with text alone in it, it is the formula, as KaTeX's spans are. */
+const SOURCE = /<pre class="code tex-source"><code class="hljs">[^<]*<\/code><\/pre>|<code class="tex-source">[^<]*<\/code>/g;
 /** The markup of a page, as the names of its tags in order. */
-const markupOf = (html) => (html.match(/<\/?(?:a|strong|em|del|h\d|li|ul|ol|table|t[hdr]|thead|tbody|blockquote|hr|img|code|pre|p|input|sup|section)\b/g) || []).join("");
+const markupOf = (html) => (html.replace(SOURCE, "").match(/<\/?(?:a|strong|em|del|h\d|li|ul|ol|table|t[hdr]|thead|tbody|blockquote|hr|img|code|pre|p|input|sup|section)\b/g) || []).join("");
 /** Arrangements around a plain value, with its code span whole, broken (its backticks are text), and gone. */
 function citesArranged(count) {
     const { make, next } = arranger(PIECES);
@@ -233,7 +235,7 @@ function citesArranged(count) {
 /** A value's words, each as a plain word of its length that no reader acts on (`marked` ends a list by a line's length too). */
 const neutral = (value) => value.replace(/\S/g, "z");
 /** A formula of the model's own around the value that does not parse, with it or with the plain word: shown as it is written. */
-const UNDRAWN = /class="katex-error"/;
+const UNDRAWN = /class="(?:code )?tex-source"/;
 /** The arrangements where the value makes markup that neutral words in its place do not, as `read` reads them. */
 function valueMakes(all, read) {
     const docs = all.flatMap((x) => [...x.forms(x.value), ...x.forms(neutral(x.value))]), html = read(docs), bad = [];
@@ -503,7 +505,7 @@ test("a formula's own commands make no link, picture or style in the print docum
     for (const v of ["\\href{https:x.example}{x}", "\\href{javascript:alert(1)}{x}", "\\href{x.example}{x}", "\\url{x.example}", "\\includegraphics{x.png}", "\\htmlStyle{color:red}{x}"]) {
         assert.ok(typeset(v), `control: ${v} is written as a formula`);
         const doc = new JSDOM(printed(`$${v}$`)).window.document;
-        assert.ok(doc.querySelector(".katex"), `control: ${v} is typeset`);
+        assert.ok(!doc.querySelector(".katex") && doc.body.textContent.includes(`$${v}$`), `${v} shows its source`);
         assert.deepEqual([...doc.querySelectorAll("a, img, [href], [src], [style*='color:red']")].map((e) => e.outerHTML), [], v);
     }
 });
