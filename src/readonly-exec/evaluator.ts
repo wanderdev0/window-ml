@@ -1,6 +1,7 @@
 // evaluator.ts — the read-only exec dialect's mediated evaluator (a generator over the AST) and the two drivers that
 // run it: `runAsync` awaits each yield, `runSync` serves the callbacks a host method invokes synchronously.
 
+import { dateConversion, dateLacks, dateLookup, dateMs, dateOperator, newPolicyDate } from "./policy-date";
 import { buildCopy, type NameCopy } from "./name-copy";
 import type { CurrentSnapshot } from "../agent/current-context";
 import { CURRENT_READ_ONLY, currentWriteText } from "../agent/current-read-only";   // imports nothing
@@ -340,6 +341,7 @@ export class Evaluator {
                 continue;
             }
             if (onPath.has(x)) continue;
+            if (dateMs(x) !== undefined) { chars += 27; continue; }   // a policy's date: its ISO text, at most this long
             // A toJSON the SCRIPT wrote (an arrow on an object or an array it built) is called by JSON.stringify, inside
             // the dialect or in the caller's serialisation of the result, and what it returns is never walked.
             if (!coll && typeof Object.getOwnPropertyDescriptor(x, "toJSON")?.value === "function")
@@ -420,6 +422,10 @@ export class Evaluator {
             throw new NotInDialect(`${via} was given a function that is not an arrow written in the script, whose own toString could run page code`);
         }
         if (v === null || typeof v !== "object") return v;
+        if (dateMs(v) !== undefined) {
+            if (via === "Number" || via === "unary +") return dateMs(v);
+            throw new NotInDialect(dateConversion(via));
+        }
         if (isStringObject(v)) return String.prototype.valueOf.call(v);
         if (Array.isArray(v)) { this.joinsData(v, via); return v; }
         if (pattern && isRegExpObject(v)) return v;
@@ -702,6 +708,12 @@ export class Evaluator {
         this.nowRead = true;
         return this.now;
     }
+    /** The instant in epoch milliseconds, for a policy's `Date`, noted as a read of the time. */
+    readonly clock = (): number => {
+        if (this.now === undefined) throw new NotInDialect("this policy is given no time");
+        this.nowRead = true;
+        return Date.parse(this.now);
+    };
     /** Strict facades, to whether one holds a `null` field anywhere beneath it (they are frozen, so it is fixed). */
     private nullBeneath = new WeakMap<object, boolean>();
     /** Note a `null` field a builtin or a constructor takes out of the call wholesale (`JSON.stringify(c)`,
@@ -731,7 +743,7 @@ export class Evaluator {
         if (this.realm === "policy" && typeof obj === "string" && !(key in Object(obj))) throw new NotInDialect(`a string has no field '${key}'`);
         if (obj === null || typeof obj !== "object" || !this.strict.has(obj)) return;
         const own = Object.prototype.hasOwnProperty.call(obj, key);
-        if (!own && !(Array.isArray(obj) && /^(0|[1-9]\d*)$/.test(key))) throw new NotInDialect(`the call has no field '${key}'`);
+        if (!own && !(Array.isArray(obj) && /^(0|[1-9]\d*)$/.test(key))) throw new NotInDialect(dateLacks(obj, key) ?? `the call has no field '${key}'`);
         if (own && (obj as Record<string, unknown>)[key] === null && this.nullRead === undefined) this.nullRead = Array.isArray(obj) ? "a fact that is null" : key;
         if (own && key === "credential" && obj === this.factsRoot) this.credentialRead = true;
     }
@@ -942,6 +954,7 @@ export class Evaluator {
     /** Apply one binary operator. Shared by `a + b` and by `a += b`, so the compound form cannot quietly skip
      *  `sized` — which is the guard that stops a loop building an unbounded string one concatenation at a time. */
     private applyBinary(op: string, l: any, r: any): unknown {
+        if (this.realm === "policy" && (dateMs(l) !== undefined || dateMs(r) !== undefined)) return dateOperator(op, l, r);
         // `===` and `!==` never coerce, nor does `==` between two objects or against null; every other operator may call
         // an object operand's `toString`.
         const loose = op === "==" || op === "!=";
@@ -1186,8 +1199,8 @@ export class Evaluator {
                 }
                 case "New": {
                     const ctor = SAFE_CONSTRUCTORS[node.ctor];
-                    // A policy is a function of the call alone: the clock is not one of its facts.
-                    if (node.ctor === "Date" && this.realm === "policy") throw new NotInDialect("new Date() reads the clock, which is not a fact of the call");
+                    // A policy's Date is its own (policy-date.ts): the judgement's instant, never the host's clock.
+                    if (node.ctor === "Date" && this.realm === "policy") return this.markStrict(newPolicyDate(yield* this.evalArgs(node.args, scope), this.clock));
                     if (!ctor) throw new Denied(`new ${node.ctor}() is not allowed — only pure builtins (Set, Map, Array, Date, RegExp, …)`, { name: node.ctor });
                     // A script-CREATED instance is owned (not an argument handed back: `new Object(o)` is `o`), so its own mutators (Set.add / Map.set/…) pass the
                     // MUTATING_METHODS gate. Mark it directly, not via own(): a Set/Map's prototype isn't
@@ -1477,6 +1490,8 @@ export class Evaluator {
             if (typeof fn !== "function") throw new TypeError(`${obj == null ? String(obj) : "value"} has no callable '${key}'`);
             const args = yield* this.evalArgs(node.args, scope);
             this.onlyOurFunctions(key, obj, args);
+            // Found by which object it is, so a date is never found among dates.
+            if (((ARRAY_SCANS.has(key) && Array.isArray(obj)) || isSet(obj) || isMap(obj)) && dateMs(args[0]) !== undefined) throw new NotInDialect(dateLookup(key));
             // An argument the call WRITES (ARG_WRITERS: `Object.assign`'s target) meets the same rule as `o[k] = v`: a
             // plain object or array the script built, not one being iterated. Without it, a survey assigned into the
             // page (`Object.assign(document.body, { innerHTML })`) and into the host's own builtins (`Math`, `JSON`,

@@ -2,7 +2,7 @@
 //
 // docs/spec/POLICIES.md, "The policy realm". A policy runs on every gated call, in the approval path, so it must be pure,
 // must halt and must be unable to do anything but answer: it is a script of the read-only dialect, with no `ml`, no
-// DOM and no clock of its own (`c.now` is an instant the caller gives), whose only root is `c`. `c` refuses a field it does not have, and `==`/`!=` are refused, so the two
+// DOM and no clock of its own (`c.now` and `Date` are an instant the caller gives), whose only root is `c`. `c` refuses a field it does not have, and `==`/`!=` are refused, so the two
 // quiet mistakes that turn a rule into a grant (a typo'd field, a coercing compare) are a BROKEN policy instead. Anything
 // that goes wrong is no opinion: a broken policy fails closed, and the caller stores the reason against it.
 
@@ -10,6 +10,7 @@ import { NotInDialect, Denied, ResourceStop } from "./limits";
 import { tokenize } from "./tokenizer";
 import { Parser, Node } from "./parser";
 import { Evaluator, runSync } from "./evaluator";
+import { policyDateRoot } from "./policy-date";
 import { effectSet, EffectsData } from "../effects";
 
 /** What a policy says about a call when it holds: run it, refuse it, or put it to the person (`ask`, which never runs or
@@ -85,11 +86,12 @@ export function brokenReason(e: unknown): string {
     return `threw ${String(e)}`;
 }
 
-/** The pure builtins a policy may use. No `ml`, no `document`, no `console`, no `Date` (the clock is not a fact of the
- *  call), no `Promise` (a policy answers synchronously). */
-function policyRoot(): Record<string, unknown> {
+/** The pure builtins a policy may use, and its own `Date` (policy-date.ts), whose clock is the judgement's instant. No
+ *  `ml`, no `document`, no `console`, no `Promise` (a policy answers synchronously). */
+function policyRoot(ev: Evaluator): Record<string, unknown> {
     const root: Record<string, unknown> = Object.create(null);
-    Object.assign(root, { Array, Object, JSON, Math, String, Number, Boolean, parseInt, parseFloat, isNaN, isFinite, undefined, NaN, Infinity });
+    Object.assign(root, { Array, Object, JSON, Math, String, Number, Boolean, parseInt, parseFloat, isNaN, isFinite, undefined, NaN, Infinity,
+        Date: ev.markStrict(policyDateRoot(ev.clock)) });
     return root;
 }
 
@@ -145,7 +147,7 @@ function buildFacade(ev: Evaluator, facts: Record<string, unknown>): Record<stri
  * spent, reading a field `c` does not have, `==`/`!=`, or a result that is not a boolean (`c.paths.length && …`
  * returns a number). An `allow` that holds after reading a fact that is `null` is no opinion too, with `unknown`
  * naming the fact, but not broken: the policy is sound and the fact unknown. The facts are copied, so nothing a policy
- * does reaches them. `opts.now` is the instant `c.now` stands for ({@link policyNow}); without it a policy that reads the
+ * does reaches them. `opts.now` is the instant `c.now` and `Date` stand for ({@link policyNow}); without it a policy that reads the
  * time is broken.
  */
 export function evalPolicy(source: string, facts: Record<string, unknown>, effect: PolicyEffect = "allow",
@@ -160,7 +162,7 @@ export function evalPolicy(source: string, facts: Record<string, unknown>, effec
         const c = buildFacade(ev, facts);
         ev.factsRoot = c;
         ev.now = opts.now;
-        const fn = runSync(ev.eval(ast, Object.create(policyRoot())));
+        const fn = runSync(ev.eval(ast, Object.create(policyRoot(ev))));
         const out = runSync(ev.callOwn(fn, [c]));
         spent();
         const at = ev.nowRead ? { readNow: true as const } : {};

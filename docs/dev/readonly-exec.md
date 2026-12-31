@@ -751,7 +751,7 @@ survey AUTO-APPROVES, so a prompt-injected one would hand it over with no human 
 | --- | --- | --- |
 | `page` (default) | `document`, `getComputedStyle`, `ml.queryAll`/`a11y`/`fetch` (cached)/`answer` | the run's context: `ml.current` is a REFUSAL, not `undefined` |
 | `worker` (`sw-readonly.ts`) | `ml.current`, and whatever read-only `ml` the host hands in, `fetch` included (cache-only, over the run's own `fetch_url` reads) | the page: every route to it raises `NeedsPage` |
-| `policy` (`evalPolicy`) | `c`, the call's facts, and the pure builtins | `ml`, the DOM, `console`, the clock (`Date`, `new Date()`), `Promise`; `==` and `!=`; a field `c` does not have. See [The policy realm](#the-policy-realm) |
+| `policy` (`evalPolicy`) | `c`, the call's facts, and the pure builtins | `ml`, the DOM, `console`, the host's clock (its `Date` is its own: the judgement's instant, UTC only), `Promise`; `==` and `!=`; a field `c` does not have. See [The policy realm](#the-policy-realm) |
 
 Three realms are built (the table above). Two more are PROPOSED, neither built: the artifact realm, for an artifact's
 scripts (`docs/spec/ARTIFACTS.md`), and the view realm (2026-12-03), for a provenance template's expressions, modelled
@@ -942,8 +942,15 @@ which tests an absence, does fire (the policy-sh interview's S4, 2026-10-22). `h
 `uses` throw on an operation or kind outside the algebra (`has("wirte")`), so a misspelt name is a broken policy and not
 a `deny` that never fires.
 
-What the realm leaves out: `ml`, `document`, `getComputedStyle`, `console`, `Date` and `new Date()` (the clock is not a
-fact of the call: a policy is a function of the call alone), and `Promise` (a policy is evaluated synchronously, by
+`Date` in this realm is not the host's. `src/readonly-exec/policy-date.ts` makes a frozen, strict object with `now`,
+`parse` and `UTC`, and `new Date(…)` answers a frozen, strict date: both are in the evaluator's `strict` set, so a member
+they lack is a refusal, never `undefined`. The time is the instant `evalPolicy` is given (`Evaluator.clock`, which notes
+the read as `c.now` does). A date is known by a WeakMap of the ones made there, and the evaluator asks it before its
+own rules in four places: an operator (`dateOperator`), a conversion (`converts`, which lets `Number` and unary `+` have
+the number and refuses the rest), a lookup by identity (an array's `includes`, a Set's `has`), and the walk before a
+serialisation (which counts its ISO text). What is allowed and refused: `docs/spec/POLICIES.md`, "Dates in a rule".
+
+What the realm leaves out: `ml`, `document`, `getComputedStyle`, `console`, and `Promise` (a policy is evaluated synchronously, by
 `runSync`, so an `await` is a refusal). The rest of the contract is the dialect's unchanged: no string compiled, the
 denied properties, the method gate by receiver kind, ownership (`c` is not the script's, so no write reaches it, and the
 caller's facts are copied, never frozen in place), `riskyRegex`, and halting by construction.

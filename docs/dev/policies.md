@@ -143,7 +143,7 @@ unknown", including a red-team pass's routes; the tree evaluator obeys the same 
 
 ## A policy that reads the time
 
-`c.now` is the one input of a policy that is not a fact of the call (`POLICIES.md`, "A rule that reads the time"). To the
+The time is the one input of a policy that is not a fact of the call: `c.now`, and `Date` for the same instant (`readonly-exec.md`, "The policy realm") (`POLICIES.md`, "A rule that reads the time"). To the
 code it is a string; what follows is what the machinery does with it.
 
 - **Read by name, off the call only.** The evaluator answers `now` in its two member reads (`prop`, `readMember`) when the
@@ -152,11 +152,12 @@ code it is a string; what follows is what the machinery does with it.
   not be able to say what time it is.
 - **One reading.** `judgeCall` reads the clock once per call, and every policy judged for that call gets the same
   instant (`evalPolicy`'s `now`). The realm has no clock of its own: with no instant given, `c.now` is a field the call
-  does not have and the policy is broken, and `evalTree` answers "cannot be judged".
+  does not have, `Date.now()` and `new Date()` are refused, and the policy is broken either way; `evalTree` answers "cannot be judged".
 - **Recorded.** When a policy read the time, the verdict carries the instant (`now`), and so do the run log's `policy`
   records, a step's `reused` answers and the shell's refusals: a verdict is only reproducible with it.
 - **Analysis is for display.** `src/readonly-exec/policy-time.ts` reads the source, never the evaluation: which compares
-  with a literal instant it holds, and whether it reads the time in any other way. Every measure of a proposal takes its
+  with a literal instant it holds, and whether it reads the time in any other way, which every mention of `Date` is but
+  `Date.parse(…)`, `Date.UTC(…)` and `new Date(x)` with one written argument. Every measure of a proposal takes its
   times from `timesOf` and shows the union, or, when the times cannot be derived or are more than `laterMax`, measures at
   the card's time and shows the fixed line that says so. A new consumer's measure does the same; one that measures at the
   card's time and says nothing understates a rule that starts later. `laterMax` is set by the cost of the `setting`

@@ -612,7 +612,7 @@ test("brokenPhrase says each reason evalPolicy gives in a few plain words", () =
     assert.equal(say("(c)=>c.argv.length"), "it returned something that is not true or false");
     assert.equal(say("(c)=>null"), "it returned something that is not true or false");
     assert.equal(say("(c)=>1+"), "its source does not parse");
-    assert.equal(say("(c)=>Date.now()>1"), "not allowed in a policy: 'Date' is not available");
+    assert.equal(say("(c)=>Promise.all([])"), "not allowed in a policy: 'Promise' is not available");
     assert.equal(say("(c)=>c.argv.foo()"), "it fails when it runs");
 });
 

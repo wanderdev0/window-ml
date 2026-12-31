@@ -608,6 +608,7 @@ const GENRES = {
         files: [
             "policies-session-view-handler.test.mjs",
             "policy-ask-worker.test.mjs",
+            "policy-date.test.mjs",
             "policy-effective-view.test.mjs",
             "policy-lift.test.mjs",
             "policy-proposals.test.mjs",

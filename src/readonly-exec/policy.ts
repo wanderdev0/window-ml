@@ -631,7 +631,7 @@ const PAGE_ML_METHODS: ReadonlySet<string> = new Set(["queryAll", "a11y"]);
 
 /** Where a survey is evaluated. `page`: the page's main world, with its DOM. `worker`: the service worker, with no
  *  DOM, where the run's own context can be read without it ever entering the page (docs/spec/CURRENT_CONTEXT.md).
- *  `policy`: a policy over one call's facts (docs/spec/POLICIES.md), with no `ml`, no DOM and no clock, whose only root
+ *  `policy`: a policy over one call's facts (docs/spec/POLICIES.md), with no `ml`, no DOM and no clock but the instant it is given, whose only root
  *  is `c`, a facade that refuses a field it does not have; `==` and `!=` are refused there (`evalPolicy`). */
 export type ReadonlyRealm = "page" | "worker" | "policy";
 

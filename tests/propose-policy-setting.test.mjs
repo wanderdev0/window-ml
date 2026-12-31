@@ -262,9 +262,9 @@ test("the budget is shared across the rows of one call: two rows each over half 
 
 // --- the realm ---
 
-test("the policy realm gives a setting rule no Date, no ml, no clock, and Math.random stays refused", () => {
+test("the policy realm gives a setting rule no ml, and no time it was not given, and Math.random stays refused", () => {
     const facts = { kind: "setting", key: "theme", from: "auto", to: "dark", class: "ordinary", widens: false, effects: "unknown" };
-    for (const name of ["Date", "ml", "document", "console", "Promise", "window", "globalThis", "chrome", "setTimeout"]) {
+    for (const name of ["ml", "document", "console", "Promise", "window", "globalThis", "chrome", "setTimeout"]) {
         const r = evalPolicy(`(c) => typeof ${name} !== "undefined"`, facts);
         assert.notEqual(r.decision, "allow", `${name} is readable in a policy`);
     }
@@ -273,7 +273,7 @@ test("the policy realm gives a setting rule no Date, no ml, no clock, and Math.r
     }
     const dateNow = evalPolicy("(c) => Date.now() > 0", facts);
     assert.equal(dateNow.decision, undefined);
-    assert.ok(dateNow.broken, "reading Date did not break the rule");
+    assert.match(dateNow.broken ?? "", /given no time/, "reading the time did not break a rule judged with none");
     const rnd = evalPolicy("(c) => Math.random() < 2", facts);
     assert.equal(rnd.decision, undefined);
     assert.match(rnd.broken ?? "", /random/);
