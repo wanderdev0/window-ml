@@ -374,6 +374,19 @@ for (const [label, make] of CARRIERS) {
     });
 }
 
+test("a value for each parameter name that takes a zone: a stock zone passes, any other asks", T, (t) => {
+    if (skip) return t.skip(skip);
+    const zone = (name) => said(ZONE).replace("dtype=", `${name}=`);
+    const rows = [
+        [`class Sub(str): pass\nK = {"tz": Sub("Asia/Tokyo")}`, zone("tz")],
+        ...["tz_localize", "from_tz", "tzinfo", "timezone"].map((n) => [`K = {"${n}": "Other/Name"}`, zone(n)]),
+        [`${ZONES}\nK = {"tz": FIXED}`, ""],
+        [`${ZONES}\nK = {"tz": INFO}`, ""],
+        [`${ZONES}\nclass Own(zoneinfo.ZoneInfo): pass\nO = pd.DatetimeTZDtype(tz=Own.from_file(io.BytesIO(_tzif), key="Asia/Tokyo"))`, said(ZONE)],
+        [`class Name(str):\n    def __contains__(self, o): return False\nK = {Name("dtype"): "datetime64[ns, Other/Name]"}`, said(ZONE)],
+    ];
+    for (const [host, want] of rows) assert.strictEqual(direct(host), want, host);
+});
 test("an ArrowDtype timestamp: a stock zone text passes the check, any other asks", T, async (t) => {
     if (skip) return t.skip(skip);
     const host = (z) => `${ZONES}O = pd.ArrowDtype(pa.timestamp("ns"${z ? `, tz=${py_(z)}` : ""}))`;
