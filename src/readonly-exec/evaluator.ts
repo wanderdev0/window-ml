@@ -411,7 +411,8 @@ export class Evaluator {
         if (chars > MAX_EXPANDED_CHARS) throw new ResourceStop("expanded-chars");
         return { parts, named, chars };
     }
-    /** Characters the walks of this call have charged already, of what it is about to write as JSON. */
+    /** Characters the walks of this call have charged already, of what it is about to write as JSON. The call's own: it ends
+     *  with the call however the call ends, and one inside another neither spends nor clears the outer one's. */
     private foreseen = 0;
     /** `chars` of JSON were written: what no walk could charge before it is charged now, a number's digits as much as what the
      *  page's own code answered (a `toJSON` no script wrote, a getter). */
@@ -1567,6 +1568,8 @@ export class Evaluator {
             if (row !== null && (onMl || onSh || onTasks || onView)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : onView ? `view.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
             const chargedBefore = this.chargeTo;
             if (row !== null) this.chargeTo = row;
+            const outer = this.foreseen;   // of a call this one runs inside (a replacer's own `JSON.stringify`)
+            this.foreseen = 0;
             let out: unknown;
             try {
                 this.preflight(obj, key, args, onMl ? "ml" : onAnswer ? "answer" : null);
@@ -1596,7 +1599,7 @@ export class Evaluator {
                 // A NEW array is charged its length: what `slice`, `map` or `split` built is a copy proportional to it.
                 if (Array.isArray(out) && out !== obj) this.tick(Math.floor(out.length / HOST_COPY_ELEMENTS_PER_STEP));
                 if (key === "stringify" && typeof out === "string") this.wrote(out.length);
-            } finally { if (row !== null) this.chargeTo = chargedBefore; }
+            } finally { this.foreseen = outer; if (row !== null) this.chargeTo = chargedBefore; }
             // Auto-await an ml call ONLY when it actually returns a promise (getModel/config/… round-trip),
             // so a forgotten `await` still reads the value. The SYNC ml reads (queryAll, range) return a plain
             // value — pass it straight through WITHOUT yielding, so they work inside a `.map`/`.filter` callback

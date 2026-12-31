@@ -292,6 +292,23 @@ test("a cycle before a large sibling: what the consumer reads after it is charge
     for (const make of [list, inner]) assert.ok(await at("console.log(v)", make()) >= KIND_N / 16, make.name);
     // stringify reads no member of a Set or a Map, so a cycle among them ends nothing: their own names come after it.
     for (const v of [new Set(), new Map()]) { v.add ? v.add(v) : v.set(v, v); v.big = big; for (const op of WRITES) assert.ok(await at(op, v) >= KIND_N / 16, op); }
+    // One that stringify has already left has no say in a later cycle: stringify throws there.
+    const after = new Held(0); after.s = new Set([1]); after.self = after; after.big = big;
+    const r = await chargeOn("JSON.stringify(v)", after);
+    assert.equal(r.error?.name, "TypeError"); assert.ok(r.steps < 50, `${r.steps}`);
+});
+
+test("a call inside another's replacer is charged for its own text, and leaves the outer one's charge as it was", async () => {
+    const text = "x".repeat(KIND_N * 8);
+    class Answers { toJSON() { return text; } }
+    // The outer walk has charged a text as long as the one the inner call writes: neither pays for the other.
+    const v = { long: text, inner: new Answers() };
+    const nested = "JSON.stringify(v.long, (k, x) => { JSON.stringify(v.inner); return x; })";
+    const alone = (await chargeOn("JSON.stringify(v.long, (k, x) => x)", v)).steps;
+    const { steps, error } = await chargeOn(nested, v);
+    assert.equal(error, null, String(error));
+    assert.ok(steps - alone >= text.length / 64, `${steps} against ${alone}`);
+    assert.ok(steps - alone < 1.5 * text.length / 64, `${steps} against ${alone}`);
 });
 
 test("what the page's own code hands over to be written is charged once it is written", async () => {
