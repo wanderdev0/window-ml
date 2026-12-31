@@ -6,12 +6,13 @@ import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, secretFieldsOf, secretsOf,
 import type { MlConfig } from "../contract/contract-config";
 import type { SourceMask } from "../contract/contract-agent";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
-import { bareMarkers, findSpans, heldCut, missingFront, occurrences, REGISTRY_FORM_MAX, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
+import { bareMarkers, findSpans, heldCut, maskSpans, missingFront, occurrences, REGISTRY_FORM_MAX, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { onRegistryChanged, registryIsReady, registryNeedsRepair, registryReady, registryStateNow, registrySubsNow, type RegistryState } from "./sw-secret-registry";
 import { maskName, type SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
 import type { SessionSummary } from "../session/session-host";
 import type { RawCut } from "../dom/dom";
+import { maskedPieces } from "../python/py-traceback";
 import type { PrintedOutput } from "../agent/agent-loop";
 import { gapNote, tailStart } from "../agent/output-clip";
 
@@ -145,11 +146,20 @@ async function errorsScrubbed<T>(response: T, last: (s: string) => string): Prom
         const secrets = await configSecrets();
         await registryReady();
         const subs = bareSubs();
-        return mapErrorStrings(response, (s) => last(scrubAll(s, secrets, subs).text));
+        return mapErrorStrings(remaskedPieces(response, secrets, subs), (s) => last(scrubAll(s, secrets, subs).text));
     } catch {
         if (!response || typeof response !== "object" || !("error" in response)) return response;
         return { error: response.error === REQUEST_HELD ? REQUEST_HELD : "The request failed." } as T;
     }
+}
+
+/** A Python cell's answer with its traceback's `errorPieces` moved to the lengths the scrub of `error` below leaves
+ *  (py-traceback.ts), so the page's cut of it still keeps whole frames. */
+function remaskedPieces<T>(response: T, secrets: readonly SecretSub[], subs: readonly RegistrySub[]): T {
+    const data = (response as { data?: { error?: unknown; errorPieces?: unknown } } | null)?.data;
+    if (!data || typeof data.error !== "string" || !data.errorPieces) return response;
+    const errorPieces = maskedPieces(data.error, data.errorPieces, maskSpans(data.error, secrets, subs));
+    return { ...response, data: { ...data, errorPieces: errorPieces ?? undefined } };
 }
 
 /** The keys of a render whose strings are image data, which the scrub leaves alone. */
@@ -361,7 +371,9 @@ export async function cutSnapshot(loose = false): Promise<RawCut | null> {
     let secrets: SecretSub[];
     try { secrets = await configSecrets(); await registryReady(); } catch { return null; }
     const subs = registrySubsNow();
-    return (raw, n, side) => { const m = scrubClip(raw, n, side, secrets, subs, true, loose); return side === "head" ? m.to : m.from; };
+    const cut: RawCut = (raw, n, side) => { const m = scrubClip(raw, n, side, secrets, subs, true, loose); return side === "head" ? m.to : m.from; };
+    cut.spans = (raw) => maskSpans(raw, secrets, subs, loose);
+    return cut;
 }
 
 /**
