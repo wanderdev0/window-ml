@@ -40,6 +40,7 @@ import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
 import { bindCrashRows } from "./sw-crash-rows";
 import { bindTaskFeed } from "./sw-task-feed";
 import { bindRunRows, runCovered } from "./run-covered";
+import { shotAsJpeg, shotBehind, uncoveredShot } from "./shot-behind";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
 import { holdForSend, putBackRun, endWithheld, beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, letGo, MOVE_OTHER_SITE, moveRun, noteOtherSite, setOnDetached, setOnPlaced } from "./move-run";
@@ -830,7 +831,7 @@ export function configureSessionCommands(run: RunDeps): void {
         utilityConfigured: () => utilityModelSet,
         sideCall: utilityCall,
         title: shownTitle,
-        captureTab: async (tabId, opts) => {
+        captureTab: (tabId, opts) => uncoveredShot(tabId, runsOn(tabId), async () => {
             for (let attempt = 0; ; attempt++) {
                 try { return await captureOwnTab(tabId, opts, null); }
                 catch (err) {
@@ -842,10 +843,15 @@ export function configureSessionCommands(run: RunDeps): void {
                     throw err;
                 }
             }
-        },
+        }),
+        captureBehind: (tabId) => shotBehind(tabId, runsOn(tabId)),
+        asJpeg: shotAsJpeg,
         now: () => Date.now(),
     });
 }
+
+/** The sessions bound to `tabId`, by their row or by the index. */
+const runsOn = (tabId: number): string[] => sessionServer.index.list().filter((s) => s.page?.tabId === tabId || sessionServer.index.binding(s.id.hash)?.tabId === tabId).map((s) => s.id.hash);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** `sessionArchive`, as the store reads it: an evicted session moves to the SQLite archive rather than being deleted.

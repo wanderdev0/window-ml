@@ -436,7 +436,7 @@ test("tab.screenshot: only a tab in front, stepped down to JPEG under the size c
     assert.deepEqual(w.named("capture").map((c) => [c[1], c[2].format]), [[TAB, "png"], [TAB, "jpeg"]], "the session's tab, by id");
 
     assert.equal(code(await w.run({ type: "tab.screenshot", runtime: "local", target: { tabId: 999 } })), "not-found");
-    const hidden = createCommandHandler({ ...w.deps, getTab: async () => ({ tabId: TAB, url: "", title: "", active: false, windowId: 1 }) });
+    const hidden = createCommandHandler({ ...w.deps, getTab: async () => ({ tabId: TAB, url: "https://a.example/", title: "", active: false, windowId: 1 }) });
     assert.equal(code(await hidden({ type: "tab.screenshot", runtime: "local", target: { tabId: TAB } })), "conflict");
     // In front when asked, but not while the shot was taken (the window switched tabs): refused, never another tab's image.
     const switched = createCommandHandler({ ...w.deps, captureTab: async () => null });
@@ -444,6 +444,19 @@ test("tab.screenshot: only a tab in front, stepped down to JPEG under the size c
     const huge = createCommandHandler({ ...w.deps, captureTab: async () => png(1, 1, 5000) });
     assert.equal(code(await huge({ type: "tab.screenshot", runtime: "local", target: { tabId: TAB }, maxBytes: 100 })), "failed");
     assert.equal(code(await w.run({ type: "tab.screenshot", runtime: "local", target: {} })), "invalid");
+});
+
+test("tab.screenshot of a tab not in front: one capture through the debugger, stepped down as JPEGs of it, or its refusal as `conflict`", async () => {
+    const [first, small] = [png(1280, 720, 3000), jpeg(1280, 720)], calls = [];
+    const w = world({ getTab: async () => ({ tabId: TAB, url: "https://a.example/", title: "", active: false, windowId: 1 }), captureTab: async () => assert.fail("the window shows another tab") });
+    const ask = (over, c = {}) => createCommandHandler({ ...w.deps, ...over })({ type: "tab.screenshot", runtime: "local", target: { tabId: TAB }, ...c });
+    const behind = { captureBehind: async (tabId) => { calls.push(tabId); return { image: first }; }, asJpeg: async (image, q) => { calls.push([image === first, q]); return q > 60 ? png(1280, 720, 3000) : small; } };
+    assert.deepEqual(await ask(behind), { ok: true, data: { image: first, width: 1280, height: 720, ts: 42 } });
+    assert.deepEqual(await ask(behind, { maxBytes: 1000 }), { ok: true, data: { image: small, width: 1280, height: 720, ts: 42 } });
+    assert.deepEqual(calls, [TAB, TAB, [true, 80], [true, 60]], "one capture for each command");
+    assert.equal(code(await ask({ ...behind, asJpeg: async () => png(1, 1, 5000) }, { maxBytes: 100 })), "failed");
+    assert.deepEqual(await ask({ captureBehind: async () => ({ refused: "why" }) }), { ok: false, error: { code: "conflict", message: "why" } });
+    assert.deepEqual(await ask({ captureBehind: async () => { throw new Error("it moved on"); } }), { ok: false, error: { code: "failed", message: "it moved on" } });
 });
 
 test("image headers: PNG and JPEG sizes read from bytes; anything else is not an image", () => {
