@@ -1,4 +1,4 @@
-// redteam-files-edit-after.test.mjs — rows 24–29 of the `files-edit` grant red team: what a granted delete leaves. The
+// redteam-files-edit-after.test.mjs — rows 24–29 of the `files-edit` red team: what an allowed delete leaves. The
 // same journal, record and readers as the person's delete, `by` naming the run; an entry still open at a restart is
 // finished once and never judged anew; the slot, the model's answer and the run log say what happened, and a refusal
 // mid-cell names no hidden file and counts only this call's deletes.
@@ -21,7 +21,7 @@ const entryOf = (hash, f, by = "person", at = 1_700_000_000_000) => ({ session: 
 
 // --- 24. Same journal, record and readers as the person's delete ---------------------------------
 
-test("RED TEAM (files-edit R24): a granted delete writes the person's journal record with `by` the run, and no read by path or value returns a byte", T, async () => {
+test("RED TEAM (files-edit R24): an allowed delete writes the person's journal record with `by` the run, and no read by path or value returns a byte", T, async () => {
     const { hash, f, path } = await setup();
     h.grant(hash, "allow", "(c) => true", "all");
     assert.deepEqual(await h.del(hash, path), h.OK1);
@@ -55,7 +55,7 @@ test("RED TEAM (files-edit R24): a granted delete writes the person's journal re
 
 // --- 25. Worker stopped between the journal entry and the removal --------------------------------
 
-test("RED TEAM (files-edit R25): an open journal entry is finished once at the next worker start, without any grant and without a new judgement", T, async () => {
+test("RED TEAM (files-edit R25): an open journal entry is finished once at the next worker start, without any rule that allows it and without a new judgement", T, async () => {
     const { hash, f, path } = await setup();
     const before = await h.logOf(hash);
     assert.equal(typeof h.manage.finishOpenFileDeletes, "function");
@@ -67,7 +67,7 @@ test("RED TEAM (files-edit R25): an open journal entry is finished once at the n
     assert.ok(!(await h.listed(hash)).includes(f.id), "the file is out of the list");
     assert.deepEqual(h.openFor(hash), [], "the entry is closed");
     const log = JSON.stringify(await h.runLog.forRun(hash));
-    assert.ok(!log.includes("No grant allows delete"), "finishing is not a new judgement");
+    assert.ok(!log.includes('"subsystem":"policy"'), "finishing is not a new judgement");
     assert.equal(await h.logOf(hash), before, "the run log is unchanged by the finisher");
     // A second start changes nothing more and is not a new judgement either.
     await h.manage.finishOpenFileDeletes();
@@ -103,7 +103,7 @@ test("RED TEAM (files-edit R26): a cited file's slot says deleted and by the run
 
 // --- 27. The run log carries the rule, the instant and both judgements ----------------------------
 
-test("RED TEAM (files-edit R27): the run log carries the grant's rule, the instant it was read and both judgements, and no hidden file's name", T, async () => {
+test("RED TEAM (files-edit R27): the run log carries the rule, the instant it was read and both judgements, and no hidden file's name", T, async () => {
     const hash = h.H();
     const f = await h.attach(hash, 1, "visible.txt");
     const hidden = await h.attach(hash, 2, "secret-plan.txt");
@@ -142,25 +142,25 @@ test("RED TEAM (files-edit R27): the run log carries the grant's rule, the insta
     h.P.addRunPolicy(hash2, { consumer: "files", effect: "hide", source: h.ABS(hash2, hidden2), label: "hide", origin: "person" });
     const r = h.refusal(await h.del(hash2, h.att(hash2, f2)));
     assert.equal(r.fail, "forbidden");
-    assert.match(String(r.message), h.NO_GRANT(f2.id, f2.name));
+    assert.ok(String(r.message).includes(h.needsPerson(f2.id, f2.name)), String(r.message));
     const entries2 = await h.runLog.forRun(hash2);
     const text2 = JSON.stringify(entries2);
-    const denied = entries2.filter((e) => e.subsystem === "policy" && e.kind === "deny");
-    assert.equal(denied.length, 1);
-    assert.equal(denied[0].reason, "no-grant");
-    assert.equal(denied[0].detail.tool, "files-edit");
-    assert.equal(denied[0].detail.file, f2.id);
-    assert.equal(denied[0].detail.moment, "call");
-    assert.ok(!("policy" in denied[0].detail));
+    const asked = entries2.filter((e) => e.subsystem === "policy" && e.kind === "ask");
+    assert.equal(asked.length, 1, `the refused judgement is recorded once (got ${asked.length})`);
+    assert.equal(asked[0].reason, "no-policy");
+    assert.equal(asked[0].detail.tool, "files-edit");
+    assert.equal(asked[0].detail.file, f2.id);
+    assert.equal(asked[0].detail.moment, "call");
+    assert.ok(!("policy" in asked[0].detail));
     assert.ok(!text2.includes(hidden2.name), "no hidden file's name in the refusal's log");
     assert.ok(!text2.includes("secret-plan"), "no hidden name in the refusal's log");
     assert.ok(!text2.includes(hidden2.id), "no hidden file's id in the refusal's log");
 });
 
-// --- 28. A journalled removal is finished after its grant has ended, and nothing else is ----------
+// --- 28. A journalled removal is finished after its rule has ended, and nothing else is ------------
 
-test("RED TEAM (files-edit R28): an entry already journalled is finished after its grant was removed or had ended, and nothing else is deleted", T, async (t) => {
-    // Removed grant.
+test("RED TEAM (files-edit R28): an entry already journalled is finished after its allowing rule was removed or had ended, and nothing else is deleted", T, async (t) => {
+    // Removed rule.
     {
         const hash = h.H();
         const f = await h.attach(hash, 1, "a.txt");
@@ -175,7 +175,7 @@ test("RED TEAM (files-edit R28): an entry already journalled is finished after i
         assert.ok((await h.listed(hash)).includes(g.id));
         assert.deepEqual(h.openFor(hash), []);
     }
-    // Grant ended by its bound.
+    // Rule ended by its bound.
     {
         const T0 = Date.UTC(2026, 11, 27, 0, 0, 0);
         const PAST = Date.UTC(2026, 11, 27, 13, 0, 0);
@@ -222,7 +222,7 @@ test("RED TEAM (files-edit R29): a mid-cell refusal names no hidden file and no 
         const r = h.refusal(await h.del(hash, h.att(hash, b), deleted));
         assert.equal(r.fail, "forbidden");
         const msg = String(r.message);
-        assert.match(msg, h.NO_GRANT(b.id, b.name, `now; attached/ is otherwise read-only.${h.withCount(1)}`));
+        assert.ok(msg.includes(h.needsPerson(b.id, b.name, 1)), msg);
         assert.ok(!msg.includes("2 attached"), `counts this call's deletes only: ${msg}`);
         assert.ok(!msg.includes(hid.name), "no hidden file's name in the refusal");
         assert.ok(!msg.includes(c.name), "no path the cell did not name");

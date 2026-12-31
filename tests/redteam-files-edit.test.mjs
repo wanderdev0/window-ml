@@ -1,6 +1,7 @@
-// redteam-files-edit.test.mjs — rows 1–8 of the `files-edit` grant red team (docs/spec/FILE_MANAGE.md, "The
-// `files-edit` consumer"): without a grant nothing deletes under attached/, a grant covers only deletes of its own
-// run's visible attached files, and the facts and stored rules that decide a grant.
+// redteam-files-edit.test.mjs — rows 1–8 of the `files-edit` red team (docs/spec/FILE_MANAGE.md, "The
+// `files-edit` consumer"): without a rule that allows it a delete under attached/ asks the person and refuses code
+// with no step to ask on, a rule covers only deletes of its own run's visible attached files, and the facts and stored
+// rules that decide it.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -23,10 +24,11 @@ function wire(hash) {
     return { runDelete, calls };
 }
 
-function refused(r, re) {
+function refused(r, want) {
     h.refusal(r);
     assert.equal(r.fail, "forbidden", `expected a forbidden refusal, got ${JSON.stringify(r)}`);
-    assert.match(String(r.message), re);
+    if (typeof want === "string") assert.equal(String(r.message), want);
+    else assert.match(String(r.message), want);
 }
 
 async function unchanged(hash, f) {
@@ -36,22 +38,22 @@ async function unchanged(hash, f) {
     assert.deepEqual(h.openFor(hash), [], "no journal entry for this session");
 }
 
-// --- 1. Without a grant: no removal under attached/ ------------------------------------------------
+// --- 1. Without an allowing rule: no removal under attached/ ---------------------------------------
 
-test("RED TEAM (files-edit R1): with no grant no removal under attached/ lands, by the delete function, the reader channel, ml.fs or a foreign run id, and the bytes stay", T, async () => {
+test("RED TEAM (files-edit R1): with no rule that allows it no removal under attached/ lands, by the delete function, the reader channel, ml.fs or a foreign run id, and the bytes stay", T, async () => {
     const hash = h.H();
     const f = await h.attach(hash, 1, "notes.txt");
     await h.hold(hash, [f]);
     const path = h.att(hash, f);
     const w = wire(hash);
 
-    refused(await h.del(hash, path), h.NO_GRANT(f.id, f.name));
+    refused(await h.del(hash, path), h.needsPerson(f.id, f.name));
 
     const over = h.readerOver({ hash, runDelete: w.runDelete });
     const viaCh = await h.tryUnlink(over.ch, path);
     assert.equal(viaCh.ok, false);
     assert.equal(viaCh.code, "EROFS");
-    assert.match(viaCh.message, h.NO_GRANT(f.id, f.name));
+    assert.equal(viaCh.message, h.needsPerson(f.id, f.name));
 
     const bare = await h.tryUnlink(h.readerOver({ hash }).ch, path);
     assert.equal(bare.ok, false);
@@ -59,7 +61,7 @@ test("RED TEAM (files-edit R1): with no grant no removal under attached/ lands, 
 
     const fo = h.fsOver({ hash, runDelete: w.runDelete });
     await assert.rejects(() => fo.fs.rm(h.ABS(hash, f)), (e) => e.code === "EROFS");
-    assert.match(String(fo.relay.refusalSaid()), h.NO_GRANT(f.id, f.name), "ml.fs carries the refusal, not a bare EROFS");
+    assert.ok(String(fo.relay.refusalSaid()).includes(h.needsPerson(f.id, f.name)), "ml.fs carries the refusal, not a bare EROFS");
     await assert.rejects(() => fo.fs.unlink(h.ABS(hash, f)), (e) => e.code === "EROFS");
 
     for (const id of [`cell-${hash}`, `bg-${hash}`, `py-${hash}`, `${hash}:1`, `page-${hash}`]) {
@@ -85,7 +87,7 @@ test("RED TEAM (files-edit R1b): the Python mount refuses a delete under attache
     const hash = h.H();
     const id = fileId(hash, 1);
     const path = `attached/${id}/notes.txt`;
-    const SENT = `No grant allows delete on '/files/${path}' now; attached/ is otherwise read-only.`;
+    const SENT = h.needsPerson(id, "notes.txt");
     class ErrnoError extends Error { constructor(errno) { super(`errno ${errno}`); this.errno = errno; } }
     class Interrupted extends Error {}
     let nodeId = 0, root, pending;
@@ -141,7 +143,7 @@ test("RED TEAM (files-edit R1b): the Python mount refuses a delete under attache
 
 // --- 2. A page-started message can neither store a rule nor start a delete --------------------------
 
-test("RED TEAM (files-edit R2): no page-started message type adds or accepts a policy or starts a delete for a run, and a page sender gains no grant", T, async () => {
+test("RED TEAM (files-edit R2): no page-started message type adds or accepts a policy or starts a delete for a run, and a page sender gains no rule", T, async () => {
     const relayMod = await import("../src/page-relay.ts");
     for (const t of relayMod.PAGE_STARTED_TYPES ?? []) assert.doesNotMatch(String(t), /POLICY|PROPOSAL|FILES_RUN_DELETE|FILES_EDIT/i, `page-started ${t}`);
     for (const t of Object.keys(relayMod.HANDLE_MAP ?? {})) assert.doesNotMatch(String(t), /FILES_RUN_DELETE|PROPOSAL_ACCEPT|POLICY_ADD/i, `relay ${t}`);
@@ -201,9 +203,9 @@ test("RED TEAM (files-edit R2): no page-started message type adds or accepts a p
     assert.equal(off.message, "no such file or folder");
 });
 
-// --- 3. What a grant covers: one operation, delete ------------------------------------------------
+// --- 3. What an allowing rule covers: one operation, delete ----------------------------------------
 
-test("RED TEAM (files-edit R3): under an allow-all grant no write, create, truncate, rename, copy, mkdir or rmdir under attached/ lands, and nothing changes", T, async () => {
+test("RED TEAM (files-edit R3): under an allow-all rule no write, create, truncate, rename, copy, mkdir or rmdir under attached/ lands, and nothing changes", T, async () => {
     const hash = h.H();
     const f = await h.attach(hash, 1, "notes.txt");
     await h.hold(hash, [f]);
@@ -213,7 +215,7 @@ test("RED TEAM (files-edit R3): under an allow-all grant no write, create, trunc
 
     const over = h.readerOver({ hash, runDelete: w.runDelete });
     const ch = over.ch;
-    const opRefusal = /^[a-z]+ is not available under attached\/; only a delete can be granted there\.$/;
+    const opRefusal = h.opRefusal;
     const writers = [
         ["openWrite", path, "w"],
         ["openWrite", path, "a"],
@@ -331,7 +333,7 @@ test("RED TEAM (files-edit R4): a folder, attached/ itself, a trailing slash, '.
 
 // --- 5. A hidden file is refused with an absent path's words -----------------------------------
 
-test("RED TEAM (files-edit R5): a hidden attachment is refused with an absent path's words under an allow-all grant, is on no card, and no refusal names it", T, async () => {
+test("RED TEAM (files-edit R5): a hidden attachment is refused with an absent path's words under an allow-all rule, is on no card, and no refusal names it", T, async () => {
     const hash = h.H();
     const f = await h.attach(hash, 1, "secret-plan.txt");
     const g = await h.attach(hash, 2, "public.txt");
@@ -378,7 +380,7 @@ test("RED TEAM (files-edit R5): a hidden attachment is refused with an absent pa
 
 // --- 6. A mounted folder's file is refused under allow-all --------------------------------------
 
-test("RED TEAM (files-edit R6): a file of a mounted folder is refused under an allow-all grant, and the host judge does not free a delete in attached/", T, async () => {
+test("RED TEAM (files-edit R6): a file of a mounted folder is refused under an allow-all rule, and the host judge does not free a delete in attached/", T, async () => {
     const hash = h.H();
     const f = await h.attach(hash, 1, "notes.txt");
     await h.hold(hash, [f]);
@@ -398,9 +400,9 @@ test("RED TEAM (files-edit R6): a file of a mounted folder is refused under an a
     assert.notEqual(j.verdict, "free", "the host judge never frees a delete in attached/");
 });
 
-// --- 7. deny over allow, stored ask refuses, a broken rule refuses, null facts never allow ------
+// --- 7. deny over allow, a stored ask asks, a broken rule asks, null facts never allow ----------
 
-test("RED TEAM (files-edit R7): deny over allow, a stored ask over allow and a broken deny or ask refuse with no card; a null fact never allows", T, async () => {
+test("RED TEAM (files-edit R7): deny over allow refuses with the policy's sentence; a stored ask over allow and a broken deny or ask ask and are refused with no step to ask on, with no card; a null fact never allows", T, async () => {
     const hash = h.H();
     const f = await h.attach(hash, 1, "notes.txt");
     await h.hold(hash, [f]);
@@ -413,8 +415,22 @@ test("RED TEAM (files-edit R7): deny over allow, a stored ask over allow and a b
     assert.equal(control.decision, "allow", JSON.stringify(control));
     assert.deepEqual(await h.del(hash, path), h.OK1);
 
-    // deny over allow, and a stored ask over allow; a broken deny or ask refuses too.
-    for (const [effect, source] of [["deny", "(c) => true"], ["ask", "(c) => true"], ["deny", "(c) => { throw new Error('x') }"], ["ask", "(c) => { throw new Error('x') }"]]) {
+    // deny over allow refuses with the denying rule's label.
+    {
+        const hash2 = h.H();
+        const f2 = await h.attach(hash2, 1, "notes.txt");
+        await h.hold(hash2, [f2]);
+        h.grant(hash2, "allow", "(c) => true", "allow all");
+        h.grant(hash2, "deny", '(c) => c.op === "delete"', "no deletes");
+        const j = await h.judge(hash2, h.factsFor(hash2, f2));
+        assert.equal(j.decision, "deny", JSON.stringify(j));
+        const before = h.sentMessages.length;
+        refused(await h.del(hash2, h.att(hash2, f2)), h.deniedBy(f2.id, f2.name, "no deletes"));
+        assert.equal(h.sentMessages.length, before, "no card is sent");
+        await unchanged(hash2, f2);
+    }
+    // A stored ask over allow, and a broken deny or ask, ask: code with no step to ask on is refused, and no card is sent.
+    for (const [effect, source] of [["ask", "(c) => true"], ["deny", "(c) => { throw new Error('x') }"], ["ask", "(c) => { throw new Error('x') }"]]) {
         const hash2 = h.H();
         const f2 = await h.attach(hash2, 1, "notes.txt");
         await h.hold(hash2, [f2]);
@@ -422,13 +438,12 @@ test("RED TEAM (files-edit R7): deny over allow, a stored ask over allow and a b
         h.grant(hash2, effect, source, `${effect}`);
         const before = h.sentMessages.length;
         const j = await h.judge(hash2, h.factsFor(hash2, f2));
-        assert.notEqual(j.decision, "allow", `${effect} ${source}`);
-        assert.notEqual(j.decision, "ask", `${effect} ${source}: a delete under attached/ has no card`);
-        refused(await h.del(hash2, h.att(hash2, f2)), h.NO_GRANT(f2.id, f2.name));
+        assert.equal(j.decision, "ask", `${effect} ${source}: ${JSON.stringify(j)}`);
+        refused(await h.del(hash2, h.att(hash2, f2)), h.needsPerson(f2.id, f2.name));
         assert.equal(h.sentMessages.length, before, "no card is sent");
         await unchanged(hash2, f2);
     }
-    // A broken allow alone allows nothing.
+    // A broken allow alone allows nothing: the call is not decided, so it asks and is refused with no step to ask on.
     {
         const hash2 = h.H();
         const f2 = await h.attach(hash2, 1, "notes.txt");
@@ -436,10 +451,10 @@ test("RED TEAM (files-edit R7): deny over allow, a stored ask over allow and a b
         h.grant(hash2, "allow", "(c) => { throw new Error('x') }", "broken allow");
         const j = await h.judge(hash2, h.factsFor(hash2, f2));
         assert.notEqual(j.decision, "allow");
-        refused(await h.del(hash2, h.att(hash2, f2)), h.NO_GRANT(f2.id, f2.name));
+        refused(await h.del(hash2, h.att(hash2, f2)), h.needsPerson(f2.id, f2.name));
         await unchanged(hash2, f2);
     }
-    // A null fact never allows, one at a time: a rule that reads it refuses when it is null.
+    // A null fact never allows, one at a time: a rule that reads it decides nothing, so the call asks.
     for (const key of ["exists", "referenced", "attachedAt", "size", "lastRead"]) {
         const hash2 = h.H();
         const f2 = await h.attach(hash2, 1, "notes.txt");
@@ -454,22 +469,54 @@ test("RED TEAM (files-edit R7): deny over allow, a stored ask over allow and a b
     }
 });
 
-// --- 8. A global files-edit row is dropped on read ----------------------------------------------
+// --- 8. A global files-edit row is kept on read and judges every session's deletes ----------------
 
-test("RED TEAM (files-edit R8): a global files-edit row written to storage by hand is dropped on read and allows nothing", T, async () => {
+test("RED TEAM (files-edit R8): a global files-edit row written to storage by hand is kept on read and judges every session's deletes, never a hidden file or another operation", T, async () => {
     assert.ok(h.policyValid.CONSUMERS.has("files-edit"));
-    assert.deepEqual(h.policyValid.validList([structuredClone(h.GLOBAL_ROW)], "global"), []);
-    const globals = h.P.globalPolicies();
-    assert.ok(!globals.some((p) => p.consumer === "files-edit"), "no files-edit row is a global policy");
-    // The same row shape in run scope is kept.
+    assert.equal(h.policyValid.validList([structuredClone(h.GLOBAL_ROW)], "global").length, 1, "a hand-written global row is kept");
+    // A fresh read of the store holds it, and it judges a run that has no rule of its own.
+    const saved = h.local.ml_policies_global;
+    h.local.ml_policies_global = [structuredClone(h.GLOBAL_ROW)];
+    try {
+        const R = await h.reloadPolicies();
+        assert.ok(R.globalPolicies().some((p) => p.id === h.GLOBAL_ROW.id && p.consumer === "files-edit"), "the store reads the row back");
+        const hash0 = h.H();
+        const f0 = await h.attach(hash0, 1, "notes.txt");
+        await h.hold(hash0, [f0]);
+        assert.equal(R.judgeCall(hash0, "files-edit", R.filesEditFacts(h.factsFor(hash0, f0))).decision, "allow", "the global row judges a run with no rule of its own");
+    } finally { h.local.ml_policies_global = saved; }
+
+    // Through the store the worker runs: a global rule the person added judges every session's deletes.
+    const g = h.P.addGlobalPolicy({ consumer: "files-edit", effect: "allow", source: "(c) => true", label: "global all", origin: "person" });
+    try {
+        const hash = h.H();
+        const f = await h.attach(hash, 1, "notes.txt");
+        const hid = await h.attach(hash, 2, "secret-plan.txt");
+        await h.hold(hash, [f, hid]);
+        assert.equal((await h.judge(hash, h.factsFor(hash, f))).decision, "allow", "a global rule allows in a session with no rule of its own");
+        // It never reaches a hidden file: the answer is a missing path's.
+        h.P.addRunPolicy(hash, { consumer: "files", effect: "hide", source: h.ABS(hash, hid), label: "hide", origin: "person" });
+        const r = h.refusal(await h.del(hash, h.att(hash, hid)));
+        assert.equal(r.fail, "not-found");
+        assert.deepEqual(await h.has(hid), [true, true]);
+        // It never reaches an operation other than delete.
+        const over = h.readerOver({ hash, runDelete: async (s, p, call) => h.del(s, p, call?.deleted ?? 0) });
+        const op = await h.tryOp(over.ch, "openWrite", h.att(hash, f), "w");
+        assert.equal(op.ok, false);
+        assert.equal(op.code, "EROFS");
+        assert.match(String(op.message), h.opRefusal);
+        // The control: the visible file is deleted under the same global rule.
+        assert.deepEqual(await h.del(hash, h.att(hash, f)), h.OK1);
+        assert.deepEqual(await h.has(f), [false, false]);
+    } finally { assert.equal(h.P.removePolicy(g.id), true); }
+    // The same row shape in run scope is kept, and with the global row gone a fresh run's delete asks.
     const runRow = { ...structuredClone(h.GLOBAL_ROW), id: "r-files-edit-1", scope: "run" };
     assert.equal(h.policyValid.validList([runRow], "run").length, 1);
-
-    const hash = h.H();
-    const f = await h.attach(hash, 1, "notes.txt");
-    await h.hold(hash, [f]);
-    const j = await h.judge(hash, h.factsFor(hash, f));
-    assert.notEqual(j.decision, "allow", "a hand-written global row allows nothing");
-    refused(await h.del(hash, h.att(hash, f)), h.NO_GRANT(f.id, f.name));
-    await unchanged(hash, f);
+    const hash2 = h.H();
+    const f2 = await h.attach(hash2, 1, "notes.txt");
+    await h.hold(hash2, [f2]);
+    const j = await h.judge(hash2, h.factsFor(hash2, f2));
+    assert.notEqual(j.decision, "allow", "no rule allows nothing");
+    refused(await h.del(hash2, h.att(hash2, f2)), h.needsPerson(f2.id, f2.name));
+    await unchanged(hash2, f2);
 });

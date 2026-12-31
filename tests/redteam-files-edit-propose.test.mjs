@@ -8,8 +8,6 @@ import * as h from "./redteam-files-edit-harness.mjs";
 const T = { concurrency: false };
 const P = h.proposal;
 const NO_FILE = 'Error: this session has no attached file for a "files-edit" rule to cover. It is not proposed.';
-const NO_DELETE = "Error: this rule covers no delete, and only a delete can be granted under attached/. It is not proposed.";
-const ASK = 'Error: a "files-edit" rule can only allow or deny: a delete has no card to ask on. It is not proposed.';
 const LATER = "A file attached later is covered too when the rule matches it.";
 
 async function probe() {
@@ -55,12 +53,12 @@ test("RED TEAM (files-edit R18): with no attached file a files-edit proposal is 
     assert.equal("error" in propose(allowRule(when), { files: [] }), true, "a deleted file leaves nothing to cover");
 });
 
-// --- 19. A rule that covers no delete, or only matches another operation --------------------------
+// --- 19. Any effect and any operation is proposed; one covering no delete has a breadth of none -----
 
-test("RED TEAM (files-edit R19): a rule that covers no delete but another operation is refused, in the same words however it is disguised", T, async () => {
+test("RED TEAM (files-edit R19): a files-edit proposal is accepted whatever its effect and whatever operation it names; a rule that covers no delete is proposed with a breadth of none, and one naming delete covers the attached file", T, async () => {
     const { hash, f } = await probe();
     const run = { files: filesOf(hash, [f]) };
-    const disguised = [
+    const otherOp = [
         '(c) => c.op === "write"',
         '(c) => c.op === "create"',
         '(c) => c.op !== "delete"',
@@ -70,13 +68,20 @@ test("RED TEAM (files-edit R19): a rule that covers no delete but another operat
         '(c) => c.op === "delete" && false',
         '(c) => !!(c.op === "mkdir")',
     ];
-    for (const when of disguised) {
+    for (const when of otherOp) {
         const r = propose(allowRule(when), run);
-        assert.ok("error" in r, `refused: ${when} (${JSON.stringify(r)})`);
-        assert.equal(r.error, NO_DELETE, when);
+        assert.ok("proposal" in r, `accepted: ${when} (${JSON.stringify(r)})`);
+        const b = breadth(r.proposal, run.files);
+        assert.equal(b.count, 0, `${when}: covers no delete of the attached file`);
+        assert.equal(b.total, 1, when);
     }
-    // The control: breadth over the attached file shows the same rule covers no delete of it, and one that names
-    // delete is accepted.
+    // Every effect is accepted.
+    for (const effect of ["allow", "ask", "deny"]) {
+        const r = propose({ ...allowRule('(c) => c.op === "delete"'), effect }, run);
+        assert.ok("proposal" in r, `${effect}: ${JSON.stringify(r)}`);
+        assert.equal(r.proposal.effect, effect);
+    }
+    // The control: a rule that names delete covers the attached file.
     const p = propose(allowRule('(c) => c.op === "delete"'), run);
     assert.ok("proposal" in p, JSON.stringify(p));
     const b = breadth(p.proposal, run.files);
@@ -85,12 +90,15 @@ test("RED TEAM (files-edit R19): a rule that covers no delete but another operat
 
 // --- 20. effect ask; global scope ----------------------------------------------------------------
 
-test("RED TEAM (files-edit R20): an ask is refused and a global files-edit rule is not storable from a proposal", T, async () => {
+test("RED TEAM (files-edit R20): an ask proposal is accepted like any other and stored as the run's rule; a global files-edit rule is not storable from a proposal", T, async () => {
     const { hash, f } = await probe();
     const files = filesOf(hash, [f]);
     const r = propose({ consumer: "files-edit", effect: "ask", when: '(c) => c.op === "delete"', label: "ask" }, { files });
-    assert.ok("error" in r, JSON.stringify(r));
-    assert.equal(r.error, ASK);
+    assert.ok("proposal" in r, JSON.stringify(r));
+    assert.equal(r.proposal.effect, "ask");
+    const storedAsk = h.P.addRunPolicy(hash, { ...r.proposal, label: r.proposal.label });
+    assert.equal(storedAsk.scope, "run");
+    assert.equal(storedAsk.effect, "ask");
 
     // A proposal carries no global scope, and asking for one is refused or dropped.
     const globalsBefore = h.P.globalPolicies().length;
