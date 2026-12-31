@@ -720,6 +720,7 @@ const GENRES = {
         "python-entry-post.test.mjs",
         "python-env.test.mjs",
         "python-keep-fixes.test.mjs",
+        "python-load-record.test.mjs",
         "python-lease-offscreen.test.mjs",
         "python-lease-stop-names.test.mjs",
         "python-lease.test.mjs",
