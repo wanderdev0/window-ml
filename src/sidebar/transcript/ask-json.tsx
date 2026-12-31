@@ -4,14 +4,8 @@
 // its own font, and it is compared with the room its box has, again whenever that box changes size. It is measured before
 // the first paint, so a card does not jump. Where nothing can be measured (no layout yet), the line holds the whole value.
 
-import { createContext } from "preact";
-import { useContext, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { JsonLine, JsonNode, jtOpenSet } from "./json-tree";
-
-/** How a card draws a fact that is an object or a list. */
-export type JsonForm = "fit" | "tree";
-/** The {@link JsonForm} of the cards under it; the gallery sets "tree" to show the other design. */
-export const JsonFacts = createContext<JsonForm>("fit");
 
 /** How many rows of a folded fact's tree start open (`jtOpenSet`): enough for one effect with its resource. */
 const TREE_ROWS = 16;
@@ -27,14 +21,13 @@ const NEVER_FITS = 400;
  * @param folded it is inside the closed Details: a large tree may start with parts closed; outside it every member is drawn
  */
 export function AskJson({ v, text, folded }: { v: object; text: string; folded?: boolean }) {
-    const form = useContext(JsonFacts);
     const box = useRef<HTMLDivElement | null>(null);   // state: plumbing — the element whose width is the room
     const need = useRef<{ text: string; em: number } | null>(null);   // state: ui — the line's own width, in ems of its font
     const [wide, setWide] = useState<string | null>(null);   // state: ui — the value last found not to fit
-    const line = form === "fit" && text.length <= NEVER_FITS && wide !== text;
+    const line = text.length <= NEVER_FITS && wide !== text;
     useLayoutEffect(() => {
         const el = box.current;
-        if (!el || form !== "fit") return;
+        if (!el) return;
         const fit = (): void => {
             const room = el.clientWidth, font = parseFloat(getComputedStyle(el).fontSize);
             if (!room || !font) return;
@@ -48,7 +41,7 @@ export function AskJson({ v, text, folded }: { v: object; text: string; folded?:
         const watch = new ResizeObserver(fit);
         watch.observe(el);
         return () => watch.disconnect();
-    }, [text, form, line]);
+    }, [text, line]);
     return (
         <div ref={box} class="ask-json">
             {line ? <div class="ask-json-line"><span><JsonLine v={v} /></span></div>
