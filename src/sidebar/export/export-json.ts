@@ -316,7 +316,8 @@ function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportT
     };
 
     for (const st of steps) add(s.model ?? undefined, st.usage);
-    for (const sub of subTallies(steps)) addSub(sub);
+    const at = (st: ExportStep): number => { const t = Date.parse(st.at ?? ""); return Number.isFinite(t) ? t : 0; };
+    for (const sub of subTallies(steps, at)) addSub(sub);
     // A chat session has no steps; its usage rides the assistant messages.
     if (!steps.length) for (const m of msgs) if (m.role === "assistant") add(m.model, m.usage);
 
