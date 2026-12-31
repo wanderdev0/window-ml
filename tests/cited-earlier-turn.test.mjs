@@ -3,15 +3,17 @@
 //
 // The built worker in node:vm (tests/helpers.js `loadBackground`, with the real origin gate). An approved page starts each
 // turn with START_RUN, the page's tools are played by `onTabMessage`, and the assertions read the answer the page gets.
+// A page-held run is injected.js in `loadPageWorld`, and a reused pointer is the loop alone.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
 
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
 const { earlierRenders, resolveOutputs } = await import("../src/pointers/answer-set.ts");
+const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
 
 const T = { timeout: 30000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -22,7 +24,7 @@ const HOME = "https://builder.example/start", FRIEND = "https://friend.example/l
 function session({ tools = ["python_exec", "exec"] } = {}) {
     const tab = { id: 7, windowId: 3, active: true, url: HOME, title: "Builder", documentId: "doc-1" };
     let seqBase = 0, stepBase = 0, docN = 1, script = [], final = "done", atAnswer = null, atTool = null;
-    const asked = [];
+    const asked = [], told = [];
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off", cdp: false },
         siteGate: true, local: { ml_site_always: ["https://builder.example", "https://friend.example"] },
@@ -38,6 +40,7 @@ function session({ tools = ["python_exec", "exec"] } = {}) {
         },
         onTabMessage: async (_tabId, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-result") told.push(plain(msg.event));
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
             const p = plain(msg.payload);
             if (p.finish || p.renderOnly || p.precheck || p.readonlyTry || !p.name) return { result: "" };
@@ -50,6 +53,8 @@ function session({ tools = ["python_exec", "exec"] } = {}) {
     const tool = (name) => ({ name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] });
     return {
         bg,
+        /** The ends of turns the worker has told the tab itself, in order. */
+        told,
         /** The last user message each model call carried. */
         lastAsked: () => String(asked.at(-1).filter((m) => m.role === "user").at(-1).content),
         modelCalls: () => asked.length,
@@ -79,6 +84,7 @@ function session({ tools = ["python_exec", "exec"] } = {}) {
     };
 }
 const py = (code) => ({ name: "python_exec", args: { code } });
+const tool0 = (name) => ({ name, description: "", parameters: { type: "object", properties: {} } });
 /** The first line of each render's result a page was handed, in order (the worker adds a note under a cell's own output). */
 const handed = (reply) => (reply.data?.tokenRenders ?? []).map((r) => r.result.split("\n")[0]);
 
@@ -235,3 +241,71 @@ for (const [what, cite] of [["began on another site and ended on the run's own",
         assert.deepEqual(ran, ["OUT", "AWAY", "BACK"]);
         assert.deepEqual(handed(await s.turn([], `Again: ![t](@tool:${cite})`)), []);
     });
+
+// --- the answer a worker-held run keeps: an earlier turn's call, cited by its tool's name ---
+test("the answer the worker keeps does not repeat an earlier turn's call that the reply shows by its tool's name", T, async () => {
+    const s = session({ tools: ["report", "answer"] });
+    await s.turn([{ name: "report", args: { code: "EARLIER", token: true } }], "first");
+    s.load(FRIEND);   // off the builder's page: the person's next turns are the worker's
+    const kept = async (reply) => {
+        const n = s.told.length;
+        s.script([{ name: "answer", args: { text: "@tool:report" } }], reply);
+        void s.person("go on");
+        for (let i = 0; i < 4000 && s.told.length === n; i++) await sleep(2);
+        assert.equal(s.told.length, n + 1, "the worker told the turn's end");
+        assert.equal(s.told.at(-1).summary, reply);
+        return s.told.at(-1).answer;
+    };
+    assert.match(await kept("Nothing cited."), /@tool:report/, "control: what the reply does not show stays in the answer");
+    assert.equal(await kept("See ![r](@tool:report)"), undefined);
+});
+
+// --- a page-held run: an earlier turn's call, cited by its tool's name ---
+
+/** A run the page holds: the second turn of one whose first turn ran `python_exec`. Resolves to what that turn's caller is handed as outputs. */
+async function pageHeld(second) {
+    const call = (name, args, id) => ({ content: "", tool_calls: [{ id, name, arguments: args }] });
+    const reply = (content) => ({ content, tool_calls: [] });
+    const turns = [call("python_exec", {}, "c1"), reply("first"), ...second(call, reply)];
+    const world = loadPageWorld({ onRuntimeMessage: (m) => m.type === "GET_CONFIG" || m.type === "MODEL_CAPS" ? undefined : { data: turns.shift() } });
+    const py = world.ml.defineTool({ name: "python_exec", run: () => ({ content: "done", render: { type: "python-out", value: "EARLIER" } }) });
+    const agent = world.ml.createAgent({ tools: [py, world.ml.domTools.find((t) => t.name === "answer")], vision: false, toolTokens: true, maxSteps: 4 });
+    const values = (res) => plain((res.outputs ?? []).map((o) => o.value));
+    assert.deepEqual(values(await agent.run("one")), [], "control: the first turn cites nothing");
+    const res = await agent.run("two");
+    assert.equal(turns.length, 0, "the script ran to its end");
+    return values(res);
+}
+
+test("a page-held run whose reply cites an earlier turn's call hands the caller that output", T, async () => {
+    assert.deepEqual(await pageHeld((_call, reply) => [reply(CITE)]), ["EARLIER"]);
+});
+
+test("a page-held run that cites an earlier turn's call only in its answer set hands the caller that output", T, async () => {
+    assert.deepEqual(await pageHeld((call, reply) => [call("answer", { text: "@tool:python_exec" }, "c2"), reply("done")]), ["EARLIER"]);
+});
+
+// --- a later turn cites a view or a reused pointer by its tool's name ---
+test("a piped dereference view is handed to a later turn's answer that cites it by name", T, async () => {
+    const s = session({ tools: ["python_exec", "dereference"] });
+    const one = await s.turn([py("VIEWED\nrest"), { name: "dereference", args: { token: "python_exec", pipe: "head -1" } }], "first");
+    assert.deepEqual(one.data.tokenRenders.map((r) => r.tool), ["python_exec", "dereference"], "control: the view was minted");
+    const two = await s.turn([], "Again: ![t](@tool:dereference)");
+    assert.deepEqual((two.data?.tokenRenders ?? []).map((r) => r.tool), ["dereference"]);
+});
+
+test("a result that reused an earlier pointer is what its tool's name means to a later turn", T, async () => {
+    const store = new TokenStore(), SITE = "https://builder.example";
+    const tails = [["t000001", "SAME"], ["t000002", "OTHER"], ["t000001", "SAME"]];
+    let i = 0;
+    await runAgentLoop("t", { tools: [tool0("task")], maxSteps: () => 6, toolTokens: true, runHash: "abcdef", tokenStore: store, renderSite: () => SITE }, {
+        callModel: async () => i < tails.length ? { content: "", tool_calls: [{ id: `c${i}`, name: "task", arguments: { op: "tail", id: tails[i][0] } }] } : { content: "done", tool_calls: [] },
+        runTool: async () => { const [cite, result] = tails[i++]; return { result, cite }; },
+        autoApprove: () => null,
+        buildMessages: (task) => [{ role: "user", content: task }],
+        pushAssistant: (m, msg) => m.push({ role: "assistant", ...msg }),
+        pushToolResult: (m, c, result) => m.push({ role: "tool", content: result }),
+    });
+    assert.equal(store.all().length, 2, "control: the third result reused the first one's pointer");
+    assert.deepEqual(earlierRenders(store, ["![t](@tool:task)"], [], (site) => site === SITE).map((r) => r.result), ["SAME"]);
+});

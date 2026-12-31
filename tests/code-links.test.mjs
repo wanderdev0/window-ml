@@ -142,7 +142,7 @@ import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
 
-let h, render, doc, CodeRender, CodeDiff, ReplyBubble, DiffLines, SplitLines;
+let h, render, doc, CodeRender, RenderPanel, CodeDiff, ReplyBubble, DiffLines, SplitLines;
 
 before(async () => {
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true });
@@ -154,7 +154,7 @@ before(async () => {
     doc = dom.window.document;
     // preact through require, so it is the same instance the tsx components compile against
     ({ h, render } = require_("preact"));
-    ({ CodeRender, CodeDiff } = await import("../src/sidebar/transcript/render-panel.tsx"));
+    ({ CodeRender, RenderPanel, CodeDiff } = await import("../src/sidebar/transcript/render-panel.tsx"));
     ({ ReplyBubble } = await import("../src/sidebar/transcript/reply.tsx"));
     ({ DiffLines, SplitLines } = await import("../src/sidebar/code-diff.tsx"));
 });
@@ -301,6 +301,11 @@ test("a revision's claim links a name to the earlier step's call, a later name n
         [["the table", 10], ["by id", 30]], "the name goes to seq 10, the id to seq 30, and the later names are plain text");
 });
 
+test("a Python cell's code naming a tool links the call of an earlier step, not the cell's own step's or a later one", async () => {
+    const { host, goes } = await inRun(h(RenderPanel, { d: { type: "python-in", mode: "script", code: 'r = "@tool:python_exec"' }, ctx: { hash: HASH, seq: DRAWN }, toolsHosted: true }));
+    assert.deepEqual(pointers(host, goes), [EARLIER]);
+});
+
 // --- the raw view of an answer ---
 
 test("the raw answer view links an image's address and strips the underline of a relative link target", async () => {
@@ -310,6 +315,11 @@ test("the raw answer view links an image's address and strips the underline of a
     const dead = spans.filter((s) => s.classList.contains("hljs-link-dead"));
     assert.deepEqual(dead.map((s) => s.textContent), ["docs/readme.md"]);
     assert.ok(spans.some((s) => s.querySelector("a.out-link")), "the live target is not dead");
+});
+
+test("the raw answer view links a tool's name to the last call by the answer's step, not a later one", async () => {
+    const { host, goes } = await inRun(h(ReplyBubble, { content: "![v](@tool:python_exec)", status: "ok", model: "m", profile: null, ts: 1760000000000, initialRaw: true, tokenRun: { hash: HASH, kind: "agent", steps: STEPS }, atStep: 1 }));
+    assert.deepEqual(pointers(host, goes).map(([, seq]) => seq), [10]);
 });
 
 // --- the delegated click and key handlers ---

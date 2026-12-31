@@ -112,6 +112,12 @@ test("a site's own tool that had not run by the answer's step stays text as writ
     );
 });
 
+test("the Markdown export opens no Result block for a site's own tool that first ran after the last answer", () => {
+    const results = (...steps) => serializeSession(session(steps, [answer("one", 1)], { answer: set("site_tool"), status: "pending" })).md.match(/^## Result/gm)?.length ?? 0;
+    assert.equal(results(step(1, "site_tool", "a1b2c3f", "FIRST")), 1, "the control: it had run by the answer's step");
+    assert.equal(results(step(1, "exec", "d4e5f6b", "OTHER"), step(2, "site_tool", "e5f6a7c", "SECOND")), 0);
+});
+
 test("a session that lost the earlier step: a builtin reads unresolved, a site's own tool as written; neither takes a later call", async () => {
     const later = (tool) => session([step(2, tool, "e5f6a7c", "SECOND")], [answer(cite(tool), 1), answer("two", 2)]);
     await everyReader(
