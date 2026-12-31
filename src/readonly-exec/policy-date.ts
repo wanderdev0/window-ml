@@ -27,11 +27,10 @@ function real(ms: number, what: string): number {
     return ms + 0;   // a negative zero is the same instant as zero
 }
 
-/** How many days a month of a year has. `month` counts from 0. */
+/** How many days a month of a year has. `month` counts from 0. The calendar repeats every 400 years, so a year near the
+ *  ends of what a Date can hold is asked as one that is not. */
 function daysIn(year: number, month: number): number {
-    const d = new Date(0);
-    d.setUTCFullYear(year, month + 1, 0);
-    return d.getUTCDate();
+    return new Date(Date.UTC(2000 + year % 400, month + 1, 0)).getUTCDate();
 }
 
 /** The epoch milliseconds a date's text names. Only a form that means the same on every machine is read. */

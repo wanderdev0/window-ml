@@ -50,7 +50,7 @@ const AS_JAVASCRIPT = [
     "new Date(5).getTime() === 5", "new Date(5).valueOf() === 5", "new Date(-0).getTime() === 0", "new Date(new Date(4)).getTime() === 4",
     'new Date("2026-06-30").toISOString() === "2026-06-30T00:00:00.000Z"', 'Date.parse("2026-06-30T12:00Z") === 1782820800000', 'Date.parse("2026-06-30T14:00:00+02:00") === 1782820800000',
     'Date.parse("2026-06-30T12:00:00.5-00:00") === 1782820800500', 'Date.parse("2024-02-29") > 0', 'Date.parse("0000-02-29") < 0',
-    "Date.UTC(2026) === 1767225600000", "Date.UTC(2024, 1, 29) === 1709164800000", "Date.UTC(2026, 5, 30, 23, 59, 59, 999) === 1782863999999", "Date.UTC(-1, 0) < 0", "Date.UTC(...[2026, 0]) === Date.UTC(2026, 0, 1)",
+    "Date.UTC(2026) === 1767225600000", "Date.UTC(2024, 1, 29) === 1709164800000", "Date.UTC(2026, 5, 30, 23, 59, 59, 999) === 1782863999999", "Date.UTC(-1, 0) < 0", "Date.UTC(275760, 8, 13) === 8640000000000000", "Date.UTC(-271821, 3, 20) === -8640000000000000", "Date.UTC(-4, 1, 29) < 0", "Date.UTC(...[2026, 0]) === Date.UTC(2026, 0, 1)",
     ...["FullYear", "Month", "Date", "Day", "Hours", "Minutes", "Seconds", "Milliseconds"].map((g) => `new Date(1782831723456).getUTC${g}() === ${new Date(1782831723456)[`getUTC${g}`]()}`),
     "new Date(1) < new Date(2)", "!(new Date(2) < new Date(2))", "new Date(2) <= new Date(2)", "new Date(3) > new Date(2)", "new Date(2) >= new Date(2)", "new Date(1) < 2", "3 > new Date(2)", "new Date(1) < Infinity",
     "new Date(5) - new Date(3) === 2", "new Date(5) - 3 === 2", "5 - new Date(3) === 2", "+new Date(7) === 7", "Number(new Date(7)) === 7", "(() => { let d = new Date(1); d -= 1; return d === 0; })()",
