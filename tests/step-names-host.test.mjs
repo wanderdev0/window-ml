@@ -13,6 +13,8 @@ const { IDBFactory, IDBObjectStore } = require("fake-indexeddb");
 const T = { timeout: 30000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Waits until `seen()` holds, 10 s at most: the assertion after it says what was missing. */
+const until = async (seen) => { for (let i = 0; i < 2000 && !seen(); i++) await sleep(5); };
 const SITE = { id: 3, windowId: 1, active: true, url: "https://site.example/report", title: "Report" };
 const CONFIG = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApprovePython: true, autoApproveReadonly: true };
 /** An extension page, as the browser stamps it. */
@@ -24,9 +26,10 @@ const OUTSIDE = "import os\nzebra_total = 1";
 /**
  * A worker-built run whose model makes `calls`, each a python_exec cell (or `{ tool, times }`, that many calls of another tool), then answers. `cell(msg, n)`
  * plays the full path's nth cell; `detach` keeps it past its lease until `whileHeld` is through; `store` keeps the
- * session in a store; `stopIn` presses the run's Stop while a cell runs, before it answers.
+ * session in a store; `stopIn` presses the run's Stop while a cell runs, before it answers; `sent` waits for a detached
+ * cell's names event, which a slow read of the store can hold for longer than any fixed wait.
  */
-async function run(calls, { cell = () => ({}), detach = false, inside, local, whileHeld, store = false, stopIn = false } = {}) {
+async function run(calls, { cell = () => ({}), detach = false, inside, local, whileHeld, store = false, stopIn = false, sent = false } = {}) {
     const bodies = [], events = [];
     let bg, n = 0, id, release, stopped = false;
     const held = new Promise((r) => { release = r; });
@@ -61,7 +64,7 @@ async function run(calls, { cell = () => ({}), detach = false, inside, local, wh
     await bg.context.__mlStartUserRunForTest(SITE.id, { task: "compute", surface: "hud" });
     for (let i = 0; i < 600 && bodies.length <= calls.length && !stopped; i++) await sleep(5);
     await sleep(20);
-    if (detach) { const after = await whileHeld?.(bg, id, events); release(); await after?.(); await sleep(150); }
+    if (detach) { const after = await whileHeld?.(bg, id, events); release(); await after?.(); if (sent) await until(() => events.some((e) => e.kind === "agent-step-names")); await sleep(sent ? 50 : 150); }
     const steps = events.filter((e) => e.kind === "agent-step" && e.tool === "python_exec" && !e.pending && e.result !== undefined);
     return { bg, id, events, steps, late: events.filter((e) => e.kind === "agent-step-names"), bodies, end: () => bg.context.__mlCancelAllRunsForTest() };
 }
@@ -105,7 +108,7 @@ test("a cell tried inside, then approved and stopped while it runs, has no names
 // --- a detached cell ---
 
 test("a detached cell's names come once, by their own event, to its finished step", T, async () => {
-    const r = await run([{ code: OUTSIDE, expect_ms: 20 }], { detach: true });
+    const r = await run([{ code: OUTSIDE, expect_ms: 20 }], { detach: true, sent: true });
     try {
         assert.match(r.steps[0].result, /Detached: python_exec/, "positive control: it detached");
         assert.equal("names" in r.steps[0], false);
@@ -115,7 +118,7 @@ test("a detached cell's names come once, by their own event, to its finished ste
 });
 
 test("a detached cell that failed sends its names; a cancelled one sends none", T, async () => {
-    const failed = await run([{ code: OUTSIDE, expect_ms: 20 }], { detach: true, cell: () => ({ ok: false, error: "ValueError: x" }) });
+    const failed = await run([{ code: OUTSIDE, expect_ms: 20 }], { detach: true, sent: true, cell: () => ({ ok: false, error: "ValueError: x" }) });
     try { assert.equal(failed.late.length, 1); } finally { await failed.end(); }
     const cancelled = await run([{ code: OUTSIDE, expect_ms: 20 }], { detach: true, whileHeld: async (bg, id, events) => {
         const task = /\btask (t[0-9a-f]{6})\b/.exec(JSON.stringify(events));
@@ -159,10 +162,10 @@ function holdNextRead() {
     return { begun, finish, undo };
 }
 /** Runs {@link LATE}, does `meanwhile(bg, id)` while the step is being read from the store, and lets the read finish. */
-async function duringRead(meanwhile) {
+async function duringRead(meanwhile, sent = false) {
     let hold;
     try {
-        return await run(LATE, { detach: true, store: true, local: { privacyModeSalt: "a".repeat(64) }, whileHeld: async (bg, id) => {
+        return await run(LATE, { detach: true, store: true, sent, local: { privacyModeSalt: "a".repeat(64) }, whileHeld: async (bg, id) => {
             hold = holdNextRead();
             return async () => {
                 await Promise.race([hold.begun, sleep(5000).then(() => { throw new Error("the step was never read from the store"); })]);
@@ -174,14 +177,14 @@ async function duringRead(meanwhile) {
 }
 
 test("a detached cell whose step is no longer in memory gets its names once, from the stored step", T, async () => {
-    const r = await run(LATE, { detach: true, store: true });
+    const r = await run(LATE, { detach: true, store: true, sent: true });
     try { assert.deepEqual(r.late.map((e) => [e.step, e.names]), [[r.steps[0].seq, NAMES]]); } finally { await r.end(); }
 });
 
 test("a run covered, or a session deleted, while its step is read from the store is sent no names", T, async () => {
     const port = (bg) => { const p = bg.connect("ml-sessions", { url: EXT.url }); p.send({ type: "sessions" }); return p; };
     let control;
-    const plainRead = await duringRead(async () => { control = true; });
+    const plainRead = await duringRead(async () => { control = true; }, true);
     try { assert.equal(control && plainRead.late.length, 1, "positive control: a held read alone changes nothing"); } finally { await plainRead.end(); }
     const urls = { 77: createHash("sha256").update(`${"a".repeat(64)}\n${SITE.url}`).digest("hex") };
     let page;
@@ -206,11 +209,12 @@ test("a run covered, or a session deleted, while its step is read from the store
 // --- a document that loads in the run's tab ---
 
 test("a detached cell's names are in the history a new document in the tab is sent, once", T, async () => {
-    const r = await run([{ code: OUTSIDE, expect_ms: 20 }], { detach: true, local: { ml_site_always: ["https://site.example"] } });
+    const r = await run([{ code: OUTSIDE, expect_ms: 20 }], { detach: true, sent: true, local: { ml_site_always: ["https://site.example"] } });
     try {
         assert.equal(r.late.length, 1, "positive control: the event was sent");
         const before = r.events.length;
         void r.bg.send({ type: "SHELL_LISTENING" }, { tab: { ...SITE }, url: SITE.url, origin: "https://site.example", frameId: 0, documentId: "doc-new" });
+        await until(() => r.events.slice(before).some((e) => e.kind === "agent-step-names"));
         await sleep(50);
         const replayed = r.events.slice(before);
         assert.ok(replayed.some((e) => e.kind === "agent-step" && e.seq === r.late[0].step), "positive control: the history was sent");
