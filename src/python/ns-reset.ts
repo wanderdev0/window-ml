@@ -1,6 +1,6 @@
 // ns-reset.ts — what a run is told, and what a person reads, when the run's Python namespace was dropped: the words for each reason, the model's line, and the resume divider's Python line.
 
-import type { SessionResumedPython } from "../contract";
+import type { NeutralMessage, SessionResumedPython } from "../contract";
 
 /** The model's words and the person's for each reason a namespace is dropped (offscreen.ts `dropNamespace`, sw-sessions.ts `NS_DROP_REASONS`). */
 const NS_RESET_WORDS: Readonly<Record<string, { model: string; person: string }>> = {
@@ -40,19 +40,31 @@ export const knownNsReset = (reason: string): boolean => Object.hasOwn(NS_RESET_
 export const nsResetLine = (at: number, reason: string): string => `namespace reset at ${new Date(at).toISOString()}: ${nsResetWords(reason, "model")}`;
 
 /**
+ * Whether a run ever called `python_exec`, from its message histories: only then did it have names to lose. A call with
+ * no result counts (it was cut off, and its cell may have run), and so does one the person refused.
+ * @param histories each copy of the run's messages held (the saved one, a newer snapshot); an absent one holds nothing
+ * @returns true when any of them holds a call
+ */
+export function calledPython(...histories: (readonly NeutralMessage[] | undefined)[]): boolean {
+    return histories.some((h) => h?.some((m) => m.tool_calls?.some((c) => c.name === "python_exec")));
+}
+
+/**
  * What the resume divider says of a run's Python, from what was asked: whether the run offers `python_exec`, whether
- * the offscreen document holds its namespace (and how many names), and the session's stored drop record. A held
- * namespace wins over a record, which is kept for good and older than the names held now.
+ * the offscreen document holds its namespace (and how many names), the session's stored drop record, and whether the
+ * run ever called it. A held namespace wins over a record, which is kept for good and older than the names held now.
  * @param offers whether the run offers `python_exec`
  * @param ns what the offscreen document answered
  * @param record the session's stored drop record, if any
- * @returns the event's `python`, or undefined when the run has no Python
+ * @param called whether the run ever called `python_exec` ({@link calledPython}); without a namespace or a record, a run
+ *   that never did lost nothing
+ * @returns the event's `python`, or undefined when the run has no Python or never used it
  */
-export function resumePython(offers: boolean, ns: { held: boolean; count?: number }, record?: { at: number; reason: string; names?: string[]; total?: number }): SessionResumedPython | undefined {
+export function resumePython(offers: boolean, ns: { held: boolean; count?: number }, record: { at: number; reason: string; names?: string[]; total?: number } | undefined, called: boolean): SessionResumedPython | undefined {
     if (!offers) return undefined;
     if (ns.held) return { kept: typeof ns.count === "number" ? { count: ns.count } : {} };
     if (record) return { reset: { at: record.at, reason: record.reason, ...(record.names ? { names: record.names } : {}), ...(record.total !== undefined ? { total: record.total } : {}) } };
-    return { gone: true };
+    return called ? { gone: true } : undefined;
 }
 
 /** The most names the divider lists; the rest are counted. */

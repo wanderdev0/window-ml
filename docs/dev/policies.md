@@ -161,8 +161,8 @@ policy decides"). It never refuses and never runs a call; it only takes away the
   further on still wins), then returns `decision: "ask"` with `by` and `brokenAsk: { policy, reason }` set to the first
   broken one, ahead of a clean `ask` and of every `allow` and free tier. `askWhyOf` gives it cause `broken-policy`
   (`brokenPolicyWhy`: the label, `brokenPhrase` of the reason in plain words, `policyId`); the card's `AskWhyLine` adds
-  "Edit policy", which opens the policy's editor in Settings (`PanelRoute.policy`; the HUD card, which draws no
-  Settings, opens the Policies section on the chat page). `askedByPolicy` is true for it, so no "remember". Run log:
+  "Edit policy", which takes the one-policy route with its editor open (`PanelRoute.policy` and `edit`; the HUD card, which
+  draws no Settings, opens the Policies section on the chat page). `askedByPolicy` is true for it, so no "remember". Run log:
   `policy`/`broken-policy` at the gate (`sw-run-host.ts`, `sw-shell-call.ts`); the model reads the same sentence as
   `detail`. The arrival hold carries `broken` and says the same. Not covered: a `click`/`type` ask has no card reason
   of any kind (`askWhy` is not built for `act`), so its card does not say the policy is broken.
@@ -244,6 +244,8 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
 - A policy has no `while` or `do…while`: the loop forms are for exec scripts only (docs/dev/readonly-exec.md), and a
   policy containing one is broken when it is parsed (`not allowed in a policy`). They will stay out of policies when
   `break`, `continue` and the classic `for` join the exec dialect. A policy loops with `for (const x of …)`.
+- A string in a script or a policy is read as JavaScript reads it, or the script asks and the policy is broken
+  (docs/dev/readonly-exec.md, "Tokenizer and parser"). The same holds for a number: write `1000000`, not `1e6`.
 - A page-built run's "remember" does not skip its later cards. Its fetch runs in the page, and skipping the card would
   mean lending a run policy to the tab. It is still stored; a `deny` still applies to it.
 - Never lend a run policy to the tab (`consentFetch`, `fetchConsent`, `credFetchGrants`). The tab's grants belong to
@@ -285,6 +287,13 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
   built-in default read-only, each session's run policies under its hash, and then the global hiding rules under their own
   subheading (a run's hiding rules stay under their run). It re-reads on `chrome.storage.onChanged`
   for the store's keys, which it duplicates rather than import worker code (a test holds the two lists together).
+- **One policy.** A policy's name in a transcript or card is a button (`policy-name.tsx`) where the record holds the
+  policy's id and the surface has an opener (`services().policyOpener`): the chat page opens the session's Access tab
+  (`openSessionPolicy`), and so do the DevTools panel and the page's sidebar for a session their leased index lists
+  (`taskHost`, session-menu.tsx). A session it does not list shows that one row here, with "Show all policies" back
+  (`showPolicy`; the same route "Edit policy" always takes, with `edit`). Never looked up by label. Records with no id keep plain
+  text: an `ask` or lapsed `AskWhy`, a `reused` grant, an ask's `by`, an `ml.sh` call that ran unasked, a refusal stored
+  before refusals kept the id. The HUD card has no opener.
 - **Adding and editing are dialogs** (`policy-dialog.tsx`, in the shared `Dialog`). "Add policy" opens the plain one; a
   page tool card's "Make a policy from this" opens it filled, or plain where the literals make no source (`draftOf`). No
   message opens or refills it: the draft is a signal only that click sets (`fillPolicyDraft`). Focus starts on the card,
