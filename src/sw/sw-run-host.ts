@@ -128,7 +128,7 @@ import { navigateFromNoTab, NO_TAB_RELATIVE, noTabNavRender, noTabNavTarget } fr
 import { checkVerifyRequest, verifyAsked, verifyVerb, withoutPageVision, workerVerify, VERIFY_REFUSED, VERIFY_WITHHELD, type VerifyOutcome, type WorkerVerify } from "./worker-verify";
 import { topDocument } from "./worker-vision";
 import { capPageAnswer, capPageContext } from "./page-answer-caps";
-import { rasterDataUrl } from "../raster";
+import { rasterRefusal } from "../raster";
 import { firstUserTurn } from "../agent/run-assembly";
 import { hostAsks, hostTaskAsks, raiseAsk, sendUnhostedTaskAsksTo, stepAsks, type StepAsk } from "./sw-asks";
 import { ARRIVAL_ASK, ARRIVAL_DENIED } from "../contract";
@@ -1366,8 +1366,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         // just before the loop starts, after the run's stored task table is read back (`hydrateTasks`), so a result a worker
         // that died parked is queued into this turn's first step.
         const openTaskTable = (): void => openTasks(runId, (text, task, end, given) => {
-            const image = rasterDataUrl(given);
-            fanEvent({ kind: "agent-task-say", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text, task, ...end, ...(image ? { image } : {}) });
+            const refused = given ? rasterRefusal(given) : null;
+            fanEvent({ kind: "agent-task-say", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text, task, ...end, ...(refused ? { imageRefused: refused } : given ? { image: given } : {}) });
         });
         // The run's steps may now raise nested asks: a call made from inside a running step that needs the person.
         // The turn's step numbers by offset seq, for a call this turn detaches (sw-tasks.ts stamps its row with them).
