@@ -75,8 +75,8 @@ test("the worker's FETCH_URL sends cookies only for a yes, and refuses the rest 
 // --- fetch_url, in a run the worker built ---
 
 /** A worker-built run on tab 7 whose model calls fetch_url once with `args`, under `policies`. The person approves every
- *  card, `onCard` first. `cards` is each card's "as you" host, `whys` the policy it names. */
-async function hostRun(args, { policies = [], onCard } = {}) {
+ *  card, `onCard` first; `before` runs ahead of the run. `cards` is each card's "as you" host, `whys` the policy it names. */
+async function hostRun(args, { policies = [], before, onCard } = {}) {
     const tab = { id: 7, windowId: 3, active: true, url: "https://site.example/page", title: "Site" };
     let turns = 0, bg;
     const seen = [], cards = [], whys = [], sent = [], steps = [];
@@ -103,6 +103,7 @@ async function hostRun(args, { policies = [], onCard } = {}) {
             return msg.type === "RUN_TOOL_IN_PAGE" ? { result: "" } : undefined;
         },
     });
+    await before?.(bg);
     await bg.context.__mlStartUserRunForTest(7, { task: "read it", surface: "hud" });
     for (let i = 0; i < 600 && turns < 2; i++) await sleep(1);
     await sleep(40);
@@ -143,6 +144,17 @@ test("the card names the ask policy that matched a no", T, async () => {
     for (const v of ["omit", null]) assert.deepEqual((await hostRun({ url: "https://data.example/x", format: "html", credentials: v }, { policies })).whys, ["ask for plain reads"], show(v));
 });
 
+test("the card names the allow policy that is gone for a no, and not for a yes, which it never covered", T, async () => {
+    const EXT = { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" };
+    const before = async (bg) => {
+        const { data } = await bg.send({ type: "POLICIES", payload: { op: "add", effect: "allow", source: '(c) => c.host === "data.example"', label: "data.example is fine" } }, EXT);
+        await bg.send({ type: "POLICIES", payload: { op: "remove", id: data.global.at(-1).id } }, EXT);
+    };
+    for (const [v, why] of [...NO.map((x) => [x, "data.example is fine"]), ...YES.map((x) => [x, null])]) {
+        assert.deepEqual((await hostRun({ url: "https://data.example/x", format: "html", ...withValue(v) }, { before })).whys, [why], show(v));
+    }
+});
+
 test("an allow saved while the card is up answers it for a no, and leaves a yes to the person", T, async () => {
     const add = { type: "POLICIES", payload: { op: "add", effect: "allow", source: '(c) => c.host === "data.example"', label: "data.example is fine" } };
     const before = async (v) => {   // what was requested before the person answered
@@ -177,8 +189,16 @@ test("the tool's own check refuses what the rule refuses, and its card names the
         const args = { url: "https://data.example/x", ...withValue(v) };
         assert.equal(tool.precheck(args), null, show(v));
         assert.equal(tool.render(null, args).asYou, asPerson(v) ? "data.example" : undefined, show(v));
+        assert.equal(tool.render(null, { ...args, rendered: true }).note, asPerson(v) ? "rendered (runs the page's JS)" : "rendered privately (incognito — no cookies, runs the page's JS)", show(v));
     }
     for (const [v, got] of REFUSED) assert.equal(tool.precheck({ url: "https://data.example/x", credentials: v }), `Error: ${sentence(got)}`, show(v));
+});
+
+test("the result's note says the fetch ran as the person only for a yes", async () => {
+    const tool = fetchTool.call({ defineTool: (t) => t, fetch: async (url) => ({ url, ok: true, status: 200, type: "text", text: "body" }) });
+    const note = async (v, rendered) => (await tool.run({ url: "https://data.example/x", rendered, ...withValue(v) })).renderIn.note;
+    for (const v of NO) assert.deepEqual([await note(v, false), await note(v, true)], [undefined, "rendered (ran the page's JS)"], show(v));
+    for (const v of YES) assert.deepEqual([await note(v, false), await note(v, true)], Array(2).fill("as you (sends your cookies)"), show(v));
 });
 
 test("a page-built run's gate frees a read of the agent's own source for a no, asks for a yes, and skips a refused value", T, async () => {
