@@ -230,9 +230,8 @@ test("what a run hosted in the page spent in its own steps is not reported again
 
 /**
  * The built page script with one run held by the worker, whose delegated `ask` makes `calls` model calls of 700/30 that
- * each wait to be let go (`llm[i]()`). `leave` starts one and does not wait for it, `quiet` makes none. `before` runs ahead of the run; `nextRun` is the run
- * that starts next. `chats` are the chat
- * events the page has sent.
+ * each wait to be let go (`llm[i]()`). `leave` starts one and does not wait for it, `quiet` makes none.
+ * `before` runs ahead of the run; `nextRun` is the run that starts next. `chats` are the chat events the page has sent.
  */
 async function heldByWorker(calls, { before } = {}) {
     let steps = 0; const w = { llm: [], chats: [], runs: [] };
@@ -281,13 +280,14 @@ test("a model call that a tool left running and that answers after the turn has 
 });
 
 // pin: a count that no later report takes goes with the next session's start (docs/spec/ASYNC_CALLS.md)
-test("a model call that answers after its call and its turn is lost from the reports when a new session starts first", T, async () => {
+test("a model call that answers after its call and its turn is no chat event, and is lost from the reports when a new session starts first", T, async () => {
     const w = await heldByWorker(1);
     await w.ask("leave");
     await until(() => w.llm.length === 1);
     await w.end();
     w.llm[0]();
     await sleep(20);
+    assert.deepEqual(w.chats, []);
     const other = w.world.ml.agent("a new session", { tools: w.tools }), next = await w.nextRun();
     assert.equal(await w.ask("quiet", next), undefined);
     next.release({ data: { summary: "", steps: 1, transcript: [] } }); await other;
