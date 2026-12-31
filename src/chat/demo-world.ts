@@ -114,8 +114,6 @@ export function demoHost(now = Date.now(), opts: { latencyMs?: number; streamMs?
                 "print(per_token * 32_768 / 2**30)  # 7.8125",
                 "```",
                 "",
-                "Where groups of layers differ in their heads, sum over the groups: $\\text{bytes per token} = 2 \\cdot b \\left(n_1 h_1 d_1 + n_2 h_2 d_2 + n_3 h_3 d_3 + n_4 h_4 d_4 + n_5 h_5 d_5 + n_6 h_6 d_6\\right)$ with $b$ bytes per element.",
-                "",
                 "Quantising the cache to q8_0 roughly halves that.",
             ].join("\n"),
         },

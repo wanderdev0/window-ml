@@ -326,10 +326,27 @@ test("a reload keeps the open session", async () => {
 
 // --- a formula wider than the text ---
 
+/** Send a sentence that holds a wide formula and a narrow one, and give back the paragraph of the reply that repeats it. */
+async function saidFormula(page) {
+    await row(page, CHAT).click();
+    const box = page.locator(".chat-main textarea").last();
+    await box.fill(String.raw`Sum over the groups: $\text{bytes per token} = 2 \cdot b \left(n_1 h_1 d_1 + n_2 h_2 d_2 + n_3 h_3 d_3 + n_4 h_4 d_4 + n_5 h_5 d_5 + n_6 h_6 d_6\right)$ with $b$ bytes per element.`);
+    await box.press("Enter");
+    const said = page.locator(".chat-transcript p", { hasText: "You said:" }).last();
+    await expect(said).toContainText("bytes per element.");
+    await expect(said.locator(".tex-piece").last()).toBeVisible();
+    return said;
+}
+
 test("phone: a formula in a sentence that is wider than it scrolls to its end by touch and by wheel, and one that fits has nothing to scroll", async () => {
     const { page } = await open(PHONE, "", null, true);
-    await row(page, CHAT).click();
-    const pieces = page.locator(".chat-transcript .tex-piece"), wide = pieces.filter({ hasText: "n6" });
+    const pieces = (await saidFormula(page)).locator(".tex-piece"), wide = pieces.filter({ hasText: "n6" });
+    // The transcript glides to its newest line first, and a finger put down during that glide holds the transcript.
+    await page.locator(".chat-transcript").evaluate((el) => new Promise((done) => {
+        let last = -1, still = 0;
+        const look = () => { still = el.scrollTop === last ? still + 1 : 0; last = el.scrollTop; if (still >= 20) done(); else requestAnimationFrame(look); };
+        look();
+    }));
     await wide.scrollIntoViewIfNeeded();
     const at = () => wide.evaluate((el) => ({ left: el.scrollLeft, end: el.scrollWidth - el.clientWidth }));
     const { end } = await at();
@@ -337,11 +354,16 @@ test("phone: a formula in a sentence that is wider than it scrolls to its end by
     const box = await wide.boundingBox(), cdp = await page.context().newCDPSession(page);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(PHONE.width);
-    for (const gestureSourceType of ["touch", "mouse"]) {
-        await wide.evaluate((el) => { el.scrollLeft = 0; });
-        await cdp.send("Input.synthesizeScrollGesture", { x: box.x + box.width / 2, y: box.y + box.height / 2, xDistance: -end - 40, yDistance: 0, gestureSourceType, preventFling: true });
-        await expect.poll(async () => (await at()).left, { message: gestureSourceType }).toBeGreaterThanOrEqual(end - 1);
-    }
+    const y = box.y + box.height / 2, from = box.x + box.width - 10;
+    // The press lands on the formula, not on something drawn over it.
+    expect(await page.evaluate(([px, py]) => !!document.elementFromPoint(px, py)?.closest(".tex-piece"), [from, y])).toBe(true);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from, y }] });
+    for (let x = from - 20; x > box.x + 10; x -= 20) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(async () => (await at()).left, { message: "touch" }).toBeGreaterThanOrEqual(end - 1);
+    await wide.evaluate((el) => { el.scrollLeft = 0; });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: from, y, deltaX: end + 40, deltaY: 0 });
+    await expect.poll(async () => (await at()).left, { message: "wheel" }).toBeGreaterThanOrEqual(end - 1);
     expect(await pieces.evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight).length)).toBe(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.close();
@@ -349,9 +371,7 @@ test("phone: a formula in a sentence that is wider than it scrolls to its end by
 
 test("a sentence with a formula that fits is copied as one line", async () => {
     const { page } = await open(PHONE);
-    await row(page, CHAT).click();
-    const said = page.locator(".chat-transcript p", { hasText: "bytes per element." }).last();
-    await expect(said.locator(".tex-piece").last()).toBeVisible();
+    const said = await saidFormula(page);
     const copied = await said.evaluate((el) => { getSelection().selectAllChildren(el); return getSelection().toString(); });
     expect(copied).toContain(" with b bytes per element.");
     await page.close();
