@@ -17,9 +17,11 @@ export interface PanelRoute {
     setting?: keyof MlConfig;
     /** an element id to scroll to (the Backup block) */
     target?: string;
-    /** a policy (by id) to open for editing on the Policies section. Never part of an address: a surface that cannot open
-     *  the panel (the HUD card) opens the section only. */
+    /** a policy (by id) the Policies section shows alone, with a way back to all. Never part of an address: a surface that
+     *  cannot open the panel (the HUD card) opens the section only. */
     policy?: string;
+    /** with `policy`: open its editor too */
+    edit?: boolean;
     /** The literals of a page-tool call a card's "Make a policy from this" opens the add form with. Set only by that card's
      *  click inside an extension surface: `parseAddress` never produces it, `formatAddress` leaves it out (so the HUD card, which
      *  can only name an address, offers no such link), and nothing a page posts reaches it. */

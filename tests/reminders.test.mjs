@@ -458,3 +458,40 @@ test("a browser with no Notification at all reads as unsupported rather than fai
         assert.equal(await askNotify(), "unsupported");
     } finally { globalThis.Notification = before; }
 });
+
+// --- an approval this device may only watch is neither counted nor announced ---
+
+const rtWith = (id, grants) => ({ id, name: id, kind: "browser", online: true, contractVersion: 1, capabilities: {}, grants });
+const pending = (runtime, hash, pendingApprovals) => [`${runtime}:${hash}`, { id: { runtime, hash }, kind: "agent", status: "waiting", createdTs: 1, lastTs: 1, saved: true, pendingApprovals }];
+
+test("the hosted client announces the approvals it may answer, and counts no watched one in the total", async () => {
+    const env = stubBrowser();
+    const doc = globalThis.document;
+    try {
+        const { JSDOM } = await import("jsdom");
+        const { createRequire } = await import("node:module");
+        const dom = new JSDOM("<!doctype html><div id='root'></div>", { pretendToBeVisual: true });
+        globalThis.document = dom.window.document;
+        Object.defineProperty(globalThis.document, "visibilityState", { value: "hidden", configurable: true });
+        const { h, render } = createRequire(import.meta.url)("preact");
+        const { signal } = createRequire(import.meta.url)("@preact/signals");   // the instance notify.ts subscribes with
+        const { askNotify, useNotifications } = await import("../src/chat/notify.ts");
+        await askNotify();
+        const client = {
+            index: signal(new Map()),
+            runtimes: signal([rtWith("mine", [{ scope: "approve" }]), rtWith("theirs", [{ scope: "view" }])]),
+            host: {},
+        };
+        const Probe = () => { useNotifications(null, client); return null; };
+        const root = dom.window.document.getElementById("root");
+        render(h(Probe, {}), root);
+        await new Promise((r) => setTimeout(r, 200));   // the hook's effect runs after a paint, and its first look is the baseline
+        client.index.value = new Map([pending("theirs", "a", 2)]);
+        await flush();
+        assert.deepEqual(env.shown, [], "a watched approval arriving says nothing");
+        client.index.value = new Map([pending("theirs", "a", 2), pending("mine", "b", 1)]);
+        await flush();
+        assert.deepEqual(env.shown.map((n) => n.title), ["An approval is waiting"]);
+        render(null, root);
+    } finally { env.restore(); globalThis.document = doc; }
+});

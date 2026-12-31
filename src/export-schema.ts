@@ -325,7 +325,8 @@ export interface ExportMessage {
      *  messages with {@link ExportSession.steps} in the order they happened. Agent
      *  runs only. */
     atStep?: number;
-    /** Attached images, as data URLs. */
+    /** Attached images, as data URLs. On a message with `task`, the picture the model was given with a background task's
+     *  result: a raster data URL. */
     images?: string[];
     /** User only: how `text` was SHOWN, when that is not what the person typed: their words and what they attached
      *  (a right-clicked element, whose content `text` has folded in). `text` stays what the model got. */
@@ -336,6 +337,9 @@ export interface ExportMessage {
     /** User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run
      *  inbox carried to the model. No person typed it. */
     task?: string;
+    /** On a message with `task`: the model was given a picture with this result that `images` does not hold, because it
+     *  is not a picture format a transcript draws ("type") or is too large ("size"). */
+    imageRefused?: "type" | "size";
     /** User role only: this message is a line the worker said to the model (`agent-notice-say`), and which: "files" for
      *  files the run was writing that were discarded unsaved; a reader may meet a source it does not know. No person typed it. */
     notice?: string;

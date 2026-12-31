@@ -32,6 +32,10 @@ export const NO_HUB = `no wmlhub ${HUB_TAG} binary: run \`npm run fetch-hub\`, o
 /** Options for a test that needs the hub: skipped, with the reason, when there is none. */
 export const LIVE = { skip: !HAVE_HUB && NO_HUB, timeout: 30_000 };
 
+/** For a fake runtime's answer that nobody awaits: a row may end, and close the connection, while the answer is still being
+ *  sealed. That one refusal is expected; any other still fails the test. */
+export const closedWhileAnswering = (e) => { if (e?.message !== "the connection is closed") throw e; };
+
 export const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 
 const freePort = () =>
