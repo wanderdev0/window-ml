@@ -46,28 +46,56 @@ export function loadRecord(): LoadRecord {
     };
 }
 
-/**
- * Record the tier 3 libraries of one load script ({@link LoadRecord.track}), one entry each, in the order given.
- * @param record the worker's record
- * @param libs the libraries the script was given, each hash computed by us over its source ({@link sourceHash}): the
- *   names and hashes recorded are these, not the script's
- * @param answer runs the script and gives its text, JSON `[{name, why}]` in the order of `libs`, `why` "" when loaded
- * @returns the answer, unread. One that says nothing readable of a library makes the record unsure.
- */
-export async function trackLibraries(record: LoadRecord, libs: readonly { name: string; sha256: string }[], answer: () => Promise<unknown>): Promise<unknown> {
-    const text = answer();
-    await Promise.all(libs.map(({ name, sha256 }, i) => record.track({ kind: "library", name, sha256 }, async () => {
-        const why = JSON.parse(String(await text))[i].why;
-        if (typeof why !== "string") throw new Error("the load script did not say whether the library loaded");
-        return why === "";
-    }).catch(() => {})));   // `unsure` keeps it; a script that threw is passed on by the return below
-    return text;
-}
-
 // Taken as the module loads: a cell of a full worker can replace what `crypto` answers later.
 const digest = crypto.subtle.digest.bind(crypto.subtle);
 
 /** The sha256 of a library's source as UTF-8, lowercase hex, computed here and not taken from its pin. */
 export async function sourceHash(source: string): Promise<string> {
     return [...new Uint8Array(await digest("SHA-256", new TextEncoder().encode(source)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Load tier 3 libraries with one script and record those that loaded ({@link LoadRecord.track}), in the order given. A
+ * source that does not match its pin is refused here and never reaches the interpreter, whose own check a cell can replace.
+ * @param record the worker's record
+ * @param libs the libraries, each with its source and pin: the names and hashes recorded are these, not the script's
+ * @param load runs the script over the libraries it is given: JSON `[{name, why}]` in their order, `why` "" when loaded
+ * @returns why each was refused, "" when loaded, in the order of `libs`. One the answer says nothing readable of is
+ *   refused, and makes the record unsure.
+ */
+export async function trackLibraries<L extends { name: string; source: string; sha256: string }>(record: LoadRecord, libs: readonly L[], load: (libs: L[]) => Promise<unknown>): Promise<{ name: string; why: string }[]> {
+    const matches = await Promise.all(libs.map(async (l) => await sourceHash(l.source) === l.sha256));
+    const given = libs.filter((_, i) => matches[i]);
+    const text = given.length ? load(given) : Promise.resolve("[]");
+    const out = await Promise.all(libs.map(async (l, i) => {
+        if (!matches[i]) return { name: l.name, why: "its source does not match its sha256 pin" };
+        let why = "the sandbox did not say whether it loaded";
+        await record.track({ kind: "library", name: l.name, sha256: l.sha256 }, async () => {
+            const said: unknown = JSON.parse(String(await text))[given.indexOf(l)].why;
+            if (typeof said !== "string") throw new Error(why);
+            return (why = said) === "";
+        }).catch(() => {});   // the record keeps it as unsure; a script that threw is passed on below
+        return { name: l.name, why };
+    }));
+    await text;
+    return out;
+}
+
+/**
+ * Put a wheel's files in place and record it.
+ * @param record the worker's record
+ * @param wheel the wheel, its hash already checked against its bytes
+ * @param put writes the files; its error carries `clash: true` when it refused before writing anything
+ * @returns null when in place, else the error. Any failure but a clash may have left part of the wheel, and makes the
+ *   record unsure.
+ */
+export async function trackWheel(record: LoadRecord, wheel: { filename: string; sha256: string }, put: () => void): Promise<{ error: unknown; clash: boolean } | null> {
+    let refused: unknown;
+    try {
+        const placed = await record.track({ kind: "wheel", name: wheel.filename, sha256: wheel.sha256 }, () => {
+            try { put(); return true; }
+            catch (e) { if ((e as { clash?: unknown })?.clash !== true) throw e; refused = e; return false; }
+        });
+        return placed ? null : { error: refused, clash: true };
+    } catch (error) { return { error, clash: false }; }
 }

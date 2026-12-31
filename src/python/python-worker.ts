@@ -21,7 +21,7 @@ import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectI
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
 import { nameRecorder, type NameRecord, type NameRecorder } from "./name-record";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
-import { loadRecord, sourceHash, trackLibraries } from "./load-record";
+import { loadRecord, trackLibraries, trackWheel } from "./load-record";
 import { lockdownReadonly } from "./lockdown";
 import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
 import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
@@ -326,12 +326,10 @@ function libraryReserved(py: any): string[] {
  * Load approved tier 3 libraries and record the ones that loaded.
  * @param py the interpreter, its dialect loaded
  * @param libs the libraries, each pinned
- * @returns the load script's answer ({@link libraryLoad})
+ * @returns why each was refused, "" when loaded
  */
-async function loadLibraries(py: any, libs: DialectLibrary[]): Promise<unknown> {
-    const hashed = await Promise.all(libs.map(async ({ name, source }) => ({ name, sha256: await sourceHash(source) })));
-    return trackLibraries(loads, hashed, () => ownRun(py, libraryLoad(libs, DIALECT_NODES, libraryReserved(py))));
-}
+const loadLibraries = (py: any, libs: DialectLibrary[]): Promise<{ name: string; why: string }[]> =>
+    trackLibraries(loads, libs, (given) => ownRun(py, libraryLoad(given, DIALECT_NODES, libraryReserved(py))));
 
 /**
  * A library op on the dialect (READONLY_LIBRARY_MANIFEST.md, tier 3): `shape`, the card's verdict with nothing run;
@@ -344,9 +342,8 @@ async function library(op: "shape" | "load", lib: DialectLibrary): Promise<{ why
     const py = await getPyodide();
     const unready = await dialectReason(py);
     if (unready) return { why: unready };
-    const out = JSON.parse(String(await (op === "shape" ? ownRun(py, libraryShape(lib.name, lib.source, DIALECT_NODES, libraryReserved(py)))
-        : loadLibraries(py, [lib]))));
-    return op === "shape" ? out : out[0];
+    if (op === "load") return (await loadLibraries(py, [lib]))[0];
+    return JSON.parse(String(await ownRun(py, libraryShape(lib.name, lib.source, DIALECT_NODES, libraryReserved(py)))));
 }
 
 async function run(code: string, image: string | null, hardened: boolean, onStdout?: (chunk: string) => void, persist = false, onStarted?: () => void, wire = false, runId: string | null = null, msgId = 0, inside = false, libraries: DialectLibrary[] = [], bridges = false): Promise<RunResult> {
@@ -597,15 +594,8 @@ async function installWheels(wheels: WheelBytes[]): Promise<{ text: string; clas
         if (installedWheels.has(w.sha256)) continue;
         const unpacked = await unpackWheel(new Uint8Array(w.bytes));
         if (!unpacked.ok) return { text: shownText(`${w.filename} could not be unpacked (${unpacked.why})`).text, clash: false };
-        const failed = (e: unknown, clash: boolean) => ({ text: `${cutText(shownText(w.filename).text)}: ${String((e as Error)?.message ?? e)}`, clash });
-        let clash: unknown;   // a refusal, before anything was written; any other failure may have left part of the wheel
-        try {
-            const put = await loads.track({ kind: "wheel", name: w.filename, sha256: w.sha256 }, () => {
-                try { packages!.put(unpacked.files); return true; }
-                catch (e) { if ((e as { clash?: unknown })?.clash !== true) throw e; clash = e; return false; }
-            });
-            if (!put) return failed(clash, true);
-        } catch (e) { return failed(e, false); }
+        const failed = await trackWheel(loads, w, () => packages!.put(unpacked.files));
+        if (failed) return { text: `${cutText(shownText(w.filename).text)}: ${String((failed.error as Error)?.message ?? failed.error)}`, clash: failed.clash };
         installedWheels.add(w.sha256);
     }
     return null;

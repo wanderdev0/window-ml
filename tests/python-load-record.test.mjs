@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { loadRecord, sourceHash, trackLibraries } from "../src/python/load-record.ts";
+import { loadRecord, trackLibraries, trackWheel } from "../src/python/load-record.ts";
 
 const pkg = (name, sha256 = "a1") => ({ kind: "package", name, sha256 });
 const ok = () => true;
@@ -77,34 +77,56 @@ test("load record: neither the caller's object nor a listed one changes the reco
 
 // --- one script, several libraries ---
 
-const LIBS = [{ name: "a", sha256: "a1" }, { name: "b", sha256: "b2" }, { name: "c", sha256: "c3" }];
+const sha = (t) => createHash("sha256").update(t, "utf8").digest("hex");
+const LIBS = ["a", "b", "c"].map((name) => ({ name, source: `X = "é${name}"\n`, sha256: sha(`X = "é${name}"\n`) }));
+const entry = ({ name, sha256 }) => ({ kind: "library", name, sha256 });
 
 test("load record: of one script's libraries, those that loaded are listed under OUR names and hashes, whatever the answer calls them", async () => {
     const r = loadRecord();
     const text = JSON.stringify([{ name: "x", why: "" }, { name: "b", why: "refused" }, { name: "a", why: "", sha256: "ff" }]);
-    assert.equal(await trackLibraries(r, LIBS, async () => text), text);
-    assert.deepEqual(r.list(), [{ kind: "library", name: "a", sha256: "a1" }, { kind: "library", name: "c", sha256: "c3" }]);
+    assert.deepEqual(await trackLibraries(r, LIBS, async () => text), [{ name: "a", why: "" }, { name: "b", why: "refused" }, { name: "c", why: "" }]);
+    assert.deepEqual(r.list(), [entry(LIBS[0]), entry(LIBS[2])]);
     assert.equal(r.unsure(), false, "a refusal is an answer");
 });
 
-test("load record: an answer that cannot be read, is short or is of another shape lists nothing it does not say loaded", async () => {
+test("load record: a source that does not match its pin never reaches the script, and the others keep their own answers", async () => {
+    const r = loadRecord(), given = [];
+    const libs = [LIBS[0], { ...LIBS[1], sha256: "0".repeat(64) }, LIBS[2]];
+    const out = await trackLibraries(r, libs, async (l) => { given.push(...l); return JSON.stringify([{ why: "refused" }, { why: "" }]); });
+    assert.deepEqual(given, [LIBS[0], LIBS[2]]);
+    assert.deepEqual(out.map((o) => o.why), ["refused", "its source does not match its sha256 pin", ""]);
+    assert.deepEqual(r.list(), [entry(LIBS[2])]);
+    assert.equal(r.unsure(), false);
+    await trackLibraries(r, [libs[1]], async () => assert.fail("nothing is left to load"));
+});
+
+test("load record: an answer that cannot be read, is short or is of another shape lists nothing it does not say loaded, and is unsure", async () => {
     for (const text of ["not json", "null", "[]", "{}", "[null, 1]", '[{"name":"a"}]', '[{"name":"a","why":null}]', undefined]) {
         const r = loadRecord();
-        assert.equal(await trackLibraries(r, LIBS, async () => text), text);
+        for (const { why } of await trackLibraries(r, LIBS, async () => text)) assert.match(why, /did not say/, String(text));
         assert.deepEqual(r.list(), [], String(text));
         assert.equal(r.unsure(), true, String(text));
     }
 });
 
-test("load record: a library script that throws is passed on and lists nothing", async () => {
+test("load record: a library script that throws is passed on, lists nothing and is unsure", async () => {
     const r = loadRecord();
     await assert.rejects(trackLibraries(r, LIBS, async () => { throw new Error("cut off"); }), /cut off/);
     assert.deepEqual(r.list(), []);
     assert.equal(r.unsure(), true);
 });
 
-test("load record: a library's hash is computed over its source as UTF-8", async () => {
-    assert.equal(await sourceHash("X = 'é'\n"), createHash("sha256").update("X = 'é'\n", "utf8").digest("hex"));
+// --- a wheel ---
+
+test("load record: a wheel refused for a clash leaves no entry and no mark; a failure during the write leaves the mark", async () => {
+    const r = loadRecord(), w = { filename: "x-1.0-py3-none-any.whl", sha256: "b2" };
+    const clash = Object.assign(new Error("already there"), { clash: true }), cut = new Error("disk");
+    assert.deepEqual(await trackWheel(r, w, () => { throw clash; }), { error: clash, clash: true });
+    assert.deepEqual([r.list(), r.unsure()], [[], false]);
+    assert.deepEqual(await trackWheel(r, w, () => { throw cut; }), { error: cut, clash: false });
+    assert.deepEqual([r.list(), r.unsure()], [[], true]);
+    assert.equal(await trackWheel(r, w, () => {}), null);
+    assert.deepEqual([r.list(), r.unsure()], [[{ kind: "wheel", name: w.filename, sha256: "b2" }], true]);
 });
 
 // --- the worker's own loads ---
@@ -118,8 +140,7 @@ test("load record: every load in the worker goes through its record", () => {
     assert.equal(count(/^ {8}\}, recorded\);$/gm), 1, "startPackages");
     assert.equal(count(/if \(!READONLY\) await loadInOrder\(/g), 1, "after its start a readonly worker loads no package: a cell has run by then");
     assert.equal(count(/packages!\.put\(/g), 1);
-    assert.equal(count(/loads\.track\(\{ kind: "wheel", name: w\.filename, sha256: w\.sha256 \}, \(\) => \{\s*try \{ packages!\.put\(/g), 1);
-    assert.equal(count(/sha256: await sourceHash\(source\)/g), 1, "a library's hash is ours, not its pin");
+    assert.equal(count(/trackWheel\(loads, w, \(\) => packages!\.put\(unpacked\.files\)\)/g), 1);
     assert.equal(count(/\blibraryLoad\(/g), 1, "a library loads through loadLibraries");
-    assert.equal(count(/trackLibraries\(loads, hashed, \(\) => ownRun\(py, libraryLoad\(/g), 1);
+    assert.equal(count(/trackLibraries\(loads, libs, \(given\) => ownRun\(py, libraryLoad\(given,/g), 1);
 });
