@@ -415,7 +415,15 @@ inside run. The rule has three layers, and none is another's substitute:
 
    No value of a class the dialect does not know can be an operand inside: a cell cannot define a class, a name holding such a value asks when it is read, a library call returns only classes the libraries ship, and after an approved cell no later cell of that worker is tried inside. The operators of an admitted class rely on this, since the gate does not test operands; `tests/python-dialect-value-entry.test.mjs` holds each way a value can enter a cell.
 
-   **`pd.Timestamp` and `pd.Timedelta`** (`src/python/python-dialect-timestamp.ts`). The gate admits their names, and `str()`, `repr`, hashing, `format` and the operators through a plain Python function the setup puts over each of those dunders, which calls the original: the gate runs a class's Python dunders lifted only for a kind that lists `__^`, looked up by the receiver's exact type, and the originals reach pandas' and `datetime`'s formatting, hashing and arithmetic code and the zone object's offset methods. While a cell runs inside, an operator's function also checks the other operand (an admitted type, or an array or column charged by its length); that is a second check, run only when this class's operator is the one tried, not the rule above. `tz=` takes a fixed offset, an `Area/Name` text or an exact stock zone object; any other asks. A constructor reads ISO date texts only, so `pd.Timestamp("Dec 24 2026")` asks, and `now`, `today` and `utcnow` ask.
+   **`pd.Timestamp` and `pd.Timedelta`** (`src/python/python-dialect-timestamp.ts`). The gate admits their names, and `str()`, `repr`, hashing, `format` and the operators through a plain Python function the setup puts over each of those dunders, which calls the original: the gate runs a class's Python dunders lifted only for a kind that lists `__^`, looked up by the receiver's exact type, and the originals reach pandas' and `datetime`'s formatting, hashing and arithmetic code and the zone object's offset methods. While a cell runs inside, an operator's function also checks the other operand (an admitted type, or an array or column charged by its length); that is a second check, run only when this class's operator is the one tried, not the rule above. `tz=` takes a fixed offset, an `Area/Name` text or an exact stock zone object; any other asks. A constructor reads ISO date texts only, so `pd.Timestamp("Dec 24 2026")` asks, and `now`, `today` and `utcnow` ask. What else asks:
+
+   | Cell | Why it asks |
+   | --- | --- |
+   | `tz=""` | names no zone |
+   | an aware `datetime` as a dict key | hashing it reads the zone object's `utcoffset`, which is not listed |
+   | a numpy scalar, or a text over 64 characters, as the other operand | not an operand type the check admits |
+   | an `Index` as the other operand | its length is charged, then pandas' own comparison reaches a name that is not listed |
+   | any use after an approved cell replaced one of the functions the setup covers | the check on that function is no longer there |
 
 A refused try leaves no output either: its captured stdout is discarded with its env, and whether text the tee already
 wrote to the real stdout reaches the model in a streamed call is measured before it is called closed (rule 8), not

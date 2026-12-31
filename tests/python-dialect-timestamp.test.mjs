@@ -303,15 +303,29 @@ test("a cell outside the dialect runs with the classes' own functions, an inside
     assert.strictEqual(on(), "['own']");
     await cell(ns, "1");
     assert.strictEqual(on(), "['ours']");
-    // As an interrupt in the middle of the switch leaves it: half the names back, the state unrecorded.
-    py.runPython(`_state = next(c.cell_contents for c in restricted._ml_time_switch.__closure__ if type(c.cell_contents) is list)
-_state[0] = None
-for (c, k), (o, w) in list(restricted._ml_time_originals.items())[::2]: setattr(c, k, o)`, { globals: host });
-    assert.strictEqual(on(), "['ours', 'own']");
-    await cell(ns, "1", false);
-    assert.strictEqual(on(), "['own']");
-    await cell(ns, "1");
-    assert.strictEqual(on(), "['ours']");
+    // As a Stop between the two classes leaves it, in either direction, finished by either kind of cell.
+    const cut = (from) => py.runPython(`restricted._ml_time_switch(${from})
+for (c, k), (o, w) in restricted._ml_time_originals.items():
+    if c is pd.Timestamp: setattr(c, k, ${from === "True" ? "o" : "w"})`, { globals: host });
+    for (const from of ["True", "False"]) for (const inside of [true, false]) {
+        cut(from);
+        assert.strictEqual(on(), "['ours', 'own']");
+        const r = await cell(ns, "1", inside);
+        assert.deepStrictEqual([r.refused, r.error], ["", ""]);
+        assert.strictEqual(on(), inside ? "['ours']" : "['own']");
+    }
+});
+test("a function an approved cell put on either class stays there, and a later cell asks until the class's own is back", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const ns = await fresh("");
+    for (const cls of ["Timestamp", "Timedelta"]) for (const name of ["__add__", "__str__", "__hash__", "__format__"]) {
+        const full = async (code) => { const r = await cell(ns, `import pandas as pd\n${code}`, false); assert.strictEqual(r.error, "", code); return r.out; };
+        await full(`had = "${name}" in vars(pd.${cls})\nkept = vars(pd.${cls}).get("${name}")\ndef mine(*a): return 7\npd.${cls}.${name} = mine`);
+        for (let i = 0; i < 2; i++) assert.match((await cell(ns, "1")).refused, /an earlier cell replaced a function of pd\.Timestamp or pd\.Timedelta/, `${cls}.${name}`);
+        assert.strictEqual(await full(`print(vars(pd.${cls})["${name}"] is mine)`), "True\n");
+        await full(`if had: pd.${cls}.${name} = kept\nelse: del pd.${cls}.${name}\ndel mine, kept, had`);
+        assert.strictEqual((await cell(ns, "1")).refused, "", `${cls}.${name} is back`);
+    }
 });
 test("hashes equal the untouched classes' and a datetime's, so dicts and sets mix the two", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);

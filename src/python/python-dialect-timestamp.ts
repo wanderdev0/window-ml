@@ -214,27 +214,30 @@ def _ml_timestamps(_restricted, restricted, _admitted):
             return _orig(self, other)
         return _op
     # Each dunder's own function and ours. Ours are on the classes from an inside cell's start until a cell outside the
-    # dialect starts, whose wrapper puts the classes' own back (CTX_HEAL). A switch cut short is finished by the next
-    # cell's wrapper, since the state is recorded only once every one is in place.
-    _originals, _on = {}, [None]
-    _bare = {_cls: frozenset(vars(_cls)) for _cls in (_TS, _TD)}
+    # dialect starts, whose wrapper puts the classes' own back (CTX_HEAL). No state is recorded: every switch reads what
+    # is there, so one cut short is finished by the next. True when every name holds what was asked for. A function that
+    # is neither (an earlier cell put it there) is left in place, and an inside cell then asks.
+    _originals, _absent = {}, object()
+    _dicts = {_cls: vars(_cls) for _cls in (_TS, _TD)}
+    _bare = {_cls: frozenset(_dicts[_cls]) for _cls in _dicts}
     def _replace(_cls, _name, _make):
         _orig = inspect.getattr_static(_cls, _name)
         _new = _make(_orig)
         _new.__name__, _new.__qualname__ = _name, _cls.__name__ + "." + _name
         _originals[_cls, _name] = (_orig, _new)
     def _switch(_want):
-        if _on[0] is _want:
-            return
-        _on[0] = None
+        _all = True
         for (_cls, _name), (_orig, _new) in _originals.items():
-            if _want:
+            _now, _had = _dicts[_cls].get(_name, _absent), _name in _bare[_cls]
+            _ours = _now is _new
+            # Its own: the function itself, or no entry where the class has it from its base.
+            if not _ours and _now is not _orig and (_had or _now is not _absent):
+                _all = False
+            elif _want and not _ours:
                 setattr(_cls, _name, _new)
-            elif _name in _bare[_cls]:
-                setattr(_cls, _name, _orig)
-            elif _name in vars(_cls):
-                delattr(_cls, _name)     # the class had it from its base
-        _on[0] = _want
+            elif _ours and not _want:
+                setattr(_cls, _name, _orig) if _had else delattr(_cls, _name)
+        return _all
     def _formatter(_cls):
         def _make(_orig):
             def _lifted(self, spec):
