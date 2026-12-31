@@ -173,6 +173,22 @@ _std_gc.enable = _cut`);
     assert.strictEqual(read("gc.isenabled()"), true);
 });
 
+row("a collector an approved cell switches off after a put-back a Stop cut short stays off at the next cell", async () => {
+    const ns = await space();
+    py.runPython(`
+_std_gc = restricted._ml_std["gc"]
+_enable = _std_gc.enable
+def _cut():
+    _std_gc.enable = _enable
+    raise KeyboardInterrupt
+_std_gc.enable = _cut`);
+    assert.match((await cell("1", ns)).err, /KeyboardInterrupt/);
+    await cell("import gc\ngc.disable()", ns, false);
+    assert.strictEqual(read("gc.isenabled()"), false, "control");
+    assert.deepStrictEqual(await cell("1", ns, false), RAN);
+    assert.strictEqual(read("gc.isenabled()"), false);
+});
+
 // --- what an approved cell changed ---
 
 row("gc functions an approved cell replaced change nothing, and its gc.callbacks entry does not run in an inside cell", async () => {
