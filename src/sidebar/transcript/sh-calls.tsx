@@ -14,6 +14,7 @@ import { CopyableCode } from "../code-block";
 import { Dot } from "../ui-kit";
 import { IconWarn } from "../icons";
 import { FactList } from "./ask-card";
+import { QuotedPolicyName } from "../policy-name";
 import { fmtDur } from "../timestamps";
 import { shEntries, shSummary, type ShEntry } from "../../shell/sh-entries";
 import { quoteArg } from "../../shell/sh-call";
@@ -40,9 +41,10 @@ const deniedTip = (e: ShEntry): string =>
  * @group approval
  * @gallery {"e":{"key":"a1","verdict":"ran","how":"asked","said":"allowed after 3 s","program":"git","argv":["git","--no-pager","status","--short"],"script":null,"durationMs":84,"facts":[{"label":"Program","value":"/usr/bin/git (version 2.45.1)"},{"label":"In","value":"/Users/me/src/proj"},{"label":"Sandbox applied","value":"write today, exec any"},{"label":"Protected names","value":"none changed during this call"}],"warn":false}}
  * @param e the entry
+ * @param hash the session's key, for a refusing policy's name
  * @param defaultOpen start opened
  */
-export function ShEntryCard({ e, defaultOpen }: { e: ShEntry; defaultOpen?: boolean }) {
+export function ShEntryCard({ e, hash, defaultOpen }: { e: ShEntry; hash?: string; defaultOpen?: boolean }) {
     const [raw, setRaw] = useState(false);
     const status = e.verdict === "ran" ? "ok" : e.verdict === "denied" ? "err" : "pending";
     const label = (
@@ -58,6 +60,8 @@ export function ShEntryCard({ e, defaultOpen }: { e: ShEntry; defaultOpen?: bool
         <div class={`shc-entry${e.warn ? " warn" : ""}`}>
             <Disclosure label={label} defaultOpen={defaultOpen}>
                 <div class="shc-body">
+                    {/* The row is the fold's own button, so the policy's name is a button here, under it. */}
+                    {e.refusedBy ? <div class="shc-by">Refused by the policy <QuotedPolicyName session={hash} id={e.refusedBy.id} label={e.refusedBy.label} /></div> : null}
                     {e.note ? <div class="shc-note">“{e.note}”</div> : null}
                     {e.argv.length
                         ? <CopyableCode text={raw ? JSON.stringify(e.argv) : e.script ?? commandOf(e.argv)} block lang={raw ? "json" : "bash"}
@@ -86,10 +90,11 @@ export function ShEntryCard({ e, defaultOpen }: { e: ShEntry; defaultOpen?: bool
  * @gallery eight calls {"st":{"step":9,"seq":9,"tool":"exec","shCalls":[{"program":"rg","durationMs":31,"unasked":{"by":"default","argv":["rg","-n","TODO","src"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"rg","durationMs":28,"unasked":{"by":"default","argv":["rg","-n","FIXME","src"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"ls","durationMs":9,"unasked":{"by":"default","argv":["ls","-la"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"cat","durationMs":8,"unasked":{"by":"default","argv":["cat","package.json"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"git","durationMs":60,"unasked":{"by":"default","argv":["git","--no-pager","log","--oneline","-n","20"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"git","durationMs":55,"unasked":{"by":"default","argv":["git","--no-pager","diff","--stat"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"wc","durationMs":7,"unasked":{"by":"default","argv":["wc","-l","README.md"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}},{"program":"head","durationMs":6,"unasked":{"by":"default","argv":["head","-n","5","README.md"],"outcome":{"ran":"host-sandbox","envelope":{"write":"none","exec":"program-only"},"protectedChanged":[]}}}]}}
  * @group approval
  * @param st the step
+ * @param hash the session's key, for a refusing policy's name
  * @param defaultOpen start with the footer opened (the gallery shows the rows)
  * @param openRows start with every row opened too (the gallery shows what a row holds)
  */
-export function ShCalls({ st, defaultOpen, openRows }: { st: AgentStep; defaultOpen?: boolean; openRows?: boolean }) {
+export function ShCalls({ st, hash, defaultOpen, openRows }: { st: AgentStep; hash?: string; defaultOpen?: boolean; openRows?: boolean }) {
     const entries = shEntries(st);
     const more = Number(st.shRefusedMore) || 0;
     const s = shSummary(entries, more);
@@ -120,7 +125,7 @@ export function ShCalls({ st, defaultOpen, openRows }: { st: AgentStep; defaultO
         <div class="shcalls">
             <Disclosure label={<span class="shc-head">ml.sh <span class={`shc-n${bumped ? " bumped" : ""}`}>{s.calls === 1 ? "1 call" : `${s.calls} calls`}</span></span>} note={note} defaultOpen={defaultOpen}>
                 <div class="shc-list">
-                    {entries.map((e) => <ShEntryCard key={e.key} e={e} defaultOpen={openRows} />)}
+                    {entries.map((e) => <ShEntryCard key={e.key} e={e} hash={hash} defaultOpen={openRows} />)}
                     {more ? <div class="shc-note">and {more} more refused by a policy</div> : null}
                 </div>
             </Disclosure>

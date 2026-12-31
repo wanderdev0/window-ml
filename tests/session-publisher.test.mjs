@@ -158,7 +158,7 @@ test("the index's key reaches a device the same way a session's does, and the li
 const { FrameTooLarge } = await import("../src/hub/client.ts");
 const { hubEventBudget, jsonBytes } = await import("../src/session/fit-event.ts");
 
-const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-notice-say", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];
+const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-notice-say", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-spend", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];
 const LIMIT = 64 * 1024;
 
 /** The world's transport with a smaller limit, recording each frame's size and refusing the ones `refuse` picks. */
@@ -455,4 +455,29 @@ test("every reader of a row's page.url or currentPage.url on the chat page and t
     // is still safe for it (fit-event.ts, cutUrl).
     assert.deepEqual(readers, ["src/chat/fake-host.ts", "src/chat/page-chip.tsx", "src/chat/page-pick-state.ts", "src/chat/page-pick.ts", "src/chat/search-page.tsx", "src/chat/session-summary.tsx"]);
     for (const f of readers) assert.doesNotMatch(readFileSync(f, "utf8"), /href=\{[^}]*\.url|key=\{[^}]*\.url/, `${f} uses a URL as an href or a key`);
+});
+
+// --- what a paired device receives of a task result's picture, beside a step's ---
+
+test("a task result's picture reaches a paired device as a step's image does: the same bytes when the event fits, neither when it does not", async () => {
+    const LIMIT = 64 * 1024;
+    const rt = await device(await generateIdentity(), Role.ROLE_RUNTIME, [], "laptop");
+    const frames = [];
+    const hub = { maxPayloadBytes: LIMIT, sender: () => ({ identity: rt.identity, chain: rt.chain }), publish: (_c, p) => { frames.push(p); } };
+    const pub = new SessionPublisher(hub, await ChannelKey.generate(), rt.principal, Date.now);
+    const picture = (n) => `data:image/png;base64,${"A".repeat(n)}`;
+    let cursor = 0;
+    for (const n of [1_000, 80_000]) {
+        for (const event of [{ kind: "agent-step", step: 1, seq: 1, tool: "python_exec", renderOut: { type: "python-out", image: picture(n) } }, { kind: "agent-task-say", task: "t1", text: "Returned an image.", image: picture(n) }]) {
+            await pub.publish("aaaa0001", { type: "event", v: 1, session: { runtime: "rt", hash: "aaaa0001" }, epoch: "w1.0", cursor: ++cursor, event: { id: "aaaa0001", ts: 1, save: true, session: { hash: "aaaa0001", turn: 0 }, ...event } });
+        }
+    }
+    const s = pub["sessions"].get("s:aaaa0001");
+    const reader = new StreamReader({ publisher: rt.principal, publisherKey: rt.identity.publicKey, channel: s.events, key: s.key, fromCounter: 1 });
+    const sent = [];
+    for (const f of frames) sent.push(decodeStreamFrame((await reader.open(f)).batch).event);
+    assert.deepEqual(sent.map((e) => [e.kind, e.kind === "agent-step" ? e.renderOut?.image : e.image, e.omitted]), [
+        ["agent-step", picture(1_000), undefined], ["agent-task-say", picture(1_000), undefined],
+        ["agent-step", undefined, ["images"]], ["agent-task-say", undefined, ["images"]],
+    ]);
 });

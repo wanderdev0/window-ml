@@ -6,7 +6,7 @@
 // says how to build the pinned tag.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HUB, LIVE as T, device, hex, poll, startHub } from "./fixtures/hub-harness.mjs";
+import { closedWhileAnswering, HUB, LIVE as T, device, hex, poll, startHub } from "./fixtures/hub-harness.mjs";
 
 const { generateIdentity, SCOPE } = await import("../src/hub/keys.ts");
 const { HubClient } = await import("../src/hub/client.ts");
@@ -22,7 +22,7 @@ function runtimeThatAnswers(client, answer) {
             if (e.kind !== "command") continue;
             const body = JSON.parse(new TextDecoder().decode(e.opened.body));
             const to = { principal: e.opened.from, agreementKey: e.opened.verified.leaf.agreementKey };
-            await client.result(to, e.opened.nonce, new TextEncoder().encode(JSON.stringify(answer(body))));
+            await client.result(to, e.opened.nonce, new TextEncoder().encode(JSON.stringify(answer(body)))).catch(closedWhileAnswering);
         }
     })();
 }
