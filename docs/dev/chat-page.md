@@ -244,6 +244,10 @@ ask and the detached tasks' deck then keep what was asked and draw one line in p
 nothing. An offline runtime where the grant is held draws as before, and the extension's own surfaces do not define
 the member.
 
+A gate this device may only watch is not waiting on the person: it is out of "Needs you", the waiting bar and the
+notifications (`approvalsToAnswer` / `answerableIndex`, `grants.ts`). Its row keeps its place in the list and its
+"N pending" badge. The phone app's header asks the same rule; its list and notifications read the raw index.
+
 An answer refused AFTER it was sent (`forbidden`, `invalid`, `not-found`, `unsupported`, `conflict`) brings its card back
 with the sentence the page's notice would say, and raises no notice (`answerNotTaken`). `unavailable`, `failed` and
 `aborted` may mean the answer arrived, so the card stays gone and the notice is raised.
@@ -646,7 +650,7 @@ panel closed is still told; `ChatStore.onSessionGone` drops it with a session th
 for one merely missing from a snapshot. The note is a card, `SavedNote`, in a live region that is always mounted
 (`SavedNotes`); it leaves after `SAVED_NOTE_MS` drawn in a
 visible document (not behind another tab of the dock; held under the pointer or focus), collapsing before it is removed;
-refusals, `PanelNote`, do not expire.
+refusals, `PanelNote`, do not expire. The clock and the collapse are `useLeavingNote` (`leaving-note.ts`).
 
 ### Attaching files
 

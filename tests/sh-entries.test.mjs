@@ -142,6 +142,12 @@ test("a call allowed and then refused by a policy is that ask's one entry, denie
     }
 });
 
+test("a call allowed and then refused by a policy keeps the refusing policy's id and label", () => {
+    const [e] = shEntries({ asks: [ask("a", "allowed", { answeredAt: 2000 })], shRefused: [refusal({ argv: ["git", "status"], policy: "No git", id: "p1", scope: "global", ask: "a" })] });
+    assert.equal(e.how, "asked");
+    assert.deepEqual(e.refusedBy, { id: "p1", label: "No git" });
+});
+
 test("a call allowed and then refused stands where it was refused, after a call that ended between the answer and the refusal", () => {
     const out = shEntries({ asks: [ask("a", "allowed", { answeredAt: 2000 })], shCalls: [free(["ls"], { endedAt: 2200 })], shRefused: [refusal({ at: 2500, ask: "a" })] });
     assert.deepEqual(out.map((e) => [e.key, e.verdict]), [["free0", "ran"], ["a", "denied"]]);

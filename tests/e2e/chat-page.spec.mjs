@@ -120,8 +120,8 @@ test("a Cmd or Ctrl-click on a changed file in the sidebar opens the chat page w
         }, { timeout: 60000 }).toBe(2);
 
         const frame = await openRunInSidebar(page, { task: "write two files" });
-        // The final answer settling is the transcript at rest: a click while it still streams can land on a row that
-        // re-renders under it, and the worker's delivery to a newly opened chat page has taken over 5 s on loaded
+        // The final answer settling is the transcript at rest, so nothing moves while Playwright aims (a click while it
+        // streams has its own row below). The worker's delivery to a newly opened chat page has taken over 5 s on loaded
         // runners (FIRST_DELIVERY_MS).
         await expect(frame.locator(".msg.asst:not(.streaming)")).toContainText("done", { timeout: FIRST_DELIVERY_MS });
         const row = frame.locator(".stedits");
@@ -147,6 +147,149 @@ test("a Cmd or Ctrl-click on a changed file in the sidebar opens the chat page w
     } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
 });
 
+/**
+ * A run whose python step changed two files and whose final answer is streaming: 12 lines are out, and `more(beat…)`
+ * lets the rest go when the test says. The sidebar is open on it with the edits row opened, at rest and following.
+ */
+async function openStreamingEdits(rest) {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const site = await startPageServer({});
+    const ext = await launchExtension();
+    let more;
+    const held = new Promise((r) => { more = r; });
+    const close = async () => { more(); await ext.context.close(); await fake.stop(); await site.stop(); };
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "overlay" });
+        const page = await ext.context.newPage();
+        await page.goto(site.url);
+        await waitForMl(page);
+        const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(u))?.id, site.url);
+        fake.setScript([
+            { tool: "python_exec", args: { code: "for n in ('one', 'two'):\n    with open(f'/files/agent/{n}.txt', 'w') as f:\n        f.write(n + ' here\\n')" } },
+            // Enough lines to overflow the panel, so the transcript is following the bottom when the rest lands.
+            { emit: [...streamedLines(0, 12), { kind: "pause", until: held }, ...rest, { kind: "pause", ms: 60000 }] },
+        ]);
+        await ext.sw.evaluate((id) => globalThis.__mlStartUserRunForTest(id, { task: "write two files", hud: "quiet", surface: "overlay", stream: true }, { approvalRouting: "both" }), tabId);
+        await expect.poll(async () => {
+            for (const g of await ext.sw.evaluate(() => globalThis.__mlApprovals.list())) await ext.sw.evaluate((k) => globalThis.__mlApprovals.resolve(k, true), g.key);
+            return fake.calls().length;
+        }, { timeout: 60000 }).toBe(2);
+
+        const frame = await openRunInSidebar(page, { task: "write two files" });
+        const answer = frame.locator(".msg.asst.streaming");
+        await expect(answer).toContainText("line 11", { timeout: FIRST_DELIVERY_MS });
+        const row = frame.locator(".stedits");
+        if (!await row.count()) await frame.locator(".astep.tool").first().click();
+        await row.getByText(/2 files/).click();
+        const name = frame.locator(".stedits-path", { hasText: "agent/one.txt" });
+        /** Resolves once the name has not moved for half a second: the follow's smooth scroll is over. */
+        const atRest = () => name.evaluate((el) => new Promise((done) => {
+            let top = el.getBoundingClientRect().top, since = performance.now();
+            const tick = () => {
+                const now = el.getBoundingClientRect().top;
+                if (now !== top) { top = now; since = performance.now(); }
+                if (performance.now() - since > 500) done(); else requestAnimationFrame(tick);
+            };
+            tick();
+        }));
+        /** How far the transcript is above its bottom, in px. */
+        const below = () => frame.locator(".view").evaluate((v) => v.scrollHeight - v.scrollTop - v.clientHeight);
+        await atRest();
+        expect(await frame.locator(".view").evaluate((v) => v.scrollHeight > v.clientHeight), "the transcript has something to follow").toBe(true);
+        expect(await below(), "and it is at the bottom").toBeLessThan(4);
+        return { ext, page, frame, answer, name, atRest, below, more, close };
+    } catch (e) { await close(); throw e; }
+}
+
+/** Answer lines `from` onwards, one beat each with a gap before it: the run sends the answer to the sidebar at most every 90 ms. */
+const streamedLines = (from, n) => Array.from({ length: n }, (_, i) => [{ kind: "pause", ms: 120 }, { kind: "answer", text: `line ${from + i}\n\n` }]).flat();
+
+test("a Cmd or Ctrl-click on a changed file opens the chat page once while the answer streams under the pointer", async () => {
+    test.skip(!fs.existsSync(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)), "needs the Pyodide core in dist/pyodide (npm run fetch-pyodide, then build)");
+    test.setTimeout(120000);
+    const run = await openStreamingEdits(streamedLines(12, 6));
+    const { ext, page, frame, answer, name, atRest, below, more } = run;
+    try {
+        await frame.evaluate(() => {
+            window.__opens = [];
+            const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+            chrome.runtime.sendMessage = (msg, ...rest) => { if (msg?.type === "OPEN_CHAT_PAGE") window.__opens.push(msg.payload); return send(msg, ...rest); };
+        });
+        await name.evaluate((el) => { document.addEventListener("mousedown", (e) => { window.__pressedName = e.target === el; }, { capture: true, once: true }); });
+
+        const box = await name.boundingBox();
+        await page.keyboard.down("ControlOrMeta");
+        await page.mouse.move(box.x + 20, box.y + box.height / 2);
+        await page.mouse.down();
+        expect(await frame.evaluate(() => window.__pressedName), "the button went down on the name").toBe(true);
+        more();
+        await expect(answer).toContainText("line 17");
+        await atRest();
+        await page.mouse.up();
+        await page.keyboard.up("ControlOrMeta");
+
+        const chats = () => ext.context.pages().filter((p) => p.url().startsWith(`chrome-extension://${ext.extensionId}/chat.html`));
+        await expect.poll(() => frame.evaluate(() => window.__opens.length), { message: "one open was asked of the worker" }).toBe(1);
+        await expect.poll(() => chats().length, { timeout: FIRST_DELIVERY_MS }).toBe(1);
+        await expect.poll(below, { message: "the released view follows again" }).toBeLessThan(4);
+    } finally { await run.close(); }
+});
+
+test("a press stops the follow's smooth scroll where it is, and the view follows again on release", async () => {
+    test.skip(!fs.existsSync(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)), "needs the Pyodide core in dist/pyodide (npm run fetch-pyodide, then build)");
+    test.setTimeout(120000);
+    // One large piece, so the follow's scroll down to it is long enough to press into.
+    const run = await openStreamingEdits([{ kind: "answer", text: Array.from({ length: 200 }, (_, i) => `line ${12 + i}\n\n`).join("") }]);
+    const { page, frame, below, more } = run;
+    try {
+        const view = frame.locator(".view");
+        const box = await view.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        const moving = view.evaluate((v) => new Promise((done) => {
+            const from = v.scrollTop;
+            const tick = () => { if (v.scrollTop > from + 20) done(); else requestAnimationFrame(tick); };
+            tick();
+        }));
+        await view.evaluate((v) => { v.addEventListener("pointerdown", () => { window.__pressedAt = v.scrollTop; }, { capture: true, once: true }); });
+        more();
+        await moving;
+        await page.mouse.down();
+        const stood = await frame.evaluate(() => window.__pressedAt);
+        expect(await below(), "the scroll was still on its way at the press").toBeGreaterThan(100);
+        await page.waitForTimeout(600);
+        expect(await view.evaluate((v) => v.scrollTop), "the view stands where the press found it").toBe(stood);
+        await page.mouse.up();
+        await expect.poll(below, { message: "the press alone did not switch the follow off" }).toBeLessThan(4);
+    } finally { await run.close(); }
+});
+
+test("while the button is down, a scroll upwards leaves the bottom and a scroll downwards does not", async () => {
+    test.skip(!fs.existsSync(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)), "needs the Pyodide core in dist/pyodide (npm run fetch-pyodide, then build)");
+    test.setTimeout(120000);
+    const run = await openStreamingEdits(streamedLines(12, 6));
+    const { page, frame, answer, atRest, below, more } = run;
+    try {
+        const view = frame.locator(".view");
+        const box = await view.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        more();
+        await expect(answer).toContainText("line 17");
+        await atRest();
+        // As a selection dragged downwards does: the view scrolls a little and is still short of the new bottom.
+        await view.evaluate((v) => new Promise((done) => { v.scrollTop += 2; requestAnimationFrame(() => requestAnimationFrame(done)); }));
+        await page.mouse.up();
+        await expect.poll(below, { message: "still following" }).toBeLessThan(4);
+
+        await atRest();
+        await page.mouse.down();
+        await view.evaluate((v) => new Promise((done) => { v.scrollTop -= 200; requestAnimationFrame(() => requestAnimationFrame(done)); }));
+        await page.mouse.up();
+        await page.waitForTimeout(600);
+        expect(await below(), "the reader scrolled up, so the release leaves them there").toBeGreaterThan(150);
+    } finally { await run.close(); }
+});
+
 test("the files panel renames and deletes a run's files in the extension's own store", async () => {
     test.skip(!fs.existsSync(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)), "needs the Pyodide core in dist/pyodide (npm run fetch-pyodide, then build)");
     test.setTimeout(120000);
@@ -170,7 +313,7 @@ test("the files panel renames and deletes a run's files in the extension's own s
         }, { timeout: 60000 }).toBe(2);
 
         const frame = await openRunInSidebar(page, { task: "write two files" });
-        // As in the row above: a click while the answer still streams can land on a line that re-renders under it.
+        // As in the row above: the transcript at rest before the click.
         await expect(frame.locator(".msg.asst:not(.streaming)")).toContainText("done", { timeout: FIRST_DELIVERY_MS });
         const edits = frame.locator(".stedits");
         if (!await edits.count()) await frame.locator(".astep.tool").first().click();

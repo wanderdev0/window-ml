@@ -6,7 +6,7 @@
 // (a function, a proxy, a class instance, a getter) reaches the client: only its data does.
 
 import type { AskSite, MlWireAnswer, MlWireErrorCode, MlWirePointer, MlWireRequest, WireRealm } from "../contract";
-import { askSiteOf } from "../ask-site";
+import { sentSiteOf } from "../ask-values";
 import { STEP_BUDGET } from "../readonly-exec/limits";
 import { bytesToB64 } from "../contract/bytes-b64";
 import type { CodeCell } from "./task-waits";
@@ -304,7 +304,7 @@ export async function serveWireCall(req: Partial<MlWireRequest> | null | undefin
     }
     ctx.onCall?.(name);
     const member = ctx.members[name];
-    const site = askSiteOf(req.site);
+    const site = sentSiteOf(req.site);
     if (!member.gate) return answerOf(seq, name, member, args, ctx.scrub, ctx.fake, site);
     let decision: WireGateDecision;
     try { decision = await member.gate(args); } catch (e) { return fail(seq, "Denied", `ml.${name}: ${(e as Error)?.message || String(e)}`, ctx.scrub); }
