@@ -521,6 +521,11 @@ test("a cycle under a number or a boolean object ends no charge, and a function'
         const { steps, error } = await chargeOn("JSON.stringify(v)", v);
         assert.equal(error, null, String(error));
         assert.ok(steps >= KIND_N / 16, `${steps}`);
+        // One that throws at the end is charged by the walk alone: no text is written that could be charged after it.
+        v.last = 1n;
+        const thrown = await chargeOn("try { JSON.stringify(v); } catch (e) {} const done = 1", v);
+        assert.equal(thrown.error, null, String(thrown.error));
+        assert.ok(thrown.steps >= KIND_N / 16, `${thrown.steps}`);
     }
     const { steps, error } = await chargeOn("JSON.stringify(v)", { f: Object.assign(() => 1, { toJSON: () => text }) });
     assert.equal(error, null, String(error));
