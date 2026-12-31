@@ -16,6 +16,7 @@ import { cleanTitle, titleMessages } from "../session/session-title";
 import { stepReopens } from "../session/run-seal";
 import { resetsResultKey, resultKey } from "../session/result-key";
 import { rasterDataUrl } from "../raster";
+import { withStepImages } from "../step-images";
 
 // The highest (cumulative) step number seen so far — the position a say()/answer arriving NOW belongs at,
 // so the chat log interleaves user messages + answers with the turn step-groups in order.
@@ -287,7 +288,10 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         }
         // `ts` is kept because a step is a point on the machine's TIMELINE as well as a row in a transcript: the
         // resource panel's event lane places it against what memory was doing at that moment.
-        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, ...(ev.shRefused ? { shRefused: ev.shRefused } : {}), ...(ev.shRefusedMore ? { shRefusedMore: ev.shRefusedMore } : {}), redactions: ev.redactions, strippedInside: ev.strippedInside, ...(ev.edits ? { edits: ev.edits } : {}), cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, usesNames: ev.usesNames, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.stoppedMidCall ? { stoppedMidCall: true as const, streamOutput: ev.streamOutput } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}), ...(Array.isArray(ev.views) && ev.views.length ? { views: ev.views } : {}), ...(typeof ev.viewCopy === "string" ? { viewCopy: ev.viewCopy } : {}), ...(typeof ev.viewCopyChars === "number" ? { viewCopyChars: ev.viewCopyChars } : {}) };
+        // Its pictures pass the one check here, so both views and every export draw only those that do.
+        const { kept: pics, refused } = withStepImages({ renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback });
+        const imageRefused = refused ?? (ev.imageRefused === "type" || ev.imageRefused === "size" ? ev.imageRefused : undefined);
+        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, ...(ev.shRefused ? { shRefused: ev.shRefused } : {}), ...(ev.shRefusedMore ? { shRefusedMore: ev.shRefusedMore } : {}), redactions: ev.redactions, strippedInside: ev.strippedInside, ...(ev.edits ? { edits: ev.edits } : {}), cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: pics.renderIn, renderOut: pics.renderOut, feedback: pics.feedback, ...(imageRefused ? { imageRefused } : {}), argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, usesNames: ev.usesNames, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.stoppedMidCall ? { stoppedMidCall: true as const, streamOutput: ev.streamOutput } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}), ...(Array.isArray(ev.views) && ev.views.length ? { views: ev.views } : {}), ...(typeof ev.viewCopy === "string" ? { viewCopy: ev.viewCopy } : {}), ...(typeof ev.viewCopyChars === "number" ? { viewCopyChars: ev.viewCopyChars } : {}) };
         const steps = s.steps || [];
         // A step with no `seq` (a thought) cannot be patched, so the same one delivered twice (a replay into an app that
         // already has it, which a page can trigger at will) would show twice. It is the same row if it is the same step at
@@ -307,6 +311,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         const merged = i >= 0
             ? { ...step, renderIn: step.renderIn ?? steps[i].renderIn, renderOut: step.renderOut ?? steps[i].renderOut,
                 streamMarks: step.streamMarks ?? steps[i].streamMarks,
+                ...(step.imageRefused ?? steps[i].imageRefused ? { imageRefused: step.imageRefused ?? steps[i].imageRefused } : {}),
                 // A step's nested asks only grow: an event that does not carry them (one from before the first ask, or
                 // from a surface that does not know them) keeps what the row has.
                 asks: step.asks ?? steps[i].asks,
@@ -378,7 +383,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         else backendError.value = "";
         // REPLACE (not merge): each turn's result carries THIS turn's answer media, so a new round that
         // designates nothing CLEARS the old answer (resets to 0) — the card never shows a stale prior answer.
-        s.answerMedia = (ev.answerMedia && ev.answerMedia.length) ? ev.answerMedia : undefined;   // HUD card only
+        s.answerMedia = (ev.answerMedia && ev.answerMedia.length) ? ev.answerMedia.map((m) => m.image && !rasterDataUrl(m.image) ? { ...m, image: "" } : m) : undefined;   // HUD card only
         s.answer = ev.answer || undefined;   // the curated answer-set markdown → the card renders it when it cites a @tool
         s.status = status; s.lastTs = ev.ts;
         // A finished run has no in-flight step: clear any lingering pending/awaiting flags so a straggler START

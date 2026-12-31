@@ -122,6 +122,7 @@ function stepToJson(st: AgentStep): ExportStep {
         renderIn: st.renderIn,
         renderOut: st.renderOut,
         feedback: st.feedback,
+        imageRefused: st.imageRefused,
 
         usage: st.usage ?? undefined,
         subUsage: st.subUsage,

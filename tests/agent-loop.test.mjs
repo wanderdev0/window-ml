@@ -346,21 +346,21 @@ test("a step with usage but NO prose still emits usage (usage-only emit)", async
 
 test("inline vision: a tool that returns an image → pushToolImages injects it after the step", async () => {
     const { deps } = makeDeps({ turns: [toolCall("look"), reply("done")] });
-    deps.runTool = async () => ({ result: "captured", image: "data:img,SHOT", imageLabel: "viewport" });
+    deps.runTool = async () => ({ result: "captured", image: "data:image/png;base64,iVBORw0KGgoAAAANSHOT", imageLabel: "viewport" });
     const pushed = [];
     deps.pushToolImages = (m, imgs) => { pushed.push(imgs); };
     await runAgentLoop("x", { tools: [{ name: "look", capabilities: ["vision"] }] }, deps);
-    assert.deepEqual(pushed, [[{ image: "data:img,SHOT", label: "viewport" }]], "the screenshot is handed to the next turn");
+    assert.deepEqual(pushed, [[{ image: "data:image/png;base64,iVBORw0KGgoAAAANSHOT", label: "viewport" }]], "the screenshot is handed to the next turn");
 });
 
 test("inline vision: a tool returning images[] injects EACH (look's overlay + no-overlay views)", async () => {
     const { deps } = makeDeps({ turns: [toolCall("look"), reply("done")] });
-    deps.runTool = async () => ({ result: "captured", images: [{ image: "MARKED", label: "with box" }, { image: "CLEAN", label: "no box" }] });
+    deps.runTool = async () => ({ result: "captured", images: [{ image: "data:image/png;base64,iVBORw0KGgoAAAANMARK", label: "with box" }, { image: "data:image/png;base64,iVBORw0KGgoAAAANNONE", label: "no box" }] });
     const pushed = [];
     deps.pushToolImages = (m, imgs) => { pushed.push(...imgs); };
     await runAgentLoop("x", { tools: [{ name: "look", capabilities: ["vision"] }] }, deps);
     assert.equal(pushed.length, 2, "both views become separate inline images");
-    assert.deepEqual(pushed.map(p => p.image), ["MARKED", "CLEAN"]);
+    assert.deepEqual(pushed.map(p => p.image), ["data:image/png;base64,iVBORw0KGgoAAAANMARK", "data:image/png;base64,iVBORw0KGgoAAAANNONE"]);
 });
 
 test("no image → pushToolImages is never called (text-only driver / non-vision tool)", async () => {

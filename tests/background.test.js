@@ -2447,7 +2447,7 @@ test("navigate({ verify: true }) folds a screenshot of the destination page into
                 return { result: "Navigating to /x … wait for the new page, then continue." };
             }
             if (msg.payload.verifyViewport) {   // the background's post-re-adopt verify capture
-                return { result: "\n\nThe page settled — here's the current viewport.", image: "data:image/png;base64,SHOTPNG", imageLabel: "after wait", feedback: { reason: "after wait", via: "image", image: "data:image/png;base64,SHOTPNG" } };
+                return { result: "\n\nThe page settled — here's the current viewport.", image: "data:image/png;base64,iVBORw0KGgoAAAANSHOTPNG", imageLabel: "after wait", feedback: { reason: "after wait", via: "image", image: "data:image/png;base64,iVBORw0KGgoAAAANSHOTPNG" } };
             }
             return undefined;
         },
