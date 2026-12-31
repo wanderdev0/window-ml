@@ -201,7 +201,9 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, u
     const [open, setOpen] = useState(allOpen || (opened ? branch && opened.has(v as object) : defaultOpen ?? depth < 1));   // allOpen → expanded at EVERY depth (the raw In view)
     // With `opened`, the first page runs on to the last member that holds a mark.
     const [shown, setShown] = useState(() => !opened || !branch ? JT_PAGE : Object.entries(v as object).reduce((n, [mk, x], i) => (drawsMark(mk) || holdsMark(x) ? Math.max(n, i + 1) : n), JT_PAGE));
-    const pad = { paddingLeft: `${depth * 13}px` };
+    // Two characters a level, as `JSON.stringify(v, null, 2)` writes it, in the row's own font.
+    const indent = (d: number) => ({ paddingLeft: `${d * 2}ch` });
+    const pad = indent(depth);
     // Where the text was cut. Its own row, in the container that was still open, so the reader sees exactly
     // which member is the last one that arrived. `cut` is the sentence; the tree's caller writes it.
     const dimCls = dim ? " jt-unsent" : "";
@@ -266,7 +268,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, u
                     unsent={unsent} dim={from != null && i >= from} path={path != null && !mark ? childPath(path, ek, arr) : undefined} times={times} menuExtra={menuExtra} comma={!mark && i < lastReal} />;
             })}
             {!allOpen && entries.length > shown
-                ? <div class="jt-row" style={{ paddingLeft: `${(depth + 1) * 13}px` }}><button class="jt-more" onClick={() => setShown(n => n + JT_PAGE)}>show {Math.min(JT_PAGE, entries.length - shown)} more of {entries.length - shown}</button></div>
+                ? <div class="jt-row" style={indent(depth + 1)}><button class="jt-more" onClick={() => setShown(n => n + JT_PAGE)}>show {Math.min(JT_PAGE, entries.length - shown)} more of {entries.length - shown}</button></div>
                 : null}
             <div class="jt-row" style={pad}><span class="jt-brace">{arr ? "]" : "}"}</span>{sep}</div>
         </> : null}

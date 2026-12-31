@@ -3990,36 +3990,57 @@ test("a returned value drawn as a tree is the size its text is, at the page's co
     await page.close();
 });
 
-/** How a value block's text is DRAWN, read off the elements that hold the glyphs (not the box around them): the key's
- *  computed type, the distance between two lines, the first line's offset from the top of the output cell, the cell's width,
- *  and the left edge of the content (the `{` in the text view, the root ROW's box in the tree, whose fold chevron puts
- *  its `{` further right). */
-const valueType = (cell) => cell.evaluate((el) => {
-    const textNode = (want) => {
-        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.textContent.includes(want)) return n;
-        throw new Error(`no text ${want}`);
-    };
-    const rect = (want) => { const n = textNode(want), r = document.createRange(), i = n.textContent.indexOf(want); r.setStart(n, i); r.setEnd(n, i + want.length); return r.getBoundingClientRect(); };
-    const s = getComputedStyle(textNode('"n"').parentElement), box = el.getBoundingClientRect(), row = el.querySelector(".jt-row");
-    const brace = rect("{");
+/** Members with and without a chevron side by side, objects in an array, and an empty array. */
+const NESTED = { ok: true, tabs: [{ id: 12, title: "Docs", pinned: false }], filter: { host: "example.com", kinds: [] } };
+
+/** Open every folded object and array of a value's tree: its nested ones start folded, and the text shows them all. */
+async function openAll(cell) {
+    const folded = cell.locator(".jt-value .jt-row.jt-branch:has(> .tri:not(.open))");
+    await expect(cell.locator(".jt-value .jt-row").first()).toBeVisible();
+    while (await folded.count()) await folded.first().click();
+}
+
+/** How a JSON block is DRAWN, read off the glyphs: a key's computed type, the cell's width, and where every bracket,
+ *  key and value starts inside the block, in reading order. Works on the text view and on the tree alike. */
+const jsonGlyphs = (cell) => cell.evaluate((el) => {
+    const box = el.getBoundingClientRect(), glyphs = [];
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        if (n.parentElement.closest(".r-outcorner")) continue;
+        for (const m of n.textContent.matchAll(/"[^"]*"|\d+|true|false|[{}[\]]/g)) {
+            const r = document.createRange();
+            r.setStart(n, m.index);
+            r.setEnd(n, m.index + m[0].length);
+            const b = r.getBoundingClientRect();
+            glyphs.push({ w: m[0], x: b.left - box.left, y: b.top - box.top, width: b.width, el: n.parentElement });
+        }
+    }
+    const s = getComputedStyle(glyphs.find((g) => g.w === '"ok"').el);
     return {
-        type: { family: s.fontFamily, size: s.fontSize, line: s.lineHeight },
-        pitch: Math.round(rect('"ok"').top - rect('"n"').top),
-        left: Math.round((row ? row.getBoundingClientRect().left : brace.left) - box.left),
-        top: Math.round(brace.top - box.top),
-        width: Math.round(box.width),
+        type: { family: s.fontFamily, size: s.fontSize, line: s.lineHeight, width: box.width },
+        glyphs: glyphs.map(({ w, x, y, width }) => ({ w, x, y, width })),
+        // A chevron hangs left of its row and must stay inside the box that holds the tree.
+        chevrons: [...el.querySelectorAll(".jt-value .tri")].map((t) => t.getBoundingClientRect().left - box.left),
     };
 });
 
-/** Cite a JSON value in an answer of the pointers session, and return the embed. */
-async function citeJson(page) {
-    await page.evaluate(() => {
-        const key = "laptop:5e6f7a80", hash = "5e6f7a80", now = Date.now(), value = JSON.stringify({ n: 12, ok: true }, null, 2);
+/** Assert two `jsonGlyphs` readings agree: the type exactly, every glyph within a pixel, no chevron cut off. */
+function expectSameDrawing(a, b) {
+    expect(a.type).toEqual(b.type);
+    expect(a.glyphs.map((g) => g.w).join(" ")).toBe(b.glyphs.map((g) => g.w).join(" "));
+    const off = a.glyphs.flatMap((g, i) => ["x", "y"].filter((k) => Math.abs(g[k] - b.glyphs[i][k]) > 1).map((k) => `${g.w} ${k} ${g[k]} / ${b.glyphs[i][k]}`));
+    expect(off, "glyphs drawn in a different place").toEqual([]);
+    expect([...a.chevrons, ...b.chevrons].filter((x) => x < 1), "a chevron outside the box").toEqual([]);
+}
+
+/** Run one step of the pointers session whose arguments and returned value are `v`, and cite the value in an answer. */
+async function citeJson(page, v = NESTED, render = {}) {
+    await page.evaluate(([v, render]) => {
+        const key = "laptop:5e6f7a80", hash = "5e6f7a80", now = Date.now(), value = JSON.stringify(v, null, 2);
         const base = (id) => ({ id: `${hash}-${id}`, ts: now, save: true, session: { hash, turn: 1 } });
-        globalThis.__chatFake.emit(key, { ...base("j1"), kind: "agent-step", step: 9, seq: 9, tool: "python_exec", token: "abc1234", arguments: {}, result: value, renderOut: { type: "python-out", value } });
+        globalThis.__chatFake.emit(key, { ...base("j1"), kind: "agent-step", step: 9, seq: 9, tool: "python_exec", token: "abc1234", arguments: v, result: value, renderOut: { type: "python-out", value, ...render } });
         globalThis.__chatFake.emit(key, { ...base("j2"), kind: "agent-result", steps: 9, hitCap: false, summary: "Counts:\n\n![the counts](@tool:abc1234)" });
-    });
+    }, [v, render]);
     return page.locator(".tok-block").filter({ hasText: "the counts" });
 }
 
@@ -4028,29 +4049,80 @@ for (const [where, viewport, touch, prefs] of [
     ["calm view, phone", PHONE, true, null],
     ["dev view", DESKTOP, false, { "view.calm": false }],
 ]) {
-    test(`a cited JSON value opens as the tree, with the font, size, line height and line positions of its text (${where})`, async () => {
+    test(`a cited JSON value opens as the tree, with every bracket, key and value where its text has it (${where})`, async () => {
         const { page, errors } = await open(viewport, "#s=laptop%3A5e6f7a80", prefs, touch);
         const cell = (await citeJson(page)).locator(".r-outcell");
-        await expect(cell.locator(".jt-value .jt-row").first()).toBeVisible();
-        const tree = await valueType(cell);
+        await openAll(cell);
+        const tree = await jsonGlyphs(cell);
         await cell.getByRole("button", { name: "text" }).click();
         await expect(cell.locator("pre.code")).toBeVisible();
-        expect(await valueType(cell)).toEqual(tree);
+        expectSameDrawing(await jsonGlyphs(cell), tree);
         expect(errors).toEqual([]);
         await page.close();
     });
 }
 
-test("a step's returned value has one font, size, line height and line positions as text and as a tree", async () => {
-    const { page, errors } = await open(DESKTOP, "#s=laptop%3A5e6f7a80", { "view.calm": false });
-    await citeJson(page);
+/** Open step 9, the one `citeJson` ran, and return it. */
+async function openCitedStep(page) {
     const step = page.locator('[data-astep-seq="9"]');
     if (!(await step.getAttribute("class")).includes("open")) await step.locator(".astep-head").click();
-    const cell = step.locator(".r-py-val .r-outcell");
+    return step;
+}
+
+test("a step's returned value has every bracket, key and value in the same place as text and as a tree", async () => {
+    const { page, errors } = await open(DESKTOP, "#s=laptop%3A5e6f7a80", { "view.calm": false });
+    await citeJson(page);
+    const cell = (await openCitedStep(page)).locator(".r-py-val .r-outcell");
     await expect(cell.locator("pre.code")).toBeVisible();
-    const text = await valueType(cell);
+    const text = await jsonGlyphs(cell);
     await cell.getByRole("button", { name: "tree" }).click();
-    expect(await valueType(cell)).toEqual(text);
+    await openAll(cell);
+    expectSameDrawing(await jsonGlyphs(cell), text);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a step's arguments tree indents two characters a level, and a closing bracket stands with its opening row", async () => {
+    const { page, errors } = await open(DESKTOP, "#s=laptop%3A5e6f7a80", { "view.calm": false });
+    await citeJson(page);
+    const args = (await openCitedStep(page)).locator(".jt-args").first();
+    await expect(args.locator(".jt-row").first()).toBeVisible();
+    // Where each row's own words start (its chevron aside), in characters from the root's `{`.
+    const cols = await args.evaluate((el) => {
+        const rows = [...el.querySelectorAll(".jt-row")].map((row) => {
+            const own = [...row.children].find((c) => !c.classList.contains("tri"));
+            return { word: own.textContent.replace(/:$/, ""), x: own.getBoundingClientRect().left };
+        });
+        const ch = [...el.querySelectorAll(".jt-key-text")].find((k) => k.textContent === '"ok"').getBoundingClientRect().width / 4;
+        return rows.map((r) => `${r.word} ${Math.round((r.x - rows[0].x) / ch)}`);
+    });
+    expect(cols).toEqual(['{ 0', '"ok" 2', '"tabs" 2', '{ 4', '"id" 6', '"title" 6', '"pinned" 6', '} 4', '] 2', '"filter" 2', '"host" 4', '"kinds" 4', '} 2', '} 0']);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the show-more row, the cut row and the not-sent row stand with the members beside them", async () => {
+    const { page, errors } = await open(DESKTOP, "#s=laptop%3A5e6f7a80");
+    // 205 members, past one page, then the cut note; the model's copy ended after the first two.
+    const members = Array.from({ length: 205 }, (_, i) => `  "k${i}": ${i}`).join(",\n");
+    const value = `{\n${members},\n  "last": "a\n… [first 9000 of 9999 chars]`;
+    await citeJson(page, NESTED, { value, valueSeen: 24 });
+    const cell = (await openCitedStep(page)).locator(".r-py-val .r-outcell");
+    await expect(cell.locator(".jt-value .jt-row").first()).toBeVisible();
+    const left = (sel) => cell.locator(sel).first().evaluate((el) => {
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let n = walk.nextNode();
+        while (!n.textContent.trim()) n = walk.nextNode();
+        const r = document.createRange();
+        r.setStart(n, n.textContent.search(/\S/));
+        r.setEnd(n, n.textContent.search(/\S/) + 1);
+        return Math.round(r.getBoundingClientRect().left);
+    });
+    const member = await left(".jt-key-text");
+    expect(await left(".jt-seen-end"), "the not-sent row").toBe(member);
+    expect(await left(".jt-more"), "the show-more row").toBe(member);
+    await cell.locator(".jt-more").click();
+    expect(await left(".jt-cut"), "the cut row").toBe(member);
     expect(errors).toEqual([]);
     await page.close();
 });

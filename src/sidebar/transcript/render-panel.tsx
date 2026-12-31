@@ -1220,7 +1220,7 @@ function clearFindPaint(): void {
  *     it holds still so you can read, and resumes following the moment you return to the bottom.
  *  Deliberately children-based (not a section schema): each tool's sections legitimately differ (python has a
  *  DataFrame/LaTeX/image; exec has a console), while the CONTAINER behaviour is what's worth sharing. */
-export function OutputCell({ children, text, corner, fill, tail }: { children: ComponentChildren; text?: boolean; corner?: ComponentChildren; fill?: boolean; tail?: boolean }) {
+export function OutputCell({ children, text, corner, fill, tail, cls }: { children: ComponentChildren; text?: boolean; corner?: ComponentChildren; fill?: boolean; tail?: boolean; /** a further class on the cell */ cls?: string }) {
     const box = useRef<HTMLDivElement>(null);
     const follow = useRef(true);                       // tail-follow armed? (parked at the bottom)
     const drawn = useRef(false);                       // has the first effect run? (the first draw decides where the cell opens)
@@ -1270,7 +1270,7 @@ export function OutputCell({ children, text, corner, fill, tail }: { children: C
         followDrag(e, (ev) => setDragH(Math.max(60, Math.round(start + (ev.clientY - startY)))));
     };
     return (
-        <div class={`r-outcell${fill ? " fill" : ""}`}>
+        <div class={`r-outcell${fill ? " fill" : ""}${cls ? ` ${cls}` : ""}`}>
             {/* Ctrl/Cmd+F opens an in-cell find (the cell is focusable so the shortcut is scoped to it, not the page). */}
             {find.bar}
             {/* `text` marks a cell whose content is PLAIN OUTPUT — a console stream, a traceback — as opposed
@@ -2032,10 +2032,10 @@ export function ValueOut({ text, fill, seen, after, treeFirst }: { text: string;
     // copies the TEXT whichever view is showing, since a tree is a way of reading the same thing.
     const corner = <>
         <CopyBtn text={text} tip="copy the value" />
-        <button class={`code-tool${asTree ? " on" : ""}`} aria-pressed={asTree} {...cursorTipPlain(tip)} onClick={() => setAsTree(v => !v)}>{asTree ? "text" : "tree"}</button>
+        <button class="code-tool" aria-pressed={asTree} {...cursorTipPlain(tip)} onClick={() => setAsTree(v => !v)}>{asTree ? "text" : "tree"}</button>
     </>;
     return (
-        <OutputCell fill={fill} corner={corner}>
+        <OutputCell cls="r-valcell" fill={fill} corner={corner}>
             {tree ? <div class="code jt-value"><JsonNode v={tree.value} defaultOpen cut={cut} unsent={tree.unsent} /></div> : asText}
             {after}
         </OutputCell>

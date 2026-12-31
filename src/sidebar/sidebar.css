@@ -1822,7 +1822,7 @@ html[data-calm] .appr-btn.yes.remember:hover { background: var(--panel-2); }
 .sys-block { margin-top: 4px; }
 .sys-block .raw-btn { margin-bottom: 4px; }
 /* The opened "Offered tools" tree (agent-detail.tsx), set in from the line that opens it. */
-.offered-tree { padding: 0 8px 0 13px; }
+.offered-tree { padding: 0 8px 0 16px; }
 
 /* Jupyter-style In:/Out: blocks (each collapsible). */
 details.io { margin: 2px 0; }
@@ -2529,7 +2529,8 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .tooldef-desc.md, .tooldef-desc.md p, .tooldef-desc.md li { color: var(--fg-dim); }   /* keep the dim tone .md would brighten */
 .tooldef-desc.md > :last-child { margin-bottom: 0; }
 .tooldef-desc.md code { font-size: 0.9em; }
-.tooldef-params { margin-top: 3px; }
+/* The parameter schema's JSON tree on a tool's definition card, with the tree's room on the left for its chevrons. */
+.tooldef-params { margin-top: 3px; padding-left: 16px; }
 
 /* Zero-dep JSON tree (DevTools-console style). */
 .jt-node { }
@@ -2553,8 +2554,14 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 /* The element a right-click menu is about, while that menu is open (openCtxMenu's `mark`): a step darker than a hover,
    so it reads as chosen rather than pointed at. */
 .ctx-target { background: color-mix(in srgb, var(--fg) 14%, transparent); border-radius: 4px; }
-.jt-row .tri { align-self: center; margin-left: -2px; }
-/* A chevron's width with no chevron: a row that cannot open, lined up with one that can. */
+/* THE TREE STANDS WHERE THE TEXT WOULD: two characters a level (json-tree.tsx), one after a colon, and a chevron takes
+   no room at any level, the root's too: it hangs left of its row by its own 11px and the row's 4px gap. A box that holds
+   a folding tree keeps 16px of left padding for the root's. */
+.jt-row .tri { align-self: center; flex: 0 0 11px; margin-left: -15px; }
+.jt-row > .jt-key { margin-right: calc(1ch - 4px); }
+/* The "show more" row's own words start where its siblings do. */
+.jt-row > .jt-more:first-child { padding-left: 0; }
+/* A chevron that is not there: a row that cannot open carries it hidden. It takes no room, as a chevron takes none. */
 .jt-row .tri.jt-tri-space { visibility: hidden; }
 /* A time drawn as a clock time and an age; the exact value is on hover. */
 .jt-time { cursor: help; }
@@ -2849,9 +2856,14 @@ span.md-link:hover { text-decoration-style: solid; }
    `code` of the block and drew a cited value at 0.92 of the size around it. */
 .r-outscroll > pre.code > code, .r-unseen > pre.code > code { font: inherit; }
 /* The tree's padding is what the text has: the theme's `pre code.hljs { padding: 1em }`, or in `.md` the block's own.
-   Room on the right for the corner buttons. It wraps whatever the code-wrap setting says. */
-:root .code.jt-value { white-space: normal; padding: 1em 44px 1em 1em; }
-:root .md .code.jt-value { padding: .75em 44px .75em .75em; }
+   On the left both keep the tree's 16px for the root's chevron. Room on the right for the corner buttons. It wraps
+   whatever the code-wrap setting says. */
+:root .code.jt-value { white-space: normal; padding: 1em 44px 1em 16px; }
+:root .md .code.jt-value { padding: .75em 44px .75em 16px; }
+/* An output cell holding a returned JSON value (ValueOut): its text and its tree start at one left edge. */
+.r-valcell pre.code > code.hljs { padding-left: 16px; }
+.md .r-valcell pre.code { padding-left: 16px; }
+.md .r-valcell pre.code > code.hljs { padding-left: 0; }
 /* A `.jt-row` is smaller and looser than its box anywhere else. */
 .jt-value .jt-row { font: inherit; }
 
@@ -3689,11 +3701,12 @@ html[data-focus] .action-verb { font-weight: 500; }
 :root[data-codewrap] .pol-row pre.code { white-space: pre-wrap; word-break: break-word; }
 :root[data-codewrap] .pol-row pre.code.numbered code.hljs { display: block; }
 /* A program manifest's JSON tree on its row, on the code surface, wrapping at any width. */
-.pol-tree { margin-top: 4px; padding: 4px 6px; background: var(--code-bg, var(--bg)); color: var(--code-fg, var(--fg)); border-radius: 5px; overflow-wrap: anywhere; }
+.pol-tree { margin-top: 4px; padding: 4px 6px 4px 16px; background: var(--code-bg, var(--bg)); color: var(--code-fg, var(--fg)); border-radius: 5px; overflow-wrap: anywhere; }
 /* Its rows flow as text, so a key stays whole where it fits and a long value runs on under it; the margin is the flex gap. */
 .pol-tree .jt-row { display: block; }
 .pol-tree .jt-row > * { margin-right: 4px; }
-.pol-tree .jt-row .tri { display: inline-block; vertical-align: middle; }
+.pol-tree .jt-row .tri { display: inline-block; width: 11px; vertical-align: middle; }
+.pol-tree .jt-row > .jt-key { margin-right: 1ch; }
 /* A dialog of the policy page (policy-dialog.tsx). It is drawn outside the settings body, so its fields are styled here. */
 .pol-form h2 { margin-bottom: 16px; }
 /* The dialog's fields, one under another. */
@@ -4262,7 +4275,7 @@ html[data-lane-focus="answer"] .msg.asst { opacity: 1; }
 .rstate { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0; font-size: 1em; }
 .rstate > .hint { padding: 4px 8px; margin: 0; }
 .rstate .jt-row { font-size: 0.88em; }
-.rstate-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 8px 8px; }
+.rstate-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 8px 8px 16px; }
 /* When the panel's snapshot was read, in the dock's bar. */
 /* The header row: `as of` and the console's ▶ Run, the time pushed to the right beside the button. */
 .rstate-head { display: flex; align-items: center; justify-content: flex-end; flex: none; gap: 2px; }
@@ -5731,7 +5744,9 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .page-ask-args { position: relative; }
 .page-ask-view { position: absolute; top: 0; right: 0; }
 /* The tree in the text view's frame: `.code` and `.hljs` give its border and colours, and this the block's padding. */
-.page-ask-tree { white-space: normal; padding: 1em; }
+.page-ask-tree { white-space: normal; padding: 1em 1em 1em 16px; }
+/* …and the text view of the same arguments starts there too. */
+.page-ask-json pre.code:not(.numbered) > code.hljs { padding-left: 16px; }
 /* One type in both views: a tree row would otherwise take its own smaller size inside the block. */
 .page-ask-tree .jt-row { font: inherit; }
 /* What a collapsed node of the inert tree hides: the count of its entries, after its preview. */
