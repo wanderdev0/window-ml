@@ -556,3 +556,12 @@ test("an object that says it is a number, and is none, is walked", async () => {
     Object.setPrototypeOf(v, Number.prototype);
     for (const op of WRITES) assert.ok((await chargeOn(op, v)).steps >= KIND_N / 16, op);
 });
+
+test("a key name is written text too: charged before the call, so one that throws at the end has paid for it", async () => {
+    const o = { ["k".repeat(KIND_N * 16)]: 1 }, list = Array.from({ length: 10 }, () => o), owed = JSON.stringify(list).length / 64;
+    for (const [js, v] of [["JSON.stringify(v)", list], ["console.log(v)", list], ["try { JSON.stringify(v); } catch (e) {} const done = 1", [...list, 1n]]]) {
+        const { steps, error } = await chargeOn(js, v);
+        assert.equal(error, null, String(error));
+        assert.ok(steps >= owed && steps < owed * 1.2, `${js}: ${steps} of ${owed}`);
+    }
+});

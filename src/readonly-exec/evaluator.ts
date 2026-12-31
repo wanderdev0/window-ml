@@ -403,6 +403,7 @@ export class Evaluator {
                 : coll ? [...(isMap(x) ? [...(x as Map<unknown, unknown>)].flat() : [...(x as Set<unknown>)]), ...byName] : byName;
             parts += kids.length;
             named += names.length;
+            if (serialises) for (const n of names) chars += n.length;
             if (gap) chars += gap * onPath.size * (1 + kids.length + typedLength(x));
             overCap(parts);
             for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
