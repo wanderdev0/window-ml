@@ -123,11 +123,21 @@ test("a link's tip shows the class and its address stays exact", () => {
     assert.equal(a.dataset.tip, "Opens a.b/⟨U+202E⟩u⟨U+200B⟩?x=1&y=2 in a new tab");
 });
 
-test("a formula that does not parse shows the class in the browser's own tip", () => {
-    const el = md("$\\frac{a\u202e$").el.querySelector("[title]");
-    assert.ok(el, "KaTeX puts its error in a title");
+test("a formula that does not parse shows its source, with the class in it", () => {
+    for (const [o, c] of [["$", "$"], ["$$", "$$"]]) {
+        const got = md(`${o}\\frac{a\u202e${c}`);
+        const code = got.el.querySelector(".tex-source");
+        assert.ok(code, "its source is shown");
+        assert.equal(code.textContent, `${o}\\frac{a⟨U+202E⟩${c}`);
+        assert.deepEqual(got.marks, ["⟨U+202E⟩"]);
+        sameNodeLoose(got.el.querySelector("[title]"), null, "and no tip of KaTeX's");
+    }
+});
+
+test("a browser tip in rendered HTML shows the class", () => {
+    const el = parsed(V.visibleHtml(`<span title="a\u202eb">x</span>`)).el.querySelector("[title]");
     assert.deepEqual(hiddenIn(el.title), []);
-    assert.ok(el.title.includes("⟨U+202E⟩"), el.title);
+    assert.equal(el.title, "a⟨U+202E⟩b");
 });
 
 test("prose marks its link's tip on an approval surface only", async () => {
