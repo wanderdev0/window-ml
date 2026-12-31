@@ -5752,10 +5752,42 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-fields .time { font-size: inherit; color: inherit; }
 /* The "Output" heading of a task's detail. */
 .task-detail-h { margin: 2px 0 0; font-size: .85em; font-weight: 600; color: var(--fg-dim); }
+/* A task's output: the "Output" heading with the box's two controls, the find bar when open, then the framed box. */
+.task-outwrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.task-out-head { display: flex; align-items: center; gap: 6px; }
+.task-out-head .task-detail-h { flex: 1 1 auto; margin: 0; }
+/* The icon buttons of the output's head: line times, find, and on a phone the one that opens the pane. */
+.task-out-btn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--fg-dim); cursor: pointer; }
+.task-out-btn svg { width: 15px; height: 15px; }
+.task-out-btn[aria-expanded="true"], .task-out-btn:focus-visible { background: var(--panel-2); color: var(--fg); }
+/* The find bar takes a line of its own here, so it never stands over the output or the two controls. */
+.task-outwrap > .r-find { position: static; flex-wrap: wrap; justify-content: flex-end; }
+.task-outwrap > .r-find .r-find-q { flex: 1 1 90px; min-width: 0; }
+/* The frame of a task's output box: the sentence about missing earlier output, then the scrolling text. */
+.task-outbox { background: var(--panel-2); border-radius: 6px; overflow: hidden; }
+/* Our own words above an output that does not reach back to its start: not part of the output, so not selected with it. */
+.task-out-earlier { margin: 0; padding: 5px 8px; font-size: .85em; color: var(--fg-dim); user-select: none; -webkit-user-select: none; }
+.task-out-earlier:not(:last-child) { border-bottom: 1px solid var(--border); }
+.task-out-earlier + .task-out:empty { display: none; }
 /* A task's output as typed: preformatted monospace in a scrollable box with a height cap. */
-.task-out { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; background: var(--panel-2); border-radius: 6px; font-family: var(--mono); font-size: .85em; white-space: pre; }
+.task-out { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; font-family: var(--mono); font-size: .85em; white-space: pre; }
+.task-out:focus-visible { outline: 1px solid var(--fg-faint); outline-offset: -1px; }
+/* The code block the transcript's output is drawn with, inside the box: the box is its frame and its one scroller. */
+.task-out .code, .task-out .code > code.hljs { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; overflow: visible; font-size: inherit; }
+.task-out .code, .task-out .r-ts-line, :root[data-codewrap] .task-out .code { white-space: pre; word-break: normal; }
+.task-out .code > code.hljs { display: block; min-width: max-content; }
+/* A phone's row shows the output's last lines only, whole lines clipped at the right; the rest is in the pane. */
+.task-out-peek { max-height: none; overflow: hidden; }
 /* The output box when it holds a sentence (reading, absent, could not read) instead of the task's text: wraps, dimmed. */
-.task-out-note { white-space: normal; font-family: inherit; color: var(--fg-dim); max-height: none; }
+.task-out-note { white-space: normal; font-family: inherit; color: var(--fg-dim); max-height: none; background: var(--panel-2); border-radius: 6px; }
+/* A finger: every control of the output is 44px. */
+@media (pointer: coarse) {
+    .task-out-btn { width: 44px; height: 44px; }
+    .task-outwrap > .r-find button { min-width: 44px; min-height: 44px; }
+    /* Two rows: the query across the first, the controls under it. Beside five 44px buttons it has no width. */
+    .task-outwrap > .r-find .r-find-q { min-height: 44px; flex-basis: 100%; }
+    .task-outwrap > .r-find .r-find-n { flex: 1 1 auto; }
+}
 /* The tasks pill in the composer's tools row: the shared pill's look, restated so a surface without chat.css still draws it. */
 .tasks-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: none; border-radius: 999px; background: var(--panel-2); color: var(--fg-dim); font: inherit; font-size: .88em; cursor: pointer; }
 .tasks-pill:hover { color: var(--fg); }

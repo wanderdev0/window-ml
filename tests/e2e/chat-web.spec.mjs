@@ -4592,6 +4592,163 @@ test("an open chat session's footer usage figure follows a new usage sample with
     await page.close();
 });
 
+// --- a task's output box: a new read leaves the reader where they are ---
+
+/** `line 000 …` to `line 0nn …`, as a cell prints them, one of them per `[from, to)`. */
+const printed = (from, to, extra = {}) => Array.from({ length: to - from }, (_, i) => `line ${String(from + i).padStart(3, "0")} ${extra[from + i] ?? "value"}`).join("\n");
+
+/** The tasks page with the running Python task's detail open, showing `text` under its heading, with line times when `timed`. */
+async function openTaskOutput(viewport, timed, text, touch = false) {
+    const { page, errors } = await open(viewport, "#/tasks", null, touch);
+    let rev = 0;
+    /** Answer the next read with `next`, and wait until it is drawn. */
+    const print = async (next) => {
+        const full = `stdout (so far, read ${++rev}):\n${next}`;
+        await page.evaluate(([t, r, m]) => {
+            // A time of its own for every line, so every row prints one in its gutter.
+            let off = 0;
+            const marks = t.split("\n").map((line, i) => { const at = off; off += line.length + 1; return [at, Date.now() + i * 1000]; });
+            globalThis.__chatTasks.outputs.t2 = { text: t, rev: r, ...(m ? { marks } : {}) };
+        }, [full, `r${rev}`, timed]);
+        await expect(page.locator(".task-out")).toContainText(`read ${rev}):`);
+    };
+    await page.evaluate(() => { globalThis.__chatTasks.outputs.t2 = { text: "starting", rev: "r0" }; });
+    await page.locator('.task-row[data-task="t2"] .task-disc').click();
+    await expect(page.locator(".task-out")).toContainText("starting");
+    await print(text);
+    return { page, errors, print };
+}
+
+/** How far below the output box's top the text `needle` stands, in px. */
+const heightOf = (page, needle) => page.evaluate((n) => {
+    const box = document.querySelector(".task-out");
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.data.indexOf(n);
+        if (at < 0) continue;
+        const r = document.createRange();
+        r.setStart(node, at); r.setEnd(node, at + n.length);
+        return r.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    }
+    return null;
+}, needle);
+const scrollOutput = (page, top) => page.evaluate((t) => new Promise((done) => {
+    const box = document.querySelector(".task-out");
+    box.scrollTop = t;
+    requestAnimationFrame(() => requestAnimationFrame(done));   // after the box heard its own scroll
+}), top);
+const fromEnd = (page) => page.evaluate(() => { const b = document.querySelector(".task-out"); return b.scrollHeight - b.scrollTop - b.clientHeight; });
+
+for (const timed of [false, true]) {
+    const how = timed ? "with line times" : "without times";
+    test(`task output ${how}: scrolled up, the same line stays at the same height as lines drop off the start; at the end it follows`, async () => {
+        const { page, errors, print } = await openTaskOutput(DESKTOP, timed, printed(0, 60));
+        expect(await fromEnd(page)).toBeLessThanOrEqual(4);
+        await print(printed(10, 70));
+        await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(4);
+        await scrollOutput(page, 300);
+        const needle = await page.evaluate(() => {
+            const b = document.querySelector(".task-out"), top = b.getBoundingClientRect().top;
+            const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                for (const m of node.data.matchAll(/line \d{3}/g)) {
+                    const r = document.createRange();
+                    r.setStart(node, m.index); r.setEnd(node, m.index + m[0].length);
+                    if (r.getBoundingClientRect().top >= top + 20) return m[0];
+                }
+            }
+        });
+        const was = await heightOf(page, needle);
+        await print(printed(18, 85));
+        expect(Math.abs(await heightOf(page, needle) - was)).toBeLessThan(2);
+        expect(await fromEnd(page)).toBeGreaterThan(50);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+
+    test(`task output ${how}: a selection the next read still holds stays selected`, async () => {
+        const { page, errors, print } = await openTaskOutput(DESKTOP, timed, printed(0, 60));
+        await scrollOutput(page, 200);
+        await page.evaluate(() => {
+            const walker = document.createTreeWalker(document.querySelector(".task-out"), NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                const at = node.data.indexOf("line 030 value");
+                if (at >= 0) { document.getSelection().setBaseAndExtent(node, at, node, at + "line 030 value".length); return; }
+            }
+        });
+        const selected = () => page.evaluate(() => document.getSelection().toString());
+        expect(await selected()).toBe("line 030 value");
+        await print(printed(12, 80));
+        expect(await selected()).toBe("line 030 value");
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+
+    test(`task output ${how}: the current find match stays the current one and the box is not scrolled back to it`, async () => {
+        const marks = { 5: "needle", 30: "needle", 55: "needle" };
+        const { page, errors, print } = await openTaskOutput(DESKTOP, timed, printed(0, 90, marks));
+        await page.getByRole("button", { name: "Find in output" }).click();
+        // A match at the start of a line paints that line's text only, never the time gutter beside it.
+        await page.locator(".r-find-q").fill("line");
+        await expect.poll(() => page.evaluate(() => [...new Set([...CSS.highlights.values()].flatMap((h) => [...h].map(String)))])).toEqual(["line"]);
+        await page.locator(".r-find-q").fill("needle");
+        await expect(page.locator(".r-find-n")).toHaveText("1 of 3");
+        await page.getByRole("button", { name: "Next match" }).click();
+        await expect(page.locator(".r-find-n")).toHaveText("2 of 3");
+        await expect.poll(async () => Math.abs(await heightOf(page, "line 030") - 80)).toBeLessThan(40);
+        // The reader goes elsewhere; the match stays the current one.
+        await scrollOutput(page, 1200);
+        const was = await heightOf(page, "line 066");
+        await print(printed(12, 100, marks));
+        await expect(page.locator(".r-find-n")).toHaveText("1 of 2");
+        expect(Math.abs(await heightOf(page, "line 066") - was)).toBeLessThan(2);
+        // It drops out, with the lines above the view: the find moves on to the next, and the reader is not moved to it.
+        await print(printed(40, 110, marks));
+        await expect(page.locator(".r-find-n")).toHaveText("1 of 1");
+        expect(Math.abs(await heightOf(page, "line 066") - was)).toBeLessThan(2);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("task output on a phone: the row has the last lines, the pane has the find; Escape and Back close it and nothing under it", async () => {
+    const { page, errors } = await open(PHONE, `#s=${encodeURIComponent(WAITING)}`, null, true);
+    await setBackground(page, WAITING, { running: 2, waiting: 0 });
+    await page.locator(".tasks-pill").click();
+    await page.locator('.sum-tasks .task-row[data-task="t2"] .task-disc').click();
+    await expect(page.locator(".task-out")).toContainText("fold 2/5");
+    await expect(page.locator(".task-out-find, .task-out-times")).toHaveCount(0);
+    const opener = page.getByRole("button", { name: "Open output" });
+    expect((await opener.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await opener.click();
+    const pane = page.getByRole("dialog", { name: "Task output" });
+    await expect(pane.getByRole("button", { name: "Close", exact: true })).toBeFocused();
+    for (const control of [page.locator(".task-out-find"), page.locator(".task-out-times")]) {
+        const r = await control.boundingBox();
+        expect(r.height).toBeGreaterThanOrEqual(44);
+        expect(r.width).toBeGreaterThanOrEqual(44);
+    }
+    await page.locator(".task-out-find").click();
+    await expect(page.locator(".r-find-q")).toBeFocused();
+    for (const b of await page.locator(".task-outwrap .r-find button").all()) expect((await b.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".r-find")).toHaveCount(0);
+    await expect(pane).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(pane).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    await expect(page.locator(".sum-tasks .task-out")).toBeVisible();
+    await opener.click();
+    await expect(pane).toBeVisible();
+    await page.goBack();
+    await expect(pane).toHaveCount(0);
+    await expect(page.locator(".sum-tasks .task-out")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".sum-tasks")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- background tasks on a row, and the banner for a run with no tab ---
 
 const setBackground = (page, key, background) => page.evaluate(([k, b]) => globalThis.__chatFake.updateSummary(k, { background: b }), [key, background]);
