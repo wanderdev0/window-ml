@@ -19,6 +19,7 @@ const { serializeSessionJson } = await import("../../src/sidebar/export/export-j
 // The resource panel's own event timeline (the derivation the export's `timeline` uses), drawn on the run's page by the
 // lane component the bench's sweep timeline uses (bench/page/run-lane.tsx), with the panel's stylesheet rules.
 const { eventsFrom } = await import("../../src/sidebar/resource/model-stats.ts");
+const { foldSpend } = await import("../../src/session/spend-fold.ts");
 const { laneCss } = await import("../../src/sidebar/resource/lane-static.ts");
 const { runLaneScript, sidebarCss } = await import("./bench/page/bundle.mjs");
 // Read on every rewrite rather than once, so a run page picks up an edit to the lane's rules (the bench's live-edit loop).
@@ -293,6 +294,9 @@ export function buildSession(events) {
             if (s.agentConfig) s.agentConfig = { ...s.agentConfig, ...ev.config };
             if (ev.task !== undefined && ev.task !== s.task) { s.taskDisplay = s.taskDisplay ?? { typed: s.task || "", context: [] }; s.task = ev.task; }
             if (ev.task !== undefined && ev.task !== s.task) { s.taskDisplay = s.taskDisplay ?? { typed: s.task || "", context: [] }; s.task = ev.task; }
+        } else if (ev.kind === "agent-spend" && s) {
+            // The run's whole sub-call total, arrived outside a step. A count and no activity, so `lastTs` stays (as in the panel).
+            s.steps = foldSpend(s.steps, ev.subUsage) ?? s.steps;
         } else if (ev.kind === "agent-cap" && s) {
             s.maxSteps = ev.maxSteps; s.lastTs = ev.ts;
         }
