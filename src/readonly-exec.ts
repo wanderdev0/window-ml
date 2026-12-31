@@ -130,6 +130,7 @@ export async function evalReadonly(code: string, doc: Document | null, ml?: unkn
             if (typeof x === "string") return x;
             return safeStr(printable(x, prints.console, a.length > 1 ? `console.log argument ${i + 1}` : "console.log"));
         }).join(" ");
+        ev.wrote(line.length);
         // Streamed only while kept, as an approved exec streams: past the ceiling the panel ends where the result does.
         if (capture.add(line)) opts.onLog?.(line);
     };

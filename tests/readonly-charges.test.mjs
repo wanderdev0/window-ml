@@ -9,9 +9,11 @@ import { JSDOM } from "jsdom";
 import { OPS, DATA, NOT_TIMED, opsMl } from "./fixtures/dialect-ops.mjs";
 
 const { evalReadonly } = await import("../src/readonly-exec.ts");
+const { takeCopy } = await import("../src/readonly-exec/name-copy.ts");
+const { formatReadonlyExec } = await import("../src/agent/approval.ts");
 const { newCellMeter } = await import("../src/readonly-exec/evaluator.ts");
 const { METHODS_BY_KIND, SAFE_CONSTRUCTORS, CALLABLE_ROOTS, kindOf, isSet, isMap, isStringObject, isRegExpObject } = await import("../src/readonly-exec/policy.ts");
-const { STEP_BUDGET, ResourceStop, HOST_NAMED_ELEMENTS_PER_STEP, HOST_HASH_ELEMENTS_PER_STEP } = await import("../src/readonly-exec/limits.ts");
+const { NotInDialect, STEP_BUDGET, ResourceStop, HOST_NAMED_ELEMENTS_PER_STEP, HOST_HASH_ELEMENTS_PER_STEP } = await import("../src/readonly-exec/limits.ts");
 
 /** Seconds of CPU a whole budget of any one operation may take on the machine that was measured (the doc's figure). */
 const TARGET_SECONDS = 10;
@@ -290,6 +292,77 @@ test("a cycle before a large sibling: what the consumer reads after it is charge
     for (const make of [list, inner]) assert.ok(await at("console.log(v)", make()) >= KIND_N / 16, make.name);
     // stringify reads no member of a Set or a Map, so a cycle among them ends nothing: their own names come after it.
     for (const v of [new Set(), new Map()]) { v.add ? v.add(v) : v.set(v, v); v.big = big; for (const op of WRITES) assert.ok(await at(op, v) >= KIND_N / 16, op); }
+});
+
+test("what the page's own code hands over to be written is charged once it is written", async () => {
+    const text = "x".repeat(KIND_N * 8);
+    class Answers { toJSON() { return text; } }
+    const got = Object.defineProperty({}, "got", { enumerable: true, get: () => text });
+    for (const v of [new Answers(), got, [new Answers()], { a: got }]) for (const op of WRITES) {
+        const { steps, error } = await chargeOn(op, v);
+        assert.equal(error, null, String(error));
+        assert.ok(steps >= text.length / 64, `${op}: ${steps}`);
+    }
+});
+
+test("an own toJSON asks on every kind of object, and a returned value is judged by all its own names", async () => {
+    let past = [1]; for (let i = 0; i < 40; i++) past = [past, past];
+    for (const v of [new Set(), new Map(), new Uint8Array(2), new Held(1), {}]) {
+        v.toJSON = () => past;
+        for (const js of [...WRITES.map((op) => `${op}; return 1;`), "return v;"]) {
+            const { error } = await spendOn(v, js);
+            assert.ok(error instanceof NotInDialect, `${js} on ${Object.prototype.toString.call(v)}: ${error}`);
+        }
+    }
+    assert.equal((await spendOn(Object.assign(new Uint8Array(4), { past }), "return v;")).error?.constructor.name, "ResourceStop");
+});
+
+test("a value that reaches the worker or an isolated script carries no getter and no prototype", async () => {
+    const text = "x".repeat(KIND_N);
+    class Answers { toJSON() { return text; } }
+    const got = Object.defineProperty({}, "got", { enumerable: true, get: () => text });
+    // The worker's copy: the instance is a plain object, and what the getter answered is data the walk sees.
+    const none = await spend('return JSON.stringify(v);', { globals: { v: new Answers() } });
+    assert.equal(none.value, "{}", String(none.error));
+    const seen = await spend("JSON.stringify(v); return 1;", { globals: { v: got } });
+    assert.ok(seen.steps >= KIND_N / 64, `${seen.steps}`);
+    assert.equal((await spend("return v.toJSON === undefined;", { globals: { v: new Answers() } })).value, true);
+    // An isolated script is given a kept name as a copy, and neither has one.
+    for (const v of [new Answers(), got, [new Answers()], { a: got }]) assert.equal(takeCopy(v, 1 << 20).why, "kind");
+});
+
+test("a value that leads back to itself is written with a replacer that changes nothing, and answers as without it", async () => {
+    const seen = [], host = JSON.stringify, loop = { big: [1, 2] }; loop.self = loop;
+    const under = async (js, v) => {
+        seen.length = 0;
+        JSON.stringify = function (...a) { seen.push(typeof a[1]); return host.apply(this, a); };
+        try { return await spendOn(v, js); } finally { JSON.stringify = host; }
+    };
+    for (const v of [loop, [loop], [[1, 2], loop]]) {
+        const { value, error } = await under("let e = 0; try { JSON.stringify(v); } catch (x) { e = x.name; } return e;", v);
+        assert.equal(error, null, String(error)); assert.equal(value, "TypeError"); assert.deepEqual(seen, ["function"]);
+        assert.equal((await under("console.log(v); return 1;", v)).error, null); assert.deepEqual(seen, ["function"]);
+    }
+    // One that holds no cycle is written as the script wrote the call, and a Set's members are not read: its text is the host's.
+    assert.equal((await under("return JSON.stringify(v, null, 1);", { a: [1] })).value, host({ a: [1] }, null, 1)); assert.deepEqual(seen, ["object"]);
+    const set = new Set(), holds = { a: 1, set }; set.add(holds);
+    assert.equal((await under("return JSON.stringify(v, null, 1);", holds)).value, host(holds, null, 1));
+    // The script's own replacer stays the one that is used, and may leave the cycle out.
+    assert.equal((await under('return JSON.stringify(v, ["big"]);', loop)).value, host(loop, ["big"]));
+    assert.equal((await under('return JSON.stringify(v, (k, x) => k === "self" ? 0 : x);', loop)).value, '{"big":[1,2],"self":0}');
+    // What the callers write after the script has ended goes the same way.
+    seen.length = 0; JSON.stringify = function (...a) { seen.push(typeof a[1]); return host.apply(this, a); };
+    try { assert.equal(formatReadonlyExec(loop, []).result, "[object Object]"); } finally { JSON.stringify = host; }
+    assert.ok(seen.includes("function") && !seen.includes("undefined"), seen.join());
+});
+
+test("a replacer that may leave a cycle out does not end the charge at it", async () => {
+    const v = {}; v.self = v; v.big = Array.from({ length: KIND_N }, (_, i) => i);
+    for (const op of ['JSON.stringify(v, ["big"])', 'JSON.stringify(v, (k, x) => k === "self" ? 0 : x)']) {
+        const { steps, error } = await chargeOn(op, v);
+        assert.equal(error, null, String(error));
+        assert.ok(steps >= KIND_N / 16, `${op}: ${steps}`);
+    }
 });
 
 test("writing a value as JSON is priced without running its getters", async () => {

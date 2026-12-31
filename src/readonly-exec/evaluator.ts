@@ -12,7 +12,7 @@ import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
 import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
-import { PrintSwap, abridgeRow, diffSwap, jsonPathKey } from "./print";
+import { PrintSwap, abridgeRow, asIs, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
 const CONSTS = Symbol("consts");
@@ -133,6 +133,8 @@ const DATA_MEMBERS = new Set(["pipe", "jsonPath", "embed"]);
 
 /** Marks, on the walk's stack, that the container below it is being left. */
 const LEAVE = Symbol("leave");
+/** Whether `JSON.stringify` takes `r` as a replacer: a function or a list of names. It ignores anything else. */
+const replaces = (r: unknown): boolean => typeof r === "function" || Array.isArray(r);
 
 /** A RegExp, of any realm, by its BRAND (`isRegExpObject`): a page object can claim the tag, and reading it runs the page's getter. */
 const isRegExp = (v: unknown): v is RegExp => v !== null && typeof v === "object" && isRegExpObject(v);
@@ -336,7 +338,8 @@ export class Evaluator {
      *  is about to write each; without it a typed array is one part (the returned value, {@link checkExpands}).
      *  `serialises`: the value is about to be written as JSON, which reads the own names of EVERY kind of object, so each
      *  is entered by them. JSON.stringify throws at the first cycle, so the walk ends there too, in stringify's order. Not
-     *  under a `joins` value: an array printed after that throw is joined whole (`safeStr`, print.ts). */
+     *  under a `joins` value: an array printed after that throw is joined whole (`safeStr`, print.ts), and a replacer may leave
+     *  the cycle out. */
     private expanded(v: unknown, elements = false, serialises = false, joins = false): { parts: number; named: number; chars: number } {
         let parts = 0, named = 0, chars = 0;
         // Stop as soon as the walk alone would spend what is left of the budget: the refusal is the same either way.
@@ -367,20 +370,22 @@ export class Evaluator {
                 parts += items;
                 if (serialises) named += items;
                 overCap(parts);
-                // Returned, a typed array is one part whatever it holds: its names are not listed.
-                if (!serialises || (!elements && typedLength(x))) continue;
+                if (!serialises) continue;
             }
             if (onPath.has(x)) {
+                this.looped = true;
                 // JSON.stringify throws here and reads nothing more. An element of a page built with a framework holds such a cycle.
                 if (serialises && !joins && !answersItself.size) break;
                 continue;
             }
             // A toJSON the SCRIPT wrote (an arrow on an object or an array it built) is called by JSON.stringify, inside
             // the dialect or in the caller's serialisation of the result, and what it returns is never walked.
-            if (!coll && typeof Object.getOwnPropertyDescriptor(x, "toJSON")?.value === "function")
+            if ((!coll || serialises) && typeof Object.getOwnPropertyDescriptor(x, "toJSON")?.value === "function")
                 throw new NotInDialect("a value with its own toJSON, which a serialisation would call: it needs approval");
             onPath.add(x);
-            if (serialises && (coll || "toJSON" in x)) answersItself.add(x);
+            const answers = serialises && "toJSON" in x;
+            if (answers) this.writesUnread = true;
+            if (answers || (serialises && coll)) answersItself.add(x);
             stack.push(x, LEAVE);
             // An object's members are read as DATA: a getter is not run by the walk. An ARRAY's elements are read
             // directly, so a getter on a page array's index does run: a descriptor a read costs 35 ns an element against
@@ -390,7 +395,11 @@ export class Evaluator {
             // A Map's keys and values, and a Set's members, are walked too: `Object.fromEntries(map)` coerces each key.
             // Written as JSON, either is read by its own names as well. A typed array's indexes, counted above, are listed first.
             const names = Array.isArray(x) || (coll && !serialises) ? [] : Object.keys(x).slice(typedLength(x));
-            const byName = names.map((k) => Object.getOwnPropertyDescriptor(x, k)?.value);
+            const byName = names.map((k) => {
+                const d = Object.getOwnPropertyDescriptor(x, k);
+                if (serialises && d?.get) this.writesUnread = true;
+                return d?.value;
+            });
             const kids: unknown[] = Array.isArray(x) ? x
                 : coll ? [...(isMap(x) ? [...(x as Map<unknown, unknown>)].flat() : [...(x as Set<unknown>)]), ...byName] : byName;
             parts += kids.length;
@@ -401,6 +410,17 @@ export class Evaluator {
         }
         if (chars > MAX_EXPANDED_CHARS) throw new ResourceStop("expanded-chars");
         return { parts, named, chars };
+    }
+    /** The last walk met what only the page's own code can answer, a `toJSON` it inherits or a getter: what that code hands
+     *  over is written too, and no walk can see it first. So the text is charged once it is written ({@link wrote}). */
+    private writesUnread = false;
+    /** A walk met a cycle since the last `JSON.stringify` call: that call is given {@link asIs}, see `jsonText` (print.ts). */
+    private looped = false;
+    /** `chars` of JSON were written: charged when the walk before could not see all of it. */
+    wrote(chars: number): void {
+        if (!this.writesUnread) return;
+        this.writesUnread = false;
+        this.tick(Math.floor(chars / HOST_CHARS_PER_STEP));
     }
     /** Charge the walk of `v` (see {@link expanded}) to the budget: what a host call or a coercion is about to do to it. */
     private expands(v: unknown, serialises = false, joins = false): void {
@@ -606,7 +626,7 @@ export class Evaluator {
         else if (member !== null) args.forEach((a) => this.expands(a));
         else if (str === null && STORES.has(key)) { if (KEYED.has(key)) this.scans(...args); }
         else if (ONE_LEVEL.has(key) && str === null) args.forEach((a, i) => { if (!(key === "assign" && i === 0)) this.shallow(a, key); });
-        else args.forEach((a) => { if (printing && typeof a === "string") this.tick(Math.floor(a.length / HOST_PRINT_CHARS_PER_STEP)); else this.expands(a, printing || key === "stringify", printing && Array.isArray(a)); });
+        else args.forEach((a) => { if (printing && typeof a === "string") this.tick(Math.floor(a.length / HOST_PRINT_CHARS_PER_STEP)); else this.expands(a, printing || key === "stringify", (printing && Array.isArray(a)) || (key === "stringify" && replaces(args[1]))); });
         // `Array.from({ length: n })` walks n indices inside the host, with or without a mapper.
         const src = args[0];
         if (key === "from" && src !== null && typeof src === "object" && !Array.isArray(src) && !isTable(src)
@@ -1564,7 +1584,10 @@ export class Evaluator {
                 const wasReplacing = this.replacing;
                 if ((key === "replace" || key === "replaceAll") && typeof args[1] === "function" && (typeof obj === "string" || kindOf(obj, this.isTokenList) === "string"))
                     this.replacing = { depth: this.depth, chars: String(obj).length };
-                try { out = fn.apply(obj, args); } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.replacing = wasReplacing; }
+                this.writesUnread &&= key === "stringify" || kind === "console";
+                const given = kind === "JSON" && key === "stringify" && this.looped && !replaces(args[1]) ? [args[0], asIs, args[2]] : args;
+                if (key === "stringify") this.looped = false;
+                try { out = fn.apply(obj, given); } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.replacing = wasReplacing; }
                 // A Map, Set or Array ITERATOR is materialised into an array when a host call returns one: a walk cannot see
                 // through an iterator without consuming it, and a Map's could carry a shared-part key into `Object.fromEntries`.
                 // Only one the call MADE: `[it].at(0)` hands back an iterator somebody else holds, and draining it would use it up.
@@ -1572,6 +1595,7 @@ export class Evaluator {
                 if (kind === "string" && key === "matchAll" && !onMl && out !== null && typeof out === "object") this.made.add(out);
                 // A NEW array is charged its length: what `slice`, `map` or `split` built is a copy proportional to it.
                 if (Array.isArray(out) && out !== obj) this.tick(Math.floor(out.length / HOST_COPY_ELEMENTS_PER_STEP));
+                if (key === "stringify" && typeof out === "string") this.wrote(out.length);
             } finally { if (row !== null) this.chargeTo = chargedBefore; }
             // Auto-await an ml call ONLY when it actually returns a promise (getModel/config/… round-trip),
             // so a forgotten `await` still reads the value. The SYNC ml reads (queryAll, range) return a plain
