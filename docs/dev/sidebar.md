@@ -339,7 +339,8 @@ rows `POLICIES` `{ op: "session", hash }` answers (docs/spec/POLICIES.md, "The e
 `services().sessionPolicies(key)`, never `chrome.*`; `null`, and no such service, mean unknown. `src/sidebar/session-policies.ts` is the
 extension pages' side. The worker's empty `POLICIES_CHANGED` arrives in each extension frame over `runtime.onMessage`, the DevTools
 panel's included, so `panel.ts` relays nothing for it. Link to one policy with `openSessionPolicy(key, id)`, never by setting the
-signals. Removing a policy is not built: the row says whether a removal widens, and the worker refuses a widening one without `confirm`.
+signals. A view that names a policy draws `PolicyName` (policy-name.tsx), which asks `services().policyOpener` where the click
+goes on its surface (docs/dev/policies.md, "One policy"). Removing a policy is not built: the row says whether a removal widens, and the worker refuses a widening one without `confirm`.
 
 ## Traps
 

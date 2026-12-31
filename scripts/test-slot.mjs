@@ -266,7 +266,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 13;
+export const SCRIPT_VERSION = 14;
 /** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
  *  while one queued before it keeps the cap it was queued under. */
 export const BATCH_CAP_VERSION = 3;
@@ -846,6 +846,12 @@ export function readFloor(dir, warn = console.error) {
 export const versionRefusal = (floor, own = SCRIPT_VERSION) =>
     `this copy of scripts/test-slot.mjs is version ${own}, below the queue's script-version floor of ${floor}: at least version ${floor} is required. Update it with \`git fetch origin && git merge origin/main\` (merge main into this clone, do not re-clone), then retry.`;
 
+/** Why this copy may not send or queue anything: its version is below the queue's floor. Null when it is not. */
+export const floorRefusal = (dir = slotDir(), warn = console.error) => {
+    const floor = readFloor(dir, warn);
+    return floor > SCRIPT_VERSION ? versionRefusal(floor) : null;
+};
+
 /** Whether the working tree's `scripts/test-slot.mjs` equals origin/main's: null when it does, else why not. */
 export function copyAtMain(repo = REPO, run = execFileSync) {
     try {
@@ -1324,7 +1330,8 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
  *  with any batch job that has waited BATCH_AGE_MS, then the remaining batch jobs in queue order. An attached one is
  *  GRANTED (its runner sees it and goes), a detached one is spawned. Each start is counted against the same reading
  *  before the next is judged. A full suite held for the box is passed over; one that has waited FULL_AGE_MS and does
- *  not fit stops the later jobs while anything runs (with nothing running, waiting frees nothing). Records why the first job left waiting waits (`state.waiting`). `deps.now` (function or
+ *  not fit stops the later jobs, but only when it would fit once every running job has ended: else waiting for them
+ *  gets it nothing. Records why each job left waiting waits (`job.why`), and the first one's reason (`state.waiting`). `deps.now` (function or
  *  ms) is the clock used to judge a batch job's age. Returns the started records. */
 export function startNext(state, dir, deps = {}) {
     const queued = state.jobs.filter((j) => j.state === "queued");
@@ -1337,8 +1344,10 @@ export function startNext(state, dir, deps = {}) {
     const m = (deps.memory ?? readMemory)();
     const maxRuns = deps.maxRuns ?? (Number(process.env.TEST_SLOT_MAX_RUNS) || MAX_RUNS), maxWorkers = maxWorkersFor(m.cores ?? os.cpus().length);
     const above = m.available - (m.coming ?? 0) - RESERVE_FRAC * m.total;
-    let promised = promisedBy(running, deps.resident ?? residentOf()), workers = running.reduce((a, j) => a + (j.jobs ?? 0), 0);
+    const resident = deps.resident ?? residentOf();
+    let promised = promisedBy(running, resident), workers = running.reduce((a, j) => a + (j.jobs ?? 0), 0);
     const started = [];
+    let behind = null;
     let batches = running.filter((j) => j.kind === "batch").length, shorts = running.filter((j) => j.kind === "short").length;
     const now = typeof deps.now === "function" ? deps.now() : deps.now ?? Date.now();
     const aged = (j) => j.kind === "batch" && now - Date.parse(j.submittedAt) >= BATCH_AGE_MS;
@@ -1350,7 +1359,7 @@ export function startNext(state, dir, deps = {}) {
     ]) {
         // A run killed by a signal is not room: one run at a time until the wave has passed, so a wave of kills cannot
         // become a wave of starts (on 2026-11-28 a pkill killed four runs and the queue started four in nine seconds).
-        if (cooled && running.length) { state.waiting ??= { ticket: job.ticket, why: `a run ended by a signal ${age(cooled.endedAt)} ago; one run at a time until it settles` }; break; }
+        if (cooled && running.length) { state.waiting ??= { ticket: job.ticket, why: `a run ended by a signal ${age(cooled.endedAt)} ago; one run at a time until it settles` }; job.why = state.waiting.why; break; }
         const k = sizingFor(job, m, dir, deps);
         const room = above - promised;
         const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap, job.full);
@@ -1361,8 +1370,12 @@ export function startNext(state, dir, deps = {}) {
         // queued for the next pass.
         if (!a.jobs) {
             state.waiting ??= { ticket: job.ticket, why: a.why };
-            if (job.full) job.why = a.why;
-            if (running.length >= maxRuns || (job.full && running.length && now - Date.parse(job.submittedAt) >= FULL_AGE_MS)) break;
+            job.why = a.why;
+            if (running.length >= maxRuns) break;
+            if (job.full && running.length && now - Date.parse(job.submittedAt) >= FULL_AGE_MS) {
+                const freed = running.reduce((sum, j) => sum + resident(j), 0);
+                if (priceAt(k, floor) <= above + freed) { behind = job.ticket; break; }
+            }
             continue;
         }
         const grantedCap = typeof deps.memoryCap === "function" ? deps.memoryCap(k, a.jobs) : deps.memoryCap;
@@ -1381,6 +1394,7 @@ export function startNext(state, dir, deps = {}) {
         if (job.kind === "short") shorts++;
         started.push(job);
     }
+    if (behind) for (const j of queued) if (j.state === "queued") j.why ??= `behind the full suite ${behind}, which has waited over ${mins(FULL_AGE_MS)} and starts next`;
     // The most runs each running job has shared the machine with, for its footprint.
     for (const j of running) j.peakRuns = Math.max(j.peakRuns ?? 1, running.length);
     return started;
@@ -1438,8 +1452,8 @@ const capForGrant = (job, dir, deps) => {
  */
 export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, maxTimeMs = null, mode = "detached", env = process.env, dir = slotDir(env), deps = {}, tree = treeState(cwd), runner = null, since = null }) {
     // A copy below the queue's floor refuses before reading or writing the queue: nothing queued, nothing reaped.
-    const floor = readFloor(dir, deps.warn);
-    if (floor > SCRIPT_VERSION) return { refused: versionRefusal(floor), reaped: [] };
+    const tooOld = floorRefusal(dir, deps.warn);
+    if (tooOld) return { refused: tooOld, reaped: [] };
     if (shortCommandFor(cmd)) kind = "short";
     else if (kind === "short") return { refused: "a short job is classified by its exact command, not by --kind", reaped: [] };
     if (kind === "short") {
@@ -1537,7 +1551,7 @@ const cmdText = (cmd) => cmd.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).
 export function waitingLine({ job = null, running = [], ahead, why = null }, now = Date.now()) {
     const one = (r) => `pid ${r.pid} (${home(r.clone)}, ${cmdText(r.cmd)}, ${r.jobs} worker${r.jobs === 1 ? "" : "s"}, held ${age(r.grantedAt, now)})`;
     const who = running.length ? running.map(one).join(" and ") : "a slot to free";
-    const own = job?.full && job.why && job.why !== why ? `; this run: ${job.why}` : "";
+    const own = job?.why && job.why !== why ? `; this run: ${job.why}` : "";
     return `test-slot: waiting for ${who}${why ? ` (${why})` : ""}; ${ahead} ahead of you${own}`;
 }
 
@@ -1728,8 +1742,8 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log 
     const enabled = deps.autoRouteEnabled ? deps.autoRouteEnabled() : autoRouteEnabled(configDir);
     if (!enabled) return null;
     const dir = slotDir(env);
-    const floor = readFloor(dir, log);
-    if (floor > SCRIPT_VERSION) throw Object.assign(new Error(`test-slot: refused: ${versionRefusal(floor)}`), { code: "TEST_SLOT_REFUSED" });
+    const tooOld = floorRefusal(dir, log);
+    if (tooOld) throw Object.assign(new Error(`test-slot: refused: ${tooOld}`), { code: "TEST_SLOT_REFUSED" });
     if ((deps.boxMark ?? boxMark)(cwd) === "never") { onRefused(NEVER_LEAVES); return null; }
     const sha = (deps.headSha ?? deps.boxAttemptOptions?.headSha ?? defaultHeadSha)(cwd);
     const boxed = await (deps.attemptBoxJob ?? attemptBoxJob)({
@@ -2280,7 +2294,7 @@ function printStatus(dir = slotDir()) {
     const done = state.jobs.filter((j) => !["queued", "running"].includes(j.state)).slice(-10);
     const slow = (j) => { const u = usualMsFor(j.kind, dir), ran = Date.now() - new Date(j.grantedAt).getTime(); return u && ran > SLOW_FACTOR * u ? `, SLOW: past ${SLOW_FACTOR}× its kind's usual ${mins(u)}` : ""; };
     console.log(running.length ? `running:\n${running.map((j) => `${row(j)}  pid ${j.pid}, ${j.jobs} workers, ${age(j.grantedAt)}${j.capMs ? ` of a ${mins(j.capMs)} cap` : ""}${j.termAt ? ", STOPPING at its cap" : slow(j)}`).join("\n")}` : "running: nothing");
-    console.log(queued.length ? `queued:${state.waiting?.why ? ` (${state.waiting.why})` : ""}\n${queued.map((j) => `${row(j)}  waiting ${age(j.submittedAt)}`).join("\n")}` : "queued: nothing");
+    console.log(queued.length ? `queued:\n${queued.map((j) => `${row(j)}  waiting ${age(j.submittedAt)}${j.why ? `: ${j.why}` : ""}`).join("\n")}` : "queued: nothing");
     if (done.length) console.log(`finished:\n${done.map((j) => `${row(j)}  exit ${j.exit ?? "-"}${j.durationMs ? `, ${Math.round(j.durationMs / 1000)}s` : ""}`).join("\n")}`);
 }
 
@@ -2324,6 +2338,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                     console.error("test-slot.mjs: refused: --box <build|unit|e2e|part> and --commit <full sha> must be given together");
                     process.exit(2);
                 }
+                const tooOld = floorRefusal();
+                if (tooOld) { console.error(`test-slot.mjs: refused: ${tooOld}`); process.exit(2); }
                 if (boxMark(process.cwd()) === "never") { console.error(`test-slot.mjs: refused: ${NEVER_SENT}`); process.exit(2); }
                 let only = null, change = null;
                 if (boxPart) {
