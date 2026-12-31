@@ -106,6 +106,43 @@ for (const [what, gives] of Object.entries(GIVES)) test(`${what}: a yes and then
     assert.deepEqual(await sameCallAfterStop(gives), { tab: [], stored: gives.stores ?? [], asks: 2, ran: 0, sent: 0 });
 });
 
+/** One fetch that gets a yes and runs, a Stop during the turn's next model step, then the same fetch in the run's next turn. */
+async function sameFetchAfterItRan() {
+    const w = stopAtWait(0), sent = [], call = { name: "fetch_url", args: { url: OTHER } };
+    let worker, end = false, atStop;
+    // The second answer is the one the Stop comes before, so its call is never made.
+    const run = wireRun(async () => {}, { local: { ml_site_always: ["https://site.example"] }, calls: [call, call, call], holdGates: () => true,
+        respond: (c) => { if (c.url === OTHER) { sent.push(c.url); return new Response("{}", { status: 200, headers: { "content-type": "application/json" } }); } },
+        beforeModel: async (n, bg) => {
+            if (!worker) { worker = bg; w.on(bg); w.arm(); }
+            if (n !== 1) return;
+            atStop = sent.length;
+            void bg.send({ type: "CANCEL_RUN", payload: { runId: w.seen.cards[0].id } }, { ...EXT });
+            await sleep(5);
+        }, stopped: () => end });
+    const until = async (ok) => { for (let i = 0; i < 400 && !ok(); i++) await sleep(5); };
+    const live = () => worker.context.__mlRunStateForTest().controllers.includes(w.seen.cards[0].id);
+    try {
+        await until(() => w.seen.cards.length);
+        const [card] = w.seen.cards;
+        assert.ok(card, "the card is drawn");
+        lateYes(worker, card, { persist: false });
+        await until(() => atStop !== undefined && !live());
+        await quietStores(worker);
+        assert.equal(await worker.context.__mlUserRunActionForTest(card.id, "send", { text: "go on", surface: "hud" }), "turn");
+        await until(() => w.seen.cards.length > 1 || !live());
+        return { atStop, asks: w.seen.cards.length, sent: sent.length };
+    } finally {
+        end = true;
+        await worker?.context.__mlCancelAllRunsForTest();
+        await run;
+    }
+}
+
+test("a fetch that ran on its yes keeps its grant when its turn is stopped later: the same fetch in the next turn runs with no card", T, async () => {
+    assert.deepEqual(await sameFetchAfterItRan(), { atStop: 1, asks: 1, sent: 2 });
+});
+
 // A fetch with cookies asks whatever is still granted, so its row above cannot see this one left behind.
 test("each grant a yes gives a run, a fetch with cookies among them, is in the sets its Stop takes back from", () => {
     const url = "https://other.example/data.json";
