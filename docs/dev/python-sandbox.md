@@ -372,7 +372,8 @@ worker drives with `autoApprovePython` on:
    operators on the two classes with Python functions. A cell outside the dialect starts by putting the classes' own
    back (`_ml_time_switch`, called by `CTX_HEAL`) and an inside cell by putting ours on, so an approved cell pays nothing.
    The switch reads every name by identity and records no state, so one cut short is finished by the next cell. A
-   function that is neither pandas' nor ours (an approved cell put it there) stays, and an inside cell then asks. In
+   function that is neither pandas' nor ours (an approved cell put it there) stays, and an inside cell then asks. This
+   is a second layer behind the outside mark, which already stops a worker's inside cells after an approved one. In
    Jupyter pandas' own methods run everywhere; ours differ only inside, for the gate. One approved cell over 100,000
    values of an object column, single samples in ms (ours on all the time, and as it is):
 

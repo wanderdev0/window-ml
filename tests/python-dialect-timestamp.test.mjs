@@ -247,7 +247,7 @@ test("the goal cell runs inside and prints what plain Python prints", { timeout:
     assert.deepStrictEqual([r.refused, r.error, r.out], ["", "", PLAIN[GOAL("UTC")]]);
 });
 test("the goal cell with US/Pacific", { skip: "waiting: tzdata is not shipped (#3039)" }, () => {});
-test("no zone text makes an inside cell open a file outside the library folder, or reach the network", { timeout: 60000 }, async (t) => {
+test("no zone text makes an inside cell open a file outside the library folder, or reach the network; a cell that raised opens only what formatting its error opens", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     const opened = [], fetched = [];
     const open = py.FS.open, fetch = globalThis.fetch;
@@ -338,10 +338,14 @@ for (c, k), (o, w) in restricted._ml_time_originals.items():
         assert.strictEqual(on(), inside ? "['ours']" : "['own']");
     }
 });
-test("a function an approved cell put on either class stays there, and a later cell asks until the class's own is back", { timeout: 60000 }, async (t) => {
+test("each function the setup covers: one an approved cell put on the class stays there, and a later cell asks until the class's own is back", { timeout: 180000 }, async (t) => {
     if (skip) return t.skip(skip);
     const ns = await fresh("");
-    for (const cls of ["Timestamp", "Timedelta"]) for (const name of ["__add__", "__str__", "__hash__", "__format__"]) {
+    // Every name, from the setup's own record.
+    const names = JSON.parse(py.runPython(`import json\njson.dumps([[c.__name__, k] for c, k in restricted._ml_time_originals])`, { globals: withRestricted() }));
+    assert.deepStrictEqual(names.map(([c, k]) => `${c}.${k}`).sort(), Object.entries(DIALECT_TIME_OPERATORS)
+        .flatMap(([c, ops]) => ["__str__", "__repr__", "__hash__", "__format__", ...ops].map((k) => `${c}.${k}`)).sort());
+    for (const [cls, name] of names) {
         const full = async (code) => { const r = await cell(ns, `import pandas as pd\n${code}`, false); assert.strictEqual(r.error, "", code); return r.out; };
         await full(`had = "${name}" in vars(pd.${cls})\nkept = vars(pd.${cls}).get("${name}")\ndef mine(*a): return 7\npd.${cls}.${name} = mine`);
         for (let i = 0; i < 2; i++) assert.match((await cell(ns, "1")).refused, /an earlier cell replaced a function of pd\.Timestamp or pd\.Timedelta/, `${cls}.${name}`);
