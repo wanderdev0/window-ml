@@ -209,3 +209,12 @@ test("a step's asks keep their site and any field a newer runtime adds, whole, w
     const slim = fitEvent(step, 900);
     assert.deepEqual(slim.asks, [ask], "over it, the asks are card fields: whole or not at all");
 });
+
+// --- the picture on a background task's result ---
+
+test("a task result's picture is the first thing dropped from an event too large: the text, the task and how it ended stay", () => {
+    const ev = base("agent-task-say", { text: "[task t1 done after 5 s: Returned an image.]", task: "t1", status: "done", ms: 5_000, code: null, image: img(40_000) });
+    const out = fitEvent(ev, 2_000);
+    const { image: _image, ...rest } = ev;
+    assert.deepEqual(out, { ...rest, omitted: ["images"] });
+});

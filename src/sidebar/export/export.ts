@@ -464,7 +464,11 @@ function writeAgent(s: Session, d: Sink): void {
         // "User Asked" (not "you") — the export is shared with the DevTools panel; "you" is HUD-only.
         if ("say" in x) {
             // A detached call's result: what the model read, under the task's name, never as the person's words.
-            if (x.sayTask) { d.head(`Task ${x.sayTask} Result`); d.code(x.say || ""); return; }
+            if (x.sayTask) {
+                d.head(`Task ${x.sayTask} Result`); d.code(x.say || "");
+                (x.sayImages || []).forEach((img) => d.image(img, `say-${x.sayIdx}-task-img`, `image from task ${x.sayTask}`));
+                return;
+            }
             // A line the worker said to the model: what the model read, under its source's heading; a source this build does
             // not know has no heading, and its text is still never markup.
             if (x.sayNotice !== undefined) { const h = Object.hasOwn(NOTICE_HEADINGS, x.sayNotice) ? NOTICE_HEADINGS[x.sayNotice] : undefined; if (h) d.head(h); d.code(x.say || ""); return; }

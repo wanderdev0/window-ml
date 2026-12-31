@@ -211,6 +211,59 @@ test("a session with no policies of its own says so and still lists the others",
     await page.close();
 });
 
+// Two policies share a label, and the card's line quotes it: only the id on the record says which one is meant.
+test("a policy's name on a card opens that policy on the Access tab, by click and by keyboard", async () => {
+    const label = "never reach data.example";
+    const broken = '(c) => c.hostt === "data.example"';
+    const add = async (source) => (await policies({ op: "add", effect: "deny", label, source })).global.find((p) => p.source === source).id;
+    const added = [await add('(c) => c.host === "unrelated.example"'), await add(broken)];
+    const asker = await ext.context.newPage();
+    await asker.goto(site.url + "/");
+    await waitForMl(asker);
+    fake.setScript([{ tool: "fetch_url", args: { url: "https://data.example/fares.json" } }, { content: "done" }]);
+    const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, asker.url());
+    await ext.sw.evaluate((id) => { void globalThis.__mlStartUserRunForTest(id, { task: "read the fares", surface: "hud" }, { approvalRouting: "both" }); }, tabId);
+    const gates = () => ext.sw.evaluate(() => globalThis.__mlApprovals.list());
+    await expect.poll(async () => (await gates()).length).toBe(1);
+
+    const { page, errors } = await openChat();
+    await page.locator(".chat-row[data-session]").filter({ hasText: "read the fares" }).click();
+    const name = page.locator(".appr-askwhy").getByRole("button", { name: `Show policy ${label}` });
+    const shown = page.locator(".sum-access > .pol-row");
+    const shot = async (state) => {
+        if (!SHOTS) return;
+        for (const scheme of ["dark", "light"]) {
+            await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+            await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running" && a.effect.getTiming().iterations !== Infinity).length)).toBe(0);
+            await page.waitForTimeout(600);
+            await page.screenshot({ path: `${SHOTS}/chat-${state}-${scheme}.png` });
+        }
+    };
+    await expect(name).toHaveText(label);
+    await shot("link");
+    await name.hover();
+    await shot("link-hover");
+    await name.click();
+    await expect(page.getByRole("tab", { name: "Access" })).toHaveAttribute("aria-selected", "true");
+    await expect(shown).toHaveCount(1);
+    await expect(shown.locator("pre.code")).toContainText("c.hostt");
+    await expect(page.getByRole("button", { name: "Show all policies" })).toBeVisible();
+    await shot("one");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await name.focus();
+    await page.keyboard.press("Enter");
+    await expect(shown.locator("pre.code")).toContainText("c.hostt");
+    // The key opened the policy and answered nothing: the card still waits.
+    expect((await gates()).length).toBe(1);
+
+    for (const g of await gates()) await ext.sw.evaluate((k) => globalThis.__mlApprovals.resolve(k, false), g.key);
+    for (const id of added) await policies({ op: "remove", id });
+    expect(errors).toEqual([]);
+    await page.close();
+    await asker.close();
+});
+
 test("photographs of the tab", async () => {
     test.skip(!SHOTS, "set ACCESS_SHOTS to a folder to photograph the tab");
     test.setTimeout(120000);

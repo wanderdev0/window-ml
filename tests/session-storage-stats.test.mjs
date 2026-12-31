@@ -86,3 +86,11 @@ test("a snapshot keeps the top tools and folds the rest, whatever tool names arr
     assert.equal(Object.keys(kept).length, 21);
     assert.equal(kept["(other tools)"], Array.from({ length: 10 }, (_, i) => i + 1).reduce((a, b) => a + b));
 });
+
+// --- the picture on a background task's result ---
+
+test("the picture on a task's result is counted as an image", () => {
+    const m = measureEvents([{ kind: "agent-task-say", id: "h", task: "t1", text: "Returned an image.", image: img(1500) }]);
+    assert.equal(m.images, img(1500).length);
+    assert.equal(m.imageCount, 1);
+});
