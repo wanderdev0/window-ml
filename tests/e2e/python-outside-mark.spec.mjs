@@ -29,6 +29,14 @@ const PLANTS = {
 };
 const AFTER = "df.head(2).shape[0]";
 const AGAIN = "len(df)";
+/** An approved cell copies a zone file of the library's to `folder` under a name the library has not, then runs `more`. */
+const zoneFile = (folder, more) => `import os, shutil, pytz, zoneinfo\nos.makedirs("${folder}/Europe", exist_ok=True)\nshutil.copy(os.path.join(os.path.dirname(pytz.__file__), "zoneinfo/Asia/Tokyo"), "${folder}/Europe/Seen")\n${more}str(zoneinfo.ZoneInfo("Europe/Seen").utcoffset(__import__("datetime").datetime(2026, 1, 1)))`;
+const ZONED = `import pandas as pd\nprint(pd.Timestamp("2026-12-24", tz="Europe/Seen"))`;
+const CASES = [
+    ...Object.entries(PLANTS).map(([label, plant]) => ({ label: `plants into ${label}`, plant, after: AFTER })),
+    { label: "plants a zone file where zoneinfo looks by default", plant: zoneFile("/usr/share/zoneinfo", ""), after: ZONED, planted: "9:00:00" },
+    { label: "plants a zone file and points zoneinfo at its folder", plant: zoneFile("/home/pyodide/tzdir", `zoneinfo.reset_tzpath(["/home/pyodide/tzdir"])\n`), after: ZONED, planted: "9:00:00" },
+];
 
 /** Serve a blank page on 127.0.0.1. */
 async function servePage() {
@@ -42,8 +50,8 @@ const toolResults = (fake) => (fake.calls().filter((c) => c.tools?.length).at(-1
 
 // --- an approved plant never runs in an unasked cell ---
 
-for (const [label, plant] of Object.entries(PLANTS)) {
-    test(`after an approved cell plants into ${label}, every later cell of the worker asks, and the model is told once`, async () => {
+for (const { label, plant, after, planted } of CASES) {
+    test(`after an approved cell ${label}, every later cell of the worker asks, and the model is told once`, async () => {
         test.skip(!HAS_FORK, "needs the restricted-mode fork core in dist/pyodide (npm run fetch-pyodide, then build)");
         test.setTimeout(180000);
         const fake = await startFakeLlm({ model: "fake-model" });
@@ -57,7 +65,7 @@ for (const [label, plant] of Object.entries(PLANTS)) {
             const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(u))?.id, site.url);
             const events = [];
             const watch = await watchRunEvents(ext, page, (ev) => events.push(ev));
-            const cells = [SETUP, plant, AFTER, AGAIN];
+            const cells = [SETUP, plant, after, AGAIN];
             fake.setScript([...cells.map((code) => ({ tool: "python_exec", args: { code } })), { content: "done" }]);
             await ext.sw.evaluate((id) => globalThis.__mlStartUserRunForTest(id, { task: "plant then read", hud: "quiet", surface: "overlay" }, { approvalRouting: "both" }), tabId);
             // Approve every card as the person would; the run ends when the model has had every result.
@@ -68,13 +76,14 @@ for (const [label, plant] of Object.entries(PLANTS)) {
             await watch.close();
             const asked = events.filter((e) => e.kind === "agent-step" && e.tool === "python_exec" && e.pending && (e.awaitingApproval || e.approvalExternal));
             const askedCodes = [...new Set(asked.map((e) => e.arguments?.code))];
-            expect(askedCodes, "the setup ran inside; the plant and both later cells asked").toEqual([plant, AFTER, AGAIN]);
+            expect(askedCodes, "the setup ran inside; the plant and both later cells asked").toEqual([plant, after, AGAIN]);
             const why = (code) => asked.find((e) => e.arguments?.code === code)?.askWhy;
-            expect(why(AFTER)?.cause).toBe("sandbox-marked");
-            expect(why(AFTER)?.line).toBe(MARKED_CARD_LINE);
+            expect(why(after)?.cause).toBe("sandbox-marked");
+            expect(why(after)?.line).toBe(MARKED_CARD_LINE);
             expect(why(AGAIN)?.line).toBe(MARKED_CARD_LINE);
             const out = toolResults(fake);
             expect(out.length, JSON.stringify(out)).toBe(4);
+            if (planted) expect(out[1], "the planted file is a zone the approved cell itself reads").toContain(planted);
             expect(out[2], "the first marked cell's result tells the model why").toContain(MARKED_MODEL_LINE);
             expect(out[3], "and only the first").not.toContain(MARKED_MODEL_LINE);
             const log = await ext.sw.evaluate(async () => (await globalThis.__mlRunLog.all()).filter((x) => x.kind === "outside-mark").length);

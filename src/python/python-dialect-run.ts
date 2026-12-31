@@ -187,10 +187,12 @@ def _ml_inside_run(_src, _g):
     if _why:
         _ml_not_in_dialect = _why
         return None
-    # The two pandas classes hold our functions, read now and not assumed (python-dialect-timestamp.ts).
-    _switch = vars(_rs).get("_ml_time_switch")
-    if _switch is not None and not _switch(True):
-        _ml_not_in_dialect = "an earlier cell replaced a function of pd.Timestamp or pd.Timedelta"
+    # The two pandas classes hold our functions and zone files are read from where they were, read now and not assumed
+    # (python-dialect-timestamp.ts).
+    _time_why = vars(_rs).get("_ml_time_why")
+    _why = _time_why() if _time_why is not None else ""
+    if _why:
+        _ml_not_in_dialect = _why
         return None
     # Decimal arithmetic sets the thread context's sticky flags (Inexact, Rounded) from C, a write the ownership check
     # never sees, so a later cell would read what an inside cell computed. The context's flags and traps are put back

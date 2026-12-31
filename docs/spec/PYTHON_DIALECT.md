@@ -423,7 +423,8 @@ inside run. The rule has three layers, and none is another's substitute:
    | an aware `datetime` as a dict key | hashing it reads the zone object's `utcoffset`, which is not listed |
    | a numpy scalar, or a text over 64 characters, as the other operand | not an operand type the check admits |
    | an `Index` as the other operand | its length is charged, then pandas' own comparison reaches a name that is not listed |
-   | any use after an approved cell replaced one of the functions the setup covers | the check on that function is no longer there |
+   | any cell after an approved cell replaced one of the functions the setup covers | the check on that function is no longer there |
+   | any cell after an approved cell changed `zoneinfo.TZPATH` | a zone text would be looked up in other folders |
 
 A refused try leaves no output either: its captured stdout is discarded with its env, and whether text the tee already
 wrote to the real stdout reaches the model in a streamed call is measured before it is called closed (rule 8), not

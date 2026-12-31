@@ -354,6 +354,29 @@ test("each function the setup covers: one an approved cell put on the class stay
         assert.strictEqual((await cell(ns, "1")).refused, "", `${cls}.${name} is back`);
     }
 });
+test("an approved cell that changes where zone files are read from: a later cell asks, and opens nothing, until a new interpreter's list is back", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    withRestricted();
+    const ns = await fresh("");
+    // The list is put back by object, since reset_tzpath() with no argument makes an equal new one, which asks too.
+    py.runPython("import zoneinfo._tzpath as _tz\n_tz_was = _tz.TZPATH", { globals: host });
+    const opened = [], open = py.FS.open;
+    py.FS.open = function (p, ...rest) { opened.push(typeof p === "string" ? p : py.FS.getPath(p)); return open.call(this, p, ...rest); };
+    try {
+        for (const to of ["['/home/pyodide/tzdir']", "['/files']", "[]", ""]) {
+            assert.strictEqual((await cell(ns, `import zoneinfo\nzoneinfo.reset_tzpath(${to})`, false)).error, "");
+            opened.length = 0;
+            for (const code of [`import pandas as pd\npd.Timestamp("2026-12-24", tz="Europe/Seen")`, "1"]) {
+                assert.match((await cell(ns, code)).refused, /an earlier cell changed where zone files are read from/, to);
+            }
+            assert.deepStrictEqual(opened.filter((p) => !p.startsWith("/lib/")), [], to);
+        }
+    } finally {
+        py.FS.open = open;
+        py.runPython("_tz.TZPATH = _tz_was", { globals: host });
+    }
+    assert.strictEqual((await cell(ns, "1")).refused, "");
+});
 test("hashes equal the untouched classes' and a datetime's, so dicts and sets mix the two", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     assert.strictEqual(py.runPython(`(lambda: (

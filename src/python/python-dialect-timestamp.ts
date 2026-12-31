@@ -286,7 +286,18 @@ def _ml_timestamps(_restricted, restricted, _admitted):
     _names = sorted(set(_admitted.get("pandas", [])) | {"NaT", "Timedelta", "Timestamp", "read_csv"})
     _restricted.allow_module("pandas", _names)
     _admitted["pandas"] = _names
-    restricted._ml_time_originals, restricted._ml_time_switch = _originals, _switch
+    # Where zoneinfo looks for zone files, as it is now: reset_tzpath() binds a new tuple.
+    import zoneinfo._tzpath as _tzpath
+    _tz_names = vars(_tzpath)
+    _tz_folders = _tz_names["TZPATH"]
+    def _why():
+        # Read at the start of every inside cell: why it asks, or "".
+        if not _switch(True):
+            return "an earlier cell replaced a function of pd.Timestamp or pd.Timedelta"
+        if _tz_names.get("TZPATH") is not _tz_folders:
+            return "an earlier cell changed where zone files are read from"
+        return ""
+    restricted._ml_time_originals, restricted._ml_time_switch, restricted._ml_time_why = _originals, _switch, _why
     _switch(True)
     return ""
 `;
