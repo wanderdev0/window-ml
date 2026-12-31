@@ -1,6 +1,7 @@
 // python-dialect-callers.ts — which callables a cell inside the Python dialect may hand to something that calls them, and the names that ask when it reads them.
 
 import { ML_POINT_TYPES } from "./ml-points";
+import { ZONE_SETUP } from "./python-dialect-zone";
 
 /** Builtins that call an argument, as [name, positional index of the callable or null, keyword or null]. Each is
  *  registered with a check: the callable is None, the cell's own function, in `DIALECT_CALLABLE_ARGS`, or a class in
@@ -178,6 +179,7 @@ def _ml_stored(_x):
     return _out
 
 ${ML_POINT_TYPES}
+${ZONE_SETUP}
 def _ml_callers_before(_restricted, restricted):
     import builtins
     collections, datetime, decimal, fractions, pathlib, re, types = _ml_std["collections"], _ml_std["datetime"], _ml_std["decimal"], _ml_std["fractions"], _ml_std["pathlib"], _ml_std["re"], _ml_std["types"]
@@ -273,6 +275,8 @@ def _ml_callers_before(_restricted, restricted):
             if _name != "map" or type(_n) is not str or _n != "na_action" or not (_v is None or type(_v) is str and _v == "ignore"):
                 return False
         return True
+    # A zone or a dtype among a call's arguments (python-dialect-zone.ts).
+    restricted._ml_zone, restricted._ml_zone_args, restricted._ml_zone_params = _ml_zone_judge(restricted)
     _own_check = restricted.entry_check
     def entry_check(name, method, arguments=True):
         _inner = _own_check(name, method, arguments)
@@ -280,6 +284,10 @@ def _ml_callers_before(_restricted, restricted):
         import sys
         _lib = sys.modules.get("pandas")
         _on = tuple(getattr(_lib, _k) for _k, _ns in _one_value.items() if name in _ns) if method and _lib is not None else ()
+        _zones = None
+        if method and _lib is not None:
+            _having = (getattr(_c, name, None) for _c in (_lib.DataFrame, _lib.Series, _lib.Index))
+            _zones = restricted._ml_zone_args(name, [_f for _f in _having if callable(_f)], True)
         def check(func, self, args, kwargs):
             if _on and _one_value_call(_on, name, args if self is None else (self, *args), kwargs):
                 return
@@ -290,6 +298,9 @@ def _ml_callers_before(_restricted, restricted):
                     _walk(name, _x)
                 elif callable(_x) and not issubclass(type(_x), type):
                     _judge(name, _x)
+            # After the callables, so a call handed one asks for that; a one-value call above has no dtype or zone.
+            if _zones is not None:
+                _zones(args if self is not None else args[1:], kwargs)
             _inner(func, self, args, kwargs)
         return check
     restricted.entry_check = entry_check

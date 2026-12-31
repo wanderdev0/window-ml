@@ -12,6 +12,7 @@
 //   node scripts/test-slot.mjs raise-floor                              write this copy's SCRIPT_VERSION as the queue's floor (never lowers; only from a copy equal to origin/main)
 //   node scripts/test-slot.mjs run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA] -- <command…>   wait for the slot in the FOREGROUND, then run it here
 //   node scripts/test-slot.mjs run --box e2e --shard 1..4 --commit SHA   one browser shard of a pushed commit on the box, never on the laptop
+//   node scripts/test-slot.mjs run --box e2e --commit SHA [-g <title pattern>] [--repeat-each N] [--with-changes [--with-untracked]] -- <specs>   named browser specs there
 //   node scripts/test-slot.mjs run --box part --commit SHA [--with-changes [--with-untracked]] -- <test files or genres>   a part of the unit suite on the box, never on the laptop
 //
 // Why: on 2026-11-08 nine `node --import tsx --test` runners from different sessions ran at once, 34 workers between
@@ -121,7 +122,7 @@ import v8 from "node:v8";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
 import { uncommittedChange } from "./box-patch.mjs";
 import { NEVER_LEAVES, NEVER_SENT, PART_COST, PART_MARGIN_MS, boxMark, partNames, partOnBox, partPlan, setBoxMark, sharedNever, trackedClean } from "./test-slot-part.mjs";
-import { autoPartsEnabled, autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxNoResultLine, endsWithoutLaptop, browserShardFits, partOnly, boxJobFor, boxLogDir, boxRefusal, defaultHeadSha, defaultRemoteHeads, readBoxQueue } from "./test-slot-box.mjs";
+import { autoPartsEnabled, autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxNoResultLine, endsWithoutLaptop, browserShardFits, partOnly, boxJobFor, boxLogDir, boxRefusal, browserSpecs, defaultHeadSha, defaultRemoteHeads, readBoxQueue } from "./test-slot-box.mjs";
 import { HANDLERS, choose, durationOn, finishOn, remaining, slotWait } from "./test-slot-place.mjs";
 import { alive, availableMemory, fmtBytes, footprintTable, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treeFootprint, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
@@ -266,7 +267,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 14;
+export const SCRIPT_VERSION = 15;
 /** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
  *  while one queued before it keeps the cap it was queued under. */
 export const BATCH_CAP_VERSION = 3;
@@ -2306,7 +2307,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     const kind = opts.includes("--kind") ? opts[opts.indexOf("--kind") + 1] : "unit";
     const boxArg = opts.includes("--box") ? opts[opts.indexOf("--box") + 1] ?? "" : null;
     const shardArg = opts.includes("--shard") ? opts[opts.indexOf("--shard") + 1] ?? "" : null;
-    const boxShard = op === "run" && boxArg === "e2e"; // a browser shard is named, so it takes no command
+    const grepAt = opts.findIndex((o) => o === "-g" || o === "--grep"), grepArg = grepAt >= 0 ? opts[grepAt + 1] ?? "" : null;
+    const repeatArg = opts.includes("--repeat-each") ? opts[opts.indexOf("--repeat-each") + 1] ?? "" : null;
+    const boxSpecs = op === "run" && boxArg === "e2e" && shardArg == null && dash >= 0; // what follows `--` names browser specs, not a command
+    const boxShard = op === "run" && boxArg === "e2e" && !boxSpecs; // a browser shard is named, so it takes no command
     const boxPart = op === "run" && boxArg === "part"; // what follows `--` names test files or genres, not a command
     const withChanges = opts.includes("--with-changes"), withUntracked = opts.includes("--with-untracked");
     const commitArg = opts.includes("--commit") ? opts[opts.indexOf("--commit") + 1] ?? "" : null;
@@ -2318,7 +2322,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     else if (op === "__supervise") await runSupervise();
     else if (op === "submit" || op === "run") {
         if (boxShard && dash >= 0) { console.error("test-slot.mjs: refused: --box e2e takes no command; the shard is never run on the laptop instead"); process.exit(2); }
-        if (!cmd.length && !boxShard) { console.error(`usage: test-slot.mjs ${op} [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…>`); process.exit(2); }
+        if ((grepArg != null || repeatArg != null) && !boxSpecs) { console.error("test-slot.mjs: refused: -g and --repeat-each before -- are for run --box e2e with named specs"); process.exit(2); }
+        if (!cmd.length && !boxShard && !boxSpecs) { console.error(`usage: test-slot.mjs ${op} [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…>`); process.exit(2); }
         if (Number.isNaN(maxTime)) { console.error(`test-slot.mjs: --max-time is a whole number of minutes from 1 to ${MAX_TIME_MAX_MIN}`); process.exit(2); }
         if (!["unit", "e2e", "batch"].includes(kind)) { console.error("test-slot.mjs: --kind must be unit, e2e or batch"); process.exit(2); }
         if (wArg != null && (kind !== "batch" || workers < 1 || workers > BATCH_MAX_WORKERS)) { console.error(`test-slot.mjs: --workers is for --kind batch only, an integer from 1 to ${BATCH_MAX_WORKERS}`); process.exit(2); }
@@ -2332,7 +2337,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
             const capNote = shortCommandFor(cmd) ? `\ncap:  ${Math.round((maxTime ?? SHORT_CAP_MS) / 60_000)} min (a short build or type check is stopped over its 2 min cap; not requeued)` : kind === "batch" ? `\ncap:  ${Math.round((maxTime ?? BATCH_TIME_CAP_MS) / 60_000)} min (a batch job is stopped at its cap; split longer work into chunk jobs)` : "";
             console.log(`${ticket}${shared ? "  (the same tree and command was already queued: sharing its run)" : ""}\nwait: node scripts/test-slot.mjs wait ${ticket}\nlog:  ${path.join(slotDir(), `${ticket}.log`)}${capNote}`);
         } else {
-            if ((withChanges || withUntracked) && !boxPart) { console.error("test-slot.mjs: refused: --with-changes and --with-untracked are for --box part only"); process.exit(2); }
+            if ((withChanges || withUntracked) && !boxPart && !boxSpecs) { console.error("test-slot.mjs: refused: --with-changes and --with-untracked are for --box part only, or --box e2e with named specs"); process.exit(2); }
             if (boxArg != null || commitArg != null || shardArg != null) {
                 if (boxArg == null || commitArg == null) {
                     console.error("test-slot.mjs: refused: --box <build|unit|e2e|part> and --commit <full sha> must be given together");
@@ -2341,13 +2346,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                 const tooOld = floorRefusal();
                 if (tooOld) { console.error(`test-slot.mjs: refused: ${tooOld}`); process.exit(2); }
                 if (boxMark(process.cwd()) === "never") { console.error(`test-slot.mjs: refused: ${NEVER_SENT}`); process.exit(2); }
-                let only = null, change = null;
+                let only = null, change = null, specs = null;
                 if (boxPart) {
                     // The table of the checkout whose commit is sent, which may be another clone than this script's.
                     const table = genreTable(path.join(process.cwd(), "scripts", "test-genres.mjs")) ?? genreTable();
                     const named = table ? partOnly(cmd, table) : { refused: "cannot read scripts/test-genres.mjs" };
                     if (named.refused) { console.error(`test-slot.mjs: refused: ${named.refused}`); process.exit(2); }
                     only = named.only;
+                }
+                if (boxSpecs) {
+                    const named = browserSpecs(cmd, { grep: grepArg, repeat: repeatArg });
+                    if (named.refused) { console.error(`test-slot.mjs: refused: ${named.refused}`); process.exit(2); }
+                    specs = named.specs;
+                }
+                if (boxPart || boxSpecs) {
                     if (withUntracked && !withChanges) { console.error("test-slot.mjs: refused: --with-untracked goes with --with-changes"); process.exit(2); }
                     if (withChanges) {
                         change = /^[0-9a-f]{40}$/.test(commitArg) ? uncommittedChange({ cwd: process.cwd(), commit: commitArg, withUntracked }) : { refused: "commit must be a full 40-character sha" };
@@ -2364,7 +2376,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                 process.once("SIGTERM", onTerm);
                 let boxed;
                 try {
-                    boxed = await attemptBoxJob({ job: boxArg, sha: commitArg, shard: shardArg, only, change, shardRoom: browserShardFits, cwd: process.cwd(), signal: ac.signal });
+                    boxed = await attemptBoxJob({ job: boxArg, sha: commitArg, shard: shardArg, specs, only, change, shardRoom: browserShardFits, cwd: process.cwd(), signal: ac.signal });
                 } finally {
                     process.removeListener("SIGINT", onInt);
                     process.removeListener("SIGTERM", onTerm);
@@ -2378,6 +2390,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                     console.log(boxed.summary);
                     for (const title of boxed.failing ?? []) console.log(`  ✖ ${title}`);
                     console.error(`raw log: ${boxed.rawLogPath}`);
+                    if (boxed.pictures) console.error(`pictures: ${boxed.pictures}`);
+                    if (boxed.picturesLost) console.error("pictures: the box kept some, and they could not be fetched");
                     process.exit(boxed.exit);
                 }
                 if (endsWithoutLaptop(boxArg, boxed)) { console.error(boxNoResultLine(boxed.reason)); if (boxed.rawLogPath) console.error(`raw log: ${boxed.rawLogPath}`); process.exit(BOX_NO_RESULT_EXIT); }
@@ -2412,5 +2426,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
         const r = raiseFloor();
         if (r.refused) { console.error(`test-slot.mjs: raise-floor refused: ${r.refused}`); process.exit(2); }
         console.log(raiseFloorLine(r));
-    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA (run only)] -- <command…> | run --box e2e --shard 1..4 --commit SHA | run --box part --commit SHA -- <test files or genres> | wait <ticket> | status | cancel <ticket> | box never|changes|unset | raise-floor"); process.exit(2); }
+    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA (run only)] -- <command…> | run --box e2e --shard 1..4 --commit SHA | run --box e2e --commit SHA [-g PATTERN] [--repeat-each N] -- <specs> | run --box part --commit SHA -- <test files or genres> | wait <ticket> | status | cancel <ticket> | box never|changes|unset | raise-floor"); process.exit(2); }
 }

@@ -34,7 +34,7 @@ import { ISOLATED_KIT_SOURCE } from "../isolated-kit.gen";
 import { ISO_REFUSED, type IsoAnswer } from "./iso-channel";
 import { coveredNow, onPrivacyChange, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
 import { runCovered, runCoveredBy } from "./run-covered";
-import { execSourceUrl } from "./sw-exec-task";
+import { execSourceUrl, type SourcePlace } from "./sw-exec-task";
 import { TURN_STOPPED } from "./sw-call-dispatch";
 import { EXEC_FS_WRITES } from "./sw-current-mounts";
 import { PAGE_BUNDLE } from "./page-tool-text";
@@ -122,10 +122,18 @@ export function onIsolatedMessage(msg: unknown, sender: chrome.runtime.MessageSe
  *  from the page's, who is told the CDP world's context once it exists, who is given the read that ends the call's
  *  names from outside (`endNamesCode`), for a script that was stopped and cannot end them itself, and who hears that a
  *  gate of the call found the run covered. */
-export interface IsoLeaseHooks { tag?: string; onContext?: (id: number) => void; stopped?: () => boolean; onCovered?: () => void; onNamesEnd?: (end: () => Promise<NamesReport | undefined>) => void }
+export interface IsoLeaseHooks { tag?: string; onContext?: (id: number) => void; onBody?: (at: SourcePlace) => void; stopped?: () => boolean; onCovered?: () => void; onNamesEnd?: (end: () => Promise<NamesReport | undefined>) => void }
 
 /** The comment that names a call's script `wml-exec-<tag>`, ending its source; none without a tag. */
 const sourceUrlTail = (tag: string | undefined): string => (tag ? `\n//# sourceURL=${execSourceUrl(tag)}` : "");
+
+/** The wrapper around one form of the script, named for its call, and told where in it the script's own code begins. */
+function namedWrapper(inner: string, b: IsolatedBindings, n: string, stream: string, ask: string, hooks: IsoLeaseHooks): string {
+    const src = isolatedWrapper(inner, b, n, stream, ask);
+    const before = src.slice(0, Math.max(0, src.lastIndexOf(inner))).split("\n");
+    hooks.onBody?.({ lineNumber: before.length - 1, columnNumber: before[before.length - 1].length });
+    return src + sourceUrlTail(hooks.tag);
+}
 
 /** A fresh random nonce for one call. */
 const nonce = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -343,7 +351,7 @@ export async function runInUserScriptWorld(tabId: number, documentId: string, ru
     const ask = serve ? `((req) => chrome.runtime.sendMessage({ type: "ISO_EXEC_ASK", nonce: ${JSON.stringify(n)}, req }))` : "";
     const run = async (inner: string): Promise<unknown> => {
         if (hooks.stopped?.()) return undefined;
-        const [res] = await us.execute({ target: { tabId, documentIds: [documentId] }, worldId, injectImmediately: true, js: [{ code: isolatedWrapper(inner, b, n, stream, ask) + sourceUrlTail(hooks.tag) }] });
+        const [res] = await us.execute({ target: { tabId, documentIds: [documentId] }, worldId, injectImmediately: true, js: [{ code: namedWrapper(inner, b, n, stream, ask, hooks) }] });
         return (res as { result?: unknown } | undefined)?.result;
     };
     try {
@@ -445,7 +453,7 @@ export async function runInCdpWorld(tabId: number, documentId: string, runId: st
         const ask = bound && serve ? `(() => { const P = new Map(); let k = 0; globalThis.__mlIsoAnswer = (id, r) => { const f = P.get(id); if (f) { P.delete(id); f(r); } }; return (req) => new Promise((res) => { const id = ++k; P.set(id, res); ${ISO_BINDING}(JSON.stringify({ nonce: ${JSON.stringify(n)}, ask: id, req })); }); })()` : "";
         type EvalResult = { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string }; text?: string } };
         const evaluate = (inner: string) => chrome.debugger.sendCommand(target, "Runtime.evaluate",
-            { expression: isolatedWrapper(inner, b, n, stream, ask) + sourceUrlTail(hooks.tag), contextId, awaitPromise: true, returnByValue: true, userGesture: true }) as Promise<EvalResult>;
+            { expression: namedWrapper(inner, b, n, stream, ask, hooks), contextId, awaitPromise: true, returnByValue: true, userGesture: true }) as Promise<EvalResult>;
         const syntaxErr = (r: EvalResult) => /SyntaxError/.test(r?.exceptionDetails?.exception?.description || r?.exceptionDetails?.text || "");
         const [expr, body] = forms(code, b.names, n);
         if (hooks.stopped?.()) return { error: TURN_STOPPED };
@@ -555,6 +563,8 @@ export async function runIsolatedExec(o: {
     /** The tag its sourceURL carries and who learns its CDP world's context: given by its lease (sw-exec-task.ts). */
     tag?: string;
     onContext?: (id: number) => void;
+    /** Told where the script's own code begins in its wrapper: what a cancel's breakpoints start at. */
+    onBody?: (at: SourcePlace) => void;
     /** Whether the call was stopped, read right before the script is sent: a stopped one is not. */
     stopped?: () => boolean;
     /** Where the scrub after the call (the step's hook, `forStored` for the render) would cut each clip of the console
@@ -620,7 +630,7 @@ export async function runIsolatedExec(o: {
         await changes;
         if (left && !wasCovered) await o.onNames?.(left);
     };
-    const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.stopped ? { stopped: o.stopped } : {}), onCovered: () => { wasCovered = true; },
+    const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.onBody ? { onBody: o.onBody } : {}), ...(o.stopped ? { stopped: o.stopped } : {}), onCovered: () => { wasCovered = true; },
         // Undefined when the script had ended them itself: its own result brings them.
         ...(o.atStop ? { onNamesEnd: (end) => o.atStop!(() => endAtStop(end)) } : {}) };
     let r: Awaited<ReturnType<typeof runInCdpWorld>>;
@@ -632,7 +642,8 @@ export async function runIsolatedExec(o: {
     // cannot be, from outside; the CDP world ends when gate 2 lets go of the debugger), but nothing it found reaches the run.
     const after = await refused(wasCovered);
     if (after) return after;
-    if (r.names) await o.onNames?.(r.names);
+    // A stopped script's own end changes no name: the Stop recorded what it had set (`endAtStop`).
+    if (r.names && !o.stopped?.()) await o.onNames?.(r.names);
     const note = `${templates.length ? `${TEMPLATE_AS_STRING_NOTE}\n` : ""}(Ran in an isolated world because ${WHY[o.reason]}: it shares the page's DOM (clicks and reads work), but the page's own scripts and globals are not visible there; ml has only ${isolatedMembers(b).map((m) => `ml.${m}`).join(", ")}, and ml.queryAll does not cross closed shadow roots. If the page behaved differently, read what you need in a read-only exec and act in the next.)`;
     // A page global's miss, where the call could have run in the page's world: the one line that says how.
     const hint = "error" in r ? pageGlobalHint({ where: "isolated", reason: o.reason }, r.error) : "";

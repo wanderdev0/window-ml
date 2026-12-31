@@ -365,6 +365,9 @@ is and in `run.md` as one `cell:` line (`cellFactsLine`). It is never model-faci
 absent on exports written before it landed and on page-hosted runs, and a reader treats absent as unknown, never as
 inside or outside. `docs/spec/CELL_FACTS.md`.
 
+A `python_exec` step's `names` (`set`, `gone`, and which namespace and cell) is in `run.json` alone, under the same rules:
+display only, never model-facing, absent means unknown. `names.ns` is volatile: a random id per namespace.
+
 ## Traps
 
 - **Diff two runs with `run.json`**, after stripping `VOLATILE_FIELDS` and running `canonicalizeText()`.
