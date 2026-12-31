@@ -72,7 +72,7 @@ import { htmlToMarkdownOffscreen } from "./sw-offscreen";
 import { fetchLLM, getConfig } from "./sw-llm";
 import { isWorkerRun, runReadsCurrent } from "./sw-runs";
 import { isNoTab } from "./no-tab";
-import { forModelMessages } from "./sw-scrub";
+import { forModelMessages, headCutRead } from "./sw-scrub";
 import { withOnAsk } from "./sw-on-ask";
 import type { PageTableData } from "./worker-page-read";
 
@@ -209,9 +209,21 @@ const newRunCtx = (runId: string, tabId: number, tabUrl: () => string, python: b
     ({ runId, tabId, tabUrl, python, cache: new Map(), spent: { prompt: 0, completion: 0, calls: 0 }, consented: new Set(), credOnce: new Set(), origins: new Set() });
 
 /**
- * What every fetch a run makes in the worker does once its body is in: the Markdown distillation, the derived fields, and
- * the run's fetch cache (the page's cache rule, the same function), keyed as the fetch was judged so `ml.table(url)` finds
- * it by the absolute URL.
+ * End a body the read cap cut where it splits no registered value. `data` is the caller's own, given to nobody yet, so a
+ * call that was stopped meanwhile changes nothing outside itself.
+ * @returns whether the end could be placed; false when the secrets were not read
+ */
+async function endCappedBody(data: FetchResult): Promise<boolean> {
+    if (!data.truncated || typeof data.text !== "string") return true;
+    const end = await headCutRead(data.text);
+    if (end !== null) data.text = data.text.slice(0, end);
+    return end !== null;
+}
+
+/**
+ * What every fetch a run makes in the worker does once its body is in: a capped body's end, the Markdown distillation,
+ * the derived fields, and the run's fetch cache (the page's cache rule, the same function), keyed as the fetch was judged
+ * so `ml.table(url)` finds it by the absolute URL.
  * @param ctx the run
  * @param data the fetch's result, completed in place
  * @param key the absolute URL it was judged as
@@ -220,9 +232,11 @@ const newRunCtx = (runId: string, tabId: number, tabUrl: () => string, python: b
  * @returns `data`
  */
 async function settleFetch(ctx: RunCtx, data: FetchResult, key: string, mode: { credentials: boolean; rendered: boolean; format: "html" | "markdown" }, stopped: StopCheck): Promise<FetchResult> {
+    // Before anything is derived from its text. A body whose cut could not be placed is not kept: the next read fetches and cuts it.
+    const placed = await endCappedBody(data);
     const md = data.type === "html" && typeof data.text === "string" && data.markdown === undefined ? await htmlToMarkdownOffscreen(data.text) : undefined;
     derivedFetchFields(data, { markdown: () => md, python: ctx.python });
-    if (!stopped() && fetchIsCacheable(data, mode)) ctx.cache.set(key, cacheCopy(data));
+    if (placed && !stopped() && fetchIsCacheable(data, mode)) ctx.cache.set(key, cacheCopy(data));
     return data;
 }
 
@@ -777,7 +791,8 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const late = async (x: Awaited<ReturnType<typeof send>>): Promise<TaskOutcome> => { let res: Record<string, unknown>; try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return opts.late!(res); };
     const waited = await takeKernel({
         runId: ctx.runId, cell: requestId, code, ...(seq !== undefined ? { seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}),
-        // Privacy mode turned on during the wait covers the run's page, and what this cell was handed of it.
+        // Privacy mode turned on during the wait covers the run's page, and what this cell was handed of it. No policy
+        // decides a Python cell; one that does is read again here (ASYNC_CALLS.md, "Python work that outlives its cell", the cell queue).
         recheck: async () => {
             if (await runCovered(ctx.runId, ctx.tabId)) return `Not run: ${privacyRefusal("delegate", { tabId: ctx.tabId, runId: ctx.runId })}`;
             if (pyCall?.approved) return null;

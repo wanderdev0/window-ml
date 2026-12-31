@@ -310,7 +310,7 @@ const unread = new Set<string>();   // state: plumbing — runs whose stored row
 const reading = new Map<string, number>();   // state: plumbing — runs whose storage read is in flight, and how many persists waited on it
 const unmerged = new Map<string, { rows: unknown[]; from: number }>();   // state: plumbing — the rows a read got, and the first the merge has not finished: a persist meanwhile keeps those from it on
 /** Where a run's finished task is announced to its surfaces (the run host's fan), set while the run's turn is live. */
-const sinks = new Map<string, (text: string, id: string, end: TaskEnd) => void>();   // state: plumbing — the run host's fan, for the live turn
+const sinks = new Map<string, (text: string, id: string, end: TaskEnd, image?: string) => void>();   // state: plumbing — the run host's fan, for the live turn
 defineState({
     id: "run.tasks", scope: "run", realm: "worker", audience: "model", lostOn: ["browser-restart"],
     exposedAs: "ml.current.tasks",
@@ -478,7 +478,7 @@ async function startTurnFor(runId: string, t: Task): Promise<void> {
  * @param runId the run
  * @param fan the run host's announcement to its surfaces
  */
-export function openTasks(runId: string, fan: (text: string, id: string, end: TaskEnd) => void): void {
+export function openTasks(runId: string, fan: (text: string, id: string, end: TaskEnd, image?: string) => void): void {
     sinks.set(runId, fan);
     const inbox = runInboxes.get(runId);
     if (!inbox) return;
@@ -1161,15 +1161,16 @@ function answered(t: Task, head: string, tail = "", text = t.text ?? "", cuts = 
  * @param runId the run
  * @param id the task
  * @param text the text the inbox carried
+ * @param image the picture the inbox carried beside it, so the surfaces are handed what the model was
  * @returns false when the model already read it, or a running cell did (an await answered between the queue and the drain): drop the item
  */
-export function taskDrained(runId: string, id: string, text: string): boolean {
+export function taskDrained(runId: string, id: string, text: string, image?: string): boolean {
     const t = tasks.get(runId)?.get(id);
     // A cell read it since it was queued: it goes back to the inbox only if that cell does not end `done`.
     if (!t || t.delivered || t.collectors?.size) return false;
     deliver(t);
     persist(runId);
-    sinks.get(runId)?.(text, id, { status: t.status, ms: (t.endedMs ?? Date.now()) - t.startedMs, code: t.code });
+    sinks.get(runId)?.(text, id, { status: t.status, ms: (t.endedMs ?? Date.now()) - t.startedMs, code: t.code }, image);
     recordRunLog(runId, { subsystem: "task", kind: "collected", reason: "inbox", detail: { id } });
     return true;
 }

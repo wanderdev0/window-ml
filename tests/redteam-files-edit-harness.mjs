@@ -1,28 +1,19 @@
 // redteam-files-edit-harness.mjs — the in-process worker behind the files-edit red-team rows (docs/spec/FILE_MANAGE.md,
 // "The `files-edit` consumer"): the policy store, the delete journal, the value store, an attached file's bytes and the
 // reader channel, on fake-indexeddb, with a chrome.storage mock whose journal write can be held open.
+// guards: a model's delete under attached/ is an ordinary policy consumer's call; every row reaches it through the real
+// worker code, never through a seam of its own.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { SessionStore, indexedDbBackend } from "../src/session/session-store.ts";
-import { RangedReader } from "../src/session/ranged-reader.ts";
-import { AgentFiles } from "../src/session/agent-files.ts";
-import { fsServer } from "../src/session/fs-serve.ts";
-import { fsCallFor } from "../src/sw/sw-fs-call.ts";
-import { isoServer } from "../src/sw/iso-channel.ts";
-import { mlFs } from "../src/ml/ml-fs.ts";
-import { fileId, cleanFileName } from "../src/pointers/file-pointer.ts";
-import { ValueStore } from "../src/pointers/value-store.ts";
-import { resolveHidden } from "../src/files-hide.ts";
-import { snapshotOf } from "./hide-snapshot.mjs";
 
 const { IDBFactory, IDBKeyRange } = createRequire(import.meta.url)("fake-indexeddb");
 globalThis.IDBKeyRange ??= IDBKeyRange;
 globalThis.indexedDB = new IDBFactory();
 
-/** The global `files-edit` row a hand-edited storage holds: the store must drop it on read. */
+/** A global `files-edit` row as storage may hold it, written by hand: a fresh read of the store keeps it. */
 export const GLOBAL_ROW = { id: "g-files-edit-1", consumer: "files-edit", effect: "allow", source: "(c) => true", label: "global allow", scope: "global", origin: "person", created: 1 };
 export const TOKEN = "0123456789abcdef0123456789abcdef";
-export const local = { ml_secret_registry: [], ml_policies_global: [structuredClone(GLOBAL_ROW)] };
+export const local = { ml_secret_registry: [], ml_policies_global: [] };
 export const session = { ml_sessions_browser_seen: true, ml_browser_token: TOKEN };
 export const fails = { journal: false, secrets: false };
 export const ctl = { journalGates: [], journalWrites: [], setSeen: null, secretsGate: null, secretsSeen: null };
@@ -54,6 +45,19 @@ globalThis.chrome = {
     storage: { local: area(local), session: area(session), sync: area(sync), onChanged: { addListener: (f) => listeners.push(f) } },
     runtime: { getManifest: () => ({ version: "1" }), getURL: (p) => `chrome-extension://x/${p}`, id: "x", sendMessage: async (m) => { sentMessages.push(m); return {}; } },
 };
+
+// Imported once the storage mock stands: the policy store reads storage on load.
+const { SessionStore, indexedDbBackend } = await import("../src/session/session-store.ts");
+const { RangedReader } = await import("../src/session/ranged-reader.ts");
+const { AgentFiles } = await import("../src/session/agent-files.ts");
+const { fsServer } = await import("../src/session/fs-serve.ts");
+const { fsCallFor } = await import("../src/sw/sw-fs-call.ts");
+const { isoServer } = await import("../src/sw/iso-channel.ts");
+const { mlFs } = await import("../src/ml/ml-fs.ts");
+const { fileId, cleanFileName } = await import("../src/pointers/file-pointer.ts");
+const { ValueStore } = await import("../src/pointers/value-store.ts");
+const { resolveHidden } = await import("../src/files-hide.ts");
+const { snapshotOf } = await import("./hide-snapshot.mjs");
 /** What a browser change looks like to the worker modules. */
 export const fireChange = (changes, areaName = "local") => { for (const f of listeners) f(changes, areaName); };
 /** Set the privacy switch as the person's toggle does, and tell the worker. */
@@ -114,18 +118,30 @@ export const listed = async (hash) => (await savedOrHeldFiles(hash)).map((f) => 
 export function grant(runId, effect = "allow", source = "(c) => true", label = "grant") {
     return P.addRunPolicy(runId, { consumer: "files-edit", effect, source, label, origin: "proposed" });
 }
-/** `deleteAttachedForRun`, refusing loudly when the seam is missing. */
-export async function del(runId, path, deleted = 0) {
+/** `deleteAttachedForRun`, refusing loudly when the seam is missing. No caller: code with no step to ask on. */
+export async function del(runId, path, deleted = 0, caller) {
     assert.equal(typeof manage.deleteAttachedForRun, "function", "seam S2: src/sw/sw-files-manage.ts exports deleteAttachedForRun(runId, path, call)");
-    return manage.deleteAttachedForRun(runId, path, { deleted });
+    return manage.deleteAttachedForRun(runId, path, { deleted, ...(caller ? { caller } : {}) });
 }
-export async function judge(runId, facts) {
-    assert.equal(typeof P.judgeFilesEdit, "function", "seam S1: src/sw/sw-policies.ts exports judgeFilesEdit(runId, facts)");
-    return P.judgeFilesEdit(runId, facts);
+/** The `files-edit` judgement of a delete over `facts`, through the one judge every consumer calls. */
+export function judge(runId, facts) {
+    assert.equal(typeof P.judgeCall, "function", "seam S1: src/sw/sw-policies.ts exports judgeCall(runId, consumer, facts)");
+    assert.equal(typeof P.filesEditFacts, "function", "seam S1: src/sw/sw-policies.ts exports filesEditFacts(facts)");
+    return P.judgeCall(runId, "files-edit", P.filesEditFacts(facts));
 }
-const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** The no-grant refusal's text: the quoted `/files/attached/…` path and the sentence. */
-export const NO_GRANT = (id, name, tail = "now; attached/ is otherwise read-only.") => new RegExp(`No grant allows delete on '/files/attached/${esc(id)}/${esc(name)}' ${esc(tail)}`);
+/** A fresh policy store reading storage as it is now. */
+let reloadN = 0;
+export async function reloadPolicies() {
+    const { resetStateRegistry } = await import("../src/state-registry.ts");
+    resetStateRegistry();
+    const R = await import(`../src/sw/sw-policies.ts?reload=fe${++reloadN}`);
+    await R.policiesReady;
+    return R;
+}
+/** The refusal's words for a delete that asks with no step to ask on, and the count when one is given. */
+export const needsPerson = (id, name, count = 0) => `Deleting '/files/attached/${id}/${name}' needs the person's approval, and this code has no step to ask on.${count > 0 ? withCount(count) : ""}`;
+/** The refusal's words for a delete a policy denies, naming the rule's label. */
+export const deniedBy = (id, name, label, count = 0) => `Deleting '/files/attached/${id}/${name}' is refused by a policy (${label}).${count > 0 ? withCount(count) : ""}`;
 /** Assert that `r` is a refusal (not `ok`), and return it. */
 export function refusal(r, what = "") {
     assert.ok(r && typeof r === "object", `expected a refusal, got ${JSON.stringify(r)} ${what}`);
@@ -134,7 +150,7 @@ export function refusal(r, what = "") {
     assert.equal(typeof r.message, "string", `refusal has a message: ${JSON.stringify(r)} ${what}`);
     return r;
 }
-export const opRefused = (op) => `${op} is not available under attached/; only a delete can be granted there.`;
+export const opRefusal = /^[a-z]+ is not available under attached\/; only deleting a file is\.$/;
 export const withCount = (n) => ` This call had already deleted ${n} attached file${n === 1 ? "" : "s"}.`;
 export const OK1 = { ok: { files: 1, folders: 0, hidden: 0 } };
 export const MISSING = /no such file|No such file|not found/i;

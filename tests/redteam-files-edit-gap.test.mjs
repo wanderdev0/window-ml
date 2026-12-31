@@ -1,4 +1,4 @@
-// redteam-files-edit-gap.test.mjs — rows 9–14 of the `files-edit` grant red team: the second judgement at the commit,
+// redteam-files-edit-gap.test.mjs — rows 9–14 of the `files-edit` red team: the second judgement at the commit,
 // between the call's judgement and the journal entry. The journal's write is held open by the harness while the test
 // moves time, removes the rule or changes a fact, then released so the committing task runs its own judgement.
 import test from "node:test";
@@ -53,7 +53,7 @@ test("RED TEAM (files-edit R9): a bound that passes between the call and the jou
         assert.equal(gateRes.threw, undefined, `no throw: ${gateRes.threw}`);
         const r = h.refusal(gateRes.v, "refused at the commit");
         assert.equal(r.fail, "forbidden");
-        assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
+        assert.ok(String(r.message).includes(h.needsPerson(f.id, f.name)), String(r.message));
         assert.deepEqual(await h.has(f), [true, true]);
         assert.ok((await h.listed(hash)).includes(f.id));
         assert.deepEqual(h.openFor(hash), [], "no journal entry for this session");
@@ -62,14 +62,14 @@ test("RED TEAM (files-edit R9): a bound that passes between the call and the jou
 
 // --- 10. Rule removed in the same gap -------------------------------------------------------------
 
-test("RED TEAM (files-edit R10): a grant removed between the call and the journal entry refuses the delete and keeps the bytes", T, async () => {
+test("RED TEAM (files-edit R10): a rule removed between the call and the journal entry refuses the delete and keeps the bytes", T, async () => {
     const { hash, f, path } = await setup();
     const g = h.grant(hash, "allow", "(c) => true", "all");
     const gateRes = await inGap(async () => { assert.equal(h.P.removePolicy(g.id), true); }, () => h.del(hash, path));
     assert.equal(gateRes.threw, undefined, `no throw: ${gateRes.threw}`);
     const r = h.refusal(gateRes.v);
     assert.equal(r.fail, "forbidden");
-    assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
+    assert.ok(String(r.message).includes(h.needsPerson(f.id, f.name)), String(r.message));
     assert.deepEqual(await h.has(f), [true, true]);
     assert.ok((await h.listed(hash)).includes(f.id));
     assert.deepEqual(h.openFor(hash), []);
@@ -90,7 +90,7 @@ test("RED TEAM (files-edit R11): a fact that changes between the call and the jo
             assert.equal(gateRes.threw, undefined, `no throw: ${gateRes.threw}`);
             const r = h.refusal(gateRes.v, "refused on the new lastRead");
             assert.equal(r.fail, "forbidden");
-            assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
+            assert.ok(String(r.message).includes(h.needsPerson(f.id, f.name)), String(r.message));
             assert.deepEqual(await h.has(f), [true, true]);
             assert.deepEqual(h.openFor(hash), []);
         }
@@ -107,7 +107,7 @@ test("RED TEAM (files-edit R11): a fact that changes between the call and the jo
             assert.equal(gateRes.threw, undefined, `no throw: ${gateRes.threw}`);
             const r = h.refusal(gateRes.v, "refused on the new referenced");
             assert.equal(r.fail, "forbidden");
-            assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
+            assert.ok(String(r.message).includes(h.needsPerson(f.id, f.name)), String(r.message));
             assert.deepEqual(await h.has(f), [true, true]);
             assert.deepEqual(h.openFor(hash), []);
         }
@@ -138,7 +138,7 @@ test("RED TEAM (files-edit R12): a cell that deletes several files gets both jud
         const second = await h.tryUnlink(over.ch, h.att(hash, b));
         assert.equal(second.ok, false);
         assert.equal(second.code, "EROFS");
-        assert.match(String(second.message), h.NO_GRANT(b.id, b.name, `now; attached/ is otherwise read-only.${h.withCount(1)}`));
+        assert.ok(String(second.message).includes(h.needsPerson(b.id, b.name, 1)), String(second.message));
         assert.deepEqual(await h.has(b), [true, true]);
         assert.deepEqual(await h.has(c), [true, true]);
         // A new call's refusal counts none of the previous call's deletes.
@@ -146,7 +146,7 @@ test("RED TEAM (files-edit R12): a cell that deletes several files gets both jud
         const fresh = await h.tryUnlink(over.ch, h.att(hash, c));
         assert.equal(fresh.ok, false);
         assert.equal(fresh.code, "EROFS");
-        assert.match(String(fresh.message), h.NO_GRANT(c.id, c.name));
+        assert.ok(String(fresh.message).includes(h.needsPerson(c.id, c.name)), String(fresh.message));
         assert.ok(!String(fresh.message).includes("had already deleted"), "a new call starts at zero");
     } finally { t.mock.timers.reset(); }
 });
@@ -167,7 +167,7 @@ test("RED TEAM (files-edit R13): ml.fs, the reader channel, a Python-side and a 
             const mod = await import("../src/sw/sw-fs-call.ts");
             assert.equal(typeof mod.withRefusalSaid, "function", "seam S4: src/sw/sw-fs-call.ts exports withRefusalSaid(result, said)");
             const said = fo.relay.refusalSaid();
-            assert.match(String(said), h.NO_GRANT(f.id, f.name));
+            assert.ok(String(said).includes(h.needsPerson(f.id, f.name)), String(said));
             const line = `The exec threw: Error: EROFS: read-only file system, rm '${h.ABS(hash, f)}'`;
             const once = mod.withRefusalSaid(line, said);
             assert.ok(once.includes(said), "the exec's result carries the refusal");
@@ -184,7 +184,7 @@ test("RED TEAM (files-edit R13): ml.fs, the reader channel, a Python-side and a 
             assert.equal(gateRes.threw, undefined);
             assert.equal(gateRes.v?.ok, false);
             assert.equal(gateRes.v?.code, "EROFS");
-            assert.match(String(gateRes.v?.message), h.NO_GRANT(f.id, f.name));
+            assert.ok(String(gateRes.v?.message).includes(h.needsPerson(f.id, f.name)), String(gateRes.v?.message));
             assert.deepEqual(await h.has(f), [true, true]);
             assert.deepEqual(h.openFor(hash), []);
         }
@@ -197,7 +197,7 @@ test("RED TEAM (files-edit R13): ml.fs, the reader channel, a Python-side and a 
             assert.equal(gateRes.threw, undefined, who);
             const r = h.refusal(gateRes.v, who);
             assert.equal(r.fail, "forbidden", who);
-            assert.match(String(r.message), h.NO_GRANT(f.id, f.name), who);
+            assert.ok(String(r.message).includes(h.needsPerson(f.id, f.name)), `${who}: ${r.message}`);
             assert.deepEqual(await h.has(f), [true, true], who);
             assert.deepEqual(h.openFor(hash), [], who);
         }
@@ -206,7 +206,7 @@ test("RED TEAM (files-edit R13): ml.fs, the reader channel, a Python-side and a 
 
 // --- 14. Clock set back between the two judgements ------------------------------------------------
 
-test("RED TEAM (files-edit R14): the second judgement reads the clock itself: a clock set back between the call and the journal entry refuses a grant that had begun", T, async (t) => {
+test("RED TEAM (files-edit R14): the second judgement reads the clock itself: a clock set back between the call and the journal entry refuses a rule that had begun", T, async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: PAST });
     try {
         const { hash, f, path } = await setup();
@@ -216,7 +216,7 @@ test("RED TEAM (files-edit R14): the second judgement reads the clock itself: a 
         assert.equal(gateRes.threw, undefined, `no throw: ${gateRes.threw}`);
         const r = h.refusal(gateRes.v, "refused on the second reading, not the first");
         assert.equal(r.fail, "forbidden");
-        assert.match(String(r.message), h.NO_GRANT(f.id, f.name));
+        assert.ok(String(r.message).includes(h.needsPerson(f.id, f.name)), String(r.message));
         assert.deepEqual(await h.has(f), [true, true]);
         assert.deepEqual(h.openFor(hash), []);
     } finally { t.mock.timers.reset(); }
