@@ -303,6 +303,10 @@ test("a function expression whose body reads, deletes or constructs its own name
 
 test("`for await` asks", () => asksFor("for await (const x of [1]) return x", /^`for await` is not supported$/));
 
+test("a getter, a setter or a method in an object asks", async () => {
+    for (const src of ["return ({ get a() { return 1 } }).a", "const o = { set a(v) {} }; return typeof o.a", "return ({ a() { return 1 } }).a()"]) await asksFor(src, /a method, a getter or a setter in an object is not supported/);
+});
+
 test("a read of `arguments` asks, whether or not a name of that spelling is bound", async () => {
     for (const src of ["let arguments = 1; return (function () { return arguments })()", "let arguments = 1; const f = function (a) { return arguments.length }; return f(1, 2)", "return (function () { return arguments[0] })(1)", "return (function () { return { arguments } })(1)"])
         await asksFor(src, /^'arguments' is not available/);
