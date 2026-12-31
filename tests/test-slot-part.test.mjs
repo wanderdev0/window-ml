@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { NEVER_LEAVES, TOO_LONG_FOR_PART, boxMark, partNames, partOnBox, partPlan, pushedBase, setBoxMark, sharedNever, PART_RUN_MAX_MS } from "../scripts/test-slot-part.mjs";
+import { NEVER_LEAVES, boxMark, partNames, partOnBox, partPlan, pushedBase, setBoxMark, sharedNever, PART_RUN_MAX_MS } from "../scripts/test-slot-part.mjs";
 import { CHANGE_MAX_BYTES, CHANGE_MAX_FILES, CHANGE_MAX_PACKED } from "../scripts/box-patch.mjs";
 import { attemptBoxJob, autoPartsEnabled, failedTitles } from "../scripts/test-slot-box.mjs";
 import { acquire, beforeLeaving, look, placePart, routeToBox, startTime, stayedWhy } from "../scripts/test-slot.mjs";
@@ -121,11 +121,13 @@ test("partPlan: each condition that keeps a run here, and a clean pushed commit 
     assert.equal(partPlan({ names: ["a.test.mjs"], cwd: c.main, table: TABLE, remoteHeads: () => assert.fail("the remote was asked") }).stays, NEVER_LEAVES);
 });
 
-test("partPlan: a file that may not end inside the box's limit keeps the run here, named or through its genre", (t) => {
-    const c = clone(t), long = TOO_LONG_FOR_PART[0], table = { ALL: ["a.test.mjs", ...TOO_LONG_FOR_PART], GENRES: { slow: { files: ["a.test.mjs", long] }, quick: { files: ["a.test.mjs"] } } };
-    for (const f of TOO_LONG_FOR_PART) assert.match(planned(c.main, [c.sha], ["a.test.mjs", f], table).stays, /may not end inside the box's limit/);
-    assert.ok(planned(c.main, [c.sha], ["slow"], table).stays.includes(long));
-    assert.equal(planned(c.main, [c.sha], ["quick"], table).only, "quick");
+test("partPlan: a slow file goes to the box like any other, named or through its genre", (t) => {
+    const slow = "redteam-python-callers.test.mjs", table = { ALL: ["a.test.mjs", slow], GENRES: { slow: { files: ["a.test.mjs", slow] } } };
+    const c = clone(t);
+    c.edit(c.main, slow.replace(".test.mjs", ""));
+    const sha = commit(c.main);
+    assert.deepEqual(planned(c.main, [sha], ["a.test.mjs", slow], table), { sha, only: `tests/a.test.mjs tests/${slow}`, change: null });
+    assert.deepEqual(planned(c.main, [sha], ["slow"], table), { sha, only: "slow", change: null });
 });
 
 test("partPlan with nothing set: tracked edits, new files under the four folders and commits that are not pushed go as one diff on the pushed ancestor", (t) => {
