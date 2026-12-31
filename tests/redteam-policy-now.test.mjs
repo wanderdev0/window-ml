@@ -316,11 +316,17 @@ test("row 6: no stored row, fact, extra argument, page or import sets the instan
     const j3 = P.judgeCall(run, "fetch", P.fetchFacts("https://a.example/x"));
     assert.equal(j3.decision, "allow");
     assert.equal(j3.now, BEFORE);
-    // A policy cannot reach Date at all, the worker's clock included.
-    const d = evalPolicy("(c) => Date.now() < 1", FACTS, "allow", { now: BEFORE });
-    assert.equal(d.decision, undefined);
-    assert.equal(d.readNow, undefined);
-    assert.match(d.broken ?? "", /'Date' is not available/);
+    // A policy reaches the judgement's instant and never the worker's clock: Date.now() and new Date() answer `now`.
+    assert.deepEqual(evalPolicy(`(c) => Date.now() >= Date.parse("${T}")`, FACTS, "allow", { now: AFTER }), { decision: "allow", readNow: true });
+    assert.deepEqual(evalPolicy(`(c) => new Date() >= new Date("${T}")`, FACTS, "allow", { now: AFTER }), { decision: "allow", readNow: true });
+    assert.deepEqual(evalPolicy("(c) => Date.now() < 1", FACTS, "allow", { now: BEFORE }), { decision: undefined, readNow: true });
+    // With no instant, every clock read is broken and marks no clock read.
+    for (const effect of EFFECTS) for (const src of ["(c) => Date.now() < 1", "(c) => new Date() < new Date(1)"]) {
+        const d = evalPolicy(src, FACTS, effect, {});
+        assert.equal(d.decision, undefined);
+        assert.equal(d.readNow, undefined);
+        assert.equal(typeof d.broken, "string");
+    }
     // An imported row's stray fields are dropped by the import; only its source (and the clock) survives.
     const up = upgradeSettings(parseSettings({ format: "wml-settings", v: 1, created: "x", apiKeyIncluded: false, sync: {}, local: { ml_policies_global: [
         { id: "imp-stray", scope: "global", consumer: "fetch", effect: "allow", source: `(c) => c.now < "${T}"`, label: "imp until", origin: "person", created: 1, now: AFTER, at: AFTER },
