@@ -2656,6 +2656,7 @@ test("the CLI lists the files of a change before it sends it, and refuses the fl
         const r = await part("--with-changes", "--with-untracked");
         assert.match(r.stderr, /sending the change of 2 file\(s\), \d+ bytes; nothing private may be in it:\n {2}file\.txt\n {2}new\.txt\n/);
         assert.equal(r.code, 4, "this box never says it applied the change");
+        assert.doesNotMatch(r.stdout + r.stderr, /^[+-](one|two|new)$|@@|diff --git/m, "no line of the change is printed");
         const sent = JSON.parse(JSON.parse(box.requests.find((x) => x.method === "POST").body).params);
         assert.deepEqual(Object.keys(sent).sort(), ["commit", "only", "patchBr", "patchSha256"]);
         assert.match(brotliDecompressSync(Buffer.from(sent.patchBr, "base64")).toString(), /\+two[^]*\+new/);
@@ -2683,6 +2684,23 @@ test("the CLI refuses every --box run where testslot.box is never, before it rea
         assert.equal(fs.existsSync(path.join(slot, "queue")), false, "and nothing runs on the laptop instead");
         gitIn(g.repo, ["config", "--unset-all", "testslot.box"]);
         assert.match((await cli("part", "--with-changes", "--with-untracked", "--", "core")).stderr, /sending the change of 2 file\(s\)/, "the same tree without the mark");
+    } finally { await box.close(); g.cleanup(); }
+});
+
+test("the CLI refuses every --box run of a copy below the queue's version floor, and nothing is asked of the box", async () => {
+    // guards: scripts/test-slot.mjs --box (floorRefusal)
+    const g = makeGitRepo(), box = await partBox("succeeded"), slot = TMP(), floor = SCRIPT_VERSION + 1;
+    const cli = (...args) => runCli(["run", "--commit", g.head, "--box", ...args], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
+    try {
+        fs.writeFileSync(path.join(slot, "script-version"), `${floor}\n`);
+        for (const job of [["unit", "--", "npm", "test"], ["build", "--", "npm", "run", "build"], ["e2e", "--shard", "1"], ["part", "--", "core"], ["part", "--with-changes", "--", "core"]]) {
+            const r = await cli(...job);
+            assert.deepEqual([r.code, r.stderr.trim()], [2, `test-slot.mjs: refused: ${versionRefusal(floor)}`], job.join(" "));
+        }
+        assert.equal(box.requests.length, 0);
+        fs.writeFileSync(path.join(slot, "script-version"), `${SCRIPT_VERSION}\n`);
+        await cli("part", "--", "core");
+        assert.ok(box.requests.length > 0, "at the floor it is sent");
     } finally { await box.close(); g.cleanup(); }
 });
 
