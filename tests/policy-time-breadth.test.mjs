@@ -156,13 +156,16 @@ test("the setting rule known to cost more than the budget at the limit is counte
     assert.ok(steps > SETTING_MEASURE_STEPS && steps < 1_420_000, `the measure's cost changed: ${steps} steps`);
 });
 
-test("at the budget's edge: a step under what a rule's later times cost, it is counted now only; a step over, at every time", () => {
-    // The time is read on every value, so the later time doubles the cost: a budget a little under it holds one time and not two.
+test("at the budget's edge: with exactly what a rule's later times cost, it is counted now only; with one step more, at every time", (t) => {
+    // The time is read on every value, so the later time doubles the cost. A budget with nothing left is a budget used up.
     const deps = { config: DEFAULT_CONFIG, models: null };
     const p = prop(`(c) => c.now >= "${T}" && c.key === "theme"`, { consumer: "setting" });
-    const cost = () => { const b = { left: 1e9 }; measureSettingBreadth(p, deps, [], b, NOW); return 1e9 - b.left; };
-    const costs = Array.from({ length: 5 }, cost), low = Math.min(...costs) * 0.95, high = Math.max(...costs) * 1.05;
-    const under = measureSettingRows([p], deps, [], Math.floor(low), NOW), over = measureSettingRows([p], deps, [], Math.ceil(high), NOW);
+    // The values a setting is tried with are drawn at random and change the cost: fixed here, so the edge is one exact step.
+    t.mock.method(crypto, "getRandomValues", (a) => a.map((_, i) => { a[i] = 7919 * (i + 1); return a[i]; }));
+    const b = { left: 1e9 };
+    measureSettingBreadth(p, deps, [], b, NOW);
+    const cost = 1e9 - b.left;
+    const under = measureSettingRows([p], deps, [], cost, NOW), over = measureSettingRows([p], deps, [], cost + 1, NOW);
     assert.deepEqual([over.measures[0].unmeasured, over.measures[0].later], [undefined, [T]]);
     // Its time alone fits in less, so it is shown with the fixed line: no error, and no count of a part.
     assert.equal(under.error, undefined);
