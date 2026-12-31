@@ -523,14 +523,25 @@ export class ChatStore {
         if (this.feeds.get(key) === feed && !this.holding.has(key)) this.setEmpty(key, !sessionMap.has(key));
     }
 
-    /** Ask the runtime for a session's first event and put it before what is held. Nothing changes where it is not the
-     *  first event of this history that comes back, or where a page brought it meanwhile. */
-    private async askStart(key: SessionKey): Promise<void> {
+    /** The request for a session's first event, while one is out. */
+    private readonly asking = new Map<SessionKey, Promise<void>>();   // state: plumbing — one request, gone when it answers
+
+    /** Ask the runtime for a session's first event and put it before what is held: once when a history has arrived without
+     *  it, once more with each page a reader asks for while nothing is drawn, and never two at a time. */
+    private askStart(key: SessionKey): Promise<void> {
+        let out = this.asking.get(key);
+        if (!out) this.asking.set(key, out = this.fetchStart(key).finally(() => { if (this.asking.get(key) === out) this.asking.delete(key); }));
+        return out;
+    }
+
+    /** {@link askStart}'s request. Nothing changes where it is not the first event of this session's history that comes back, or
+     *  where a page brought it meanwhile. */
+    private async fetchStart(key: SessionKey): Promise<void> {
         const feed = this.feeds.get(key), id = parseSessionKey(key);
         if (!feed || !id) return;
         const epoch = feed.currentEpoch;
         const r = await this.send({ type: "session.backfill", session: id, before: 1, limit: 1 }, { quiet: true });
-        if (!r.ok || r.data.epoch !== epoch || r.data.from !== 0) return;
+        if (!r.ok || r.data.session?.hash !== id.hash || r.data.epoch !== epoch || r.data.from !== 0) return;
         const event = r.data.events[0];
         if (event?.session?.hash !== id.hash || this.feeds.get(key) !== feed || feed.currentEpoch !== epoch || this.holding.has(key)) return;
         const held = this.applied.get(key);

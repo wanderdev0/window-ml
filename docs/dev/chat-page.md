@@ -202,7 +202,8 @@ it before its steps puts it in the wrong place). A held event before the tail is
 short ring: a page that covers its `pos` replaces it, and one that does not reach it leaves it first. A page from another epoch is discarded. When the subscription
 brought no start at all, the store asks for that one event (`before: 1, limit: 1`) and puts it first, so the tail is drawn
 at once and the rest is paged as the reader scrolls. Only a runtime whose history does not reach the start is paged back
-for it, at most `AUTO_PAGES` times. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
+for it, at most `AUTO_PAGES` times. The one-event request goes out once when a history has arrived without its start, and
+once more with each page the reader asks for while nothing is drawn; never two at a time. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
 
 Timestamps are moved onto this client's clock (`ts - clockOffsetMs`) on the way in, for `ts` only.
 
@@ -228,7 +229,9 @@ A subscription that HEARS something but forms no session is a different case: it
 shared reducer built nothing from it, as when a run's first `chat` event never reached its runtime's index and all it
 holds is a `chat-result` with no turn to put it in. That session is in `ChatStore.empty`, and the pane says "This
 session's start was not recorded, so there is nothing to show." instead of "Loading…" with no end. An event that forms
-the session takes it out again, and so do a reset and the session going.
+the session takes it out again, and so do a reset and the session going. While older events are known to exist
+(`earlier.more`) nothing has been lost, so the pane does not say so: the edge above the transcript is all it shows, which
+is loading them or says why it could not, with "Try again".
 
 ## Rendering by capability and grant
 

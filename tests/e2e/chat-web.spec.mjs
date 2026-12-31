@@ -838,6 +838,29 @@ test("a reader who scrolls on while an older page loads is not put back where th
     await page.close();
 });
 
+test("a long session whose first event did not arrive is drawn from its newest events, and stays drawn as older ones load", async () => {
+    const { page, errors } = await openLongRun(100, true);
+    const transcript = page.locator(".chat-transcript");
+    // Every frame from here on: how many messages are drawn. Messages in between are not lost sight of for one.
+    await transcript.evaluate((el) => {
+        globalThis.__fewest = Infinity;
+        const look = () => { globalThis.__fewest = Math.min(globalThis.__fewest, el.querySelectorAll(".utext").length); requestAnimationFrame(look); };
+        look();
+    });
+    const drawn = await page.locator(".chat-transcript .utext").count();
+    await transcript.hover();
+    // The window draws what is held first, then pages are asked for: keep scrolling until several have landed.
+    await page.waitForFunction((n) => {
+        const el = document.querySelector(".chat-transcript");
+        el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -100 }));
+        el.scrollTop -= 100;
+        return el.querySelectorAll(".utext").length > n;
+    }, drawn + 60, { polling: "raf" });
+    expect(await page.evaluate(() => globalThis.__fewest)).toBeGreaterThanOrEqual(drawn);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("the tab list ends inside the window however short it is, and scrolls instead", async () => {
     for (const height of [360, 460, 700]) {
         const { page, errors } = await open({ width: 1000, height });

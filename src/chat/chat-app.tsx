@@ -616,6 +616,8 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                     {s && ready ? <HistoryPaint.Provider value={firstPaint}><DetailView hash={sessionKey} /></HistoryPaint.Provider>
                         : s ? <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />
                         : !summary && !rt ? <div class="empty">Session not found.</div>
+                        // Older events exist, so what is missing is not lost: the edge above says it is loading them, or why it could not.
+                        : store.empty.value.has(sessionKey) && partial === "more" ? null
                         : store.empty.value.has(sessionKey) ? <div class="empty">This session's start was not recorded, so there is nothing to show.</div>
                             : <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />}
                 </div>

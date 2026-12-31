@@ -322,6 +322,11 @@ for (const [name, ring, drawn] of [["the newest events and not the start", 5, 5]
         assert.equal(s?.task, "t");
         assert.equal((s.steps ?? []).length, drawn);
         assert.equal(store.empty.value.has(K), false);
+        // Left and opened again: the session is held, and nothing more is asked for.
+        store.close();
+        store.open(K);
+        await flush(12);
+        assert.equal(asked.length, 1, "once for the history, not once for each subscription");
         assert.deepEqual(store.earlier.value.get(K), { from: total - ring, more: true, truncated: false, loading: false }, "the rest is still to page");
 
         while (store.earlier.value.get(K).more) await store.loadEarlier(K);
@@ -345,6 +350,20 @@ test("store: a runtime that cannot give the start is paged back on its own until
     store.dispose();
 });
 
+test("store: a runtime that never answers is asked for the start once, however often the reader asks for older events", async () => {
+    const K = "laptop:bbbb0001";
+    const { fake, store } = pagedWorld(400, 5);
+    fake.ringDropsStart = true;
+    let asked = 0;
+    const send = fake.send.bind(fake);
+    fake.send = (c, opts) => c.type === "session.backfill" && c.limit === 1 ? (asked++, new Promise(() => {})) : send(c, opts);
+    store.open(K);
+    await flush(12);
+    for (let i = 0; i < 3; i++) { void store.loadEarlier(K); await flush(12); }
+    assert.equal(asked, 1, "never two at a time");
+    store.dispose();
+});
+
 test("store: a runtime that was asleep when the session opened gives the start with the page the reader asks for again", async () => {
     const K = "laptop:bbbb0001";
     const { fake, store } = pagedWorld(400, 5);
@@ -363,9 +382,9 @@ test("store: a runtime that was asleep when the session opened gives the start w
     store.dispose();
 });
 
-test("store: a start from another history, or one that is not the first event, is not put before what is held", async () => {
+test("store: a start from another history or another session, or one that is not the first event, is not put before what is held", async () => {
     const K = "laptop:bbbb0001";
-    for (const answer of [{ epoch: "another", from: 0 }, { from: 7 }]) {
+    for (const answer of [{ epoch: "another" }, { from: 7 }, { session: { runtime: "laptop", hash: "cccc0001" } }, { events: [agentStart("cccc0001")] }]) {
         const { fake, store } = pagedWorld(400, 5);
         fake.ringDropsStart = true;
         fake.handlers["session.backfill"] = (c) => c.limit === 1
