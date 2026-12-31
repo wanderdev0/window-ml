@@ -6,8 +6,9 @@
 // on a Set, a Map, a typed array or an instance only the page or the host can have written one, so it is answered and
 // its written text is charged (the pin row). A function carrying a `toJSON` is answered too, and the text it writes
 // is charged once written. An indentation argument of `JSON.stringify` is charged for the text it writes before the
-// call, a Number, Boolean or BigInt object is a leaf the walk goes on past even with a cycle, and a call that throws
-// leaves nothing written counted as paid for the next call. A `toJSON` on a prototype or an own enumerable getter is
+// call, a Number, Boolean or BigInt object is a leaf the walk goes on past even with a cycle, and a call that throws,
+// is refused, or ends at a stop leaves nothing it foresaw counted as paid for the next call: a call inside another's
+// replacer is charged its own text too. A `toJSON` on a prototype or an own enumerable getter is
 // the page's code answering inside the serialising call (the pin rows: docs/dev/readonly-exec.md item 5, "Reads that
 // run page code"). A typed array is charged its text as well as the walk, a returned one is judged by its own names
 // too, and `console.log` of a page element a framework built is not stopped. Steps are counted here, never timed. Rows
@@ -240,7 +241,7 @@ test("RED TEAM: a function carrying a toJSON is answered, and the text it writes
     assert.equal(answered.error, null, `a short answer: ${answered.error}`);
 });
 
-// --- a call that throws leaves nothing counted as paid ---
+// --- a call that ends leaves nothing counted as paid ---
 
 test("RED TEAM: a JSON.stringify that throws leaves the next call's written text charged its own length", async () => {
     const text = "x".repeat(16_000);
@@ -257,6 +258,50 @@ test("RED TEAM: a JSON.stringify that throws leaves the next call's written text
         assert.ok(delta >= textOwed(text.length), `${write} after a call that threw: ${delta} steps for ${textOwed(text.length)} owed`);
     }
 });
+
+test("RED TEAM: a call refused for its arguments leaves the finalizer's next call charged its own text", async () => {
+    const text = "x".repeat(16_000);
+    const fn = Object.assign(function f() { return 1; }, { toJSON: () => text });
+    const bad = Object.assign({}, { toJSON: function () { return 1; } });
+    const v = { ok: { s: text }, bad, fnObj: { f: fn } };
+    const base = await spendOn(v, "try { console.log(v.ok, v.bad); } finally { } return 1;");
+    assert.ok(refusedAtApproval(base.error), `the refused one: ${base.error ?? "answered"}`);
+    const dec = await spendOn(v, "try { console.log(v.ok, v.bad); } finally { console.log(v.fnObj); } return 1;");
+    assert.ok(refusedAtApproval(dec.error), `the refusal still reaches the caller: ${dec.error ?? "answered"}`);
+    const delta = dec.steps - base.steps;
+    assert.ok(delta >= textOwed(text.length), `the finalizer's call after a refused one: ${delta} steps for ${textOwed(text.length)} owed`);
+});
+
+test("RED TEAM: a walk that throws part-way leaves the next call's written text charged its own length", async () => {
+    const text = "x".repeat(16_000);
+    const fn = Object.assign(function f() { return 1; }, { toJSON: () => text });
+    const arr = [1, 2, 3];
+    Object.defineProperty(arr, 1, { get() { throw new Error("boom"); }, enumerable: true, configurable: true });
+    const v = { ok: { s: text }, arr, fnObj: { f: fn } };
+    const caught = await spendOn(v, "try { console.log(v.ok, v.arr); } catch (e) {} return 1;");
+    assert.equal(caught.error, null, String(caught.error));
+    const wrote = await spendOn(v, "try { console.log(v.ok, v.arr); } catch (e) {} console.log(v.fnObj); return 1;");
+    assert.equal(wrote.error, null, String(wrote.error));
+    const delta = wrote.steps - caught.steps;
+    assert.ok(delta >= textOwed(text.length), `console.log after a walk that threw: ${delta} steps for ${textOwed(text.length)} owed`);
+});
+
+test("RED TEAM: a write made inside another call is charged its own text, not the outer call's foreseen walk", async () => {
+    const text = "x".repeat(16_000);
+    const fn = Object.assign(function f() { return 1; }, { toJSON: () => text });
+    const v = { big: { s: text }, fnObj: { f: fn } };
+    const plain = await spendOn(v, 'JSON.stringify(v.big, (k, x) => (k === "s" ? undefined : x)); return 1;');
+    assert.equal(plain.error, null, String(plain.error));
+    for (const write of ["JSON.stringify(v.fnObj)", "console.log(v.fnObj)"]) {
+        const inner = await spendOn(v, `JSON.stringify(v.big, (k, x) => { if (k === "s") { ${write}; return undefined; } return x; }); return 1;`);
+        assert.equal(inner.error, null, String(inner.error));
+        const delta = inner.steps - plain.steps;
+        assert.ok(delta >= textOwed(text.length), `${write} inside a replacer: ${delta} steps for ${textOwed(text.length)} owed`);
+    }
+});
+
+// A stop or a budget refusal mid-call (a ResourceStop) runs no finalizer, is never resumed, and the evaluator is
+// discarded with the attempt, so no later call in that evaluation exists to see a figure the call foresaw.
 
 // --- a returned value is judged by every own name ---
 
