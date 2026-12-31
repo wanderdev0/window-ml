@@ -5,8 +5,8 @@
 // the member after it. An array or a plain object carrying its own callable `toJSON` is refused, written or returned;
 // on a Set, a Map, a typed array or an instance only the page or the host can have written one, so it is answered and
 // its written text is charged (the pin row). A function carrying a `toJSON` is answered too, and the text it writes
-// is charged once written. An indentation argument of `JSON.stringify` is charged for the text it writes before the
-// call, a Number, Boolean or BigInt object is a leaf the walk goes on past even with a cycle, and a call that throws,
+// is charged once written. An indentation argument of `JSON.stringify` and an object's own key names are charged for
+// the text they write before the call, a Number, Boolean or BigInt object is a leaf the walk goes on past even with a cycle, and a call that throws,
 // is refused, or ends at a stop leaves nothing it foresaw counted as paid for the next call: a call inside another's
 // replacer is charged its own text too. A `toJSON` on a prototype or an own enumerable getter is
 // the page's code answering inside the serialising call (the pin rows: docs/dev/readonly-exec.md item 5, "Reads that
@@ -198,6 +198,36 @@ test("RED TEAM: JSON.stringify with an indentation is charged for the text it wr
     const r = await spendOn({ n: nested, t: thrower }, "try { JSON.stringify([v.n, v.t], null, 10); } catch (e) {} return 1;");
     assert.equal(r.error, null, String(r.error));
     assert.ok(r.steps >= owed, `a call that throws at its end: ${r.steps} steps for ${owed} owed`);
+});
+
+// --- an object's own key names are written text too ---
+
+test("RED TEAM: a key name written as JSON is charged before the call, so a call that throws at its end has paid for it", async () => {
+    const key = "k".repeat(64_000);
+    const kinds = {
+        plain: () => ({ [key]: 1 }),
+        nested: () => ({ a: { b: { [key]: 1 } } }),
+        set: () => Object.assign(new Set([1]), { [key]: 1 }),
+        map: () => Object.assign(new Map([[1, 2]]), { [key]: 1 }),
+        instance: () => Object.assign(new Held(1), { [key]: 1 }),
+    };
+    for (const [kind, make] of Object.entries(kinds)) {
+        const o = make();
+        const owed = textOwed(JSON.stringify(o).length);
+        const r = await charged(o, "JSON.stringify(v)");
+        assert.equal(r.error, null, `${kind}: ${r.error}`);
+        assert.ok(r.steps >= owed, `${kind}: ${r.steps} steps for a key name of ${owed} owed`);
+    }
+    const list = Array.from({ length: 10 }, () => ({ [key]: 1 }));
+    const owed = textOwed(JSON.stringify(list).length);
+    const thrower = Object.assign(function t() {}, { toJSON() { throw new Error("boom"); } });
+    for (const [name, v] of [["a BigInt at the end", [...list, 1n]], ["a throwing toJSON at the end", [...list, thrower]]]) {
+        for (const op of ["JSON.stringify(v.v)", "console.log(v.v)"]) {
+            const r = await spendOn({ v }, `try { ${op}; } catch (e) {} return 1;`);
+            assert.equal(r.error, null, `${name}, ${op}: ${r.error}`);
+            assert.ok(r.steps >= owed, `${name}, ${op}: ${r.steps} steps for key names of ${owed} owed`);
+        }
+    }
 });
 
 // --- a Number, Boolean or BigInt object is a leaf to the walk ---
