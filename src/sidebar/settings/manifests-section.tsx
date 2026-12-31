@@ -10,6 +10,7 @@ import type { StoredManifest } from "../../shell/stored-manifests";
 import { cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
+import { Disclosure } from "../disclosure";
 import { JsonNode, jtOpenSet } from "../transcript/json-tree";
 import { saysMade } from "../made";
 import { RowHead, WarnCard } from "./settings-row";
@@ -67,9 +68,9 @@ export function evidenceOf(s: Pick<StoredManifest, "manifest" | "origin" | "evid
         : s.evidence ? { tone: "allow" as const, line: `Evidence: ${s.evidence.calls} call${s.evidence.calls === 1 ? "" : "s"} re-run under the sandbox with writes refused; none changed a file it names (${when(s.evidence.at)}).` }
         : s.evidenceFailure ? { tone: "deny" as const, line: `Evidence failed on ${s.evidenceFailure.argv.join(" ")}: ${s.evidenceFailure.why} (${when(s.evidenceFailure.at)}).` }
         : { tone: "ask" as const, line: "No evidence: no call of it was re-run." };
-    if (s.manifest.entrypoint) return { label: "under the sandbox only", tone: ev?.tone === "deny" ? "deny" : "ask", detail: [ev?.line, SCRIPT_SANDBOX_ONLY].filter(Boolean).join(" ") };
-    if (!ev || ev.tone === "allow") return { label: "with or without the sandbox", tone: "allow", ...(ev ? { detail: ev.line } : {}) };
-    return { label: "under the sandbox only", tone: ev.tone, detail: ev.line };
+    if (s.manifest.entrypoint) return { label: "Applies under the sandbox only", tone: ev?.tone === "deny" ? "deny" : "ask", detail: [ev?.line, SCRIPT_SANDBOX_ONLY].filter(Boolean).join(" ") };
+    if (!ev || ev.tone === "allow") return { label: "Applies with or without the sandbox", tone: "allow", ...(ev ? { detail: ev.line } : {}) };
+    return { label: "Applies under the sandbox only", tone: ev.tone, detail: ev.line };
 }
 
 /**
@@ -147,7 +148,10 @@ export function ManifestsSectionBody({ roots, initial }: { roots: readonly strin
     const rows = (list: StoredManifest[]) => list.map((s) => <ManifestRow key={s.id} entry={s} onRemove={() => { void send({ op: "remove", id: s.id }); }} />);
     return (
         <>
-            <div class="set-note">A program manifest says what a program's calls do (which arguments are paths, what it reads or writes), so a call it describes can go without asking you when a policy allows it. Without one, every call asks. Each is <b>pinned</b> to the program file the process host found when it was added: a different file at that path, or a changed script, describes nothing. One the model proposed describes calls only under the OS sandbox, where its claims are enforced, until its evidence run passes.</div>
+            <div class="set-note">A program manifest says what a program's calls do (which arguments are paths, what it reads or writes), so a call it describes can go without asking you when a policy allows it.</div>
+            <Disclosure label="Details">
+                <div class="set-note">Without one, every call asks. Each is <b>pinned</b> to the program file the process host found when it was added: a different file at that path, or a changed script, describes nothing. One the model proposed describes calls only under the OS sandbox, where its claims are enforced, until its evidence run passes.</div>
+            </Disclosure>
             {err ? <div class="set-err man-err">{err}</div> : null}
             {note ? <div class="set-hint man-note">{note}</div> : null}
             <div class="set-hint">Shipped with the extension, not replaceable here: {view.shipped.join(", ")}.</div>
@@ -161,11 +165,13 @@ export function ManifestsSectionBody({ roots, initial }: { roots: readonly strin
             ))}
             <div class="pol-add man-add">
                 <div class="set-hint">Add one. The process host resolves the program now (nothing runs) and pins it; a program inside a workspace folder, and any script, is kept for that workspace.</div>
-                <select aria-label="Where the new manifest applies" value={scope} onChange={(e: any) => setScope(e.target.value)}>
+                <label class="perm-label" for="man-add-scope">Applies to</label>
+                <select id="man-add-scope" value={scope} onChange={(e: any) => setScope(e.target.value)}>
                     <option value="global">every workspace</option>
                     {roots.map((r) => <option key={r} value={r}>{r}</option>)}
                 </select>
-                <textarea class="pol-source-input man-source" aria-label="New manifest (JSON)" rows={8} spellcheck={false} value={text} onInput={(e: any) => setText(e.target.value)} />
+                <label class="perm-label" for="man-add-json">Manifest (JSON)</label>
+                <textarea id="man-add-json" class="pol-source-input man-source" rows={8} spellcheck={false} value={text} onInput={(e: any) => setText(e.target.value)} />
                 <button class="test-btn" onClick={add}>Add</button>
             </div>
         </>

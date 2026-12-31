@@ -76,10 +76,24 @@ export const PY_PACKAGE_LOADS: string[] = PY_PACKAGES.filter(p => !p.lazy).map(p
  * the jsdelivr CDN; once that fetch hung a suite for 40 minutes. Pinned to `indexURL`, the retry reads the same
  * missing file and the package fails at once. In the extension the value is Pyodide's own default.
  *
+ * The hash seed is passed here because CPython reads it once, as it starts; {@link pinEnvironment} then takes it out of
+ * what a cell can print.
+ *
  * @param indexURL The directory holding `pyodide.mjs`, its lock file and the wheels.
+ * @param seed The hash seed: a new one for a fresh start ({@link drawHashSeed}).
  */
-export function pyodideLoadOptions(indexURL: string): { indexURL: string; packageBaseUrl: string } {
-    return { indexURL, packageBaseUrl: indexURL };
+export function pyodideLoadOptions(indexURL: string, seed: number = drawHashSeed()): { indexURL: string; packageBaseUrl: string; env: Record<string, string> } {
+    return { indexURL, packageBaseUrl: indexURL, env: { PYTHONHASHSEED: String(seed) } };
+}
+
+/**
+ * A hash seed for one fresh start, 1 to 2^32-1 (0 would turn CPython's hash randomisation off). Drawn for each start and
+ * never a constant: with a seed known in advance, a page whose text a cell puts in a dict can prepare keys that all
+ * collide. A known seed is what makes a start's memory layout repeatable (docs/spec/PYTHON_SNAPSHOT.md, Conditions 9, 10).
+ */
+export function drawHashSeed(): number {
+    const [n] = crypto.getRandomValues(new Uint32Array(1));
+    return n || drawHashSeed();
 }
 
 /** The environment every interpreter starts with, and all of it ({@link pinEnvironment}): a cell inside the dialect
@@ -114,13 +128,44 @@ export const PY_LAZY_LOADS: string[] = PY_PACKAGES.filter(p => p.lazy).map(p => 
 export const PY_STARTUP_PREPARE: string = PY_PACKAGES.filter(p => !p.lazy && p.prepare).map(p => p.prepare).join("\n");
 
 /**
+ * The order to load packages in one at a time: each after everything it depends on, none twice.
+ * @param packages the lock file's packages, by normalised name
+ * @param names the packages wanted, in order
+ * @returns the names with their dependencies, lower-cased as the lock file keys them; one it does not list is kept as it
+ *   is, so that loading it reports the failure
+ */
+export function loadOrder(packages: Readonly<Record<string, { depends?: readonly string[] }>>, names: readonly string[]): string[] {
+    const order = new Set<string>(), seen = new Set<string>();
+    const visit = (name: string): void => {
+        const key = name.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        if (Object.hasOwn(packages, key)) for (const d of packages[key].depends ?? []) visit(d);
+        order.add(key);
+    };
+    names.forEach(visit);
+    return [...order];
+}
+
+/**
+ * Load packages one call each, dependencies first. One call for several installs them at the same time, and where each
+ * library lands in memory then differs from start to start (docs/spec/PYTHON_SNAPSHOT.md, Conditions 9). A package that
+ * fails to load is reported by Pyodide and the rest still load, as with one call.
+ * @param py the interpreter
+ * @param names the packages wanted
+ */
+export async function loadInOrder(py: any, names: readonly string[]): Promise<void> {
+    for (const name of loadOrder(py._api.lockfile.packages, names)) await py.loadPackage(name);
+}
+
+/**
  * Load and prepare the start-up packages, as the worker does at boot. A test interpreter calls this too: what a package
  * is stored as depends on which others are loaded (with pyarrow there, pandas keeps text in its arrays).
  * @param py the interpreter
  * @param placed what the worker does between the two: the packages are on disk, nothing has been imported from them
  */
 export async function startPackages(py: any, placed: () => void | Promise<void> = () => {}): Promise<void> {
-    await py.loadPackage(PY_PACKAGE_LOADS);
+    await loadInOrder(py, PY_PACKAGE_LOADS);
     await placed();
     if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
 }

@@ -67,7 +67,7 @@ test("the person's entry and a proposed one whose evidence passed describe calls
     const host = await show();
     assert.deepEqual(sent.map((m) => [m.type, m.payload]), [["MANIFESTS", {}]], "it reads the store once on open");
     const mine = row(host, "man-1");
-    assert.match(mine.textContent, /with or without the sandbox/);
+    assert.match(mine.textContent, /Applies with or without the sandbox/);
     assert.match(mine.textContent, /yours/);
     assert.match(mine.textContent, /pinned to \/opt\/bin\/mytool \(fingerprint 1:2:3:4\)/);
     assert.doesNotMatch(mine.textContent, /Evidence/);
@@ -81,7 +81,7 @@ test("a proposed entry whose evidence failed, or that has none, says it describe
     const host = await show();
     const failed = row(host, "man-3");
     assert.ok(failed.querySelector(".pol-effect.pol-deny"));
-    assert.match(failed.textContent, /under the sandbox only/);
+    assert.match(failed.textContent, /Applies under the sandbox only/);
     assert.match(failed.querySelector(".pol-broken").textContent, /Evidence failed on touch b\.txt: it exited 1, not one of 0/);
     const none = row(host, "man-4");
     assert.ok(none.querySelector(".pol-effect.pol-ask"));
@@ -94,7 +94,7 @@ test("a proposed entry whose evidence failed, or that has none, says it describe
 
 test("evidenceOf branches on kind, origin and evidence: a program the person added reads as unsandboxed, a script never does", () => {
     const BIN = PERSON.manifest, SCR = SCRIPT.manifest;
-    const ANYWHERE = "with or without the sandbox", SANDBOX = "under the sandbox only";
+    const ANYWHERE = "Applies with or without the sandbox", SANDBOX = "Applies under the sandbox only";
     const cases = [
         [{ manifest: BIN, origin: "person" }, "allow", ANYWHERE],
         [{ manifest: BIN, origin: "person", evidenceFailure: FAILED.evidenceFailure }, "allow", ANYWHERE],

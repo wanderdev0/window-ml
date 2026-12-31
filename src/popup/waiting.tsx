@@ -138,7 +138,7 @@ function RequestItem({ r, moves }: { r: WaitingRequest; moves: number }) {
                     : allowed
                         ? <><button type="button" class="pm-btn" disabled={held} onClick={() => void decide(r, { kind: "access", answer: "agents" })}>Let it start agents</button>{deny}</>
                         : <>
-                            <button type="button" class="pm-btn" disabled={held} {...cursorTipOn("Allowed until the browser restarts")} onClick={allow("session")}>Allow this session</button>
+                            <button type="button" class="pm-btn" disabled={held} onClick={allow("session")}>Allow until browser restarts</button>
                             <button type="button" class="pm-btn" disabled={held} onClick={allow("always")}>Always allow</button>
                             {deny}
                         </>}
