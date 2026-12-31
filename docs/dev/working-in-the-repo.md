@@ -420,7 +420,8 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   per-file weights in `tests/test-shard-weights.json`, and a file not listed there takes its `default`, so a new
   file lands in exactly one shard with no edit. Each CI shard uploads `unit-times-<k>` (leaf tests only,
   `{file, name, ms}`, repo-relative) and `node scripts/test-shards.mjs build <unit-times-*.jsonl>` rewrites the
-  weights from those files (`list 1/3` prints a shard's files).
+  weights from those files (`list 1/3` prints a shard's files). Shard 1's job has more steps than the others, so it
+  starts with their time on its total (`SHARD_EXTRA_MS`): measure it again when a step moves in or out of that job.
   Still run the full `npm test` before you commit; CI runs everything regardless.
 - **Test timings: the runner warns, it never fails.** `scripts/test.mjs` runs a second reporter beside the spec one
   (`scripts/test-times-reporter.mjs`; the console output is unchanged) and, once the run is over, prints ONE block at
