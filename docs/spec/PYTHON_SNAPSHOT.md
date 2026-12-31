@@ -134,7 +134,7 @@ together, so one delete removes all of it and one MAC covers all of it.
 | Files row, stale | the row's kind column reads `no longer usable with this version, will be removed` |
 | Delete confirmation | `Delete the saved Python state (55 MB)? The session's variables are gone the next time it starts Python. Your files are not affected. It may be saved again while the setting is on.` |
 | After an eviction for space | `Python state: removed on 3 Jan to free space` |
-| Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `too large`, `not enough memory`, `turned off in Settings` |
+| Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `too large`, `not enough memory`, `turned off in Settings`, `this browser did not give its version or system` |
 | Summary line, not saved, a hub client | `Python state: not saved (<reason>)`, with the same reasons |
 | Summary line, refused | `Python state: could not be restored (<reason>)`: `the file was changed`, `this version differs`, `the layout differs` |
 
@@ -265,10 +265,15 @@ Each is a test or a row a builder writes.
    **A clean restore and a restore from an older image read differently.** A restore is CLEAN only when no cell of the
    run was posted to a worker after the image was taken. That is an age mark on disk beside the image, not a count in
    memory, because a browser restart loses every count in memory and would otherwise turn an old image into a clean one.
-   `clean` is written with the image and changed to `cells-after` before the first cell after the image is posted: the
-   post waits for the write, and if the write fails the image is deleted and the cell still runs. A mark that is missing,
-   unreadable or any other value reads as `cells-after`, so doubt always gives the older wording. The age mark is
-   outside the MAC, since it changes after the image is written; it chooses the wording and nothing else.
+   `clean` is written only after the new image is whole, and names that image by its MAC tag. It is changed to
+   `cells-after` before the first cell after the image is posted: the post waits for the write, and if the write fails the
+   image is deleted and the cell still runs. A mark that is missing, unreadable, any other value, or that names another
+   image reads as `cells-after`, so doubt always gives the older wording.
+
+   The age mark is outside the MAC, since it changes after the image is written; it chooses the wording and nothing else.
+   It is stored in an IndexedDB database of the extension's own origin, not in the session's file tree, which runs share:
+   no run, cell or page can write there. Whoever can write that store can make an older image read as clean, and nothing
+   else.
 
    The number of cells posted since the image is kept in the offscreen document's memory only, and is left out when that
    document closed in between. It counts this run's cells only, and includes a cell whose worker died before it started.
@@ -490,7 +495,12 @@ Beside the rows named in Conditions 1 and 18 and in the slices table. Each is a 
   image is deleted and the worker after it starts fresh.
 - **The age mark.** Missing, unreadable and an unknown value, a row each: the older wording, never the clean one. Its
   write fails: no image is left and the cell runs. A browser restart between an image and its restore, with cells after
-  the image: the unknown-count line.
+  the image: the unknown-count line. A mark that names another image: the older wording. A second image cut off while
+  being written: the first restores with the older wording.
+- **The sweep.** After a browser change it deletes the image and writes a record with reason `browser`; the record with
+  no browser row is swept the same way.
+- **The person's line.** An image not taken because the browser gave no version, system or architecture reads `this
+  browser did not give its version or system`, and the model's line is the one every `not-saved` gives.
 - **The outside mark.** Missing, and any value but the two written ones: refused. Changed with the MAC not redone:
   refused. A marked worker restored, saved and restored again is still marked.
 - **The lines.** Clean; older with n = 1 ("before your last cell", never "last 1 cells"), with n = 3 and with no count.
