@@ -424,7 +424,7 @@ inside run. The rule has three layers, and none is another's substitute:
    | a numpy scalar, or a text over 64 characters, as the other operand | not an operand type the check admits |
    | an `Index` as the other operand | its length is charged, then pandas' own comparison reaches a name that is not listed |
    | any cell after an approved cell replaced one of the functions the setup covers | the check on that function is no longer there |
-   | any cell after an approved cell changed `zoneinfo.TZPATH` | a zone text would be looked up in other folders |
+   | any cell after an approved cell called `zoneinfo.reset_tzpath` | a zone text would be looked up in other folders |
 
    In a worker no approved cell ran in, a zone text opens no file outside the library folder. What an approved cell changed in Python's own state, beyond the functions and the zone path named here, is not checked here; the outside mark is the rule for it.
 
