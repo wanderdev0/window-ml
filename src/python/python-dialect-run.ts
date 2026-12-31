@@ -229,8 +229,8 @@ def _ml_inside_run(_src, _g):
         # SystemError: the undo log did not replay cleanly, so nothing about the run is trusted.
         _msg = str(_e) or type(_e).__name__
         # A refusal AT CHECK time names the cell's line itself; one AT RUN TIME (a module, call or attribute) names none,
-        # and the cell's own frame knows it.
-        if "(line " not in _msg:
+        # and the cell's own frame knows it. Only the end is looked at: a name quoted in the reason may hold "(line 9)".
+        if _msg[-1:] != ")" or "(line " not in _msg[-16:]:
             _t, _ln = _e.__traceback__, None
             while _t is not None:
                 if _t.tb_frame.f_code.co_filename == "<cell>":

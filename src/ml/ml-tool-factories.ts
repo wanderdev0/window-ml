@@ -322,7 +322,8 @@ export const fetchTool = function(this: MlApi): MlTool {
                 const pp = await doPipe(bodyText());
                 if (pp.err) return pp.err;
                 const body = pp.text;
-                const clipped = clipOut(body, FETCH_ASK_MAX);
+                // Every clip here ends where it splits no registered value (`ctx.cut`): the mask runs over what is kept.
+                const clipped = clipOut(body, FETCH_ASK_MAX, ctx?.cut);
                 const cut = clipped.length < body.length;
                 // Tell the reader the content is a PIPE-PROCESSED partial view (so it doesn't assume it's the
                 // whole page / treats a missing detail as "filtered out", not "absent from the source").
@@ -338,12 +339,14 @@ export const fetchTool = function(this: MlApi): MlTool {
                         { extend: "utility", numCtx: askReaderNumCtx(clipped.length) },
                     ) as string;
                 } catch (e) { return `${head}\n\nError reading the content to answer: ${errText(e)}`; }
-                // Which model answered + how many tokens it spent — the subcallUsage DELTA around the chat
-                // (metered in bus.ts while inAgentRun). Best-effort: 0/unknown just omits that render line.
-                const afterU = subcallUsage();
-                const tokens = (afterU.prompt - beforeU.prompt) + (afterU.completion - beforeU.completion);
-                const prevCalls = new Map((beforeU.byModel || []).map(m => [m.model, m.calls]));
-                const answeredBy = (afterU.byModel || []).find(m => (m.calls - (prevCalls.get(m.model) || 0)) > 0)?.model || null;
+                // Which model answered + how many tokens it spent: the call's own count where the worker runs it, else the
+                // page's meter (bus.ts), which every call of the page shares. That one names the reader only when it counted
+                // exactly one model call meanwhile, which is this one; otherwise the render line is left out.
+                const own = ctx?.spend?.total(), afterU = own ?? subcallUsage(), was = own ? undefined : beforeU;
+                const prevCalls = new Map((was?.byModel || []).map(m => [m.model, m.calls]));
+                const single = !!own || afterU.calls - (was?.calls ?? 0) === 1;
+                const tokens = single ? afterU.prompt + afterU.completion - (was ? was.prompt + was.completion : 0) : 0;
+                const answeredBy = single ? (afterU.byModel || []).find(m => m.calls > (prevCalls.get(m.model) || 0))?.model || null : null;
                 const content = `${head}\n\nAnswer${cut ? " (the content was truncated before reading — it may be incomplete)" : ""}:\n${answer}${mdNote}${pp.footer}`;
                 const renderIn: RenderDescriptor = inRender({
                     ask: question,
@@ -368,12 +371,12 @@ export const fetchTool = function(this: MlApi): MlTool {
                 if (r.json === undefined) {
                     // Not JSON (or unparseable / truncated) — tell the model what it ACTUALLY was so it can adjust.
                     const why = r.truncated ? "the body was too large to parse whole" : `it's ${r.type}, Content-Type: ${r.contentType || "(none)"}`;
-                    return `Error: you asked for the JSON schema, but ${r.url} isn't JSON — ${why}${mislabel}. First bytes:\n\n${clipOut(r.text, 600)}`;
+                    return `Error: you asked for the JSON schema, but ${r.url} isn't JSON — ${why}${mislabel}. First bytes:\n\n${clipOut(r.text, 600, ctx?.cut)}`;
                 }
                 const sig = r.schema ?? jsonShape(r.json), rawJson = JSON.stringify(r.json, null, 2);
                 // If the shape is bigger than the payload itself (a tiny/flat object), just dump the JSON.
-                if (sig.length >= rawJson.length) return { content: `${head}\n\n${clipOut(rawJson, 4000)}\n\n(raw JSON shown — its schema would be larger than the object itself.)`, renderIn: inRender() };
-                return { content: `${head}\n\nJSON schema:\n${clipOut(sig, 4000)}`, renderIn: inRender() };
+                if (sig.length >= rawJson.length) return { content: `${head}\n\n${clipOut(rawJson, 4000, ctx?.cut)}\n\n(raw JSON shown — its schema would be larger than the object itself.)`, renderIn: inRender() };
+                return { content: `${head}\n\nJSON schema:\n${clipOut(sig, 4000, ctx?.cut)}`, renderIn: inRender() };
             }
             // Default: the body (HTML → Markdown unless raw), optionally scanned through `pipe` (which the
             // model uses to filter a big doc to the relevant lines BEFORE the clip). For a LARGE json, prepend
@@ -426,7 +429,7 @@ export const fetchTool = function(this: MlApi): MlTool {
             // the pointer read, where the step's result opens with the "Fetched" line. Up to the panel's copy only; past it
             // the length, for the embed's "too large" line. The loop's scrub crosses it as it crosses the Out render.
             const viewCopy = textValue && json ? (body.length <= UI_OUT_CAP ? { viewCopy: body } : { viewCopyChars: body.length }) : {};
-            return { content: buildTool(clipOut(body, FETCH_PREVIEW_CHARS)), renderIn: inRender(), ...(textValue ? { textValue, textChars: counted ? counted.text.length : body.length, ...(json ? { textKind: "json" as const } : {}), ...viewCopy } : {}), ...(took ? { scrubbed: took } : {}) };
+            return { content: buildTool(clipOut(body, FETCH_PREVIEW_CHARS, ctx?.cut)), renderIn: inRender(), ...(textValue ? { textValue, textChars: counted ? counted.text.length : body.length, ...(json ? { textKind: "json" as const } : {}), ...viewCopy } : {}), ...(took ? { scrubbed: took } : {}) };
         },
     });
 };
