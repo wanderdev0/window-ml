@@ -15,6 +15,8 @@ import { SCRIPT_VERSION, versionRefusal } from "../scripts/test-slot.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TMP = () => fs.mkdtempSync(path.join(os.tmpdir(), "mutate-box-"));
+// The rows call `main` in this process, which reads the queue's script-version floor: an empty folder has none, whatever this machine's is.
+process.env.TEST_SLOT_DIR = TMP();
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const LIST = `scripts/build-web.mjs\n${EXCLUDED_FILE}\n`;
 const EXCLUDED = parseExcluded(LIST);

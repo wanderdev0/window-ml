@@ -11,6 +11,7 @@ import { surface, codeLineNumbers } from "../store";
 import { CodeBlock } from "../code-block";
 import { JsonNode } from "./json-tree";
 import { VisibleText } from "../visible-text";
+import { WhyText } from "../policy-name";
 import { visibleControls } from "../../agent/security";
 import { argsTreeValue, pageCardLines, PAGE_ARGS_VIEW, type PageCardLine, type PageCardPart } from "../../page-ask";
 import type { StepAsk } from "../../contract";
@@ -92,7 +93,7 @@ const canMakePolicy = (): boolean => !!services().openAddress && surface.value !
  * @group approval
  * @param a the ask
  */
-export function PageAskFacts({ a }: { a: StepAsk }) {
+export function PageAskFacts({ a, session }: { a: StepAsk; session?: string }) {
     // A layout effect, so the cleanup exists the moment the card is drawn, even for a card answered before the first paint.
     useLayoutEffect(() => () => { pageAskPresses.delete(a.id); }, [a.id]);
     const rows: PageCardLine[] = pageCardLines(a.facts, a.why);
@@ -103,7 +104,7 @@ export function PageAskFacts({ a }: { a: StepAsk }) {
                 if (l.key === "link") return canMakePolicy()
                     ? <div key={i}><button type="button" class="test-btn page-ask-link" onClick={() => services().openAddress?.(l.route!)}>{l.parts[0].text}</button></div>
                     : null;
-                if (l.key === "why") return <div key={i} class="appr-note" {...(l.tip ? cursorTipPlain(visibleControls(l.tip)) : {})}><IconWarn /><span><VisibleText text={l.parts[0].text} line /></span></div>;
+                if (l.key === "why") return <div key={i} class="appr-note" {...(l.tip ? cursorTipPlain(visibleControls(l.tip)) : {})}><IconWarn /><span>{a.why?.line === l.parts[0].text ? <WhyText why={a.why} session={session} /> : <VisibleText text={l.parts[0].text} line />}</span></div>;
                 return <div key={i} class={`page-ask-row page-ask-${l.key}`}><Parts parts={l.parts} /></div>;
             })}
         </div>

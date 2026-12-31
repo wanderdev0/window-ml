@@ -419,3 +419,11 @@ test("the compaction job is failed after the encoder fails, and interrupted when
     await fresh.pass();
     assert.equal(jobStatus(compactionJob(fresh), fresh.status(), cut).state, "idle", "the resumed pass ends it");
 });
+
+// --- the picture on a background task's result ---
+
+test("a saved session's compaction finds the picture on a task's result and puts its WebP back on the event", () => {
+    const events = [{ kind: "agent-task-say", task: "t1", text: "Returned an image.", image: png(7) }];
+    assert.deepEqual(collectPngs(events), [png(7)]);
+    assert.deepEqual(replaceImages(events, new Map([[png(7), webpOf(png(7))]])), [{ ...events[0], image: webpOf(png(7)) }]);
+});
