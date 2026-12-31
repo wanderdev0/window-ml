@@ -17,13 +17,35 @@ export const BOX_SHARDS = ["1", "2", "3", "4"];
 /** A box job's name in every printed line: the job, and for the browser suite its shard. */
 export const boxJobName = (job, shard = null) => (shard == null ? job : `${job} ${shard}/${BOX_SHARDS.length}`);
 
+/** The most spec files, title-pattern characters and repeats one run of named browser specs may ask for; the box has the same limits. */
+export const SPECS_MAX = 40, GREP_MAX = 500, REPEAT_MAX = 10;
+
+/** The named browser specs of a run as the box takes them, or why they are refused: files under tests/e2e/ that are in this checkout,
+ *  each with an optional `:line`, a title pattern (`grep`) and a repeat count. A bare file name is looked for in tests/e2e/. */
+export function browserSpecs(names, { grep = null, repeat = null, cwd = process.cwd(), exists = (f) => fs.existsSync(path.join(cwd, f)) } = {}) {
+    if (!names.length) return { refused: "name one or more specs after --" };
+    if (names.length > SPECS_MAX) return { refused: `at most ${SPECS_MAX} specs per run` };
+    const specs = [];
+    for (const name of names) {
+        const full = name.startsWith("tests/e2e/") ? name : `tests/e2e/${name}`;
+        const m = /^(tests\/e2e\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_][A-Za-z0-9._-]*\.spec\.mjs)(?::[1-9]\d{0,5})?$/.exec(full);
+        if (!m) return { refused: `not a spec file under tests/e2e/: ${JSON.stringify(name)}` };
+        if (!exists(m[1])) return { refused: `no such spec in this checkout: ${m[1]}` };
+        specs.push(full);
+    }
+    if (grep != null && (!grep || grep.length > GREP_MAX || /[\p{Cc}\u2028\u2029]/u.test(grep))) return { refused: `-g takes one line of 1 to ${GREP_MAX} characters` };
+    if (repeat != null && !(/^[1-9]\d?$/.test(repeat) && Number(repeat) <= REPEAT_MAX)) return { refused: `--repeat-each takes a whole number from 1 to ${REPEAT_MAX}` };
+    return { specs: { files: specs.join(" "), ...(grep == null ? {} : { grep: Buffer.from(grep, "utf8").toString("base64") }), ...(repeat == null ? {} : { repeat }) } };
+}
+
 /** The reason of a run that was still going when this script's own wait ended. */
 const STILL_RUNNING = "still running at this script's limit";
 /** The closed list of box failure reasons; output names one of these and never raw error text. */
 export const BOX_REASONS = ["unreachable", "timeout", "unauthorized", "frozen", "bad reply", "unknown state", STILL_RUNNING];
 
 /** Why a job that never falls back to the laptop (a browser shard, a part of the unit suite) gave no result, beside BOX_REASONS. */
-export const NO_RESULT_REASONS = ["busy", "refused by the box", "stopped on the box", "no test counts", "the change was refused by the box", "the box did not say it applied the change"];
+export const NO_RESULT_REASONS = ["busy", "refused by the box", "stopped on the box", "no test counts", "the change was refused by the box", "the box did not say it applied the change",
+    "the commit needs another Playwright", "the box did not say it ran only the named specs", "no test matched", "every test was skipped there"];
 
 /** The status labels the box may return; any other shape or value reads as "unknown". */
 export const BOX_STATES = ["queued", "running", "succeeded", "failed", "aborted"];
@@ -267,14 +289,14 @@ export function defaultIsAncestor(cwd, sha, headSha) {
 
 /**
  * Why an explicit box request is refused locally, or `{ ok: true, sha }`: the job is named, `e2e` and no other job
- * names a shard, the sha is full, the tree
+ * names a shard or specs, the sha is full, the tree
  * is clean, the checkout's HEAD is that commit, the origin is window-ml's GitHub remote and the commit is reachable
- * from one of that remote's pushed branch heads (`unpushed` marks a refusal for that last reason). With `change` (a part and its uncommitted change) the tree may be dirty
+ * from one of that remote's pushed branch heads (`unpushed` marks a refusal for that last reason). With `change` (a part or named specs and the uncommitted change) the tree may be dirty
  * and the commit may be an ancestor of HEAD, since everything after it goes as the diff. Every dependency is injectable so tests never touch the network or
  * the user's config.
  */
 export function boxRefusal({
-    job, sha, shard = null, change = false, cwd = process.cwd(),
+    job, sha, shard = null, specs = false, change = false, cwd = process.cwd(),
     cleanTree = defaultCleanTree,
     headSha = defaultHeadSha,
     remoteUrl = defaultRemoteUrl,
@@ -282,11 +304,12 @@ export function boxRefusal({
     isAncestor = defaultIsAncestor,
 } = {}) {
     if (!BOX_JOBS.includes(job)) return { refused: `unknown job; use one of: ${BOX_JOBS.join(", ")}` };
-    if (job === "e2e" && !BOX_SHARDS.includes(shard)) return { refused: `e2e needs --shard, one of: ${BOX_SHARDS.join(", ")}` };
+    if (specs && (job !== "e2e" || shard != null)) return { refused: "named specs are for --box e2e, without --shard" };
+    if (job === "e2e" && !specs && !BOX_SHARDS.includes(shard)) return { refused: `e2e needs --shard, one of: ${BOX_SHARDS.join(", ")}` };
     if (job !== "e2e" && shard != null) return { refused: "--shard is for --box e2e only" };
     const full = fullSha(sha);
     if (!full) return { refused: "commit must be a full 40-character sha" };
-    if (change && job !== "part") return { refused: "--with-changes is for --box part only" };
+    if (change && job !== "part" && !specs) return { refused: "--with-changes is for --box part and for named specs only" };
     if (!change && !cleanTree(cwd)) return { refused: "working tree is dirty or not a git checkout" };
     const head = fullSha(headSha(cwd));
     if (!change && head !== full) return { refused: "commit must equal the checked-out HEAD" };
@@ -327,7 +350,7 @@ function parseJsonObject(text) {
 }
 
 /** One box API request with a timeout and manual redirects; failures collapse to a fixed reason and never carry error text. */
-async function boxRequest({ base, origin, key, method, pathName, body = null, requestTimeoutMs, fetchImpl, signal = null }) {
+async function boxRequest({ base, origin, key, method, pathName, body = null, requestTimeoutMs, fetchImpl, signal = null, binary = false }) {
     let url;
     try {
         url = new URL(`${base}${pathName}`);
@@ -353,7 +376,7 @@ async function boxRequest({ base, origin, key, method, pathName, body = null, re
             redirect: "manual",
             signal: ctrl.signal,
         });
-        text = await res.text();
+        text = binary ? Buffer.from(await res.arrayBuffer()) : await res.text();
     } catch {
         if (externalAbort || signal?.aborted) return { ok: false, cancelled: true };
         return { ok: false, reason: timedOut || ctrl.signal.aborted ? "timeout" : "unreachable" };
@@ -386,7 +409,7 @@ function waitForPoll(sleep, ms, signal) {
 /** The one queue whose slot governs an automatic full unit run. */
 const UNIT_QUEUE = "tests";
 /** The box queues of the browser shards and of the parts of the unit suite. */
-const BROWSER_QUEUE = "browser", PART_QUEUE = "part";
+const SHARD_QUEUES = ["browser1", "browser2", "browser3", "browser4"], PART_QUEUE = "part";
 
 /** A queue reply's slot counts when all three fields are non-negative integers, else null. */
 function parseQueueCounts(reply) {
@@ -541,11 +564,27 @@ export function parseBrowserCounts(logText) {
     return seen ? counts : null;
 }
 
-/** Whether another browser shard fits: not beside a running one while every place for a whole suite is taken. A box that does not answer
- *  is not a no; the job itself reports that. */
+/** The failed tests of a Playwright list report, as its numbered headings name them: at most 20, each cut to 200 characters. */
+export function failedBrowserTitles(logText) {
+    const titles = [];
+    for (const line of String(logText ?? "").replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/)) {
+        const m = /^\s*\d+\) (.*›.*?)[\s─]*$/.exec(line);
+        if (m) titles.push(m[1].replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 200));
+    }
+    return [...new Set(titles)].slice(0, 20);
+}
+
+/** How many pictures the box says it kept of a browser run, 0 when it says nothing. */
+export function keptPictures(logText) {
+    const m = /^kept pictures\.tgz \((\d+) pictures?, \d+ bytes\)\s*$/m.exec(String(logText ?? ""));
+    return m ? Number(m[1]) : 0;
+}
+
+/** Whether a browser shard fits: the box runs one at a time, so not while any shard queue has a run in it. Named specs have a queue of
+ *  their own and are not asked. A queue that does not answer is not a no; the job itself reports that. */
 export async function browserShardFits({ configDir = boxConfigDir(), read = readBoxQueue } = {}) {
-    const [suites, shards] = await Promise.all([read({ queue: UNIT_QUEUE, configDir }), read({ queue: BROWSER_QUEUE, configDir })]);
-    return !(suites && shards && suites.running >= suites.slots && shards.running + shards.queued >= 1);
+    const queues = await Promise.all(SHARD_QUEUES.map((queue) => read({ queue, configDir })));
+    return queues.every((q) => !q || q.running + q.queued === 0);
 }
 
 /** The one safe output line for a box result: job, sha, state and, for unit, part and e2e, the summary counts. */
@@ -568,7 +607,7 @@ export function formatBoxSummary({ job, sha, state, logText = null, shard = null
 /** The notice when a browser shard or a part got no result from the box; the laptop never runs it instead. */
 export const boxNoResultLine = (reason) => `test-slot: box job unavailable (${[...BOX_REASONS, ...NO_RESULT_REASONS].includes(reason) ? reason : "bad reply"}); no result, and nothing runs on the laptop instead`;
 
-/** Whether a named box job that gave no result ends there, with no run on the laptop: a browser shard and a part always, any job that was still running at the limit. */
+/** Whether a named box job that gave no result ends there, with no run on the laptop: a browser run and a part always, any job that was still running at the limit. */
 export const endsWithoutLaptop = (job, boxed) => job === "e2e" || job === "part" || boxed.fallback === false;
 
 /** The fallback notice; the reason is always one from {@link BOX_REASONS}, never server or transport text. */
@@ -671,11 +710,22 @@ export async function runBoxJob({
     const logRes = await req("GET", `${runPath}/steps/${encJob}/log/download`, null, { signal });
     if (logRes.cancelled || signal?.aborted) return cancelled();
     if (!logRes.ok) return { ok: false, fallback: true, reason: logRes.reason };
-    return { ok: true, state, reply: lastReply, logText: logRes.text, abandon };
+    return { ok: true, state, reply: lastReply, logText: logRes.text, abandon, runId: ownId };
+}
+
+/** Fetch the pictures a browser run kept and save the archive, unopened, beside its raw log: `{ pictures }` its path, or `{ picturesLost: true }`. */
+async function savePictures({ cfg, runId, count, rawLogPath, requestTimeoutMs, fetchImpl, signal }) {
+    if (!count) return {};
+    const res = await boxRequest({ base: cfg.base, origin: cfg.origin, key: cfg.key, method: "GET", pathName: `/dag-runs/e2e/${encodeURIComponent(runId)}/artifacts/download?path=pictures.tgz`, requestTimeoutMs: Math.max(requestTimeoutMs, 60_000), fetchImpl, signal, binary: true });
+    // A gzip file starts with these two bytes; anything else is not the archive.
+    if (!res.ok || res.text[0] !== 0x1f || res.text[1] !== 0x8b) return { picturesLost: true };
+    const file = rawLogPath.replace(/\.log$/, "-pictures.tgz");
+    try { fs.writeFileSync(file, res.text, { mode: 0o600 }); } catch { return { picturesLost: true }; }
+    return { pictures: file };
 }
 
 /** The parameters of one box job: the commit, and for a part its names and its compressed change. */
-const boxParams = ({ job, sha, shard = null, only = null, change = null }) => ({ commit: sha, ...(shard == null ? {} : { shard }), ...(job === "part" ? { only } : {}), ...(change ? { patchBr: change.packed, patchSha256: change.sha256 } : {}) });
+const boxParams = ({ job, sha, shard = null, specs = null, only = null, change = null }) => ({ commit: sha, ...(shard == null ? {} : { shard }), ...(specs ? { specs: specs.files, ...(specs.grep ? { grep: specs.grep } : {}), ...(specs.repeat ? { repeat: specs.repeat } : {}) } : {}), ...(job === "part" ? { only } : {}), ...(change ? { patchBr: change.packed, patchSha256: change.sha256 } : {}) });
 
 /** All of a job's parameters reach it as one value; past about 128 KiB the box cannot start the job, and says nothing. */
 export const BOX_PARAMS_MAX_BYTES = 120_000;
@@ -688,7 +738,7 @@ export const boxParamsRefusal = (o) => (Buffer.byteLength(JSON.stringify(boxPara
  * exit, summary, rawLogPath }`, or `{ refused }` (a local input refusal, before any request), or `{ cancelled: true }`
  * (the caller's abort signal fired while a run was known and was stopped, or before one existed), or `{ ok: false,
  * fallback: true, reason }` (the box could not deliver a result; the caller runs the laptop queue exactly as today).
- * `e2e` also takes a `shard` and sends it beside the commit; `part` takes `only`, checked names from {@link partOnly}, and
+ * `e2e` also takes a `shard`, or `specs` ({@link browserSpecs}), and sends it beside the commit; named specs wait for their place, take a `change` as a part does, and bring their pictures back; `part` takes `only`, checked names from {@link partOnly}, and
  * is sent only when its queue has a free slot, with the uncommitted `change` of box-patch.mjs when one is given. `shardRoom` ({@link browserShardFits}) is asked before a shard is sent, and no shard is routed automatically. For both, a `reason` is no result.
  * With `requireFreeSlot` (automatic routing), it first reads the box `tests` queue and returns `{ ok: false, fallback: false, busy: true }`
  * without enqueueing when no slot is free; that check and every failure keep the existing fallback rules. The raw log
@@ -697,20 +747,21 @@ export const boxParamsRefusal = (o) => (Buffer.byteLength(JSON.stringify(boxPara
  * result with `fallback: false`: the caller starts no second run by itself.
  */
 export async function attemptBoxJob({
-    job, sha, shard = null, only = null, change = null, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
+    job, sha, shard = null, specs = null, only = null, change = null, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
     // 50 min for unit and 35 for e2e: past the box's own 44 and 30, so a run over its limit comes back as the box's time stop.
     // A part: usually 30 to 45 s, ended by the box at 10 min, so it is asked every 5 s for at most 15 min, 1 min of it queued.
-    pollMs = job === "part" ? 5_000 : 15_000, maxPolls = job === "part" ? 180 : job === "unit" ? 200 : job === "e2e" ? 140 : 120, maxQueuedPolls = job === "part" ? 12 : 4,
+    // Named specs often end in seconds, and wait up to 10 min for their place before the box's own 30 min start.
+    pollMs = job === "part" || specs ? 5_000 : 15_000, maxPolls = specs ? 500 : job === "part" ? 180 : job === "unit" ? 200 : job === "e2e" ? 140 : 120, maxQueuedPolls = specs ? 120 : job === "part" ? 12 : 4,
     maxTransportFailures = 3, requestTimeoutMs = 15_000,
     fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), signal = null,
     cleanTree, headSha, remoteUrl, remoteHeads, isAncestor, makeRunId = boxRunId,
     expectedSkipTitles = undefined, requireFreeSlot = false, shardRoom = null, queueRecheckMs = 2_500,
 } = {}) {
-    const check = boxRefusal({ job, sha, shard, change: change != null, cwd, cleanTree, headSha, remoteUrl, remoteHeads, isAncestor });
+    const check = boxRefusal({ job, sha, shard, specs: specs != null, change: change != null, cwd, cleanTree, headSha, remoteUrl, remoteHeads, isAncestor });
     if (check.refused) return { refused: check.refused };
     if ((job === "part") !== (typeof only === "string" && only !== "")) return { refused: "test files or genres are for --box part, which needs them" };
     if (signal?.aborted) return { cancelled: true };
-    const full = check.sha, tooLong = boxParamsRefusal({ job, sha: full, shard, only, change });
+    const full = check.sha, tooLong = boxParamsRefusal({ job, sha: full, shard, specs, only, change });
     if (tooLong) return { refused: tooLong };
     const cfg = readBoxConfig(configDir);
     if (!cfg.ok) return { ok: false, fallback: true, reason: cfg.reason };
@@ -724,7 +775,7 @@ export async function attemptBoxJob({
             expected = loaded.titles;
         }
     }
-    if (job === "e2e" && shardRoom && !await shardRoom({ configDir })) return { ok: false, fallback: false, busy: true, reason: "busy" };
+    if (job === "e2e" && !specs && shardRoom && !await shardRoom({ configDir })) return { ok: false, fallback: false, busy: true, reason: "busy" };
     if (requireFreeSlot || job === "part") {
         const slot = await boxQueueSlot({
             queue: job === "part" ? PART_QUEUE : UNIT_QUEUE, base: cfg.base, origin: cfg.origin, key: cfg.key, requestTimeoutMs, fetchImpl, sleep, signal, recheckMs: queueRecheckMs,
@@ -734,13 +785,14 @@ export async function attemptBoxJob({
         if (!slot.free) return { ok: false, fallback: false, busy: true, reason: "busy" };
     }
     const run = await runBoxJob({
-        cfg, job, params: boxParams({ job, sha: full, shard, only, change }), pollMs, maxPolls, maxQueuedPolls, maxTransportFailures, requestTimeoutMs, fetchImpl, sleep, signal, makeRunId,
+        cfg, job, params: boxParams({ job, sha: full, shard, specs, only, change }), pollMs, maxPolls, maxQueuedPolls, maxTransportFailures, requestTimeoutMs, fetchImpl, sleep, signal, makeRunId,
     });
     if (run.cancelled) return { cancelled: true };
+    if (!run.ok && specs) return { ok: false, fallback: false, ...(run.reason === "frozen" ? { busy: true, reason: "busy" } : { reason: run.enqueueStatus === 400 ? "refused by the box" : run.reason }) };
     if (!run.ok) return { ok: false, fallback: run.fallback, reason: job === "part" && run.enqueueStatus === 400 ? "refused by the box" : run.reason };
     const { state, reply: lastReply, logText, abandon } = run;
     // A result with a change says nothing about the commit alone, so its name carries the change's hash.
-    const name = change ? `${job} with uncommitted change ${change.sha256.slice(0, 12)} on` : boxJobName(job, shard);
+    const plain = specs ? "e2e specs" : boxJobName(job, shard), name = change ? `${plain} with uncommitted change ${change.sha256.slice(0, 12)} on` : plain;
     let rawLogPath;
     try {
         rawLogPath = writeRawLog(logDir, job, full, logText);
@@ -755,7 +807,7 @@ export async function attemptBoxJob({
             const flag = stop === "memory" ? { memoryStopped: true } : { timedOut: true };
             if (counts) {
                 const clause = stop === "memory" ? boxMemoryStopClause : boxTimeStopClause;
-                const summary = `${formatBoxSummary({ job, shard, sha: full, state, logText: logText })}; ${clause}`;
+                const summary = `${formatBoxSummary({ job, shard, sha: full, state, logText: logText }).replace(boxLabel(boxJobName(job, shard), full), boxLabel(name, full))}; ${clause}`;
                 return { ok: true, state, exit: 1, summary, rawLogPath, label: boxLabel(name, full), ...flag };
             }
             const summary = stop === "memory" ? boxMemoryStopLine(name, full) : boxTimeStopLine(name, full);
@@ -792,6 +844,26 @@ export async function attemptBoxJob({
         if (change && !logText.split(/\r?\n/).includes(`PATCH ${change.sha256} applied`)) return none("the box did not say it applied the change");
         // Node counts a test over its own time limit as cancelled, not failed.
         if (!c || !c.tests || (state === "succeeded") !== (c.fail + (c.cancelled ?? 0) === 0)) return none("no test counts");
+    }
+    if (specs) {
+        // Exit 1 is a failed test, a pattern that matched nothing and a broken set-up: only a log whose counts fit the state is a result.
+        const c = parseBrowserCounts(logText), code = boxReplyExitCode(lastReply), lines = logText.split(/\r?\n/);
+        const none = (reason) => ({ ok: false, fallback: false, reason, rawLogPath });
+        if (state === "aborted") return none("stopped on the box");
+        if (state === "failed" && !c) {
+            if ([2, 77].includes(code)) return none("refused by the box");
+            if (code === 81) return none("the change was refused by the box");
+            if (code === 79) return none("the commit needs another Playwright");
+        }
+        if (change && !lines.includes(`PATCH ${change.sha256} applied`)) return none("the box did not say it applied the change");
+        if (!lines.some((l) => l.startsWith("NAMED SPECS ONLY: "))) return none("the box did not say it ran only the named specs");
+        if (!c) return none(/^Error: No tests found/m.test(logText.replace(/\x1b\[[0-9;]*m/g, "")) ? "no test matched" : "no test counts");
+        const bad = c.failed + c.flaky + c["did not run"] > 0;
+        if (!bad && !c.passed) return none("every test was skipped there");
+        if ((state === "succeeded") === bad) return none("no test counts");
+        const { pictures, picturesLost } = await savePictures({ cfg, runId: run.runId, count: keptPictures(logText), rawLogPath, requestTimeoutMs, fetchImpl, signal });
+        const summary = formatBoxSummary({ job, sha: full, state, logText }).replace(boxLabel(job, full), boxLabel(name, full));
+        return { ok: true, state, exit: bad ? 1 : 0, summary, rawLogPath, label: boxLabel(name, full), failing: failedBrowserTitles(logText), ...(pictures ? { pictures } : {}), ...(picturesLost ? { picturesLost } : {}) };
     }
     if (job === "e2e" && state === "succeeded") {
         // A shard that ran and passed says so itself; the job's own state is not enough for exit 0.

@@ -6,6 +6,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { ValueStore, IDLE_MS, TOMBSTONE_MS } from "../src/pointers/value-store.ts";
 import { VarsStore, VARS_NAMES, VARS_RUN_BYTES, VARS_STAGED_MS } from "../src/pointers/vars-store.ts";
 import { VarsBuffer, VAR_TABLES_WAITING, commitVars, dropVars, varsDelete, varsGet, varsKeys, varsSet } from "../src/sw/sw-ml-vars.ts";
+import { keepVars } from "../src/sw/sw-vars-door.ts";
 import { changesSaid, quoteName } from "../src/pointers/vars-said.ts";
 import { VAR_BYTES, VAR_JSON_BYTES } from "../src/ml/ml-vars.ts";
 
@@ -297,4 +298,19 @@ test("what a buffer changed is said in the form code sees, or as counts when the
     await varsDelete(c, "gone");
     assert.equal(changesSaid(buffer, FORMS), `set "k-${FAKE}", delete "gone"`);
     assert.equal(changesSaid(buffer, null), "1 name set, 1 deleted");
+});
+
+test("a turn stopped while its script's changes are on their way to the store keeps none of them, and says nothing", async () => {
+    for (const stop of [true, false]) {
+        const s = make(), now = s.call(), buffer = new VarsBuffer(), c = s.call({ buffer });
+        await varsSet(c, "v", json(1));
+        await varsSet(c, "t", await tableRow(s));
+        let asked = 0;
+        const line = await keepVars(now, buffer, true, () => { asked++; return stop; });
+        assert.equal(asked, 1);
+        assert.equal(buffer.changes.size, 0);
+        assert.deepEqual(await varsKeys(now), stop ? [] : ["t", "v"]);
+        assert.equal(line === "", stop);
+        assert.equal(await rows(s.values), stop ? 0 : 2);
+    }
 });

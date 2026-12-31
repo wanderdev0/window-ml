@@ -245,9 +245,9 @@ export interface PythonCaller {
      *  Set only by worker code. */
     views?: import("../readonly-exec/policy").SurveyViewHost;
     /** Told, once the cell has answered, what the worker saw of it: the `ml` members it called over the wire and whether
-     *  it set the outside mark. For the cell's recorded facts (docs/spec/CELL_FACTS.md); set only by worker code, and
+     *  it set the outside mark, and which names the cell set, unread. For the cell's recorded facts (docs/spec/CELL_FACTS.md); set only by worker code, and
      *  never read by a decision. */
-    onCellFacts?: (facts: { wire: { member: string; calls: number }[]; markSet: boolean }) => void;
+    onCellFacts?: (facts: { wire: { member: string; calls: number }[]; markSet: boolean; names?: unknown }) => void;
 }
 
 /** The most tables a page-started cell's page may read before it. */
@@ -480,10 +480,13 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         // The offscreen document marked this cell's worker before posting it (py-mark.ts): no later cell there runs inside.
         if ((res as { markSet?: unknown } | undefined)?.markSet === true && caller.wireRun) recordRunLog(caller.wireRun, { subsystem: "python", kind: "outside-mark", reason: "outside-cell", detail: { principal } });
         if (key && caller.disclose && caller.tabId != null) claimValue(key, pageValueSession(caller.tabId));
+        // Taken off the result for every caller, so no formatter, page or model is handed it: `onCellFacts` alone is.
+        const names = (res as { names?: unknown } | undefined)?.names;
+        if (names !== undefined) delete (res as { names?: unknown }).names;
         // The cell opened with a loss line: that loss is told, whichever side held it.
         const resetAt = (res as { nsResetAt?: unknown } | undefined)?.nsResetAt;
         if (typeof resetAt === "number" && caller.wireRun && principal === `run:${caller.wireRun}`) lossSource?.told(caller.wireRun, resetAt);
-        caller.onCellFacts?.({ wire: wire?.calls() ?? [], markSet: (res as { markSet?: unknown } | undefined)?.markSet === true });
+        caller.onCellFacts?.({ wire: wire?.calls() ?? [], markSet: (res as { markSet?: unknown } | undefined)?.markSet === true, ...(names !== undefined ? { names } : {}) });
         // A page-started cell's tables as the cell read them, faked (ruling 133), for the page's `inputTables`: what the
         // page hoisted is its own read, which the cell never saw.
         const tablesRead = hoisted && wire ? await hoistedAsRead(payload.hoisted, hoisted, fakeKeyOf({ run: null }, wire.handle)) : undefined;
