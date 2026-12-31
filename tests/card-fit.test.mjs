@@ -40,6 +40,18 @@ test("a marked scroller adds what it clips, an unmarked one does not", () => {
     assert.equal(F.cardContentHeight(app), 140 + 180);
 });
 
+test("a child whose parts slide in counts as tall as it is laid out, and by its content once they stand still", () => {
+    const app = card();
+    size(app.querySelector(".card-head"), { offsetHeight: 40 });
+    const k = app.querySelector(".k1");
+    size(k, { offsetHeight: 93, scrollHeight: 101 });   // the slide's 8px count as overflow
+    let run = [{ animationName: "card-in", playState: "running" }];
+    k.getAnimations = (o) => (assert.equal(o?.subtree, true), run);
+    assert.equal(F.cardContentHeight(app), 133);
+    run = [{ animationName: "card-in", playState: "finished" }, { animationName: "spin", playState: "running" }];
+    assert.equal(F.cardContentHeight(app), 141, "at rest, or with another animation: its content");
+});
+
 // --- when to measure again ---
 
 test("a child added to the body, or a child resized, asks for a re-measure; coalesced per frame", async () => {
@@ -65,4 +77,17 @@ test("swapping the body's whole content (the composer to the bring list) re-meas
     await tick();
     assert.equal(n, 1);
     stop();
+});
+
+test("a part done sliding in asks for a re-measure; another animation's end does not, nor anything after stop", async () => {
+    const app = card(); let n = 0;
+    const stop = F.watchCardContent(app, () => n++);
+    await tick(); n = 0;
+    const end = (name) => app.querySelector(".k1").dispatchEvent(Object.assign(new win.Event("animationend", { bubbles: true }), { animationName: name }));
+    end("spin"); await tick();
+    assert.equal(n, 0);
+    end("card-in"); await tick();
+    assert.equal(n, 1);
+    stop(); end("card-in"); await tick();
+    assert.equal(n, 1);
 });
