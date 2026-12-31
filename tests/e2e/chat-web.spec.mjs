@@ -347,6 +347,16 @@ test("phone: a formula in a sentence that is wider than it scrolls to its end by
     await page.close();
 });
 
+test("a sentence with a formula that fits is copied as one line", async () => {
+    const { page } = await open(PHONE);
+    await row(page, CHAT).click();
+    const said = page.locator(".chat-transcript p", { hasText: "bytes per element." }).last();
+    await expect(said.locator(".tex-piece").last()).toBeVisible();
+    const copied = await said.evaluate((el) => { getSelection().selectAllChildren(el); return getSelection().toString(); });
+    expect(copied).toContain(" with b bytes per element.");
+    await page.close();
+});
+
 // --- the start page ---
 
 test("phone: starting a chat from the list, and the start page asks only what it must @mobile", async () => {
