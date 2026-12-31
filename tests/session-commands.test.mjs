@@ -1505,3 +1505,33 @@ test("a restored run goes back on its tab with the site it was last on and the d
     await say("feed0005");
     assert.equal(w.named("adoptSession").length, 1, "nothing is offered to a tab on another site");
 });
+
+test("a restored run that moved to another site goes back on its tab only on the site it moved to", async () => {
+    let url = "https://moved.example/c";
+    const w = world({ getTab: async () => ranTab(url), documentOf: async () => "d1", resumeDetached: async () => "held", leaveTab: () => {} });
+    const moved = { currentPage: { url: "https://moved.example/b" } };
+    restoredOn(w, "feed0006", moved);
+    restoredOn(w, "feed0007", moved);
+    const say = (hash) => w.run({ type: "session.send", session: { runtime: "local", hash }, text: "x" });
+    await say("feed0006");
+    assert.deepEqual(w.named("adoptSession").map((a) => [a[1], a[2], a[4]]), [[TAB, "feed0006", "https://moved.example"]]);
+    url = "https://ran.example/a";
+    await say("feed0007");
+    assert.equal(w.named("adoptSession").length, 1, "the site it began on is another site now");
+});
+
+test("a restored run whose tab is closed is held with no tab and is not said to be on another page; with the tab on another site it is", async () => {
+    let tab = null;
+    const holds = [];
+    const w = world({ getTab: async () => tab, documentOf: async () => undefined, resumeDetached: async (...a) => { holds.push([a[0], a[4]]); return "held"; }, leaveTab: () => {} });
+    restoredOn(w, "feed0008");
+    restoredOn(w, "feed0009");
+    const say = (hash) => w.run({ type: "session.send", session: { runtime: "local", hash }, text: "x" });
+    await say("feed0008");
+    assert.deepEqual(holds, [["feed0008", undefined]]);
+    assert.equal(w.named("noteResumed")[0][3].tabMoved, undefined);
+    tab = ranTab("https://other.example/");
+    await say("feed0009");
+    assert.deepEqual(holds[1], ["feed0009", true]);
+    assert.equal(w.named("noteResumed")[1][3].tabMoved, true, "control: an open tab on another site");
+});
