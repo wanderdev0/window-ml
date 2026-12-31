@@ -149,9 +149,9 @@ export function SentGroup({ attached, children }: { attached: boolean; children:
  * shows photos you sent): each cropped to fill its tile, opened full size on a click. Outside the bubble, the bubble
  * holds only the text, so a long one folds by its own height and nothing is drawn over the pictures.
  */
-export function SentImages({ images }: { images?: readonly string[] | null }) {
+export function SentImages({ images, task }: { images?: readonly string[] | null; /** the background task the images came from, when no one sent them */ task?: string }) {
     if (!images?.length) return null;
-    return <div class="sent-tiles">{images.map((src, i) => <ClickableImg key={i} src={src} alt={`Image ${i + 1} you sent`} />)}</div>;
+    return <div class="sent-tiles">{images.map((src, i) => <ClickableImg key={i} src={src} alt={task ? `Image from task ${task}` : `Image ${i + 1} you sent`} />)}</div>;
 }
 
 /** How long a finger rests on a message before its menu opens. Long enough not to fire while scrolling past it. */

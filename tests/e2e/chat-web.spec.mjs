@@ -9304,3 +9304,54 @@ test("a call the approval card opened, and the person only answered, still folds
     expect(errors).toEqual([]);
     await page.close();
 });
+// --- what the paused call's variables held, drawn after its line ---
+test("pause marks: the values wrap inside a narrow code block, widen no scroll, move no code and are in no selection", async () => {
+    for (const width of [246, 360]) {
+        const { page, errors } = await open({ ...DESKTOP, viewport: { width, height: 800 } }, `#s=${encodeURIComponent(WAITING)}`);
+        const long = `note = "${"a".repeat(120)}"`;
+        await page.evaluate(([k, code]) => {
+            const hash = k.split(":")[1], now = Date.now();
+            globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-vals`, ts: now, save: true, session: { hash, turn: 0 }, step: 94, seq: 904, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+                renderIn: { type: "python-in", mode: "script", code },
+                asks: [{ id: "a0123456789abcdef01234567", kind: "fetch", state: "pending", raisedAt: now, facts: { url: "https://api.example/1" }, site: { line: 2, col: 4, endLine: 2, endCol: 21 },
+                    values: [{ name: "urls", text: `["https://api.example/${"u".repeat(50)}", … 4 more]` }, { name: "i", text: "3" }] }] });
+        }, [WAITING, `${long}\nr = ml.fetch(urls[i])`]);
+        const values = page.locator(".r-py-in .pause-values");
+        await expect(values).toBeVisible();
+        await values.scrollIntoViewIfNeeded();
+        for (const wrap of ["on", "off"]) {
+            const got = await page.evaluate((w) => {
+                document.documentElement.setAttribute("data-codewrap", w);
+                const el = document.querySelector(".r-py-in .pause-values"), pre = el.closest("pre"), scroller = pre.querySelector("code");
+                const measure = () => {
+                    const box = pre.querySelector(".site-box").getBoundingClientRect(), at = pre.getBoundingClientRect();
+                    return { scroll: [pre.scrollWidth, scroller.scrollWidth], box: [box.x - at.x, box.y - at.y, box.width, box.height] };
+                };
+                const sel = getSelection();
+                sel.selectAllChildren(pre);
+                const selected = sel.toString();
+                sel.removeAllRanges();
+                const inside = el.getBoundingClientRect().right - pre.getBoundingClientRect().right, ownOverflow = el.scrollWidth - el.clientWidth;
+                const drawn = measure();
+                const parent = el.parentNode;
+                el.remove();
+                const bare = measure();
+                parent.appendChild(el);
+                return { drawn, bare, selected, inside, ownOverflow, page: document.documentElement.scrollWidth - innerWidth };
+            }, wrap);
+            const at = `width ${width}, wrap ${wrap}`;
+            expect(got.drawn, at).toEqual(got.bare);
+            expect(got.inside, at).toBeLessThanOrEqual(0);
+            expect(got.ownOverflow, at).toBeLessThanOrEqual(0);
+            expect(got.page, at).toBeLessThanOrEqual(0);
+            expect(got.selected, at).toContain("urls[i]");
+            expect(got.selected, at).not.toContain("4 more");
+        }
+        await page.evaluate(() => { window.__copied = []; Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { window.__copied.push(t); } } }); });
+        await page.locator(".r-py-in .code-block").first().hover();
+        await page.locator(".astep.tool", { has: values }).locator('.code-tools [aria-label="Copy this code"]').click();
+        await expect.poll(() => page.evaluate(() => window.__copied)).toEqual([`${long}\nr = ml.fetch(urls[i])`]);
+        await page.close();
+        expect(errors).toEqual([]);
+    }
+});

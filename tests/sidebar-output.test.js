@@ -364,6 +364,47 @@ test("streamed output: a rule separates the timestamp gutter from the text", asy
     assert.match(row, /padding-right/, "spaced by padding so the rule sits inside the row gap");
 });
 
+test("a call that waits for approval says it has not started, with no clock; answered, it runs", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("gated", "run code"));
+    const st = { seq: 1, pending: true, tool: "exec", arguments: { js: "loop()" } };
+    await w.dispatch(agentStep("gated", 1, { ...st, awaitingApproval: true }));
+    await openRun(w);
+    const out = () => [...w.shadow.querySelectorAll(".astep .io")].at(-1);
+    assert.match(out().textContent, /not started/);
+    assert.doesNotMatch(out().textContent, /running/);
+    assert.equal(w.shadow.querySelectorAll(".r-ranfor").length, 0);
+    await w.dispatch(agentStep("gated", 1, { ...st, awaitingApproval: false, approval: "user" }));
+    if (!out()) w.shadow.querySelector(".astep-head").click();   // the answered step has folded
+    await w.tick();
+    assert.match(out().textContent, /running…/);
+    assert.doesNotMatch(out().textContent, /not started/);
+});
+
+test("a call whose event was cut to the stub says it waits on the computer, not that it has or has not started, and shows what it printed", async () => {
+    const { fitEvent } = await import("../src/session/fit-event.ts");
+    const pad = "x".repeat(50_000);
+    const cases = [["cutgate", { awaitingApproval: true }], ["cutinner", { awaitingApproval: false, approval: "user", asks: [{ id: "a0123456789abcdef01234567", kind: "fetch", facts: { url: pad }, state: "pending", raisedAt: 1 }] }]];
+    for (const [hash, more] of cases) {
+        const w = await loadSidebarWorld();
+        await w.dispatch(agentStart(hash, "run code"));
+        const stub = fitEvent(agentStep(hash, 1, { seq: 1, pending: true, tool: "exec", arguments: { js: pad }, ...more }), 2_000);
+        assert.deepEqual([stub.omitted, stub.approvalOnComputer], ["all", true], hash);
+        await w.dispatch(stub);
+        await openRun(w);
+        const out = () => [...w.shadow.querySelectorAll(".astep .io")].at(-1);
+        if (!out()) w.shadow.querySelector(".astep-head").click();
+        await w.tick();
+        assert.match(out().textContent, /waiting for an answer on the computer/, hash);
+        assert.doesNotMatch(out().textContent, /not started|running/, hash);
+        assert.equal(w.shadow.querySelectorAll(".r-ranfor").length, 0, hash);
+        await w.dispatch(agentStep(hash, 1, { seq: 1, streamOutput: "tick 1\n" }));
+        await w.tick();
+        assert.match(out().querySelector(".astep-streaming").textContent, /tick 1/, hash);
+        assert.doesNotMatch(out().textContent, /not started/, hash);
+    }
+});
+
 // A COLLAPSED running step. "running…" says the thing is alive; it does not say whether it has been alive
 // for two seconds or two minutes, which is the difference between waiting and going to look.
 test("a collapsed running step counts up, and stays quiet for the first half second", async () => {

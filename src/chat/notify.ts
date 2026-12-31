@@ -14,6 +14,8 @@
 // past date out, and opening the app is the moment the inbox says it on screen anyway.
 import { effect, signal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
+import type { Principal, RuntimeInfo, SessionKey, SessionSummary } from "../session/session-host";
+import { answerableIndex } from "./grants";
 import { certReminders, dueReminders, nextReminderMs, noticeStep, reminderPlanId, reminderShownKey, type ApprovalAlert, type CertDeadline, type NoticeCounts, type Reminder } from "./reminders";
 
 /** What this page may do about notifications: ask, show, or nothing at all. */
@@ -119,9 +121,14 @@ export function runReminders(plan: readonly Reminder[], now: () => number = Date
  * arrives, or a background task that finishes, while someone is somewhere else.
  *
  * Both are silent until notifications have been allowed, which is a press on the Settings row and never asked for
- * here: a permission prompt nobody opened is how a browser learns to refuse this app for good.
+ * here: a permission prompt nobody opened is how a browser learns to refuse this app for good. An approval this device
+ * may only watch is not announced (`answerableIndex`).
  */
-export function useNotifications(cert: CertDeadline | null, index: { value: Iterable<readonly [string, { pendingApprovals: number; background?: { waiting: number; stopped?: number } }]> }): void {
+export function useNotifications(cert: CertDeadline | null, client: {
+    index: { value: Iterable<readonly [SessionKey, SessionSummary]> };
+    runtimes: { value: readonly RuntimeInfo[] };
+    host: { self?: Principal };
+}): void {
     const allowed = notifyAllowed.value;
     // Keyed on the PLAN rather than on the certificate, so a re-read of the keyring that changed nothing does not
     // tear down and rebuild the timer, and a renewal does.
@@ -140,10 +147,10 @@ export function useNotifications(cert: CertDeadline | null, index: { value: Iter
             let visible = true;
             try { visible = document.visibilityState === "visible"; } catch { /* no document: treat as watched */ }
             // The first look is the baseline, never news (`noticeStep`).
-            const step = noticeStep(prev, [...index.value], visible);
+            const step = noticeStep(prev, answerableIndex(client.index.value, client.runtimes.value, client.host.self), visible);
             prev = step.counts;
             if (step.approval) void showApprovalAlert(step.approval);
             if (step.task) void showNotice(step.task);
         });
-    }, [allowed, index]);
+    }, [allowed, client]);
 }

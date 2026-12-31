@@ -879,7 +879,7 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause, toolsHosted }: 
     // carried onto the reflowed text by its tokens. Nothing when it does not fit the code.
     const paused = useMemo(() => {
         const sites = pause ? (Array.isArray(pause) ? pause : [pause]) : [];
-        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...at, ask: p.ask, n: p.n, of: p.of }] : []; });
+        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...p, ...at }] : []; });
     }, [d.code, fmt.text, pause]);
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
@@ -1130,7 +1130,7 @@ let nextCellId = 1;
 // Text that is ON SCREEN BUT NOT THE CONTENT: a line-number gutter, a tooltip's hidden prose, a margin note under
 // a code line, a code block's own toolbar and find bar. Searching "3" in a numbered block matched every gutter
 // digit, and a JSON tree's key descriptions matched as invisible hits the reader could never see.
-const FIND_SKIP = ".r-ts, .r-ts-day, .lno, .tt-pop, .lnote, .code-tools, .r-find, .r-df-idx, .r-df-basis";
+const FIND_SKIP = ".r-ts, .r-ts-day, .lno, .tt-pop, .lnote, .pause-values, .code-tools, .r-find, .r-df-idx, .r-df-basis";
 
 /** Map match offsets over a container's concatenated text back onto real DOM Ranges, so matches can be painted
  *  with the CSS Custom Highlight API — no DOM surgery, so the syntax highlighting underneath is untouched. */

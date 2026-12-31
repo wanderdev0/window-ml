@@ -50,3 +50,31 @@ test("opening the card's route on the chat page fills the Policies add form with
     for (const lit of [ORIGIN, RULE.tool, RULE.descriptor, "shop.example"]) assert.ok(!hash.includes(lit), `the hash holds ${lit}`);
     assert.match(win.location.hash, /^#\/settings\//);
 });
+
+// --- "Edit policy" on the chat page ---
+
+test("\"Edit policy\" on the chat page opens Settings on that one policy with its editor, and the hash names no policy", async () => {
+    const root = doc.getElementById("root");
+    render(null, root);
+    const policy = (id) => ({ id, scope: "global", consumer: "fetch", effect: "deny", source: `(c) => c.host === "${id}.test"`, label: "same", origin: "person", created: 1 });
+    const was = globalThis.chrome.runtime.sendMessage;
+    globalThis.chrome.runtime.sendMessage = (m, cb) => cb(m?.type === "POLICIES" ? { data: { global: [policy("a"), policy("b")], runs: [], builtin: { label: "built-in default", source: "(c) => false" }, broken: {} } } : { error: "no worker in this test" });
+    const { AskWhyLine } = await import("../src/sidebar/transcript/agent-detail.tsx");
+    const { hostServices } = await import("../src/chat/host-services.ts");
+    const { installServices } = await import("../src/sidebar/services.ts");
+    const store = { index: { value: new Map() }, runtimes: { value: [] }, attachments: { value: new Map() }, host: {}, runtime: () => undefined, isLocal: () => true };
+    const platform = { kind: "extension", prefs: { get: () => undefined, set() {} }, openImage() {}, saveFile() {}, copyText: async () => true };
+    installServices(hostServices(store, platform, { policies: { read: async () => [], onChange: () => () => {}, open() {} }, openAddress: (route) => { Open.openChatAddress(route, win); Settings.showSettingsSection(route.tab, route.section); } }));
+    try {
+        render(h(AskWhyLine, { why: { line: 'the policy "same" is broken', detail: "d", cause: "broken-policy", policy: "same", policyId: "b" }, session: "local:s1" }), root);
+        root.querySelector("button.appr-askwhy-edit").click();
+        render(null, root);
+        render(h(Settings.Settings, {}), root);
+        let source;
+        for (let i = 0; i < 40 && !source; i++) { await tick(25); source = doc.querySelector(".chat-dialog textarea"); }
+        assert.ok(source, "the editor is open");
+        assert.equal(source.value, '(c) => c.host === "b.test"');
+        assert.deepEqual([...root.querySelectorAll(".pol-row[data-policy-id]")].map((r) => r.dataset.policyId), ["b"]);
+        assert.equal(win.location.hash, "#/settings/extension/permissions/policies");
+    } finally { render(null, root); globalThis.chrome.runtime.sendMessage = was; }
+});

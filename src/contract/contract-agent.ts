@@ -192,6 +192,8 @@ export interface ToolContext {
     /** Masks a text before the tool's own pipe reads it, so a stage that slices, edits or measures a registered value meets
      *  only its marker. Present only for a tool the worker runs; absent → the pipe reads the text as it is. */
     mask?: SourceMask;
+    /** The call's own count of what its model calls spend. Present only for a tool the worker runs. */
+    spend?: import("./contract-debug").CallSpend;
 }
 
 /** A text masked before a pipe reads it (sw-scrub.ts `maskSource`): the config's secrets and every registered value
