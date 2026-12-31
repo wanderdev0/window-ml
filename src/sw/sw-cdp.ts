@@ -55,15 +55,17 @@ const CAPPED = Symbol("cdp exec cap");   // state: fixed
 /** Attach the debugger to `tabId` if we don't already hold it (idempotent), reusing a live attachment across
  *  calls. Returns ok, or an actionable error (missing permission / another debugger already attached). `stopped` is the
  *  check of the turn the attach is for (null: no turn's), read in the synchronous step of the attach: the person sees
- *  the browser's debugging notice, so none appears for a call whose turn is stopped. */
-export async function ensureDebuggerAttached(tabId: number, stopped: StopCheck | null = null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
+ *  the browser's debugging notice, so none appears for a call whose turn is stopped. Given with `counts: false` by the attach
+ *  that ends a stopped turn's own script: a release waiting on it (`releaseDebuggerAfter`) must not take it for a new turn's. */
+export async function ensureDebuggerAttached(tabId: number, stop: StopCheck | { stopped: StopCheck; counts: boolean } | null = null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
     // Every outcome here goes in the run's log (sw-run-log.ts). A model that reached for CDP and was refused
     // explains a step that otherwise reads as an inexplicable failure, and "the debugger is not granted" is a
     // thing only the person can fix — so it must be somewhere they can see it, not only in the tool's error.
     // Privacy mode (PRIVACY_MODE.md, gate 2): first, so a covered tab is told apart from nothing else (a permission, a
     // DevTools client already on it). Every CDP click, type, eval, screenshot and the CDP world attach here.
     if (await tabCovered(tabId)) return { error: privacyRefusal("cdp", { tabId }) };
-    debuggerUses.set(tabId, (debuggerUses.get(tabId) ?? 0) + 1);
+    const { stopped, counts } = typeof stop === "object" && stop ? stop : { stopped: stop, counts: true };
+    if (counts) debuggerUses.set(tabId, (debuggerUses.get(tabId) ?? 0) + 1);
     debuggerAttaching.set(tabId, (debuggerAttaching.get(tabId) ?? 0) + 1);
     try { return await attachTab(tabId, stopped); }
     finally {

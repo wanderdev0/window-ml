@@ -52,7 +52,7 @@ import { holdCardFocus } from "./card-focus-hold";   // our card leaves the keyb
 import { clickOwnTarget } from "./trusted-click";   // where a trusted click at an @pt or on a canvas lands
 import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, fetchConsent, resolveApproval } from "./sw-consent";
 import { settingBeforeCard, settingCard, settingMeasureDeps, holdSettingChange, releaseSettingChange, noteSettingDeclined, watchSetting, settingEntries, settingChangedElsewhere, type SettingChange } from "./sw-change-setting";
-import { saidLabel, settingFacts, newToRun, ASK_POLICY_CAUSE, BROKEN_POLICY_CAUSE, navOnlyWhy, startLeftWhy, judgeCall, fetchFacts, navigateFacts, actFacts, noteAct, dropActs, actsOf, rememberFetchUrls, withPolicies, addRunPolicy, askWhyOf, askedByPolicy, withoutAsked, takeArchiveNotice } from "./sw-policies";
+import { saidLabel, judgedNow, settingFacts, newToRun, ASK_POLICY_CAUSE, BROKEN_POLICY_CAUSE, navOnlyWhy, startLeftWhy, judgeCall, fetchFacts, navigateFacts, actFacts, noteAct, dropActs, actsOf, rememberFetchUrls, withPolicies, addRunPolicy, askWhyOf, askedByPolicy, withoutAsked, takeArchiveNotice } from "./sw-policies";
 import { shCallsOf } from "./sh-calls";
 import { proposalRender, shCardNote, shRuleCard } from "./sh-card";
 import { probeRecordedCalls } from "./sh-proposal";
@@ -61,7 +61,7 @@ import { approveManifest, checkManifestProposal, draftCardNote, type CheckedMani
 import { approveFilesRule, checkFilesRuleProposal, filesRuleCardFor } from "./sw-files-proposal";
 import type { FilesProposal } from "./files-rule-proposal";
 import { approveLibrary, checkLibraryProposal, isLibraryDraft, precheckLibrary, type CheckedLibrary } from "./sw-library-proposal";
-import { senderSelfApproves, isExtensionSender } from "./sw-site-access";
+import { agentRefusal, isExtensionSender, pageRefusal, senderSelfApproves } from "./sw-site-access";
 import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { streamAgentTurn, fetchLLM, getConfig, modelCapabilities, residentModels, fetchOllamaInfo } from "./sw-llm";
 import { ensureLocalTools, noteLocalStep, runLocalTool, runsInWorker, workerTexts } from "./sw-local-tools";
@@ -72,7 +72,7 @@ import { withUserWatches } from "./sw-shared-watches";
 import { cellDetached, cellEnded, closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
 import { filesLostDrained, filesLostHeld, filesLostKept, openFilesLost } from "./sw-files-lost";
 import { noteDispatch, refuseIfStopped, TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
-import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, leaseExec, withExecLease } from "./sw-exec-task";
+import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execStopsUnderWay, leaseExec, withExecLease } from "./sw-exec-task";
 import { execExpectMs } from "../agent/exec-lease";
 import { withOnAsk } from "./sw-on-ask";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
@@ -80,7 +80,7 @@ import { routeExec, execNames, namesDynamicTools, surveyMayEnterPage, withoutWor
 import { outputCapPrecheck, resolveOutputCap } from "../contract/contract-pointers";
 import { pageWorldRefusal, withExecWorld, withJsNames } from "../tools/tool-details";
 import { answerFor, answerShapeFor, applyAnswerOps, resetAnswer, setAnswerSelector } from "./worker-answer";
-import { finalizeAnswer, type AnswerShapeItem } from "../pointers/answer-set";
+import { answerCallTexts, earlierRenders, finalizeAnswer, type AnswerShapeItem } from "../pointers/answer-set";
 import { withEnv } from "./sw-current-env";
 import { withRuntime } from "./sw-current-runtime";
 import { EXEC_FS_WRITES, namesMounts, withMounts } from "./sw-current-mounts";
@@ -89,6 +89,7 @@ import { handOverSettled } from "./nav-handover";
 import { fetchTarget } from "./sw-fetch-url";
 import { grantRunFetch, grantRunOrigin, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, pyGrantHeld, noteRunFetchSeq, takePyRefusal, takePyFacts, pyCellViews, pythonDialectReady, type PyViews, retabWorkerRun } from "./worker-tools";
 import { composeCellFacts, sanitizeCellFacts, type CellNote } from "../agent/cell-facts";
+import { stepNames as checkedStepNames } from "../session/step-names";
 import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
 import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./move-run";
@@ -150,6 +151,7 @@ import type { Copies } from "./js-names-copies";
 import type { UsedName } from "../contract";
 import type { SurveyLeft, SurveyNames } from "../readonly-exec";
 import { checkCopy, type NameCopy } from "../readonly-exec/name-copy";
+import { policyNow } from "../readonly-exec/policy-time";
 import { namesToPage, readLeft, type NamesToPage } from "../readonly-exec/names-wire";
 import type { NamesReport } from "./js-scope";
 import { pageUrlShown } from "./page-url-shown";
@@ -299,6 +301,9 @@ const asksSealed = <E extends { cdpShadowResolve?: unknown; cdpShadowClick?: unk
  * @param tabId its tab
  */
 function endTurnTasksThenRelease(runId: string, tabId: number): void {
+    // A Stop is still ending an attached exec's script over the attachment.
+    const stops = execStopsUnderWay(runId);
+    if (stops) { releaseDebuggerAfter(tabId, Promise.all([stops, endTurnTasks(runId)]), EXEC_CANCEL_BOUND_MS); return; }
     if (!turnTasksRunning(runId)) { releaseDebugger(tabId); return; }
     // Not released if a new turn used the debugger meanwhile: the attachment is then that turn's (releaseDebuggerAfter).
     releaseDebuggerAfter(tabId, endTurnTasks(runId), EXEC_CANCEL_BOUND_MS);
@@ -399,7 +404,7 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
         // A covered tab reads as no page in the turn's context (gate 6). This must stay after the last wait before the turn is built.
         const given = s.message.payload;
         const message = site && given?.pageContext && coveredNow(tabId) ? { ...s.message, payload: { ...given, pageContext: workerPageContext("", undefined) } } : s.message;
-        hostRun(message, tabId, sendResponse, undefined, s.site, undefined, s.note);
+        hostRun(message, tabId, sendResponse, undefined, s.site, undefined, s.note, () => earlierRendersSite(sender, runId));
     };
     // Bounded, and closed when the bound is hit: judged against maps not yet restored, a run the worker holds would
     // read as nobody's. A restore that never settles answers the page with an error rather than never.
@@ -630,25 +635,39 @@ async function scrubTurnInput(message: any, site?: SiteTurn): Promise<{ message:
  *  document that sent it. */
 export interface SiteTurn { origin: string; person: boolean; first: boolean; docId?: string; /** the page's own text folded ahead of the person's (an idle `say()`), which stays the page's */ pagePrefix?: string }
 
+/**
+ * The site an answered page may be handed an EARLIER turn's cited output for, judged as the answer goes out: approved now, its tab not covered, and the run still its own.
+ * @param sender the browser's facts about the page that started the turn
+ * @param runId the run
+ * @returns the origin, or null for an extension page and a page that may have none
+ */
+async function earlierRendersSite(sender: chrome.runtime.MessageSender, runId: unknown): Promise<string | null> {
+    if (isExtensionSender(sender) || typeof runId !== "string") return null;
+    const g = grantableOrigin({ origin: sender.origin, url: sender.url ?? sender.tab?.url, frameId: sender.frameId });
+    if ("refused" in g || await pageRefusal("RESUME_RUN", sender) || await agentRefusal("RESUME_RUN", sender)) return null;
+    return await pageMayClaim(runId, g.origin) ? g.origin : null;
+}
+
 /** Host a START_RUN / RESUME_RUN on `tabId`: the body of `startBackgroundRun`, callable by the worker itself for a run
  *  it built (sw-run-start.ts), where there is no sender. `sendResponse` fires once the whole run finishes. `turnOrigin`
  *  is where a resumed turn's message was typed, and `turnImages` the images it carries: arguments rather than payload
  *  fields, because a page's RESUME_RUN reaches here unfiltered and must not stamp its message as typed somewhere else.
  *  `inputNote` is the line the model reads after the turn's task when registered secrets were taken out of it (`forTurn`,
- *  ruling 39): the caller scrubbed the task, and the transcript shows it without the line. */
-export function hostRun(message: any, tabId: number, sendResponse: TurnAnswer, turnOrigin?: import("../contract/contract-run").PromptOrigin, site?: SiteTurn, turnImages?: string[], inputNote?: string): void {
+ *  ruling 39): the caller scrubbed the task, and the transcript shows it without the line. `askerSite` is asked when the
+ *  turn ends, for the site that may be handed an earlier turn's cited output; absent, none is. */
+export function hostRun(message: any, tabId: number, sendResponse: TurnAnswer, turnOrigin?: import("../contract/contract-run").PromptOrigin, site?: SiteTurn, turnImages?: string[], inputNote?: string, askerSite?: () => Promise<string | null>): void {
     // Whatever the turn's setup throws is answered, never left unhandled with the page waiting on it. What the setup had
     // registered by then is undone inside `hostTurn`, which alone knows how far it got.
     let answered = false;
     const once: TurnAnswer = (r, onWithheld) => { if (answered) return; answered = true; sendResponse(r, onWithheld); };
-    try { hostTurn(message, tabId, once, turnOrigin, site, turnImages, inputNote); } catch (e) { once({ error: (e as Error)?.message || String(e) }); }
+    try { hostTurn(message, tabId, once, turnOrigin, site, turnImages, inputNote, askerSite); } catch (e) { once({ error: (e as Error)?.message || String(e) }); }
 }
 
 /** Answers a turn's caller. `onWithheld` runs just before a page is given a refusal in the answer's place (sw-answer-gate.ts). */
 type TurnAnswer = (r: any, onWithheld?: (refusal: string) => unknown) => void;
 
 /** The body of `hostRun`: one turn of one run, from its registrations to its answer. */
-function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOrigin?: import("../contract/contract-run").PromptOrigin, site?: SiteTurn, turnImages?: string[], inputNote?: string): void {
+function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOrigin?: import("../contract/contract-run").PromptOrigin, site?: SiteTurn, turnImages?: string[], inputNote?: string, askerSite?: () => Promise<string | null>): void {
     // Design A: run an ml.agent loop HERE (extension origin), delegating each tool back to the page
     // (RUN_TOOL_IN_PAGE) and gating approval through the sidebar. Whoever built the run (the page for a console
     // ml.agent, the worker for a run the user started) registered the live builtin tools in the page under runId;
@@ -761,8 +780,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     // run a page built, goes to the page as before.
     /** Replay what a page-side script changed in the worker's answer set; a report it refuses is logged, never applied. */
     const replayOps = async (ops: unknown): Promise<void> => {
-        const refused = await applyAnswerOps(runId, ops);
-        if (refused) recordRunLog(runId, { level: "warn", subsystem: "routing", kind: "answer-ops-refused", reason: maskedReason(refused), detail: {} });
+        const refused = await applyAnswerOps(runId, ops, turnStopped);
+        if (refused && !turnStopped()) recordRunLog(runId, { level: "warn", subsystem: "routing", kind: "answer-ops-refused", reason: maskedReason(refused), detail: {} });
     };
     /** Whether this run's vision is the worker's: it built the run, or was handed it (`makeWorkerRun`), even mid-turn.
      *  Its verifies are taken here, and a page's envelope cannot carry a picture, a reply or a spend into it. A run handed
@@ -869,11 +888,11 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         const j = judgeCall(runId, "fetch", navigateFacts(href));
         const v = arrivalVerdict(href, j);
         if (v.kind !== "deny" || !j.by || j.by === "builtin") return undefined;
-        recordRunLog(runId, { subsystem: "policy", kind: "deny", detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: "click", url: v.url } });
+        recordRunLog(runId, { subsystem: "policy", kind: "deny", detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, ...judgedNow(j), tool: "click", url: v.url } });
         return clickDeniedText(v);
     };
     /** What the policies say of a click or a type (the `act` consumer, docs/spec/POLICIES.md), judged on the element the page resolves for it. */
-    const judgeAct = async (name: string, a: Record<string, unknown>): Promise<{ decision: "allow" | "deny" | "ask"; label: string; text?: string } | undefined> => {
+    const judgeAct = async (name: string, a: Record<string, unknown>): Promise<{ decision: "allow" | "deny" | "ask"; label: string; text?: string; now?: string } | undefined> => {
         if (name !== "click" && name !== "type") return undefined;
         const env = await sendTool({ runId, name, args: a, precheck: true }).catch(() => null) as Partial<import("../contract").PageToolEnvelope> | null;
         precheckOnce.set(actKey(name, a), env);
@@ -887,8 +906,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         const j = judgeCall(runId, "act", actFacts(url, name, element));
         for (const b of j.broken) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: "broken", reason: maskedReason(b.reason), detail: { policy: b.policy.id, tool: name } });
         if (j.decision && j.by && j.by !== "builtin") {
-            recordRunLog(runId, { subsystem: "policy", kind: j.brokenAsk ? BROKEN_POLICY_CAUSE : j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: name, url, element: element.name ?? "" } });
-            return { decision: j.decision, label: saidLabel(j.by.label) };
+            recordRunLog(runId, { subsystem: "policy", kind: j.brokenAsk ? BROKEN_POLICY_CAUSE : j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, ...judgedNow(j), tool: name, url, element: element.name ?? "" } });
+            return { decision: j.decision, label: saidLabel(j.by.label), ...judgedNow(j) };
         }
         // What lets an unmatched act run is named in the act default row's words (`DEFAULT_ROWS`, sw-policies.ts): add one, name it there.
         if (!j.decision && url && await senderSelfApproves({ url }).catch(() => false)) return { decision: "allow" as const, label: "this site is on the self-approval list" };
@@ -934,7 +953,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const documentId = await documentOn(tabId), iso = await isolationAvailable(!!(await getConfig()).cdp);
             // With no mechanism now, the names are where they were and the route says why they cannot be read.
             const how = iso.userScripts ? "userScripts" as const : iso.cdp ? "cdp" as const : record.world.how;
-            if (documentId) record = await changeJsNames(runId, (r) => settleNames(r, { documentId, how }));
+            if (documentId) record = await changeJsNames(runId, (r) => (turnStopped() ? r : settleNames(r, { documentId, how })));
         }
         const keptName = keptNameIn(script, record), copies = await jsNameCopies(runId);
         return { script, record, copies, ...(keptName !== undefined ? { keptName } : {}) };
@@ -974,13 +993,17 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         const not: SurveyLeft["not"] = Object.assign(Object.create(null), left.not);
         for (const name of Object.keys(left.put)) if (!(name in put)) not[name] = "kind";
         const reach = surveyReach(script, n.record).leaves(place);
-        let room = "";
+        let room = "", wrote = false;
         await changeJsNames(runId, (r, copies) => {
+            // guards: a call that was stopped writes nothing after its stop. This check and the write are in one synchronous
+            // section (`changeJsNames` awaits nothing between them), so no stop lands between the two.
+            if (turnStopped()) return r;
+            wrote = true;
             const done = afterSurvey(r, script, { put, not, deleted: left.deleted }, { step, reach }, copies);
             room = notKeptLine(done.full, done.large);
             return done.record;
         });
-        void touchJsNames(runId);
+        if (wrote) void touchJsNames(runId);
         return [...lost, room].filter(Boolean);
     };
     // The envelopes the worker made itself, by running the tool here (runLocalTool). Only these may name a stored text
@@ -1114,6 +1137,15 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     // BACKGROUND must fan the terminal result to the destination page instead — else the run finishes but
     // no surface ever learns it did (the observer/HUD sat on "running"). See emitLifecycle below.
     let hasNavigated = false;
+    /** Ends the run's registration on its tab's page, when no caller there will: the worker holds the run (it built it or was
+     *  handed it: a navigation onto an unapproved site, a revoke, nav-handover.ts), or the turn navigated. `ifLeft`: a
+     *  navigation can stay in its document (a fragment), whose waiting caller assembles the answer from that record and
+     *  ends it itself, so there the page keeps it. Carries the run id and nothing of the run: no summary, which the page's world would read. Sent and not awaited: nothing the page
+     *  answers is read, and a page that never answers (content.ts waits two minutes) would hold the run's result and its
+     *  next turn. A next turn's adopt goes out behind it on the same channel, so the page ends the old registration first. */
+    const endOnPage = (): void => {
+        if ((byWorker() || hasNavigated) && !arrivalHold(runId)) void delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true, ...(byWorker() ? {} : { ifLeft: true }) } }, undefined, undefined, null).catch(() => null);
+    };
     // Undoes what this turn registered: run when the turn settles, and when its setup throws before the loop starts.
     let unhostAsks: (() => void) | undefined;   // set once the run's steps may raise nested asks (sw-asks.ts)
     let unwatchArrivals: (() => void) | undefined;   // set once the run judges its tab's arrivals (nav-arrival.ts)
@@ -1223,6 +1255,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         /** A python_exec cell's facts as the worker saw them (worker-tools.ts `PyCellFacts`), as its note. */
         const pyNote = (f: ReturnType<typeof takePyFacts>): CellNote | undefined => f && {
             ...(f.wire ? { wire: f.wire } : {}), ...(f.markSet ? { markSet: true } : {}), ...(f.workerKnown ? { workerKnown: true, markedWorker: f.markedWorker === true } : {}),
+            ...(f.names !== undefined ? { names: f.names } : {}),
         };
         // Cross-origin navigation consent: origins this run may navigate to WITHOUT re-prompting — seeded
         // with the start origin, and each cross-origin nav the user approves is added (so repeat navs to it
@@ -1535,7 +1568,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             if (now?.kind === v.kind && now.url === v.url) return;   // the same page judged again: its card stands
             holdArrival(runId, v);
             denyCarded = false; askAnswer = undefined; unreadAnswer = undefined;
-            recordRunLog(runId, { level: "warn", subsystem: "policy", kind: v.kind === "deny" ? "arrival-denied" : "arrival-asks", ...(v.label === undefined ? { reason: "unread" } : {}), detail: { ...(v.label === undefined ? {} : { label: v.label }), tool: "arrival", url: v.url } });
+            recordRunLog(runId, { level: "warn", subsystem: "policy", kind: v.kind === "deny" ? "arrival-denied" : "arrival-asks", ...(v.label === undefined ? { reason: "unread" } : {}), detail: { ...(v.label === undefined ? {} : { label: v.label }), ...judgedNow(j), tool: "arrival", url: v.url } });
             if (v.kind === "deny") raiseDenyCard(); else void answerArrival();
         };
         unwatchArrivals = watchArrivals(tabId, runId, judgeHere);
@@ -1717,7 +1750,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // A cell that can neither run nor wait is refused before a person is asked about it.
             const full = pyQueueFull(runId);
             if (full) return { result: `Error: ${full}` };
-            const declined = (why: string, note?: CellNote): null => { pyOutside.set(code, why); noteCell(seq, note); return null; };
+            const declined = (why: string, note?: CellNote): null => { if (!turnStopped()) { pyOutside.set(code, why); noteCell(seq, note); } return null; };
             if (!p.autoApprovePython) return null;   // every cell asks, and `askWhy` says so
             if (!byWorker() || !runsInWorker(p, "python_exec")) return declined("this run's Python runs on the page, where nothing is tried inside the dialect", { why: { kind: "routing" } });
             if (!autoApprovePython(args, { autoApprovePython: true }, (id) => approvedSheets.has(id), () => true)) return declined("it asks for something the dialect does not decide (an unapproved sheet, a raised output cap, or hidden characters)", { why: { kind: "argument" } });
@@ -1731,21 +1764,23 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // Stamped as a dispatched call is, so a cell that detaches is judged by when it was handed on.
             const trySeq = seq === undefined ? undefined : seqBase + seq;
             if (!noteDispatch(runId, trySeq, abortCtl.signal)) return { result: `Error: ${TURN_STOPPED}.` };
-            const pyGrant = grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: null, ...(trySeq !== undefined ? { trySeq } : {}), turn: abortCtl.signal, inside: true, ...pyViews(seq) });
+            const pyGrant = grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => { if (!turnStopped()) approvedSheets.add(id); }, code: null, ...(trySeq !== undefined ? { trySeq } : {}), turn: abortCtl.signal, inside: true, ...pyViews(seq) });
             let env: Partial<import("../contract").PageToolEnvelope> | null;
             let refused: string | undefined;
             let facts: CellNote | undefined;
             let made: ReturnType<typeof pyCellViews> = [];
             try { env = await sendTool({ runId, name: "python_exec", args }) as Partial<import("../contract").PageToolEnvelope> | null; }
             finally { refused = takePyRefusal(pyGrant); facts = pyNote(takePyFacts(pyGrant)); made = pyCellViews(pyGrant); if (pyGrantHeld(runId, pyGrant)) grantRunPython(runId, null); }
-            noteCell(seq, facts);
+            // guards: a call that was stopped writes nothing after its stop.
+            const stopped = turnStopped();
+            if (!stopped) noteCell(seq, facts);
             if (refused !== undefined) {
-                recordRunLog(runId, { subsystem: "routing", kind: "python-outside", reason: "not-in-dialect", detail: { tool: "python_exec", where: refused } });
+                if (!stopped) recordRunLog(runId, { subsystem: "routing", kind: "python-outside", reason: "not-in-dialect", detail: { tool: "python_exec", where: refused } });
                 // The fork's refusal is text: its kind is what the worker knows (the mark), and its name waits for the fork to carry one.
                 return declined(refused, { why: { kind: facts?.markedWorker ? "marked" : "not-in-dialect" } });
             }
             if (!env) return declined("the worker did not run it");
-            recordRunLog(runId, { subsystem: "routing", kind: "python-inside", reason: "in-dialect", detail: { tool: "python_exec" } });
+            if (!stopped) recordRunLog(runId, { subsystem: "routing", kind: "python-inside", reason: "in-dialect", detail: { tool: "python_exec" } });
             return { result: env.result || "", ...(made.length ? { views: made } : {}), renderIn: env.renderIn, renderOut: env.renderOut, feedback: env.feedback, image: env.image, imageLabel: env.imageLabel, images: env.images, ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.edits ? { edits: env.edits } : {}) };
         };
         // What a run with no tab is offered that its exec texts may name (no-tab.ts `NoTabExecOffer`): `ml.sh` only when the
@@ -1787,7 +1822,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // With `autoApproveReadonly` off, only an exec the person approved is surveyed (a run with no tab, after its card).
             if (name !== "exec" || !(p.autoApproveReadonly || approved)) return null;
             const noCurrent = noCurrentRefusal(args.js);
-            if (noCurrent) { noteCell(call?.seq, { realm: "worker", why: { kind: "routing" } }); return { result: noCurrent, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: noCurrent.replace(/^Error: /, "") } }; }
+            if (noCurrent) { if (!turnStopped()) noteCell(call?.seq, { realm: "worker", why: { kind: "routing" } }); return { result: noCurrent, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: noCurrent.replace(/^Error: /, "") } }; }
             // Every decision below reads `byWorker()`: a navigation's hand-over must be decided first, as delegateTool does.
             await handOverSettled(tabId);
             // A call that names its world: one it cannot have goes to the precheck, which says why, and one that asked
@@ -1796,7 +1831,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const world = (args as { world?: unknown }).world ?? undefined;   // null is omitted
             // A page-built run's exec runs in the page's world or not at all: a world it cannot have is refused in the
             // precheck below, never surveyed by the page.
-            const routed = (): ToolRunResult | null => { noteCell(call?.seq, { why: { kind: "routing" } }); return isNoTab(tabId) ? noTabAnswer({ kind: "world-refused" }, args) : null; };
+            const routed = (): ToolRunResult | null => { if (!turnStopped()) noteCell(call?.seq, { why: { kind: "routing" } }); return isNoTab(tabId) ? noTabAnswer({ kind: "world-refused" }, args) : null; };
             if (!byWorker() && pageWorldRefusal(world)) return routed();
             const worldAsked = byWorker() && world !== undefined;
             if (worldAsked && (typeof args.js !== "string" || (await execRoute(args.js, world)).where === "refused")) return routed();
@@ -1806,7 +1841,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // Nor one that uses a name that went (the page would find an element of that id under it), or an earlier exec's
             // that has no copy: an element, a function, or data over the bound.
             const named = byWorker() && typeof args.js === "string" ? await namesFor(args.js) : undefined;
-            if (named) noteUsedNames(call?.seq, named);
+            if (named && !turnStopped()) noteUsedNames(call?.seq, named);
             const used = named ? usedNames(named.script, named.record) : [];
             const namesNo = named ? namesRefusal(named.script, named.record) : null;
             if (namesNo && isNoTab(tabId)) return { result: namesNo, renderIn: execIn(args.js as string, byWorker()) };
@@ -1846,7 +1881,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // A snapshot that cannot be made is not the run's end: the survey falls through to the person.
             let current: import("../agent/current-context").CurrentSnapshot | undefined;
             try { current = snap && log ? await hostCurrent(snap, log, args.js) : undefined; } catch (e) {
-                recordRunLog(runId, { level: "warn", subsystem: "routing", kind: "current-failed", reason: maskedReason(e instanceof Error ? e.message || e.name : String(e)), detail: { tool: name } });
+                if (!turnStopped()) recordRunLog(runId, { level: "warn", subsystem: "routing", kind: "current-failed", reason: maskedReason(e instanceof Error ? e.message || e.name : String(e)), detail: { tool: name } });
                 return isNoTab(tabId) ? noTabAnswer({ kind: "declined" }, args) : null;
             }
             // ml.sh, for a script that names it: bound to THIS run and the step it runs in, never to anything the script says (the
@@ -1883,13 +1918,17 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 ...(cut ? { cut } : {}),
                 ...(inWorker ? { names: inWorker } : {}),
             }));
+            // guards: a call that was stopped writes nothing after its stop.
+            const stopped = turnStopped();
             if (w.kind === "stopped") {
-                recordRunLog(runId, { subsystem: "routing", kind: "readonly-sh-stopped", reason: w.why, detail: { tool: name, calls: sh?.started.length ?? 0 } });
+                if (!stopped) recordRunLog(runId, { subsystem: "routing", kind: "readonly-sh-stopped", reason: w.why, detail: { tool: name, calls: sh?.started.length ?? 0 } });
                 return { ...w.result, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: w.result.result.replace(/^Error: /, "") } };
             }
             if (w.kind !== "needs-page") {
-                recordRunLog(runId, { subsystem: "routing", kind: "readonly-worker", reason: w.kind === "answered" ? "no-page-reads" : "out-of-dialect", detail: { tool: name } });
-                noteCell(call?.seq, w.cell);
+                if (!stopped) {
+                    recordRunLog(runId, { subsystem: "routing", kind: "readonly-worker", reason: w.kind === "answered" ? "no-page-reads" : "out-of-dialect", detail: { tool: name } });
+                    noteCell(call?.seq, w.cell);
+                }
                 if (w.kind === "answered") {
                     // As an approved exec's step carries them, and none for a script a budget or a Stop ended.
                     const made = views && !w.cell?.stopped ? await views.end(w.result) : undefined;
@@ -1904,7 +1943,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 const missing = missingInSandbox(alone);
                 if (missing.length) {
                     const text = noTabExecMissing(missing, noTabExecOffer());
-                    recordRunLog(runId, { subsystem: "routing", kind: "no-tab-missing-name", reason: "sandbox-lacks", detail: { tool: name, names: missing.length } });
+                    if (!turnStopped()) recordRunLog(runId, { subsystem: "routing", kind: "no-tab-missing-name", reason: "sandbox-lacks", detail: { tool: name, names: missing.length } });
                     return { result: text, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: text.replace(/^Error: /, "") } };
                 }
                 // Outside the dialect: to the gate, with a tab or without.
@@ -1921,6 +1960,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const all = surveyNames(), inPage = all && (all.given.size || all.declared.length || all.deletes.length) ? all : undefined;
             const at = inPage ? await here() : undefined;
             if (inPage?.given.size && !(at?.doc && surveyReach(named!.script!, named!.record).mayEnter(at.place))) pageLegOk = false;
+            // guards: a call that was stopped writes nothing after its stop.
+            if (turnStopped()) return null;
             if (!scriptLegOk || !pageLegOk) {
                 recordRunLog(runId, { subsystem: "routing", kind: "readonly-worker", reason: scriptLegOk ? "world-isolated" : "script-isolated", detail: { tool: name } });
                 noteCell(call?.seq, { realm: "worker", why: { kind: "routing" } });
@@ -1944,7 +1985,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 // Only an answered survey's changes count: a refused try leaves nothing behind, as on the page.
                 // Nor a survey's that answered after Stop: the loop stopped reading it (agent-loop.ts `orStopped`).
                 if (answerShape && env?.readonly && env.answerOps !== undefined && !abortCtl.signal.aborted) await replayOps(env.answerOps);
-                recordRunLog(runId, { subsystem: "routing", kind: "readonly-page", reason: env?.readonly ? "reads-page" : "refused-in-page", detail: { tool: name } });
+                if (!turnStopped()) recordRunLog(runId, { subsystem: "routing", kind: "readonly-page", reason: env?.readonly ? "reads-page" : "refused-in-page", detail: { tool: name } });
                 if (!env?.readonly) return null;
                 // A page that changed meanwhile: what it left is of neither place for certain.
                 const left = inPage ? readLeft(env.names, inPage) : undefined;
@@ -1970,15 +2011,17 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 if (surveyed) return surveyed;
             }
             const named = await namesFor(js), namesNo = namesRefusal(named.script, named.record) ?? noTabNamesRefusal(named.keptName);
+            // guards: a call that was stopped writes nothing after its stop. No wait stands between this check and the cell's start.
+            if (turnStopped()) return { result: `Error: ${TURN_STOPPED}.` };
             noteUsedNames(call?.seq, named);
             if (namesNo) return { result: namesNo, renderIn: execIn(js, byWorker()) };
             noteCell(call?.seq, { realm: "sandbox" });
             jsCellRan = true;
-            const cell = runJsCell({ run: runId, script: js, ...(call ? { step: { seq: seqBase + call.seq, local: { step: call.step, seq: call.seq } } } : {}) });
+            const cell = runJsCell({ run: runId, script: js, stopped: turnStopped, ...(call ? { step: { seq: seqBase + call.seq, local: { step: call.step, seq: call.seq } } } : {}) });
             // The run's Stop ends the cell where it is (`endJs` on abort); the loop's `orStopped` already ends the step without
             // waiting for this answer, so nothing here races it again.
             const r = await cell;
-            noteCell(call?.seq, { realm: "sandbox", wire: r.wire });
+            if (!turnStopped()) noteCell(call?.seq, { realm: "sandbox", wire: r.wire });
             // Scrubbed BEFORE the cut, as one text each: a registered value split by the cut would leave its prefix behind.
             // The loop's `forModel` hook then finds nothing left to cut, so what it would carry is owed here: where each
             // cut landed (`redactions`, SECRET_HANDLES.md "Cuts made inside a tool") and its execution-log record.
@@ -2014,7 +2057,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         };
         // The discarded writes parked while no turn ran (sw-files-lost.ts) are queued beside the parked task results.
         Promise.all([hydrateTasks(runId).catch(() => { /* an unreadable table starts empty */ }), openFilesLost(runId).catch(() => { /* none parked */ })]).then(() => { openTaskTable(); return runBackgroundAgent(
-            { task: turnTask, systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, callUsages: turnUsages, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
+            { task: turnTask, systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, callUsages: turnUsages, tokenStore: sessionTokens(runId), renderSite: () => originOf(tabPageUrl.get(tabId) ?? site?.origin) ?? undefined, labelMatch: p.labelMatch, resumeMessages, images: p.images,
               // A resumed turn follows a PERSON (a follow-up, Continue, Retry) — except a run resurrected after the
               // worker was evicted, where nobody was waited on.
               ...(resumeMessages && !resurrected ? { after: "human" as const } : {}) },
@@ -2210,6 +2253,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             const leased = await usingJsNames(runId, () => leaseExec<Awaited<ReturnType<typeof runIsolatedExec>>>({ runId, tabId, code: js, ...(call ? { seq: seqBase + call.seq } : {}), expectMs, onAsk: (args as { on_ask?: unknown }).on_ask, how: route.how, canDebug, onStream, onDetach: (task) => { isoTask = task; if (isoCell) cellDetached(isoCell, task); },
                                 late: (r) => ({ status: r.result.startsWith("Error:") ? "failed" : "done", text: r.result, result: null }),
                                 run: async (ctl) => {
+                            ctl.onBody(null);   // nothing of the script is in the page yet
                             let shWaited = 0;
                             const sh = shCtx ? async (c: "run" | "read" | "put", a: unknown[]) => {
                                 const ctx = { ...shCtx, ...taskNow() };
@@ -2279,7 +2323,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 },
                                 maxChars: (args as { maxChars?: unknown }).maxChars,
                                 ...(cut ? { cut } : {}), ...(cuts ? { cuts } : {}),
-                                tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, atStop: ctl.atStop, stopped: ctl.stopped, documentId: docNow, sh: !!sh, tasks: !!tasks, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
+                                tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, onBody: ctl.onBody, atStop: ctl.atStop, stopped: ctl.stopped, documentId: docNow, sh: !!sh, tasks: !!tasks, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
                                 // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.tasks, ml.fs and ml.view.
                                 serve: ctl.guard((view?.noted ?? ((x) => x))(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(tasks ? { tasks } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view: view.serve } : {}), ...(dyn ? { dyn } : {}) }))),
                                 // Made only for a script that names it, as a survey's is (tryReadonly below).
@@ -2756,6 +2800,15 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (cell) recordRunLog(runId, { subsystem: "cell", kind: "facts", detail: { seq: seqBase + seq, cell } });
                     return cell ?? undefined;
                 },
+                // Which names a python_exec cell set (CELL_FACTS.md, "The names a cell set"), checked against the source its
+                // step stores: a name the scrub masked there is not in it, and the record is dropped whole. Asked before
+                // `cellFacts`, which takes the note. A stopped turn's cell has none.
+                cellNames: async (seq, args) => {
+                    const raw = cellNotes.get(seq)?.names;
+                    if (raw === undefined || abortCtl.signal.aborted) return undefined;
+                    const names = checkedStepNames(raw, await forStored(args.code));
+                    return abortCtl.signal.aborted ? undefined : names;
+                },
                 // Doomed-action precheck (click/type): ask the page to resolve the target side-effect-free.
                 // A non-null error → the gate is SKIPPED and the error returned. Only delegated for tools
                 // that HAVE a precheck (avoids a useless round-trip on every gated call).
@@ -2767,7 +2820,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (name === "propose_policy") {
                         if (!offersProposals()) return `Error: propose_policy is not offered in this run.`;
                         // "sh" only in a run the worker started with the shell (`shell` is stripped from a page's payload).
-                        const c = checkProposals(args, { shell: p.shell === true });
+                        // One reading of the clock for the whole check, so no two of its measures see two times.
+                        const now = policyNow();
+                        const c = checkProposals(args, { shell: p.shell === true, now });
                         if ("error" in c) {
                             // Only the cause and the atom count: never a token of the rule (sh-proposal.ts).
                             if (c.log) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: c.log.kind, reason: c.log.kind, detail: c.log.detail });
@@ -2775,13 +2830,13 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         }
                         // An sh rule's derivation is tested on the calls this run made too, before its card counts them.
                         for (const q of c.proposals) {
-                            const d = q.sh && probeRecordedCalls(q.sh, shCallsOf(runId).calls);
+                            const d = q.sh && probeRecordedCalls(q.sh, shCallsOf(runId).calls, now);
                             if (d) { recordRunLog(runId, { level: "warn", subsystem: "policy", kind: d.log.kind, reason: d.log.kind, detail: d.log.detail }); return d.error; }
                         }
                         // A `setting` row is measured here, once: an allow that frees nothing, or a rule too costly to measure,
                         // is refused before any card, and the measure that passed is the one the card shows (`settingMeasures`).
                         if (c.proposals.some((q) => q.consumer === "setting")) {
-                            const m = measureSettingRows(c.proposals, await settingMeasureDeps(), recordedSettingKeys(runMessages()));
+                            const m = measureSettingRows(c.proposals, await settingMeasureDeps(), recordedSettingKeys(runMessages()), undefined, now);
                             if ("error" in m) return m.error;
                             settingMeasures.set(args, m.measures);
                         }
@@ -2855,7 +2910,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // the person approves is `proposal`, and only that is added (the resolve below).
                     let proposal: PolicyProposal[] | undefined;
                     if (tool === "propose_policy") {
-                        const c = offersProposals() ? checkProposals(args, { shell: p.shell === true }) : undefined;
+                        const now = policyNow();   // the card's time, for every line of it
+                        const c = offersProposals() ? checkProposals(args, { shell: p.shell === true, now }) : undefined;
                         if (c && "proposals" in c) {
                             proposal = c.proposals;
                             const messages = runMessages();
@@ -2869,10 +2925,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             // One card, each rule its own section with its own measured note; one answer adds them all.
                             // A repeat inside the call is drawn once, and a rule the session holds says that nothing is added for it.
                             const drawn = newToRun(runId, proposal), at = drawn.map((d) => proposal!.indexOf(d.rule));
-                            renderIn = proposalRender(drawn.map((d) => d.rule), (q, i) => q.consumer === "act" ? actBreadthNote(q, measureActBreadth(q, actsOf(runId)))
-                                : q.consumer === "setting" ? settingBreadthNote(q, measured?.[at[i]] ?? measureSettingBreadth(q, settings!, recordedSettingKeys(messages)))
-                                : q.consumer === "sh" ? shCardNote(q, shCalls)
-                                : breadthNote(q, measureBreadth(q, calls)), (q) => q.consumer === "sh" ? shRuleCard(q, shCalls) : undefined, drawn.map((d) => d.held));
+                            renderIn = proposalRender(drawn.map((d) => d.rule), (q, i) => q.consumer === "act" ? actBreadthNote(q, measureActBreadth(q, actsOf(runId), undefined, now))
+                                : q.consumer === "setting" ? settingBreadthNote(q, measured?.[at[i]] ?? measureSettingBreadth(q, settings!, recordedSettingKeys(messages), undefined, now))
+                                : q.consumer === "sh" ? shCardNote(q, shCalls, now)
+                                : breadthNote(q, measureBreadth(q, calls, undefined, now)), (q) => q.consumer === "sh" ? shRuleCard(q, shCalls, now) : undefined, drawn.map((d) => d.held));
                         } else renderIn = { type: "code", text: "", lang: "javascript", note: "This proposal cannot be added: the run does not offer propose_policy, or it does not run." };
                     }
                     // propose_manifest's card is the worker's too: the draft pinned to what the host resolved, led by how it
@@ -3124,8 +3180,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (j.decision === "ask" && !j.by) return "unknown";
                     for (const b of j.broken) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: "broken", reason: maskedReason(b.reason), detail: { policy: b.policy.id, tool: "navigate" } });
                     if (!j.decision || !j.by || j.by === "builtin") return undefined;
-                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: "navigate", url: dest.href } });
-                    return { decision: j.decision, label: saidLabel(j.by.label) };
+                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, ...judgedNow(j), tool: "navigate", url: dest.href } });
+                    return { decision: j.decision, label: saidLabel(j.by.label), ...judgedNow(j) };
                 },
                 fetchNeedsConsent: (spelled) => { const url = fetchJudgedAs(spelled); return !(runFetchConsented(runId, url) ?? fetchConsent.get(tabId)?.has(url)); },   // a NEW url → gate; an already-approved one → auto
                 // The person's policies (sw-policies.ts), judged here in the worker over facts the worker resolved. A `deny`
@@ -3163,8 +3219,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // An `ask` policy puts the call to the person where a free tier or a remembered consent would run it; it
                     // judges any run the loop gates, as a `deny` does.
                     if (j.decision === "allow" && !(byWorker() && runsInWorker(p, "fetch_url"))) return undefined;
-                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: "fetch_url", url } });
-                    return { decision: j.decision, label: saidLabel(j.by.label) };
+                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, ...judgedNow(j), tool: "fetch_url", url } });
+                    return { decision: j.decision, label: saidLabel(j.by.label), ...judgedNow(j) };
                 },
                 // An UNCREDENTIALED fetch to an origin the run is at / has been consented to (relative, or in
                 // consentedOrigins — seeded with the start origin) is FREE: the page can already fetch its own
@@ -3277,15 +3333,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 runInboxes.delete(runId);
                 await handOverSettled(tabId);
                 const workerNow = byWorker();
-                // The page's finish only ends the run's registration there, so it carries the run id and nothing of the run:
-                // no summary, which the page's world would read. A run the worker holds lends its page nothing, whether it
-                // built the run or was handed it (a navigation onto an unapproved site, a revoke, nav-handover.ts). Its answer
-                // is the worker's set (worker-answer.ts). Sent and not awaited: nothing the page answers is read, and a page
-                // that never answers (content.ts waits two minutes) would hold the run's result and its next turn. A next
-                // turn's adopt goes out behind it on the same channel, so the page still ends the old registration first.
-                if (workerNow && !arrivalHold(runId)) void delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }, undefined, undefined, null).catch(() => null);
+                endOnPage();
                 const own = workerNow ? await answerFor(runId) : undefined;
-                const answer = own ? (finalizeAnswer(own, res.summary, res.tokenRenders) || undefined) : undefined;
+                const answer = own ? (finalizeAnswer(own, res.summary, [...earlierRenders(sessionTokens(runId), [res.summary, own.toMarkdown()], res.tokenRenders ?? [], () => true), ...(res.tokenRenders ?? [])]) || undefined) : undefined;
                 if (own) { const m = own.media(); answerMedia = m.length ? m : undefined; }
                 // No liveness probe: a reload between the crash and here reads as a live tab whose caller is gone. Every latched
                 // crash fans, and a live caller's own copy is the same result by its key, admitted once by each surface.
@@ -3302,7 +3352,14 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 // A turn the page started whose run was handed to the worker meanwhile (a revoke, nav-handover.ts): the page
                 // waiting on this answer is the one that lost the run, so it is told so and given nothing the worker did.
                 if (handedThisTurn()) { sendResponse({ error: HANDED_ANSWER }); return; }
-                sendResponse({ data: { ...res, answerMedia }, messages: messages.map(withoutAuthor), stepCount: runMaxStep, seqCount: runMaxSeq },
+                // An earlier turn's call the answer cites goes back with this turn's, alone, and only to the site it ran for.
+                const cites = [res.summary, ...answerCallTexts(res.transcript)];
+                const wanted = earlierRenders(sessionTokens(runId), cites, res.tokenRenders ?? [], (s) => !!s);
+                const askedBy = wanted.length ? await askerSite?.() ?? null : null;
+                // The wait above is a window for a hand-over: asked again, and nothing awaited after it.
+                if (handedThisTurn()) { sendResponse({ error: HANDED_ANSWER }); return; }
+                const earlier = askedBy ? earlierRenders(sessionTokens(runId), cites, res.tokenRenders ?? [], (s) => s === askedBy) : [];
+                sendResponse({ data: { ...res, ...(earlier.length ? { tokenRenders: [...earlier, ...(res.tokenRenders ?? [])] } : {}), answerMedia }, messages: messages.map(withoutAuthor), stepCount: runMaxStep, seqCount: runMaxSeq },
                     // The page that would tell our surfaces how the turn ended is refused it, so the worker does, and that
                     // page tells no end of the run from now on (`endWithheld`). Told already, it is the same end by its key, and still
                     // says to the page's shell that the page was refused.
@@ -3322,6 +3379,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // The history it reached holds a line its steps drained: its entries leave storage once that history is.
                     void filesLostHeld(runId, historiesWritten);
                 } else filesLostKept(runId);   // no history kept: a line drained in the failed turn stays parked, for the next turn
+                endOnPage();
                 // A fatal loop error — surface it to the off-mode card (the page's bus is dormant there,
                 // so injected can't), then reject the round-trip (injected re-throws → ml.agent rejects).
                 const failed = {
