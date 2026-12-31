@@ -16,11 +16,12 @@ import { cardWarns, deckRules, noteRuleShown, ruleShown } from "./rule-seen";
  * @param d the call as the worker drew it
  * @param gate the step the deck is drawn for, under which what was shown is kept
  * @param hash the run, for the code block's links
+ * @param atStep the last step a tool's name in a rule's text may mean
  * @param args the step's arguments, for the model's own text of a rule
  * @group card
  * @gallery three rules {"gate":"gallery:1","d":{"type":"code","lang":"javascript","note":"","text":"three rules","rules":[{"effect":"allow","source":"(c) => c.argv[0] === \"git\" && c.argv[1] === \"log\"","note":"","card":{"effect":"allow","title":"Run matching ml.sh calls without asking, in this session","under":["A stricter rule that matches the call still wins."],"rows":[{"label":"Program","value":"git","code":true},{"label":"Subcommand","value":"log","code":true},{"label":"Paths","value":"also secret files","wide":true}],"matches":"Matches 1 of this run's 3 ml.sh calls.","label":{"title":"The model calls this rule","text":"Read the git log"},"sentence":"argv[0] is git and argv[1] is log.","sentenceOpen":false}},{"effect":"ask","source":"(c) => c.argv[0] === \"git\" && c.argv[1] === \"push\"","note":"","card":{"effect":"ask","title":"Ask before matching ml.sh calls, in this session","under":[],"rows":[{"label":"Program","value":"git","code":true},{"label":"Subcommand","value":"push","code":true}],"matches":"Matches 0 of this run's 3 ml.sh calls.","label":{"title":"The model calls this rule","text":"Check before pushing"},"sentence":"argv[0] is git and argv[1] is push.","sentenceOpen":false}},{"effect":"deny","source":"(c) => c.argv[0] === \"rm\"","note":"","card":{"effect":"deny","title":"Refuse matching ml.sh calls without asking, in this session","under":[],"rows":[{"label":"Program","value":"rm","code":true}],"matches":"Matches 0 of this run's 3 ml.sh calls.","label":{"title":"The model calls this rule","text":"Never delete"},"sentence":"argv[0] is rm.","sentenceOpen":false}}]}}
  */
-export function RuleDeck({ d, gate, hash, args }: { d: Extract<RenderDescriptor, { type: "code" }>; gate: string; hash?: string; args?: unknown }) {
+export function RuleDeck({ d, gate, hash, atStep, args }: { d: Extract<RenderDescriptor, { type: "code" }>; gate: string; hash?: string; atStep?: number; args?: unknown }) {
     const [at, setAt] = useState(0);   // state: ui — the shown card
     const root = useRef<HTMLDivElement>(null);   // state: plumbing — for moving focus off a button that a move disabled
     const rules = deckRules(d) ?? [];
@@ -52,7 +53,7 @@ export function RuleDeck({ d, gate, hash, args }: { d: Extract<RenderDescriptor,
                 })}
             </div>
             <CardDeck cls="rule-deck" index={index} count={rules.length} onMove={setAt} label="Proposed policies" prevLabel="Previous policy" nextLabel="Next policy">
-                <RuleCardRender key={index} card={rule.card} args={args}><Code text={rule.source} lang={d.lang} format={d.format} hash={hash} /></RuleCardRender>
+                <RuleCardRender key={index} card={rule.card} args={args}><Code text={rule.source} lang={d.lang} format={d.format} hash={hash} atStep={atStep} /></RuleCardRender>
             </CardDeck>
         </div>
     );

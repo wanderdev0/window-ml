@@ -257,6 +257,12 @@ before. The rows are a
 snapshot of what was visible at the close: an export does not filter them by today's hide rule. It only accepts more,
 so `x-schemaVersion` stays 1. `tests/step-edits-export.test.mjs`.
 
+**Schema widening, 2026-12-24 (no version bump).** `ExportMessage.cites` (`{name, token}[]`) is new and optional: for
+each tool NAME an answer cites (`@tool:python_exec`), the id of the call it means, or null when no call by the answer's
+step has one. The text keeps the name as the model wrote it. Absent means "not stated" (an export written before the
+field, or an answer that cites none by name), never "unresolved". It only accepts more, so `x-schemaVersion` stays 1.
+`tests/cited-name.test.mjs`.
+
 **Schema widening, 2026-12-22 (no version bump).** `ExportSession.pageTools` (`{origin, tools}`) is new and optional: the
 tools the run's page offered it (`ml.offerTools`) and the origin of the document that offered them, as the worker stored
 them (registered secrets replaced). The offer's id never leaves the worker. Absent when the page offered none and on every
