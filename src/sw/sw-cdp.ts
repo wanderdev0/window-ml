@@ -159,8 +159,8 @@ export function releaseDebuggerAfter(tabId: number, work: Promise<unknown>, boun
 const debuggerBorrows = new Map<number, { n: number; held: boolean; uses: number }>();   // state: plumbing
 /**
  * Borrow `tabId`'s debugger for something that belongs to no run (a device's one-off screenshot). The last borrower to
- * give it back detaches it, unless it was attached, or being attached, before the first one came or anything else used it
- * since: then it is that user's, and is only touched.
+ * give it back detaches it, unless it was attached, or being attached, before the first one came, or anything else used it
+ * since or holds it now ({@link holdDebugger}): then it is that user's, and is only touched.
  * @param tabId the tab
  * @returns gives it back; idempotent
  */
@@ -174,7 +174,7 @@ export function borrowDebugger(tabId: number): () => void {
         back = true;
         if (--b.n) return;
         debuggerBorrows.delete(tabId);
-        if (b.held || (debuggerUses.get(tabId) ?? 0) !== b.uses) { if (attachedDebuggees.has(tabId)) touchDebugger(tabId); }
+        if (b.held || debuggerHolds.get(tabId)?.size || (debuggerUses.get(tabId) ?? 0) !== b.uses) { if (attachedDebuggees.has(tabId)) touchDebugger(tabId); }
         else releaseDebugger(tabId);
     };
 }
