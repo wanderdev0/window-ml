@@ -215,8 +215,6 @@ test("a background Python cell's large image can be seen by the person once the 
         const inTasksTab = await drawn(chat);
         expect(errors).toEqual([]);
         console.log(`[image] drawn pictures: transcript ${inTranscript}, Tasks tab ${inTasksTab}`);
-        // Marked only here, so a failure of anything above still fails the row.
-        test.fail(true, "FINDING: a finished background cell's image is drawn nowhere for the person");
         expect(inTranscript + inTasksTab, "the person sees the picture somewhere").toBeGreaterThan(0);
     } finally { await run.end(); }
 });

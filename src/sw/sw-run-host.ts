@@ -122,13 +122,13 @@ import { EMPTY_TEXT } from "../tools/tool-answer";
 import { GATED_BUILTINS, pageRealm } from "../tools/tool-registry";
 import { runJsCell, endJsRun } from "./sw-js-run";
 import { formatReadonlyExec } from "../agent/approval";
-import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
+import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, missingInSandbox, namesPage, noTabExecMissing, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { navigateFromNoTab, NO_TAB_RELATIVE, noTabNavRender, noTabNavTarget } from "./no-tab-nav";
 import { checkVerifyRequest, verifyAsked, verifyVerb, withoutPageVision, workerVerify, VERIFY_REFUSED, VERIFY_WITHHELD, type VerifyOutcome, type WorkerVerify } from "./worker-verify";
 import { topDocument } from "./worker-vision";
 import { capPageAnswer, capPageContext } from "./page-answer-caps";
-import { rasterDataUrl } from "../raster";
+import { rasterRefusal } from "../raster";
 import { firstUserTurn } from "../agent/run-assembly";
 import { hostAsks, hostTaskAsks, raiseAsk, sendUnhostedTaskAsksTo, stepAsks, type StepAsk } from "./sw-asks";
 import { ARRIVAL_ASK, ARRIVAL_DENIED } from "../contract";
@@ -1370,8 +1370,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         // just before the loop starts, after the run's stored task table is read back (`hydrateTasks`), so a result a worker
         // that died parked is queued into this turn's first step.
         const openTaskTable = (): void => openTasks(runId, (text, task, end, given) => {
-            const image = rasterDataUrl(given);
-            fanEvent({ kind: "agent-task-say", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text, task, ...end, ...(image ? { image } : {}) });
+            const refused = given ? rasterRefusal(given) : null;
+            fanEvent({ kind: "agent-task-say", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text, task, ...end, ...(refused ? { imageRefused: refused } : given ? { image: given } : {}) });
         });
         // The run's steps may now raise nested asks: a call made from inside a running step that needs the person.
         // The turn's step numbers by offset seq, for a call this turn detaches (sw-tasks.ts stamps its row with them).
@@ -1907,7 +1907,17 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     const said = await withNames(w.result, inWorker?.left);
                     return { result: notes.length ? `${said}\n\n${notes.join("\n")}` : said, renderIn: w.renderIn, renderOut: w.renderOut, ...(made?.views.length && !abortCtl.signal.aborted ? { views: made.views } : {}) };
                 }
-                // Outside the dialect: to the gate, with a tab or without (with none, approved, it runs in the JS sandbox).
+                // With no tab an approved one runs in the JS sandbox: a script that uses the page or a name the sandbox lacks would
+                // fail there, so nobody is asked about it. One that uses an earlier exec's name goes on, and reads that name's own refusal.
+                const alone = isNoTab(tabId) && named?.keptName === undefined ? named?.script ?? null : null;
+                if (namesPage(alone)) return noTabAnswer({ kind: "needs-page" }, args);
+                const missing = missingInSandbox(alone);
+                if (missing.length) {
+                    const text = noTabExecMissing(missing, noTabExecOffer());
+                    recordRunLog(runId, { subsystem: "routing", kind: "no-tab-missing-name", reason: "sandbox-lacks", detail: { tool: name, names: missing.length } });
+                    return { result: text, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: text.replace(/^Error: /, "") } };
+                }
+                // Outside the dialect: to the gate, with a tab or without.
                 return null;
             }
             // Nor a page leg with no tab.
