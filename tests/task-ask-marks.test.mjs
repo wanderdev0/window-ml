@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deckCards, deckOrder } from "../src/task-ask-deck.ts";
 import { taskPauseSites } from "../src/sidebar/transcript/task-ask-deck.tsx";
-import { pauseBadgeHtml } from "../src/sidebar/code-block.tsx";
+import { pauseBadgeHtml, PauseBadge, PauseValues } from "../src/sidebar/code-block.tsx";
 import { decidedSteps, askKey } from "../src/sidebar/ui-kit.tsx";
 
 const NOW = 1_000_000;
@@ -57,6 +57,10 @@ test("after the person moved the order stands, and after the shown card leaves i
     assert.deepEqual(numbers(sites(left, { ui: moved })), [["1", 2, 2], ["2", 1, 2]]);
 });
 
+test("the front card the person's move anchored is numbered first, though another task has less time left", () => {
+    assert.deepEqual(numbers(sites(three(), { ui: { anchor: "t1", shown: "t3" } })), [["1", 1, 3], ["2", 2, 3], ["3", 3, 3]]);
+});
+
 test("deckCards keeps the anchored front only while the shown card waits", () => {
     const ids = (cards) => cards.map((a) => a.task.id);
     assert.deepEqual(ids(deckCards(three(), {})), ["t2", "t1", "t3"]);
@@ -88,6 +92,11 @@ test("two turns with the same local step number are not confused, nor two calls 
     assert.deepEqual(numbers(sites([ask(1)], { st: { step: 3, seq: 8 } })), []);
 });
 
+test("an ask with no seq is matched by its step: it marks that step and no other", () => {
+    assert.deepEqual(sites([ask(1, {}, { seq: undefined, step: 5 })]), []);
+    assert.equal(sites([ask(1, {}, { seq: undefined, step: 3 })]).length, 1);
+});
+
 // --- stored data is untrusted ---
 
 test("only the site's four numbers reach the mark, and a site that is not one draws nothing", () => {
@@ -105,4 +114,12 @@ test("only the site's four numbers reach the mark, and a site that is not one dr
 test("a task badge says it is of an earlier cell and carries its own class; an attached one is as it was", () => {
     assert.equal(pauseBadgeHtml(1, 2, true), '<span class="pause-badge task" role="img" aria-label="Waiting call of an earlier cell 1 of 2">1</span>');
     assert.equal(pauseBadgeHtml(1, 2), '<span class="pause-badge" role="img" aria-label="Waiting call 1 of 2">1</span>');
+});
+
+test("the badge on a card and beside the values says the same: a detached cell's call is one of an earlier cell", () => {
+    const { props } = PauseBadge({ n: 1, of: 2, task: true });
+    assert.deepEqual([props.class, props["aria-label"]], ["pause-badge task", "Waiting call of an earlier cell 1 of 2"]);
+    const calls = [{ values: [{ name: "a", text: "1" }], n: 1, of: 2, task: true }, { values: [{ name: "b", text: "2" }], n: 2, of: 2 }];
+    const badges = [PauseValues({ calls }).props.children].flat(Infinity).filter((v) => v?.type === PauseBadge);
+    assert.deepEqual(badges.map((b) => b.props.task), [true, undefined]);
 });
