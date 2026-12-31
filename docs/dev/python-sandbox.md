@@ -639,6 +639,16 @@ ROOT C ([`docs/spec/PYTHON_DIALECT.md`](../spec/PYTHON_DIALECT.md), "The namespa
   Pyodide's parser overflows the JS stack first, which is fatal. Measured with `compile("obj" + ".a" * N + "()")`: a
   Chromium worker compiles N = 3,000 and dies at 10,000 (2026-11-18); Node under the test harness also compiles 3,000
   and dies at 30,000, while an import through `importlib` in Node dies near 2,000-3,000 (deeper stack per level).
+- **Differs from CPython: how deep a value may nest.** The dialect does no depth check. A value nested a few thousand
+  levels deep ends the interpreter when it is compared, printed, sorted or dropped, and the cell gets the restart
+  sentence. In the browser's worker, single samples: `repr` of a list built by `x = [x]` answers at 5,000 and dies at
+  6,000; `==` of nested dicts answers at 3,000 and dies at 4,000; an approved cell's `json.loads` of nested lists or
+  objects answers at 4,000 and dies at 5,000. In Node on the fork core, the lowest depth that ended it: 4,375 for `repr`
+  of a list, 3,750 for `==` of lists and 3,125 of dicts, 5,500 for `del` of a list, and 3,000 for `del` of a dict inside
+  the dialect (2,875 approved). Stock Pyodide 314.0.3 ends at the same depths, tried in Node at 2,000, 4,000 and 7,000
+  levels; neither raises `RecursionError`. An approved cell that parses a deeply nested JSON text ends the interpreter, as
+  stock Pyodide does. Native CPython 3.14 (so Jupyter) is fine with `repr` and `==` at 10,000 levels and raises
+  `RecursionError` at 100,000. Freeing such a value in a later cell was not measured. Row: `tests/e2e/python-kernel-death.spec.mjs`.
 - **The state registry:** `python.run-namespace` (`defineState`, offscreen, audience `model`); its `read` is the last
   cell's scope manifest (`bench.vars`: names and type names).
 - **Deleting reaches every worker holding the run's dict** (`runPrincipals` in `offscreen.ts`; the unreachable shared
