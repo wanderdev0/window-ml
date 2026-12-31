@@ -6946,6 +6946,20 @@ test("a detached task's ask on the chat page draws Approve and Deny and no Deny-
     await page.close();
 });
 
+test("a detached cell's question after its turn ended: the step says it still waits while its task runs, and that it is gone once no task does", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await raiseDeckAsk(page, 1);
+    await expect(page.locator(".task-ask-deck .task-ask-card")).toHaveCount(1);
+    const line = page.locator(".task-ask-line");
+    await expect(line, "its card is up: no line").toHaveCount(0);
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "done", pendingApprovals: 0, background: { running: 1, waiting: 0 } }), WAITING);
+    await expect(line).toHaveText("Still waiting for approval. Answer it in the browser that runs this session.");
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { background: { running: 0, waiting: 1 } }), WAITING);
+    await expect(line).toHaveText("This question can no longer be answered.");
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
 // The deck's count and arrows exist only at two or more cards, drawn in each card's top-right corner out of its flow
 // (CardDeck's DeckHead, ui-kit.tsx, drawn INSIDE each card; sidebar.css `.task-ask-deck-head`): the second card's arrival moves nothing under the pointer.
 
