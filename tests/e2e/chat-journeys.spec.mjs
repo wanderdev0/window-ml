@@ -233,6 +233,9 @@ test("session list: a renamed and pinned chat and a folded group hold across a r
         await expect.poll(() => keys(members)).toEqual(order);
         await head.click();
         await expect(head).toHaveAttribute("aria-expanded", "true");
+        // While the group unfolds its rows box scrolls back to 0, and any scroll closes an open row menu.
+        const group = chat.locator(".tp-grp[data-group]");
+        await expect.poll(() => group.evaluate((g) => g.getAnimations({ subtree: true }).filter((a) => a.playState !== "finished" && a.effect.getComputedTiming().endTime !== Infinity).length)).toBe(0);
 
         // Delete asks first; only the confirm removes it, from the list and from the store.
         await menu(two);
