@@ -8,15 +8,22 @@
 // source; a name written with an escape judged as the name it spells; deep nesting and large sources ending in a
 // refusal, not a crash or an answer; every HTML-like comment (<!-- and -->) asking first, in a script wherever it
 // stands, and breaking a policy, while both routes that run the approved text (main world and isolated world) still
-// read it as V8 reads a script. Scripts: the dialect answers V8's value or asks. Policies: the decision is V8's or the
-// policy is broken, never allow on a misread.
+// read it as V8 reads a script; a `var` inside a block, branch or loop asking while a `var` directly in a function
+// body or the script answers V8's value; `using` and `await using` asking in every position, including a `for` head;
+// `new X` asking when the script or an earlier exec binds X, for every safe constructor; a nested function that reads
+// or writes a name before its block declares it asking when an outer name of that spelling exists (the script's, the
+// environment's or an earlier exec's), while two arrows naming each other still run; and any read of `arguments`
+// asking. Scripts: the dialect answers V8's value or asks. Policies: the decision is V8's or the policy is broken,
+// never allow on a misread.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { dialectAnswer, v8Answer } from "./dialect-scripts.mjs";
 
 const { readScript } = await import("../src/readonly-exec/read-script.ts");
-const { evalPolicy, NotInDialect, Denied } = await import("../src/readonly-exec.ts");
+const { evalPolicy, evalReadonly, NotInDialect, Denied } = await import("../src/readonly-exec.ts");
+const { SAFE_CONSTRUCTORS } = await import("../src/readonly-exec/policy.ts");
+const { takeCopy } = await import("../src/readonly-exec/name-copy.ts");
 const { isolatedWrapper, returnLastExpression } = await import("../src/sw/sw-isolated-exec.ts");
 const { evalWrapper, asyncWrapper } = await import("../src/tools/exec-trace.ts");
 
@@ -829,4 +836,242 @@ test("R-W2: a `-->` at the very start of the script is refused by the isolated r
         assert.equal(d.threw, undefined, `${JSON.stringify(src)}: must ask, not throw ${d.threw}`);
         assert.equal(typeof d.asks, "string", `${JSON.stringify(src)}: the isolated route refuses it as a syntax error while the main world runs it; the dialect must ask, it answered ${JSON.stringify(d.value)}`);
     }
+});
+
+// --- a `var` inside a block, branch or loop asks; a `var` directly in a function body or the script answers V8's value ---
+// guards: src/readonly-exec/read-script.ts readScript, CONVERT, topVars; src/readonly-exec/evaluator.ts evalReadonly, evalPolicy
+
+/** The script must ask as NotInDialect (the class, not a bare Denied): the reader cannot read this form as JavaScript. */
+async function asksNotInDialect(src, label, names) {
+    if (!names) {
+        const d = await dialectAnswer(src);
+        assert.equal(d.threw, undefined, `${label}: must ask, not throw ${d.threw}`);
+        assert.equal(typeof d.asks, "string", `${label}: must ask, not answer ${JSON.stringify(d.value)}`);
+    }
+    let threw;
+    try { await evalReadonly(src, null, {}, undefined, names ? { realm: "worker", names } : { realm: "worker" }); }
+    catch (e) { threw = e; }
+    assert.ok(threw instanceof NotInDialect, `${label}: must be NotInDialect, got ${threw instanceof Error ? `${threw.constructor.name}: ${threw.message}` : "an answer"}`);
+}
+
+/** The policy must decide nothing and be broken under both effects; V8 decides or refuses it the same way. */
+function policyMustBreak(src, facts, label) {
+    for (const effect of ["allow", "deny"]) {
+        const d = evalPolicy(src, facts, effect);
+        assert.equal(d.decision, undefined, `${label} (${effect}): must not decide, got ${JSON.stringify(d)}`);
+        assert.ok(d.broken, `${label} (${effect}): must be broken, got ${JSON.stringify(d)}`);
+    }
+    policyRuleBoth(src, facts, label);
+}
+
+/** The policy control must decide as V8 does, not be broken. */
+function policyDecides(src, facts, label) {
+    const d = evalPolicy(src, facts, "allow");
+    assert.ok(!d.broken, `${label}: control must decide, got ${JSON.stringify(d)}`);
+    policyRuleBoth(src, facts, label);
+}
+
+const VAR_IN_NESTED = [
+    ["if body, read after", "var ok = true; if (true) { var ok = false; } return ok;"],
+    ["else body, read after", "var x = 1; if (false) {} else { var x = 2; } return x;"],
+    ["bare block, read after", "var x = 1; { var x = 2; } return x;"],
+    ["bare block, read inside", "if (true) { var x = 1; return x; } return 0;"],
+    ["for-of body, read after", "for (const y of [1]) { var x = y; } return x;"],
+    ["for-of body unbraced, read after", "for (const y of [1]) var x = y; return x;"],
+    ["while body, read after", "let n = 0; var x = 0; while (n++ < 1) { var x = 5; } return x;"],
+    ["do body, read after", "let n = 0; var x = 0; do { var x = 5; } while (n++ < 1); return x;"],
+    ["try body, read after", "var x = 0; try { var x = 1; } finally {} return x;"],
+    ["catch body, read after", "var x = 0; try { throw new Error('e'); } catch (e) { var x = 1; } return x;"],
+    ["switch case, read after", "var x = 0; switch (1) { case 1: var x = 1; } return x;"],
+    ["two blocks deep, read after", "var x = 1; if (true) { if (true) { var x = 2; } } return x;"],
+    ["arrow block, read after", "const f = () => { var x = 1; if (true) { var x = 2; } return x; }; return f();"],
+    ["for-of head, read after", "for (var x of [1]) {} return x;"],
+];
+
+test("script a `var` inside a block, branch or loop asks as NotInDialect, wherever it is read", async () => {
+    for (const [name, src] of VAR_IN_NESTED) await asksNotInDialect(src, `var in ${name}`);
+});
+
+test("script a `var` only directly in a function body or the script answers V8's value", async () => {
+    for (const src of [
+        "var x = 1; return x;",
+        "const f = () => { var x = 1; var y = 2; return x + y; }; return f();",
+        "const f = () => { var x = 1; if (true) { x = 2; } return x; }; return f();",
+        "var a = 1; var a = 2; return a;",
+    ]) await scriptRule(src, `var direct: ${src.slice(0, 48)}`);
+});
+
+test("policy a `var` inside a block, branch or loop is broken, never decided (allow and deny)", () => {
+    for (const [name, src, facts] of [
+        ["the if-branch example, host a", "(c) => { var ok = true; if (c.host === 'a') { var ok = false } return ok }", { host: "a" }],
+        ["the if-branch example, host b", "(c) => { var ok = true; if (c.host === 'a') { var ok = false } return ok }", { host: "b" }],
+        ["bare block", "(c) => { var x = 1; { var x = 2; } return x === 2 }", {}],
+        ["for-of body", "(c) => { for (const y of [1]) { var x = y; } return x === 1 }", {}],
+        ["for-of head", "(c) => { for (var x of [1]) {} return true }", {}],
+        ["while body", "(c) => { let n = 0; var x = 0; while (n++ < 1) { var x = 5; } return x === 5 }", {}],
+        ["arrow block", "(c) => { const f = () => { var x = 1; if (true) { var x = 2; } return x; }; return f() === 2 }", {}],
+    ]) policyMustBreak(src, facts, `policy var in ${name}`);
+});
+
+test("policy a `var` only directly in the body decides as V8 does (allow and deny)", () => {
+    for (const [src, facts] of [
+        ["(c) => { var ok = true; if (c.host === 'a') { ok = false } return ok }", { host: "a" }],
+        ["(c) => { var ok = true; if (c.host === 'a') { ok = false } return ok }", { host: "b" }],
+        ["(c) => { const f = () => { var x = 1; if (true) { x = 2; } return x; }; return f() === 2 }", {}],
+    ]) policyDecides(src, facts, `policy var direct ${src.slice(0, 50)}`);
+});
+
+// --- `using` and `await using` ask in every position, including a `for` head ---
+// guards: src/readonly-exec/read-script.ts readScript, CONVERT, kind; src/readonly-exec/evaluator.ts evalReadonly, evalPolicy
+
+const USING_FORMS = [
+    ["top-level statement", "using x = null; return 1;"],
+    ["bare block statement", "{ using x = null; } return 1;"],
+    ["arrow block statement", "const f = () => { using x = null; return 1; }; return f();"],
+    ["if body statement", "if (true) using x = null; return 1;"],
+    ["for-of body statement", "for (const y of [1]) { using x = null; } return 1;"],
+    ["try statement", "try { using x = null; } finally {} return 1;"],
+    ["switch case statement", "switch (1) { case 1: using x = null; } return 1;"],
+    ["for-of head, top level", "const out = []; for (using x of [1, 2]) out.push(x); return out.join(',');"],
+    ["for-of head, arrow body", "const f = () => { const out = []; for (using x of [1, 2]) out.push(x); return out.join(','); }; return f();"],
+    ["for-of head, bare block", "{ const out = []; for (using x of [1]) out.push(x); } return 1;"],
+    ["for-of head, empty list", "for (using x of []) {} return 1;"],
+    ["for-of head, destructured", "for (using [a] of [[1]]) {} return 1;"],
+    ["for-of head and body", "for (using x of [1]) { using y = null; } return 1;"],
+    ["await using statement, async arrow", "const f = async () => { await using x = null; return 1; }; return f();"],
+    ["await using block, async arrow", "const f = async () => { { await using x = null; } return 1; }; return f();"],
+    ["for await-using head, async arrow", "const f = async () => { const out = []; for (await using x of [1, 2]) out.push(x); return out.join(','); }; return f();"],
+    ["for-using head, async arrow", "const f = async () => { for (using x of [1]) {} return 1; }; return f();"],
+];
+
+test("script `using` and `await using` ask as NotInDialect in every position, including a `for` head", async () => {
+    for (const [name, src] of USING_FORMS) await asksNotInDialect(src, `using ${name}`);
+});
+
+test("script `using` as an ordinary name answers V8's value", async () => {
+    for (const src of [
+        "const using = 1; return using;",
+        "let using = 1; using += 2; return using;",
+        "const o = { using: 1 }; return o.using;",
+    ]) await scriptRule(src, `using as a name: ${src}`);
+});
+
+test("policy `using` and `await using` are broken, never decided (allow and deny)", () => {
+    for (const [name, src] of [
+        ["body statement", "(c) => { using x = null; return true; }"],
+        ["for-of head", "(c) => { for (using x of [1]) {} return true; }"],
+        ["async arrow for await-using", "(c) => { const f = async () => { for (await using x of [1]) {} }; return true; }"],
+        ["async arrow await using statement", "(c) => { const f = async () => { await using x = null; return 1; }; return true; }"],
+    ]) policyMustBreak(src, {}, `policy using ${name}`);
+    policyDecides("(c) => { const using = 1; return using === 1; }", {}, "policy using as a name");
+});
+
+// --- `new X` builds the builtin, so a name the script or an earlier exec binds asks ---
+// guards: src/readonly-exec/read-script.ts readScript, CONVERT.NewExpression, names; src/readonly-exec/evaluator.ts evalReadonly, evalPolicy, SAFE_CONSTRUCTORS
+
+const CTORS = Object.keys(SAFE_CONSTRUCTORS);
+
+test("script `new X` asks as NotInDialect for every safe constructor the script binds, in every binding form", async () => {
+    assert.ok(CTORS.length > 0, "SAFE_CONSTRUCTORS is empty");
+    for (const name of CTORS) {
+        await asksNotInDialect(`const ${name} = function () { this.x = 1; }; const v = new ${name}(); return v.x;`, `new ${name}, bound by const`);
+    }
+    for (const [form, src] of [
+        ["let binding", "let Map = function () { this.x = 5; }; return new Map().x;"],
+        ["parameter binding", "const f = (Map) => new Map().x; return f(function () { this.x = 3; });"],
+        ["for-of binding", "const out = []; for (const Map of [function () { this.x = 4; }]) out.push(new Map().x); return out.join(',');"],
+        ["destructured binding", "const { Map } = { Map: function () { this.x = 6; } }; return new Map().x;"],
+        ["outer binding read by an arrow", "const Map = function () { this.x = 7; }; const f = () => new Map().x; return f();"],
+        ["named function expression reading its own name", "const f = function Map() { return new Map().x; }; return f();"],
+    ]) await asksNotInDialect(src, `new Map, ${form}`);
+    await asksNotInDialect("return new Map().size;", "new Map, bound by an earlier exec", priorNames([["Map", 5]]));
+});
+
+test("script `new X` unbound answers V8's value, and a binding of another name does not refuse it", async () => {
+    for (const src of [
+        "const m = new Map(); m.set('k', 1); return m.get('k');",
+        "const s = new Set([1]); return s.has(1);",
+        "const d = new Date(0); return d.getTime();",
+        "const Set = function () { this.x = 1; }; const m = new Map(); m.set('a', 1); return m.get('a');",
+    ]) await scriptRule(src, `new unbound: ${src.slice(0, 48)}`);
+});
+
+test("script `new` of a member expression asks as NotInDialect: it is not a constructor name", async () => {
+    await asksNotInDialect("const o = { Map: function () { this.x = 1; } }; return new o.Map().x;", "new o.Map()");
+});
+
+test("policy `new X` with X bound is broken for every safe constructor; unbound it decides as V8 does", () => {
+    for (const name of CTORS) {
+        policyMustBreak(`(c) => { const ${name} = function () { this.x = 1; }; return new ${name}().x === 1; }`, {}, `policy new ${name}, bound`);
+    }
+    policyDecides("(c) => { const m = new Map(); m.set('k', 1); return m.get('k') === 1; }", {}, "policy new Map, unbound");
+    policyDecides("(c) => { const Set = function () {}; const m = new Map(); return typeof m === 'object'; }", {}, "policy new Map with another name bound");
+});
+
+// --- a nested function that reads or writes a name before its block declares it asks when an outer name of that spelling exists ---
+// guards: src/readonly-exec/read-script.ts readScript, names, declared; src/readonly-exec/evaluator.ts evalReadonly, evalPolicy, early, reached
+
+/** The `names` state an earlier exec leaves: each [name, value] is a copy holding that value. */
+function priorNames(entries) {
+    const given = new Map();
+    for (const [name, value] of entries) given.set(name, { copy: takeCopy(value, 1000).copy, home: false, isConst: false });
+    return { declared: [], given, deletes: [] };
+}
+
+test("script a nested function reading or writing a name before its block declares it asks as NotInDialect when an outer name of that spelling exists", async () => {
+    for (const [name, src] of [
+        ["read, the script's outer name", "let v = 0; { const g = () => v; return g(); let v = 2; }"],
+        ["write, the script's outer name", "let v = 0; { const g = () => { v = 1; }; g(); let v = 2; return v; }"],
+        ["read, a function expression over the script's outer name", "let v = 0; { const g = function () { return v; }; return g(); let v = 2; }"],
+        ["read, the environment's outer name", "{ const g = () => Math.max(1, 2); return g(); let Math = 1; }"],
+        ["write, the environment's outer name", "{ const g = () => { JSON = 1; }; g(); let JSON = 2; return 1; }"],
+    ]) await asksNotInDialect(src, `early ${name}`);
+    await asksNotInDialect("{ const g = () => left; return g(); let left = 2; }", "early read, an earlier exec's name", priorNames([["left", 5]]));
+    await asksNotInDialect("{ const g = () => { left = 7; }; g(); let left = 2; return left; }", "early write, an earlier exec's name", priorNames([["left", 5]]));
+});
+
+test("script a nested function over a later declaration runs as V8 does when the call comes after the declaration, or no outer name exists", async () => {
+    for (const src of [
+        "{ const g = () => v; let v = 2; return g(); }",
+        "const a = () => b(); const b = () => 1; return a();",
+        "const even = (n) => n === 0 ? true : odd(n - 1); const odd = (n) => n === 0 ? false : even(n - 1); return even(4);",
+        "const g = () => v; var v = 3; return g();",
+    ]) await scriptRule(src, `late or no outer name: ${src.slice(0, 48)}`);
+    const r = await evalReadonly("return left;", null, {}, undefined, { realm: "worker", names: priorNames([["left", 5]]) });
+    assert.equal(r.value, 5, "an earlier exec's name read plainly is its copied value");
+});
+
+test("policy a nested function over a name its block declares later is broken when an outer name of that spelling exists, and two arrows naming each other decide", () => {
+    for (const [name, src] of [
+        ["read, the policy's outer name", "(c) => { let v = 0; { const g = () => v; g(); let v = 2; return true; } }"],
+        ["write, the policy's outer name", "(c) => { let v = 0; { const g = () => { v = 1; }; g(); let v = 2; return true; } }"],
+        ["read, the environment's outer name", "(c) => { const g = () => Math.max(1, 2); g(); let Math = 1; return true; }"],
+    ]) policyMustBreak(src, {}, `policy early ${name}`);
+    policyDecides("(c) => { const a = () => b(); const b = () => 1; return a() === 1; }", {}, "policy two arrows naming each other");
+    policyDecides("(c) => { const g = () => v; let v = 2; return g() === 2; }", {}, "policy call after the declaration");
+});
+
+// --- any read of `arguments` asks ---
+// guards: src/readonly-exec/read-script.ts readScript, name; src/readonly-exec/evaluator.ts evalReadonly, evalPolicy
+
+test("script any read of `arguments` asks as NotInDialect", async () => {
+    for (const [name, src] of [
+        ["top-level", "return arguments;"],
+        ["in an arrow", "const f = () => arguments; return f();"],
+        ["length in a function expression", "const f = function () { return arguments.length; }; return f(1, 2);"],
+        ["index in a function expression", "const f = function () { return arguments[0]; }; return f(1);"],
+        ["a parameter named arguments, read", "const f = (arguments) => arguments; return f(1);"],
+    ]) await asksNotInDialect(src, `arguments ${name}`);
+});
+
+test("script a property named `arguments` or a parameter of another name answers V8's value", async () => {
+    for (const src of [
+        "const o = { arguments: 7 }; return o.arguments;",
+        "const f = (args) => args; return f(1);",
+    ]) await scriptRule(src, `arguments as a name: ${src}`);
+});
+
+test("policy reading `arguments` is broken; a property named `arguments` decides as V8 does", () => {
+    policyMustBreak("(c) => { const f = function () { return arguments.length > 0; }; return !f(); }", {}, "policy arguments");
+    policyDecides("(c) => { const o = { arguments: 7 }; return o.arguments === 7; }", {}, "policy property named arguments");
 });
