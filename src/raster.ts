@@ -6,7 +6,28 @@
 // `Raster` (defaulting to `pageRaster`) and goes through it for those three things, so one drawing body serves both.
 // The PNG BYTES the two encoders produce differ; the decoded pixels do not (tests/e2e/raster.spec.mjs).
 
-import { bytesToB64 } from "./contract/bytes-b64";
+import { b64ToBytes, bytesToB64 } from "./contract/bytes-b64";
+import { imageMime } from "./sw/body-read";
+import { PAGE_TABLE_CAPS } from "./table/page-table-caps";
+
+/**
+ * THE check for a picture a transcript or an export may draw from a value: a png, jpeg, gif or webp `data:` URL in clean
+ * base64, no longer than a page's step image may be, whose first bytes are one of those four formats'. Anything else
+ * (an http(s) URL, an SVG, another data URL, a non-string, markup labelled as a PNG) is null, so nothing is drawn and
+ * nothing is fetched. The declared type and the bytes may name two different formats of the four: a browser draws by the bytes.
+ * @param v the value
+ * @returns the URL itself, or null
+ */
+export function rasterDataUrl(v: unknown): string | null {
+    if (typeof v !== "string" || v.length > PAGE_TABLE_CAPS.html) return null;
+    if (!/^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/i.test(v)) return null;
+    const from = v.indexOf(",") + 1;
+    const head = b64ToBytes(v.slice(from, from + 16));   // 12 bytes: the longest of the four signatures (WebP's)
+    return head && DRAWN_MIMES.has(imageMime(head) ?? "") ? v : null;
+}
+
+/** The formats `rasterDataUrl` lets through, by the media type their bytes name. */
+const DRAWN_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 /** The drawing calls a helper may make, which a page canvas's 2D context and an OffscreenCanvas's both provide. */
 export type Raster2D = CanvasState & CanvasDrawImage & CanvasImageData & CanvasRect & CanvasText & CanvasTextDrawingStyles

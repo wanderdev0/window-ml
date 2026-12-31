@@ -893,7 +893,7 @@
           "type": "number"
         },
         "images": {
-          "description": "Attached images, as data URLs.",
+          "description": "Attached images, as data URLs. On a message with `task`, the picture the model was given with a background task's result: a raster data URL.",
           "type": "array",
           "items": {
             "type": "string"
@@ -3451,6 +3451,26 @@
             "policy"
           ],
           "additionalProperties": true
+        },
+        "values": {
+          "description": "What the cell's sandbox reported, at the call, of the variables the call's arguments use: masked, then cut, by the worker, at most six, only beside a `site`, and never in a run privacy mode covers. DISPLAY ONLY, and the cell's own claim: `facts` is what is approved. Never in anything the model reads. Drawn after the call's last line while the ask waits; the Markdown export labels them \"values the code reported at the call, not shown to the model\".",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "text"
+            ],
+            "additionalProperties": true
+          }
         }
       },
       "required": [

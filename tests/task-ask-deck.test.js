@@ -409,6 +409,14 @@ test("a settled, a born-refused, a malformed-id and a no-task.seq ask draw no de
     }
 });
 
+// --- a policy's name on the card ---
+
+test("a task ask whose why line carries a policy id draws the policy's name as a button", async () => {
+    const why = { line: 'Asking because the policy "No git" asks about calls like this.', detail: "d", cause: "ask-policy", policy: "No git", policyId: "p1" };
+    const w = await detached("tdkpol", [ask(1, { why })]);
+    assert.equal(shown(w).querySelector("button.policy-name")?.textContent, "No git");
+});
+
 // --- the count, only at two or more cards ---
 
 test("two cards: 1 of 2 with prev and next in the deck's head, prev disabled, real buttons, count not hidden, has-head set", async () => {
