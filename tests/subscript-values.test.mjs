@@ -93,3 +93,28 @@ await ml.sh.run([d[0], e[5999]])`), [
         { "d[0]": "0", "e[5999]": "5999" },
     ]);
 });
+
+test("hundreds of missing keys of one large dict spend the 10,000 and no more", { skip }, async () => {
+    // d is walked twice, 8,000 entries, and then no longer fits: a dict of the 2,000 left is still walked, one of 2,001 is not.
+    const missing = Array.from({ length: 300 }, (_, n) => `lambda: d["m${n}"]`).join(", ");
+    for (const [size, shown] of [[2000, true], [2001, false]]) {
+        const [values] = await kept(`d, s = {k: k for k in range(4000)}, {k: k for k in range(${size})}
+def t(*x): return "t"
+await ml.sh.run([t(${missing}), s[0]])`);
+        assert.equal("s[0]" in values, shown, `a dict of ${size} after the missing keys`);
+        assert.equal("s" in values, !shown);
+    }
+});
+
+test("a float index of a dict gives nothing for the subscript, though the dict has that key", { skip }, async () => {
+    assert.deepEqual(await kept(`d, x = {1.5: "v"}, 1.5
+await ml.sh.run([d[x]])`), [{ d: '{1.5: "v"}', x: "1.5" }]);
+});
+
+test("a subscript spelled in more than 64 characters is not sent, and the names still show", { skip }, async () => {
+    const name = "n".repeat(40), key = (n) => "k".repeat(n);
+    const shown = await kept(`${name}, i = {"${key(20)}": 1, "${key(21)}": 2}, 7
+await ml.sh.run([${name}["${key(20)}"], str(i)])
+await ml.sh.run([${name}["${key(21)}"], str(i)])`);
+    assert.deepEqual(shown.map((v) => Object.keys(v)), [[`${name}["${key(20)}"]`, "i"], [name, "i"]]);
+});
