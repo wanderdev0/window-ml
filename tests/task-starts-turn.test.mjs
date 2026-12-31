@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
+const { PAGE_TABLE_CAPS } = await import("../src/table/page-table-caps.ts");
 
 const SITE_URL = "https://site.example/page";
 const T = { timeout: 30000 };
@@ -330,4 +331,33 @@ test("privacy mode: a result a live turn reads after its tab was covered is on t
     const say = says(r).at(-1);
     assert.match(say.text, /Returned an image\./);
     assert.equal(say.image, PNG);
+});
+
+// --- a task's picture the check refused, on its event ---
+
+test("the worker's task event says why a picture was refused and carries no image: by type and by size", T, async () => {
+    const head = "data:image/png;base64,iVBORw0KGgoA";
+    const refused = [
+        ["an SVG data URL", "data:image/svg+xml;base64,PHN2Zy8+", "type"],
+        ["markup labelled png", `data:image/png;base64,${btoa("<!doctype html><img src=x>")}`, "type"],
+        ["a PNG past the cap", head + "A".repeat(PAGE_TABLE_CAPS.html - head.length + 1), "size"],
+    ];
+    const r = await settled();
+    let turn = 1;
+    for (const [shape, image, why] of refused) {
+        r.detach().finish({ text: "Returned an image.", image });
+        assert.ok(await until(r.idle(++turn)), shape);
+        const say = says(r).at(-1);
+        assert.equal(say.imageRefused, why, shape);
+        assert.equal("image" in say, false, shape);
+    }
+    r.detach().finish({ text: "Returned an image.", image: PNG });
+    assert.ok(await until(r.idle(++turn)));
+    assert.equal(says(r).at(-1).image, PNG);
+    assert.equal("imageRefused" in says(r).at(-1), false, "a good picture has no code");
+    r.detach().finish({ text: "no picture" });
+    assert.ok(await until(r.idle(++turn)));
+    assert.equal("imageRefused" in says(r).at(-1), false, "no picture given, no code");
+    assert.equal("image" in says(r).at(-1), false);
+    assert.equal(says(r).length, turn - 1);
 });

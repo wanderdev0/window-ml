@@ -29,10 +29,12 @@ export function afterSeed(events, boundaryStep = -1) {
     // The seed's own agent-result has no step either, and dropping it matters more than it looks: that
     // answer is where a seeded re-emission actually lives, so leaving it would charge the script's
     // behaviour to the model.
-    let seenSeedResult = false;
+    // An `agent-spend` that comes before the first measured step is the seed's own spend, arriving late.
+    let seenSeedResult = false, measured = false;
     return events.filter((e) => {
         if (e.kind === "agent-result" && !seenSeedResult) { seenSeedResult = true; return false; }
-        if (e.kind === "agent-step") return (e.step ?? 0) > boundaryStep;
+        if (e.kind === "agent-step") { const after = (e.step ?? 0) > boundaryStep; measured ||= after; return after; }
+        if (e.kind === "agent-spend") return measured;
         return true;
     });
 }
@@ -336,12 +338,13 @@ export function execWorld(events) {
  * The delegated sub-calls' tokens (look/locate/verify asking the vision reader) spent so far. A step's
  * `subUsage` is the SESSION's running total (`{ prompt, completion, calls }`, reset once when the session
  * starts: ml-agent-run.ts, and carried across turns on the background path: sw-run-host.ts), not that
- * step's own spend, so the total is its largest value rather than a sum over steps.
+ * step's own spend, so the total is its largest value rather than a sum over steps. What arrives after a turn
+ * ended comes as an `agent-spend` event, with the same total.
  */
 function subTotal(events) {
     let n = 0;
     for (const ev of events) {
-        if (ev.kind !== "agent-step" || !ev.subUsage) continue;
+        if ((ev.kind !== "agent-step" && ev.kind !== "agent-spend") || !ev.subUsage) continue;
         n = Math.max(n, (ev.subUsage.prompt || 0) + (ev.subUsage.completion || 0));
     }
     return n;
