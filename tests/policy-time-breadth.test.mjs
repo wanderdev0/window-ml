@@ -227,6 +227,31 @@ test("a breadth that leaves out what an sh rule admits only later is refused by 
     assert.equal(recordedDisagree(tree, narrow, [{ argv: ["ls"], program: { path: "/bin/ls" }, paths: [], effects: [], mode: "host", sandboxed: true, placement: "host-sandbox" }], NOW), true, "a call");
 });
 
+test("an sh rule that negates a compare with the time, by `!` or by a conditional on it, is derived over both sides and passes its probes before and after the instant", () => {
+    const wide = SH(`(c) => ${GIT} || ${LOG}`);
+    const facts = (verb) => ({ argv: ["git", verb] });
+    for (const when of [`(c) => ${GIT} || (${LOG} && !(c.now < "${T}"))`, `(c) => c.now < "${T}" ? ${GIT} : (${GIT} || ${LOG})`]) {
+        const p = SH(when), { atoms: _a, ...b } = p.sh.breadth, { atoms: _w, ...w } = wide.sh.breadth;
+        assert.deepEqual(b, w, when);
+        for (const now of [NOW, T1]) {
+            assert.equal(judgeProbes(p.sh.tree, p.source, "allow", p.sh.breadth, SHIPPED_MANIFESTS, now), undefined, `${when} at ${now}`);
+            const at = treeAt(p.sh.tree, now);
+            for (const verb of ["status", "log"])
+                assert.equal(evalTree(at, facts(verb), ROOT), evalPolicy(p.source, facts(verb), "allow", { now }).decision === "allow", `${when}: ${verb} at ${now}`);
+        }
+        assert.equal(evalTree(treeAt(p.sh.tree, NOW), facts("log"), ROOT), false, `${when}: log is not yet admitted`);
+        assert.equal(evalTree(treeAt(p.sh.tree, T1), facts("log"), ROOT), true, `${when}: log is admitted after`);
+    }
+    // A breadth of `git status` alone leaves out what each of these admits only from T on: judged at the card's time alone, nothing shows it.
+    const narrow = deriveBreadth(liftPolicy(`(c) => ${GIT}`, "sh").tree, SHIPPED_MANIFESTS);
+    const ls = { argv: ["ls"], program: { path: "/bin/ls" }, paths: [], effects: [], mode: "host", sandboxed: true, placement: "host-sandbox" };
+    for (const when of [`(c) => ${GIT} || (c.argv[0] === "ls" && !(c.now < "${T}"))`, `(c) => c.now < "${T}" ? ${GIT} : (${GIT} || c.argv[0] === "ls")`]) {
+        const { sh: { tree }, source } = SH(when);
+        assert.ok(judgeProbes(tree, source, "allow", narrow, SHIPPED_MANIFESTS, NOW), `the probes: ${when}`);
+        assert.equal(recordedDisagree(tree, narrow, [ls], NOW), true, `a call: ${when}`);
+    }
+});
+
 test("the sh card counts a call the rule matches only later, says the line, and says it for each effect", () => {
     const record = { calls: [{ argv: ["git", "log"] }], whole: true, dropped: false };
     for (const effect of ["allow", "ask", "deny"]) {
