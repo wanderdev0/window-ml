@@ -124,6 +124,43 @@ test("a full suite that waited 30 minutes and does not fit is passed by no later
     assert.deepEqual(pass(jobs(FULL_AGE_MS).slice(1), 2.5).started, [["late", 2]], "nothing runs, so waiting frees no memory: the queue does not stand still");
 });
 
+test("a full suite that has waited 30 minutes and could not fit with every running job ended is passed by the runs behind it", () => {
+    // guards: scripts/test-slot.mjs startNext (freed)
+    const free = { sizing: { base: 0, slope: 0 } }, old = { submittedAt: iso(NOW - FULL_AGE_MS) };
+    const at = (room, resident) => pass([running("r", free), queued("full", old), queued("late", { full: undefined })], room, { resident: () => resident * GB });
+    assert.deepEqual(at(2.5, 0).started, [["late", 2]], "2.5 GB with everything ended, and it needs 3");
+    assert.deepEqual(at(2.5, 0.49).started, [["late", 2]]);
+    assert.deepEqual(at(2.5, 0.5).started, [], "the running job's half gigabyte makes the three");
+    const two = pass([running("r", free), running("s", free), queued("full", old), queued("late", { full: undefined })], 2.5, { resident: () => 0.25 * GB });
+    assert.deepEqual(two.started, [], "what all running jobs hold is counted together");
+});
+
+test("every job left waiting has its own reason, and one behind an old full suite names that suite", () => {
+    // guards: scripts/test-slot.mjs startNext (job.why, behind), waitingLine
+    const whys = ({ state }) => Object.fromEntries(state.jobs.filter((j) => j.state === "queued").map((j) => [j.ticket, j.why]));
+    const jobs = (age) => [running("r"), queued("full", { submittedAt: iso(NOW - age) }), queued("late", { full: undefined }), queued("work", { full: undefined, kind: "batch", want: 1 })];
+    const behind = whys(pass(jobs(FULL_AGE_MS), 4.5));
+    assert.match(behind.full, /^a full suite needs three workers; memory: /);
+    assert.equal(behind.late, "behind the full suite full, which has waited over 30 min and starts next");
+    assert.equal(behind.work, behind.late, "a batch job too");
+    const before = whys(pass(jobs(0), 3.5));
+    assert.match(before.late, /memory: /);
+    assert.doesNotMatch(before.late, /full suite/);
+    assert.match(waitingLine({ job: { why: behind.late }, ahead: 1, why: behind.full }), /; 1 ahead of you; this run: behind the full suite full, /, "a run that is no full suite says its own reason");
+});
+
+test("status shows on a waiting job's own row why it waits", (t) => {
+    // guards: scripts/test-slot.mjs printStatus
+    const dir = tmpDir(), started = startTime(process.pid), at = new Date().toISOString(), by = { pid: process.pid, started };
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const jobs = [running("held", { by, started, grantedAt: at, submittedAt: at }), queued("waits", { full: undefined, by, started, submittedAt: at })];
+    fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({ jobs }));
+    const st = spawnSync(process.execPath, [path.join(ROOT, "scripts", "test-slot.mjs"), "status"], { cwd: ROOT, env: { ...process.env, TEST_SLOT_DIR: dir, TEST_SLOT_MAX_RUNS: "1" }, encoding: "utf8" });
+    const { why } = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs.find((j) => j.ticket === "waits");
+    assert.ok(why, "the pass left its reason");
+    assert.ok(st.stdout.split("\n").find((l) => l.includes("waits")).endsWith(`: ${why}`), st.stdout + st.stderr);
+});
+
 // --- the hold ---
 
 test("a held full suite is passed over; the hold ends by its time, and at 30 minutes", () => {

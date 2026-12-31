@@ -369,3 +369,31 @@ for (const path of Object.keys(READERS)) test(`run.values lists the image by its
     assert.equal(results.length, 1 + READERS[path]("K").length, JSON.stringify(results).slice(0, 600));
     for (const r of results.slice(1)) { assert.equal(r.includes(MARK), false, r.slice(0, 300)); assert.match(r, /^Error: /); }
 });
+
+// --- what the surfaces are handed beside the text (`openTasks`' line) ---
+
+/** The pictures the run's surfaces are handed as its next turn reads each parked result. */
+function pictures(runId) {
+    runInboxes.set(runId, { tabId: 7, queue: [] });
+    const got = [];
+    openTasks(runId, (_text, id, _end, picture) => got.push([id, picture]));
+    for (const m of [...runInboxes.get(runId).queue]) taskDrained(runId, m.task, m.text, m.images?.[0]);
+    runInboxes.delete(runId);
+    return got;
+}
+
+test("a released task's result hands the surfaces no picture, and neither does one whose stored image is gone", T, async () => {
+    const released = newRun(), gone = newRun(), kept = newRun();
+    try {
+        const small = image(100), large = image(100_000);
+        const k = await ended(kept, { image: small });
+        assert.deepEqual(pictures(kept), [[k, small]], "positive control: a result with its image hands it over");
+        const a = await ended(released, { image: small });
+        await endTasks(released, "released:tab-closed", { keepUndelivered: true });
+        assert.deepEqual(pictures(released), [[a, undefined]]);
+        const b = await ended(gone, { image: large });
+        await releaseFileKeys(gone, [storedRow(gone, b).imageKey]);
+        await restart(gone);
+        assert.deepEqual(pictures(gone), [[b, undefined]]);
+    } finally { await over(kept); await over(released); await over(gone); }
+});
