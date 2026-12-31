@@ -4,11 +4,14 @@
 // cycle below a `toJSON`, a Set or a Map ends nothing. A replacer that leaves the cycle out lets the walk go on to
 // the member after it. An array or a plain object carrying its own callable `toJSON` is refused, written or returned;
 // on a Set, a Map, a typed array or an instance only the page or the host can have written one, so it is answered and
-// its written text is charged (the pin row). A `toJSON` on a prototype or an own enumerable getter is the page's code
-// answering inside the serialising call (the pin rows: docs/dev/readonly-exec.md item 5, "Reads that run page code"). A
-// typed array is charged its text as well as the
-// walk, a returned one is judged by its own names too, and `console.log` of a page element a framework built is not
-// stopped. Steps are counted here, never timed. Rows independent of tests/readonly-charges.test.mjs.
+// its written text is charged (the pin row). A function carrying a `toJSON` is answered too, and the text it writes
+// is charged once written. An indentation argument of `JSON.stringify` is charged for the text it writes before the
+// call, a Number, Boolean or BigInt object is a leaf the walk goes on past even with a cycle, and a call that throws
+// leaves nothing written counted as paid for the next call. A `toJSON` on a prototype or an own enumerable getter is
+// the page's code answering inside the serialising call (the pin rows: docs/dev/readonly-exec.md item 5, "Reads that
+// run page code"). A typed array is charged its text as well as the walk, a returned one is judged by its own names
+// too, and `console.log` of a page element a framework built is not stopped. Steps are counted here, never timed. Rows
+// independent of tests/readonly-charges.test.mjs.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -176,6 +179,83 @@ test("RED TEAM: an own toJSON that is not callable is a plain member, not a refu
     const r = await spendOn(v, "return JSON.stringify(v);");
     assert.equal(r.error, null, String(r.error));
     assert.equal(r.value, '{"toJSON":1}');
+});
+
+// --- JSON.stringify's indentation is written text too ---
+
+test("RED TEAM: JSON.stringify with an indentation is charged for the text it writes, before the call", async () => {
+    let nested = [1]; for (let i = 0; i < 600; i++) nested = [nested];
+    for (const gap of [10, 100, "0123456789", "0123456789abcdef", 2]) {
+        const owed = textOwed(JSON.stringify(nested, null, gap).length);
+        const js = typeof gap === "string" ? `JSON.stringify(v, null, ${JSON.stringify(gap)})` : `JSON.stringify(v, null, ${gap})`;
+        const r = await charged(nested, js);
+        assert.equal(r.error, null, `${js}: ${r.error}`);
+        assert.ok(r.steps >= owed, `${js}: ${r.steps} steps for ${owed} owed`);
+    }
+    const thrower = Object.assign(function t() {}, { toJSON() { throw new Error("boom"); } });
+    const owed = textOwed(JSON.stringify(nested, null, 10).length);
+    const r = await spendOn({ n: nested, t: thrower }, "try { JSON.stringify([v.n, v.t], null, 10); } catch (e) {} return 1;");
+    assert.equal(r.error, null, String(r.error));
+    assert.ok(r.steps >= owed, `a call that throws at its end: ${r.steps} steps for ${owed} owed`);
+});
+
+// --- a Number, Boolean or BigInt object is a leaf to the walk ---
+
+test("RED TEAM: a cycle under a Number, Boolean or BigInt object ends no charge: the walk goes on to the large sibling after it", async () => {
+    for (const [kind, make] of Object.entries({ number: () => Object(1), newNumber: () => new Number(1), boolean: () => Object(true), newBoolean: () => new Boolean(false) })) {
+        const boxed = make(); boxed.self = boxed;
+        const r = await charged({ n: boxed, big: BIG }, "JSON.stringify(v)");
+        assert.equal(r.error, null, `${kind}: ${r.error}`);
+        assert.ok(r.steps >= WALK_N, `${kind} with a self cycle: ${r.steps} steps of ${WALK_N}`);
+    }
+    const bigint = Object(1n); bigint.self = bigint;
+    const r = await charged({ n: bigint, big: BIG }, "JSON.stringify(v)");
+    assert.equal(r.error?.name, "TypeError", `a BigInt object: ${r.error ?? "answered"}`);
+    assert.ok(r.steps >= WALK_N, `a BigInt object: ${r.steps} steps of ${WALK_N}`);
+    // Told by the intrinsics, not by a tag: an object on Number.prototype that only claims the tag is walked by its names.
+    const fake = { [Symbol.toStringTag]: "Number", big: BIG };
+    Object.setPrototypeOf(fake, Number.prototype);
+    const tagged = await charged(fake, "JSON.stringify(v)");
+    assert.equal(tagged.error, null, String(tagged.error));
+    assert.ok(tagged.steps >= WALK_N, `a Number tag on a plain object: ${tagged.steps} steps of ${WALK_N}`);
+    // The same cycle under a plain object ends the walk where stringify throws, before the sibling is read.
+    const plain = {}; plain.self = plain;
+    const threw = await charged({ n: plain, big: BIG }, "JSON.stringify(v)");
+    assert.equal(threw.error?.name, "TypeError", String(threw.error));
+    assert.ok(threw.steps < 50, `a plain object's cycle: ${threw.steps} steps`);
+});
+
+// --- a function carrying a toJSON ---
+
+test("RED TEAM: a function carrying a toJSON is answered, and the text it writes is charged once written", async () => {
+    const text = "x".repeat(16_000);
+    const fn = Object.assign(function f() { return 1; }, { toJSON: () => text });
+    for (const v of [{ f: fn }, [fn], { a: { f: fn } }]) for (const op of ["JSON.stringify(v)", "console.log(v)"]) {
+        const r = await charged(v, op);
+        assert.equal(r.error, null, `${op}: ${r.error}`);
+        assert.ok(r.steps >= textOwed(text.length), `${op}: ${r.steps} steps for ${text.length} characters written, ${textOwed(text.length)} owed`);
+    }
+    const small = Object.assign(function f() { return 1; }, { toJSON: () => "small" });
+    const answered = await spendOn({ f: small }, "JSON.stringify(v); return 1;");
+    assert.equal(answered.error, null, `a short answer: ${answered.error}`);
+});
+
+// --- a call that throws leaves nothing counted as paid ---
+
+test("RED TEAM: a JSON.stringify that throws leaves the next call's written text charged its own length", async () => {
+    const text = "x".repeat(16_000);
+    const fn = Object.assign(function f() { return 1; }, { toJSON: () => text });
+    const thrower = Object.assign(function t() {}, { toJSON() { throw new Error("boom"); } });
+    let nested = [1]; for (let i = 0; i < 100; i++) nested = [nested];
+    const v = { pair: [nested, thrower], fnObj: { f: fn } };
+    const thrown = await spendOn(v, "try { JSON.stringify(v.pair, null, 10); } catch (e) {} return 1;");
+    assert.equal(thrown.error, null, String(thrown.error));
+    for (const write of ["JSON.stringify(v.fnObj)", "console.log(v.fnObj)"]) {
+        const wrote = await spendOn(v, `try { JSON.stringify(v.pair, null, 10); } catch (e) {} ${write}; return 1;`);
+        assert.equal(wrote.error, null, String(wrote.error));
+        const delta = wrote.steps - thrown.steps;
+        assert.ok(delta >= textOwed(text.length), `${write} after a call that threw: ${delta} steps for ${textOwed(text.length)} owed`);
+    }
 });
 
 // --- a returned value is judged by every own name ---
