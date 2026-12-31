@@ -1259,10 +1259,9 @@ the coordinator first:
      names that were lost, end it `failed`, "Not run".
    - An approved cell may start between turns. The longest time between an approval and the start is the running cell's
      cap plus the wait's few steps: `detachedTaskMaxMin`, 60 min at most (Shane, 2026-12-22).
-   - At its start, before anything is sent: a run privacy mode covers is not run; a cell no one approved (a setting or a
-     policy let it run with no card) is not run when it needs an approval now. The policy itself is not read again: a
-     cell that only a policy let run outside the dialect, on a site that does not approve its own actions, is not run
-     once it has become a task. A cancel or a lost agent level is read in the step that sends it.
+   - At its start, before anything is sent: a run privacy mode covers is not run; a cell no one approved is not run when
+     it needs an approval now, read from the setting (`autoApprovePython`) and the site's trust at that moment. A cancel
+     or a lost agent level is read in the step that sends it.
    - An approval given by the external channel (`__mlApprovals`) is kept across the wait as a person's is, and stands in
      for no person's click: what only a person may grant stays refused.
    - An inside try that would wait in a sandbox already marked by an outside cell asks the person before the wait. One
@@ -1270,7 +1269,8 @@ the coordinator first:
    - A worker restart ends a waiting cell `failed`, "Not run": its approval was in memory and is not stored.
    - A cell's approval is the cell's own. It covers exactly what its card showed (that code, those Sheets), and it ends
      when the cell ends, is cancelled, or its turn's Stop reaches it. No other cell of the run is judged on it. The
-     level, policy and privacy checks are still repeated at the cell's start.
+     level and privacy checks are still repeated at the cell's start. No policy decides a Python cell today; one that
+     does is read again there.
    - The wait has no limit of its own. Past `PY_LEASE_MS` it goes on as a task, until the running cell ends or one of the
      endings below; the running cell's own cap bounds it.
    - What the model reads. `<reason>` stands in `Not run: <reason>. Nothing of it ran; send it again if you still need
@@ -1283,7 +1283,7 @@ the coordinator first:
      | The running cell failed | `<reason>`: `task <front> failed` |
      | It was cancelled and its names were lost | `<reason>`: `task <front> was cancelled and this run's names were lost with it` |
      | It ended in a way that is not known | `<reason>`: `how task <front> ended is not known` |
-     | The waiting cell needed no approval when queued, and needs one at its start (a setting, a policy or the site's trust let it run) | `<reason>`: `it needed no approval when it was queued, and now needs the person's approval` |
+     | The waiting cell needed no approval when queued, and needs one at its start (a setting or the site's trust let it run) | `<reason>`: `it needed no approval when it was queued, and now needs the person's approval` |
      | Its approval does not cover its code when it is sent (another cell's approval, or none) | `<reason>` starts `Refused: Python outside the read-only dialect needs approval on this page.` |
      | It is found outside the dialect after the wait | `<reason>`: `it is outside the read-only dialect (<what>), so it needs the person's approval` |
      | The worker restarted | `<reason>`: `the extension's service worker restarted while it was queued` |
@@ -2000,6 +2000,8 @@ A run's waiting task asks are ONE container at the bottom of the run, not a list
   - A pointer press must begin and end on the same button, both while the answers are open. A keyboard press is on the
     button it belongs to and waits for the same hold.
   - The person's own move (previous, next, the arrow keys, a swipe) starts no hold.
+  - The corner card's own answer row and its keys are under the same hold. A card that takes the focus answers a key only
+    after the person has acted in it. A card does not take the focus from a field the person is typing in.
   - While a card waits and the view follows its bottom, the follow lands in the frame that grew instead of gliding, so the
     card keeps its place and its answers stay open while an answer streams.
 - Each card shows its time left from its own `expiresAt`, with one timer per deck; never negative, never "0 s left"

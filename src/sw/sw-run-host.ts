@@ -126,6 +126,7 @@ import { navigateFromNoTab, NO_TAB_RELATIVE, noTabNavRender, noTabNavTarget } fr
 import { checkVerifyRequest, verifyAsked, verifyVerb, withoutPageVision, workerVerify, VERIFY_REFUSED, VERIFY_WITHHELD, type VerifyOutcome, type WorkerVerify } from "./worker-verify";
 import { topDocument } from "./worker-vision";
 import { capPageAnswer, capPageContext } from "./page-answer-caps";
+import { rasterDataUrl } from "../raster";
 import { firstUserTurn } from "../agent/run-assembly";
 import { hostAsks, hostTaskAsks, raiseAsk, sendUnhostedTaskAsksTo, stepAsks, type StepAsk } from "./sw-asks";
 import { ARRIVAL_ASK, ARRIVAL_DENIED } from "../contract";
@@ -1379,7 +1380,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         // A detached call's result, once the inbox carries it: drawn as the task's, never as the person's words. Opened
         // just before the loop starts, after the run's stored task table is read back (`hydrateTasks`), so a result a worker
         // that died parked is queued into this turn's first step.
-        const openTaskTable = (): void => openTasks(runId, (text, task, end) => fanEvent({ kind: "agent-task-say", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text, task, ...end }));
+        const openTaskTable = (): void => openTasks(runId, (text, task, end, given) => {
+            const image = rasterDataUrl(given);
+            fanEvent({ kind: "agent-task-say", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text, task, ...end, ...(image ? { image } : {}) });
+        });
         // The run's steps may now raise nested asks: a call made from inside a running step that needs the person.
         // The turn's step numbers by offset seq, for a call this turn detaches (sw-tasks.ts stamps its row with them).
         const stepsOf = (seq: number): { step: number; localStep: number } | undefined => {
@@ -3222,7 +3226,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // A task's result is drawn as the model reads it: here, never when it was queued. One an await
                     // already answered is dropped, so the model never reads it twice.
                     // A task's result and a notice are masked as they join the history (`forHistory`), before either is drawn.
-                    const items = (runInboxes.get(runId)?.queue || []).splice(0).map(forHistory).filter((it) => !it.task || taskDrained(runId, it.task, it.text));
+                    const items = (runInboxes.get(runId)?.queue || []).splice(0).map(forHistory).filter((it) => !it.task || taskDrained(runId, it.task, it.text, it.images?.[0]));
                     for (const it of items) if (it.id) fanEvent({ kind: "agent-say-seen", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, sayId: it.id });
                     // The discarded writes' line is drawn as the model reads it, as the worker's; its entries leave storage at the
                     // step's checkpoint, once the snapshot holds the line (sw-files-lost.ts `filesLostHeld`).

@@ -33,13 +33,14 @@ const shellOn = (tabId) => ({ tab: { id: tabId, url: SITE_URL }, url: SITE_URL, 
  * @returns the worker, the run id, `script`, `turns()`, `pageCalls()` (every RUN_TOOL_IN_PAGE call that is not a
  *  preview), `bodies()` (every model request), `rows()` (the session list as a chat page sees it)
  */
-async function run({ first = [exec], onReply, onExec, indexedDB, keep = false, detached = false, openCreated = false, deniedOrigins = [], holdFirst, onAdopt, req = {}, local, redirectTo, ask, holdAt = 0 } = {}) {
+async function run({ first = [exec], onReply, onExec, indexedDB, keep = false, detached = false, openCreated = false, deniedOrigins = [], holdFirst, onAdopt, req = {}, local, redirectTo, ask, holdAt = 0, onPyRun } = {}) {
     const script = [...first];
     let bg;
     let modelCalls = 0;
     bg = loadBackground({
         openCreated, deniedOrigins,
         ...(local ? { local } : {}),
+        ...(onPyRun ? { onPyRun } : {}),
         // `redirectTo`: the tab a navigate opens (4243) reports that page once loaded, as after a server redirect.
         // A function is read at each answer, so a row can move the tab on.
         ...(redirectTo ? { onTabsGet: (id, answer) => { const to = typeof redirectTo === "function" ? redirectTo() : redirectTo; if (id === 4243 && to) { answer.url = to; answer.title = new URL(to).host; } } } : {}),
@@ -339,13 +340,14 @@ test("a run started with no tab takes its next message as a turn with no page, a
 /**
  * A run saved on tab 7, its first turn settled, then a NEW worker over the same store with tab 7 gone: what a browser
  * restart, or a worker evicted after the turn, leaves (a settled run lives in worker memory only). `pyHeld(run)` plays the
- * offscreen side's answer to whether the run's namespace survived. The new worker's model is played by `script`.
+ * offscreen side's answer to whether the run's namespace survived. `first`: the calls the saved turn makes (none by default,
+ * so a run that never ran Python). The new worker's model is played by `script`.
  * @returns the new worker, the run's hash, its port, `command(c)` and the model requests
  */
-async function restarted({ script = [], pyHeld, tools, py } = {}) {
+async function restarted({ first: calls = [], script = [], pyHeld, tools, py } = {}) {
     const { IDBFactory } = require("fake-indexeddb");
     const indexedDB = new IDBFactory();
-    const first = await run({ first: [], indexedDB, keep: true, ...(tools ? { req: { tools } } : {}) });
+    const first = await run({ first: calls, indexedDB, keep: true, ...(tools ? { req: { tools } } : {}) });
     assert.ok(await until(() => !first.live() && first.bodies().length >= 1), "the first turn settles");
     assert.ok(await storedRow(indexedDB, first.hash), "the session is in the store before the restart reads it");
     // A restart keeps local storage (the session index's rows, the handed-over runs) and the store; it loses worker memory.
@@ -479,9 +481,9 @@ test("session.resume with no tab: a saved session this worker no longer holds is
     assert.ok(!r.bg.tabMessages.some(([, m]) => m?.type === "RUN_TOOL_IN_PAGE" && !m.payload?.finish), "nothing was sent to any tab");
 });
 
-test("the resume note says the Python names are gone only when the offscreen side holds no namespace for the run", T, async () => {
-    for (const [held, said] of [[false, true], [true, false]]) {
-        const r = await restarted({ pyHeld: () => held });
+test("the resume note says the Python names are gone only when the run ran a cell and the offscreen side holds no namespace for it", T, async () => {
+    for (const [ran, held, said] of [[true, false, true], [true, true, false], [false, false, false]]) {
+        const r = await restarted({ first: ran ? [PY] : [], pyHeld: () => held });
         const res = await r.command({ type: "session.resume", session: session(r.hash), target: { kind: "detached" } });
         assert.equal(res.ok, true, JSON.stringify(res));
         await r.command({ type: "session.send", session: session(r.hash), text: "go on" });
@@ -490,7 +492,7 @@ test("the resume note says the Python names are gone only when the offscreen sid
         const python = (body.tools ?? []).some((t) => t.function?.name === "python_exec");
         assert.ok(python, `control: the run offers python_exec (${(body.tools ?? []).map((t) => t.function?.name).join(", ")})`);
         const note = readText(body).match(/\[this session was resumed with no tab:[^\]]*\]/)?.[0] ?? "";
-        assert.equal(/Its Python namespace was not kept: names defined in earlier cells are gone\./.test(note), said, `namespace held: ${held}; ${note}`);
+        assert.equal(/Its Python namespace was not kept: names defined in earlier cells are gone\./.test(note), said, `ran a cell: ${ran}, namespace held: ${held}; ${note}`);
         assert.ok(!/ {2}/.test(note), "no run of two spaces in the note");
     }
 });
@@ -657,6 +659,50 @@ test("UPGRADE: a session saved before noTabTold, its history ending in the no-ta
     const e2 = await boot({ indexedDB: r.indexedDB, from: e1.bg, hash: r.hash, tab8: false });
     assert.ok(await until(() => e2.rows().get(r.hash)));
     assert.deepEqual(noTabNotes(await noTabTurn(e2, "three")), [SITE_URL, SITE_URL], "and no more");
+});
+
+/** Rewrite the no-tab note in a saved session's history (`history`, one message a row) and on its payload, as an older build worded it. */
+async function patchNote(idb, hash, reword) {
+    let rows = 0;
+    await new Promise((resolve, reject) => {
+        const open = idb.open("ml-saved-sessions");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction("history", "readwrite");
+            const cursor = tx.objectStore("history").openCursor(require("fake-indexeddb").IDBKeyRange.bound([hash, 0], [hash, Infinity]));
+            cursor.onsuccess = () => {
+                const c = cursor.result;
+                if (!c) return;
+                const was = JSON.stringify(c.value);
+                const now = JSON.stringify(c.value, (_k, v) => (typeof v === "string" && v.includes("[this session was resumed with no tab:") ? reword(v) : v));
+                if (now !== was) { rows++; c.update(JSON.parse(now)); }
+                c.continue();
+            };
+            tx.oncomplete = () => { db.close(); resolve(); };
+            tx.onerror = () => { db.close(); reject(tx.error); };
+        };
+    });
+    await patchPayload(idb, hash, (p) => { p.noTabTold = reword(p.noTabTold); });
+    return rows;
+}
+
+test("UPGRADE: a run that never called python_exec, stored with the old note that said its names were gone, is told once without it and then no more", T, async () => {
+    const GONE = " Its Python namespace was not kept: names defined in earlier cells are gone.";
+    const count = (body) => readText(body).split(GONE).length - 1;
+    const r = await restarted();
+    assert.equal(count(await noTabTurn(r, "one")), 0, "control: this build's note says nothing of names");
+    // What the old build stored: the same note with the names clause before the navigate one, in the history and as told.
+    assert.equal(await patchNote(r.indexedDB, r.hash, (note) => { const to = note.replace(" `navigate`", `${GONE} \`navigate\``); assert.notEqual(to, note); return to; }), 1);
+    const e1 = await boot({ indexedDB: r.indexedDB, from: r.bg, hash: r.hash, tab8: false });
+    assert.ok(await until(() => e1.rows().get(r.hash)));
+    const two = await noTabTurn(e1, "two");
+    assert.deepEqual(noTabNotes(two), [SITE_URL, SITE_URL], "told once more: the note reads differently now");
+    assert.equal(count(two), 1, "the old line stays in the history, and the new note does not repeat it");
+    const e2 = await boot({ indexedDB: r.indexedDB, from: e1.bg, hash: r.hash, tab8: false });
+    assert.ok(await until(() => e2.rows().get(r.hash)));
+    const three = await noTabTurn(e2, "three");
+    assert.deepEqual([noTabNotes(three).length, count(three)], [2, 1], "and no more");
 });
 
 test("session.resume with no tab of a run held on an open tab is refused; one already held with no tab is answered as done", T, async () => {
@@ -1564,9 +1610,17 @@ test("session.resume with no tab: not held, with a stored record, is `reset` wit
     assert.notEqual(py.reset.names[1], key);
 });
 
-test("session.resume with no tab: not held and no record is `gone`", T, async () => {
-    const r = await restarted();
+test("session.resume with no tab: not held and no record is `gone` for a run that ran a cell", T, async () => {
+    const r = await restarted({ first: [PY] });
     assert.deepEqual(await resumeOnly(r), { gone: true });
+});
+
+test("session.resume, with no tab and onto a tab: a run that offers python_exec and never called it carries no `python`", T, async () => {
+    for (const target of [{ kind: "detached" }, { kind: "tab", tabId: 8 }]) {
+        const r = await restarted();
+        assert.ok((await storedPayload(r.indexedDB, r.hash)).tools.some((t) => t.name === "python_exec"), "control: it offers python_exec");
+        assert.equal(await resumeOnly(r, target), null, `${target.kind}: the event came, without \`python\``);
+    }
 });
 
 /** Strip `python_exec` from the tools of a saved run's payload in the store, as a run saved without it would read. */
@@ -1620,7 +1674,7 @@ test("the no-tab resume note names the stored loss in the model's words and tell
 
 test("the no-tab resume note of a run already told of the loss gets the plain clause", T, async () => {
     const at = 1700000000000;
-    const r = await restarted({ py: { ...NO_PAGE_PY, onPyRun: (m) => (m.loss ? { ok: true, stdout: "", nsResetAt: m.loss.at } : { ok: true, stdout: "" }) } });
+    const r = await restarted({ first: [PY], py: { ...NO_PAGE_PY, onPyRun: (m) => (m.loss ? { ok: true, stdout: "", nsResetAt: m.loss.at } : { ok: true, stdout: "" }) } });
     await resumeHeld(r);
     await dropped(r, { at, reason: "idle" });
     assert.equal((await cellTurn(r)).loss?.at, at, "told by a cell");
@@ -1642,7 +1696,7 @@ test("the no-tab resume note of a run already told of the loss gets the plain cl
 });
 
 test("a stored record and a note on a run with no record: the plain clause, and no `loss` on its cells", T, async () => {
-    const r = await restarted();
+    const r = await restarted({ first: [PY] });
     await resumeHeld(r);
     const c = await cellTurn(r);
     assert.ok(noteOf(r.bodies()[0]).includes(" Its Python namespace was not kept: names defined in earlier cells are gone."));
@@ -1661,15 +1715,16 @@ const RESTART_HEAD = `[this session was resumed with no tab: the browser restart
 
 /**
  * A run on tab 7 stopped by the browser mid-turn: the model call `holdAt` (0 = the first) never answers, or `onExec`
- * holds a page tool. Its snapshot is in local storage, and a saved one's row and history in the store.
+ * holds a page tool, or its python_exec cell never answers (`holdCell` is told when it is out). Its snapshot is in local storage, and a saved one's row and history in the store.
  * @returns the old worker, its store, and the run's hash
  */
-async function liveAtRestart({ keep = true, holdAt = 1, first = [click], onExec, detached = false, ...more } = {}) {
+async function liveAtRestart({ keep = true, holdAt = 1, first = [click], onExec, holdCell, detached = false, ...more } = {}) {
     const { IDBFactory } = require("fake-indexeddb");
     const indexedDB = new IDBFactory();
     const never = new Promise(() => { /* the browser closed: this call never answers */ });
-    const old = await run({ first, indexedDB, keep, holdFirst: onExec ? undefined : never, holdAt, onExec, detached, ...more });
+    const old = await run({ first, indexedDB, keep, holdFirst: onExec || holdCell ? undefined : never, holdAt, onExec, detached, ...(holdCell ? { onPyRun: () => { holdCell(); return never; } } : {}), ...more });
     if (onExec) assert.ok(await until(() => old.pageCalls().length >= 1), "the page tool is out");
+    else if (holdCell) assert.ok(await until(() => old.bg.pyRuns.some((m) => m.type === "PY_RUN" && !m.inside)), "the cell is out");
     else assert.ok(await until(() => old.bodies().length >= holdAt + 1), "the held model call is out");
     assert.ok(await until(() => !!old.bg.localStore[`ml_bgrun_${old.hash}`]), "the run's snapshot is stored");
     if (keep) assert.ok(await storedRow(indexedDB, old.hash), "the saved session is in the store");
@@ -1709,6 +1764,18 @@ test("restart: a saved run's snapshot names tab 7 and a tab now holds id 7 (unre
     }
 });
 
+test("restart: a run cut off in its first cell, a call only the newer snapshot holds, is told its Python names are gone", T, async () => {
+    // The saved history stops at the step before; the snapshot was written as the cell started.
+    let ran = 0;
+    const b = await liveAtRestart({ first: [click, PY], holdAt: 1, holdCell: () => { ran++; } });
+    assert.ok(ran, "control: the cell was out when the browser stopped");
+    const r = await afterRestart(b);
+    await resumeHeld(r);
+    const res = await send(r, "go on");
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.match(notesOf(r.bodies().at(-1))[0], / Its Python namespace was not kept: names defined in earlier cells are gone\./);
+});
+
 test("restart: a saved run, no tab holds its id: interrupted with no tab; the first send resumes it with no tab, told of the restart once", T, async () => {
     const b = await liveAtRestart();
     const r = await afterRestart(b);
@@ -1721,8 +1788,8 @@ test("restart: a saved run, no tab holds its id: interrupted with no tab; the fi
     const notes = notesOf(r.bodies().at(-1));
     assert.equal(notes.length, 1, JSON.stringify(notes));
     // Byte for byte: the restart sentence in the closed tab's place, then the clauses a resume with no tab gives (its
-    // read-only exec, its Python names gone with the browser, navigate).
-    assert.equal(notes[0], `${RESTART_HEAD} \`exec\` runs with no \`document\`: a read-only script that reads the run's own context and its pointers runs without asking; anything else that needs no page runs once the person approves, in a sandbox whose \`ml\` has \`ml.fetch\` and its pointers. Its Python namespace was not kept: names defined in earlier cells are gone. \`navigate\` to an absolute http(s) URL opens a tab there once the person approves, and the run goes on there.]`);
+    // read-only exec, navigate). It never called python_exec, so no word of Python names.
+    assert.equal(notes[0], `${RESTART_HEAD} \`exec\` runs with no \`document\`: a read-only script that reads the run's own context and its pointers runs without asking; anything else that needs no page runs once the person approves, in a sandbox whose \`ml\` has \`ml.fetch\` and its pointers. \`navigate\` to an absolute http(s) URL opens a tab there once the person approves, and the run goes on there.]`);
     assert.deepEqual(r.bg.tabMessages.slice(since).filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE" || m?.type === "ADOPT_RUN_NOW"), [], "no tab reached");
     const again = await send(r, "and again", 2);
     assert.equal(again.ok, true, JSON.stringify(again));

@@ -326,6 +326,20 @@ worker drives with `autoApprovePython` on:
    approved cell left, this is a second layer behind the outside mark (below), which tries no later cell of that worker
    inside. That read uses what a value stores, never a pandas method, which an approved cell can
    replace. `tests/python-dialect-callers.test.mjs` fails when a manifest gains a name it has not classified.
+   **A built-in method that scans is charged by the length it reads** (`python-dialect-scan.ts`; the rule and what it
+   leaves out: `docs/spec/PYTHON_DIALECT.md`, "A scan is charged"). Each method in `SCAN_METHODS` has a check on its
+   descriptor, which only a direct call hands the gate. A bound method carries none, so `_ml_names` collects the scanning
+   names read any other way, in the cell, in every function it was left and in a library's functions, and
+   `_ml_scan_only` takes those names off the built-in types' lists for that cell. A dynamic rule then admits only
+   `LOAD_ATTR` in its method form, so the held read asks and `s.find(x)` elsewhere in the cell still runs. It works by
+   type, so `df.index` is untouched. The same file lists every method a cell may call on a built-in type (`SCAN_METHODS`,
+   and `FIXED_METHODS` for those that take a fixed time) and registers them over `whitelist.json`'s lists. A method a later
+   Python adds needs a place in one of the two, with its measured figure in `SCAN_ITEMS_PER_STEP`, or a reason to be left
+   out (`tests/python-dialect-methods.test.mjs` fails until then).
+   What an iterator hands a method is not charged, a numpy array and a pandas object included, until the fork charges
+   after the call. Time per item for `extend`, `set.update` and `join` on the shipped core (Node, 200,000 items, the best
+   of 3 runs, the slowest of the three): numbers and dates in an array up to 180 ns, texts in one up to 316 ns, a `Series`
+   up to 1,311 ns, an `Index` up to 1,430 ns. One step is 18.1 ns.
    **The fork's `load_manifests` admits reading each standard-library name but registers no call**, so `decimal.Decimal`,
    `io.StringIO` or `csv.reader` was refused inside although `manifest-stdlib.json` lists it. `_ml_stdlib` registers
    each listed callable from its row (lifted; fresh when the row returns fresh), its kind's listed methods, and a listed

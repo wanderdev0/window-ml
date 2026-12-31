@@ -244,11 +244,13 @@ function ServerToolsSection() {
                                     const on = !(c.serverToolsOff || []).includes(name);
                                     return (
                                         <label class="set-check srv-fn" key={name} {...cursorTipPlain(SETTING_TEXT.serverToolsOff!.tip!)}>
-                                            <input type="checkbox" checked={on}
+                                            <OnOff checked={on}
                                                 onChange={(e: any) => setField("serverToolsOff",
                                                     toggled(c.serverToolsOff || [], name, !e.target.checked))} />
-                                            <code><VisibleText text={f.name} line /></code>
-                                            {f.description ? <span class="hint"><VisibleText text={f.description} /></span> : null}
+                                            <span class="srv-fn-text">
+                                                <code><VisibleText text={f.name} line /></code>
+                                                {f.description ? <span class="hint"><VisibleText text={f.description} /></span> : null}
+                                            </span>
                                         </label>
                                     );
                                 })}
@@ -657,7 +659,7 @@ export function openSettingsAt(tab: SettingsTab, section: string): void {
  * `target`, scroll that element into view once it is drawn: an element id (the chat page's
  * `#/settings/extension/backup`), or a setting's row by its config key, which is also marked (`set-marked`).
  */
-export function showSettingsSection(tab: SettingsTab, section?: string, target?: string | { setting: string } | { policy: string }): void {
+export function showSettingsSection(tab: SettingsTab, section?: string, target?: string | { setting: string }): void {
     settingsQuery.value = "";   // a shortcut lands on its tab, not on a filtered view of every tab
     settingsTab.value = tab;
     if (section) {
@@ -670,7 +672,6 @@ export function showSettingsSection(tab: SettingsTab, section?: string, target?:
     const look = () => {
         const el = typeof target === "string"
             ? document.getElementById(target) ?? panelBody?.querySelector(`#${target}`)
-            : "policy" in target ? panelBody?.querySelector(`[data-policy-id="${CSS.escape(target.policy)}"]`)
             : panelBody?.querySelector(`[data-setting~="${target.setting}"]`);
         if (!el) { if (++tries < 20) setTimeout(look, 50); return; }
         el.scrollIntoView?.({ block: typeof target === "string" ? "start" : "center" });
@@ -679,8 +680,18 @@ export function showSettingsSection(tab: SettingsTab, section?: string, target?:
     setTimeout(look, 0);
 }
 
-/** The policy a broken-policy card asked to edit: its row opens its editor when drawn, then clears this. */
-const policyToEdit = signal<string | undefined>(undefined);   // state: ui
+/** The one policy the Policies section shows, by id, and whether its editor is still to open. Unset: all of them. */
+const shownPolicy = signal<{ id: string; edit: boolean } | undefined>(undefined);   // state: ui
+
+/**
+ * Make the Policies section show one policy, by its id, or all of them again when none is given. It only sets what the
+ * section draws: the caller opens Settings.
+ * @param id the policy's id
+ * @param edit open its editor too
+ */
+export function showPolicy(id?: string, edit?: boolean): void {
+    shownPolicy.value = id ? { id, edit: !!edit } : undefined;
+}
 
 /** A page-tool card's "Make a policy from this", waiting for the Policies section: what its add dialog starts with (the consumer, effect and a source made from the card's three literals), or `plain` where the literals made no source. Taken when the section is drawn, then cleared; nothing is saved by it. */
 const policyDraft = signal<PolicyDraft | "plain" | undefined>(undefined);   // state: ui
@@ -710,10 +721,10 @@ export function fillPolicyDraft(rule: PageRule): void {
  * @param r the resolved view
  */
 export function openPanelRoute(r: PanelRoute): void {
-    if (r.policy) policyToEdit.value = r.policy;
+    showPolicy(r.policy, r.edit);
     // A route with literals opens the add dialog, filled with a source that held up (`draftOf`), else plain.
     if (r.newPolicy) fillPolicyDraft(r.newPolicy);
-    showSettingsSection(r.tab, r.section, r.policy ? { policy: r.policy } : r.setting ? { setting: r.setting } : r.target);
+    showSettingsSection(r.tab, r.section, r.setting ? { setting: r.setting } : r.target);
     markReturn();
     view.value = { name: "settings" };
 }
@@ -1216,7 +1227,11 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
     const sending = useRef(false);
     const open = (): void => setEditing({ id: ++opened.current });
     // A broken-policy card's "Edit policy" lands here with the dialog already open.
-    useEffect(() => { if (policyToEdit.value === policy.id) { policyToEdit.value = undefined; open(); } }, [policyToEdit.value, policy.id]);
+    useEffect(() => {
+        if (!shownPolicy.value?.edit || shownPolicy.value.id !== policy.id) return;
+        shownPolicy.value = { id: policy.id, edit: false };
+        open();
+    }, [shownPolicy.value, policy.id]);
     // A `files` row is drawn by FilesRuleRow, so the effect here is always one of the three.
     const save = (v: PolicyValues): void => {
         const patch: PolicyPatch = {};
@@ -1317,6 +1332,11 @@ function Policies() {
     }, [draft]);
     // The hiding rule whose removal is waiting to be confirmed, and what it would let decide.
     const [confirming, setConfirming] = useState<{ id: string; exposes: string[] } | null>(null);
+    // ONE POLICY, asked for by a name or a card: it is brought into view once it is drawn, and leaving Settings drops it.
+    const focus = shownPolicy.value?.id;
+    const one = useRef<HTMLDivElement>(null);
+    useEffect(() => () => showPolicy(), []);
+    useEffect(() => { if (focus) one.current?.closest("details")?.scrollIntoView?.({ block: "start" }); }, [focus, !view]);
     if (!view) return null;
     const send = (payload: Record<string, unknown>): void => {
         void askPolicies(payload).then((r) => {
@@ -1356,8 +1376,20 @@ function Policies() {
     const addHide = (v: HideRuleValues): void => addBy({ op: "addFiles", effect: v.effect, source: v.pattern.trim() }, hiding!.id, setHiding);
     const policies = view.global.filter((p) => p.consumer !== "files");
     const hideRules = view.global.filter((p) => p.consumer === "files");
+    const run = focus ? view.runs.find((r) => r.policies.some((p) => p.id === focus)) : undefined;
+    const found = focus ? (run?.policies ?? view.global).find((p) => p.id === focus) : undefined;
     return (
         <Section id="policies" title="Policies">
+            {focus ? <div class="pol-one" ref={one}>
+                <button type="button" class="test-btn pol-open" onClick={() => showPolicy()}>Show all policies</button>
+                {err ? <div class="set-err">{err}</div> : null}
+                {found
+                    ? <>
+                        <div class="set-hint">{run ? <>Run <span class="perm-host">{run.hash}</span></> : "Global: applies to every run."}</div>
+                        <div class="pol-rows">{rows([found])}</div>
+                    </>
+                    : <div class="set-hint">This policy no longer exists.</div>}
+            </div> : <>
             <div class="set-note">A policy is a short script over one call that allows it or refuses it without asking you, or makes sure you are asked. A refusal wins over a policy that asks, which wins over an allowance. A broken policy decides nothing. Run policies come from "remember" on an approval card and go when their session is deleted or archived.</div>
             {err ? <div class="set-err">{err}</div> : null}
             <div class="set-hint">Global: apply to every run.</div>
@@ -1385,6 +1417,7 @@ function Policies() {
                     initial={adding.initial} error={adding.error} onSubmit={add} onClose={() => setAdding(null)} />
                 : null}
             {hiding ? <HideRuleDialog key={hiding.id} error={hiding.error} onSubmit={addHide} onClose={() => setHiding(null)} /> : null}
+            </>}
         </Section>
     );
 }

@@ -11,7 +11,7 @@ import type { SidebarServices } from "../sidebar/services";
 import { view } from "../sidebar/store";
 import { answerNotTaken } from "../sidebar/ui-kit";
 import { taskHost } from "../sidebar/step-tasks";
-import { failureText, type ChatStore } from "./chat-store";
+import { WAIT_SILENT_MS, failureText, type ChatStore } from "./chat-store";
 import { mayCommand, resumesOnSend } from "./grants";
 import { claimsVision } from "./sees-images";
 import { fileViewers } from "./file-preview";
@@ -45,13 +45,34 @@ export interface HostReadings {
     tasks?: { runtime: RuntimeId; list: NonNullable<SidebarServices["tasks"]>; cancel: NonNullable<SidebarServices["cancelTask"]>; tail?: NonNullable<SidebarServices["taskTail"]> };
     /** One of THIS browser's sessions' policies by bare hash, and the signal that any changed: the extension's own chat
      *  page only. A session on another runtime, and every other build, has none: the Access tab says it is not known. */
-    policies?: { read: (hash: string) => ReturnType<NonNullable<SidebarServices["sessionPolicies"]>>; onChange: NonNullable<SidebarServices["onPoliciesChanged"]> };
+    policies?: { read: (hash: string) => ReturnType<NonNullable<SidebarServices["sessionPolicies"]>>; onChange: NonNullable<SidebarServices["onPoliciesChanged"]>;
+        /** Open the session's Access tab on one policy (`openSessionPolicy`): what a click on a policy's name does. */
+        open?: (session: SessionKey, id: string) => void };
     /** The crash line's Reload, on the extension's own chat page: `here` says whether a runtime is THIS browser's worker,
      *  the only one holding the tab, and `send` asks it to reload a session's crashed tab (`RELOAD_CRASHED`). Absent where
      *  no tab here can be reloaded (the web build, the phone): the line, no Reload. */
     crashReload?: { here(runtime: RuntimeId): boolean; send(hash: string): Promise<{ ok: true } | { error: string }> };
     /** The `detachedTaskMaxMin` setting of THIS browser, where the entry can read it (the extension's own chat page). */
     detachCapMin?(): number | undefined;
+}
+
+/** Resolves true once the page of earlier events now loading for a session has landed, failed, or been discarded, and
+ *  false after WAIT_SILENT_MS of none of them (a reset while it loaded leaves it marked loading). */
+function pageLanded(store: ChatStore, key: SessionKey): Promise<boolean> {
+    return new Promise((done) => {
+        let over = false;
+        let off: (() => void) | undefined;
+        const end = (landed: boolean) => {
+            if (over) return;
+            over = true;
+            clearTimeout(limit);
+            done(landed);
+            // Released a tick later: `subscribe` calls back once before it has returned the way to stop.
+            queueMicrotask(() => off?.());
+        };
+        const limit = setTimeout(() => end(false), WAIT_SILENT_MS);
+        off = store.earlier.subscribe((all) => { if (!all.get(key)?.loading) end(true); });
+    });
 }
 
 /** The services for a chat page over `store`'s host. `readings` is what the entry can tell about a runtime's box. */
@@ -231,6 +252,12 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
             return id && readings.policies && store.isLocal?.(id.runtime) ? readings.policies.read(id.hash) : null;
         },
         onPoliciesChanged: readings.policies?.onChange ?? null,
+        policyOpener: (key) => {
+            const id = idOf(key as SessionKey), open = readings.policies?.open;
+            return id && open && store.isLocal?.(id.runtime)
+                ? { where: "access", open: (policy) => open(key as SessionKey, policy) }
+                : null;
+        },
         // Only a runtime that is this page's own browser runs this bundle's limits.
         detachClock: (key) => {
             const id = idOf(key as SessionKey);
@@ -247,7 +274,12 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         assetUrl: (path) => { try { return new URL(path, location.href).href; } catch { return path; } },
         // A reference into a part of the session this page has not loaded: the store pages back through the runtime.
         loadEarlier: async (session) => {
-            await store.loadEarlier(session as SessionKey);
+            // A page already on its way (the edge above the transcript asked) is waited for: the store would answer a second
+            // call at once, and a reference asking page after page would run out of tries and call the step gone.
+            if (store.earlier.peek().get(session as SessionKey)?.loading) {
+                // One that never lands ends the asking: more calls would each wait the whole limit again.
+                if (!await pageLanded(store, session as SessionKey)) return { more: false };
+            } else await store.loadEarlier(session as SessionKey);
             return { more: !!store.earlier.value.get(session as SessionKey)?.more };
         },
         earlierMore: (session) => !!store.earlier.peek().get(session as SessionKey)?.more,

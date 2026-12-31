@@ -7,7 +7,7 @@
 // which reads the same index for a person's titles and the pins (`useListedSessions`).
 
 import type { ComponentChildren } from "preact";
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { MenuItem } from "../chat/menu";
 import { Notices } from "../chat/notices";
 import { ChatStore } from "../chat/chat-store";
@@ -17,7 +17,7 @@ import { webPlatform } from "../chat/platform";
 import { DeleteConfirm, isPinned, RenameDialog, SessionActions } from "../chat/row-menu";
 import { pinned, PINNED_KEY } from "../chat/view-mode";
 import type { SessionSummary } from "../session/session-host";
-import { SessionSummaryDialog, SessionTasksPill, summaryFor, summaryTab } from "../chat/session-summary";
+import { openSessionPolicy, SessionSummaryDialog, SessionTasksPill, summaryFor, summaryTab } from "../chat/session-summary";
 import { taskHost } from "./step-tasks";
 import { IconLog, IconMore } from "./icons";
 import { bareHash, services } from "./services";
@@ -37,12 +37,15 @@ export function acquireSessionStore(): ChatStore | null {
     const store = new ChatStore(host);
     store.start();
     lease = { store, host, holders: 1 };
-    // A step's status dot opens the Tasks tab of the dialog `DetailSessionMenu` mounts (step-tasks.ts).
+    // A step's status dot opens the Tasks tab of the dialog `DetailSessionMenu` mounts (step-tasks.ts), and a policy's
+    // name its Access tab (services-ext.ts).
     taskHost.value = {
         session: (hash) => {
             const bare = bareHash(hash);
             const s = [...store.index.value.values()].find((x) => x.id.hash === bare && store.isLocal(x.id.runtime));
-            return s ? { background: s.background, open: () => { summaryTab.value = "tasks"; summaryFor.value = `${s.id.runtime}:${s.id.hash}`; } } : null;
+            if (!s) return null;
+            const key = `${s.id.runtime}:${s.id.hash}` as const;
+            return { background: s.background, open: () => { summaryTab.value = "tasks"; summaryFor.value = key; }, openPolicy: (id) => openSessionPolicy(key, id) };
         },
     };
     return store;
@@ -69,7 +72,8 @@ function releaseAfterCommit(): void { void Promise.resolve().then(releaseSession
 /** The leased store for as long as the calling component is mounted. */
 function useSessionStore(): ChatStore | null {
     const [store] = useState(acquireSessionStore);
-    useEffect(() => () => { if (store) releaseAfterCommit(); }, []);
+    // In the commit itself: an effect after the frame is never set up for a view left within that frame, and its hold stays.
+    useLayoutEffect(() => () => { if (store) releaseAfterCommit(); }, []);
     return store;
 }
 

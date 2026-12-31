@@ -52,14 +52,31 @@ test("the model's line keeps its form: namespace reset at <ISO>: <words>", () =>
 
 // --- which Python state the divider shows ---
 
-test("held wins over a record; not held with a record is a reset; neither is gone; no python_exec is nothing", () => {
+test("held wins over a record; not held with a record is a reset; neither is gone for a run that ran a cell; no python_exec is nothing", () => {
     const rec = { at: 5, reason: "idle", names: ["x"], total: 1 };
-    assert.deepEqual(R.resumePython(true, { held: true, count: 3 }, rec), { kept: { count: 3 } }, "a held namespace is newer than any record");
-    assert.deepEqual(R.resumePython(true, { held: true }, rec), { kept: {} });
-    assert.deepEqual(R.resumePython(true, { held: false }, rec), { reset: rec });
-    assert.deepEqual(R.resumePython(true, { held: false }, { at: 5, reason: "idle" }), { reset: { at: 5, reason: "idle" } }, "no names: none invented");
-    assert.deepEqual(R.resumePython(true, { held: false }), { gone: true });
-    assert.equal(R.resumePython(false, { held: true, count: 3 }, rec), undefined);
+    assert.deepEqual(R.resumePython(true, { held: true, count: 3 }, rec, true), { kept: { count: 3 } }, "a held namespace is newer than any record");
+    assert.deepEqual(R.resumePython(true, { held: true }, rec, true), { kept: {} });
+    assert.deepEqual(R.resumePython(true, { held: false }, rec, true), { reset: rec });
+    assert.deepEqual(R.resumePython(true, { held: false }, { at: 5, reason: "idle" }, true), { reset: { at: 5, reason: "idle" } }, "no names: none invented");
+    assert.deepEqual(R.resumePython(true, { held: false }, undefined, true), { gone: true });
+    assert.equal(R.resumePython(false, { held: true, count: 3 }, rec, true), undefined);
+});
+
+test("a run that never called python_exec lost nothing: no line, unless something says it had a namespace", () => {
+    const rec = { at: 5, reason: "idle" };
+    assert.equal(R.resumePython(true, { held: false }, undefined, false), undefined);
+    assert.deepEqual(R.resumePython(true, { held: false }, rec, false), { reset: rec }, "a drop record is the proof of a namespace");
+    assert.deepEqual(R.resumePython(true, { held: true, count: 2 }, undefined, false), { kept: { count: 2 } }, "so is a held one");
+});
+
+test("calledPython: any python_exec call in any of the histories, answered or not, and nothing else", () => {
+    const call = (name) => ({ role: "assistant", content: "", tool_calls: [{ id: "1", name, arguments: {} }] });
+    const said = { role: "user", content: "run python_exec please" };
+    assert.equal(R.calledPython([said, call("exec")]), false, "the name in someone's text is not a call");
+    assert.equal(R.calledPython([]), false);
+    assert.equal(R.calledPython(undefined), false);
+    assert.equal(R.calledPython([said, call("python_exec")]), true, "a call cut off before its result counts");
+    assert.equal(R.calledPython([said], [call("exec"), call("python_exec")]), true, "a newer copy that holds the call decides");
 });
 
 // --- the divider's line ---
