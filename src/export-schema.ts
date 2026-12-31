@@ -41,6 +41,7 @@ import type { PersistGrant, ReusedGrant, ShCallSpan, ShPolicyRefusal } from "./c
 import type { RenderDescriptor, ToolFeedback } from "./contract/contract-render";
 import type { SubcallUsage, DebugAgentConfig, DebugSessionConfig, DebugPageTools, StepAsk, AskWhy, UsedName } from "./contract/contract-debug";
 import type { CellFacts } from "./agent/cell-facts";
+import type { StepNames } from "./session/step-names";
 import type { StepEdits } from "./session/step-edits";
 import type { PromptDisplay } from "./contract/contract-run";
 
@@ -325,6 +326,11 @@ export interface ExportMessage {
      *  messages with {@link ExportSession.steps} in the order they happened. Agent
      *  runs only. */
     atStep?: number;
+    /** Assistant only, agent runs: each tool NAME `text` cites as `@tool:<name>`, once, with the `@tool:` id of the call
+     *  it means: that tool's last call at or before {@link atStep}. `token` is null when there was no such call. A
+     *  citation by id is not listed, as it names its call itself. Absent when no name is cited, and in an export
+     *  written before this field: such an export does not say, which is not the same as a null. */
+    cites?: { name: string; token: string | null }[];
     /** Attached images, as data URLs. On a message with `task`, the picture the model was given with a background task's
      *  result: a raster data URL. */
     images?: string[];
@@ -492,6 +498,10 @@ export interface ExportStep {
      *  the step meter, the functions it called. Never model-facing. Absent means unknown, never inside nor outside
      *  (docs/spec/CELL_FACTS.md). */
     cell?: CellFacts;
+    /** Which names a python_exec cell set or removed, by object identity: `set` and `gone` are names of its source, `ns`
+     *  which kept namespace it ran in, `order` its place among the cells started there. Approved code can falsify it.
+     *  Never model-facing. Absent means unknown (docs/spec/CELL_FACTS.md, "The names a cell set"). */
+    names?: StepNames;
 
     /** A COUNT of matched DOM elements. Never the nodes: they cannot cross the bus. */
     elements?: number;
@@ -713,6 +723,7 @@ export const VOLATILE_FIELDS: readonly string[] = [
     "session.steps[].at",
     "session.steps[].durationMs",
     "session.steps[].streamMarks",
+    "session.steps[].names.ns",
     "session.steps[].token",
     "session.steps[].usage.genMs",
     "session.steps[].usage.evalMs",

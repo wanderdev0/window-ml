@@ -121,7 +121,7 @@ recognise, so an old app and a new bundle (or the reverse) degrade instead of br
 | `openLink` | url | native asks, then opens the system browser (the WebView never navigates) |
 | `copied` | none | native plays a haptic tick |
 | `sent` | the `send` or `start` id, ok / the error | answer to `send` and `start`: the composer drops or restores the held text |
-| `searchResult` | the search's id, a page of rows, whether more follow | answer to `search`: the search screen appends them |
+| `searchResult` | the search's id, a page of rows, whether more follow, and for devices it did not hear from, the lines to draw and the empty list's words | answer to `search`: the search screen appends the rows |
 | `error` | message | a core failure native should show |
 
 **Native to web: what the person did.**

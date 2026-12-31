@@ -161,7 +161,7 @@ export interface AgentLoopDeps {
      *  the request goes out, so a surface can draw the call while it happens rather than back-dating a
      *  finished block over memory it already drew. Optional: a host that has no live surface omits it. */
     emitTurn?(ev: { step: number; phases?: import("../contract").GenPhase[] }): void;
-    emit?(ev: { step: number; seq?: number; pending?: boolean; thought?: string; reasoning?: unknown; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; token?: string; approval?: Approval; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; usage?: unknown; elements?: unknown[]; reused?: import("../contract").ReusedGrant[]; streamOutput?: string; streamMarks?: [number, number][]; remoteMs?: import("../contract").RemoteTiming; shCalls?: import("../contract").ShCallSpan[]; shRefused?: import("../contract").ShPolicyRefusal[]; shRefusedMore?: number; redactions?: RedactionCut[]; strippedInside?: Record<string, number>; edits?: import("../session/step-edits").StepEdits; cell?: import("./cell-facts").CellFacts; views?: import("../contract").ViewRecord[]; viewCopy?: string; viewCopyChars?: number }): void;
+    emit?(ev: { step: number; seq?: number; pending?: boolean; thought?: string; reasoning?: unknown; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; token?: string; approval?: Approval; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; usage?: unknown; elements?: unknown[]; reused?: import("../contract").ReusedGrant[]; streamOutput?: string; streamMarks?: [number, number][]; remoteMs?: import("../contract").RemoteTiming; shCalls?: import("../contract").ShCallSpan[]; shRefused?: import("../contract").ShPolicyRefusal[]; shRefusedMore?: number; redactions?: RedactionCut[]; strippedInside?: Record<string, number>; edits?: import("../session/step-edits").StepEdits; cell?: import("./cell-facts").CellFacts; names?: import("../session/step-names").StepNames; views?: import("../contract").ViewRecord[]; viewCopy?: string; viewCopyChars?: number }): void;
     // Mid-run STEERING (a.say()): drained at each step boundary (before the model call) — returns any user
     // messages queued since the last step, injected via pushUser so the model sees them on its next turn.
     // Omit → no steering. The queue lives in the caller's world (page handle / SW inbox).
@@ -202,6 +202,9 @@ export interface AgentLoopDeps {
      *  final and carried on its DONE event. Recorded beside the step, never read by a decision and never shown to the
      *  model. Omitted (a loop with no recorder outside the cell's realm, the page's) → the step has none: unknown. */
     cellFacts?(name: string, seq: number, approval: Approval | undefined): Promise<import("./cell-facts").CellFacts | undefined>;
+    /** Which names a `python_exec` cell set, asked just before `cellFacts` for a call that was not stopped, and carried on
+     *  its DONE event for the panel alone. Never read by a decision and never shown to the model. */
+    cellNames?(seq: number, args: Record<string, unknown>): Promise<import("../session/step-names").StepNames | undefined>;
     /** Whether a page call of this turn met a crashed renderer (crash-latch.ts), asked after each call: the sentence the
      *  model reads for the crash, or null. Once it answers, the step's calls not yet sent are answered
      *  {@link CRASH_UNSENT_RESULT} and the turn ends after the step, however the tool surfaced the error (a verify that
@@ -417,6 +420,9 @@ export interface AgentLoopOptions { tools: ToolMeta[]; maxSteps?: number | (() =
     /** The pointer store to use. Pass the SESSION's store so `@tool:` references survive across a handle's
      *  turns; omit for a one-shot run and the loop makes its own. */
     tokenStore?: TokenStore;
+    /** The site the run's tab is on, read as a call starts and as it ends: a call's render is kept for that site only when both agree.
+     *  Only the background host passes it; a page-hosted run's renders never leave the page that made them. */
+    renderSite?: () => string | undefined;
     /** Called when a pointer this run keeps names a value in the value store, so the host holds that value for the
      *  run's session and releases it with the session. Only the BACKGROUND host passes it: a page-hosted run's values
      *  are held for its TAB, claimed by the worker when it disclosed the key (background.ts, pageValueSession), so
@@ -721,6 +727,11 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
     // "Nothing has been captured in this run yet". Ids stay unique across turns via `seqBase`, so a shared
     // store cannot collide. No store passed (a one-shot run) → a fresh one, as before.
     const tokenStore = opts.tokenStore ?? new TokenStore();
+    /** Keep a call's render for a later turn's answer, for the site the call both started and ended on. */
+    const keepRender = (r: TokenRender, siteAtStart: string | undefined): void => {
+        const siteNow = opts.renderSite?.();
+        tokenStore.noteRender(r, siteNow === siteAtStart ? siteNow : undefined);
+    };
     /** Give a PIPED dereference view its own pointer, so the model can cite the reduction it just built instead
      *  of the whole original. Returns the line telling it the new id (empty when tool tokens are off). */
     const mintView = (src: TokenValue, text: string, args: Record<string, unknown>, step: number, seq: number): string => {
@@ -734,6 +745,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             in: JSON.stringify(args), t: Date.now(), step, seq: (opts.seqBase ?? 0) + seq,
         });
         tokenRenders.push({ id, tool: DEREF_TOOL, render: derefRender(text), result: text });   // citable in the answer
+        tokenStore.noteRender(tokenRenders[tokenRenders.length - 1], opts.renderSite?.());
         // …and onto the STEP. The answer renderer resolves a citation by matching `step.token`, and this id is
         // minted outside the generic path (dereference is not `citable`), so without this the model was handed
         // a pointer, told to cite it, and the citation rendered as "unresolved @tool:…" — a handle the run had
@@ -1196,7 +1208,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
         for (const call of msg.tool_calls) {
             const meta = byName.get(call.name);
             let args = (call.arguments || {}) as Record<string, unknown>;
-            const s = ++seq;
+            const s = ++seq, siteAtStart = opts.renderSite?.();
             let gateWhy: string | undefined;   // why the gate asked (a policy that covered this call is gone), told to the model with the result
             lastToolMs = undefined; lastApproveMs = undefined; lastDispatchMs = undefined; stoppedMidCall = false;   // this step's own measurements, never the previous step's
             // A PENDING step shows a pretty In from the moment it starts, not raw JSON args. This used to be
@@ -1476,7 +1488,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 ?? ((opts.toolTokens && opts.runHash && citable) ? toolToken(opts.runHash, (opts.seqBase ?? 0) + s) : undefined);
             if (reused) {
                 if (typeof tr?.textChars === "number" && tr.textChars > result.length) heldChars = tr.textChars;
-                if (!tokenRenders.some((r) => r.id === reused)) tokenRenders.push({ id: reused, tool: call.name, render: tr?.renderOut, result });
+                const drawn: TokenRender = { id: reused, tool: call.name, render: tr?.renderOut, result };
+                if (!tokenRenders.some((r) => r.id === reused)) tokenRenders.push(drawn);
+                keepRender(drawn, siteAtStart);
             }
             // The pointer carries the value's TYPE, taken from the render descriptor the step already produced —
             // so `dereference … | keys` on a DataFrame means its COLUMNS, without re-parsing a rendered grid.
@@ -1530,7 +1544,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     ?? (r?.type === "image" ? r.src : r?.type === "look" ? r.image : r?.type === "python-out" ? r.image : undefined);
                 const latex = r?.type === "python-out" && r.latex && r.value != null ? String(r.value) : undefined;
                 tokenStore.note({ id: tokenId, tool: call.name, kind, out: empty ? "" : result, ...(full ? { full } : {}), ...(image ? { image } : {}), ...(latex ? { latex } : {}), ...(label ? { label } : {}), ...(cite ? { citeKey: cite } : {}), in: JSON.stringify(args), t: Date.now(), step, seq: (opts.seqBase ?? 0) + s, ...(tbl ? { table: tbl } : {}), ...(value ? { value } : {}) });
-                tokenRenders.push({ id: tokenId, tool: call.name, render: tr?.renderOut, result });   // → res.outputs (only if CITED)
+                const drawn: TokenRender = { id: tokenId, tool: call.name, render: tr?.renderOut, result };
+                tokenRenders.push(drawn);   // → res.outputs (only if CITED)
+                keepRender(drawn, siteAtStart);
             } catch (e) {
                 threw(call.name, "run", e);
                 tokenId = undefined; heldChars = undefined;
@@ -1563,6 +1579,10 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 ? { ...tr.renderIn, revision } : tr?.renderIn;
             // The cell's recorded facts, after everything above has decided: a recorder that throws leaves the step without them.
             let cell: import("./cell-facts").CellFacts | undefined;
+            let names: import("../session/step-names").StepNames | undefined;
+            if (deps.cellNames && call.name === "python_exec" && !stoppedMidCall) {
+                try { names = await deps.cellNames(s, args); } catch { names = undefined; }
+            }
             if (deps.cellFacts && (call.name === "exec" || call.name === "python_exec")) {
                 try { cell = await deps.cellFacts(call.name, s, approval); } catch { cell = undefined; }
             }
@@ -1575,7 +1595,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 // The marks are offsets into the view's own text, so they go with that text only.
                 if (text) kept = { streamOutput: text, streamMarks: text === printed.text ? printed.marks : [] };
             }
-            deps.emit?.({ step, seq: s, ...(stoppedMidCall ? { stoppedMidCall: true as const, ...kept } : {}), tool: call.name, arguments: args, result, ...(tokenId ? { token: tokenId } : {}), ...(forModel !== result ? { modelResult: forModel } : {}), approval, renderIn: renderInWithDiff, renderOut: tr?.renderOut, feedback: tr?.feedback, ...(imageRefused ? { imageRefused } : {}), elements: tr?.elements, reused: tr?.reused, ...(lastToolMs != null ? { toolMs: lastToolMs } : {}), ...(lastApproveMs != null ? { approveMs: lastApproveMs } : {}), ...(lastDispatchMs ? { dispatchMs: lastDispatchMs } : {}), ...(tr?.remoteMs ? { remoteMs: tr.remoteMs } : {}), ...(tr?.shCalls?.length ? { shCalls: tr.shCalls } : {}), ...(tr?.shRefused?.length ? { shRefused: tr.shRefused, ...(tr.shRefusedMore ? { shRefusedMore: tr.shRefusedMore } : {}) } : {}), ...(redactions ? { redactions } : {}), ...(tr?.strippedInside ? { strippedInside: tr.strippedInside } : {}), ...(tr?.edits ? { edits: tr.edits } : {}), ...(cell ? { cell } : {}), ...(tr?.views?.length ? { views: tr.views } : {}), ...(viewCopy !== undefined ? { viewCopy } : {}), ...(viewCopyChars !== undefined ? { viewCopyChars } : {}) });   // DONE (patches the START)
+            deps.emit?.({ step, seq: s, ...(stoppedMidCall ? { stoppedMidCall: true as const, ...kept } : {}), tool: call.name, arguments: args, result, ...(tokenId ? { token: tokenId } : {}), ...(forModel !== result ? { modelResult: forModel } : {}), approval, renderIn: renderInWithDiff, renderOut: tr?.renderOut, feedback: tr?.feedback, ...(imageRefused ? { imageRefused } : {}), elements: tr?.elements, reused: tr?.reused, ...(lastToolMs != null ? { toolMs: lastToolMs } : {}), ...(lastApproveMs != null ? { approveMs: lastApproveMs } : {}), ...(lastDispatchMs ? { dispatchMs: lastDispatchMs } : {}), ...(tr?.remoteMs ? { remoteMs: tr.remoteMs } : {}), ...(tr?.shCalls?.length ? { shCalls: tr.shCalls } : {}), ...(tr?.shRefused?.length ? { shRefused: tr.shRefused, ...(tr.shRefusedMore ? { shRefusedMore: tr.shRefusedMore } : {}) } : {}), ...(redactions ? { redactions } : {}), ...(tr?.strippedInside ? { strippedInside: tr.strippedInside } : {}), ...(tr?.edits ? { edits: tr.edits } : {}), ...(cell ? { cell } : {}), ...(names ? { names } : {}), ...(tr?.views?.length ? { views: tr.views } : {}), ...(viewCopy !== undefined ? { viewCopy } : {}), ...(viewCopyChars !== undefined ? { viewCopyChars } : {}) });   // DONE (patches the START)
             pushed(() => deps.pushToolResult(messages, call, forModel), { seq: s, tool: call.name, truncated: cutBeforeModel(tr?.renderOut) });
             if (crashedNow) crashNote = crashedNow;
             if (tr?.image) pendingImages.push({ image: tr.image, label: tr.imageLabel || "screenshot" });
