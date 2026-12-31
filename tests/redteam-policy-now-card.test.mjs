@@ -686,6 +686,9 @@ test("row 27: a rule the clock scan calls derived answers the same at every inst
         `(c) => ({ a: c.now < "${T}" }).a`,
         `(c) => c.now < "${T}" && c.now >= "${T}"`,
         `(c) => { { const c = { now: "2020-01-01T00:00:00Z" }; return c.now < "${T}"; } }`,
+        `(c) => c.now < "2026-06-30T12:00:00\\u005a"`,
+        `(c) => c.now < "2026-06-30T12:00:00\\x5a"`,
+        `(c) => c.now < "2026-06-30T12:00:00\\u{5a}"`,
     ];
     const base = Date.parse(T);
     // BEFORE, T, and every second for six seconds after: both sides of each instant the rules turn at.
@@ -716,7 +719,9 @@ test("row 27: a rule the clock scan calls derived answers the same at every inst
         `(c) => ((x) => x.now < "${T}")(c)`,
         `(c) => { const t = "${T}"; return c.now < t; }`,
         `(c) => c.now < "2026-06-30T12:00:00"`,
-        `(c) => c.now < "2026-06-30T12:00:00\\u005a"`,
+        `(c) => c.now < "2026-06-30T12:00:00\\\\u005a"`,
+        `(c) => c.now < "2026-06-30T12:00:0\\u{30}"`,
+        `(c) => c.now < "2026-06-30T12:00:0\\x30"`,
         `(c) => c.now < c.now`,
         `(c) => c.now < 5`,
         `(c) => c.meta.now < "${T}"`,
