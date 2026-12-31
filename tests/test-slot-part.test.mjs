@@ -148,7 +148,7 @@ test("partPlan with nothing set: tracked edits, new files under the four folders
 test("partPlan with nothing set: a new file elsewhere, a refused name, a deleted test that is named or a change over the limits keeps the run here and is named", (t) => {
     const c = clone(t), stays = () => planned(c.main, [c.sha]).stays, put = (f, text = "x\n") => { fs.mkdirSync(path.dirname(path.join(c.main, f)), { recursive: true }); fs.writeFileSync(path.join(c.main, f), text); };
     const clear = () => { git(c.main, "reset", "-q", "--hard", c.sha); git(c.main, "clean", "-fdq"); };
-    for (const stray of ["notes.txt", "tools/x.mjs", "srcs/x.ts"]) {
+    for (const stray of ["notes.txt", "tools/x.mjs", "srcs/x.ts", "notes/src/x.js"]) {
         put(stray);
         assert.equal(stays(), `"${stray}": a new file in no commit, outside src/, tests/, scripts/, docs/`);
         git(c.main, "add", "-A");
@@ -281,6 +281,16 @@ test("the plan's change goes to the box with the run, and the tree is looked at 
     assert.equal(sent.cleanTree(c.main), true);
     c.edit(c.main);
     assert.equal(sent.cleanTree(c.main), false, "an edit since the plan is seen");
+});
+
+test("the line about a change that is sent names its files and holds no line of the change", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs routePart (the log line)
+    const text = "-the old secret line\n+the new secret line\n", files = ["src/one.ts", "tests/a.test.mjs"];
+    const change = { patch: Buffer.from(text), sha256: "b".repeat(64), files, deleted: [] };
+    const { got, said, printed } = start(t, fullLaptop(t), { partPlan: () => ({ sha: SHA, only: "core", change }), attemptBoxJob: async () => ({ ok: true, exit: 0, summary: "s", label: "l", rawLogPath: null }) });
+    await got;
+    assert.deepEqual(said.filter((s) => s.includes("sending the box")), [`test-slot: sending the box this worktree's change on ${SHA.slice(0, 12)}, 2 file(s): src/one.ts, tests/a.test.mjs`]);
+    assert.doesNotMatch([...said, ...printed].join("\n"), /secret line/);
 });
 
 test("a part the box stopped is the run's result, and its time is not kept", { timeout: 30_000 }, async (t) => {

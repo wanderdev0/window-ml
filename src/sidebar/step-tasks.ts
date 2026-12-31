@@ -14,9 +14,10 @@ import type { TaskBackground, TaskFeed, TaskRow } from "../contract/contract-deb
 import { services } from "./services";
 import type { Session } from "./store";
 
-/** What a surface with the session information dialog says of one session: its index row's background counts, and how
- *  to open the dialog on its Tasks tab. Null for a session its index does not list. */
-export interface TaskHost { session(hash: string): { background?: TaskBackground; open(): void } | null }
+/** What a surface with the session information dialog says of one session: its index row's background counts, how to
+ *  open the dialog on its Tasks tab and, where the surface's policy names lead there, on its Access tab at one policy
+ *  (`openPolicy`, the sidebar's). Null for a session its index does not list. */
+export interface TaskHost { session(hash: string): { background?: TaskBackground; open(): void; openPolicy?(id: string): void } | null }
 
 /** The surface's {@link TaskHost}, or null where there is no session information dialog (the HUD card). */
 export const taskHost = signal<TaskHost | null>(null);   // state: plumbing — set by whoever holds the dialog's session store

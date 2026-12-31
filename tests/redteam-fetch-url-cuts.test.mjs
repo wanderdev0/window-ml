@@ -34,10 +34,27 @@ const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test",
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
 const flush = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 
-/** Whether a text carries any 4-character run of the value. */
+/** Whether a text carries any 4-character run of the value, ignoring the per-run random pointer id in `@tool:<id>`. */
 const carriesPart = (text) => {
-    for (let i = 0; i + 4 <= VALUE.length; i++) if (String(text).includes(VALUE.slice(i, i + 4))) return true;
+    const s = String(text).replace(/@tool:[0-9a-f]{7}/g, "@tool:");
+    for (let i = 0; i + 4 <= VALUE.length; i++) if (s.includes(VALUE.slice(i, i + 4))) return true;
     return false;
+};
+
+/** The reader's request as the model gets it: the body with the two per-run random `hint` ids removed, the session
+ *  (`wml-` + 32 hex) and the request (`wml-r-` + 16 hex). Everything else, `hint` included, is scanned. */
+const readerSent = (reader) => {
+    const hint = reader?.hint ?? {};
+    let sent = JSON.stringify(reader ?? {});
+    if (hint.session !== undefined) {
+        assert.match(hint.session, /^wml-[0-9a-f]{32}$/, `the reader hint session is not the product's random id: ${JSON.stringify(hint.session)}`);
+        sent = sent.split(hint.session).join("");
+    }
+    if (hint.request !== undefined) {
+        assert.match(hint.request, /^wml-r-[0-9a-f]{16}$/, `the reader hint request is not the product's random id: ${JSON.stringify(hint.request)}`);
+        sent = sent.split(hint.request).join("");
+    }
+    return sent;
 };
 
 /** A fetched document: a body and the content type it is served with. */
@@ -123,7 +140,8 @@ test("ask: a value the 24,000-character content clip ends inside reaches neither
     const step = steps.find((e) => e.renderIn?.askBody !== undefined);
     assert.ok(step, `positive control: the step carries its In render (askBody), got ${JSON.stringify(steps.map((e) => e.renderIn?.type))}`);
     assert.ok(/… \[first \d+ of 24110 chars\]/.test(String(step.renderIn.askBody)), "positive control: the In render holds the clipped content");
-    assert.equal(carriesPart(sent), false, `a part of the registered value went to the reader model: ${sent.slice(-200)}`);
+    assert.equal(carriesPart(readerSent(reader)), false, `a part of the registered value went to the reader model: ${sent.slice(-200)}`);
+    assert.equal(sent.includes(VALUE), false, "the whole registered value is in the reader's request");
     assert.equal(carriesPart(step.renderIn.askBody), false, `a part of the registered value is in the step's askBody: ${JSON.stringify(step.renderIn.askBody.slice(-200))}`);
     assert.equal(carriesPart(toolResult), false, `a part of the registered value went to the calling model: ${toolResult.slice(-200)}`);
 });
@@ -136,7 +154,8 @@ test("control: ask with the value well inside the content carries the mask marke
     assert.ok(JSON.stringify(reader).includes(MARK), `the reader got the marker: ${JSON.stringify(reader).slice(-300)}`);
     const step = steps.find((e) => e.renderIn?.askBody !== undefined);
     assert.ok(step && String(step.renderIn.askBody).includes(MARK), `the In render carries the marker: ${JSON.stringify(step?.renderIn?.askBody)}`);
-    assert.equal(carriesPart(JSON.stringify(reader)), false, "the value is in the reader's request");
+    assert.equal(carriesPart(readerSent(reader)), false, "the value is in the reader's request");
+    assert.equal(JSON.stringify(reader).includes(VALUE), false, "the whole value is in the reader's request");
     assert.equal(carriesPart(step.renderIn.askBody), false, "the value is in the step's In render");
     assert.equal(carriesPart(toolResult), false, "the value is in what the calling model read");
 });
@@ -264,7 +283,8 @@ test("read cap: a value the fetch's read cap divides reaches the ask reader mode
     const step = steps.find((e) => e.renderIn?.askBody !== undefined);
     assert.ok(step, `positive control: the step carries its In render (askBody), got ${JSON.stringify(steps.map((e) => e.renderIn?.type))}`);
     assert.ok(String(step.renderIn.askBody).includes("L".repeat(40)), "positive control: the In render holds the piped line");
-    assert.equal(carriesPart(sent), false, `a part of the registered value went to the reader model: ${sent.slice(0, 400)}`);
+    assert.equal(carriesPart(readerSent(reader)), false, `a part of the registered value went to the reader model: ${sent.slice(0, 400)}`);
+    assert.equal(sent.includes(VALUE), false, "the whole registered value is in the reader's request");
     assert.equal(carriesPart(step.renderIn.askBody), false, `a part of the registered value is in the step's askBody: ${JSON.stringify(step.renderIn.askBody)}`);
     assert.equal(carriesPart(toolResult), false, `a part of the registered value went to the calling model: ${toolResult.slice(0, 200)}`);
 });

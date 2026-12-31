@@ -22,6 +22,8 @@ export interface ShEntry {
     how: "asked" | "free" | "refused";
     /** A policy refused it, before anyone was asked or after the person allowed it. */
     byPolicy?: true;
+    /** That policy's label and id, where the refusal kept the id: what finds it, since two can share a label. */
+    refusedBy?: { id: string; label: string };
     /** The sentence for the verdict: "allowed after 3 s", "ran without asking (the built-in default)", "denied". */
     said: string;
     /** The program's name, or what the call is (`ml.sh.put`). */
@@ -44,6 +46,9 @@ export interface ShEntry {
     /** The person's note on a denial, or why the ask ended without them. */
     note?: string;
 }
+
+/** An entry's `refusedBy`, from a refusal that kept the policy's id; nothing from one stored before ids were. */
+const refusedBy = (r: ShPolicyRefusal): Pick<ShEntry, "refusedBy"> => (typeof r.id === "string" && r.id ? { refusedBy: { id: r.id, label: String(r.policy) } } : {});
 
 /** How an answered ask reads, by state. Words shared with the transcript's answered-ask line. */
 export const ASK_DONE: Record<StepAsk["state"], string> = {
@@ -126,7 +131,7 @@ export function shEntries(st: { asks?: readonly StepAsk[]; shCalls?: readonly Sh
             e: {
                 key: a.id, verdict: refused ? "denied" : a.state === "allowed" ? "ran" : a.state === "denied" ? "denied" : "stopped", how: "asked",
                 said: refused ? refusedSaid(refused) : `${saidOf(a)}${waited(a)}`,
-                ...(refused ? { byPolicy: true as const } : {}),
+                ...(refused ? { byPolicy: true as const, ...refusedBy(refused) } : {}),
                 program: a.kind === "put" ? "ml.sh.put" : argv.length ? programOf(argv) : a.kind,
                 argv, script: a.kind === "put" ? null : scriptOf(argv),
                 ...(span ? { durationMs: span.durationMs } : {}),
@@ -153,7 +158,7 @@ export function shEntries(st: { asks?: readonly StepAsk[]; shCalls?: readonly Sh
     refusedOutright(st.shRefused).forEach((r, i) => {
         const argv = argvOf(r.argv), put = r.call === "ml.sh.put";
         items.push({ at: r.at, idx: undefined, e: {
-            key: `refused${i}`, verdict: "denied", how: "refused", byPolicy: true, said: refusedSaid(r),
+            key: `refused${i}`, verdict: "denied", how: "refused", byPolicy: true, ...refusedBy(r), said: refusedSaid(r),
             program: put ? "ml.sh.put" : programOf(argv), argv, script: put ? null : scriptOf(argv), facts: [], warn: false, flags: [],
         } });
     });

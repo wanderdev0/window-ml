@@ -184,6 +184,10 @@ export interface SidebarServices {
      *  panel's own view, or on the HUD card the chat page at that view. Null or absent where this surface can open
      *  neither, and then such a link renders as its label. */
     openAddress?: ((route: import("../link-address").PanelRoute) => void) | null;
+    /** How this surface shows ONE policy, for a session's transcript or card that names it (policy-name.tsx): where a
+     *  click leads (the session's Access tab, or Settings), and the click, by the policy's id. Null where this surface
+     *  cannot show that session's policies, and the name is then plain text. Absent is the same. */
+    policyOpener?: ((session: string) => { where: "access" | "settings"; open(id: string): void } | null) | null;
     /** Open the chat page at a file of a session, by the session's hash and the path under `/files/`: the person's
      *  Cmd or Ctrl-click on an edits row's file name, in the DevTools panel or the overlay sidebar. Absent where the
      *  surface cannot open it, and on the chat page itself, whose own files panel answers (file-goto.ts).

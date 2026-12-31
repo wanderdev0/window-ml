@@ -47,6 +47,7 @@ import { TaskAskStepLines } from "./task-ask-card";
 import { TaskAskDeck } from "./task-ask-deck";
 import { CrashedTurnEnd } from "./crash-note";
 import { ShCalls } from "./sh-calls";
+import { WhyText } from "../policy-name";
 import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
 import { useDrawnWithHistory, useHistoryPaint } from "./history-paint";
@@ -356,11 +357,13 @@ export const KEEP_HINT = (typeof navigator !== "undefined" && /Mac/i.test(naviga
  * @gallery broken policy {"why":{"line":"Asking because the policy \"never reach tracker.example\" is broken: it reads a field the call does not have ('hostt'). It may have been meant to refuse calls like this. Edit it to fix it.","detail":"Asked the person because the policy \"never reach tracker.example\" is broken (it reads a field the call does not have ('hostt')) and could not be checked. Nothing is wrong with the call.","cause":"broken-policy","policy":"never reach tracker.example","policyId":"p4d5e6f"}}
  * @gallery ask policy {"why":{"line":"Asking because the policy \"ask before any rm\" asks about calls like this.","detail":"This call needed approval because the policy \"ask before any rm\" asks the person about calls like it; the call itself did not change.","cause":"ask-policy","policy":"ask before any rm"}}
  * @group card */
-export function AskWhyLine({ why }: { why: import("../../contract").AskWhy }) {
+export function AskWhyLine({ why, session }: { why: import("../../contract").AskWhy; session?: string }) {
     // A broken policy: the card says which and offers to open it for editing. It never offers "remember" (askedByPolicy).
     const edit = why.cause === "broken-policy" && why.policyId ? why.policyId : undefined;
-    return <div class="appr-note appr-askwhy" {...cursorTipPlain(visibleControls(why.detail))}><IconWarn /><span><VisibleText text={why.line} line /></span>
-        {edit ? <button class="test-btn appr-askwhy-edit" onClick={() => services().openAddress?.({ tab: "permissions", section: "policies", policy: edit })} {...cursorTipOn("Open this policy in Settings, Permissions, Policies, ready to edit")}>Edit policy</button> : null}
+    // Where this session's policies are another device's, the route carries no policy: this one's Settings has none of them.
+    const known = !!session && !!services().policyOpener?.(session);
+    return <div class="appr-note appr-askwhy" {...cursorTipPlain(visibleControls(why.detail))}><IconWarn /><span><WhyText why={why} session={session} /></span>
+        {edit ? <button class="test-btn appr-askwhy-edit" onClick={() => services().openAddress?.({ tab: "permissions", section: "policies", ...(known ? { policy: edit, edit: true } : {}) })} {...cursorTipOn("Open this policy in Settings, Permissions, Policies, ready to edit")}>Edit policy</button> : null}
     </div>;
 }
 /** What approving this call also GRANTS for the rest of the session — a host you will not be asked
@@ -620,12 +623,15 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // call. The step keeps its own state; only the live chrome is withheld.
     const cut = !!st.pending && !live;
     const inFlight = !!st.pending && !cut;
+    // Waiting at its own gate here: nothing of it has run, so its Out has no clock and does not say "running…". A stub that
+    // waits on the computer may be that too, or a running call with an ask inside it, and does not say which: its Out claims neither.
+    const unstarted = inFlight && awaiting, onComputer = inFlight && gateOnComputer(st);
     // What this call left running in the background (step-tasks.ts). Its dot says that instead of "Completed", and
     // where this surface has the session information dialog it is a button to the Tasks tab, beside the head (a
     // button cannot hold a button) over a space the head keeps for it.
     const tasks = useStepTasks(hash ? sessionMap.get(hash) : undefined, st.seq, !!st.pending);
     // How long this call may run before it moves to the background, beside how long it has (step-limit.ts).
-    const limit = inFlight && !awaiting && !askWaiting && !gateOnComputer(st) && hash ? stepLimit(sessionMap.get(hash), st, tasks) : null;
+    const limit = inFlight && !unstarted && !onComputer && !askWaiting && hash ? stepLimit(sessionMap.get(hash), st, tasks) : null;
     const taskDot = stepTaskDot(tasks.rows, { canOpen: !!tasks.open, stepFailed: toolFailed(st.result) });
     const dotOpens = taskDot ? tasks.open : null;
     const dot = taskDot
@@ -722,19 +728,19 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {/* THE PROGRAMS THIS STEP STARTED (`ml.sh`), between the code that started them and what it printed: it is the order
                         things happened in, and it folds and unfolds with the step. A call still WAITING on you stays outside
                         (`AskList`, below the step), where it can be answered. */}
-                    <ShCalls st={st} />
+                    <ShCalls st={st} hash={hash} />
                     <IoBlock label="Out" tip="What the tool returned to the model." marks={st.streamMarks} reserve={inFlight && st.streamOutput != null}
                         /* HOW LONG IT RAN. `toolMs` is the tool's own wall clock, not the step's — a human at
                            an approval gate is the step's time and none of the machine's work. Live, it ticks
                            from when the step started, which is the difference between "slow" and "stuck". */
-                        live={inFlight} ranMs={st.toolMs} ranSince={st.ts} limit={limit} lineMap={inMap} remoteMs={st.remoteMs}
-                        preview={inFlight ? (st.streamOutput ? inlineText(st.streamOutput) : "running…") : st.stoppedMidCall ? "stopped" : inlineText(st.result || "")} render={outRender}
+                        live={inFlight && !unstarted && !onComputer} ranMs={st.toolMs} ranSince={st.ts} limit={limit} lineMap={inMap} remoteMs={st.remoteMs}
+                        preview={unstarted ? "not started" : inFlight ? (st.streamOutput ? inlineText(st.streamOutput) : onComputer ? "waiting" : "running…") : st.stoppedMidCall ? "stopped" : inlineText(st.result || "")} render={outRender}
                         drawn={st.stoppedMidCall && !inFlight ? <StoppedOut text={st.streamOutput} marks={st.streamMarks} /> : undefined}
-                        raw={inFlight
+                        raw={unstarted ? <span class="dim">not started: waiting for approval</span> : inFlight
                             ? (st.streamOutput != null
                                 // LIVE tool output (ctx.stream — console.log / print) filling in Jupyter-style while it runs.
                                 ? <div class="astep-streaming"><SeenSplit text={st.streamOutput} seen={liveCutoff(st)} live marks={st.streamMarks} /></div>
-                                : <span class="dim">running…</span>)
+                                : <span class="dim">{onComputer ? "waiting for an answer on the computer" : "running…"}</span>)
                             : (st.modelResult ?? st.result) ? <PlainOutput text={st.modelResult ?? st.result ?? ""} cuts={st.redactions} /> : <span class="dim">(no output)</span>}
                         rawText={inFlight ? undefined : (st.modelResult ?? st.result ?? "") || undefined} />
                     {st.resumeResult ? <ResumeResultMark /> : null}
@@ -767,7 +773,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {sheetGrants.length
                         ? <ApprovalSurface.Provider value={true}><div class="appr-note"><IconWarn /><span>Approving grants this run access to {sheetGrants.map((id, i) => <SheetChip key={i} id={id} />)} for the rest of this session — later calls to {sheetGrants.length === 1 ? "it" : "them"} won't re-prompt.</span></div></ApprovalSurface.Provider>
                         : null}
-                    {st.askWhy ? <AskWhyLine why={st.askWhy} /> : null}
+                    {st.askWhy ? <AskWhyLine why={st.askWhy} session={hash} /> : null}
                     <HostAccessNote st={st} />
                     <JsBridgeNote tool={st.tool} args={st.arguments} why={st.askWhy} />
                     <OutputRaiseNote tool={st.tool} args={st.arguments} />
@@ -1012,7 +1018,7 @@ export function UserBubble({ text, ts, images, steer, display, site, task, pin, 
                     <div class="mrow"><span class="who">{task ? `task ${task}` : site ? hostOf(site) : "you"}</span>{steer ? <SteerSeen seen={!!steer.seen} /> : null}{display ? <RawToggle raw={raw} onRaw={setRaw} tips={PROMPT_RAW_TIPS} /> : null}<span class="sp" />{shown ? <UserActions text={shown} editable={!task} /> : null}<Stamp ts={ts} /></div>
                     {shown ? <UserText text={shown} marks={!raw} cuts={display && !raw ? display.cuts : undefined} /> : null}
                 </div>
-                <SentImages images={images} />
+                <SentImages images={images} task={task} />
                 {omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
                 {display && !raw ? <SentContext context={display.context} session={session} turn={turn} /> : null}
                 <SentAsIs names={display?.asIs} />
@@ -1304,7 +1310,7 @@ export function AgentRunView({ s }: { s: Session }) {
         ...(s.says || []).map((sy, i) => ({ pos: sy.atStep + 0.5, ts: sy.ts, el: sy.notice !== undefined
             ? <NoticeSayLine key={`s${i}`} source={sy.notice} text={sy.text} />
             : sy.task
-            ? <div key={`s${i}`} class="task-say"><TaskResultLine task={sy.task} text={sy.text} end={sy.taskEnd} /><div class="task-dev"><UserBubble pin={`s${i}`} text={sy.text} ts={sy.ts} task={sy.task} /></div></div>
+            ? <div key={`s${i}`} class="task-say"><TaskResultLine task={sy.task} text={sy.text} end={sy.taskEnd} image={sy.images?.[0]} omitted={sy.omitted} /><div class="task-dev"><UserBubble pin={`s${i}`} text={sy.text} ts={sy.ts} task={sy.task} images={sy.images} omitted={sy.omitted} /></div></div>
             : <UserBubble key={`s${i}`} pin={`s${i}`} text={sy.text} ts={sy.ts} images={sy.images} steer={sy.id ? { seen: sy.seen } : undefined} display={sy.display} site={sy.site} omitted={sy.omitted} session={s.hash} /> })),
         // The worker's quiet lines (a start a page this run opened asked for, Q17).
         ...(s.notes || []).map((n, i) => ({ pos: n.atStep + 0.5, ts: n.ts, el: <div key={`n${i}`} class="arun-note">{n.text}</div> })),
