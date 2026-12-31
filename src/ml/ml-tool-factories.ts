@@ -339,12 +339,14 @@ export const fetchTool = function(this: MlApi): MlTool {
                         { extend: "utility", numCtx: askReaderNumCtx(clipped.length) },
                     ) as string;
                 } catch (e) { return `${head}\n\nError reading the content to answer: ${errText(e)}`; }
-                // Which model answered + how many tokens it spent — the subcallUsage DELTA around the chat
-                // (metered in bus.ts while inAgentRun). Best-effort: 0/unknown just omits that render line.
-                const afterU = subcallUsage();
-                const tokens = (afterU.prompt - beforeU.prompt) + (afterU.completion - beforeU.completion);
-                const prevCalls = new Map((beforeU.byModel || []).map(m => [m.model, m.calls]));
-                const answeredBy = (afterU.byModel || []).find(m => (m.calls - (prevCalls.get(m.model) || 0)) > 0)?.model || null;
+                // Which model answered + how many tokens it spent: the call's own count where the worker runs it, else the
+                // page's meter (bus.ts), which every call of the page shares. That one names the reader only when it counted
+                // exactly one model call meanwhile, which is this one; otherwise the render line is left out.
+                const own = ctx?.spend?.total(), afterU = own ?? subcallUsage(), was = own ? undefined : beforeU;
+                const prevCalls = new Map((was?.byModel || []).map(m => [m.model, m.calls]));
+                const single = !!own || afterU.calls - (was?.calls ?? 0) === 1;
+                const tokens = single ? afterU.prompt + afterU.completion - (was ? was.prompt + was.completion : 0) : 0;
+                const answeredBy = single ? (afterU.byModel || []).find(m => m.calls > (prevCalls.get(m.model) || 0))?.model || null : null;
                 const content = `${head}\n\nAnswer${cut ? " (the content was truncated before reading — it may be incomplete)" : ""}:\n${answer}${mdNote}${pp.footer}`;
                 const renderIn: RenderDescriptor = inRender({
                     ask: question,
