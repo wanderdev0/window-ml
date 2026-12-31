@@ -394,6 +394,21 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
    inspects more with `tail(id, { lines })` on the handle, and the full capped output is a value it can point at, as
    a tool's large result is today.
 
+### What a call's sub-calls cost
+
+A call that asks a model of its own counts what it spends in a counter of its own, beside the run's. Its report
+(`subUsage`) is that counter, so it never holds what another call spent, and the run's total is the sum of the reports.
+A call that detaches reports what it had spent when it detached; what it spends after that is reported as it is spent.
+On the page, where a sub-call cannot be matched to a call, a report is what the page has counted since its last one: the
+total is right, and the figure is not that call's own. Two runs that delegate to one document at the same time share
+that count: the first of them to report carries what both have spent since the last report, so the sum over both runs is
+right and each run's own total may not be. The page counts for a delegated call until that call answers, also after its
+turn has ended. A tool that starts a model call and returns without waiting for it is the exception: an answer that
+comes after its turn has ended is not counted. A run hosted in the page is counted in its own steps; only what it spends
+while a delegated call is out is also in that call's report. The line in which a finished `fetch_url` names its reader
+and its tokens is the person's: the worker takes both from the call's own counter, and the page shows them only when it
+counted exactly one model call during the read, else both are left out.
+
 ### Mode 1 on `exec` (built 2026-12-03)
 
 Designed by the async lane (2026-12-02), ruled by the coordinator, from measurements in headless Chrome for Testing (the
@@ -1259,10 +1274,9 @@ the coordinator first:
      names that were lost, end it `failed`, "Not run".
    - An approved cell may start between turns. The longest time between an approval and the start is the running cell's
      cap plus the wait's few steps: `detachedTaskMaxMin`, 60 min at most (Shane, 2026-12-22).
-   - At its start, before anything is sent: a run privacy mode covers is not run; a cell no one approved (a setting or a
-     policy let it run with no card) is not run when it needs an approval now. The policy itself is not read again: a
-     cell that only a policy let run outside the dialect, on a site that does not approve its own actions, is not run
-     once it has become a task. A cancel or a lost agent level is read in the step that sends it.
+   - At its start, before anything is sent: a run privacy mode covers is not run; a cell no one approved is not run when
+     it needs an approval now, read from the setting (`autoApprovePython`) and the site's trust at that moment. A cancel
+     or a lost agent level is read in the step that sends it.
    - An approval given by the external channel (`__mlApprovals`) is kept across the wait as a person's is, and stands in
      for no person's click: what only a person may grant stays refused.
    - An inside try that would wait in a sandbox already marked by an outside cell asks the person before the wait. One
@@ -1270,7 +1284,8 @@ the coordinator first:
    - A worker restart ends a waiting cell `failed`, "Not run": its approval was in memory and is not stored.
    - A cell's approval is the cell's own. It covers exactly what its card showed (that code, those Sheets), and it ends
      when the cell ends, is cancelled, or its turn's Stop reaches it. No other cell of the run is judged on it. The
-     level, policy and privacy checks are still repeated at the cell's start.
+     level and privacy checks are still repeated at the cell's start. No policy decides a Python cell today; one that
+     does is read again there.
    - The wait has no limit of its own. Past `PY_LEASE_MS` it goes on as a task, until the running cell ends or one of the
      endings below; the running cell's own cap bounds it.
    - What the model reads. `<reason>` stands in `Not run: <reason>. Nothing of it ran; send it again if you still need
@@ -1283,7 +1298,7 @@ the coordinator first:
      | The running cell failed | `<reason>`: `task <front> failed` |
      | It was cancelled and its names were lost | `<reason>`: `task <front> was cancelled and this run's names were lost with it` |
      | It ended in a way that is not known | `<reason>`: `how task <front> ended is not known` |
-     | The waiting cell needed no approval when queued, and needs one at its start (a setting, a policy or the site's trust let it run) | `<reason>`: `it needed no approval when it was queued, and now needs the person's approval` |
+     | The waiting cell needed no approval when queued, and needs one at its start (a setting or the site's trust let it run) | `<reason>`: `it needed no approval when it was queued, and now needs the person's approval` |
      | Its approval does not cover its code when it is sent (another cell's approval, or none) | `<reason>` starts `Refused: Python outside the read-only dialect needs approval on this page.` |
      | It is found outside the dialect after the wait | `<reason>`: `it is outside the read-only dialect (<what>), so it needs the person's approval` |
      | The worker restarted | `<reason>`: `the extension's service worker restarted while it was queued` |
