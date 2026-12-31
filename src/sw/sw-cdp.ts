@@ -43,6 +43,9 @@ const debuggerHolds = new Map<number, Set<symbol>>();   // state: plumbing
 /** Each tab's count of `ensureDebuggerAttached` calls: a release that waited (`releaseDebuggerAfter`) acts only when the
  *  count has not moved, so it never detaches under a turn that started using the debugger in the meantime. */
 const debuggerUses = new Map<number, number>();   // state: plumbing
+/** Each tab's `ensureDebuggerAttached` calls that have not answered yet, a borrower's left out: a tab with one is held,
+ *  though `attachedDebuggees` does not have it so far. */
+const debuggerAttaching = new Map<number, number>();   // state: plumbing
 /** How long a main-world exec through the debugger (a strict page's fallback) is awaited before the call ends. */
 export const CDP_EXEC_CAP_MS = 120_000;
 /** What the model is told when that cap ends the call: the script was never stopped, only no longer awaited. */
@@ -52,16 +55,34 @@ const CAPPED = Symbol("cdp exec cap");   // state: fixed
 /** Attach the debugger to `tabId` if we don't already hold it (idempotent), reusing a live attachment across
  *  calls. Returns ok, or an actionable error (missing permission / another debugger already attached). `stopped` is the
  *  check of the turn the attach is for (null: no turn's), read in the synchronous step of the attach: the person sees
- *  the browser's debugging notice, so none appears for a call whose turn is stopped. `borrowed`: the use is of a caller that
- *  holds a {@link borrowDebugger}, so it is not counted as somebody else's. */
-export async function ensureDebuggerAttached(tabId: number, stopped: StopCheck | null = null, borrowed = false): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
+ *  the browser's debugging notice, so none appears for a call whose turn is stopped. */
+export async function ensureDebuggerAttached(tabId: number, stopped: StopCheck | null = null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
     // Every outcome here goes in the run's log (sw-run-log.ts). A model that reached for CDP and was refused
     // explains a step that otherwise reads as an inexplicable failure, and "the debugger is not granted" is a
     // thing only the person can fix — so it must be somewhere they can see it, not only in the tool's error.
     // Privacy mode (PRIVACY_MODE.md, gate 2): first, so a covered tab is told apart from nothing else (a permission, a
     // DevTools client already on it). Every CDP click, type, eval, screenshot and the CDP world attach here.
     if (await tabCovered(tabId)) return { error: privacyRefusal("cdp", { tabId }) };
-    if (!borrowed) debuggerUses.set(tabId, (debuggerUses.get(tabId) ?? 0) + 1);
+    debuggerUses.set(tabId, (debuggerUses.get(tabId) ?? 0) + 1);
+    debuggerAttaching.set(tabId, (debuggerAttaching.get(tabId) ?? 0) + 1);
+    try { return await attachTab(tabId, stopped); }
+    finally {
+        const left = debuggerAttaching.get(tabId)! - 1;
+        if (left) debuggerAttaching.set(tabId, left); else debuggerAttaching.delete(tabId);
+    }
+}
+/** {@link ensureDebuggerAttached} for a caller that holds a {@link borrowDebugger}: its use is not counted as somebody
+ *  else's. The attach holds a borrow of its own until it answers, so one that answers after its caller gave the debugger
+ *  back is let go of then. */
+async function attachBorrowed(tabId: number, stopped: StopCheck | null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
+    const giveBack = borrowDebugger(tabId);
+    try {
+        if (await tabCovered(tabId)) return { error: privacyRefusal("cdp", { tabId }) };
+        return await attachTab(tabId, stopped);
+    } finally { giveBack(); }
+}
+/** The attach itself, for the two above, which have judged privacy mode. */
+async function attachTab(tabId: number, stopped: StopCheck | null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
     if (!(await hasDebuggerPermission())) {
         noteRunMechanic(tabId, { subsystem: "cdp", kind: "refused", level: "error", reason: "permission", detail: { tab: tabId } });
         return { error: "The `debugger` permission isn't granted — enable \"Debugger-based actions (CDP)\" in window.ml Settings → Advanced.", needsPermission: true };
@@ -131,18 +152,18 @@ export function releaseDebuggerAfter(tabId: number, work: Promise<unknown>, boun
     const bound = setTimeout(go, boundMs);
     void work.then(go, go);
 }
-/** The shots now borrowing each tab's debugger: how many, whether it was attached before the first, and the tab's count of
- *  uses then. */
+/** The shots now borrowing each tab's debugger: how many, whether it was attached or being attached before the first, and
+ *  the tab's count of uses then. */
 const debuggerBorrows = new Map<number, { n: number; held: boolean; uses: number }>();   // state: plumbing
 /**
  * Borrow `tabId`'s debugger for something that belongs to no run (a device's one-off screenshot). The last borrower to
- * give it back detaches it, unless it was attached before the first one came or anything else used it since: then it is
- * that user's, and is only touched.
+ * give it back detaches it, unless it was attached, or being attached, before the first one came or anything else used it
+ * since: then it is that user's, and is only touched.
  * @param tabId the tab
  * @returns gives it back; idempotent
  */
 export function borrowDebugger(tabId: number): () => void {
-    const b = debuggerBorrows.get(tabId) ?? { n: 0, held: attachedDebuggees.has(tabId), uses: debuggerUses.get(tabId) ?? 0 };
+    const b = debuggerBorrows.get(tabId) ?? { n: 0, held: attachedDebuggees.has(tabId) || debuggerAttaching.has(tabId), uses: debuggerUses.get(tabId) ?? 0 };
     b.n++;
     debuggerBorrows.set(tabId, b);
     let back = false;
@@ -507,10 +528,10 @@ ${inner}
  *  as exec/click), so when CDP is enabled we capture through it instead, no host grant needed. Returns a PNG
  *  data URL matching captureVisibleTab's shape. Reuses the run's live attachment (attach once, see the
  *  lifecycle above). `stopped` is the check of the turn the shot belongs to (null: no turn of this worker's asked for
- *  it), read right before the capture. `borrowed`: as {@link ensureDebuggerAttached}. An error with `attach` is one of
+ *  it), read right before the capture. `borrowed`: the caller holds a {@link borrowDebugger}. An error with `attach` is one of
  *  attaching, before any command. */
-export async function cdpScreenshot(tabId: number, stopped: StopCheck | null, borrowed = false): Promise<{ ok: true; dataUrl: string } | { error: string; needsPermission?: true; attach?: true }> {
-    const at = await ensureDebuggerAttached(tabId, stopped, borrowed);
+export async function cdpScreenshot(tabId: number, borrowed: boolean, stopped: StopCheck | null): Promise<{ ok: true; dataUrl: string } | { error: string; needsPermission?: true; attach?: true }> {
+    const at = borrowed ? await attachBorrowed(tabId, stopped) : await ensureDebuggerAttached(tabId, stopped);
     if ("error" in at) return { error: at.error, attach: true, ...(at.needsPermission ? { needsPermission: true } : {}) };
     try {
         if (stopped?.()) return { error: TURN_STOPPED };
@@ -520,7 +541,7 @@ export async function cdpScreenshot(tabId: number, stopped: StopCheck | null, bo
     } catch (e) {
         return { error: `the CDP screenshot failed (${(e as Error)?.message || e}).` };
     } finally {
-        touchDebugger(tabId);
+        if (attachedDebuggees.has(tabId)) touchDebugger(tabId);
     }
 }
 

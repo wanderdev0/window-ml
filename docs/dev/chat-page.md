@@ -431,8 +431,10 @@ another device (`PromptOrigin.remote`), on every path: a steer, a page's turn an
 the command body can say it, and a page's own `RESUME_RUN` cannot either: `hostRun` takes a resumed turn's origin as
 an argument only the worker passes. Before this, a steer carried no origin and inherited the HUD's.
 
-**A screenshot of a background tab is refused, not taken with the debugger.** CDP could capture it, but attaching
-puts the debugging banner on someone's screen for a look they did not start.
+**A screenshot of a tab that is not in front is taken through the debugger, or refused.** Attaching shows Chrome's
+debugging bar, so the debugger is let go after the last such shot of the tab, a shot given up while it was still attaching
+included, unless a run holds the debugger or is attaching it (`borrowDebugger`, `sw-cdp.ts`). With the debugger off, the
+shot is refused (SESSION_CONTRACT.md, "A one-off screenshot").
 
 ## Chats the worker hosts
 

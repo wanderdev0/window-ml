@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { SHOT_CDP_NOT_ATTACHED, SHOT_CDP_NOT_HELD, SHOT_CDP_OFF } from "../src/sw/shot-behind.ts";
+import { CDP_SHOT_MS } from "../src/sw/worker-vision.ts";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -78,6 +79,51 @@ test("a debugger that something else holds is left attached: held before the sho
     assert.equal(said(await during.shoot()), "ok");
     await other;
     assert.ok(!during.debuggerSaw().includes("detach"), during.debuggerSaw().join());
+});
+
+/** Hold the `nth` attach of a world until the returned `go` runs; `asked` answers once it is reached. */
+function holdAttach(w, nth) {
+    const d = w.bg.context.chrome.debugger, real = d.attach;
+    let n = 0, go, reached;
+    const asked = new Promise((r) => { reached = r; }), opened = new Promise((r) => { go = r; });
+    d.attach = async (...x) => { if (++n === nth) { reached(); await opened; } return real(...x); };
+    return { asked, go };
+}
+
+test("a run whose attach had not answered when the shot began keeps the debugger", async () => {
+    let held, endRun, runCaptures;
+    const began = new Promise((r) => { runCaptures = r; });
+    let n = 0;
+    const w = world({ capture: async () => {
+        if (++n === 1) { held.go(); await began; return { data: PNG }; }   // the shot's: the run's attach answers inside it
+        runCaptures();
+        await new Promise((r) => { endRun = r; });
+        return { data: PNG };
+    } });
+    held = holdAttach(w, 1);
+    const run = w.bg.context.__mlWorkerVisionForTest.captureRunTab(3);
+    await held.asked;
+    assert.equal(said(await w.shoot()), "ok");
+    assert.equal(n, 2, "the run's capture is under way");
+    assert.ok(!w.debuggerSaw().includes("detach"), w.debuggerSaw().join());
+    endRun();
+    assert.ok((await run).dataUrl);
+});
+
+test("an attach that answers after the shot was given up is let go of, and nothing is captured", async () => {
+    const w = world(), held = holdAttach(w, 1);
+    // The shot's bound comes at 50 ms here.
+    const wait = w.bg.context.setTimeout;
+    w.bg.context.setTimeout = (f, ms, ...x) => wait(f, ms === CDP_SHOT_MS ? 50 : ms, ...x);
+    const shot = w.shoot();
+    await held.asked;
+    assert.match(said(await shot), /^failed: .*did not finish in time/);
+    assert.deepEqual(w.debuggerSaw(), []);
+    held.go();
+    for (let i = 0; i < 100 && !w.debuggerSaw().includes("detach"); i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(w.debuggerSaw(), ["attach", "detach"]);
+    assert.equal(said(await w.shoot()), "ok", "the next shot attaches again");
+    assert.deepEqual(w.debuggerSaw(), ["attach", "detach", "attach", "Page.captureScreenshot", "detach"]);
 });
 
 test("a capture that fails is `failed`, and the debugger is let go all the same", async () => {

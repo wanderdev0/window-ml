@@ -68,9 +68,11 @@ export async function captureRunTab(tabId: number, opts: { runId?: string; cdpTi
     const cfg = await getConfig();
     let cdpErr = "";
     if (cfg.cdp) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const timeout = new Promise<{ error: string; attach?: true }>((r) => { timer = setTimeout(() => r({ error: "it did not finish in time" }), opts.cdpTimeoutMs ?? CDP_SHOT_MS); });
-        const shot = await Promise.race([cdpScreenshot(tabId, opts.stopped ?? null, opts.debuggerOnly).catch((e) => ({ error: String((e as Error)?.message || e) })), timeout]).finally(() => clearTimeout(timer));
+        let timer: ReturnType<typeof setTimeout> | undefined, late = false;
+        const timeout = new Promise<{ error: string; attach?: true }>((r) => { timer = setTimeout(() => { late = true; r({ error: "it did not finish in time" }); }, opts.cdpTimeoutMs ?? CDP_SHOT_MS); });
+        // Past the bound nothing waits for the picture, so an attach that answers then sends no capture.
+        const stopped: StopCheck = () => late || !!opts.stopped?.();
+        const shot = await Promise.race([cdpScreenshot(tabId, !!opts.debuggerOnly, stopped).catch((e) => ({ error: String((e as Error)?.message || e) })), timeout]).finally(() => clearTimeout(timer));
         if ("ok" in shot) return sized(shot.dataUrl);
         cdpErr = shot.error;
         if (opts.debuggerOnly && "attach" in shot && shot.attach) throw new ShotNotAttached(cdpErr);
