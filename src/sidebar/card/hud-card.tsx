@@ -683,7 +683,7 @@ export function CardApp() {
                     return <div class="card-foot card-foot-appr">
                         {words ? <span class="appr-ask">{words.ask}</span> : null}
                         {wait ? <span class="appr-wait">{wait}</span> : null}
-                        {pendingStep.askWhy ? <AskWhyLine why={pendingStep.askWhy} /> : null}
+                        {pendingStep.askWhy ? <AskWhyLine why={pendingStep.askWhy} session={run.hash} /> : null}
                         {showGrants ? <GrantCard grants={pendingStep.grants!} /> : null}
                         {isRefusedPkgCard(pendingStep.renderIn)
                             ? <CardAnswers key={gateKey}>{(button) => <><button {...button("no pkg-dismiss", () => decide(false))} aria-label="Dismiss">Dismiss {escKey}</button></>}</CardAnswers>

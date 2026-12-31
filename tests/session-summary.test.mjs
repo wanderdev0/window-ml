@@ -255,6 +255,66 @@ test("a list row with the hover card in place still opens its session on click, 
     store.stop?.();
 });
 
+// --- "Needs you" holds only what this device may answer ---
+
+/** The list drawn over one runtime with `grants`, holding one pending-approval session in a group: where its row is. */
+async function needsYouWith(grants, over = {}, self) {
+    const { JSDOM } = await import("jsdom");
+    const { createRequire } = await import("node:module");
+    const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://chat.test/" });
+    for (const k of ["localStorage", "window", "document", "Node", "FileReader", "Event", "HTMLElement"]) {
+        Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true, writable: true });
+    }
+    const { h, render } = createRequire(import.meta.url)("preact");
+    const { SessionList } = await import("../src/chat/session-list.tsx");
+    const { ChatStore } = await import("../src/chat/chat-store.ts");
+    const { FakeHost } = await import("../src/chat/fake-host.ts");
+    const { sessionGroups } = await import("../src/chat/view-mode.tsx");
+    const fake = new FakeHost({ ...(self ? { self } : {}), runtimes: [rt({ grants })], sessions: [{ summary: row({ status: "waiting", pendingApprovals: 1, lastTs: Date.now() - 60_000, ...over }) }] });
+    const store = new ChatStore(fake);
+    store.start();
+    await new Promise((r) => setTimeout(r, 150));
+    const before = sessionGroups.value;
+    sessionGroups.value = [{ id: "g1", title: "Fares", color: "blue", folded: false, keys: ["local:a1b2c3d4"] }];
+    const host = dom.window.document.getElementById("root");
+    try {
+        render(h(SessionList, { store, activeKey: null, narrow: false, onStart() {}, gear: null, gearWide: null }), host);
+        await new Promise((r) => setTimeout(r, 50));
+        const rows = [...host.querySelectorAll("button.chat-row")];
+        assert.equal(rows.length, 1, "the row is drawn once");
+        return {
+            needsYou: !!rows[0].closest(".chat-needs-you"),
+            section: !!host.querySelector(".chat-needs-you"),
+            group: rows[0].closest("[data-group]")?.getAttribute("data-group") ?? null,
+        };
+    } finally {
+        render(null, host);
+        store.stop?.();
+        sessionGroups.value = before;
+    }
+}
+const inNeedsYou = { needsYou: true, section: true, group: null };
+const inItsGroup = { needsYou: false, section: false, group: "g1" };
+
+test("a watch-only runtime's waiting session is not in Needs you: it stays in its group", async () => {
+    assert.deepEqual(await needsYouWith([{ scope: "view" }]), inItsGroup);
+});
+
+test("a device that may answer the approval has the session in Needs you", async () => {
+    assert.deepEqual(await needsYouWith([{ scope: "view" }, { scope: "approve" }]), inNeedsYou);
+});
+
+test("an approve grant over sessions this device started counts those and no others", async () => {
+    const self = { id: "this-phone", kind: "device", name: "This phone" };
+    const grants = [{ scope: "view" }, { scope: "approve", sessions: "started" }];
+    assert.deepEqual(await needsYouWith(grants, { startedBy: self }, self), inNeedsYou);
+    assert.deepEqual(await needsYouWith(grants, { startedBy: { id: "laptop", kind: "local", name: "Laptop" } }, self), inItsGroup);
+});
+
+test("an expired approve grant leaves the session out of Needs you", async () => {
+    assert.deepEqual(await needsYouWith([{ scope: "view" }, { scope: "approve", expires: Date.now() - 1000 }]), inItsGroup);
+});
+
 // --- the resources and usage tabs: usage totals, the chart's geometry, the scope override, and the tab drawn with and without a panel ---
 
 const use = (p, c, over = {}) => ({ promptTokens: p, completionTokens: c, totalTokens: p + c, ...over });

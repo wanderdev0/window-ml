@@ -68,6 +68,35 @@ neither a numbered item's start nor a `www.` address. Such a value makes no mark
 its span apart. Every other value gets a code block of its own, in both exports, so a value such as `a[0]` or `{"a":1}`
 leaves its sentence.
 
+A formula is typeset while it stays within fixed limits of length and expansion; otherwise its source is shown.
+`src/sidebar/typeset.ts` holds the limits and is the only caller of KaTeX, for the sidebar, the chat page, the phone app
+and the print document.
+
+| | a formula | a reply |
+| --- | --- | --- |
+| characters of source | 10,000 | 20,000 |
+| tokens written while commands expand | 20,000 | 40,000 |
+| characters of HTML | 1,500,000 | 2,000,000 |
+| elements inside one another | 400 | |
+
+A formula may define commands with `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareMathOperator` (also starred)
+or a plain `\def`; one defined outside every group holds for the later formulas of the same reply. MathJax, in Jupyter and
+VS Code, takes `\newcommand` and `\DeclareMathOperator`; we take the same forms under a count of the tokens they write.
+`\newcommand` on a name that exists defines it again, as MathJax does.
+
+The time to draw a formula follows its HTML. Measured on one laptop in Chromium, for formulas of about 10,000 characters
+in a 720 px column; expect a few times more on a slow machine:
+
+| shape | typeset | layout and paint | HTML |
+| --- | --- | --- | --- |
+| an aligned derivation | 10 ms | 32 ms | 0.63M |
+| the same with its own commands | 8 ms | 21 ms | 0.49M |
+| rows of 20 matrix cells | 10 ms | 47 ms | 1.07M |
+| fractions, 40 deep | 8 ms | 81 ms | 1.08M |
+
+Nothing drawn is kept: every redraw of a streaming reply typesets all of its formulas again, and pays the layout and paint
+of the whole reply.
+
 A cited formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own. It is typeset only
 when every character is printable ASCII, so `x − y` with a typographic minus is shown as code. And one that Markdown
 could read as something else is a code block too (`citedMath`): it holds a character Markdown acts on, an address, a
@@ -176,6 +205,8 @@ whole number from 1, `size` a whole number from 0, `at` a time a date can hold, 
 never repaired, and with none left the key is absent.
 
 **Schema widening, 2026-12-26 (no version bump).** `askWhy.cause` may be `auto-approval-off`: a `python_exec` cell of a run with auto-approval of Python off, where every cell asks. It was `outside-dialect` before, and `askWhy.bridged` can go with either.
+
+**A background task's picture (2026-12-27, no version bump).** A `python_exec` cell that detached and ended in an image gives the model the picture with the result line, so the `agent-task-say` event carries it (`image`) and both exports draw it: the Markdown/PDF export under `Task <id> Result`, after the text (a sidecar `images/say-<n>-task-img.png` in the `.md`), the JSON export as `messages[].images` on the message with `task`. No new field. What is drawn is what `rasterDataUrl` (`raster.ts`) passes, checked where the reducer reads the event, so an http(s) or SVG URL draws and fetches nothing. A session stored before the field has no picture. `tests/task-say.test.mjs`, section "the picture a task's result carried".
 
 **Schema widening, 2026-12-27 (no version bump).** `messages[].omitted` (`true`) is new and optional, on a chat's user message: a hub left the message out because it was too large, so `text` is empty in this export, though the session holds it. Written only by a client that read the session over a hub. The Markdown/PDF export writes "Too large to show over the hub; open this session on the computer." in its place. `tests/hub-chat-words.test.mjs`.
 
