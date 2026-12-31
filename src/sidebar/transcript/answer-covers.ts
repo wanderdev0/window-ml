@@ -6,7 +6,7 @@
 /** The layers that cover the answers they lie over, as selectors: a modal window by its backdrop, any other by its own box. */
 export const COVERS = [
     ".chat-dialog-back", ".chat-lightbox", ".ctx-backdrop",
-    ".ctx-menu", ".menu", ".chat-row-menu", ".chat-menu-flyout", ".chat-gear-menu", ".chat-head-menu", ".sb-head-menu", ".fp-menu", ".fp-path-list", ".dock-popup",
+    ".ctx-menu", ".menu", ".chat-row-menu", ".chat-menu-flyout", ".chat-gear-menu", ".chat-head-menu", ".sb-head-menu", ".chat-plus-menu", ".fp-menu", ".fp-path-list", ".dock-popup",
     ".model-pick-menu", ".cmp-model-menu", ".card-export-menu", ".bench-env", ".rstate-complete", ".tp-pop", ".tpl-pop", ".fold-pop.open", ".hc-card",
     ".chat-drawer-layer", ".chat-rail", ".chat-dock.max", ".chat-dock.full", ".chat-notices",
 ] as const;

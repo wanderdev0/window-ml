@@ -1649,7 +1649,7 @@ test("two notes expire each on its own", async (t) => {
 });
 
 test("with motion reduced the note is removed at the same time, with no leaving state", async (t) => {
-    stub(t, globalThis, "matchMedia", (q) => ({ matches: q.includes("reduced-motion") }));
+    stub(t, globalThis, "matchMedia", (q) => ({ matches: q.includes("reduced-motion"), addEventListener() {}, removeEventListener() {} }));
     await withNote(t);
     await tick(t, 9_900);
     assert.deepEqual(notes(), [noteFor("keys.json")]);
