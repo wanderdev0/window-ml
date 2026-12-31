@@ -812,6 +812,22 @@ reach it through the factory's closure, so a JsProxy there would be one in the n
 harness's references captured before any cell ran, never the importable `json`/`base64`, which a cell may patch.
 Tested under real CPython against a fake transport: `tests/ml-facade.test.mjs`.
 
+## A traceback past the model's cap (`py-traceback.ts`)
+
+The model reads at most the output cap (2,000 by default) of a cell's traceback. Past it, library frames are left out
+first, each run of them as `[… N characters of library frames left out …]` (a run shorter than that note stays), then the error's own message keeps its head
+and end, and only then the whole text does. The panel has the whole text up to `UI_OUT_CAP`, and its head and tail
+beyond.
+
+**"The cell's own file" is the name the harness gave the cell, `<python_exec>`, compared exactly.** A frame of code the
+cell made with `exec` or `compile` under another name is a library frame here. Which pieces are frames comes from the
+traceback's frame records in the worker (`errorPieces`: lengths and kinds), never from reading the text; the host checks
+that they cover the text and otherwise keeps head and end. Registered values are masked after the tool, so the cut works
+on the raw text with the scrub's spans (`RawCut.spans`): lengths are the masked ones and no value is divided.
+
+Jupyter and VS Code show the whole traceback. Ours differs only where the model's budget cuts, and then keeps the parts
+a reader of a notebook looks at first.
+
 ## The outside mark (`py-mark.ts`)
 
 Once a worker has been posted a cell outside the read-only dialect, no later cell in it is tried inside

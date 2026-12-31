@@ -2,12 +2,13 @@
 // beautifying JS first (exec source), numbered, marked and annotated. Apart from ui-kit so a page with no panel (the
 // bench's) draws the same block; ui-kit's `Code` passes in the panel's line-number setting and cursor tooltip.
 
-import { ApprovalSurface, visibleHtml } from "./visible-text";
+import { ApprovalSurface, VisibleText, visibleHtml } from "./visible-text";
 import type { MarkForm } from "../agent/security";
 import { useContext, useMemo, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { lineMapBetween } from "../line-map";
+import type { AskValue } from "../ask-values";
 import { paddingRows, templateSites, templateSources, type Templates } from "./code/code-templates";
 import { TemplatePreview } from "./code/code-template-preview";
 import { highlight, beautifyJs, htmlLines, mdInline } from "./format";
@@ -72,7 +73,36 @@ export const PAUSE_CALL_WORD = "Waiting call";
 export const hotAsk = signal<string | null>(null);
 
 /** Where one waiting ask's call is in the code: its span, the ask it belongs to, and (only with 2+ asks waiting) its number among them. */
-export interface PauseSite { line: number; col: number; endLine: number; endCol: number; ask?: string; n?: number; of?: number }
+export interface PauseSite { line: number; col: number; endLine: number; endCol: number; ask?: string; n?: number; of?: number;
+    /** what the call's variables held, as the cell reported it (`StepAsk.values`, through `askValuesOf`): drawn after the call's last line */ values?: AskValue[];
+    /** where this card draws the ask's facts from the code, for the values' tip */ factsAt?: "above" | "below" }
+
+/** One paused call's values, with its number when 2+ asks wait. */
+export interface PausedValues { values: AskValue[]; n?: number; of?: number; factsAt?: "above" | "below" }
+
+/**
+ * What a paused call's variables held, after the call's last line, as a debugger shows values beside the code. The cell's
+ * own claim, so muted and no part of the code: unselectable, not counted by find, in no copy. Every name and text is from
+ * outside: a text node on one line with its control, direction and invisible characters marked. DISPLAY ONLY.
+ * @group approval
+ * @gallery {"calls": [{"values": [{"name": "urls", "text": "[\"https://a.example/1\", … 4 more]"}, {"name": "i", "text": "3"}], "factsAt": "below"}]}
+ * @gallery two calls on one line {"calls": [{"values": [{"name": "a", "text": "\"x\u202ey\""}], "n": 1, "of": 2}, {"values": [{"name": "b", "text": "{\"k\": 1}"}], "n": 2, "of": 2}]}
+ * @param calls the calls ending on this line, in call order
+ */
+export function PauseValues({ calls, tip }: { calls: PausedValues[]; /** the panel's cursor tooltip (`Code` passes it); absent, the words are the group's description alone */ tip?: (text: string) => Record<string, unknown> }) {
+    const says = calls[0]?.factsAt === "above" ? "As the code reports them. The facts above are what you approve." : "As the code reports them. The facts below are what you approve.";
+    return (
+        <span class="pause-values" {...tip?.(says)} aria-description={says}>
+            {calls.map((c, i) => [
+                c.n != null && c.of != null && calls.length > 1 ? <PauseBadge key={`n${i}`} n={c.n} of={c.of} /> : null,
+                ...c.values.map((v, j) => [
+                    <span class="pause-value" key={`${i}.${j}`}><bdi><VisibleText text={v.name} line /></bdi>{" = "}<bdi><VisibleText text={v.text} line /></bdi></span>,
+                    " ",
+                ]),
+            ])}
+        </span>
+    );
+}
 
 const escAttr = (v: string): string => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
@@ -247,6 +277,8 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
             render={(from) => <CodeBlock text={from} lang="jsx" links={links} visible={visible} />} />
     </>;
     const off = slice ? slice.first - 1 : 0;
+    // The last line a paused call holds anything of: one that ends at a line's column 0 ends on the line before.
+    const lastLine = (p: PauseSite): number => (p.endCol === 0 && p.endLine > p.line ? p.endLine - 1 : p.endLine);
     let rows = plain && !tpls.length ? [] : htmlLines(html);   // a plain block is drawn whole
     let rawLines = pause.length || tpls.length ? src.split("\n") : [];
     if (slice) {
@@ -282,7 +314,13 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
                     {...(markLine === i + 1 + off && markTitle && markTip ? markTip(markTitle) : {})}
                     {...(lineIds ? { "data-line": String(i + 1 + off) } : {})}>
                     <span class="lno">{pause.some((p) => p.line === i + 1 + off) ? <span class="cline-pause-arrow" role="img" aria-label={PAUSED_AT_LABEL} /> : null}{i + 1 + off}</span>
-                    <span class="lcode" dangerouslySetInnerHTML={{ __html: ln || " " }} />
+                    {(() => {
+                        const calls = pause.filter((p) => p.values?.length && lastLine(p) === i + 1 + off) as PausedValues[];
+                        // The one element that takes the line's HTML, whether the row holds values or not.
+                        const code = (cls?: string) => <span class={cls} key="c" dangerouslySetInnerHTML={{ __html: ln || " " }} />;
+                        // Keyed apart: a row that loses its values is a new element, never one holding both kinds of content.
+                        return calls.length ? <span class="lcode" key="v">{code()}<PauseValues calls={calls} tip={markTip} /></span> : code("lcode");
+                    })()}
                     {/* The marked line's explanation FOLLOWS THE CURSOR (see cursorTip): a code line is as
                         wide as the block, so an anchored tip can sit half a panel from the pointer that
                         summoned it. Kept in the DOM as well so it is readable without a pointer at all. */}

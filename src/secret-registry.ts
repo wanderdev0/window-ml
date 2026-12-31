@@ -457,6 +457,15 @@ export function scrubAll(text: string, secrets: readonly SecretSub[], subs: read
     return spread ? { ...r, spread } : r;
 }
 
+/**
+ * What {@link scrubAll} will replace in a text: each merged span with the length of its markers, for a caller that cuts
+ * the raw text and must know how long each part of it will be once masked.
+ * @returns `[start, end, masked]`, left to right
+ */
+export function maskSpans(text: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], loose = false): [start: number, end: number, masked: number][] {
+    return mergeHits(shapeHits(text, secrets, subs, true, loose)).map((g) => [g.start, g.end, g.writes.reduce((n, w) => n + w.put.length, 0)]);
+}
+
 /** What {@link scrubAll} returns: the text, the merged spans each registered name wrote, the token markers, the cuts,
  *  and `spread`, the cuts the whitespace-tolerant match found (absent when none). */
 export interface Scrubbed { text: string; counts: Record<string, number>; tokens: number; cuts: RedactionCut[]; spread?: number }

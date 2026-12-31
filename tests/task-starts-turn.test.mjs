@@ -28,7 +28,7 @@ async function settled(config = {}, more = {}, { firstTurnLive = false } = {}) {
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             if (hold.model) await hold.model;
-            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+            return jsonResponse({ choices: [{ message: hold.reply?.shift() ?? { content: "done" } }] });
         },
         onTabMessage: async (t, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") { if (hold.adopt) await hold.adopt; return { pageInfo: "" }; }
@@ -274,4 +274,60 @@ test("a turn started for a task never runs on an empty inbox: the result read el
     assert.ok(!r.notes().some((x) => x.startsWith("Turn started by task")), "no start line is left standing");
     assert.ok((await r.logOf()).some((e) => e.kind === "not-started" && e.reason === "empty-inbox"));
     assert.equal(r.bg.sessionStore[`ml_task_chain:${r.hash}`], 0, "the count was given back");
+});
+
+// --- the picture a task's result carried, on its event ---
+
+const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==";
+const says = (r) => r.events().filter((e) => e?.kind === "agent-task-say");
+/** Every picture the model was sent in this request. */
+const sentPictures = (body) => (body?.messages ?? []).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((p) => p.type === "image_url").map((p) => p.image_url.url);
+
+test("the worker's task event carries the picture the model was given, byte for byte, and no field when there was none", T, async () => {
+    const r = await settled();
+    r.detach().finish({ text: "Returned an image.", image: PNG });
+    assert.ok(await until(r.idle(2)));
+    assert.deepEqual(sentPictures(r.lastBody()), [PNG], "control: the model was given it");
+    assert.equal(says(r)[0].image, PNG);
+    r.detach().finish({ text: "no picture" });
+    assert.ok(await until(r.idle(3)));
+    assert.equal(says(r).length, 2);
+    assert.equal("image" in says(r)[1], false);
+});
+
+test("a task picture that is not a raster data URL is not put on the event, whatever the model was sent", T, async () => {
+    const r = await settled();
+    r.detach().finish({ text: "Returned an image.", image: "data:image/svg+xml;base64,PHN2Zy8+" });
+    assert.ok(await until(r.idle(2)));
+    assert.equal(says(r).length, 1);
+    assert.equal("image" in says(r)[0], false);
+});
+
+// Privacy mode does not rewrite a task's line: it stops a turn from starting on a covered tab, so nothing of the result is
+// said then, and a result a live turn reads after its tab was covered is said whole. The picture follows the text.
+test("privacy mode: no turn starts on a covered tab, so neither the text nor the picture of a finished task reaches an event", T, async () => {
+    const r = await settled();
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [7], urls: {}, pending: [] } });
+    await new Promise((res) => setTimeout(res, 50));
+    r.detach().finish({ text: "Returned an image.", image: PNG });
+    assert.ok(await until(async () => (await r.logOf()).some((e) => e.kind === "not-started" && e.reason === "privacy")));
+    await new Promise((res) => setTimeout(res, 100));
+    assert.deepEqual(says(r), []);
+    assert.equal(r.completions().length, 1);
+});
+
+test("privacy mode: a result a live turn reads after its tab was covered is on the event with its text and its picture alike", T, async () => {
+    const { r, release } = await liveStartedTurn();
+    const before = says(r).length;
+    // The answer the turn is waiting on calls a tool, so there is a next step to read the inbox at.
+    r.hold.reply = [{ content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "pageInfo", arguments: "{}" } }] }];
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [7], urls: {}, pending: [] } });
+    await new Promise((res) => setTimeout(res, 50));
+    r.detach().finish({ text: "Returned an image.", image: PNG });
+    await new Promise((res) => setTimeout(res, 50));
+    release();
+    assert.ok(await until(() => says(r).length === before + 1), "the live turn read it");
+    const say = says(r).at(-1);
+    assert.match(say.text, /Returned an image\./);
+    assert.equal(say.image, PNG);
 });
