@@ -89,6 +89,7 @@ import { handOverSettled } from "./nav-handover";
 import { fetchTarget } from "./sw-fetch-url";
 import { grantRunFetch, grantRunOrigin, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, pyGrantHeld, noteRunFetchSeq, takePyRefusal, takePyFacts, pyCellViews, pythonDialectReady, type PyViews, retabWorkerRun } from "./worker-tools";
 import { composeCellFacts, sanitizeCellFacts, type CellNote } from "../agent/cell-facts";
+import { stepNames as checkedStepNames } from "../session/step-names";
 import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
 import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./move-run";
@@ -1251,6 +1252,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         /** A python_exec cell's facts as the worker saw them (worker-tools.ts `PyCellFacts`), as its note. */
         const pyNote = (f: ReturnType<typeof takePyFacts>): CellNote | undefined => f && {
             ...(f.wire ? { wire: f.wire } : {}), ...(f.markSet ? { markSet: true } : {}), ...(f.workerKnown ? { workerKnown: true, markedWorker: f.markedWorker === true } : {}),
+            ...(f.names !== undefined ? { names: f.names } : {}),
         };
         // Cross-origin navigation consent: origins this run may navigate to WITHOUT re-prompting — seeded
         // with the start origin, and each cross-origin nav the user approves is added (so repeat navs to it
@@ -2793,6 +2795,15 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     const cell = sanitizeCellFacts(await forStored(composeCellFacts(name === "exec" ? "js" : "python", approval, note)));
                     if (cell) recordRunLog(runId, { subsystem: "cell", kind: "facts", detail: { seq: seqBase + seq, cell } });
                     return cell ?? undefined;
+                },
+                // Which names a python_exec cell set (CELL_FACTS.md, "The names a cell set"), checked against the source its
+                // step stores: a name the scrub masked there is not in it, and the record is dropped whole. Asked before
+                // `cellFacts`, which takes the note. A stopped turn's cell has none.
+                cellNames: async (seq, args) => {
+                    const raw = cellNotes.get(seq)?.names;
+                    if (raw === undefined || abortCtl.signal.aborted) return undefined;
+                    const names = checkedStepNames(raw, await forStored(args.code));
+                    return abortCtl.signal.aborted ? undefined : names;
                 },
                 // Doomed-action precheck (click/type): ask the page to resolve the target side-effect-free.
                 // A non-null error → the gate is SKIPPED and the error returned. Only delegated for tools
