@@ -407,13 +407,13 @@ ended, also when its answer comes after. A model call that starts after the last
 counted, also when a delegated call that is still out made it: it is a chat of its own. An answer that comes when its
 call has already reported, or belongs to a call that never answers, is in the next report a delegated call of that
 document makes; when none comes before the document goes, or before a new session starts in it with no call out, that
-count is lost. During a turn the page cannot tell its own chat from a sub-call, and counts both. A document the run moved
-to knows of the turn only through the calls delegated to it, so there the turn is live while such a call is out and the
-run has not ended. A run hosted in the page is counted in its own
-steps, whose total is all that the document has counted since its session began, a delegated call's spend included; only
-the model calls it starts while a delegated call is out are also in that call's report. The line in which a finished
-`fetch_url` names its reader and its tokens is the person's: the worker takes both from the call's own counter, and the
-page shows them only when it counted exactly one model call during the read, else both are left out.
+count is lost. During a turn the page cannot tell its own chat from a sub-call, and counts both. A document the run
+moved to knows of the turn only through the calls delegated to it, so there the turn is live while such a call is out
+and the run has not ended. A run hosted in the page is counted in its own steps, whose total is all that the document
+has counted since its session began, a delegated call's spend included; only the model calls it starts while a delegated
+call is out are also in that call's report. The line in which a finished `fetch_url` names its reader and its tokens is
+the person's: the worker takes both from the call's own counter, and the page shows them only when it counted exactly
+one model call during the read, else both are left out.
 
 ### Mode 1 on `exec` (built 2026-12-03)
 
