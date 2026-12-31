@@ -18,7 +18,7 @@ import { buildSchema } from "../scripts/gen-export-schema.mjs";
 import { validate } from "./helpers-validate.mjs";
 import { drawnFormats } from "../src/raster.ts";
 const require = createRequire(import.meta.url);
-const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
+const { closeSidebarWorlds, loadDomWorld, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult } = require("./sidebar-helpers");
 
 after(closeSidebarWorlds);
@@ -75,6 +75,15 @@ const UNREADABLE = {
     "feedback that is a list": [{ feedback: [{ image: WEB }] }, {}],
     "feedback that is a string": [{ feedback: WEB }, {}],
 };
+test("two pictures refused for different reasons: the first one's reason is the one given", () => {
+    assert.equal(withStepImages({ images: [{ image: LONG }, { image: SVG }] }).refused, "size");
+    assert.equal(withStepImages({ images: [{ image: SVG }, { image: LONG }] }).refused, "type");
+});
+
+test("`images` with every entry refused is no list at all, not an empty one", () => {
+    assert.equal(withStepImages({ images: [{ image: SVG }, { image: WEB }] }).kept.images, undefined);
+});
+
 test("a picture slot in a shape no view reads is not kept, on its own or beside a refused picture", () => {
     for (const [what, [given, left]] of Object.entries(UNREADABLE)) {
         const before = JSON.stringify(given);
@@ -189,6 +198,16 @@ test("a finished run's card draws an answer's picture only when it passes", asyn
     }
 });
 
+test("an answer's <img> whose picture does not pass is shown by its crop, and one that passes by its own picture", async () => {
+    const w = loadDomWorld('<img id="pic" alt="a">');
+    for (const [own, want] of [[SVG, GIF], [PNG, PNG]]) {
+        w.ml._imageToDataUrl = async () => own;
+        w.ml.screenshot = async () => GIF;
+        const { media } = await w.ml.domTools.find((t) => t.name === "answer").selectAnswer("#pic");
+        assert.equal(media[0].image, want);
+    }
+});
+
 // --- the exports, and a step stored before the check ---
 
 /** A run whose one step is stored with `fields`, read back by this build's reducer. */
@@ -237,6 +256,15 @@ test("the reason stays on the row when a later event of the same call carries no
     assert.equal(sessionMap.get(h).steps[0].imageRefused, "type");
     onDebug(agentStep(h, 2, { seq: 2, tool: "peek", arguments: {}, result: "ok", imageRefused: "<b>x</b>" }));
     assert.equal("imageRefused" in sessionMap.get(h).steps[1], false, "a reason that is neither of the two is not kept");
+});
+
+for (const why of ["type", "size"]) test(`a live step that comes with no picture and the reason "${why}" keeps the reason on its row`, () => {
+    const h = `stepreason${++n}`;
+    onDebug(agentStart(h, "x", "m"));
+    onDebug(agentStep(h, 1, { seq: 1, tool: "peek", arguments: {}, result: "ok", imageRefused: why }));
+    const row = sessionMap.get(h).steps[0];
+    assert.equal(row.imageRefused, why);
+    assert.equal(sessionToJson(sessionMap.get(h)).session.steps[0].imageRefused, why, "and the export says it");
 });
 
 test("UPGRADE: an export written before this still validates, and so does one whose look has no picture", () => {
