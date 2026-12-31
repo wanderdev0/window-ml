@@ -793,6 +793,26 @@ test("answer render (sidebar): a cited JSON object or array opens as the tree, w
     assert.ok(embed.querySelector("pre.code"), "text is one click away");
 });
 
+test("answer render (sidebar): a short cited JSON value opens in full, and a long one keeps its deeper levels folded", async () => {
+    const draw = async (hash, v) => {
+        const w = await loadSidebarWorld();
+        const value = JSON.stringify(v);
+        await w.dispatch(agentStart(hash, "list"));
+        await w.dispatch(agentStep(hash, 1, { seq: 1, tool: "python_exec", token: OUT, result: value, renderOut: { type: "python-out", value } }));
+        await w.dispatch({ ...agentResult(hash, "Rows:\n\n![rows](@tool:" + OUT + ":out)", 1), answer: "" });
+        await openRun(w);
+        const tree = w.shadow.querySelector(".msg.asst .answer-rendered .tok-block .jt-value");
+        return { text: tree.textContent, folded: tree.querySelectorAll(".jt-branch > .tri:not(.open)").length };
+    };
+    const rows = (n) => ({ hotels: Array.from({ length: n }, (_, i) => ({ name: `hotel-${i}`, price: i })) });
+    const short = await draw("eshort", rows(2));
+    assert.equal(short.folded, 0, "every level of a short value is open");
+    assert.match(short.text, /hotel-1/);
+    const long = await draw("elong", rows(12));
+    assert.ok(long.folded >= 8, `a long value starts folded below its first rows (${long.folded} folded)`);
+    assert.doesNotMatch(long.text, /hotel-11/);
+});
+
 test("answer render (sidebar): a cited JSON value clipped before the answer saw it opens as the tree too, and `| raw` stays text", async () => {
     const w = await loadSidebarWorld();
     const value = '{"rows": [1, 2, 3], "name": "a\n… [first 24 of 90 chars]';
@@ -880,6 +900,6 @@ test("answer render (sidebar): an embedded JSON value has the step's copy button
     const toggle = [...embed.querySelectorAll("button.code-tool")].find((b) => b.textContent === "text");
     assert.ok(toggle, "the view toggle is on the embed");
     const keys = [...embed.querySelectorAll(".jt-key")].map((k) => k.textContent);
-    assert.deepEqual(keys, ['"n":', '"kinds":']);
+    assert.deepEqual(keys, ['"n":', '"kinds":', '"a":'], "a short value opens in full, its nested keys included");
     assert.ok(!embed.closest(".msg").querySelector('[data-astep-seq="1"]')?.classList.contains("astep-pulse"), "using the controls did not navigate");
 });

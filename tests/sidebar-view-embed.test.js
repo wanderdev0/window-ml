@@ -72,7 +72,7 @@ test("A HUB RUNTIME'S SESSION, keyed `runtime:hash`, draws its embed: the view i
     assert.deepEqual([...a.querySelectorAll(".view-drawn .view-v")].map((e) => e.textContent), ["Ambra", "89", "Borgo", "120"]);
 });
 
-/** A cited JSON value opens as a folded tree; flip it to its text, which holds every member. */
+/** A cited JSON value opens as a tree, folded past its first rows; flip it to its text, which holds every member. */
 const asText = async (w, a) => { [...a.querySelectorAll("button.code-tool")].find((b) => b.textContent === "text").click(); await w.tick(); };
 
 test("an id no step recorded draws the output as it draws without the cast, with the not-in-session line", async () => {
