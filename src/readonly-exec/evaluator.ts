@@ -1090,7 +1090,16 @@ export class Evaluator {
         }
         return frame;
     }
-    private writableFrame(scope: any, name: string): any {
+    /** A name the reader marked `early` is declared further down than this function reads it. Until that declaration has
+     *  run, only the environment's or an earlier exec's name of that spelling is there, and JavaScript would not read it. */
+    private reached(node: Node, scope: any): void {
+        if (!node.early) return;
+        const frame = this.frameOf(scope, node.name);
+        if (!frame || frame === this.keptFrame || Object.getPrototypeOf(frame) === null) throw new NotInDialect(`'${node.name}' is used before its declaration`, { name: node.name });
+    }
+    private writableFrame(scope: any, target: Node): any {
+        this.reached(target, scope);
+        const name: string = target.name;
         const frame = this.frameOf(scope, name);
         if (!frame) throw new Denied(`'${name}' is not declared in this script — assignment never creates a binding here`, { name });
         if (Object.getPrototypeOf(frame) === null) throw new Denied(`'${name}' belongs to the page's environment and cannot be assigned to`, { name });
@@ -1203,6 +1212,7 @@ export class Evaluator {
                     return re;
                 }
                 case "Ident": {
+                    this.reached(node, scope);
                     if (node.name in scope) return scope[node.name];
                     throw new Denied(`'${node.name}' is not available`, { name: node.name });
                 }
@@ -1253,6 +1263,9 @@ export class Evaluator {
                     return fn;
                 }
                 case "New": {
+                    // The constructor is the builtin, so one the script binds (`own`, from the reader) or an earlier exec left asks.
+                    const front = this.frameOf(scope, node.ctor);
+                    if (node.own || front && Object.getPrototypeOf(front) !== null) throw new NotInDialect(`new ${node.ctor}(): '${node.ctor}' is a name the script declares`, { name: node.ctor });
                     const ctor = SAFE_CONSTRUCTORS[node.ctor];
                     // A policy is a function of the call alone: the clock is not one of its facts.
                     if (node.ctor === "Date" && this.realm === "policy") throw new NotInDialect("new Date() reads the clock, which is not a fact of the call");
@@ -1283,7 +1296,7 @@ export class Evaluator {
                         // The TARGET is checked before anything is computed. `ml += 1` would otherwise coerce the
                         // facade on its way to a refusal and report "Cannot convert object to primitive value" — a
                         // runtime error about the wrong thing, where the answer is that the name is not the script's.
-                        const frame = this.writableFrame(scope, node.target.name);
+                        const frame = this.writableFrame(scope, node.target);
                         // `a += f()` adds to what `a` held BEFORE `f` ran, as in JavaScript.
                         const before = node.op === "=" ? undefined : frame[node.target.name];
                         const rhs = yield* this.eval(node.value, scope);
@@ -1315,7 +1328,7 @@ export class Evaluator {
                 case "Update": {
                     const delta = node.op === "+" ? 1 : -1;
                     if (node.arg.type === "Ident") {
-                        const frame = this.writableFrame(scope, node.arg.name);
+                        const frame = this.writableFrame(scope, node.arg);
                         const before = Number(frame[node.arg.name]);
                         frame[node.arg.name] = before + delta;
                         return node.prefix ? before + delta : before;
@@ -1625,7 +1638,7 @@ export class Evaluator {
         // Ident(args) — only whitelisted coercion/parse builtins.
         // Judged by VALUE: the root's own function, by identity. A script that rebinds the name (`const Number = …`) has an ordinary
         // value, which falls through to the arrow path below and is refused there unless the script wrote it.
-        if (callee.type === "Ident" && CALLABLE_ROOTS.has(callee.name) && callee.name in scope && this.isOwnRoot(callee.name, scope[callee.name])) {
+        if (callee.type === "Ident" && !callee.early && CALLABLE_ROOTS.has(callee.name) && callee.name in scope && this.isOwnRoot(callee.name, scope[callee.name])) {
             const fn = scope[callee.name] as Function;
             const args = yield* this.evalArgs(node.args, scope);
             const row = this.meterRow(callee.name);

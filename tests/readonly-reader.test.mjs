@@ -7,6 +7,7 @@ import { dialectAnswer, disagreement, generatedScript, v8Answer } from "./dialec
 
 const { CONVERT, readScript } = await import("../src/readonly-exec/read-script.ts");
 const { Denied, evalPolicy, evalReadonly, NotInDialect, ResourceStop } = await import("../src/readonly-exec.ts");
+const { takeCopy } = await import("../src/readonly-exec/name-copy.ts");
 const { EXEC_PARSE, pointerParser, ScriptParser } = await import("../src/pointers/pointer-macro.ts");
 const root = new URL("..", import.meta.url);
 const json = (path) => JSON.parse(fs.readFileSync(new URL(path, root), "utf8"));
@@ -231,12 +232,85 @@ test("a name read in its own block before its declaration asks; an inner name of
         "const xs = [1]; for (const x of xs) { const y = x; return y }", "const f = (v) => { { const w = v; return w } }; const v = 9; return f(1)", "let a = 1; { let b = a; let c = b; return c }"], 7);
 });
 
-test("a name read by a nested function: called after the declaration it agrees with V8; called before it, the outer name is read", async () => {
-    await agree(["const f = () => g(); const g = () => 1; return f()", "{ const f = () => g(); const g = () => 1; return f() }", "let v = 0; { const g = () => v; let v = 2; return g() }"], 3);
-    // pin: the known difference of docs/dev/readonly-exec.md, "The reader". JavaScript throws here.
-    const src = "let v = 0; { const g = () => v; const r = g(); let v = 2; return r }";
-    assert.deepEqual(await dialectAnswer(src), { value: "0" });
-    assert.match((await v8Answer(src)).threw, /before initialization/);
+/** The dialect's answer over names earlier execs left, as `[name, value]`. */
+const over = async (src, ...left) => {
+    const names = { given: new Map(left.map(([name, v]) => [name, { copy: takeCopy(v, 1000).copy, home: false, isConst: false }])), declared: [], deletes: [] };
+    return (await evalReadonly(src, null, {}, undefined, { realm: "worker", names })).value;
+};
+const asksFor = async (src, text) => assert.match((await dialectAnswer(src)).asks ?? "", text, src);
+/** A policy of this source is broken, for either effect. */
+const breaks = (src, text, facts = { host: "a" }) => { for (const effect of ["allow", "deny"]) assert.match(evalPolicy(src, facts, effect).broken ?? "", text, src); };
+const EARLY = /is used before its declaration$/;
+
+test("a nested function that reads a name before its block declares it asks when an outer name has that spelling", async () => {
+    for (const src of ["let v = 0; { const g = () => v; const r = g(); let v = 2; return r }", "let x = 1; { let x = (() => x)(); return x }", "let x = 1; { let y = [1].map(() => x); let x = 2; return y }",
+        "const f = (x) => { { const g = () => x; const r = g(); const x = 2; return r } }; return f(1)", "let x = 1; { const g = () => { x = 5 }; g(); let x = 2 } return x", "let x = 1; { const g = () => { x++ }; g(); let x = 2 } return x",
+        "let x = [1]; const r = []; for (const x of [2].map(() => x)) r.push(x); return r", "try { null.a() } catch (e) { { const g = () => e; const r = g(); const e = 1; return r } }"]) await asksFor(src, EARLY);
+    breaks("(c) => { const ok = true; { const f = () => ok; const v = f(); const ok = false; return v } }", EARLY);
+    await agree(["const f = () => g(); const g = () => 1; return f()", "{ const f = () => g(); const g = () => 1; return f() }", "const fact = (n) => n < 2 ? 1 : n * fact(n - 1); return fact(5)", "const a = (n) => n ? b(n - 1) : 0; const b = (n) => n ? a(n - 1) : 1; return a(3)",
+        "let v = 0; { let v = 2; const g = () => v; return g() }", "const f = () => { n++ }; let n = 1; f(); return n"], 6);
+});
+
+test("the same read asks when it finds the environment's name or an earlier exec's, and not the script's own", async () => {
+    for (const src of ["const f = () => Math; const v = f(); const Math = 1; return !!v", "const f = () => Number(\"3\"); const v = f(); const Number = 1; return v", "const f = () => [1].map(String); const v = f(); const String = 1; return v"]) await asksFor(src, EARLY);
+    breaks("(c) => { const f = () => Math; const v = !!f(); const Math = 1; return v }", EARLY);
+    for (const src of ["const f = () => x; const r = f(); const x = 2; return r", "const f = () => { x = 5 }; f(); let x = 2; return x", "const f = () => { x++ }; f(); let x = 2; return x", "const r = x; const x = 2; return r"])
+        await assert.rejects(over(src, ["x", 1]), (e) => e instanceof NotInDialect && EARLY.test(e.message), src);
+    assert.equal(await over("const f = () => x; const x = 2; return f()", ["x", 1]), 2);
+    assert.equal(await over("const f = () => x; return f()", ["x", 1]), 1);
+});
+
+// --- `var`, `using`, and a constructor's name ---
+
+test("a `var` is read directly in a function's body or the script's, before anything reads it; anywhere else it asks", async () => {
+    const text = /^a `var` inside a block or a loop is not supported/;
+    for (const src of ["var x = 1; { var x = 2 } return x", "if (true) { var x = 2 } return x", "if (true) var x = 2; return x", "const f = (a) => { { var a = 2 } return a }; return f(1)", "let x = 1; const f = () => { for (var x of [7]) {} return x }; return f()",
+        "for (var x of [1]) {} return x", "try { var a = 1 } catch (e) {} return a", "try { null.a() } catch (e) { var e = 1 } return 1", "let n = 0; while (n < 1) { n++; var b = n } return b", "for (const y of [1]) { var z = y } return z"]) await asksFor(src, text);
+    for (const src of ["let x = 1; const f = () => { const y = x; var x = 2; return y }; return f()", "let x = 1; const f = () => { x = 5; var x = 2; return 0 }; f(); return x", "let x = 1; const f = () => { const g = () => x; const r = g(); var x = 2; return r }; return f()"]) await asksFor(src, EARLY);
+    await asksFor("let x = 1; const f = () => { const y = x; if (false) { var x = 2 } return y }; return f()", text);
+    breaks("(c) => { var ok = true; if (c.host === 'a') { var ok = false } return ok }", /a `var` inside a block/);
+    await agree(["var a = 1; var a = 2; return a", "var a = 1; a++; return a", "const f = (a) => { var a = a + 1; return a }; return f(1)", "const f = (a) => { const g = () => a; const r = g(); var a = 3; return [r, g()] }; return f(1)",
+        "const f = () => { var x = 2; return x }; return f()", "var x = 1; const f = () => { var x = 2; return x }; return [f(), x]", "var f = () => g(); var g = () => 1; return f()", "var [a, b] = [1, 2]; return a + b"], 8);
+});
+
+test("`using` and `await using` are refused in every position", async () => {
+    for (const src of ["for (using x of [1, 2]) {} return 1", "for (await using x of [1, 2]) {} return 1", "for (using x of [null]) return 1", "{ using x = null; } return 1", "using x = null; return 1", "{ await using x = null; } return 1", "const f = () => { using x = null; return 1 }; return f()"])
+        assert.ok((await dialectAnswer(src)).asks, src);
+    breaks("(c) => { for (using x of [null]) {} return true }", /not allowed in a policy/);
+});
+
+test("`new X` asks when the script or an earlier exec declares X, whatever declares it", async () => {
+    const text = /^new \w+\(\): '\w+' is a name the script declares$/;
+    for (const src of ["const Map = (x) => x; return new Map([[1, 2]]).size", "const f = (Map) => new Map([[1, 2]]).size; return f(1)", "const f = ({ Set }) => new Set([1]).size; return f({ Set: 1 })", "const f = ([Set]) => new Set([1]).size; return f([1])", "for (const Map of [1]) { return new Map().size }",
+        "const s = new Set([1]); const Set = 2; return s.size", "const f = () => new Set([1]).size; const r = f(); const Set = 2; return r", "try { null.a() } catch (Set) { return new Set([1]).size }", "var Set = 1; return new Set([1]).size", "let Date = 1; { return new Date(0) }"]) await asksFor(src, text);
+    await asksFor("return (function Date() { return new Date(0) })()", /^'Date' is not available$/);
+    await asksFor("function Set() { return { size: 9 } } return new Set([1]).size", /function declaration/);
+    breaks("(c) => { const Map = (x) => x; return new Map([[1, 2]]).size === 1 }", /is a name the script declares/);
+    breaks("(Set) => new Set([1]).size === 1", /is a name the script declares/);
+    await assert.rejects(over("return new Map([[1, 2]]).size", ["Map", 1]), NotInDialect);
+    await agree(["{ const Set = 1 } return new Set([1]).size", "const f = (Set) => Set; return new Set([f(1)]).size", "return new Map([[1, 2]]).size"], 3);
+});
+
+test("a read of `arguments` asks, whether or not a name of that spelling is bound", async () => {
+    for (const src of ["let arguments = 1; return (function () { return arguments })()", "let arguments = 1; const f = function (a) { return arguments.length }; return f(1, 2)", "return (function () { return arguments[0] })(1)", "return (function () { return { arguments } })(1)"])
+        await asksFor(src, /^'arguments' is not available/);
+    await assert.rejects(over("return (function () { return arguments })()", ["arguments", 1]), NotInDialect);
+    breaks("(c) => { let arguments = 1; return (function () { return arguments === 1 })() }", /'arguments' is not available/);
+});
+
+test("an object's number key is plain decimal digits: a leading zero asks", async () => {
+    for (const src of ["return { 010: 1 }", "return { 00: 1 }", "return { 09: 1 }"]) assert.ok((await dialectAnswer(src)).asks, src);
+    await agree(["return { 0: 1, 10: 2, 1.5: 3, 0.5: 4 }"], 1);
+});
+
+test("a member read of null or undefined: a survey reads undefined, a policy breaks as JavaScript does", async () => {
+    // pin: the known difference of docs/dev/readonly-exec.md, "The reader".
+    for (const src of ["const a = null; return (a?.b).c", "const a = { b: null }; return a?.b.c"]) {
+        assert.deepEqual(await dialectAnswer(src), { value: "undefined" }, src);
+        assert.match((await v8Answer(src)).threw, /Cannot read properties of/, src);
+    }
+    breaks("(c) => { const a = null; return (a?.b).c === undefined }", /undefined/);
+    breaks("(c) => { const a = { b: null }; return a?.b.c === undefined }", /null/);
 });
 
 // --- a compound assignment ---

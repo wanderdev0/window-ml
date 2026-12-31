@@ -56,10 +56,11 @@ function loopWithoutExit(loop: Node): Node {
 /** One script being read: its source and tokens, which place what acorn's tree leaves out (a call's `(`, a `[`). */
 class Reading {
     readonly tokens: Token[] = [];
-    /** For each name a `let` or `const` around the current node declares, innermost last: where it starts to exist, and in
-     *  which function. */
+    /** For each name the script binds around the current node, innermost last: where it starts to exist, and in which function. */
     private readonly declared = new Map<string, { from: number; fn: number }[]>();
     private fnDepth = 0;
+    /** The `var` statements that stand directly in a function's body or the script's: the only ones read. */
+    private readonly topVars = new Set<Js>();
     constructor(readonly src: string) {}
 
     /** The offset of the first `type` token at or after `from`. */
@@ -105,19 +106,38 @@ class Reading {
         return out;
     }
 
-    /** A name being read or written. One its own block declares only further down is an error in JavaScript, where the
-     *  evaluator would find an outer name. Inside a nested function it may run later, so that is not judged here. */
+    /** A name being read or written. One its own block declares only further down is not that name's value in JavaScript,
+     *  where the evaluator would find an outer name. A nested function may run later, so there it asks only when the script
+     *  has an outer name of that spelling; otherwise the node is marked `early`, for the evaluator to judge (`reached`). */
     name(n: Js): Node {
-        const d = this.declared.get(n.name)?.at(-1);
-        if (d && d.fn === this.fnDepth && n.start < d.from)
-            throw new NotInDialect(`'${n.name}' is used before its declaration`, { name: n.name });
-        return { type: "Ident", name: n.name, at: n.start };
+        // Inside a function JavaScript gives its own `arguments`, which the dialect does not have, whatever the script binds.
+        if (n.name === "arguments") throw new NotInDialect("'arguments' is not available: name the parameters", { name: "arguments" });
+        const all = this.declared.get(n.name), d = all?.at(-1), node: Node = { type: "Ident", name: n.name, at: n.start };
+        if (!all || !d || n.start >= d.from) return node;
+        if (d.fn === this.fnDepth || all.length > 1) throw new NotInDialect(`'${n.name}' is used before its declaration`, { name: n.name });
+        return { ...node, early: true };
     }
 
-    /** A list of statements, read where the names it declares exist. */
-    statements(list: Js[]): Node[] {
-        const names = list.flatMap((s) => s.type === "VariableDeclaration" && s.kind !== "var" ? s.declarations.flatMap((d: Js) => boundNames(d.id).map((name) => [name, d.end] as const)) : []);
-        return this.within(names, () => list.map((s) => this.statement(s)));
+    /** Does the script bind `name` around the current node? */
+    binds(name: string): boolean { return !!this.declared.get(name)?.length; }
+
+    /** A declaration's word: `const`, `let`, or a `var` JavaScript would not move out of the block it stands in. */
+    kind(n: Js): string {
+        if (n.kind === "var" && !this.topVars.has(n)) throw new NotInDialect("a `var` inside a block or a loop is not supported: write `let` or `const`", { name: "var" });
+        if (n.kind !== "const" && n.kind !== "let" && n.kind !== "var") this.refuse(n);
+        return n.kind;
+    }
+
+    /** A list of statements, read where the names it declares exist. `params` is given for a function's body and for the
+     *  script's: a `var` may stand there, and one that repeats a parameter exists from the start. */
+    statements(list: Js[], params?: readonly string[]): Node[] {
+        const names = new Map<string, number>();
+        for (const s of list) {
+            if (s.type !== "VariableDeclaration") continue;
+            if (s.kind === "var" && params) this.topVars.add(s);
+            for (const d of s.declarations) for (const name of boundNames(d.id)) if (!names.has(name) && !params?.includes(name)) names.set(name, d.end);
+        }
+        return this.within([...names], () => list.map((s) => this.statement(s)));
     }
 
     /** A name the script binds. `undefined` is read as the value everywhere, so it cannot be one. */
@@ -167,7 +187,9 @@ class Reading {
             throw new NotInDialect("a destructured parameter is supported only in an arrow function");
         });
         this.fnDepth++;
-        const body = n.body.type === "BlockStatement" ? this.node(n.body) : { type: "ExprBody", expr: this.node(n.body) };
+        const own = [...new Set<string>(n.params.flatMap(boundNames))];
+        const body = this.within(own.map((name) => [name, 0] as const), () => n.body.type === "BlockStatement"
+            ? { type: "Block", body: this.statements(n.body.body, own) } : { type: "ExprBody", expr: this.node(n.body) });
         this.fnDepth--;
         // The function's own name is not bound, so a body that reads it would find another binding of that name.
         if (n.id && names(body, n.id.name)) throw new NotInDialect(`'${n.id.name}' is not available`, { name: n.id.name });
@@ -198,11 +220,11 @@ function boundNames(target: Js): string[] {
     }
 }
 
-/** Does the tree read, write or delete the bare name `name`? */
+/** Does the tree read, write, delete or construct the bare name `name`? */
 function names(node: unknown, name: string): boolean {
     if (node === null || typeof node !== "object") return false;
     if (Array.isArray(node)) return node.some((x) => names(x, name));
-    return (["Ident", "DeleteName"].includes((node as Node).type) && (node as Node).name === name) || Object.values(node).some((x) => names(x, name));
+    return (["Ident", "DeleteName"].includes((node as Node).type) && (node as Node).name === name) || ((node as Node).type === "New" && (node as Node).ctor === name) || Object.values(node).some((x) => names(x, name));
 }
 
 /** A statement keyword refused when it is REACHED, like any name the script does not have: one on a branch not taken stops
@@ -214,7 +236,7 @@ const unreached = (word: string) => (n: Js, r: Reading): Node => {
 
 /** Each acorn node kind the dialect reads, and the node it becomes. A kind not here is refused. */
 export const CONVERT: Readonly<Record<string, (n: Js, r: Reading) => Node>> = {   // state: fixed
-    Program: (n, r) => ({ type: "Program", body: r.statements(n.body) }),
+    Program: (n, r) => ({ type: "Program", body: r.statements(n.body, []) }),
     BlockStatement: (n, r) => ({ type: "Block", body: r.statements(n.body) }),
     ExpressionStatement: (n, r) => ({ type: "ExprStmt", expr: r.node(n.expression) }),
     IfStatement: (n, r) => ({ type: "If", test: r.node(n.test), cons: r.statement(n.consequent), alt: n.alternate ? r.statement(n.alternate) : null }),
@@ -223,10 +245,10 @@ export const CONVERT: Readonly<Record<string, (n: Js, r: Reading) => Node>> = { 
     ForOfStatement: (n, r) => {
         if (n.await) throw new NotInDialect("`for await` is not supported", { name: "for" });
         if (n.left.type !== "VariableDeclaration") throw new NotInDialect("only `for (const x of iterable)` is supported — no C-style `for(;;)`", { name: "for" });
-        const id = n.left.declarations[0].id, kind = n.left.kind;
+        const id = n.left.declarations[0].id, kind = r.kind(n.left);
         const bound = id.type === "Identifier" ? { name: r.binding(id) } : { pattern: r.pattern(id) };
         // The iterable is read where the loop's own names do not exist yet; the body is read where they do.
-        const names = kind === "var" ? [] : boundNames(id).map((name) => [name, n.right.end] as const);
+        const names = boundNames(id).map((name) => [name, n.right.end] as const);
         return r.within(names, () => ({ type: "ForOf", kind, ...bound, iter: r.node(n.right), body: r.statement(n.body) }));
     },
     ForStatement: () => { throw new NotInDialect("only `for (const x of iterable)` is supported — no C-style `for(;;)`", { name: "for" }); },
@@ -234,12 +256,11 @@ export const CONVERT: Readonly<Record<string, (n: Js, r: Reading) => Node>> = { 
     WhileStatement: (n, r) => loopWithoutExit({ type: "While", test: r.node(n.test), body: r.statement(n.body) }),
     DoWhileStatement: (n, r) => { const body = r.statement(n.body); return loopWithoutExit({ type: "DoWhile", test: r.node(n.test), body }); },
     VariableDeclaration: (n, r) => {
-        if (n.kind !== "const" && n.kind !== "let" && n.kind !== "var") r.refuse(n);
-        const d = n.declarations[0];
+        const kind = r.kind(n), d = n.declarations[0];
         if (n.declarations.length > 1) throw new NotInDialect("unexpected token ',': declare one name at a time, `const a = 1; const b = 2`", { name: "," });
         if (!d.init) throw new NotInDialect("a declaration without a value is not supported: write `let x = undefined`");
         const bound = d.id.type === "Identifier" ? { name: r.binding(d.id) } : { pattern: r.pattern(d.id) };
-        return { type: "VarDecl", kind: n.kind, ...bound, init: r.node(d.init) };
+        return { type: "VarDecl", kind, ...bound, init: r.node(d.init) };
     },
     ReturnStatement: (n, r) => ({ type: "Return", arg: n.argument ? r.node(n.argument) : { type: "Lit", value: undefined } }),
     ThrowStatement: unreached("throw"),
@@ -286,7 +307,7 @@ export const CONVERT: Readonly<Record<string, (n: Js, r: Reading) => Node>> = { 
         // A method, a getter or a setter.
         if (p.method || p.kind !== "init") throw new NotInDialect("expected '}': a method, a getter or a setter in an object is not supported; write `name: () => …`");
         // A number is a key only as plain digits: `{ 1e3: x }` names "1000", which nobody reading it sees.
-        if (key === null || p.computed || typeof k.value === "number" && !/^\d+\.?\d*$/.test(k.raw)) throw new NotInDialect("an object key must be a name, a string or plain decimal digits; for a computed key write `o[k] = v` after the object is made");
+        if (key === null || p.computed || typeof k.value === "number" && !/^(?:0|[1-9]\d*)(?:\.\d*)?$/.test(k.raw)) throw new NotInDialect("an object key must be a name, a string or plain decimal digits; for a computed key write `o[k] = v` after the object is made");
         // `{ __proto__: x }` sets the new object's PROTOTYPE to x, so reads through it reach a value the script did not
         // build; reading `__proto__` is denied, so is writing it here, in every spelling.
         if (key === "__proto__") throw new NotInDialect("a `__proto__` key: it sets the object's prototype", { name: "__proto__" });
@@ -307,7 +328,9 @@ export const CONVERT: Readonly<Record<string, (n: Js, r: Reading) => Node>> = { 
     // A bare constructor name only; the evaluator allowlists it to pure builtins.
     NewExpression: (n, r) => {
         if (n.callee.type !== "Identifier") throw new NotInDialect("new expects a constructor name");
-        return { type: "New", ctor: n.callee.name, args: r.args(n.arguments) };
+        const node: Node = { type: "New", ctor: n.callee.name, args: r.args(n.arguments) };
+        // The evaluator builds the builtin of that name, so it refuses one the script binds.
+        return r.binds(n.callee.name) ? { ...node, own: true } : node;
     },
     AwaitExpression: (n, r) => ({ type: "Await", arg: r.node(n.argument) }),
     UnaryExpression: (n, r) => {
@@ -315,7 +338,7 @@ export const CONVERT: Readonly<Record<string, (n: Js, r: Reading) => Node>> = { 
         // here, whatever object it is on, so the evaluator never meets a delete that could touch one.
         if (n.operator === "delete") {
             const arg = r.node(n.argument);
-            if (arg.type !== "Ident") throw new NotInDialect("delete drops only a name an earlier exec left", { name: "delete" });
+            if (arg.type !== "Ident" || arg.early) throw new NotInDialect("delete drops only a name an earlier exec left", { name: "delete" });
             return { type: "DeleteName", name: arg.name };
         }
         return UNARY.has(n.operator) ? { type: "Unary", op: n.operator, arg: r.node(n.argument) } : r.refuse(n);

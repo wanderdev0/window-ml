@@ -135,9 +135,15 @@ incomplete and stay safe. Where a string, a comment, a regex or a statement ends
 - An HTML-like comment (`<!--`, `-->`) is refused.
 - Literals have the value JavaScript gives them. Legacy octal (`"\1"`, `010`) and a BigInt are refused.
 - **A string in a script or a policy is read as JavaScript reads it, or the script asks and the policy is broken.**
-- A name read in the block that declares it further down (`let v = 0; { const w = v; let v = 2 }`) is refused.
-  Known difference: a read inside a nested function called before the declaration (`let v = 0; { const g = () => v; g();
-  let v = 2 }`) finds the outer `v`, where JavaScript throws.
+- A name read in the block that declares it further down (`let v = 0; { const w = v; let v = 2 }`) is refused. In a
+  nested function it is refused when an outer name of that spelling exists: the script's by the reader, the
+  environment's or an earlier exec's by the evaluator, when the read is reached. Two arrows may name each other.
+- A `var` is read directly in a function's body or the script's. In a block, a branch or a loop it is refused, and
+  `using` is refused everywhere.
+- `arguments` is refused wherever it is read.
+- `new X` builds the builtin X, so it is refused where the script or an earlier exec declares a name X.
+- Known difference: a member read of `null` or `undefined` (`const a = null; return a.b`) is `undefined` in a survey,
+  where JavaScript throws. A policy is strict: it breaks.
 - A refusal of a text that is not JavaScript quotes at most one character of it, and gives the line.
 - `readPolicy` also reads zero or more `const` declarations followed by exactly one function declaration, the last
   statement, as a policy whose function that is. Any other source, and every script, is read as JavaScript reads it: a

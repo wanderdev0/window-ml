@@ -170,6 +170,10 @@ test("a stored policy the reader refuses is broken: an allow frees nothing, a de
         ["let-twice", "(c) => { let a = 1; let a = 2; return true; }", PARSE],
         ["leading-zero", "(c) => c.host.length > 00", undefined],
         ["html-comment", "(c) => { const b = 1;\n--> c\n return b === 1; }", undefined],
+        ["block-var", "(c) => { var ok = true; if (c.host === 'a.example') { var ok = false } return ok }", undefined],
+        ["nested-read", "(c) => { const ok = true; { const f = () => ok; const v = f(); const ok = false; return v } }", undefined],
+        ["own-constructor", "(c) => { const Map = (x) => x; return new Map([[1, 2]]).size === 1 }", undefined],
+        ["using", "(c) => { for (using x of [null]) {} return true }", undefined],
         ["let-then-function", "let a = 1; function when(c) { return a === 1; }", undefined],
     ];
     for (const [id, source, phrase] of refused) {
