@@ -2,7 +2,7 @@
 //
 // docs/spec/POLICIES.md, "The policy realm". A policy runs on every gated call, in the approval path, so it must be pure,
 // must halt and must be unable to do anything but answer: it is a script of the read-only dialect, with no `ml`, no
-// DOM and no clock, whose only root is `c`. `c` refuses a field it does not have, and `==`/`!=` are refused, so the two
+// DOM and no clock of its own (`c.now` is an instant the caller gives), whose only root is `c`. `c` refuses a field it does not have, and `==`/`!=` are refused, so the two
 // quiet mistakes that turn a rule into a grant (a typo'd field, a coercing compare) are a BROKEN policy instead. Anything
 // that goes wrong is no opinion: a broken policy fails closed, and the caller stores the reason against it.
 
@@ -18,8 +18,9 @@ export type PolicyEffect = "allow" | "deny" | "ask";
 
 /** One evaluation: the decision, or `undefined` for no opinion, why the policy is broken when it is, and, for an ALLOW
  *  that held over a fact that is `null` (unknown) and so did not fire, which fact. `readCredential` is there when the
- *  evaluation decided and read `c.credential` by name, without which an allow does not answer a call that sends one. */
-export type PolicyResult = { decision: PolicyEffect | undefined; broken?: string; unknown?: string; readCredential?: true };
+ *  evaluation decided and read `c.credential` by name, without which an allow does not answer a call that sends one.
+ *  `readNow` is there when it read `c.now`, whatever it answered: the verdict holds for that instant. */
+export type PolicyResult = { decision: PolicyEffect | undefined; broken?: string; unknown?: string; readCredential?: true; readNow?: true };
 
 /** The step budget of one policy evaluation. Policies run on every gated call, often several per call, so this is a
  *  fraction of a survey's: a predicate over an argv or an effect set uses a few hundred. */
@@ -126,7 +127,8 @@ function buildFacade(ev: Evaluator, facts: Record<string, unknown>): Record<stri
     };
     const { effects, ...rest } = facts;
     const c = Object.create(null) as Record<string, unknown>;
-    for (const k of Object.keys(rest)) if (!JUDGE_ONLY.has(k)) c[k] = copy(rest[k], 1);
+    // `now` is the judgement's, never a fact a call can bring.
+    for (const k of Object.keys(rest)) if (!JUDGE_ONLY.has(k) && k !== "now") c[k] = copy(rest[k], 1);
     if (effects !== undefined) {
         const s = effectSet(effects as EffectsData);
         const view: Record<string, unknown> = Object.create(null);
@@ -143,10 +145,11 @@ function buildFacade(ev: Evaluator, facts: Record<string, unknown>): Record<stri
  * spent, reading a field `c` does not have, `==`/`!=`, or a result that is not a boolean (`c.paths.length && …`
  * returns a number). An `allow` that holds after reading a fact that is `null` is no opinion too, with `unknown`
  * naming the fact, but not broken: the policy is sound and the fact unknown. The facts are copied, so nothing a policy
- * does reaches them.
+ * does reaches them. `opts.now` is the instant `c.now` stands for ({@link policyNow}); without it a policy that reads the
+ * time is broken.
  */
 export function evalPolicy(source: string, facts: Record<string, unknown>, effect: PolicyEffect = "allow",
-    opts: { stepBudget?: number; meter?: { steps: number } } = {}): PolicyResult {
+    opts: { now?: string; stepBudget?: number; meter?: { steps: number } } = {}): PolicyResult {
     let ev: Evaluator | undefined;
     // `meter` is told what the evaluation spent of its budget, the whole budget when it ran out: for a caller that shares
     // one budget across evaluations (a setting measure). The result itself is unchanged.
@@ -156,16 +159,18 @@ export function evalPolicy(source: string, facts: Record<string, unknown>, effec
         ev = new Evaluator(null, opts.stepBudget ?? POLICY_STEPS, "policy");
         const c = buildFacade(ev, facts);
         ev.factsRoot = c;
+        ev.now = opts.now;
         const fn = runSync(ev.eval(ast, Object.create(policyRoot())));
         const out = runSync(ev.callOwn(fn, [c]));
         spent();
-        if (typeof out !== "boolean") return { decision: undefined, broken: `returned ${out === null ? "null" : typeof out}, not true or false` };
+        const at = ev.nowRead ? { readNow: true as const } : {};
+        if (typeof out !== "boolean") return { decision: undefined, broken: `returned ${out === null ? "null" : typeof out}, not true or false`, ...at };
         // A fact that is null is UNKNOWN, and an ALLOW over an unknown never fires; a DENY or an ASK over one does, the narrow
         // direction (POLICIES.md, the tree's ruling of 2026-10-21). The deciding layer's rule, not one a writer must remember.
-        if (out && effect === "allow" && ev.nullRead !== undefined) return { decision: undefined, unknown: ev.nullRead };
-        return { decision: out ? effect : undefined, ...(out && ev.credentialRead ? { readCredential: true as const } : {}) };
+        if (out && effect === "allow" && ev.nullRead !== undefined) return { decision: undefined, unknown: ev.nullRead, ...at };
+        return { decision: out ? effect : undefined, ...(out && ev.credentialRead ? { readCredential: true as const } : {}), ...at };
     } catch (e) {
         spent();
-        return { decision: undefined, broken: brokenReason(e) };
+        return { decision: undefined, broken: brokenReason(e), ...(ev?.nowRead ? { readNow: true as const } : {}) };
     }
 }

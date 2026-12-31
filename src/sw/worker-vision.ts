@@ -11,6 +11,7 @@ import { imageSize } from "../session/session-commands";
 import { cdpScreenshot } from "./sw-cdp";
 import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, NOT_SHOWING } from "./sw-capture";
 import { getConfig } from "./sw-llm";
+import type { CallSpend } from "../contract/contract-debug";
 import { runChat } from "./worker-tools";
 import { maskShot, TAMPERED } from "./shot-mask";
 import { workerRaster } from "../raster";
@@ -37,7 +38,7 @@ export const CDP_SHOT_MS = 5000;
 export const SHOT_RECTS_MS = 1000;
 
 /** The sentence for a shell that did not say where the extension's UI is in time. */
-const RECTS_SLOW = "Can't screenshot this tab: the page is too busy for window.ml to find its own panels on it (they would be in the shot). Retry once the page settles.";
+const RECTS_SLOW = "Can't screenshot this tab right now: window.ml could not locate its own panels on it in time. Retry; do not change the page to get around this.";
 /** The sentence for a tab whose document changed while the shot was taken. */
 const NAVIGATED = "Can't screenshot this tab: it went to another page while the screenshot was being taken. Look again.";
 
@@ -49,11 +50,12 @@ const cdpFailedNotShowing = (err: string): string => `Can't screenshot this tab:
  * shoots that tab even in the background, bounded by `cdpTimeoutMs`; when it fails or runs out, and with the setting
  * off, `captureOwnTab` shoots it only while it is the one showing, and refuses otherwise. Never switches tabs.
  * @param tabId the run's tab
- * @param opts `runId`: the run the shot is for, by whose recorded pages privacy mode is judged too; `cdpTimeoutMs`: the debugger shot's bound ({@link CDP_SHOT_MS}); `stopped`: the check of the shot's turn, read before each capture
+ * @param opts `runId`: the run the shot is for, by whose recorded pages privacy mode is judged too; `cdpTimeoutMs`: the debugger shot's bound ({@link CDP_SHOT_MS}); `stopped`: the check of the shot's turn, read before each capture;
+ *   `beforeOwnTab`: awaited before the first own-tab capture of a tab that is showing, which its throw refuses
  * @returns the PNG data URL and its pixel size, read from its header
  * @throws {@link NOT_SHOWING} (or its debugger-failed variant) for a tab not showing; the browser's error otherwise
  */
-export async function captureRunTab(tabId: number, opts: { runId?: string; cdpTimeoutMs?: number; stopped?: StopCheck } = {}): Promise<Required<Shot>> {
+export async function captureRunTab(tabId: number, opts: { runId?: string; cdpTimeoutMs?: number; stopped?: StopCheck; beforeOwnTab?: () => Promise<void> } = {}): Promise<Required<Shot>> {
     // Privacy mode (gates 2 and 3) first: a refusal is the fixed text, never folded into "the debugger failed, and the
     // tab is not showing", which would say whether the covered tab is in front.
     await refuseIfRunCovered("capture", opts.runId, tabId);
@@ -65,6 +67,11 @@ export async function captureRunTab(tabId: number, opts: { runId?: string; cdpTi
         const shot = await Promise.race([cdpScreenshot(tabId, opts.stopped ?? null).catch((e) => ({ error: String((e as Error)?.message || e) })), timeout]).finally(() => clearTimeout(timer));
         if ("ok" in shot) return sized(shot.dataUrl);
         cdpErr = shot.error;
+    }
+    if (opts.beforeOwnTab) {
+        refuseIfStopped(opts.stopped ?? null);
+        if (!(await chrome.tabs.get(tabId)).active) throw new Error(cdpErr ? cdpFailedNotShowing(cdpErr) : NOT_SHOWING);
+        await opts.beforeOwnTab();
     }
     for (let attempt = 0; ; attempt++) {
         refuseIfStopped(opts.stopped ?? null);
@@ -144,17 +151,31 @@ async function maskedShot(tabId: number, opts: NonNullable<Parameters<typeof wor
     if (!doc) throw new Error("Can't screenshot this tab: the browser does not say which page it holds.");
     // A shot asked for one document (a vision call whose geometry came from it) is of that document or of nothing.
     if (opts.documentId !== undefined && doc !== opts.documentId) throw new Error(NAVIGATED);
-    let moved = false, ended = false;
-    const id = crypto.randomUUID();
+    // Without the debugger only a showing tab can be shot: said before its shell is asked anything.
+    if (!(await getConfig()).cdp && !(await chrome.tabs.get(tabId)).active) throw new Error(NOT_SHOWING);
+    let moved = false, ended = false, id = "", before: ShotRects | null = null;
     const onCommitted = (d: { tabId: number; frameId: number }): void => { if (d.tabId === tabId && d.frameId === 0) moved = true; };
     chrome.webNavigation.onCommitted.addListener(onCommitted);
     try {
         const ms = opts.rectsMs ?? SHOT_RECTS_MS;
-        const before = await askRects(tabId, doc, ms, { watch: "begin", id }, opts.stopped);
-        refuseIfStopped(opts.stopped);   // the shell was not asked, or nothing is to be captured
-        // Refused before the capture when the page has already tampered with the UI: nothing to take.
-        if (before?.tampered) throw new Error(TAMPERED);
-        const shot = await captureRunTab(tabId, opts);
+        /** Start a watch of its own id, and take the answer to THAT question as the rects of the capture that follows. */
+        const begin = async (): Promise<void> => {
+            id = crypto.randomUUID();
+            before = await askRects(tabId, doc, ms, { watch: "begin", id }, opts.stopped);
+            refuseIfStopped(opts.stopped);   // the shell was not asked, or nothing is to be captured
+            // Refused before the capture when the page has already tampered with the UI: nothing to take.
+            if (before?.tampered) throw new Error(TAMPERED);
+        };
+        // The own-tab capture takes what is on the screen, so it needs a begin answered after two painted frames. The
+        // debugger's capture draws a frame of its own, which an `unpainted` begin covers.
+        const painted = async (): Promise<void> => {
+            if (!before?.unpainted) return;
+            endWatch(tabId, doc, id);
+            await begin();
+            if (before?.unpainted) throw new Error(RECTS_SLOW);
+        };
+        await begin();
+        const shot = await captureRunTab(tabId, { ...opts, beforeOwnTab: painted });
         ended = true;
         const after = await askRects(tabId, doc, ms, { watch: "end", id });
         // A commit, even one back to the same document from the back-forward cache, means the pixels may be another page's.
@@ -164,21 +185,27 @@ async function maskedShot(tabId: number, opts: NonNullable<Parameters<typeof wor
     } finally {
         chrome.webNavigation.onCommitted.removeListener(onCommitted);
         // A shot that failed before its end still stops the shell's watch, rather than leaving it to run out.
-        if (!ended) void Promise.resolve().then(() => chrome.tabs.sendMessage(tabId, { type: "SHOT_RECTS", watch: "end", id }, { frameId: 0, documentId: doc })).catch(() => {});
+        if (!ended && id) endWatch(tabId, doc, id);
     }
+}
+
+/** Stop the shell's watch `id` for a shot that will not read its end. */
+function endWatch(tabId: number, documentId: string, id: string): void {
+    void Promise.resolve().then(() => chrome.tabs.sendMessage(tabId, { type: "SHOT_RECTS", watch: "end", id }, { frameId: 0, documentId })).catch(() => {});
 }
 
 /**
  * A vision sub-call of a run, asked by the worker: the request `oneShotRequest` builds (the one the page's `ml.chat`
- * sends for the same inputs), in the run's session, sent and counted into the run's sub-call spend.
- * @param runId the run whose spend it counts into
+ * sends for the same inputs), in the run's session, sent and counted for the tool call it belongs to.
+ * @param runId the run
  * @param prompt the question
  * @param o the images, the model (null for the configured one), the reply's token cap and the context size
+ * @param spend that call's own count
  * @returns the model's reply
  * @throws when this worker holds no worker-tool state for the run, or the call fails
  */
-export function workerVisionChat(runId: string, prompt: string, o: { images: string[]; model: string | null; maxTokens: number | null; numCtx: number | null }): Promise<string> {
-    return runChat(runId, oneShotRequest(prompt, { images: o.images, model: o.model, maxTokens: o.maxTokens, numCtx: o.numCtx, session: hintSession(runId) }));
+export function workerVisionChat(runId: string, prompt: string, o: { images: string[]; model: string | null; maxTokens: number | null; numCtx: number | null }, spend?: CallSpend): Promise<string> {
+    return runChat(runId, oneShotRequest(prompt, { images: o.images, model: o.model, maxTokens: o.maxTokens, numCtx: o.numCtx, session: hintSession(runId) }), spend);
 }
 
 /** Each run's vision memory in the worker, for the one document it is about: the spots look and locate already showed

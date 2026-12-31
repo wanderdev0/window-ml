@@ -3,6 +3,7 @@
 // (sessionMap + the rev signal): agent runs, chat turns, cross-page replay ordering (the orphan
 // queue), mid-run steers, live streaming. It also owns the lazy utility-model TITLE + per-task BLOCK
 // summaries and the run-block segmentation (buildRunBlocks). Pure logic, no JSX — extracted from app.tsx.
+import { foldSpend } from "../session/spend-fold";
 import { sessionMap, rev, config, sidebarOpen, backendError, unreachableIfNothingSaysOtherwise, noteAside } from "./store";
 import type { Session, Status, Turn, AgentStep } from "./store";
 import { backgroundOf, type MlDebugEvent, type SiteRunEvent } from "../contract/contract-debug";
@@ -176,6 +177,15 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         return;
     }
     if (!s) { queueOrphan(key, ev as unknown as MlDebugEvent); return; }
+    if (ev.kind === "agent-spend") {
+        // The run's whole sub-call total, counted outside a step. It is a count and no activity: not the run's state, nor its
+        // time in the list.
+        const steps = foldSpend(batching ? batchSteps(s) : s.steps ?? [], ev.subUsage);
+        if (!steps) return;
+        if (batching) batchOwn.set(s, steps);   // the list the batch's later steps are added to
+        s.steps = steps; rev.value++;
+        return;
+    }
     if (ev.kind === "agent-site") s.site = ev.site;
     else if (ev.kind === "agent-person") s.person = true;
     else if (ev.kind === "agent-site-say") {
@@ -187,7 +197,8 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         // task's. It starts nothing: the run was already running when the inbox carried it.
         // Its picture is checked here, once, for every surface that reads a say: the transcript, the card and both exports.
         const image = rasterDataUrl(ev.image);
-        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, task: ev.task, taskEnd: { status: ev.status, ms: ev.ms, code: ev.code ?? null }, ...(image ? { images: [image] } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}) }];
+        const refused = !image && (ev.imageRefused === "type" || ev.imageRefused === "size") ? ev.imageRefused : undefined;
+        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, task: ev.task, taskEnd: { status: ev.status, ms: ev.ms, code: ev.code ?? null }, ...(image ? { images: [image] } : {}), ...(refused ? { imageRefused: refused } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}) }];
     } else if (ev.kind === "agent-notice-say") {
         // A line the worker said to the model, as the model read it: drawn in order with the says, as the worker's. Its replay
         // (a cross-page run's buffer) is the same line, drawn once.

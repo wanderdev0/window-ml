@@ -107,9 +107,10 @@ export interface ShotRect { x: number; y: number; w: number; h: number; kind: Sh
  * see in the rects: `tampered`, the page has done something to the extension's UI that leaves where it paints unknown
  * (the shot is refused); `restyled`, the page has resized or moved it with styles of its own (a refusal for covering
  * too much then must not tell the person to narrow it); `moved`, it was not in one place for the whole shot (the rects
- * are the union of every place it was seen).
+ * are the union of every place it was seen); `unpainted`, on a begin only, no two frames have been painted under the
+ * watch, so the rects describe a frame drawn from now on (the debugger's capture) and not the one on the screen.
  */
-export interface ShotRects { vw: number; vh: number; rects: ShotRect[]; tampered?: boolean; restyled?: boolean; moved?: boolean; }
+export interface ShotRects { vw: number; vh: number; rects: ShotRect[]; tampered?: boolean; restyled?: boolean; moved?: boolean; unpainted?: boolean; }
 
 /** One shadow host the shell mounted: the host, its root, the one stylesheet the shell put in it and that sheet's rules
  *  as they were when the shell mounted it ({@link sheetText}). */
@@ -352,16 +353,22 @@ interface ShotWatch {
 
 const watches = new Map<string, ShotWatch>();   // state: plumbing — the worker's shots in progress on this page, each ended by its "end" or SHOT_WATCH_MS
 
-/** How long a watch's begin waits for two frames before answering anyway: a tab in the background paints no frames, and
- *  the debugger's capture of it renders a fresh one, which the watch already covers. */
-const BEGIN_PAINT_MS = 200;
+/** How long a watch's begin waits for two frames on a showing document before it answers `unpainted`: inside the
+ *  worker's bound on the answer (worker-vision.ts `SHOT_RECTS_MS`), and long enough for a page that paints slowly. */
+const BEGIN_PAINT_MS = 700;
 
-/** Run `fn` after two animation frames (the second runs once the first frame's paint is done), or after `ms`. */
-function afterPaint(fn: () => void, ms: number): void {
+/**
+ * Say whether two animation frames ran (the second runs once the first frame's paint is done). A hidden document runs
+ * none and its timers are held back by the browser, so it is answered at once, with no timer.
+ * @param fn told true after the two frames, false for a hidden document or when `ms` passed first
+ * @param ms the bound on a showing document
+ */
+function afterPaint(fn: (painted: boolean) => void, ms: number): void {
+    if (document.visibilityState === "hidden") { fn(false); return; }
     let done = false;
-    const once = (): void => { if (!done) { done = true; clearTimeout(t); fn(); } };
-    const t = setTimeout(once, ms);
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(once));
+    const once = (painted: boolean): void => { if (!done) { done = true; clearTimeout(t); fn(painted); } };
+    const t = setTimeout(() => once(false), ms);
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(() => once(true)));
 }
 
 /** A watch's rects, one per place seen, merged per kind past {@link MAX_RECTS}. */
@@ -458,10 +465,10 @@ export function answerShotRects(sender: chrome.runtime.MessageSender | undefined
     try {
         const id = typeof msg.id === "string" ? msg.id : "";
         if (id && msg.watch === "begin") {
-            // Answered once a frame has been painted under the watch: until then the screen may still show a frame painted
-            // before it began, with the UI wherever the page had it then, which no read saw.
+            // Answered once a frame has been painted under the watch, or with `unpainted`: the screen may show a frame
+            // from before it, with the UI wherever the page had it then, which no read saw.
             const first = beginWatch(id, roots);
-            afterPaint(() => sendResponse(first), BEGIN_PAINT_MS);
+            afterPaint((painted) => sendResponse(painted ? first : { ...first, unpainted: true }), BEGIN_PAINT_MS);
         }
         else if (id && msg.watch === "end") sendResponse(endWatch(id, roots));
         else sendResponse(extensionRects(roots()));

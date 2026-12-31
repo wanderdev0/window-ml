@@ -461,7 +461,7 @@
       "hover breakdown: a model above a loading runner tiles its floor edge for edge": 4200
     },
     "tests/sidebar-settings.test.js": {
-      "Settings: Allow this session, Always allow (with the agents box) and Deny each send that decision for the request's origin, and the section goes": 500,
+      "Settings: Allow until browser restarts, Always allow (with the agents box) and Deny each send that decision for the request's origin, and the section goes": 500,
       "Settings: self-approval is never one click: Review… opens a confirmation whose Allow is disabled at first, and opening decides nothing": 1400,
       "settings: the 'vision capable?' override is DISABLED (locked to Auto) for an Ollama default model": 500,
       "settings: the 'vision capable?' override stays ENABLED for a cloud (unprobeable) default model": 500,

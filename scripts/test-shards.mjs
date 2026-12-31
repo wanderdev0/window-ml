@@ -5,7 +5,8 @@
 // it is importable by tests and by the refresh tool: per-file weights come from `tests/test-shard-weights.json`
 // (CI milliseconds summed over a file's tests), and every file not listed takes `default`, so a file added on a
 // branch lands in exactly one shard without an edit. Longest-processing-time first: heaviest file first, each to
-// the shard with the smallest total, ties to the lowest shard index — the same partition from every caller.
+// the shard with the smallest total, ties to the lowest shard index — the same partition from every caller. A shard
+// whose CI job has more to do than its test files starts with that time on its total (SHARD_EXTRA_MS).
 //
 //   node scripts/test-shards.mjs list 1/3              # the bare file names in shard 1 of 3
 //   node scripts/test-shards.mjs build unit-times.jsonl ...  # rewrite tests/test-shard-weights.json from timing files
@@ -29,6 +30,25 @@ export const WEIGHT_MIN_MS = 2000;
 
 /** The weight of a file not listed in the weights (about the average unlisted file on CI, process start included). */
 export const DEFAULT_MS = 2000;
+
+/**
+ * What shard 1's CI job runs beside its test files, in test ms: the typecheck, a build and the tools' suites against the
+ * isolated bundle. Those steps took 87 to 99 s, and a shard gets through about 3.4 ms of tests in each ms.
+ */
+export const SHARD_EXTRA_MS = Object.freeze([316_000, 0, 0]);
+
+/**
+ * The time each shard starts with. Only a split into SHARD_COUNT is CI's, and a list so small that shard 1's extra is
+ * more than an even share (a genre) gets none: shard 1 would be left without a file.
+ *
+ * @param {number} testMs the weight of all the files to split
+ * @param {number} total number of shards
+ * @returns {number[]} one number per shard, index 0 being shard 1
+ */
+export function shardStart(testMs, total) {
+    const counts = total === SHARD_COUNT && testMs / total > Math.max(...SHARD_EXTRA_MS);
+    return counts ? [...SHARD_EXTRA_MS] : new Array(total).fill(0);
+}
 
 /** A test file's key in the weights: repo-relative, `tests/<basename>`, whether given bare or with its folder. */
 const keyOf = (file) => (file.startsWith("tests/") ? file : `tests/${file}`);
@@ -100,9 +120,9 @@ export function slowestFirst(files, weights = loadWeights()) {
  */
 export function partition(files, total, weights = loadWeights()) {
     if (!Number.isInteger(total) || total < 1) throw new Error(`partition: total must be a positive integer, got ${total}`);
-    const sums = new Array(total).fill(0);
     const bins = Array.from({ length: total }, () => []);
     const ordered = slowestFirst([...new Set(files)], weights);
+    const sums = shardStart(ordered.reduce((ms, f) => ms + weightOf(f, weights), 0), total);
     for (const f of ordered) {
         let i = 0;
         for (let j = 1; j < total; j++) if (sums[j] < sums[i]) i = j;
