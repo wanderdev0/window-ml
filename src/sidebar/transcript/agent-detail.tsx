@@ -77,6 +77,7 @@ import { AnswerScope, answersHere, mayAnswerNow } from "./answer-scope";
 import { unseenRules } from "../card/rule-seen";
 import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
 import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
+import { imageRefusedNote } from "../../raster";
 import { useRawView } from "../raw-view";
 import { useHeightEase } from "../ease-height";
 import { afterOwnAnimations } from "../after-animations";
@@ -1005,7 +1006,7 @@ export function SteerSeen({ seen }: { seen: boolean }) {
  *  @gallery you {"text": "Build it and run the tests.", "ts": 0}
  *  @gallery site {"text": "Summarise this page.", "ts": 0, "site": "https://news.example"}
  *  @gallery task {"text": "[task t1a2b3c done after 47 s: ml.sh exit 0, ok; stdout @tool:3f9a2c1 (2418 B): \"Compiling…\"; stderr empty]", "ts": 0, "task": "t1a2b3c"} */
-export function UserBubble({ text, ts, images, steer, display, site, task, pin, omitted, session, turn }: { text: string; ts: number; images?: string[]; steer?: { seen?: boolean }; display?: PromptDisplay; site?: string; task?: string; pin?: string; /** what a hub left out of this message (fit-event.ts) */ omitted?: string[] | "all"; /** the session's key, by which a deleted file is known */ session?: string; /** 1 for the run's task; a later message's is not known here */ turn?: number }) {
+export function UserBubble({ text, ts, images, steer, display, site, task, pin, imageRefused, omitted, session, turn }: { text: string; ts: number; images?: string[]; steer?: { seen?: boolean }; display?: PromptDisplay; site?: string; task?: string; pin?: string; /** why a task's picture is not kept */ imageRefused?: "type" | "size"; /** what a hub left out of this message (fit-event.ts) */ omitted?: string[] | "all"; /** the session's key, by which a deleted file is known */ session?: string; /** 1 for the run's task; a later message's is not known here */ turn?: number }) {
     const [raw, setRaw] = useState(false);
     const shown = display && !raw ? display.typed : text;
     return (
@@ -1017,6 +1018,7 @@ export function UserBubble({ text, ts, images, steer, display, site, task, pin, 
                     {shown ? <UserText text={shown} marks={!raw} cuts={display && !raw ? display.cuts : undefined} /> : null}
                 </div>
                 <SentImages images={images} task={task} />
+                {imageRefused ? <div class="dim">{imageRefusedNote(imageRefused)}</div> : null}
                 {omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
                 {display && !raw ? <SentContext context={display.context} session={session} turn={turn} /> : null}
                 <SentAsIs names={display?.asIs} />
@@ -1307,7 +1309,7 @@ export function AgentRunView({ s }: { s: Session }) {
         ...(s.says || []).map((sy, i) => ({ pos: sy.atStep + 0.5, ts: sy.ts, el: sy.notice !== undefined
             ? <NoticeSayLine key={`s${i}`} source={sy.notice} text={sy.text} />
             : sy.task
-            ? <div key={`s${i}`} class="task-say"><TaskResultLine task={sy.task} text={sy.text} end={sy.taskEnd} image={sy.images?.[0]} omitted={sy.omitted} /><div class="task-dev"><UserBubble pin={`s${i}`} text={sy.text} ts={sy.ts} task={sy.task} images={sy.images} omitted={sy.omitted} /></div></div>
+            ? <div key={`s${i}`} class="task-say"><TaskResultLine task={sy.task} text={sy.text} end={sy.taskEnd} image={sy.images?.[0]} imageRefused={sy.imageRefused} omitted={sy.omitted} /><div class="task-dev"><UserBubble pin={`s${i}`} text={sy.text} ts={sy.ts} task={sy.task} images={sy.images} imageRefused={sy.imageRefused} omitted={sy.omitted} /></div></div>
             : <UserBubble key={`s${i}`} pin={`s${i}`} text={sy.text} ts={sy.ts} images={sy.images} steer={sy.id ? { seen: sy.seen } : undefined} display={sy.display} site={sy.site} omitted={sy.omitted} session={s.hash} /> })),
         // The worker's quiet lines (a start a page this run opened asked for, Q17).
         ...(s.notes || []).map((n, i) => ({ pos: n.atStep + 0.5, ts: n.ts, el: <div key={`n${i}`} class="arun-note">{n.text}</div> })),
