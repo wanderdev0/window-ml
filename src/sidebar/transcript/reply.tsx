@@ -12,7 +12,7 @@ import { useJustArrived } from "./history-paint";
 import { StreamingMd, continuesLiveAnswer } from "./streaming-md";
 import type { ExtendProfile } from "../../contract/contract-chat";
 import { view } from "../store";
-import type { Session, Turn, Status, AgentStep } from "../store";
+import type { Session, Turn, Status } from "../store";
 import { pretty, truncate, collapsedPreview, markdown } from "../format";
 import { linkKeys, linkTipFor } from "../links";
 import { finalAttr, linkClick, msgOpt, type MsgLinker } from "./msg-links";
@@ -22,7 +22,7 @@ import { IconAgent, IconChevron, IconPlay } from "../icons";
 import { cursorTipOn, openCtxMenu, Dot, PinMark, Stamp, TagBadge, CopyBtn, CopyModel, Code } from "../ui-kit";
 import { Hash } from "../copy-hash";
 import { STEP_BUDGETS } from "../../agent/step-budget";
-import { aliasOf, AnswerBody, ResultBlock, viewsOf } from "./answer-render";
+import { citedIn, AnswerBody, ResultBlock, viewsOf } from "./answer-render";
 import { hasTokens } from "../../pointers/answer-tokens";
 import { promptLine } from "../../contract/contract-run";
 import { useRawView } from "../raw-view";
@@ -114,15 +114,14 @@ function useReplyArrival(msg: { current: HTMLDivElement | null }, body: { curren
  *  `@tool:` pointer is clickable and a link target that is neither loses the underline the theme gives it.
  *  @group transcript
  */
-export function ReplyBubble({ content, status, model, profile, ts, reasoning = null, sources = null, error, label, capped, initialRaw, resumeCap, retry, streaming, tokenRun, tokenScope, atStep, anchorHash, latest, msg, quiet }: {
+export function ReplyBubble({ content, status, model, profile, ts, reasoning = null, sources = null, error, label, capped, initialRaw, resumeCap, retry, streaming, tokenRun, atStep, anchorHash, latest, msg, quiet }: {
     content: string; status: Status; model: string | null; profile: "utility" | "default" | null; ts: number;
     reasoning?: string | null; sources?: unknown[] | null; error?: string; label?: string; capped?: boolean; initialRaw?: boolean;
     resumeCap?: { hash: string; steps: number };   // a step-capped run → a "Continue (+N steps)" button (resume, fresh budget)
     retry?: { hash: string };   // a FAILED run → a "Retry" button: the same resume, from the same checkpoint
     streaming?: boolean;   // the answer is STREAMING live — same bubble as the finished reply (model chip + content) with a live pulse, no copy/raw/stamp yet
     tokenRun?: Session;   // an agent ANSWER: resolve its @tool citations against this run (chat replies pass none). The existing [raw] shows the literal markdown.
-    tokenScope?: readonly AgentStep[];
-    /** The step the answer arrived at (`answers[].atStep`): a view's name in it means the latest so named by then. */
+    /** The step the answer arrived at (`answers[].atStep`): a tool's or a view's name in it means the latest call or view of that name by then. */
     atStep?: number;
     /** The session this reply belongs to, for the event lane's scroll-to-answer. An agent answer takes it
      *  from `tokenRun`; a chat reply has no run to take it from and must be told. */
@@ -258,9 +257,9 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
                     : collapsed
                         ? <div class="asst-collapsed" onClick={toggleCollapsed}>{preview!.text}{preview!.more ? <span class="more"> …</span> : null}</div>
                         : showRaw
-                            ? <Code text={content} lang="markdown" hash={tokenRun?.hash || anchorHash} />
-                            : tokenRun && hasTokens(content, aliasOf(tokenRun), viewsOf(tokenRun, atStep))
-                                ? <AnswerBody text={content} run={tokenRun} cls="asst-answer" scope={tokenScope} atStep={atStep} msg={msg} />
+                            ? <Code text={content} lang="markdown" hash={tokenRun?.hash || anchorHash} atStep={atStep} />
+                            : tokenRun && hasTokens(content, citedIn(tokenRun, atStep).isAlias, viewsOf(tokenRun, atStep))
+                                ? <AnswerBody text={content} run={tokenRun} cls="asst-answer" atStep={atStep} msg={msg} />
                                 : streamed.current
                                     ? <StreamingMd content={content} live={!!streaming} msg={msg} />
                                     : <div class="md" onClick={linkClick(msg)} {...linkKeys} dangerouslySetInnerHTML={{ __html: markdown(content, { math: true, addr: linkTipFor, msg: msgOpt(msg), file: fileOpt(msg) }) }} />}

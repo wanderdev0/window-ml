@@ -1,0 +1,226 @@
+// cited-earlier-turn.test.mjs — what a page is handed when its run's answer cites a call of an EARLIER turn: the cited
+// call's render and nothing else, only on the site the call ran for (docs/spec/TOOL_TOKENS.md, "Citing an output").
+//
+// The built worker in node:vm (tests/helpers.js `loadBackground`, with the real origin gate). An approved page starts each
+// turn with START_RUN, the page's tools are played by `onTabMessage`, and the assertions read the answer the page gets.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { jsonResponse, loadBackground } = require("./helpers");
+
+const { TokenStore } = await import("../src/pointers/token-pipe.ts");
+const { earlierRenders, resolveOutputs } = await import("../src/pointers/answer-set.ts");
+
+const T = { timeout: 30000 };
+const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const HOME = "https://builder.example/start", FRIEND = "https://friend.example/landing";
+
+/** A page on tab 7 whose run `page-run` takes turns. A script's text comes back as its output, so each call is told apart. */
+function session({ tools = ["python_exec", "exec"] } = {}) {
+    const tab = { id: 7, windowId: 3, active: true, url: HOME, title: "Builder", documentId: "doc-1" };
+    let seqBase = 0, stepBase = 0, docN = 1, script = [], final = "done", atAnswer = null;
+    const asked = [];
+    const bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off", cdp: false },
+        siteGate: true, local: { ml_site_always: ["https://builder.example", "https://friend.example"] },
+        openTabs: [tab],
+        onFetch: async (call) => {
+            if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "text-driver" }] });
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            asked.push(plain(call.body.messages));
+            const next = script.shift();
+            if (next) return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${Math.random()}`, type: "function", function: { name: next.name, arguments: JSON.stringify(next.args) } }] }, finish_reason: "tool_calls" }] });
+            await atAnswer?.();
+            return jsonResponse({ choices: [{ message: { content: final } }] });
+        },
+        onTabMessage: async (_tabId, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            const p = plain(msg.payload);
+            if (p.finish || p.renderOnly || p.precheck || p.readonlyTry || !p.name) return { result: "" };
+            const out = String(p.args.code ?? p.args.js ?? p.args.text ?? "");
+            return { result: out, renderOut: { type: "code", text: out } };
+        },
+    });
+    const sender = () => ({ tab: { id: 7, url: tab.url }, url: tab.url, origin: new URL(tab.url).origin, frameId: 0, documentId: `doc-${docN}` });
+    const tool = (name) => ({ name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] });
+    return {
+        bg,
+        /** The last user message each model call carried. */
+        lastAsked: () => String(asked.at(-1).filter((m) => m.role === "user").at(-1).content),
+        modelCalls: () => asked.length,
+        /** The person's message to the run, typed in the extension's own card on the tab. */
+        person: (text) => bg.send({ type: "USER_RUN_ACTION", payload: { hash: "page-run", action: "send", text, surface: "hud" } }, { tab: { id: 7, url: tab.url }, url: bg.context.chrome.runtime.getURL("sidebar.html"), frameId: 3 }),
+        /** The answer the model gives next, when no page's turn sets it. */
+        script: (calls, answer) => { script = [...calls]; final = answer; atAnswer = null; },
+        /** The tab's document is replaced: the same page again, or another. */
+        load: (url = tab.url) => { tab.url = url; docN++; bg.commit(7, { documentId: `doc-${docN}`, url }); },
+        /** One turn from the page: `calls`, then `answer`. Resolves to what the page is answered. */
+        turn: async (calls, answer, { during = null, type = "START_RUN", task = "do it" } = {}) => {
+            script = [...calls]; final = answer; atAnswer = during;
+            let reply;
+            const payload = type === "START_RUN"
+                ? { runId: "page-run", task, systemPrompt: "sys", tools: tools.map(tool), model: "text-driver", think: null, maxSteps: 20, surface: "off", crossOrigin: true, toolTokens: true, seqBase, stepBase, approvalRouting: "both",
+                    rebuild: { toolNames: tools, model: "text-driver", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } }
+                : { runId: "page-run", task };
+            void bg.send({ type, payload }, sender()).then((r) => { reply = plain(r) ?? {}; });
+            for (let i = 0; i < 5000 && !reply; i++) {
+                for (const g of bg.context.__mlApprovals.list()) bg.context.__mlApprovals.resolve(g.key, true);
+                await sleep(2);
+            }
+            assert.ok(reply, "the turn was answered");
+            seqBase += reply.seqCount ?? 0; stepBase += reply.stepCount ?? 0;   // as the page's handle does
+            return reply;
+        },
+    };
+}
+const py = (code) => ({ name: "python_exec", args: { code } });
+/** The first line of each render's result a page was handed, in order (the worker adds a note under a cell's own output). */
+const handed = (reply) => (reply.data?.tokenRenders ?? []).map((r) => r.result.split("\n")[0]);
+
+const CITE = "Again: ![t](@tool:python_exec)";
+
+// --- the cited call, and nothing else ---
+
+test("an answer that names a tool only an earlier turn called hands the page that one call: not the tool's older call, not another tool's", T, async () => {
+    const s = session();
+    const one = await s.turn([py("OLDER"), py("CITED"), { name: "exec", args: { js: "OTHER-TOOL" } }], "first");
+    assert.deepEqual(handed(one), ["OLDER", "CITED", "OTHER-TOOL"], "positive control: the calls ran, and their own turn hands them all to the page");
+    const two = await s.turn([], CITE);
+    assert.deepEqual(handed(two), ["CITED"]);
+    assert.ok(!JSON.stringify(two.data.tokenRenders).includes("OLDER") && !JSON.stringify(two.data.tokenRenders).includes("OTHER-TOOL"));
+});
+
+test("an answer that cites nothing hands the page nothing of an earlier turn", T, async () => {
+    const s = session();
+    await s.turn([py("CITED")], "first");
+    assert.deepEqual(handed(await s.turn([], "I used python_exec before.")), []);
+    assert.deepEqual(handed(await s.turn([], CITE)), ["CITED"], "positive control: a citation on the same route does");
+});
+
+test("a tool this turn called itself is that call, and the earlier one stays in the worker", T, async () => {
+    const s = session();
+    await s.turn([py("EARLIER")], "first");
+    assert.deepEqual(handed(await s.turn([py("NOW")], CITE)), ["NOW"]);
+});
+
+test("an earlier call cited by its own id is handed over alone, whatever ran since", T, async () => {
+    const s = session();
+    const one = await s.turn([py("FIRST"), py("SECOND")], "first");
+    const id = one.data.tokenRenders[0].id;
+    assert.deepEqual(handed(await s.turn([py("THIRD")], `See ![t](@tool:${id})`)), ["FIRST", "THIRD"]);
+});
+
+// --- a citation added through the `answer` tool ---
+
+test("a call cited through the `answer` tool is handed over as one the reply cites is, by name and by id", T, async () => {
+    const s = session({ tools: ["python_exec", "exec", "answer"] });
+    const one = await s.turn([py("OLDER"), py("CITED")], "first");
+    const added = (text) => s.turn([{ name: "answer", args: { text } }], "done");
+    const kept = (reply) => handed(reply).filter((x) => x === "OLDER" || x === "CITED");
+    assert.deepEqual(kept(await added("nothing cited")), [], "control: an `answer` call that cites nothing");
+    assert.deepEqual(kept(await added("@tool:python_exec")), ["CITED"]);
+    assert.deepEqual(kept(await added(`@tool:${one.data.tokenRenders[0].id}`)), ["OLDER"]);
+});
+
+// --- a citation that is left out ---
+
+test("a cited call the asker may not have leaves no trace in the outputs: they are those of an answer that cites nothing", () => {
+    const ID = "a1b2c3f", store = new TokenStore();
+    store.note({ id: ID, tool: "python_exec", kind: "text", out: "CITED" });
+    store.noteRender({ id: ID, tool: "python_exec", render: { type: "code", text: "CITED" }, result: "CITED" }, "https://builder.example");
+    const now = [{ id: "d4e5f6b", tool: "exec", render: { type: "code", text: "NOW" }, result: "NOW" }];
+    const outputs = (text, asker) => {
+        const renders = [...earlierRenders(store, [text], now, (site) => site === asker), ...now];
+        return plain({ renders, outputs: resolveOutputs("", text, renders) });
+    };
+    const none = outputs("Now: ![t](@tool:exec)", "https://builder.example");
+    for (const ref of ["python_exec", ID]) {
+        const text = `Now: ![t](@tool:exec) and ![t](@tool:${ref})`;
+        assert.deepEqual(outputs(text, "https://friend.example"), none, `${ref}, left out`);
+        assert.deepEqual(outputs(text, "https://builder.example").outputs.length, none.outputs.length + 1, `${ref}, control: the site the call ran for gets it by the same route`);
+    }
+});
+
+// --- who may be handed it, cited by the tool's name and by the call's own id ---
+
+/** The two ways an answer cites the call of the first turn, given that turn's reply. */
+const FORMS = {
+    "by name": () => CITE,
+    "by id": (one) => `Again: ![t](@tool:${one.data.tokenRenders.find((r) => r.result.startsWith("CITED")).id})`,
+};
+for (const [form, cite] of Object.entries(FORMS)) {
+    test(`${form}: a reload of the same site in between changes nothing`, T, async () => {
+        const s = session();
+        const CITE = cite(await s.turn([py("CITED")], "first"));
+        s.load();
+        const two = await s.turn([], CITE);
+        assert.equal(two.error, undefined);
+        assert.deepEqual(handed(two), ["CITED"]);
+    });
+
+    test(`${form}: a page of another site on the same tab is handed nothing of the run`, T, async () => {
+        const s = session();
+        const CITE = cite(await s.turn([py("CITED")], "first"));
+        assert.deepEqual(handed(await s.turn([], CITE)), ["CITED"], "positive control: the run's own site is");
+        s.load(FRIEND);
+        for (const type of ["START_RUN", "RESUME_RUN"]) {
+            const other = await s.turn([], CITE, { type });
+            assert.ok(other.error, `${type} from the other site is refused`);
+            assert.ok(!JSON.stringify(other).includes("CITED"));
+        }
+    });
+
+    test(`${form}: a site whose approval is gone by the time of the answer is handed nothing of an earlier turn`, T, async () => {
+        const s = session();
+        const CITE = cite(await s.turn([py("CITED")], "first"));
+        assert.deepEqual(handed(await s.turn([], CITE)), ["CITED"], "positive control: approved, it is");
+        // Written straight into storage, with no storage event, while the model is answering.
+        const two = await s.turn([], CITE, { during: () => { s.bg.localStore.ml_site_always = ["https://friend.example"]; } });
+        // The whole reply is refused: the revoke hands the run to the worker, so the check of the asker's site is not what
+        // withholds the call here (the row below, a covered tab, is the one that needs it).
+        assert.ok(two.error && two.data === undefined, `the page was answered: ${Object.keys(two)}`);
+        assert.ok(!JSON.stringify(two).includes("CITED"));
+    });
+
+    test(`${form}: a tab privacy mode covers by the time of the answer is handed nothing of an earlier turn`, T, async () => {
+        const s = session();
+        const CITE = cite(await s.turn([py("CITED")], "first"));
+        assert.deepEqual(handed(await s.turn([], CITE)), ["CITED"], "positive control: uncovered, it is");
+        const two = await s.turn([], CITE, { during: () => s.bg.setLocal({ privacyMode: { all: true, tabs: [], urls: {}, pending: [] } }) });
+        assert.deepEqual(handed(two), [], `the outputs: ${JSON.stringify(Object.entries({ ...two, ...two.data }).filter(([, v]) => JSON.stringify(v)?.includes("CITED")).map(([k]) => k))} name the call`);
+    });
+
+    test(`${form}: a person's turn in between, relayed by the page, changes nothing: the page is handed the call it ran`, T, async () => {
+        const s = session();
+        const CITE = cite(await s.turn([py("CITED")], "first"));
+        assert.ok(s.lastAsked().includes("builder.example"), "the control for the marker: a page's own turn is marked as the site's");
+        await s.person("my question");
+        const theirs = await s.turn([], CITE, { task: "my question" });
+        assert.ok(!s.lastAsked().includes("builder.example"), "the turn in between was the person's");
+        assert.deepEqual(handed(theirs), ["CITED"], "the person's own turn cites it");
+        assert.deepEqual(handed(await s.turn([], CITE)), ["CITED"], "and the page's next one");
+    });
+
+    test(`${form}: a run handed to the worker answers its old page with a refusal and nothing of the run`, T, async () => {
+        const s = session();
+        const CITE = cite(await s.turn([py("CITED")], "first"));
+        assert.deepEqual(handed(await s.turn([], CITE)), ["CITED"], "positive control: before the hand-over it is");
+        s.load(FRIEND);
+        const n = s.modelCalls();
+        s.script([], CITE);
+        void s.person("go on");
+        for (let i = 0; i < 2000 && s.modelCalls() === n; i++) await sleep(2);
+        assert.equal(s.modelCalls(), n + 1, "the worker drove the person's turn off the builder's page");
+        await sleep(50);
+        s.load(HOME);
+        for (const type of ["START_RUN", "RESUME_RUN"]) {
+            const back = await s.turn([], CITE, { type });
+            assert.ok(back.error, `${type} is refused`);
+            assert.ok(!JSON.stringify(back).includes("CITED"));
+        }
+    });
+}
