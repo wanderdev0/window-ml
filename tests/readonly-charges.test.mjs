@@ -235,6 +235,59 @@ test("a script that returns a typed array over the size a host call may walk is 
     assert.equal((await spend("JSON.stringify(v); return 1;", { globals: { v } })).error?.name, "ResourceStop");
 });
 
+// --- a value written as JSON, whatever kind of object it is ---
+
+const WRITES = ["JSON.stringify(v)", "JSON.stringify([v])", "console.log(v)"];
+const named = (o) => { for (let i = 0; i < KIND_N; i++) o["n" + i] = i; return o; };
+class Held { constructor(data) { this.data = data; } }
+
+test("a call that writes JSON charges the own names of every kind of object, as a plain object's", async () => {
+    const plain = named({}), low = [];
+    const kinds = { set: named(new Set([1])), map: named(new Map([[1, 2]])), instance: named(new Held(1)), typed: named(new Uint8Array(4)), regexp: named(/a/), buffer: named(new ArrayBuffer(8)), error: named(new Error("e")) };
+    for (const op of WRITES) {
+        const owed = (await chargeOf(op, plain)).steps;
+        assert.ok(owed >= KIND_N / 8, `${op} of a plain object: ${owed}`);
+        for (const [kind, v] of Object.entries(kinds)) { const { steps } = await chargeOf(op, v); if (steps < owed) low.push(`${op} of ${kind}: ${steps} of ${owed}`); }
+    }
+    assert.deepEqual(low, []);
+});
+
+test("a value held by a Set, a Map, an instance or a typed array is walked at the size it is written at", async () => {
+    let shared = [1]; for (let i = 0; i < 14; i++) shared = [shared, shared];
+    let past = [1]; for (let i = 0; i < 40; i++) past = [past, past];
+    for (const make of [() => new Held(0), () => new Set(), () => new Map(), () => new Uint8Array(2)]) for (const op of WRITES) {
+        const owed = (await chargeOf(op, { data: shared })).steps, { steps, error } = await chargeOf(op, Object.assign(make(), { data: shared }));
+        assert.equal(error, null, `${op}: ${error}`);
+        assert.ok(steps >= owed, `${op}: ${steps} of ${owed}`);
+        assert.equal((await chargeOf(op, Object.assign(make(), { data: past }))).error?.name, "ResourceStop", op);
+        assert.equal((await spend("return v;", { globals: { v: Object.assign(make(), { data: past }) } })).error?.name === "ResourceStop", !(make() instanceof Uint8Array), "returned");
+    }
+});
+
+test("an object that leads back to itself costs what is read before the cycle, unless a toJSON on the way answers for it", async () => {
+    const state = Array.from({ length: KIND_N }, (_, i) => i);
+    const back = new Held(1); back.fiber = { node: back, state };
+    const { steps } = await chargeOf("console.log(v)", back);
+    assert.ok(steps < 50, `${steps} steps`);
+    class Answers extends Held { toJSON() { return state; } }
+    const own = new Answers(1); own.fiber = { node: own, state };
+    assert.ok((await chargeOf("console.log(v)", own)).steps >= KIND_N / 16);
+});
+
+test("writing a value as JSON is priced without running its getters", async () => {
+    let ran = 0;
+    for (const base of [new Set([1]), new Held(1), new Uint8Array(4)]) {
+        const v = Object.defineProperty(base, "got", { enumerable: true, get() { ran++; return 1; } });
+        assert.equal((await spendOn(v, "return JSON.stringify(v).length > 0;")).error, null);
+    }
+    assert.equal(ran, 3);   // the host's own read, once each
+});
+
+test("the text of a typed array is charged its elements, and a Map taken apart its pairs", async () => {
+    for (const [kind, v] of Object.entries(TYPED)) { const { steps, error } = await chargeOf("v.toString()", v); assert.equal(error, null, `${kind}: ${error}`); assert.ok(steps >= KIND_N / 16, `${kind}: ${steps}`); }
+    for (const op of ["const [a] = v", "const [...a] = v"]) { const { steps, error } = await chargeOf(op, KINDS.map); assert.equal(error, null, `${op}: ${error}`); assert.ok(steps >= KIND_N / 8, `${op}: ${steps}`); }
+});
+
 // --- a raised charge, attacked ---
 
 const REPRICED = ["Array(900000)", "new Array(900000)", "Object.assign({}, objData)", "Object.entries(objData)", "Promise.allSettled(numsData)", "numsData.entries()", "[1].forEach(() => { const [a, ...b] = numsData; })", "new Set(numsData)", "console.log(text)"];
