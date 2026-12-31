@@ -2,8 +2,7 @@
 // `workerShot`, src/sidebar/shell-shot.ts): the debugger's capture holds none of the extension's UI, also when a panel
 // moves while it is taken, and with the debugger off it is refused. The browser is started and driven here over its raw
 // DevTools port: Playwright keeps every page it attaches to "visible", so a tab in the background is never hidden there.
-import { test, expect } from "@playwright/test";
-import { chromium } from "playwright";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";

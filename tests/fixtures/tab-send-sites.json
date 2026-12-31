@@ -136,6 +136,7 @@
     {"file":"src/sw/worker-page-read.ts","in":"askPage","send":"delegateSend","kind":"message to the content script","count":1},
     {"file":"src/sw/worker-vision-host.ts","in":"workerVisionHost>send","send":"delegateSend","kind":"message to the content script","count":1},
     {"file":"src/sw/worker-vision.ts","in":"askRects","send":"chrome.tabs.sendMessage","kind":"message to the content script","at":"top frame and one document","count":1},
-    {"file":"src/sw/worker-vision.ts","in":"maskedShot","send":"askRects","kind":"message to the content script","count":2},
-    {"file":"src/sw/worker-vision.ts","in":"maskedShot","send":"chrome.tabs.sendMessage","kind":"message to the content script","at":"top frame and one document","count":1}
+    {"file":"src/sw/worker-vision.ts","in":"endWatch","send":"chrome.tabs.sendMessage","kind":"message to the content script","at":"top frame and one document","count":1},
+    {"file":"src/sw/worker-vision.ts","in":"maskedShot","send":"askRects","kind":"message to the content script","count":1},
+    {"file":"src/sw/worker-vision.ts","in":"maskedShot>begin","send":"askRects","kind":"message to the content script","count":1}
 ]
