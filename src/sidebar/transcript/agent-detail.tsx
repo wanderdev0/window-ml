@@ -622,12 +622,15 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // call. The step keeps its own state; only the live chrome is withheld.
     const cut = !!st.pending && !live;
     const inFlight = !!st.pending && !cut;
+    // Waiting at its own gate here: nothing of it has run, so its Out has no clock and does not say "running…". A stub that
+    // waits on the computer may be that too, or a running call with an ask inside it, and does not say which: its Out claims neither.
+    const unstarted = inFlight && awaiting, onComputer = inFlight && gateOnComputer(st);
     // What this call left running in the background (step-tasks.ts). Its dot says that instead of "Completed", and
     // where this surface has the session information dialog it is a button to the Tasks tab, beside the head (a
     // button cannot hold a button) over a space the head keeps for it.
     const tasks = useStepTasks(hash ? sessionMap.get(hash) : undefined, st.seq, !!st.pending);
     // How long this call may run before it moves to the background, beside how long it has (step-limit.ts).
-    const limit = inFlight && !awaiting && !askWaiting && !gateOnComputer(st) && hash ? stepLimit(sessionMap.get(hash), st, tasks) : null;
+    const limit = inFlight && !unstarted && !onComputer && !askWaiting && hash ? stepLimit(sessionMap.get(hash), st, tasks) : null;
     const taskDot = stepTaskDot(tasks.rows, { canOpen: !!tasks.open, stepFailed: toolFailed(st.result) });
     const dotOpens = taskDot ? tasks.open : null;
     const dot = taskDot
@@ -729,14 +732,14 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         /* HOW LONG IT RAN. `toolMs` is the tool's own wall clock, not the step's — a human at
                            an approval gate is the step's time and none of the machine's work. Live, it ticks
                            from when the step started, which is the difference between "slow" and "stuck". */
-                        live={inFlight} ranMs={st.toolMs} ranSince={st.ts} limit={limit} lineMap={inMap} remoteMs={st.remoteMs}
-                        preview={inFlight ? (st.streamOutput ? inlineText(st.streamOutput) : "running…") : st.stoppedMidCall ? "stopped" : inlineText(st.result || "")} render={outRender}
+                        live={inFlight && !unstarted && !onComputer} ranMs={st.toolMs} ranSince={st.ts} limit={limit} lineMap={inMap} remoteMs={st.remoteMs}
+                        preview={unstarted ? "not started" : inFlight ? (st.streamOutput ? inlineText(st.streamOutput) : onComputer ? "waiting" : "running…") : st.stoppedMidCall ? "stopped" : inlineText(st.result || "")} render={outRender}
                         drawn={st.stoppedMidCall && !inFlight ? <StoppedOut text={st.streamOutput} marks={st.streamMarks} /> : undefined}
-                        raw={inFlight
+                        raw={unstarted ? <span class="dim">not started: waiting for approval</span> : inFlight
                             ? (st.streamOutput != null
                                 // LIVE tool output (ctx.stream — console.log / print) filling in Jupyter-style while it runs.
                                 ? <div class="astep-streaming"><SeenSplit text={st.streamOutput} seen={liveCutoff(st)} live marks={st.streamMarks} /></div>
-                                : <span class="dim">running…</span>)
+                                : <span class="dim">{onComputer ? "waiting for an answer on the computer" : "running…"}</span>)
                             : (st.modelResult ?? st.result) ? <PlainOutput text={st.modelResult ?? st.result ?? ""} cuts={st.redactions} /> : <span class="dim">(no output)</span>}
                         rawText={inFlight ? undefined : (st.modelResult ?? st.result ?? "") || undefined} />
                     {st.resumeResult ? <ResumeResultMark /> : null}

@@ -2854,6 +2854,8 @@ span.md-link:hover { text-decoration-style: solid; }
 /* Assistant-reply code blocks get breathing room; the bare `.code` exec
    previews (not inside `.md`) stay tight. */
 .md pre.code { padding: 0.75em; }
+/* `.tex-source`: a formula that is not typeset, as its source in code; a long one on lines of its own scrolls in its box. */
+.md pre.code.tex-source { max-height: 16em; overflow-y: auto; margin: 4px 0; }
 
 /* Wrap ⇄ scroll (root attr set by the sidebar; the hljs theme already puts
    overflow-x:auto on code.hljs, so flipping white-space is enough). */
