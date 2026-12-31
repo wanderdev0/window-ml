@@ -1129,6 +1129,15 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     // BACKGROUND must fan the terminal result to the destination page instead — else the run finishes but
     // no surface ever learns it did (the observer/HUD sat on "running"). See emitLifecycle below.
     let hasNavigated = false;
+    /** Ends the run's registration on its tab's page, when no caller there will: the worker holds the run (it built it or was
+     *  handed it: a navigation onto an unapproved site, a revoke, nav-handover.ts), or the turn navigated. `ifLeft`: a
+     *  navigation can stay in its document (a fragment), whose waiting caller assembles the answer from that record and
+     *  ends it itself, so there the page keeps it. Carries the run id and nothing of the run: no summary, which the page's world would read. Sent and not awaited: nothing the page
+     *  answers is read, and a page that never answers (content.ts waits two minutes) would hold the run's result and its
+     *  next turn. A next turn's adopt goes out behind it on the same channel, so the page ends the old registration first. */
+    const endOnPage = (): void => {
+        if ((byWorker() || hasNavigated) && !arrivalHold(runId)) void delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true, ...(byWorker() ? {} : { ifLeft: true }) } }, undefined, undefined, null).catch(() => null);
+    };
     // Undoes what this turn registered: run when the turn settles, and when its setup throws before the loop starts.
     let unhostAsks: (() => void) | undefined;   // set once the run's steps may raise nested asks (sw-asks.ts)
     let unwatchArrivals: (() => void) | undefined;   // set once the run judges its tab's arrivals (nav-arrival.ts)
@@ -3295,13 +3304,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 runInboxes.delete(runId);
                 await handOverSettled(tabId);
                 const workerNow = byWorker();
-                // The page's finish only ends the run's registration there, so it carries the run id and nothing of the run:
-                // no summary, which the page's world would read. A run the worker holds lends its page nothing, whether it
-                // built the run or was handed it (a navigation onto an unapproved site, a revoke, nav-handover.ts). Its answer
-                // is the worker's set (worker-answer.ts). Sent and not awaited: nothing the page answers is read, and a page
-                // that never answers (content.ts waits two minutes) would hold the run's result and its next turn. A next
-                // turn's adopt goes out behind it on the same channel, so the page still ends the old registration first.
-                if (workerNow && !arrivalHold(runId)) void delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }, undefined, undefined, null).catch(() => null);
+                endOnPage();
                 const own = workerNow ? await answerFor(runId) : undefined;
                 const answer = own ? (finalizeAnswer(own, res.summary, [...earlierRenders(sessionTokens(runId), [res.summary, own.toMarkdown()], res.tokenRenders ?? [], () => true), ...(res.tokenRenders ?? [])]) || undefined) : undefined;
                 if (own) { const m = own.media(); answerMedia = m.length ? m : undefined; }
@@ -3347,6 +3350,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // The history it reached holds a line its steps drained: its entries leave storage once that history is.
                     void filesLostHeld(runId, historiesWritten);
                 } else filesLostKept(runId);   // no history kept: a line drained in the failed turn stays parked, for the next turn
+                endOnPage();
                 // A fatal loop error — surface it to the off-mode card (the page's bus is dormant there,
                 // so injected can't), then reject the round-trip (injected re-throws → ml.agent rejects).
                 const failed = {
