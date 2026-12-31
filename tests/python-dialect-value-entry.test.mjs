@@ -202,7 +202,9 @@ test("8: each value the ml codec builds is data, or asks as an operand and at th
     if (skip) return t.skip(skip);
     const g = py.globals.get("dict")();
     g.set("CODEC", CODEC);
+    // The gate is called with no wrapper here, so what an inside cell's wrapper does first is done by hand.
     const got = py.runPython(`import restricted
+restricted._ml_time_switch(True)
 exec(CODEC)
 d = __import__("pandas").Timedelta(1, "d")
 def outcome(v):

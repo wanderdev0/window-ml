@@ -281,12 +281,17 @@ def _ml_inside_run(_src, _g):
  * (`put_back`, `(cwd, environ)`), recorded before the run and cleared once complete or once the cell is kept: a
  * record of exactly `(str, {str: str})` is put back, any other is dropped, and so is one whose put-back raises (what it
  * put back stays); a directory that is gone is skipped and the environment still put back.
+ * Before that it puts the dunder functions of python-dialect-timestamp.ts on the two pandas classes for an inside cell,
+ * and the classes' own back for any other, so a cell outside the dialect pays nothing for them.
  */
 export const CTX_HEAL = /* python */ `
-def _ml_ctx_heal():
+def _ml_ctx_heal(_inside):
     import sys as _sys
     # A module's class, from a module: a name in \`types\` is what an earlier full cell last put there.
     _module = type(_sys)
+    _switch = vars(_sys.modules["restricted"]).get("_ml_time_switch") if type(_sys.modules.get("restricted")) is _module else None
+    if _switch is not None:
+        _switch(_inside)
     _slot = _sys.modules.get("_ml_ctx_slot")
     if _slot is None:
         return

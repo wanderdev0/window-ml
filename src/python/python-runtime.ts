@@ -594,7 +594,7 @@ _err = None
 _ml_ret_latex = False
 with _ml_held, ${cancel === "wrapper" ? "_ml_keep_loop(), " : ""}_ml_redir_out(_out), _ml_redir_err(_out):
     try:
-        _ml_ctx_heal()
+        _ml_ctx_heal(${inside ? "True" : "False"})
 ${inside ? INSIDE_CELL : FULL_CELL}        if _ret is not None:
             result = _ret
     except BaseException:

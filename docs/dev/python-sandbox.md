@@ -369,8 +369,8 @@ worker drives with `autoApprovePython` on:
    before the call and charges the input's bytes to the budget with `_restricted.charge`.
    **`pd.Timestamp` and `pd.Timedelta`** are `TIMESTAMP_SETUP` (`python-dialect-timestamp.ts`), run after `read_csv`'s
    setup since both re-admit pandas' names. It replaces `__str__`, `__repr__`, `__hash__`, `__format__` and the
-   operators on the two classes with Python functions, for approved cells in that worker too; outside a judged run each
-   only calls the original. `_restricted.active()` is False inside a lifted dunder, so the operator functions look for a
+   operators on the two classes with Python functions. A cell outside the dialect starts by putting the classes' own
+   back (`_ml_time_switch`, called by `CTX_HEAL`) and an inside cell by putting ours on, so an approved cell pays nothing. `_restricted.active()` is False inside a lifted dunder, so the operator functions look for a
    `CO_RESTRICTED` frame on the stack. The rules are docs/spec/PYTHON_DIALECT.md's.
    **The `os` subset (ruling 112)** is `_ml_os_reads`: the names `DIALECT_OS_READS` lists of `os`, `os.path`, `glob`
    and `pathlib` (reads and scans, `os.chdir`/`os.getcwd`, `os.environ` read and written through its methods), each

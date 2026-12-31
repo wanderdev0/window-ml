@@ -55,7 +55,8 @@ export const DIALECT_TIME_TEXT_MAX = 64;
  *
  * The gate runs `str()`, hashing and arithmetic of these classes through C code that reads names it refuses, and it has no
  * check on an operator. So the setup puts a plain Python function over each such dunder, which calls the original; an
- * operator's function also judges the other operand while a cell runs inside, and only then. The
+ * operator's function also judges the other operand while a cell runs inside, and only then. The wrapper of a cell
+ * outside the dialect puts the classes' own functions back before the cell starts (`_ml_time_switch`). The
  * gate runs a class's Python dunders lifted only for a class whose kind lists "__^", looked up by the receiver's exact
  * type, so a subclass runs the same function under the gate. `__format__` is no type slot, so its function hands an exact
  * instance to a helper registered as a lifted call. The originals reach pandas' and datetime's own formatting, hashing and
@@ -212,13 +213,28 @@ def _ml_timestamps(_restricted, restricted, _admitted):
                 _operand(other)
             return _orig(self, other)
         return _op
-    _originals = {}
+    # Each dunder's own function and ours. Ours are on the classes from an inside cell's start until a cell outside the
+    # dialect starts, whose wrapper puts the classes' own back (CTX_HEAL). A switch cut short is finished by the next
+    # cell's wrapper, since the state is recorded only once every one is in place.
+    _originals, _on = {}, [None]
+    _bare = {_cls: frozenset(vars(_cls)) for _cls in (_TS, _TD)}
     def _replace(_cls, _name, _make):
         _orig = inspect.getattr_static(_cls, _name)
         _new = _make(_orig)
         _new.__name__, _new.__qualname__ = _name, _cls.__name__ + "." + _name
         _originals[_cls, _name] = (_orig, _new)
-        setattr(_cls, _name, _new)
+    def _switch(_want):
+        if _on[0] is _want:
+            return
+        _on[0] = None
+        for (_cls, _name), (_orig, _new) in _originals.items():
+            if _want:
+                setattr(_cls, _name, _new)
+            elif _name in _bare[_cls]:
+                setattr(_cls, _name, _orig)
+            elif _name in vars(_cls):
+                delattr(_cls, _name)     # the class had it from its base
+        _on[0] = _want
     def _formatter(_cls):
         def _make(_orig):
             def _lifted(self, spec):
@@ -267,6 +283,7 @@ def _ml_timestamps(_restricted, restricted, _admitted):
     _names = sorted(set(_admitted.get("pandas", [])) | {"NaT", "Timedelta", "Timestamp", "read_csv"})
     _restricted.allow_module("pandas", _names)
     _admitted["pandas"] = _names
-    restricted._ml_time_originals = _originals
+    restricted._ml_time_originals, restricted._ml_time_switch = _originals, _switch
+    _switch(True)
     return ""
 `;

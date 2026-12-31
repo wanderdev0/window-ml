@@ -164,12 +164,11 @@ def judged(sign, left, right):
         return "wrapper"
     return got.split(":")[0]
 def originals(back):
-    for (cls, name), (orig, new) in restricted._ml_time_originals.items():
-        setattr(cls, name, orig if back else new)
+    restricted._ml_time_switch(not back)
 `;
 function withRestricted() {
     py.runPython(MATRIX, { globals: host });
-    py.runPython(HELPERS, { globals: host });
+    py.runPython(HELPERS + "originals(False)", { globals: host });
     py.runPython("a, b, n, nat, d, u = (ns[k] for k in ('a', 'b', 'n', 'nat', 'd', 'u'))", { globals: host });
     return host;
 }
@@ -277,7 +276,8 @@ test("print of the values in an approved cell gives plain Python's text", { time
 // --- the wrappers against the untouched classes ---
 test("outside a judged run every operator gives the untouched class's result, exception and NotImplemented", { timeout: 120000 }, async (t) => {
     if (skip) return t.skip(skip);
-    py.runPython(`after_matrix = matrix()`, { globals: host });
+    withRestricted();
+    py.runPython(`originals(False)\nafter_matrix = matrix()`, { globals: host });
     const out = py.runPython(`repr((len(before_matrix), sorted((k, before_matrix[k], after_matrix.get(k)) for k in before_matrix if before_matrix[k] != after_matrix.get(k))[:10]))`, { globals: host });
     const size = py.runPython("len(before_matrix)", { globals: host });
     assert.ok(size > 5000, `the matrix is ${size} rows`);
@@ -288,6 +288,30 @@ test("pandas' own use of the operators is unchanged in an approved cell: a sort,
     const want = py.runPython("before_internal", { globals: host });
     const r = await cell(await fresh(""), `${MATRIX}\nprint(internal())`, false);
     assert.deepStrictEqual([r.error, r.out], ["", want + "\n"]);
+});
+test("a cell outside the dialect runs with the classes' own functions, an inside cell with ours, and a switch cut short is finished by the next cell", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    withRestricted();
+    // Which function each replaced name of each class resolves to: "own", "ours" or anything else.
+    py.runPython(`import inspect\ndef on_class():
+    return sorted({"own" if inspect.getattr_static(c, k) is o else "ours" if inspect.getattr_static(c, k) is w else "other" for (c, k), (o, w) in restricted._ml_time_originals.items()})`, { globals: host });
+    const on = () => String(py.runPython("repr(on_class())", { globals: host }));
+    const ns = await fresh("");
+    assert.deepStrictEqual((await cell(ns, "1")).refused, "");
+    assert.strictEqual(on(), "['ours']");
+    assert.strictEqual((await cell(ns, "1", false)).error, "");
+    assert.strictEqual(on(), "['own']");
+    await cell(ns, "1");
+    assert.strictEqual(on(), "['ours']");
+    // As an interrupt in the middle of the switch leaves it: half the names back, the state unrecorded.
+    py.runPython(`_state = next(c.cell_contents for c in restricted._ml_time_switch.__closure__ if type(c.cell_contents) is list)
+_state[0] = None
+for (c, k), (o, w) in list(restricted._ml_time_originals.items())[::2]: setattr(c, k, o)`, { globals: host });
+    assert.strictEqual(on(), "['ours', 'own']");
+    await cell(ns, "1", false);
+    assert.strictEqual(on(), "['own']");
+    await cell(ns, "1");
+    assert.strictEqual(on(), "['ours']");
 });
 test("hashes equal the untouched classes' and a datetime's, so dicts and sets mix the two", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
