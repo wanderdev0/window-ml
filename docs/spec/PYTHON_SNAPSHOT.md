@@ -268,15 +268,21 @@ Each is a test or a row a builder writes.
    descriptors are reserved by dead streams, so a dead file object raises `EBADF` and never aliases a file opened later.
    The layout guard (2). A hiwire slot rebound by a path from the JS globals is rebound only to what the restoring
    worker's locked-down realm still holds; anything else is a dead marker.
-9. **Loading order, for EVERY run.** Today's single `py.loadPackage(PY_PACKAGE_LOADS)` (`getPyodide`) installs packages
-   concurrently and gives a different layout each boot (README, section 6: 5 of 5 distinct). Every worker-hosted run's
-   worker changes to one package per call, dependencies first, with `PYTHONHASHSEED` passed to `loadPyodide`, whether or
-   not an image will ever be taken, since the maker's layout is fixed at its boot. Measured in Node: 1.9 s against 2.4 s
-   for the start-up set, faster; Chrome is unmeasured (slice 1).
-10. **The hash seed.** Drawn at random at each fresh boot and recorded in the image; a restoring boot reuses the image's.
-    That is per session in effect (one lineage of images per run) and never a constant across sessions: a seed known in
-    advance lets anyone who can shape a cell's input (a page's table, a fetched file) precompute colliding keys and
-    degrade every dict and set to quadratic time, which is what hash randomisation exists to prevent.
+9. **Loading order, for EVERY run.** One `py.loadPackage` call for the whole start-up set installs the packages
+   concurrently and gives a different layout each boot (README, section 6: 5 of 5 distinct). So `startPackages` loads
+   one package per call, dependencies first (`loadOrder`, `loadInOrder`, python-env.ts), with `PYTHONHASHSEED` passed to
+   `loadPyodide` (`pyodideLoadOptions`), whether or not an image will ever be taken, since the maker's layout is fixed at
+   its boot. Both are needed: with either one missing, every Chrome boot had its own layout; with both, six boots under
+   each of three random seeds had one layout per seed. The start is not slower for it: 4.0 s against 4.5 s (medians,
+   README, section 7).
+10. **The hash seed is random, never a constant.** Drawn from `crypto.getRandomValues` at each fresh boot, 1 to 2^32-1
+    (0 turns CPython's hash randomisation off), and recorded in the image under the MAC; a restoring boot reuses the
+    image's. That is per session in effect (one lineage of images per run). A seed known in advance lets anyone who can
+    shape a cell's input (a page's table, a fetched file) precompute colliding keys and degrade every dict and set to
+    quadratic time, which is what hash randomisation exists to prevent. Per boot and not per install, because a seed kept
+    for an install would be shared by every session on it: what one session's output shows of its hash order would then
+    serve against the next. The seed is taken out of `os.environ` before any cell runs (`pinEnvironment`); that is
+    hygiene and not a boundary, since a cell can call `hash()` and print the order of a set.
 11. **Privacy and secrets.** The image holds everything the cells read; it has the session's retention and is deleted
     with it.
     - Privacy mode needs no rule here (decided 2026-12-15; an image is taken whatever the switch says). Privacy mode
@@ -469,7 +475,7 @@ A failure in items 1 to 3 resets that item's count after the repair.
 6. Compression: gzip through `CompressionStream`, or a wasm zstd as a new dependency (coordinator first).
 7. The quota figures (256 MiB per image, 1 GiB per profile) and the eviction order.
 8. Decided 2026-12-19: no secret scan. What an image may hold is a stated limit (Conditions 11, "No scan").
-9. Whether `PYTHONHASHSEED` is removed from `os.environ` after the boot, so a cell cannot print it.
+9. Settled in slice 1: `PYTHONHASHSEED` is removed from `os.environ` after the boot (Conditions 10).
 10. The core's identity for the cheap check: a generated constant from `build.mjs` (recommended), or the lock plus a
     hashed wasm.
 11. The storage overview's file-tree line, which this feature needs but which belongs to the tree: who builds it.
