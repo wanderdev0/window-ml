@@ -325,7 +325,13 @@ export interface ExportMessage {
      *  messages with {@link ExportSession.steps} in the order they happened. Agent
      *  runs only. */
     atStep?: number;
-    /** Attached images, as data URLs. */
+    /** Assistant only, agent runs: each tool NAME `text` cites as `@tool:<name>`, once, with the `@tool:` id of the call
+     *  it means: that tool's last call at or before {@link atStep}. `token` is null when there was no such call. A
+     *  citation by id is not listed, as it names its call itself. Absent when no name is cited, and in an export
+     *  written before this field: such an export does not say, which is not the same as a null. */
+    cites?: { name: string; token: string | null }[];
+    /** Attached images, as data URLs. On a message with `task`, the picture the model was given with a background task's
+     *  result: a raster data URL. */
     images?: string[];
     /** User only: how `text` was SHOWN, when that is not what the person typed: their words and what they attached
      *  (a right-clicked element, whose content `text` has folded in). `text` stays what the model got. */
@@ -336,6 +342,9 @@ export interface ExportMessage {
     /** User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run
      *  inbox carried to the model. No person typed it. */
     task?: string;
+    /** On a message with `task`: the model was given a picture with this result that `images` does not hold, because it
+     *  is not a picture format a transcript draws ("type") or is too large ("size"). */
+    imageRefused?: "type" | "size";
     /** User role only: this message is a line the worker said to the model (`agent-notice-say`), and which: "files" for
      *  files the run was writing that were discarded unsaved; a reader may meet a source it does not know. No person typed it. */
     notice?: string;

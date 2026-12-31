@@ -9,6 +9,7 @@
 
 import { mlJsonPath, type JsonPathNode } from "./json-path";
 import { riskyRegex } from "./readonly-exec/limits";
+import { jsonText } from "./readonly-exec/print";
 import type { StateEntry, StateMember } from "./state-registry";
 import type { UserWatch } from "./agent/current-context";
 
@@ -207,7 +208,7 @@ export async function evalShared(current: unknown, exprs: readonly string[], js:
         const r = await evalWatch(tree, expression, js);
         if (r.error) { out.push({ ...head, error: r.error }); continue; }
         const value = r.nodes ? r.nodes.map((n) => n.value) : r.value;
-        const chars = value === undefined ? 0 : JSON.stringify(value)?.length ?? 0;
+        const chars = value === undefined ? 0 : jsonText(value)?.length ?? 0;
         out.push(chars > SHARED_VALUE_CHARS
             ? { ...head, error: `its value is ${chars} characters, over the ${SHARED_VALUE_CHARS} a shared watch may carry` }
             : { ...head, ...(value === undefined ? {} : { value }) });

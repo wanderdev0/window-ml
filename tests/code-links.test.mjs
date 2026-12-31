@@ -142,7 +142,7 @@ import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
 
-let h, render, doc, CodeRender, CodeDiff, ReplyBubble, DiffLines, SplitLines;
+let h, render, doc, CodeRender, RenderPanel, CodeDiff, ReplyBubble, DiffLines, SplitLines;
 
 before(async () => {
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true });
@@ -154,7 +154,7 @@ before(async () => {
     doc = dom.window.document;
     // preact through require, so it is the same instance the tsx components compile against
     ({ h, render } = require_("preact"));
-    ({ CodeRender, CodeDiff } = await import("../src/sidebar/transcript/render-panel.tsx"));
+    ({ CodeRender, RenderPanel, CodeDiff } = await import("../src/sidebar/transcript/render-panel.tsx"));
     ({ ReplyBubble } = await import("../src/sidebar/transcript/reply.tsx"));
     ({ DiffLines, SplitLines } = await import("../src/sidebar/code-diff.tsx"));
 });
@@ -208,6 +208,104 @@ test("DiffLines and SplitLines draw links only when lent them", async () => {
     }
 });
 
+// --- a tool's name in code means a call of an earlier step ---
+
+// The run the code below is drawn in. The drawn call is seq 20, in step 2. `python_exec` ran in step 1, in the drawn
+// call's own step and again in step 3; `late_tool` (a page's own) and `look` (ours) first ran in step 2 or later.
+const call = (seq, step, tool, token) => ({ seq, step, localStep: step, tool, token, arguments: {}, ts: seq });
+const HASH = "cl-run", DRAWN = 20;
+const STEPS = [
+    call(10, 1, "python_exec", "a1b2c3f"),
+    call(DRAWN, 2, "exec", "d4e5f6b"),
+    call(21, 2, "python_exec", "e5f6a7c"),
+    call(22, 2, "late_tool", "b2c3d4e"),
+    call(30, 3, "python_exec", "f6a7b8d"),
+    call(31, 3, "late_tool", "c3d4e5a"),
+    call(32, 3, "look", "a7b8c9e"),
+];
+const NAMES = '"@tool:python_exec"; // @tool:late_tool @tool:look';
+
+/** Draw `vnode` over that run, and return the host with a `goes(el)` that clicks `el` and lists the seqs it jumped to. */
+const inRun = async (vnode) => {
+    const { sessionMap } = await import("../src/sidebar/store.ts");
+    const { STEP_JUMP_EVENT } = await import("../src/sidebar/transcript/step-scroll.ts");
+    globalThis.CustomEvent = window.CustomEvent;   // the jump is told by an event on jsdom's document
+    sessionMap.set(HASH, { hash: HASH, kind: "agent", steps: STEPS });
+    const host = await mountEl(vnode);
+    const goes = (el) => {
+        const seqs = [], heard = (e) => seqs.push(e.detail.seq);
+        doc.addEventListener(STEP_JUMP_EVENT, heard);
+        el.click();
+        doc.removeEventListener(STEP_JUMP_EVENT, heard);
+        return seqs;
+    };
+    return { host, goes };
+};
+/** Every pointer link under `el`, as [what it reads, the call it goes to]. */
+const pointers = (el, goes) => [...el.querySelectorAll("a[data-ptr]")].map((a) => [a.textContent, ...goes(a)]);
+const EARLIER = ["@tool:python_exec", 10];
+const block = (text) => h(CodeRender, { d: { type: "code", lang: "javascript", text }, ctx: { hash: HASH, seq: DRAWN } });
+
+test("shown code naming a tool links the call of an earlier step, not one of its own step or a later one", async () => {
+    const { host, goes } = await inRun(block('const r = "@tool:python_exec";'));
+    assert.deepEqual(pointers(host, goes), [EARLIER], "the name goes to step 1's call (seq 10), past the calls at seq 21 and 30");
+});
+
+// A proposal's rules are drawn by three paths: the note under each, one card of fields each, and the deck of cards.
+const CARD = { effect: "deny", title: "T", rows: [] };
+const proposed = (rules) => h(CodeRender, { d: { type: "code", lang: "javascript", text: "p", rules }, ctx: { hash: HASH, seq: DRAWN } });
+const rule = (over) => ({ effect: "deny", source: `const r = ${NAMES}`, note: "", ...over });
+for (const [name, rules, drawn] of [["with a note", [rule(), rule()], 2], ["with one card", [rule({ card: CARD }), rule()], 2], ["in a deck", [rule({ card: CARD }), rule({ card: CARD })], 1]]) {
+    test(`a proposed rule drawn ${name} links a name to the earlier step's call, and a later name not at all`, async () => {
+        const { host, goes } = await inRun(proposed(rules));
+        assert.equal(!!host.querySelector(".rule-deck"), name === "in a deck", "the path this row is for");
+        for (const b of host.querySelectorAll(".rulec-switch")) b.click();   // a card opens on its fields; the rule is on its code side
+        await new Promise((r) => setTimeout(r, 40));
+        assert.equal(host.textContent.split("@tool:late_tool").length - 1, drawn, "each rule in sight draws the names");
+        assert.deepEqual(pointers(host, goes), Array(drawn).fill(EARLIER));
+    });
+}
+
+test("shown code naming a tool first called in its own step or later has no link", async () => {
+    const { host, goes } = await inRun(block('const r = "@tool:late_tool"; // @tool:look'));
+    assert.match(host.textContent, /@tool:late_tool.*@tool:look/, "the names are drawn");
+    assert.deepEqual(pointers(host, goes), [], "neither had a call before the step that wrote the code");
+});
+
+test("shown code naming a later call by its id links that call (control)", async () => {
+    const { host, goes } = await inRun(block('const r = "@tool:f6a7b8d";'));
+    assert.deepEqual(pointers(host, goes), [["@tool:f6a7b8d", 30]], "an id means its one call, in any step");
+});
+
+const revised = (view) => h(CodeDiff, {
+    revision: { ref: "d4e5f6b", tool: "exec", seq: DRAWN, before: `const before = ${NAMES}`, claim: "Reuses [the table](@tool:python_exec), not [the late one](@tool:late_tool) or [the look](@tool:look); see [by id](@tool:f6a7b8d)." },
+    after: `const after = ${NAMES}`, lang: "javascript", hash: HASH, seq: DRAWN, view, splitMinPx: 0,
+});
+
+for (const [view, oldSide, newSide] of [["diff", ".dline-del", ".dline-add"], ["split", ".scell-old", ".scell-new"]]) {
+    test(`both sides of a ${view === "diff" ? "unified" : "split"} diff link a name to the earlier step's call, and a later name not at all`, async () => {
+        const { host, goes } = await inRun(revised(view));
+        for (const [side, sel] of [["old", oldSide], ["new", newSide]]) {
+            const rows = [...host.querySelectorAll(sel)];
+            assert.match(rows.map((r) => r.textContent).join(""), /python_exec.*late_tool.*look/, `the ${side} side is drawn with all three names`);
+            assert.deepEqual(rows.flatMap((r) => pointers(r, goes)), [EARLIER], `the ${side} side links python_exec to seq 10 and neither other name`);
+        }
+    });
+}
+
+test("a revision's claim links a name to the earlier step's call, a later name not at all, and an id to its call", async () => {
+    const { host, goes } = await inRun(revised("diff"));
+    const claim = host.querySelector(".r-diff-claim");
+    assert.match(claim.textContent, /the model says:.*the table.*the late one.*the look.*by id/, "every label is drawn");
+    assert.deepEqual([...claim.querySelectorAll("button.prose-link")].map((b) => [b.textContent, ...goes(b)]),
+        [["the table", 10], ["by id", 30]], "the name goes to seq 10, the id to seq 30, and the later names are plain text");
+});
+
+test("a Python cell's code naming a tool links the call of an earlier step, not the cell's own step's or a later one", async () => {
+    const { host, goes } = await inRun(h(RenderPanel, { d: { type: "python-in", mode: "script", code: 'r = "@tool:python_exec"' }, ctx: { hash: HASH, seq: DRAWN }, toolsHosted: true }));
+    assert.deepEqual(pointers(host, goes), [EARLIER]);
+});
+
 // --- the raw view of an answer ---
 
 test("the raw answer view links an image's address and strips the underline of a relative link target", async () => {
@@ -217,6 +315,11 @@ test("the raw answer view links an image's address and strips the underline of a
     const dead = spans.filter((s) => s.classList.contains("hljs-link-dead"));
     assert.deepEqual(dead.map((s) => s.textContent), ["docs/readme.md"]);
     assert.ok(spans.some((s) => s.querySelector("a.out-link")), "the live target is not dead");
+});
+
+test("the raw answer view links a tool's name to the last call by the answer's step, not a later one", async () => {
+    const { host, goes } = await inRun(h(ReplyBubble, { content: "![v](@tool:python_exec)", status: "ok", model: "m", profile: null, ts: 1760000000000, initialRaw: true, tokenRun: { hash: HASH, kind: "agent", steps: STEPS }, atStep: 1 }));
+    assert.deepEqual(pointers(host, goes).map(([, seq]) => seq), [10]);
 });
 
 // --- the delegated click and key handlers ---

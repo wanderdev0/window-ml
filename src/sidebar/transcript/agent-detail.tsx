@@ -44,9 +44,10 @@ import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft
 import type { PauseSite } from "../code-block";
 import { AskList, pausedSites } from "./ask-card";
 import { TaskAskStepLines } from "./task-ask-card";
-import { TaskAskDeck } from "./task-ask-deck";
+import { TaskAskDeck, useTaskPauseSites } from "./task-ask-deck";
 import { CrashedTurnEnd } from "./crash-note";
 import { ShCalls } from "./sh-calls";
+import { WhyText } from "../policy-name";
 import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
 import { useHistoryPaint } from "./history-paint";
@@ -76,6 +77,7 @@ import { AnswerScope, answersHere, mayAnswerNow } from "./answer-scope";
 import { unseenRules } from "../card/rule-seen";
 import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
 import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
+import { imageRefusedNote } from "../../raster";
 import { useRawView } from "../raw-view";
 import { useHeightEase } from "../ease-height";
 import { afterOwnAnimations } from "../after-animations";
@@ -356,11 +358,13 @@ export const KEEP_HINT = (typeof navigator !== "undefined" && /Mac/i.test(naviga
  * @gallery broken policy {"why":{"line":"Asking because the policy \"never reach tracker.example\" is broken: it reads a field the call does not have ('hostt'). It may have been meant to refuse calls like this. Edit it to fix it.","detail":"Asked the person because the policy \"never reach tracker.example\" is broken (it reads a field the call does not have ('hostt')) and could not be checked. Nothing is wrong with the call.","cause":"broken-policy","policy":"never reach tracker.example","policyId":"p4d5e6f"}}
  * @gallery ask policy {"why":{"line":"Asking because the policy \"ask before any rm\" asks about calls like this.","detail":"This call needed approval because the policy \"ask before any rm\" asks the person about calls like it; the call itself did not change.","cause":"ask-policy","policy":"ask before any rm"}}
  * @group card */
-export function AskWhyLine({ why }: { why: import("../../contract").AskWhy }) {
+export function AskWhyLine({ why, session }: { why: import("../../contract").AskWhy; session?: string }) {
     // A broken policy: the card says which and offers to open it for editing. It never offers "remember" (askedByPolicy).
     const edit = why.cause === "broken-policy" && why.policyId ? why.policyId : undefined;
-    return <div class="appr-note appr-askwhy" {...cursorTipPlain(visibleControls(why.detail))}><IconWarn /><span><VisibleText text={why.line} line /></span>
-        {edit ? <button class="test-btn appr-askwhy-edit" onClick={() => services().openAddress?.({ tab: "permissions", section: "policies", policy: edit })} {...cursorTipOn("Open this policy in Settings, Permissions, Policies, ready to edit")}>Edit policy</button> : null}
+    // Where this session's policies are another device's, the route carries no policy: this one's Settings has none of them.
+    const known = !!session && !!services().policyOpener?.(session);
+    return <div class="appr-note appr-askwhy" {...cursorTipPlain(visibleControls(why.detail))}><IconWarn /><span><WhyText why={why} session={session} /></span>
+        {edit ? <button class="test-btn appr-askwhy-edit" onClick={() => services().openAddress?.({ tab: "permissions", section: "policies", ...(known ? { policy: edit, edit: true } : {}) })} {...cursorTipOn("Open this policy in Settings, Permissions, Policies, ready to edit")}>Edit policy</button> : null}
     </div>;
 }
 /** What approving this call also GRANTS for the rest of the session — a host you will not be asked
@@ -608,6 +612,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // reads the runtime's index signal, which would otherwise memoize the step on a `st` that is mutated in place.
     const stepRev = rev.value;
     const live = !hash || services().stillLive(hash);
+    const taskPauses = useTaskPauseSites(st, hash, live);
     // THE STEP THE RUN DIED ON: pending here, with nothing on the other side left to finish it. Every cue that means
     // "this is still happening" is then a claim from a clock that stopped — and the step was making three of them in
     // three vocabularies at once, beside a card that already said the run had ended. The amber gate rail, the
@@ -618,12 +623,15 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // call. The step keeps its own state; only the live chrome is withheld.
     const cut = !!st.pending && !live;
     const inFlight = !!st.pending && !cut;
+    // Waiting at its own gate here: nothing of it has run, so its Out has no clock and does not say "running…". A stub that
+    // waits on the computer may be that too, or a running call with an ask inside it, and does not say which: its Out claims neither.
+    const unstarted = inFlight && awaiting, onComputer = inFlight && gateOnComputer(st);
     // What this call left running in the background (step-tasks.ts). Its dot says that instead of "Completed", and
     // where this surface has the session information dialog it is a button to the Tasks tab, beside the head (a
     // button cannot hold a button) over a space the head keeps for it.
     const tasks = useStepTasks(hash ? sessionMap.get(hash) : undefined, st.seq, !!st.pending);
     // How long this call may run before it moves to the background, beside how long it has (step-limit.ts).
-    const limit = inFlight && !awaiting && !askWaiting && !gateOnComputer(st) && hash ? stepLimit(sessionMap.get(hash), st, tasks) : null;
+    const limit = inFlight && !unstarted && !onComputer && !askWaiting && hash ? stepLimit(sessionMap.get(hash), st, tasks) : null;
     const taskDot = stepTaskDot(tasks.rows, { canOpen: !!tasks.open, stepFailed: toolFailed(st.result) });
     const dotOpens = taskDot ? tasks.open : null;
     const dot = taskDot
@@ -712,27 +720,28 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                             failLine={failLine}
                             ctx={codeCtx} toolsInHead={toolsInHead}
                             failed={stepFailed}
-                            /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`): drawn on python_exec's code. */
-                            pause={pausedSites(st, hash ?? undefined, live)}
+                            /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`), or a task it detached asks
+                               (task-ask-deck.tsx `taskPauseSites`): drawn on python_exec's code. */
+                            pause={[...pausedSites(st, hash ?? undefined, live), ...taskPauses]}
                             /* The names it takes from earlier scripts are not in its text, so they stand under it, in the raw view only. */
                             raw={<><RawArgs args={args || {}} schema={paramSchema} />{st.usesNames?.length ? <RawArgs args={{ usesNames: st.usesNames }} /> : null}</>} rawText={rawArgsText(args || {})} />
                         : null}
                     {/* THE PROGRAMS THIS STEP STARTED (`ml.sh`), between the code that started them and what it printed: it is the order
                         things happened in, and it folds and unfolds with the step. A call still WAITING on you stays outside
                         (`AskList`, below the step), where it can be answered. */}
-                    <ShCalls st={st} />
+                    <ShCalls st={st} hash={hash} />
                     <IoBlock label="Out" tip="What the tool returned to the model." marks={st.streamMarks} reserve={inFlight && st.streamOutput != null}
                         /* HOW LONG IT RAN. `toolMs` is the tool's own wall clock, not the step's — a human at
                            an approval gate is the step's time and none of the machine's work. Live, it ticks
                            from when the step started, which is the difference between "slow" and "stuck". */
-                        live={inFlight} ranMs={st.toolMs} ranSince={st.ts} limit={limit} lineMap={inMap} remoteMs={st.remoteMs}
-                        preview={inFlight ? (st.streamOutput ? inlineText(st.streamOutput) : "running…") : st.stoppedMidCall ? "stopped" : inlineText(st.result || "")} render={outRender}
+                        live={inFlight && !unstarted && !onComputer} ranMs={st.toolMs} ranSince={st.ts} limit={limit} lineMap={inMap} remoteMs={st.remoteMs}
+                        preview={unstarted ? "not started" : inFlight ? (st.streamOutput ? inlineText(st.streamOutput) : onComputer ? "waiting" : "running…") : st.stoppedMidCall ? "stopped" : inlineText(st.result || "")} render={outRender}
                         drawn={st.stoppedMidCall && !inFlight ? <StoppedOut text={st.streamOutput} marks={st.streamMarks} /> : undefined}
-                        raw={inFlight
+                        raw={unstarted ? <span class="dim">not started: waiting for approval</span> : inFlight
                             ? (st.streamOutput != null
                                 // LIVE tool output (ctx.stream — console.log / print) filling in Jupyter-style while it runs.
                                 ? <div class="astep-streaming"><SeenSplit text={st.streamOutput} seen={liveCutoff(st)} live marks={st.streamMarks} /></div>
-                                : <span class="dim">running…</span>)
+                                : <span class="dim">{onComputer ? "waiting for an answer on the computer" : "running…"}</span>)
                             : (st.modelResult ?? st.result) ? <PlainOutput text={st.modelResult ?? st.result ?? ""} cuts={st.redactions} /> : <span class="dim">(no output)</span>}
                         rawText={inFlight ? undefined : (st.modelResult ?? st.result ?? "") || undefined} />
                     {st.resumeResult ? <ResumeResultMark /> : null}
@@ -765,7 +774,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {sheetGrants.length
                         ? <ApprovalSurface.Provider value={true}><div class="appr-note"><IconWarn /><span>Approving grants this run access to {sheetGrants.map((id, i) => <SheetChip key={i} id={id} />)} for the rest of this session — later calls to {sheetGrants.length === 1 ? "it" : "them"} won't re-prompt.</span></div></ApprovalSurface.Provider>
                         : null}
-                    {st.askWhy ? <AskWhyLine why={st.askWhy} /> : null}
+                    {st.askWhy ? <AskWhyLine why={st.askWhy} session={hash} /> : null}
                     <HostAccessNote st={st} />
                     <JsBridgeNote tool={st.tool} args={st.arguments} why={st.askWhy} />
                     <OutputRaiseNote tool={st.tool} args={st.arguments} />
@@ -999,7 +1008,7 @@ export function SteerSeen({ seen }: { seen: boolean }) {
  *  @gallery you {"text": "Build it and run the tests.", "ts": 0}
  *  @gallery site {"text": "Summarise this page.", "ts": 0, "site": "https://news.example"}
  *  @gallery task {"text": "[task t1a2b3c done after 47 s: ml.sh exit 0, ok; stdout @tool:3f9a2c1 (2418 B): \"Compiling…\"; stderr empty]", "ts": 0, "task": "t1a2b3c"} */
-export function UserBubble({ text, ts, images, steer, display, site, task, pin, omitted, session, turn }: { text: string; ts: number; images?: string[]; steer?: { seen?: boolean }; display?: PromptDisplay; site?: string; task?: string; pin?: string; /** what a hub left out of this message (fit-event.ts) */ omitted?: string[] | "all"; /** the session's key, by which a deleted file is known */ session?: string; /** 1 for the run's task; a later message's is not known here */ turn?: number }) {
+export function UserBubble({ text, ts, images, steer, display, site, task, pin, imageRefused, omitted, session, turn }: { text: string; ts: number; images?: string[]; steer?: { seen?: boolean }; display?: PromptDisplay; site?: string; task?: string; pin?: string; /** why a task's picture is not kept */ imageRefused?: "type" | "size"; /** what a hub left out of this message (fit-event.ts) */ omitted?: string[] | "all"; /** the session's key, by which a deleted file is known */ session?: string; /** 1 for the run's task; a later message's is not known here */ turn?: number }) {
     const [raw, setRaw] = useState(false);
     const shown = display && !raw ? display.typed : text;
     return (
@@ -1010,7 +1019,8 @@ export function UserBubble({ text, ts, images, steer, display, site, task, pin, 
                     <div class="mrow"><span class="who">{task ? `task ${task}` : site ? hostOf(site) : "you"}</span>{steer ? <SteerSeen seen={!!steer.seen} /> : null}{display ? <RawToggle raw={raw} onRaw={setRaw} tips={PROMPT_RAW_TIPS} /> : null}<span class="sp" />{shown ? <UserActions text={shown} editable={!task} /> : null}<Stamp ts={ts} /></div>
                     {shown ? <UserText text={shown} marks={!raw} cuts={display && !raw ? display.cuts : undefined} /> : null}
                 </div>
-                <SentImages images={images} />
+                <SentImages images={images} task={task} />
+                {imageRefused ? <div class="dim">{imageRefusedNote(imageRefused)}</div> : null}
                 {omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
                 {display && !raw ? <SentContext context={display.context} session={session} turn={turn} /> : null}
                 <SentAsIs names={display?.asIs} />
@@ -1194,18 +1204,6 @@ export function AgentRunView({ s }: { s: Session }) {
     // its turn's steps, and a following user message just after that.
     const lastAnswerTs = (s.answers && s.answers.length) ? s.answers[s.answers.length - 1].ts : -1;
     const answers = s.answers || [];
-    // A tool-name ALIAS (`@tool:python_exec`) in a PRIOR answer must resolve within THAT turn's steps, not the
-    // whole run — else it drifts to a later turn's call. The turn's steps are the groups between the previous
-    // answer's boundary and this one's (mirrors buildRunBlocks' segmentation). The LATEST answer is NOT scoped
-    // (undefined → whole run): a tool-name alias means "that tool's latest call", and a follow-up answer
-    // legitimately cites a tool it ran in an EARLIER turn (e.g. "show me how you computed this" → the prior
-    // python_exec). Per-turn-scoping the latest answer was the bug that made such a cross-turn citation show
-    // "unresolved" in the DevTools panel while the HUD (which passes no scope for the final answer) resolved it.
-    const scopeFor = (i: number): AgentStep[] => {
-        const lo = i > 0 ? answers[i - 1].atStep : -Infinity;
-        const hi = answers[i].atStep;
-        return groups.filter(g => g.step > lo && g.step <= hi).flatMap(g => g.tools);
-    };
     // A CAP STOP THE RUN WENT PAST is a seam, not an ending (see CapDivider). "Has the run gone past it" and not
     // "is this the latest answer": the latter stays true for the whole continued stretch, so the collapse would
     // happen only when the run finally ended — long after the reader met the version that reads as a contradiction.
@@ -1228,7 +1226,7 @@ export function AgentRunView({ s }: { s: Session }) {
             // has since moved past, and a live run has nothing to resume.
             ? <ReplyBubble key={key} content="" status="err" model={s.model} profile={sessionProfile(s)} ts={a.ts} error={a.error} label="run failed"
                 retry={a.ts === lastAnswerTs && s.status !== "pending" ? { hash: s.hash } : undefined} />
-            : <ReplyBubble key={key} content={a.text} status={a.status} model={s.model} profile={sessionProfile(s)} ts={a.ts} tokenRun={s} tokenScope={a.ts === lastAnswerTs ? undefined : scopeFor(i)} atStep={a.atStep} latest={a.ts === lastAnswerTs} msg={{ key: s.hash, self: `a${a.ts}` }}
+            : <ReplyBubble key={key} content={a.text} status={a.status} model={s.model} profile={sessionProfile(s)} ts={a.ts} tokenRun={s} atStep={a.atStep} latest={a.ts === lastAnswerTs} msg={{ key: s.hash, self: `a${a.ts}` }}
                 label={a.cancelled ? "cancelled" : a.hitCap ? "stopped at its step cap" : undefined} capped={a.hitCap || a.cancelled}
                 // Only the LATEST answer, and only a step-cap stop (not a cancel/error), offers Continue — resuming
                 // an old buried answer would be confusing, and a live run has nothing to resume.
@@ -1301,7 +1299,7 @@ export function AgentRunView({ s }: { s: Session }) {
         ...(s.says || []).map((sy, i) => ({ pos: sy.atStep + 0.5, ts: sy.ts, el: sy.notice !== undefined
             ? <NoticeSayLine key={`s${i}`} source={sy.notice} text={sy.text} />
             : sy.task
-            ? <div key={`s${i}`} class="task-say"><TaskResultLine task={sy.task} text={sy.text} end={sy.taskEnd} /><div class="task-dev"><UserBubble pin={`s${i}`} text={sy.text} ts={sy.ts} task={sy.task} /></div></div>
+            ? <div key={`s${i}`} class="task-say"><TaskResultLine task={sy.task} text={sy.text} end={sy.taskEnd} image={sy.images?.[0]} imageRefused={sy.imageRefused} omitted={sy.omitted} /><div class="task-dev"><UserBubble pin={`s${i}`} text={sy.text} ts={sy.ts} task={sy.task} images={sy.images} imageRefused={sy.imageRefused} omitted={sy.omitted} /></div></div>
             : <UserBubble key={`s${i}`} pin={`s${i}`} text={sy.text} ts={sy.ts} images={sy.images} steer={sy.id ? { seen: sy.seen } : undefined} display={sy.display} site={sy.site} omitted={sy.omitted} session={s.hash} /> })),
         // The worker's quiet lines (a start a page this run opened asked for, Q17).
         ...(s.notes || []).map((n, i) => ({ pos: n.atStep + 0.5, ts: n.ts, el: <div key={`n${i}`} class="arun-note">{n.text}</div> })),
