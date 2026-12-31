@@ -4003,6 +4003,8 @@ async function openAll(cell) {
 /** How a JSON block is DRAWN, read off the glyphs: a key's computed type, the cell's width, and where every bracket,
  *  key and value starts inside the block, in reading order. Works on the text view and on the tree alike. */
 const jsonGlyphs = (cell) => cell.evaluate((el) => {
+    // The cell scrolls a tall value: read both views from their tops, or one reading is shifted by the other's scroll.
+    for (const s of el.querySelectorAll(".r-outscroll")) s.scrollTop = 0;
     const box = el.getBoundingClientRect(), glyphs = [];
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
