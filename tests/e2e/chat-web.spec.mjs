@@ -9311,3 +9311,31 @@ test("the session menu is in four groups, the rules drawn a pixel tall and passe
     expect(errors).toEqual([]);
     await page.close();
 });
+
+// --- an open menu and a scroll ---
+
+/** Scroll the nearest box at, in or around `sel` that can scroll, and wait for its event and the frames that draw what it did. */
+const scrollBoxOf = (page, sel) => page.locator(sel).first().evaluate((at) => new Promise((done) => {
+    const around = [at, ...at.querySelectorAll("*")];
+    for (let up = at.parentElement; up; up = up.parentElement) around.push(up);
+    const box = around.find((e) => e.scrollHeight > e.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+    box.addEventListener("scroll", () => requestAnimationFrame(() => requestAnimationFrame(() => done(true))), { once: true });
+    box.scrollTop = box.scrollTop > 10 ? box.scrollTop - 10 : box.scrollTop + 10;
+}));
+
+test("another chat's ⋮ menu stays open while the open chat's transcript scrolls, and closes when the session list does", async () => {
+    const { page, errors } = await open({ width: 1100, height: 320 }, `#/s/${encodeURIComponent(WAITING)}`);
+    const menu = page.locator(".chat-row-menu:not(.leaving)");
+    const dots = page.locator(".chat-row-more").nth(1);
+    // The list scrolls to the row first, and that scroll's event passes before the menu opens: it would close it.
+    await dots.scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await dots.click();
+    await expect(menu).toHaveCount(1);
+    await scrollBoxOf(page, ".chat-transcript");
+    await expect(menu).toHaveCount(1);
+    await scrollBoxOf(page, ".chat-row-more");
+    await expect(page.locator(".chat-row-menu")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});

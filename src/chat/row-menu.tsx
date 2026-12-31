@@ -14,7 +14,7 @@ import { truncate } from "../sidebar/format";
 import type { ChatStore } from "./chat-store";
 import { Dialog } from "../sidebar/dialog";
 import { mayCommand } from "./grants";
-import { MenuItem } from "./menu";
+import { closeOnAnchorScroll, MenuItem } from "./menu";
 import { addPin, dropPin, pinned } from "./view-mode";
 import { forgetDraft } from "../sidebar/drafts";
 import { forgetInGroups, GroupPage, GroupRows } from "./session-groups-ui";
@@ -148,13 +148,11 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
         document.addEventListener("pointerdown", onDown);
         window.addEventListener("resize", close);
         // The list scrolling under an open menu would leave it pointing at a different row.
-        // The menu's own scrolling (a long list of groups) is not the list scrolling away from under it.
-        const onScroll = (e: Event) => { if (!menu.current?.contains(e.target as Node)) close(); };
-        document.addEventListener("scroll", onScroll, true);
+        const unscroll = closeOnAnchorScroll(close, () => btn.current, () => menu.current);
         return () => {
             document.removeEventListener("pointerdown", onDown);
             window.removeEventListener("resize", close);
-            document.removeEventListener("scroll", onScroll, true);
+            unscroll();
         };
     }, [!!at]);
     const open = () => {

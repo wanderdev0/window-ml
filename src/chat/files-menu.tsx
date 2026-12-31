@@ -13,7 +13,7 @@ import { parseSessionKey } from "../session/session-host";
 import { IconChevron, IconEye, IconEyeOff, IconFile, IconMore, IconPencil, IconSave, IconTrash } from "../sidebar/icons";
 import { Dialog } from "../sidebar/dialog";
 import { truncate } from "../sidebar/format";
-import { MenuItem, MenuSection } from "./menu";
+import { closeOnAnchorScroll, MenuItem, MenuSection } from "./menu";
 import { IconFolder, IconFolderMove, mountLabel } from "./files-rows";
 import { visibleControlsLine } from "../agent/security";
 import { Name, VisibleText } from "../sidebar/visible-text";
@@ -70,8 +70,9 @@ export async function runFileAction(store: ChatStore, key: SessionKey, entry: Fi
     await store.send({ type: "policy.files", session, op: "add", effect: "hide", source: action.source, scope: "session" });
 }
 
-/** Close an open row menu on a press outside `inside`, on a scroll, or on Escape (which then calls `onEscape`). */
-function useMenuClose(open: boolean, close: () => void, inside: { current: Element | null }[], onEscape?: () => void): void {
+/** Close an open row menu on a press outside `inside` (its sheet first), on a scroll that moves `anchor`, or on Escape
+ *  (which then calls `onEscape`). */
+function useMenuClose(open: boolean, close: () => void, inside: { current: Element | null }[], anchor: () => Element | null | undefined, onEscape?: () => void): void {
     // A layout effect: the menu listens by the time it is on screen, so an Escape that follows at once is not lost.
     useLayoutEffect(() => {
         if (!open) return;
@@ -79,11 +80,11 @@ function useMenuClose(open: boolean, close: () => void, inside: { current: Eleme
         const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); onEscape?.(); } };
         document.addEventListener("pointerdown", onDown);
         document.addEventListener("keydown", onKey);
-        document.addEventListener("scroll", close, true);
+        const unscroll = closeOnAnchorScroll(close, anchor, () => inside[0].current);
         return () => {
             document.removeEventListener("pointerdown", onDown);
             document.removeEventListener("keydown", onKey);
-            document.removeEventListener("scroll", close, true);
+            unscroll();
         };
     }, [open]);
 }
@@ -110,9 +111,9 @@ export const HIDE_EVENT = "onfp-hide";
  * @group chat
  * @gallery none opened by a right click on a selection; drawn in the panel's flow
  */
-export function SelectionMenu({ at, count, onHide, onMove, onDelete, onClose }: { at: { x: number; y: number }; count: number; onHide?: () => void; onMove?: () => void; onDelete?: () => void; onClose: () => void }) {
+export function SelectionMenu({ at, anchor, count, onHide, onMove, onDelete, onClose }: { at: { x: number; y: number }; /** what it was opened on: the row, or its ⋮ */ anchor?: Element | null; count: number; onHide?: () => void; onMove?: () => void; onDelete?: () => void; onClose: () => void }) {
     const menu = useRef<HTMLDivElement>(null);
-    useMenuClose(true, onClose, [menu]);
+    useMenuClose(true, onClose, [menu], () => anchor);
     const pos = { top: at.y, left: at.x };
     useKeptInside(menu, pos);
     const pick = (run: () => void) => () => { onClose(); run(); };
@@ -163,7 +164,7 @@ export function FileRowMenu({ store, sessionKey, entry, label, action, onRename,
     const [open, setOpen] = useState<{ top: number; left: number } | null>(null);
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
-    useMenuClose(!!open, () => setOpen(null), [menu, btn], () => btn.current?.focus());
+    useMenuClose(!!open, () => setOpen(null), [menu, btn], () => btn.current, () => btn.current?.focus());
     useKeptInside(menu, open);
     const pick = (run?: () => void) => (run ? () => { setOpen(null); run(); } : undefined);
     return (
@@ -213,7 +214,7 @@ export function RootMenu({ mount, roots, atTop, onPick }: {
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
     const back = () => btn.current?.focus();
-    useMenuClose(!!open, () => setOpen(null), [menu, btn], back);
+    useMenuClose(!!open, () => setOpen(null), [menu, btn], () => btn.current, back);
     useKeptInside(menu, open);
     const items = () => [...menu.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []];
     useLayoutEffect(() => { if (open) (items().find((i) => i.getAttribute("aria-checked") === "true") ?? items()[0])?.focus({ preventScroll: true }); }, [!!open]);

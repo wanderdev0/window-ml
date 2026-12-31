@@ -9,7 +9,7 @@ import { GROUP_COLOR_NAMES, GROUP_NAME_MAX, MAX_GROUPS, MAX_MEMBERS, cleanName, 
 import type { ChatStore } from "./chat-store";
 import { editGroups, newGroupId, sessionGroups } from "./view-mode";
 import { GROUP_COLOR } from "./tab-tree";
-import { MenuItem } from "./menu";
+import { closeOnAnchorScroll, MenuItem } from "./menu";
 import { Dialog } from "../sidebar/dialog";
 import { IconBack, IconClose, IconCompose, IconMore, IconPlus, IconTab, IconTrash } from "../sidebar/icons";
 import { useDismissAt } from "../sidebar/use-dismiss";
@@ -183,8 +183,8 @@ export function GroupMenuButton({ group }: { group: SessionGroup }) {
         const onDown = (e: Event) => { const t = e.target as Node; if (!menu.current?.contains(t) && !btn.current?.contains(t)) close(); };
         document.addEventListener("pointerdown", onDown);
         window.addEventListener("resize", close);
-        document.addEventListener("scroll", close, true);
-        return () => { document.removeEventListener("pointerdown", onDown); window.removeEventListener("resize", close); document.removeEventListener("scroll", close, true); };
+        const unscroll = closeOnAnchorScroll(close, () => btn.current, () => menu.current);
+        return () => { document.removeEventListener("pointerdown", onDown); window.removeEventListener("resize", close); unscroll(); };
     }, [!!at]);
     const open = () => {
         const r = btn.current?.getBoundingClientRect();

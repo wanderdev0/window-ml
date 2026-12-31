@@ -69,6 +69,22 @@ export function MenuItem({ icon, label, drawn, detail, note, on, radio, sub, off
     );
 }
 
+/**
+ * Close an open menu on a scroll that moves what it was opened on: a scroll of a box holding its anchor, the document
+ * included, leaves the menu pointing at the wrong place. The menu's own scrolling and an unrelated box's (a transcript
+ * growing while a reply streams) leave it open. With no anchor, or one no longer on the page, every scroll but the
+ * menu's own closes it. Returns the listener's removal.
+ */
+export function closeOnAnchorScroll(close: () => void, anchor: () => Element | null | undefined, menu: () => Element | null): () => void {
+    const onScroll = (e: Event) => {
+        const box = e.target as Node, at = anchor();
+        if (menu()?.contains(box) || (at?.isConnected && !box.contains(at))) return;
+        close();
+    };
+    document.addEventListener("scroll", onScroll, true);
+    return () => document.removeEventListener("scroll", onScroll, true);
+}
+
 // state: ui
 /** Which group's flyout is open, by its label; null for none. One signal for every group is what makes "only one at a
  *  time" true without the groups knowing about each other. */
