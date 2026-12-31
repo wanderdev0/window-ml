@@ -191,7 +191,7 @@ it must report its own measured eval time, or the span is the tool plus the netw
 
 **`totals.subcallTokens` counts a delegated sub-call once** (2026-12-27, no version bump: the fields and their meaning
 are unchanged, the value was wrong). A step's `subUsage` is the run's tally so far, so the total is the latest tally,
-added to an earlier one only where the tally started again (`subTallies`, `export-json.ts`). `totals.subcallTokens` in a
+added to an earlier one only where the tally started again (`subTallies`, `sub-tallies.ts`). `totals.subcallTokens` in a
 JSON export made before this change is the sum of cumulative tallies and is too high for a run with more than one step
 after a delegated call; so are the sub-call rows of `totals.byModel`. A tally that started again, lists no single calls
 (`calls_`) and is already higher in every count at its first record is read as the earlier one gone on, so the earlier
