@@ -39,6 +39,7 @@ const T = "2026-06-30T12:00:00Z";
 const BEFORE = "2026-06-30T11:59:59Z";
 const AFTER = "2026-06-30T12:00:01Z";
 const NO_NOW = "not allowed in a policy: the call has no field 'now'";
+const NO_TIME = "not allowed in a policy: this policy is given no time";;
 const COERCES = "not allowed in a policy: < between a string and a number coerces";
 const FACTS = { host: "a.com" };
 const EFFECTS = ["allow", "deny", "ask"];
@@ -320,12 +321,9 @@ test("row 6: no stored row, fact, extra argument, page or import sets the instan
     assert.deepEqual(evalPolicy(`(c) => Date.now() >= Date.parse("${T}")`, FACTS, "allow", { now: AFTER }), { decision: "allow", readNow: true });
     assert.deepEqual(evalPolicy(`(c) => new Date() >= new Date("${T}")`, FACTS, "allow", { now: AFTER }), { decision: "allow", readNow: true });
     assert.deepEqual(evalPolicy("(c) => Date.now() < 1", FACTS, "allow", { now: BEFORE }), { decision: undefined, readNow: true });
-    // With no instant, every clock read is broken and marks no clock read.
+    // With no instant, every clock read is broken with the one reason and marks no clock read.
     for (const effect of EFFECTS) for (const src of ["(c) => Date.now() < 1", "(c) => new Date() < new Date(1)"]) {
-        const d = evalPolicy(src, FACTS, effect, {});
-        assert.equal(d.decision, undefined);
-        assert.equal(d.readNow, undefined);
-        assert.equal(typeof d.broken, "string");
+        assert.deepEqual(evalPolicy(src, FACTS, effect, {}), { decision: undefined, broken: NO_TIME }, `${effect}: ${src}`);
     }
     // An imported row's stray fields are dropped by the import; only its source (and the clock) survives.
     const up = upgradeSettings(parseSettings({ format: "wml-settings", v: 1, created: "x", apiKeyIncluded: false, sync: {}, local: { ml_policies_global: [
