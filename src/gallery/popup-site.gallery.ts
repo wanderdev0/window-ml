@@ -527,7 +527,7 @@ function requestItem(p: SiteMockProps, r: Request, i: number): string {
     const deny = tipped("Deny", DENY_TIP, `data-req="${i}" data-wait="deny"`);
     const buttons = r.kind === "selfApprove" ? `<button class="pm-btn" data-req="${i}" data-wait="review">Review…</button>`
         : allowed ? `<button class="pm-btn" data-req="${i}" data-wait="agents">Let it start agents</button>${deny}`
-        : `${tipped("Allow this session", "Allowed until the browser restarts", `data-req="${i}" data-wait="session"`)}<button class="pm-btn" data-req="${i}" data-wait="always">Always allow</button>${deny}`;
+        : `<button class="pm-btn" data-req="${i}" data-wait="session">Allow until browser restarts</button><button class="pm-btn" data-req="${i}" data-wait="always">Always allow</button>${deny}`;
     return `<div class="wt-item"><div class="wt-line"><b class="pm-k">${esc(r.origin)}</b> ${line}</div>${says(r.reason)}
     ${r.kind === "access" && r.agents && !allowed ? `<label class="wt-check"><input type="checkbox" data-wait-agents="${i}"><span>Let it start agents too. Each start asks you.</span></label>` : ""}
     <div class="wt-actions">${buttons}</div>

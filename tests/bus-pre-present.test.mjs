@@ -37,7 +37,7 @@ test("a chat started before present reaches the isolated world after the handsha
     await settle();
     emitDebug(chat("early"));
     enterAgentRun();
-    try { emitDebug(chatResult("subcall")); } finally { exitAgentRun(); }
+    try { emitDebug(chat("subcall")); emitDebug(chatResult("subcall")); } finally { exitAgentRun(); }
     await settle();
     assert.deepEqual(received, [], "an event went out before the shell said present");
 

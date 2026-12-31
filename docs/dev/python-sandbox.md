@@ -309,6 +309,8 @@ worker drives with `autoApprovePython` on:
    argument that can write is not listed at all (`UNLISTED` in make-corpus-count.py): `ndarray.any`, `max`, `sum` and
    `mean` are out of the listed kinds, as `round` is, because a checker on a C method does not survive a `*` or `**`
    call, which reaches the gate as the bound builtin rather than the descriptor its tables key on. These calls ask. `tests/python-dialect-out-args.test.mjs` enumerates both.
+   A dtype text may name a zone as a fixed offset or an `Area/Name` text, with a further `/Name` only where the zone data has one; any other asks (`python-dialect-zone.ts`).
+   `EST` and `Japan` ask; write `America/New_York` or `+09:00`.
    **A builtin that calls its argument takes only the cell's own functions and a fixed list; a refused builtin asks at
    the name** (`python-dialect-callers.ts`). It covers `map`, `filter`, `sorted`, `min`, `max`
    and `list.sort` (`DIALECT_CALLERS`), the pandas methods that call an argument (`DIALECT_PANDAS_CALLERS`, classes
@@ -639,6 +641,16 @@ ROOT C ([`docs/spec/PYTHON_DIALECT.md`](../spec/PYTHON_DIALECT.md), "The namespa
   Pyodide's parser overflows the JS stack first, which is fatal. Measured with `compile("obj" + ".a" * N + "()")`: a
   Chromium worker compiles N = 3,000 and dies at 10,000 (2026-11-18); Node under the test harness also compiles 3,000
   and dies at 30,000, while an import through `importlib` in Node dies near 2,000-3,000 (deeper stack per level).
+- **Differs from CPython: how deep a value may nest.** The dialect does no depth check. A value nested a few thousand
+  levels deep ends the interpreter when it is compared, printed, sorted or dropped, and the cell gets the restart
+  sentence. In the browser's worker, single samples: `repr` of a list built by `x = [x]` answers at 5,000 and dies at
+  6,000; `==` of nested dicts answers at 3,000 and dies at 4,000; an approved cell's `json.loads` of nested lists or
+  objects answers at 4,000 and dies at 5,000. In Node on the fork core, the lowest depth that ended it: 4,375 for `repr`
+  of a list, 3,750 for `==` of lists and 3,125 of dicts, 5,500 for `del` of a list, and 3,000 for `del` of a dict inside
+  the dialect (2,875 approved). Stock Pyodide 314.0.3 ends at the same depths, tried in Node at 2,000, 4,000 and 7,000
+  levels; neither raises `RecursionError`. An approved cell that parses a deeply nested JSON text ends the interpreter, as
+  stock Pyodide does. Native CPython 3.14 (so Jupyter) is fine with `repr` and `==` at 10,000 levels and raises
+  `RecursionError` at 100,000. Freeing such a value in a later cell was not measured. Row: `tests/e2e/python-kernel-death.spec.mjs`.
 - **The state registry:** `python.run-namespace` (`defineState`, offscreen, audience `model`); its `read` is the last
   cell's scope manifest (`bench.vars`: names and type names).
 - **Deleting reaches every worker holding the run's dict** (`runPrincipals` in `offscreen.ts`; the unreachable shared
@@ -770,6 +782,13 @@ flags moved the failure to `NameError: pa`. Measured in Node, loading it at star
 (3.1 s → 4.7 s); the pre-warm absorbs most of that, and pandas behaves the same in every run (its `str` columns
 are pyarrow-backed from the first).
 
+The start-up packages load one `loadPackage` call each, dependencies first (`loadInOrder`, python-env.ts), under a hash
+seed drawn at each start (`drawHashSeed`). One call for the whole set installs them at the same time, and where each
+library lands in memory then differs from start to start; a saved image needs the same layout twice
+(docs/spec/PYTHON_SNAPSHOT.md, Conditions 9 and 10). Load a package anywhere before the lockdown through `loadInOrder`. A
+wheel that fails is reported by Pyodide and the rest still load, as before; a missing dependency is tried again by each
+package that needs it.
+
 `PyPackage.prepare` runs once, before the lockdown, right after the start-up packages load (`PY_STARTUP_PREPARE`, in
 `getPyodide`, then `lockdownReadonly`). pyarrow needs it: its `unix_timezones` dependency does `import js` at import time, and a locked-down
 run has no `js` — while its prelude's `import pandas` imports pyarrow. Importing it first, where `js` exists, puts
@@ -804,6 +823,22 @@ transport, on the server's per-call suspension. Two rules the wiring must keep: 
 reach it through the factory's closure, so a JsProxy there would be one in the namespace), and `codec` holds the
 harness's references captured before any cell ran, never the importable `json`/`base64`, which a cell may patch.
 Tested under real CPython against a fake transport: `tests/ml-facade.test.mjs`.
+
+## A traceback past the model's cap (`py-traceback.ts`)
+
+The model reads at most the output cap (2,000 by default) of a cell's traceback. Past it, library frames are left out
+first, each run of them as `[… N characters of library frames left out …]` (a run shorter than that note stays), then the error's own message keeps its head
+and end, and only then the whole text does. The panel has the whole text up to `UI_OUT_CAP`, and its head and tail
+beyond.
+
+**"The cell's own file" is the name the harness gave the cell, `<python_exec>`, compared exactly.** A frame of code the
+cell made with `exec` or `compile` under another name is a library frame here. Which pieces are frames comes from the
+traceback's frame records in the worker (`errorPieces`: lengths and kinds), never from reading the text; the host checks
+that they cover the text and otherwise keeps head and end. Registered values are masked after the tool, so the cut works
+on the raw text with the scrub's spans (`RawCut.spans`): lengths are the masked ones and no value is divided.
+
+Jupyter and VS Code show the whole traceback. Ours differs only where the model's budget cuts, and then keeps the parts
+a reader of a notebook looks at first.
 
 ## The outside mark (`py-mark.ts`)
 
