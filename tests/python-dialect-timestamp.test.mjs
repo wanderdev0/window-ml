@@ -247,6 +247,29 @@ test("the goal cell runs inside and prints what plain Python prints", { timeout:
     assert.deepStrictEqual([r.refused, r.error, r.out], ["", "", PLAIN[GOAL("UTC")]]);
 });
 test("the goal cell with US/Pacific", { skip: "waiting: tzdata is not shipped (#3039)" }, () => {});
+test("no zone text makes an inside cell open a file outside the library folder, or reach the network", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const opened = [], fetched = [];
+    const open = py.FS.open, fetch = globalThis.fetch;
+    py.FS.open = function (p, ...rest) { opened.push(typeof p === "string" ? p : py.FS.getPath(p)); return open.call(this, p, ...rest); };
+    globalThis.fetch = (...a) => { fetched.push(String(a[0])); return Promise.reject(new Error("no network")); };
+    try {
+        // The library is its folder and the archive every import looks for first.
+        const outside = () => opened.splice(0).filter((p) => !p.startsWith("/lib/python3.14/") && p !== "/lib/python314.zip");
+        // The recorder sees an open: an approved cell's own.
+        const ns = await fresh("");
+        await cell(ns, "open('/tmp/seen', 'w').close()", false);
+        assert.deepStrictEqual(outside(), ["/tmp/seen"]);
+        const zones = ["UTC", "US/Pacific", "Europe/Berlin", "America/Indiana/Knox", "+05:30", "Area/Nowhere", "tmp/seen", "/tmp/seen", "../tmp/seen", "dateutil//tmp/seen", "pytz/UTC", "EST"];
+        for (const z of zones) for (const code of [`pd.Timestamp("2026-12-24 23:59", tz=${JSON.stringify(z)})`, `pd.Timestamp("2026-12-24T23:59Z").tz_convert(${JSON.stringify(z)})`]) {
+            const r = await cell(await fresh(""), `import pandas as pd\nprint(${code})`);
+            // Formatting any error, of a zone or not, makes `traceback` look in the working directory for its source.
+            const formatting = r.error ? ["/home/pyodide", "/home/pyodide/<unknown>"] : [];
+            assert.deepStrictEqual(outside().filter((p) => !formatting.includes(p)), [], code);
+        }
+        assert.deepStrictEqual(fetched, []);
+    } finally { py.FS.open = open; globalThis.fetch = fetch; }
+});
 
 // --- every admitted name ---
 
