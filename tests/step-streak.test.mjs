@@ -87,12 +87,12 @@ test("the facts are the failures and the time — `exec × 8` alone is the same 
         turn(2, "exec", { result: "Error: no active agent run", toolMs: 500 }),
         turn(3, "exec", { result: "Denied", toolMs: 500 }),
     ]);
-    assert.deepEqual(streakFacts(s), { failed: 2, ms: 2000, calls: 3, pending: false });
+    assert.deepEqual(streakFacts(s), { failed: 2, stopped: 0, ms: 2000, calls: 3, pending: false });
 });
 
 test("a time is claimed only when something reported one", () => {
     const [s] = foldStreaks([turn(1, "exec"), turn(2, "exec"), turn(3, "exec")]);
-    assert.deepEqual(streakFacts(s), { failed: 0, ms: null, calls: 3, pending: false });
+    assert.deepEqual(streakFacts(s), { failed: 0, stopped: 0, ms: null, calls: 3, pending: false });
 });
 
 // --- a jump must be able to reach a step inside a folded one ---

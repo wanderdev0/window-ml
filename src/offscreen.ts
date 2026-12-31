@@ -75,7 +75,7 @@ import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "./python/py-mark";
 import { nsResetLine } from "./python/ns-reset";
 import { makeHideRule } from "./session/files-hide-rule";
 import type { HideEntry } from "./files-hide";
-import { askSiteOf } from "./ask-site";
+import { sentSiteOf } from "./ask-values";
 
 // The value store, reached here rather than in the worker: stored bytes are TRANSFERRED to the worker (no copy), and the
 // one copy is the worker's, into Pyodide's memory. A returned frame's IPC comes back the same way and is written here,
@@ -214,7 +214,7 @@ async function storeReturnedTable(r: PyResult & { ipc?: ArrayBuffer }, budget: u
 // `bootMs`/`runMs` come from the WORKER, which is the executor — anything measured downstream of it is
 // measuring the message bus as well. See python-worker.ts.
 type PyEnv = { python: string; pyodide: string; packages: { name: string; version?: string }[] };
-type PyResult = { edits?: CellEdits; stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string; repr?: string }[] }; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
+type PyResult = { edits?: CellEdits; names?: import("./python/name-record").NameRecord; stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string; repr?: string }[] }; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
     /** This document's word, never the worker's: the inside try was refused by the outside mark (py-mark.ts). */
     marked?: true;
     /** This document's word, never the worker's: this cell's post set the outside mark. */
@@ -655,7 +655,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
             const entry = own(e.data.id, "ml-call");
             const wire = entry?.wire;
             const { seq, call, args, site } = e.data.mlCall as { seq: number; call: string; args: unknown[]; site?: unknown };
-            const placed = askSiteOf(site);   // display only: a bad one is dropped here, and the worker checks it again
+            const placed = sentSiteOf(site);   // display only: a bad one is dropped here, and the worker checks it again
             if (!wire || wireByClient.get(wire.client)?.sandbox !== "py") {
                 w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Refused", message: "this cell has no ml wire" } } } });
                 return;
@@ -880,7 +880,9 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
     return new Promise((settle) => {
         // Every way the cell ends (its result, a kill, a refused post) closes its edit scope first, so its rows go
         // with it; the edits ride on the result.
-        const resolve = (r: PyResult): void => {
+        // Which names the cell set (`names`, name-record.ts) goes no further than this document: nobody keeps it yet, and no
+        // page, model, step or export may be handed it.
+        const resolve = ({ names: _names, ...r }: PyResult): void => {
             const scope = own.scope;
             if (scope === undefined) { settle(r); return; }
             void endCellEdits(principal, scope).then((e) => settle(e ? { ...r, edits: e } : r), () => settle(r));

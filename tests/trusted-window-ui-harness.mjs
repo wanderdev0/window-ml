@@ -6,20 +6,13 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, openSettings } = require("./sidebar-helpers");
-const jsdomUtils = require("jsdom/lib/generated/idl/utils.js");
+const { agentStart, agentStep, agentResult, openSettings, untilUnheld, fire } = require("./sidebar-helpers");
 
 /** How long one row may take. */
 export const T = { timeout: 30000 };
 /** The words of a refusal, as the worker sends them. */
 export const REFUSED = "Not taken: the agent was typing or clicking in this tab. Answer again.";
-/** Dispatch `ev` on `el` as the browser dispatches a person's input (`isTrusted`), which jsdom's own dispatch never is. */
-export function fire(el, ev) {
-    const e = jsdomUtils.implForWrapper(ev);
-    e.isTrusted = true;
-    jsdomUtils.implForWrapper(el)._dispatch(e);
-    return ev;
-}
+export { fire };
 /** A person's mouse or pointer event on `el`. */
 export const mouse = (win, el, type, detail = 1) => fire(el, new win.MouseEvent(type, { bubbles: true, cancelable: true, detail }));
 /** A person's key going down on `el`. */
@@ -103,6 +96,7 @@ export async function gated({ card, step = {}, ...opts }) {
     await u.w.dispatch(agentStep("g1", 1, { ...STEP, ...step }));
     await u.w.flush();
     if (!card) { await u.row(); await u.w.flush(); }
+    await untilUnheld(u.doc);
     return u;
 }
 /** The facts of a shell call an ask is about. */
@@ -122,6 +116,7 @@ export async function nested({ card, ask = {} }) {
     await u.w.dispatch(agentStep("n1", 1, { seq: 1, tool: "exec", arguments: { js: "x" }, pending: true, asks: [shAsk(ask)] }));
     await u.w.flush();
     if (!card) { await u.row(); await u.w.flush(); const head = u.$(".astep.tool .astep-head"); if (head && !u.$(".astep-approve.ask")) { head.click(); await u.w.flush(); } }
+    await untilUnheld(u.doc);
     return u;
 }
 /** A world with a detached task's ask on the deck under a finished run. */

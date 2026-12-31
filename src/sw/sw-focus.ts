@@ -6,6 +6,18 @@ import type { CurrentFocus, CurrentSnapshot } from "../agent/current-context";
 import { getConfig } from "./sw-llm";
 import { tabCovered } from "./sw-privacy";
 
+/**
+ * A tab's address. The browser withholds the address of an extension page (the chat page), so such a tab is looked up
+ * among this extension's own open pages; "" when it is none of them.
+ * @throws when the browser does not list them, so the tab may be the chat page or not
+ */
+async function tabUrl(t: chrome.tabs.Tab): Promise<string> {
+    const url = t.url || t.pendingUrl;
+    if (url) return url;
+    const own = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.TAB] });
+    return own.find((c) => c.tabId === t.id)?.documentUrl ?? "";
+}
+
 /** The browser's focus right now. Never rejects: a browser that will not say is "nothing to report". */
 export async function readFocus(): Promise<FocusSnapshot | null> {
     try {
@@ -21,7 +33,7 @@ export async function readFocus(): Promise<FocusSnapshot | null> {
         return {
             browserFocused: true,
             at,
-            ...(t?.id != null ? { tab: { tabId: t.id, url: t.url || t.pendingUrl || "", title: t.title || "", incognito: !!w.incognito } } : {}),
+            ...(t?.id != null ? { tab: { tabId: t.id, url: await tabUrl(t), title: t.title || "", incognito: !!w.incognito } } : {}),
         };
     } catch { return null; }
 }

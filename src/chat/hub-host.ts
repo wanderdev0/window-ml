@@ -15,7 +15,8 @@
 // the host reopens the connection itself (backing off 1, 2, 5, 10, then 30 s; `reconnect()` skips the wait when the
 // page knows the device just woke), moves every open subscription onto the new one, and resumes each session stream
 // from the last position its reader saw. Runtimes known before the drop stay listed, offline, until presence says
-// otherwise, so a list does not empty and refill on every blip.
+// otherwise, so a list does not empty and refill on every blip. A command given meanwhile starts the reconnect and
+// waits for it (`send`), for at most ten seconds.
 //
 // A runtime is listed once `runtime.info` has answered, because listing one with a guessed contract version would be
 // inventing a fact about it. The cost: a runtime ASLEEP when this client connects is not listed until it wakes. The
@@ -172,6 +173,13 @@ const MAX_HELD = 4096;
 /** Reconnect backoff: quick for a blip, capped so a hub down for the night is retried twice a minute. */
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
 
+/** The longest a command waits for the connection to come back before it is refused. */
+const COMMAND_WAIT_MS = 10_000;
+
+/** How long after a connection opens a runtime may still be named: the hub sends its presence right after the welcome,
+ *  with nothing that marks its end, and each name is known only once its chain has been verified. */
+const PRESENCE_WAIT_MS = 2_000;
+
 /** Something that follows the connection: re-subscribed on each new one. */
 interface Follower { attach(conn: HubConnection): void }
 
@@ -193,6 +201,10 @@ export class HubHost implements SessionHost {
     private retry: ReturnType<typeof setTimeout> | null = null;
     private connecting = false;
     private closed = false;
+    /** runs for `PRESENCE_WAIT_MS` after a connection opens: a runtime not named yet may still be */
+    private naming: ReturnType<typeof setTimeout> | null = null;
+    /** commands waiting for the connection, each asked again on every change; `failed` ends the wait */
+    private readonly waiters = new Set<(failed: boolean) => void>();
 
     /** A host over one connection that is already open. When it closes, the host is offline for good. */
     constructor(
@@ -237,6 +249,8 @@ export class HubHost implements SessionHost {
         this.retry = null;
         this.conn?.close();
         this.conn = null;
+        this.endNaming();
+        this.wake(true);
         // Leaving the account, which is the one event that makes this another account's answer. A blip deliberately
         // does not clear it: see `accountRevoker`.
         accountRevoker.value = "unknown";
@@ -262,7 +276,9 @@ export class HubHost implements SessionHost {
 
     /** Offline; and, with an opener, the next attempt scheduled. */
     private lost(reason: string): void {
+        this.endNaming();
         if (this.closed) return;
+        this.wake(true);
         if (!this.openConn) { this.setStatus({ state: "offline", reason }); return; }
         const wait = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)];
         this.attempt++;
@@ -273,6 +289,7 @@ export class HubHost implements SessionHost {
     /** Make `conn` the connection: follow its presence, move every subscription onto it, and hear when it ends. */
     private bind(conn: HubConnection): void {
         this.conn = conn;
+        if (this.openConn) this.naming = setTimeout(() => { this.naming = null; this.wake(false); }, PRESENCE_WAIT_MS);
         this.scopes = conn.ownScopes();
         conn.onPeers((peers) => {
             if (this.conn !== conn) return;
@@ -286,6 +303,7 @@ export class HubHost implements SessionHost {
             for (const p of this.peers) if (p.online && !this.asking.has(p.id)) void this.describe(p.id);
             this.announceRuntimes();
             for (const l of this.peerListeners) l(this.peers);
+            this.wake(false);
         });
         // The account's revocation record, as this welcome answered it: already verified against the account root, so
         // what the inbox reads is never the hub's unchecked word (`readRevoker`). Written here rather than polled
@@ -418,9 +436,55 @@ export class HubHost implements SessionHost {
         adapter.ringFromRuntime({ epoch: r.data.epoch, from: r.data.from + r.data.events.length, truncated: r.data.truncated });
     }
 
-    send<C extends Command>(command: C, opts?: SendOptions): Promise<CommandResult<C["type"]>> {
-        if (!this.conn) return Promise.resolve({ ok: false, error: { code: "unavailable", message: "not connected to the hub" } });
+    /**
+     * Send a command, waiting for a connection that is coming back instead of refusing at once: a reconnect that only
+     * waits for its timer starts now, and the command is sent once, when the runtime it names is there. One already
+     * sent when the connection dropped is answered by that connection and never sent again, since it may have run.
+     */
+    async send<C extends Command>(command: C, opts?: SendOptions): Promise<CommandResult<C["type"]>> {
+        const runtime = "runtime" in command ? command.runtime : command.session.runtime;
+        if (!this.settled(runtime)) {
+            if (!opts?.signal?.aborted) await this.untilSettled(runtime, opts?.signal);
+            if (opts?.signal?.aborted) return { ok: false, error: { code: "aborted", message: "cancelled before it was sent" } };
+        }
+        if (!this.conn) return { ok: false, error: { code: "unavailable", message: "not connected to the hub" } };
+        // Known from before the drop and not named since: offline, where the connection alone would say "no such runtime".
+        const known = this.conn.peer(runtime) ? undefined : this.peers.find((p) => p.id === runtime);
+        if (known) return { ok: false, error: { code: "unavailable", message: `${known.name} is not connected` } };
         return this.conn.send(command, opts);
+    }
+
+    /** Whether waiting would change nothing for a command to `runtime`: it is named, or it is not going to be. */
+    private settled(runtime: RuntimeId): boolean {
+        if (this.closed || !this.openConn) return true;
+        return !!this.conn && (!this.naming || !!this.conn.peer(runtime));
+    }
+
+    /** Wait until a command to `runtime` can be answered, the attempt fails, the signal fires, or the time is up. */
+    private untilSettled(runtime: RuntimeId, signal?: AbortSignal): Promise<void> {
+        return new Promise((resolve) => {
+            const done = (): void => {
+                clearTimeout(timer);
+                this.waiters.delete(ask);
+                signal?.removeEventListener("abort", done);
+                resolve();
+            };
+            const ask = (failed: boolean): void => { if (failed || this.settled(runtime)) done(); };
+            const timer = setTimeout(done, COMMAND_WAIT_MS);
+            this.waiters.add(ask);
+            signal?.addEventListener("abort", done, { once: true });
+            this.reconnect();
+        });
+    }
+
+    /** Ask every waiting command again, or with `failed` end its wait. */
+    private wake(failed: boolean): void {
+        for (const ask of [...this.waiters]) ask(failed);
+    }
+
+    private endNaming(): void {
+        if (this.naming) clearTimeout(this.naming);
+        this.naming = null;
     }
 
     /** Ask a runtime what it is. Bounded by one outstanding request per runtime, and retried on the next presence. */

@@ -10,6 +10,7 @@
 // Includes a tiny dependency-free store-method ZIP writer (PNGs are already
 // deflated). Extracted from app.tsx.
 import { crc32 } from "../../crc32";
+import { imageRefusedNote } from "../../raster";
 import { previewSize } from "../../table/table-preview";
 import { NOTICE_HEADINGS } from "../transcript/notice-line";
 import { pythonResumeText } from "../../python/ns-reset";
@@ -24,16 +25,17 @@ import { answeredByPolicy, taskAskLine, taskAskLook } from "../../task-asks";
 import type { HeldTaskAsk } from "../../task-asks";
 import { noTabResumeText } from "../../contract/contract-debug";
 import type { Session, AgentStep } from "../store";
-import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate } from "../format";
+import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED } from "../format";
 import { promptLine, type PromptDisplay } from "../../contract/contract-run";
 import { sentAsIsNames } from "../transcript/turn-scan";
 import { fileSummary } from "../../attached-files";
 import { splitAnswer, hasTokens, resolveTokenStep } from "../../pointers/answer-tokens";
-import { findViewRecord, viewNotInSession } from "../../view/view-embed";
+import { findViewRecord, ownViews, viewNotInSession } from "../../view/view-embed";
 import { runStats, fmtTokPerSec } from "../../contract/contract-chat";
 import { fmtDur, timedText } from "../timestamps";
 import { BUILD_INFO } from "../../build-info.gen";
 import { deletedLine, slotDeleted } from "../../session/deleted-slot";
+import { OMITTED_NOTE } from "../../session/fit-event";
 import type { SessionAttachments } from "../../session/session-host";
 
 // A rough token estimate for a string — the ubiquitous ~4-chars/token heuristic (good enough to gauge how much
@@ -56,6 +58,7 @@ import { putSubject } from "../../shell/sh-put";
 import { shownText } from "../../python/pkg-card";
 import { settingValueLines } from "../../setting-text";
 import { templateSources } from "../code/code-templates";
+import { pauseValuesOf } from "../pause-values";
 import { asMarkdown, codeSpan, fence, mdLine, plainLine, spansOf, standsInSentence, withoutTags, type Markdown, type Text } from "./export-text";
 
 type Sidecar = { name: string; bytes: Uint8Array };
@@ -108,17 +111,18 @@ const citedMath = (raw: string): string | null => (READ_FIRST.test(raw) ? null :
 // disclosure keeps the model's LITERAL answer (links unresolved) recoverable. No tokens → just the prose.
 function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel = "Answer", atStep = s.answers?.at(-1)?.atStep): void {
     const isAlias = (name: string): boolean => (s.steps || []).some((st: AgentStep) => st.tool === name && !!st.token);
-    if (!text || !hasTokens(text, isAlias)) { d.prose(answerWords(text || "(no answer)"), muted, `${rawLabel} · ${RAW_MODEL}`); return; }
+    const runHash = s.hash.slice(s.hash.lastIndexOf(":") + 1), isView = ownViews(s.steps || [], runHash, atStep);
+    if (!text || !hasTokens(text, isAlias, isView)) { d.prose(answerWords(text || "(no answer)"), muted, `${rawLabel} · ${RAW_MODEL}`); return; }
     // Accumulate prose + INLINE (short-scalar / latex) citations into a running paragraph; FLUSH it before a
     // BLOCK citation (a table/image/code) so blocks stand alone while inline values flow in the sentence.
     let buf = "";
     const flush = () => { if (buf.trim()) d.prose(answerWords(buf)); buf = ""; };
-    for (const seg of splitAnswer(text, isAlias)) {
+    for (const seg of splitAnswer(text, isAlias, undefined, isView)) {
         if (seg.kind === "prose") { buf += seg.text; continue; }
         // A bare `@view:` embed exports as the output its record names, as a `| view:` embed does (a view is not drawn
         // here); an id no step of this run minted is said so. A name means the latest view so
         // named by the step the answer arrived at, as it does live.
-        const viewOut = seg.bare ? findViewRecord(s.steps || [], s.hash.slice(s.hash.lastIndexOf(":") + 1), seg.view ?? "", atStep)?.handle.match(/^@tool:(\S+)$/)?.[1] : undefined;
+        const viewOut = seg.bare ? findViewRecord(s.steps || [], runHash, seg.view ?? "", atStep)?.handle.match(/^@tool:(\S+)$/)?.[1] : undefined;
         if (seg.bare && !viewOut) { buf += ` ⟨${viewNotInSession(seg.view ?? "")}⟩ `; continue; }
         const step = resolveTokenStep(viewOut ?? seg.id, s.steps || []) as AgentStep | null;
         if (!step) { buf += ` ⟨unresolved @tool:${viewOut ?? seg.id}⟩ `; continue; }
@@ -162,7 +166,7 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
 // ResultBlock so the export carries the same deliverable. Only when the finalized answer set has a @tool output.
 function writeResult(s: Session, d: Sink): void {
     const isAlias = (name: string): boolean => (s.steps || []).some((st: AgentStep) => st.tool === name && !!st.token);
-    if (!s.answer || !hasTokens(s.answer, isAlias)) return;
+    if (!s.answer || !hasTokens(s.answer, isAlias, ownViews(s.steps || [], s.hash.slice(s.hash.lastIndexOf(":") + 1), s.answers?.at(-1)?.atStep))) return;
     d.head("Result");
     writeAnswer(s.answer, s, d, false, "Result");
 }
@@ -435,7 +439,7 @@ function writeAgent(s: Session, d: Sink): void {
     // before the next turn's prompt at the same step). The LAST answer is the final one (Answer/Stopped).
     const answers = s.answers || [];
     const inter = [
-        ...(s.says || []).map((x, j) => ({ pos: x.atStep || 0, ts: x.ts, say: x.text, sayImages: x.images, sayDisplay: x.display, sayIdx: j, sayTask: x.task, sayNotice: x.notice })),
+        ...(s.says || []).map((x, j) => ({ pos: x.atStep || 0, ts: x.ts, say: x.text, sayImages: x.images, sayImageRefused: x.imageRefused, sayDisplay: x.display, sayIdx: j, sayTask: x.task, sayNotice: x.notice })),
         ...answers.map((a, i) => ({ pos: a.atStep || 0, ts: a.ts, answer: a, last: i === answers.length - 1 })),
         // The session picked up again on ANOTHER page, drawn as the same seam the sidebar draws. Positioned at the
         // newest step that had already happened when it did, so the timestamp tie-break puts it after that turn's
@@ -463,7 +467,12 @@ function writeAgent(s: Session, d: Sink): void {
         // "User Asked" (not "you") — the export is shared with the DevTools panel; "you" is HUD-only.
         if ("say" in x) {
             // A detached call's result: what the model read, under the task's name, never as the person's words.
-            if (x.sayTask) { d.head(`Task ${x.sayTask} Result`); d.code(x.say || ""); return; }
+            if (x.sayTask) {
+                d.head(`Task ${x.sayTask} Result`); d.code(x.say || "");
+                (x.sayImages || []).forEach((img) => d.image(img, `say-${x.sayIdx}-task-img`, `image from task ${x.sayTask}`));
+                if (x.sayImageRefused) d.note(imageRefusedNote(x.sayImageRefused));
+                return;
+            }
             // A line the worker said to the model: what the model read, under its source's heading; a source this build does
             // not know has no heading, and its text is still never markup.
             if (x.sayNotice !== undefined) { const h = Object.hasOwn(NOTICE_HEADINGS, x.sayNotice) ? NOTICE_HEADINGS[x.sayNotice] : undefined; if (h) d.head(h); d.code(x.say || ""); return; }
@@ -518,9 +527,15 @@ function writeAgent(s: Session, d: Sink): void {
         const said = typeof st.arguments?.[CALL_TITLE] === "string" ? String(st.arguments[CALL_TITLE]).trim() : "";
         d.head(`Step ${st.step} · ${st.tool || "?"}${said ? ` — “${said}”` : ""}`);
         if (st.approval) d.note(approvalNote(st.approval));
+        // What a script took from earlier ones is not in its text: each name, and the step that had last written it.
+        if (st.usesNames?.length) d.note(["names from earlier steps: ", ...st.usesNames.flatMap((u, i) => {
+            const by = u.step == null ? undefined : (s.steps || []).find((x) => x.seq === u.step);
+            return [i ? ", " : "", { code: u.name }, by ? ` (step ${by.step})` : ""];
+        })]);
         // Each nested ask: what was asked while the step ran, how it was answered, and the facts it was judged on.
         for (const a of exportedAsks(st.asks ?? [])) {
             d.note(askNote(a, refusalOfAsk(st.shRefused, a.id)));
+            writeAskValues(a, d);
             // Once an allowed call ran, what it reported: the same lines as the card under the step.
             for (const l of askOutcomeLines(a)) d.note(`${l.label}: ${l.value}`);
             d.details(`Asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(a.facts, null, 2), "json"));
@@ -689,11 +704,16 @@ function writeAgent(s: Session, d: Sink): void {
             if (lk.prompt) d.details("prompt sent", () => d.code(lk.prompt as string));
             if (lk.output) d.code(lk.output);
         }
-        if (st.result != null && st.result !== "") d.block("Out", st.result);
+        if (st.stoppedMidCall) {
+            // What the person saw it print, apart from what the model read (the raw block).
+            if (st.streamOutput) d.block(STOPPED_CALL_PRINTED, st.streamOutput);
+            d.note(STOPPED_CALL_NOTE);
+            if (st.result) d.details("Out · raw (as the model saw it)", () => d.block("", st.modelResult ?? st.result!));
+        } else if (st.result != null && st.result !== "") d.block("Out", st.result);
         else if (st.elements != null) d.inline("Out", `${st.elements} element(s)`);
         // The AGENTS raw-view rule: when the model was fed MORE than the clean Out (an appended `@tool:<id>`
         // token line), the exact text it saw must stay recoverable — a collapsed disclosure beside the clean Out.
-        if (st.modelResult && st.modelResult !== st.result) d.details("Out · raw (as the model saw it)", () => d.block("", st.modelResult!));
+        if (!st.stoppedMidCall && st.modelResult && st.modelResult !== st.result) d.details("Out · raw (as the model saw it)", () => d.block("", st.modelResult!));
         stepEditsBlock(st, d);
         // The result above is the line the RESUME gave the model, not the tool's: said beside it, with the calls that never started.
         if (st.resumeResult) d.note(RESUME_RESULT_NOTE);
@@ -732,6 +752,13 @@ function writeAgent(s: Session, d: Sink): void {
     if (unplaced.length) { d.head("Task asks at steps not in this export"); drawTaskAsks(unplaced); }
 }
 
+/** What the cell reported of its variables at an ask's call, as one line of code spans under its own label, so a reader
+ *  takes it for neither a fact nor something the model saw; nothing for an ask with none. */
+function writeAskValues(a: Pick<import("../../contract").StepAsk, "values">, d: Sink): void {
+    const values = pauseValuesOf(a.values);
+    if (values) d.note(["values the code reported at the call, not shown to the model: ", ...values.flatMap((v, i) => [i ? " " : "", { code: `${v.name} = ${v.text}` }])]);
+}
+
 /**
  * One task ask in the Markdown export: its task, what it would run, how it ended, and its facts (withheld while it
  * waits). An export is read with no live run, so a waiting ask reads lost (docs/spec/ASYNC_CALLS.md, "Readers without
@@ -748,6 +775,7 @@ function writeTaskAsk(a: HeldTaskAsk, d: Sink): void {
     // A policy's answer is the line itself: its note (a denial's) would only say it again.
     const tail = !a.refused && answeredByPolicy(a) !== undefined ? "" : askNoteTail(a);
     d.note(`Task ${a.task.id} asked ${askSubject(shown)}: ${outcome}${tail}${count}`);
+    writeAskValues(shown, d);
     d.details(`Task ${a.task.id} asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(shown.facts, null, 2), "json"));
 }
 
@@ -766,7 +794,9 @@ function writeChat(s: Session, d: Sink): void {
     workerNotes(0);
     s.turns.forEach((t, i) => {
         d.head(`Turn ${i + 1} · ${fullStamp(t.ts)}`);
-        if (!t.display) d.speech("User", null, personWords(t.user || ""), false, RAW_TYPED);
+        // Not here is not empty: a message a hub left out is said to be missing.
+        if (t.omitted && !t.display) d.note(`User: ${OMITTED_NOTE}`);
+        else if (!t.display) d.speech("User", null, personWords(t.user || ""), false, RAW_TYPED);
         else {
             // Files folded in: the words, the files named, and the text the model got, whole (a `<file>` tag written
             // bare would vanish from a rendered Markdown page).
@@ -774,7 +804,7 @@ function writeChat(s: Session, d: Sink): void {
             // Nothing typed: the line naming what was attached, which is not the person's words.
             if (!t.display.typed) d.note(promptLine(t.user || "", t.display));
             for (const [k, v] of attachedRows(t.display, attachments)) d.note([`${k}: `, ...spansOf(v)]);
-            d.details("User · raw (as the model got it)", () => d.code(t.user || ""));
+            d.details("User · raw (as the model got it)", () => d.code(t.omitted ? OMITTED_NOTE : t.user || ""));
         }
         (t.images || []).forEach((img, j) => d.image(img, `turn-${i + 1}-img-${j + 1}`, `turn ${i + 1} image ${j + 1}`));
         // The turn's tool calls (`read_pages`), raw: the arguments as the model wrote them, the result as it read it.

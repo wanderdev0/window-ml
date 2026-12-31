@@ -21,7 +21,7 @@ import { privacyRefusal } from "./sw-privacy";
 import { pageApproved } from "./sw-isolated-exec";
 import { topFrame } from "./top-frame";
 import { sessionFakeForms } from "./sw-fake-key";
-import { cutSnapshot, forModel } from "./sw-scrub";
+import { cutSnapshot, forModel, forPerson } from "./sw-scrub";
 import { FORMS_UNREADABLE } from "./worker-readonly-ml";
 import { hasRemoteTool } from "./sw-local-tools";
 import { UI_OUT_CAP } from "../contract";
@@ -167,7 +167,7 @@ export async function pageToolCall(ctx: DynamicCallCtx, name: string, args: Reco
     const ended = async (outcome: { chars: number } | { error: string }): Promise<void> => {
         const ms = Date.now() - t0;
         const failed = "error" in outcome;
-        recordRunLog(runId, { subsystem: "wire", kind: "page-tool", reason: "a cell's ml.dynamicTools", ms, detail: { fn: pageListedName(name.slice(0, 64)), seq, ...(failed ? { failed: true } : {}) } });
+        recordRunLog(runId, { subsystem: "wire", kind: "page-tool", reason: "a cell's ml.dynamicTools", ms, detail: { fn: pageListedName(forPerson(name)), seq, ...(failed ? { failed: true } : {}) } });
         const span: ServerOutcome = { server: { ms, ...(failed ? { error: outcome.error.slice(0, 500) } : { chars: outcome.chars }) } };
         if (askId) await noteAskOutcome(runId, seq, askId, span as unknown as Record<string, unknown>);
     };

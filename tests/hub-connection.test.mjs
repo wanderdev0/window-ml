@@ -6,7 +6,7 @@
 // says how to build the pinned tag.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HUB, LIVE as T, device, hex, poll, startHub } from "./fixtures/hub-harness.mjs";
+import { closedWhileAnswering, HUB, LIVE as T, device, hex, poll, startHub } from "./fixtures/hub-harness.mjs";
 
 const { generateIdentity, SCOPE } = await import("../src/hub/keys.ts");
 const { HubClient } = await import("../src/hub/client.ts");
@@ -22,7 +22,7 @@ function runtimeThatAnswers(client, answer) {
             if (e.kind !== "command") continue;
             const body = JSON.parse(new TextDecoder().decode(e.opened.body));
             const to = { principal: e.opened.from, agreementKey: e.opened.verified.leaf.agreementKey };
-            await client.result(to, e.opened.nonce, new TextEncoder().encode(JSON.stringify(answer(body))));
+            await client.result(to, e.opened.nonce, new TextEncoder().encode(JSON.stringify(answer(body)))).catch(closedWhileAnswering);
         }
     })();
 }
@@ -161,6 +161,28 @@ test("a runtime that never answers times out as unavailable, and an abort is its
 
         rt.close();
         conn.close();
+    } finally { hub.stop(); }
+});
+
+test("closing the connection answers a command still waiting, at once", T, async () => {
+    const hub = await startHub();
+    try {
+        const root = await generateIdentity();
+        const runtime = await device(root, Role.ROLE_RUNTIME, [], "Silent laptop");
+        const phone = await device(root, Role.ROLE_CLIENT, [SCOPE.view, SCOPE.drive]);
+        const common = { url: hub.url, hubName: HUB, accountRoot: root.publicKey };
+        const conn = await HubConnection.open({ ...common, ...phone, role: Role.ROLE_CLIENT });
+        const rt = await HubClient.connect({ ...common, ...runtime, role: Role.ROLE_RUNTIME });
+        const id = hex(runtime.principal);
+        await poll("the runtime's presence", () => conn.peer(id));
+        const pending = conn.send({ type: "tabs.list", runtime: id }, { timeoutMs: 3_000 });
+        // The runtime has it, so the command is past sealing and waits for an answer.
+        for (let e = await rt.next(); e.kind !== "command"; e = await rt.next()) assert.notEqual(e.kind, "closed");
+        conn.close();
+        const r = await pending;
+        assert.equal(r.error.code, "unavailable");
+        assert.equal(r.error.message, "the connection is closed");
+        rt.close();
     } finally { hub.stop(); }
 });
 

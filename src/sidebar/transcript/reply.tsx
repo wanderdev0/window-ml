@@ -19,13 +19,14 @@ import { finalAttr, linkClick, msgOpt, type MsgLinker } from "./msg-links";
 import { fileOpt } from "./file-links";
 import { annotatedConfig, turnProfile } from "../model";
 import { IconAgent, IconChevron, IconPlay } from "../icons";
-import { cursorTipOn, openCtxMenu, Dot, Stamp, TagBadge, CopyBtn, CopyModel, Code } from "../ui-kit";
+import { cursorTipOn, openCtxMenu, Dot, PinMark, Stamp, TagBadge, CopyBtn, CopyModel, Code } from "../ui-kit";
 import { Hash } from "../copy-hash";
 import { STEP_BUDGETS } from "../../agent/step-budget";
-import { aliasOf, AnswerBody, ResultBlock } from "./answer-render";
+import { aliasOf, AnswerBody, ResultBlock, viewsOf } from "./answer-render";
 import { hasTokens } from "../../pointers/answer-tokens";
 import { promptLine } from "../../contract/contract-run";
 import { useRawView } from "../raw-view";
+import { OMITTED_NOTE } from "../../session/fit-event";
 
 // The session's createChat config (not the per-turn request/messages — full
 // message history is a separate export feature).
@@ -258,7 +259,7 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
                         ? <div class="asst-collapsed" onClick={toggleCollapsed}>{preview!.text}{preview!.more ? <span class="more"> …</span> : null}</div>
                         : showRaw
                             ? <Code text={content} lang="markdown" hash={tokenRun?.hash || anchorHash} />
-                            : tokenRun && hasTokens(content, aliasOf(tokenRun))
+                            : tokenRun && hasTokens(content, aliasOf(tokenRun), viewsOf(tokenRun, atStep))
                                 ? <AnswerBody text={content} run={tokenRun} cls="asst-answer" scope={tokenScope} atStep={atStep} msg={msg} />
                                 : streamed.current
                                     ? <StreamingMd content={content} live={!!streaming} msg={msg} />
@@ -315,6 +316,7 @@ export function EmbedRunView({ s }: { s: Session }) {
  *  counterpart to `ToolStep`: an `ml.chat()` session is a list of these.
  *  @group sidebar/transcript
  *  @gallery {"t": {"id": "t1", "ts": 1760000000000, "user": "What does the stamp look like at rest?", "assistant": "The time shows; the buttons wait for the pointer.", "status": "ok"}}
+ *  @gallery a message too large for the hub {"t": {"id": "t4", "ts": 1760000000000, "user": "", "omitted": true, "assistant": "The report says sales rose in May.", "status": "ok"}}
  *  @gallery thinking and a reply {"t": {"id": "t2", "ts": 1760000000000, "user": "Which fare is cheapest?", "reasoning": "Compare the three cards, baggage included.", "assistant": "The basic fare, without a bag.", "status": "ok"}}
  *  @gallery thinking and no reply {"t": {"id": "t3", "ts": 1760000000000, "user": "Which fare is cheapest?", "reasoning": "Compare the three cards, baggage included.", "assistant": "", "status": "ok"}}
  *  @gallery-flow user-stamp tests/gallery-flows/MessageTurn.mjs
@@ -325,14 +327,16 @@ export function MessageTurn({ t, hash, between }: { t: Turn; hash?: string; betw
     const [raw, setRaw] = useRawView();
     const quiet = thinkingQuiet();
     const shown = t.display && !raw ? t.display.typed : t.user;
+    // Left out over a hub: said in the bubble, where the words would be.
+    const missing = !!t.omitted && !(t.display && !raw);
     const msg: MsgLinker | undefined = hash ? { key: hash, self: `t${t.id}` } : undefined;
     return (
         <>
             <ArrivingMsg ts={t.ts}>
                 <SentGroup attached={!!t.images?.length || !!t.display?.context?.length}>
-                    <div class={`msg user${shown ? "" : " no-text"}`} data-prompt={`t${t.id}`}>
+                    <div class={`msg user${shown || missing ? "" : " no-text"}`} data-prompt={`t${t.id}`}>
                         <div class="mrow"><span class="who">user</span>{t.display ? <RawToggle raw={raw} onRaw={setRaw} tips={PROMPT_RAW_TIPS} /> : null}<span class="sp" />{shown ? <UserActions text={shown} /> : null}<Stamp ts={t.ts} /></div>
-                        {shown ? <UserText text={shown} marks={!raw} cuts={t.display && !raw ? t.display.cuts : undefined} /> : null}
+                        {shown ? <UserText text={shown} marks={!raw} cuts={t.display && !raw ? t.display.cuts : undefined} /> : missing ? <div class="body dim">{OMITTED_NOTE}</div> : null}
                     </div>
                     <SentImages images={t.images} />
                     {t.display && !raw ? <SentContext context={t.display.context} session={hash} /> : null}
@@ -377,11 +381,14 @@ export const EmbedBadge = () => <span class="agent-badge embed-badge">embed</spa
 
 // The model name is intentionally NOT shown here — the list gets busy with tags,
 // and the resolved model is one tap away in the detail header.
-export function SessionRow({ s, profile }: { s: Session; profile: "utility" | "default" | null }) {
+export function SessionRow({ s, profile, given, pinned }: { s: Session; profile: "utility" | "default" | null;
+    /** the title a person gave the session, which replaces what the row would otherwise show */
+    given?: string;
+    pinned?: boolean }) {
     // An EMBED session is named by what was INVOKED, not by a turn. Its turns are calls, and their text is
     // ours ("embed 24 inputs") — using one as the title presents a description we wrote as something the user
     // typed, which is the whole reason it read as a chat.
-    const title = s.kind === "embed"
+    const title = given ? given : s.kind === "embed"
         ? `ml.embed() · ${s.turns.length} call${s.turns.length === 1 ? "" : "s"}`
         : (s.title || (s.task && promptLine(s.task, s.taskDisplay)) || s.turns[0]?.user || "(no prompt)");
     return (
@@ -390,11 +397,12 @@ export function SessionRow({ s, profile }: { s: Session; profile: "utility" | "d
             <Stamp ts={s.lastTs} snap="right" />
             {/* key flips fb→ai when the AI-summarised title lands, remounting the element so ml-reveal
                 plays once (a plain text swap wouldn't animate). Only the AI title animates, not the fallback. */}
-            <b class={`row-title${s.title ? " ml-reveal" : ""}`} key={s.title ? "t-ai" : "t-fb"}>{truncate(title, 80)}</b>
+            <b class={`row-title${s.title && !given ? " ml-reveal" : ""}`} key={given ? "t-given" : s.title ? "t-ai" : "t-fb"}>{truncate(title, 80)}</b>
             <div class="row-meta">
                 {s.kind === "agent" ? <AgentBadge /> : s.kind === "embed" ? <EmbedBadge /> : <TagBadge tag={s.tag} />}
                 <ProfileBadge profile={profile} />
                 <Hash hash={bareHash(s.hash)} stop />
+                {pinned ? <PinMark /> : null}
             </div>
         </button>
     );

@@ -51,6 +51,7 @@ import { made, saysMade } from "../made";
 import { mayDecide, whyNotDecide } from "../send-decision";
 import { type Made } from "../../input-made";
 import { EffectChip, RowHead, WarnCard } from "./settings-row";
+import { LOCAL_TITLE, hostLabelOf, localNotice, normDomain } from "../../host-access";
 
 /** The chart-window lengths the picker offers by name. The scrub strip can set others by drag, which is
  *  why the select needs to know which values it already has an option for. */
@@ -243,11 +244,13 @@ function ServerToolsSection() {
                                     const on = !(c.serverToolsOff || []).includes(name);
                                     return (
                                         <label class="set-check srv-fn" key={name} {...cursorTipPlain(SETTING_TEXT.serverToolsOff!.tip!)}>
-                                            <input type="checkbox" checked={on}
+                                            <OnOff checked={on}
                                                 onChange={(e: any) => setField("serverToolsOff",
                                                     toggled(c.serverToolsOff || [], name, !e.target.checked))} />
-                                            <code><VisibleText text={f.name} line /></code>
-                                            {f.description ? <span class="hint"><VisibleText text={f.description} /></span> : null}
+                                            <span class="srv-fn-text">
+                                                <code><VisibleText text={f.name} line /></code>
+                                                {f.description ? <span class="hint"><VisibleText text={f.description} /></span> : null}
+                                            </span>
                                         </label>
                                     );
                                 })}
@@ -656,7 +659,7 @@ export function openSettingsAt(tab: SettingsTab, section: string): void {
  * `target`, scroll that element into view once it is drawn: an element id (the chat page's
  * `#/settings/extension/backup`), or a setting's row by its config key, which is also marked (`set-marked`).
  */
-export function showSettingsSection(tab: SettingsTab, section?: string, target?: string | { setting: string } | { policy: string }): void {
+export function showSettingsSection(tab: SettingsTab, section?: string, target?: string | { setting: string }): void {
     settingsQuery.value = "";   // a shortcut lands on its tab, not on a filtered view of every tab
     settingsTab.value = tab;
     if (section) {
@@ -669,7 +672,6 @@ export function showSettingsSection(tab: SettingsTab, section?: string, target?:
     const look = () => {
         const el = typeof target === "string"
             ? document.getElementById(target) ?? panelBody?.querySelector(`#${target}`)
-            : "policy" in target ? panelBody?.querySelector(`[data-policy-id="${CSS.escape(target.policy)}"]`)
             : panelBody?.querySelector(`[data-setting~="${target.setting}"]`);
         if (!el) { if (++tries < 20) setTimeout(look, 50); return; }
         el.scrollIntoView?.({ block: typeof target === "string" ? "start" : "center" });
@@ -678,8 +680,18 @@ export function showSettingsSection(tab: SettingsTab, section?: string, target?:
     setTimeout(look, 0);
 }
 
-/** The policy a broken-policy card asked to edit: its row opens its editor when drawn, then clears this. */
-const policyToEdit = signal<string | undefined>(undefined);   // state: ui
+/** The one policy the Policies section shows, by id, and whether its editor is still to open. Unset: all of them. */
+const shownPolicy = signal<{ id: string; edit: boolean } | undefined>(undefined);   // state: ui
+
+/**
+ * Make the Policies section show one policy, by its id, or all of them again when none is given. It only sets what the
+ * section draws: the caller opens Settings.
+ * @param id the policy's id
+ * @param edit open its editor too
+ */
+export function showPolicy(id?: string, edit?: boolean): void {
+    shownPolicy.value = id ? { id, edit: !!edit } : undefined;
+}
 
 /** A page-tool card's "Make a policy from this", waiting for the Policies section: what its add dialog starts with (the consumer, effect and a source made from the card's three literals), or `plain` where the literals made no source. Taken when the section is drawn, then cleared; nothing is saved by it. */
 const policyDraft = signal<PolicyDraft | "plain" | undefined>(undefined);   // state: ui
@@ -709,10 +721,10 @@ export function fillPolicyDraft(rule: PageRule): void {
  * @param r the resolved view
  */
 export function openPanelRoute(r: PanelRoute): void {
-    if (r.policy) policyToEdit.value = r.policy;
+    showPolicy(r.policy, r.edit);
     // A route with literals opens the add dialog, filled with a source that held up (`draftOf`), else plain.
     if (r.newPolicy) fillPolicyDraft(r.newPolicy);
-    showSettingsSection(r.tab, r.section, r.policy ? { policy: r.policy } : r.setting ? { setting: r.setting } : r.target);
+    showSettingsSection(r.tab, r.section, r.setting ? { setting: r.setting } : r.target);
     markReturn();
     view.value = { name: "settings" };
 }
@@ -729,16 +741,6 @@ export const BACKUP_TAB: SettingsTab = "appearance";
 const SHEETS_ORIGINS = ["https://docs.google.com/*", "https://accounts.google.com/*", "https://*.googleusercontent.com/*"];
 const domainInput = signal("");
 const domainSearch = signal("");
-
-// Normalise a user-typed site to a bare hostname (strip scheme/path/port), or null if it isn't a valid
-// hostname. Accepts "docs.google.com", "https://docs.google.com/…", "Example.COM" → "example.com".
-function normDomain(input: string): string | null {
-    let s = input.trim().toLowerCase();
-    if (!s) return null;
-    try { if (/^[a-z]+:\/\//.test(s)) s = new URL(s).hostname; } catch { /* not a URL — treat as a bare host */ }
-    s = s.replace(/^\/+/, "").split("/")[0].split(/[?#:]/)[0];
-    return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(s) ? s : null;
-}
 
 // The Google Sheets host-permission grant (moved from the popup) — chrome.permissions, extension-origin.
 function SheetsGrant() {
@@ -807,12 +809,18 @@ function IncognitoGrant() {
 // third-party hosts. The approval card grants a host in-gesture when you approve a fetch to a new site;
 // THIS is the management view (mirrors the popup's "Site access" block) — see which sites are granted and
 // revoke any. Excludes the Sheets origins (their own row above) and <all_urls> (shown as a note, not a chip).
-function hostPatternFrom(input: string): string | null {
-    const d = normDomain(input);
-    return d ? `https://${d}/*` : null;
-}
-function hostLabelOf(origin: string): string {
-    return origin.replace(/^https?:\/\//, "").replace(/\/\*?$/, "");
+/**
+ * The host that the Site access box, which both filters the granted list and adds to it, offers to add for its text; null
+ * when the text only filters. A word with no dot that is part of a listed host is a filter, except `localhost`, which is
+ * always a host.
+ * @param query the box's text
+ * @param granted the granted origin patterns the list filters
+ */
+function hostToAdd(query: string, granted: string[]): string | null {
+    const host = normDomain(query);
+    if (!host || host.includes(".") || host === "localhost") return host;
+    const q = query.trim().toLowerCase();
+    return granted.some((o) => hostLabelOf(o).toLowerCase().includes(q)) ? null : host;
 }
 /** What the worker's `SITE_ACCESS` answers Settings: the lists, whether the one-time upgrade notice is still up, and the
  *  whitelist entries the upgrade could not carry over. */
@@ -951,6 +959,7 @@ function HostAccess() {
     const [origins, setOrigins] = useState<string[] | null>(null);
     const [query, setQuery] = useState("");   // ONE box: filters the list as you type, and adds when it's a full hostname
     const [err, setErr] = useState("");
+    const [added, setAdded] = useState<string | null>(null);   // the host just granted, until the box is typed in or a host revoked
     const refresh = () => {
         try { chrome.permissions.getAll((all: any) => setOrigins((all.origins || []).filter((o: string) => !SHEETS_ORIGINS.includes(o)))); }
         catch { setOrigins(null); }   // API unavailable → the block hides itself
@@ -964,24 +973,27 @@ function HostAccess() {
         return () => { try { chrome.permissions.onAdded?.removeListener(onChange); chrome.permissions.onRemoved?.removeListener(onChange); } catch { /* ignore */ } };
     }, []);
     if (origins === null) return null;   // still probing / API unavailable
-    // The one input doubles as filter + add: a partial word ("github") just filters the granted list; a full
-    // hostname resolves to a pattern → Add is enabled and grants it. The list gets spammed fast (an agent
-    // fetching around a topic adds dozens), so live-filtering the same box beats a second search field.
-    const pat = hostPatternFrom(query);
+    const all = origins.includes("<all_urls>");
+    const hosts = origins.filter(o => o !== "<all_urls>");
+    // The one input doubles as filter + add ({@link hostToAdd}). The list gets spammed fast (an agent fetching
+    // around a topic adds dozens), so live-filtering the same box beats a second search field.
+    const typed = hostToAdd(query, hosts);
+    const pat = typed ? `https://${typed}/*` : null;
+    // The popup's warning for a host that is not a public address: of the typed text, else of the host just granted.
+    const host = query ? typed : added;
+    const notice = host ? localNotice(host) : null;
     const add = async () => {
         if (!pat) return;
         setErr("");
         const no = await whyNotDecide(); if (no) { setErr(no); return; }
         try {
             chrome.permissions.request({ origins: [pat] }, (granted: boolean) => {
-                if (granted) { setQuery(""); refresh(); }
+                if (granted) { setAdded(typed); setQuery(""); refresh(); }
                 else setErr("Not granted — you can also allow it via the browser's Extensions manager (Site access).");
             });
         } catch (e: any) { setErr(`Couldn't request access: ${e?.message || e}.`); }
     };
-    const revoke = async (origin: string) => { const no = await whyNotDecide(); if (no) { setErr(no); return; } try { chrome.permissions.remove({ origins: [origin] }, () => refresh()); } catch { /* ignore */ } };
-    const all = origins.includes("<all_urls>");
-    const hosts = origins.filter(o => o !== "<all_urls>");
+    const revoke = async (origin: string) => { const no = await whyNotDecide(); if (no) { setErr(no); return; } setAdded(null); try { chrome.permissions.remove({ origins: [origin] }, () => refresh()); } catch { /* ignore */ } };
     const q = query.trim().toLowerCase();
     const shown = q ? hosts.filter(o => hostLabelOf(o).toLowerCase().includes(q)) : hosts;
     return (
@@ -990,23 +1002,30 @@ function HostAccess() {
             {all
                 ? <div class="set-hint">Access to <b>all sites</b> is granted (browser Site access → “On all sites”), so every fetch is allowed.</div>
                 : <>
-                    <div class="perm-add">
-                        <input class="perm-input" type="text" placeholder="Filter sites, or type a hostname to add…" value={query}
-                            onInput={(e: any) => setQuery(e.target.value)}
-                            onKeyDown={(e: any) => { if (e.key === "Enter" && pat) { e.preventDefault(); add(); } }} />
-                        <button class="test-btn" disabled={!pat} onClick={add}>Add</button>
+                    <div>
+                        <div class="perm-add">
+                            <input class="perm-input" type="text" placeholder="Filter sites, or type a hostname to add…" value={query}
+                                onInput={(e: any) => { setQuery(e.target.value); setAdded(null); }}
+                                onKeyDown={(e: any) => { if (e.key === "Enter" && pat) { e.preventDefault(); add(); } }} />
+                            <button class="test-btn" disabled={!pat} onClick={add}>Add</button>
+                        </div>
+                        {/* Nothing listed matches a text that names a host: say that Add would grant it. */}
+                        {hosts.length && q && !shown.length && typed ? <div class="set-hint">Not granted yet — press <b>Add</b> to allow <code>{typed}</code>.</div> : null}
+                        {/* Always mounted, so a screen reader hears a warning that appears in it. */}
+                        <div role="status" class="perm-local">
+                            {notice ? <div {...(query ? { "data-local-preview": true } : { "data-local-added": true })}><WarnCard tone="amber" title={LOCAL_TITLE}>{notice}</WarnCard></div> : null}
+                        </div>
                     </div>
                     {hosts.length
-                        ? <div class="perm-list">
+                        ? shown.length || !pat ? <div class="perm-list">
                             {shown.map(o => (
                                 <span class="perm-chip" key={o}>
                                     <span class="perm-host">{hostLabelOf(o)}</span>
                                     <button class="perm-x" aria-label={`Revoke ${hostLabelOf(o)}`} title={`Revoke ${hostLabelOf(o)}`} onClick={() => revoke(o)}>✕</button>
                                 </span>
                             ))}
-                            {/* Nothing matches: if the text is a full hostname, nudge to Add it; else it's just a dead filter. */}
-                            {q && !shown.length ? <div class="set-hint">{pat ? <>Not granted yet — press <b>Add</b> to allow <code>{hostLabelOf(pat)}</code>.</> : <>No granted sites match “{query}”.</>}</div> : null}
-                          </div>
+                            {q && !shown.length ? <div class="set-hint">No granted sites match “{query}”.</div> : null}
+                          </div> : null
                         : <div class="set-hint">No sites granted yet — the agent asks the first time it fetches each new one.</div>}
                   </>}
             {err ? <div class="set-err">{err}</div> : null}
@@ -1208,7 +1227,11 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
     const sending = useRef(false);
     const open = (): void => setEditing({ id: ++opened.current });
     // A broken-policy card's "Edit policy" lands here with the dialog already open.
-    useEffect(() => { if (policyToEdit.value === policy.id) { policyToEdit.value = undefined; open(); } }, [policyToEdit.value, policy.id]);
+    useEffect(() => {
+        if (!shownPolicy.value?.edit || shownPolicy.value.id !== policy.id) return;
+        shownPolicy.value = { id: policy.id, edit: false };
+        open();
+    }, [shownPolicy.value, policy.id]);
     // A `files` row is drawn by FilesRuleRow, so the effect here is always one of the three.
     const save = (v: PolicyValues): void => {
         const patch: PolicyPatch = {};
@@ -1309,6 +1332,11 @@ function Policies() {
     }, [draft]);
     // The hiding rule whose removal is waiting to be confirmed, and what it would let decide.
     const [confirming, setConfirming] = useState<{ id: string; exposes: string[] } | null>(null);
+    // ONE POLICY, asked for by a name or a card: it is brought into view once it is drawn, and leaving Settings drops it.
+    const focus = shownPolicy.value?.id;
+    const one = useRef<HTMLDivElement>(null);
+    useEffect(() => () => showPolicy(), []);
+    useEffect(() => { if (focus) one.current?.closest("details")?.scrollIntoView?.({ block: "start" }); }, [focus, !view]);
     if (!view) return null;
     const send = (payload: Record<string, unknown>): void => {
         void askPolicies(payload).then((r) => {
@@ -1348,8 +1376,20 @@ function Policies() {
     const addHide = (v: HideRuleValues): void => addBy({ op: "addFiles", effect: v.effect, source: v.pattern.trim() }, hiding!.id, setHiding);
     const policies = view.global.filter((p) => p.consumer !== "files");
     const hideRules = view.global.filter((p) => p.consumer === "files");
+    const run = focus ? view.runs.find((r) => r.policies.some((p) => p.id === focus)) : undefined;
+    const found = focus ? (run?.policies ?? view.global).find((p) => p.id === focus) : undefined;
     return (
         <Section id="policies" title="Policies">
+            {focus ? <div class="pol-one" ref={one}>
+                <button type="button" class="test-btn pol-open" onClick={() => showPolicy()}>Show all policies</button>
+                {err ? <div class="set-err">{err}</div> : null}
+                {found
+                    ? <>
+                        <div class="set-hint">{run ? <>Run <span class="perm-host">{run.hash}</span></> : "Global: applies to every run."}</div>
+                        <div class="pol-rows">{rows([found])}</div>
+                    </>
+                    : <div class="set-hint">This policy no longer exists.</div>}
+            </div> : <>
             <div class="set-note">A policy is a short script over one call that allows it or refuses it without asking you, or makes sure you are asked. A refusal wins over a policy that asks, which wins over an allowance. A broken policy decides nothing. Run policies come from "remember" on an approval card and go when their session is deleted or archived.</div>
             {err ? <div class="set-err">{err}</div> : null}
             <div class="set-hint">Global: apply to every run.</div>
@@ -1377,6 +1417,7 @@ function Policies() {
                     initial={adding.initial} error={adding.error} onSubmit={add} onClose={() => setAdding(null)} />
                 : null}
             {hiding ? <HideRuleDialog key={hiding.id} error={hiding.error} onSubmit={addHide} onClose={() => setHiding(null)} /> : null}
+            </>}
         </Section>
     );
 }

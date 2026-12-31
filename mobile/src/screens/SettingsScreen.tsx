@@ -3,7 +3,7 @@
 // it may do on each, and on Android whether the app checks GitHub for a newer build of itself. Pairing and the device list arrive as screens of their own.
 
 import { useContext, useEffect, useState } from "react";
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -11,9 +11,10 @@ import { Check, ChevronLeft, ChevronRight } from "lucide-react-native";
 import type { Routes } from "../routes";
 import { useEmbed } from "../embed";
 import { SIZE, ThemeChoiceContext, usePalette, type ThemeChoice } from "../theme";
-import { Dot, IconButton } from "../ui";
+import { Dot, IconButton, Toggle } from "../ui";
 import { CODE_SIZES } from "../../../src/native/text-size";
 import { setCodeSize, useCodeSize } from "../code-size";
+import { setShowThinking, useShowThinking } from "../show-thinking";
 import { NOTIFY_WHAT, askNotify, notifyState, type NotifyPermission } from "../notify";
 import { setUpdateCheck, useAppUpdate } from "../app-update";
 import { BUILD } from "../generated/build";
@@ -39,6 +40,7 @@ export function SettingsScreen() {
     const e = useEmbed();
     const { choice, setChoice } = useContext(ThemeChoiceContext);
     const code = useCodeSize();
+    const thinking = useShowThinking();
     const update = useAppUpdate();
     // Read once: the answer only changes by a press here or a trip to the phone's own settings, and coming back
     // from those remounts the screen.
@@ -82,6 +84,20 @@ export function SettingsScreen() {
                     ))}
                 </View>
 
+                {/* THINKING, the page's "Show thinking in finished replies". Without the page's "Calm view is off" wording:
+                    this app's transcript is always calm. */}
+                <Text style={[s.group, { color: p.fgDim }]}>Replies</Text>
+                <View style={[s.card, { backgroundColor: p.scheme === "dark" ? p.panel : p.bg }]}>
+                    <View style={s.row}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={[s.rowText, { color: p.fg }]}>Show thinking in finished replies</Text>
+                            <Text style={{ color: p.fgDim, fontSize: SIZE.small, marginTop: 2 }}>While a reply is being written, its thinking always shows.</Text>
+                        </View>
+                        <Toggle testID="thinking-switch" accessibilityLabel="Show thinking in finished replies" value={thinking}
+                            onValueChange={setShowThinking} />
+                    </View>
+                </View>
+
                 {/* NOTIFICATIONS, the one thing here that reaches someone with the app closed. Asked only on a press:
                     an OS prompt nobody opened is answered "no" and then cannot be asked again. What it will say is on
                     the row, because "allow notifications" alone is a question nobody can answer. */}
@@ -110,8 +126,8 @@ export function SettingsScreen() {
                                     {BUILD.repo ? `A few times a day, from ${BUILD.repo}. GitHub sees this phone's address each time.` : "This build was made outside CI and names no repository, so it cannot check."}
                                 </Text>
                             </View>
-                            <Switch testID="update-switch" accessibilityLabel="Check GitHub for new builds" value={update.enabled} disabled={!BUILD.repo}
-                                onValueChange={setUpdateCheck} trackColor={{ true: p.accent, false: p.panel2 }} />
+                            <Toggle testID="update-switch" accessibilityLabel="Check GitHub for new builds" value={update.enabled} disabled={!BUILD.repo}
+                                onValueChange={setUpdateCheck} />
                         </View>
                         <Pressable testID="update-row" accessibilityRole="button" onPress={() => nav.navigate("Update")}
                             style={({ pressed }) => [s.row, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: p.border }, pressed && { backgroundColor: p.panel2 }]}>

@@ -3,6 +3,7 @@
 // (sessionMap + the rev signal): agent runs, chat turns, cross-page replay ordering (the orphan
 // queue), mid-run steers, live streaming. It also owns the lazy utility-model TITLE + per-task BLOCK
 // summaries and the run-block segmentation (buildRunBlocks). Pure logic, no JSX — extracted from app.tsx.
+import { foldSpend } from "../session/spend-fold";
 import { sessionMap, rev, config, sidebarOpen, backendError, unreachableIfNothingSaysOtherwise, noteAside } from "./store";
 import type { Session, Status, Turn, AgentStep } from "./store";
 import { backgroundOf, type MlDebugEvent, type SiteRunEvent } from "../contract/contract-debug";
@@ -14,6 +15,7 @@ import { truncate, lastUser, rollupStatus } from "./format";
 import { cleanTitle, titleMessages } from "../session/session-title";
 import { stepReopens } from "../session/run-seal";
 import { resetsResultKey, resultKey } from "../session/result-key";
+import { rasterDataUrl } from "../raster";
 
 // The highest (cumulative) step number seen so far — the position a say()/answer arriving NOW belongs at,
 // so the chat log interleaves user messages + answers with the turn step-groups in order.
@@ -175,6 +177,15 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         return;
     }
     if (!s) { queueOrphan(key, ev as unknown as MlDebugEvent); return; }
+    if (ev.kind === "agent-spend") {
+        // The run's whole sub-call total, counted outside a step. It is a count and no activity: not the run's state, nor its
+        // time in the list.
+        const steps = foldSpend(batching ? batchSteps(s) : s.steps ?? [], ev.subUsage);
+        if (!steps) return;
+        if (batching) batchOwn.set(s, steps);   // the list the batch's later steps are added to
+        s.steps = steps; rev.value++;
+        return;
+    }
     if (ev.kind === "agent-site") s.site = ev.site;
     else if (ev.kind === "agent-person") s.person = true;
     else if (ev.kind === "agent-site-say") {
@@ -184,7 +195,10 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
     } else if (ev.kind === "agent-task-say") {
         // A detached call's result, as the model read it: on the turn's list of says so it is drawn in order, as the
         // task's. It starts nothing: the run was already running when the inbox carried it.
-        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, task: ev.task, taskEnd: { status: ev.status, ms: ev.ms, code: ev.code ?? null } }];
+        // Its picture is checked here, once, for every surface that reads a say: the transcript, the card and both exports.
+        const image = rasterDataUrl(ev.image);
+        const refused = !image && (ev.imageRefused === "type" || ev.imageRefused === "size") ? ev.imageRefused : undefined;
+        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, task: ev.task, taskEnd: { status: ev.status, ms: ev.ms, code: ev.code ?? null }, ...(image ? { images: [image] } : {}), ...(refused ? { imageRefused: refused } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}) }];
     } else if (ev.kind === "agent-notice-say") {
         // A line the worker said to the model, as the model read it: drawn in order with the says, as the worker's. Its replay
         // (a cross-page run's buffer) is the same line, drawn once.
@@ -273,7 +287,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         }
         // `ts` is kept because a step is a point on the machine's TIMELINE as well as a row in a transcript: the
         // resource panel's event lane places it against what memory was doing at that moment.
-        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, ...(ev.shRefused ? { shRefused: ev.shRefused } : {}), ...(ev.shRefusedMore ? { shRefusedMore: ev.shRefusedMore } : {}), redactions: ev.redactions, strippedInside: ev.strippedInside, ...(ev.edits ? { edits: ev.edits } : {}), cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}), ...(Array.isArray(ev.views) && ev.views.length ? { views: ev.views } : {}), ...(typeof ev.viewCopy === "string" ? { viewCopy: ev.viewCopy } : {}), ...(typeof ev.viewCopyChars === "number" ? { viewCopyChars: ev.viewCopyChars } : {}) };
+        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, ...(ev.shRefused ? { shRefused: ev.shRefused } : {}), ...(ev.shRefusedMore ? { shRefusedMore: ev.shRefusedMore } : {}), redactions: ev.redactions, strippedInside: ev.strippedInside, ...(ev.edits ? { edits: ev.edits } : {}), cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, usesNames: ev.usesNames, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.stoppedMidCall ? { stoppedMidCall: true as const, streamOutput: ev.streamOutput } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}), ...(Array.isArray(ev.views) && ev.views.length ? { views: ev.views } : {}), ...(typeof ev.viewCopy === "string" ? { viewCopy: ev.viewCopy } : {}), ...(typeof ev.viewCopyChars === "number" ? { viewCopyChars: ev.viewCopyChars } : {}) };
         const steps = s.steps || [];
         // A step with no `seq` (a thought) cannot be patched, so the same one delivered twice (a replay into an app that
         // already has it, which a page can trigger at will) would show twice. It is the same row if it is the same step at
@@ -298,6 +312,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
                 asks: step.asks ?? steps[i].asks,
                 // Why the call asked is said once, on the pending START; the DONE keeps it.
                 askWhy: step.askWhy ?? steps[i].askWhy,
+                usesNames: step.usesNames ?? steps[i].usesNames,
                 // The resume's result for a cut call carries no call of its own: the row keeps the START's.
                 ...(ev.resumeResult ? { arguments: step.arguments ?? steps[i].arguments, thought: step.thought ?? steps[i].thought, reasoning: step.reasoning ?? steps[i].reasoning } : {}) }
             : step;
@@ -502,7 +517,8 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // re-rendering a child whose props are referentially unchanged, so a
         // turn we later update MUST become a new object or its (stateful)
         // AssistantBody won't re-render — the "stale …thinking" bug.
-        const turn: Turn = { id: ev.id, ts: ev.ts, user: lastUser(ev.request.messages), images: ev.request.images, ...(ev.display ? { display: ev.display } : {}), status: "pending", reqModel: ev.request.model, extend: ev.request.extend };
+        const user = lastUser(ev.request.messages);
+        const turn: Turn = { id: ev.id, ts: ev.ts, user, images: ev.request.images, ...(ev.omitted && !user && !ev.request.images?.length ? { omitted: true as const } : {}), ...(ev.display ? { display: ev.display } : {}), status: "pending", reqModel: ev.request.model, extend: ev.request.extend };
         s.turns = [...s.turns, turn];
         s.lastTs = ev.ts; s.status = "pending";
         drainOrphans(key, runtime);   // a tool call of this turn that a reconnect delivered ahead of it

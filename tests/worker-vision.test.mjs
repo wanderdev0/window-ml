@@ -5,10 +5,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { oneShotRequest } from "../src/ml/ml-chat.ts";
 import { hintSession } from "../src/contract/contract-run.ts";
 import { NOT_SHOWING } from "../src/sw/sw-capture.ts";
+import { PRIVACY_REFUSAL } from "../src/sw/sw-privacy.ts";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -128,12 +130,12 @@ test("a tab with no content script (the send rejects) has no extension UI on it:
 
 test("a shell that is there and does not answer in time (a page holding its main thread) is refused a shot, not shot unmasked", async () => {
     const { bg, wv } = world({ cdp: false, onTabMessage: () => new Promise(() => {}) });
-    await assert.rejects(wv.workerShot(3, { rectsMs: 50 }), /too busy for window.ml to find its own panels/);
+    await assert.rejects(wv.workerShot(3, { rectsMs: 50 }), /^Error: Can't screenshot this tab right now: window\.ml could not locate its own panels on it in time\. Retry; do not change the page to get around this\.$/);
     assert.equal(bg.captures.length, 0, "refused before anything was captured");
     // And when only the second answer is late: the capture taken is not returned.
     let n = 0;
     const late = world({ cdp: false, onTabMessage: () => (n++ === 0 ? NO_UI : new Promise(() => {})) });
-    await assert.rejects(late.wv.workerShot(3, { rectsMs: 50 }), /too busy/);
+    await assert.rejects(late.wv.workerShot(3, { rectsMs: 50 }), /could not locate its own panels/);
     assert.equal(late.bg.captures.length, 1);
 });
 
@@ -150,6 +152,128 @@ test("an answer that is not the shell's shape is refused rather than read as no 
 test("an extension surface covering most of the viewport (the image viewer) is refused with a sentence, not masked into a grey image", async () => {
     const { wv } = world({ cdp: false, onTabMessage: async () => ({ vw: 800, vh: 600, rects: [{ x: 0, y: 0, w: 800, h: 600, kind: "lightbox" }] }) });
     await assert.rejects(wv.workerShot(3), /image viewer is open over the page: close it \(Esc\)/);
+});
+
+test("a shot of a run whose page is held once the capture is taken is refused with the fixed sentence, on both capture paths", async () => {
+    const SALT = "a".repeat(64), PAGE = "https://run.example/report";
+    const holding = (url) => ({ privacyModeSalt: SALT, privacyMode: { all: false, tabs: [77], urls: { 77: createHash("sha256").update(`${SALT}\n${url}`).digest("hex") }, pending: [] } });
+    for (const cdp of [false, true]) for (const [held, refused] of [["https://other.example/x", false], [PAGE, true]]) {
+        let bg, taken = 0;
+        const cover = () => { taken++; bg.setLocal(holding(held)); };
+        const w = world({
+            cdp, onTabMessage: async () => NO_UI,
+            onDebuggerCommand: (m) => { if (m !== "Page.captureScreenshot") return undefined; cover(); return { data: OWN_PNG }; },
+            onCaptureTab: async () => { cover(); return dataUrl(OWN_PNG); },
+        });
+        bg = w.bg;
+        bg.commit(3, { documentId: "doc-3", url: PAGE });
+        w.wv.seedRun("run-1", 3);
+        const got = await w.wv.workerShot(3, { runId: "run-1" }).then((s) => s.dataUrl, (e) => e.message);
+        assert.equal(taken, 1, `cdp=${cdp}: control, the capture was taken`);
+        assert.equal(got, refused ? PRIVACY_REFUSAL : dataUrl(OWN_PNG), `cdp=${cdp}, held ${held}`);
+    }
+});
+
+// --- which capture a begin with no painted frame is good for ---
+
+const UNPAINTED = { ...NO_UI, unpainted: true };
+const CANT_LOCATE = /could not locate its own panels on it in time/;
+/** A world whose shell answers each begin with `begins(n)` (n from 1); `log` lists the shell's questions and the captures, in order, each question with the number of its id. */
+function shotLog({ begins, onCapture, onDebugger, ...o }) {
+    const log = [], ids = [];
+    let n = 0;
+    const w = world({
+        ...o,
+        onTabMessage: async (_t, m) => {
+            if (m.type !== "SHOT_RECTS") return undefined;
+            if (!ids.includes(m.id)) ids.push(m.id);
+            log.push(`${m.watch} ${ids.indexOf(m.id) + 1}`);
+            return m.watch === "begin" ? begins(++n) : NO_UI;
+        },
+        onDebuggerCommand: async (m) => { if (m !== "Page.captureScreenshot") return undefined; log.push("debugger"); await onDebugger?.(w); return { data: CDP_PNG }; },
+        onCaptureTab: async () => { log.push("own tab"); await onCapture?.(w); return dataUrl(OWN_PNG); },
+    });
+    return { ...w, log };
+}
+const settle = () => new Promise((r) => setTimeout(r, 20));
+
+test("a tab that is not showing is shot by the debugger on a begin with no painted frame, and that begin's rects are masked", async () => {
+    const plain = shotLog({ cdp: true, showing: 4, begins: () => UNPAINTED });
+    assert.equal((await plain.wv.workerShot(3)).dataUrl, dataUrl(CDP_PNG));
+    assert.deepEqual(plain.log, ["begin 1", "debugger", "end 1"]);
+    const covered = shotLog({ cdp: true, showing: 4, begins: () => ({ ...UNPAINTED, rects: [{ x: 0, y: 0, w: 800, h: 600, kind: "lightbox" }] }) });
+    await assert.rejects(covered.wv.workerShot(3), /image viewer is open over the page/, "the begin's rects reach the mask");
+});
+
+test("an own-tab capture needs a begin answered after painted frames: after one with none, a new begin of its own id is asked, and its answer is the one used", async () => {
+    // The debugger fails on a tab that shows by then, so what is left is the own-tab capture.
+    const turn = () => { throw new Error("the debugger failed"); };
+    const full = { ...UNPAINTED, rects: [{ x: 0, y: 0, w: 800, h: 600, kind: "lightbox" }] };
+    const again = shotLog({ cdp: true, showing: 3, begins: (n) => (n === 1 ? full : NO_UI), onDebugger: turn });
+    assert.equal((await again.wv.workerShot(3)).dataUrl, dataUrl(OWN_PNG), "judged by the second begin, not by the first one's rects");
+    assert.deepEqual(again.log, ["begin 1", "debugger", "end 1", "begin 2", "own tab", "end 2"]);
+    // And with no painted frame the second time either, nothing is captured and both watches are ended.
+    const never = shotLog({ cdp: true, showing: 3, begins: () => UNPAINTED, onDebugger: turn });
+    await assert.rejects(never.wv.workerShot(3), CANT_LOCATE);
+    await settle();
+    assert.deepEqual(never.log, ["begin 1", "debugger", "end 1", "begin 2", "end 2"]);
+    assert.equal(never.bg.captures.length, 0);
+});
+
+test("the second begin is judged as the first is: a tampered UI is refused, and a Stop during it captures nothing", async () => {
+    const tampered = shotLog({ cdp: false, begins: (n) => (n === 1 ? UNPAINTED : { ...NO_UI, tampered: true }) });
+    await assert.rejects(tampered.wv.workerShot(3));
+    assert.equal(tampered.bg.captures.length, 0);
+    let stop = false;
+    const stopped = shotLog({ cdp: false, begins: (n) => { if (n === 2) stop = true; return n === 1 ? UNPAINTED : NO_UI; } });
+    await assert.rejects(stopped.wv.workerShot(3, { stopped: () => stop }));
+    assert.equal(stopped.bg.captures.length, 0);
+});
+
+test("a tab that is not showing whose debugger shot fails is refused with the debugger's failure, and its shell is not asked again", async () => {
+    const w = shotLog({ cdp: true, showing: 4, begins: () => UNPAINTED, onDebugger: () => { throw new Error("Another debugger is already attached"); } });
+    await assert.rejects(w.wv.workerShot(3), /debugger's screenshot failed \(.*Another debugger is already attached.*\).*this one isn't/);
+    await settle();
+    assert.deepEqual(w.log, ["begin 1", "debugger", "end 1"]);
+    assert.equal(w.bg.captures.length, 0);
+});
+
+test("with the debugger off, a tab that is not showing is refused as that before its shell is asked anything", async () => {
+    const w = shotLog({ cdp: false, showing: 4, begins: () => UNPAINTED });
+    await assert.rejects(w.wv.workerShot(3), (e) => e.message === NOT_SHOWING);
+    await settle();
+    assert.deepEqual(w.log, []);
+});
+
+test("a covered tab's shot is privacy mode's refusal, before the one for a tab that is not showing, and neither its shell nor the debugger is asked", async () => {
+    for (const cdp of [false, true]) for (const showing of [3, 4]) {
+        const w = shotLog({ cdp, showing, begins: () => NO_UI });
+        const cover = (all) => w.bg.context.chrome.storage.local.set({ privacyModeSalt: "a".repeat(64), privacyMode: { all, tabs: [], urls: {}, pending: [] } });
+        await cover(true);
+        await assert.rejects(w.wv.workerShot(3), (e) => e.message === PRIVACY_REFUSAL, `cdp=${cdp}, showing ${showing}`);
+        await settle();
+        assert.deepEqual(w.log, [], `cdp=${cdp}, showing ${showing}: nothing asked, nothing captured`);
+        await cover(false);
+        await w.wv.workerShot(3).catch(() => undefined);
+        assert.equal(w.log.length > 0, cdp || showing === 3, "control: uncovered, the shell is asked wherever a shot is possible");
+    }
+});
+
+test("the active tab of a window that paints no frames is refused with the debugger off, not shot", async () => {
+    const w = shotLog({ cdp: false, showing: 3, begins: () => UNPAINTED });
+    await assert.rejects(w.wv.workerShot(3), CANT_LOCATE);
+    await settle();
+    assert.deepEqual(w.log, ["begin 1", "end 1", "begin 2", "end 2"]);
+    assert.equal(w.bg.captures.length, 0);
+});
+
+test("two shots of one tab at once: each capture is held to the begin it asked, whichever is answered first", async () => {
+    // The first shot's begins (1, then 3) have no painted frame and are answered late; the second's (2) has one.
+    const w = shotLog({ cdp: false, showing: 3, begins: async (n) => { if (n === 1) await new Promise((r) => setTimeout(r, 40)); return n === 2 ? NO_UI : UNPAINTED; } });
+    const [a, b] = await Promise.allSettled([w.wv.workerShot(3), w.wv.workerShot(3)]);
+    assert.match(String(a.reason?.message), CANT_LOCATE);
+    assert.equal(b.value?.dataUrl, dataUrl(OWN_PNG));
+    assert.equal(w.bg.captures.length, 1);
 });
 
 // --- workerVisionChat: the page's request, sent by the worker, counted into the run ---

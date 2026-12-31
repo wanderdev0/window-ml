@@ -40,7 +40,7 @@ import {
     openCtxMenu, ClickableImg, Code, panelCodeLinks, CopyBtn, SheetChip, inlineText, stepKey, cursorTipOn, cursorTipPlain, PointerChip, TipText,
     highlightToken, highlightEl, clearHighlight, tokenHover, pickedHover,
 } from "../ui-kit";
-import { displaySource } from "../code-block";
+import { displaySource, lnoWidth } from "../code-block";
 import { outputLinks, hasOutputLink, outputLinkTip } from "../output-links";
 import { DiffLines, SplitLines } from "../code-diff";
 import { SurfaceText, useSurfaceText, VisibleText } from "../visible-text";
@@ -698,6 +698,25 @@ function CodeTools({ ctx, lang, src }: { ctx: CodeCtx; lang: string; src: string
     );
 }
 
+/** Does the HOST of this descriptor draw its toolbar (`StepCodeTools`), in a row of its own above the block? Not a rule
+ *  card or a several-rule proposal (they keep their own), and not a revising call, whose diff header holds it. */
+export function hostsCodeTools(d: RenderDescriptor): boolean {
+    if (d.type === "python-in") return !d.revision;
+    return d.type === "code" && !d.revision && !d.card && !(d.rules && d.rules.length > 1) && !deckRules(d);
+}
+
+/** A step's code toolbar, drawn by the step where the block has a row above it, so no button lies over code. The source is
+ *  the text the block shows (reflowed), derived here the way the block derives it. Nothing for a descriptor that
+ *  `hostsCodeTools` refuses.
+ *  @group transcript, code
+ *  @gallery none a toolbar with no block; see `shot IoBlock` */
+export function StepCodeTools({ d, ctx }: { d: RenderDescriptor; ctx: CodeCtx }) {
+    if (!hostsCodeTools(d)) return null;
+    if (d.type === "python-in") return <CodeTools ctx={ctx} lang="python" src={pyFormat(d.code).text} />;
+    if (d.type !== "code") return null;
+    return <CodeTools ctx={ctx} lang={d.lang === "python" ? "python" : "javascript"} src={displaySource(d.text, d.lang, d.format, d.marks)} />;
+}
+
 /** The notes to draw on a block, or undefined when there are none / they are hidden. Reads `rev` so a
  *  landed annotation repaints. */
 function notesForBlock(ctx: CodeCtx | undefined, rv: number): Map<number, string> | undefined {
@@ -750,7 +769,7 @@ function RevisionSwitch({ views, picked, narrow, onPick }: { views: [RevisionVie
  *  @gallery-flow maximised tests/gallery-flows/CodeDiff.mjs {"revision":{"ref":"9d3822f","tool":"exec","seq":1,"label":"the timeline survey","before":"const a = [1, 2, 3];\nconst n = a.length;\nreturn n;","claim":"Counts both lists."},"after":"const a = [1, 2, 3];\nconst b = [4, 5];\nconst n = a.length + b.length;\nreturn n;","lang":"javascript","view":"split"}
  *  @gallery failed step opens on the diff {"revision":{"ref":"9d3822f","tool":"exec","seq":1,"before":"const n = 1;\nreturn n;"},"after":"const n = 2;\nreturn nn;","lang":"javascript","failed":true}
  */
-export function CodeDiff({ revision, after, lang, hash, failed, view: initial, splitMinPx = SPLIT_MIN_PX, children }: { revision: CodeRevision; after: string; lang: string; hash?: string; failed?: boolean; view?: RevisionView; splitMinPx?: number; children?: ComponentChildren }) {
+export function CodeDiff({ revision, after, lang, hash, failed, view: initial, splitMinPx = SPLIT_MIN_PX, tools, children }: { revision: CodeRevision; after: string; lang: string; hash?: string; failed?: boolean; view?: RevisionView; splitMinPx?: number; /** the code view's toolbar, drawn in the header while that view is shown */ tools?: ComponentChildren; children?: ComponentChildren }) {
     const mark = useSurfaceText();
     // THE DIFF IS WHERE IT OPENS ONLY WHEN THE STEP FAILED. That is when "what did I change" is the question you
     // are actually asking — a retry that WORKED is a step whose output you want, and a diff in front of the
@@ -814,6 +833,7 @@ export function CodeDiff({ revision, after, lang, hash, failed, view: initial, s
                     ? <span class="r-diff-stat"><b class="r-diff-add">+{stat.added}</b> <b class="r-diff-del">−{stat.removed}</b></span>
                     : <span class="r-diff-same">no change — the source is identical</span>}
                 <span class="r-diff-tools">
+                    {shown === "code" ? tools : null}
                     {rows
                         ? <RevisionSwitch views={VIEWS} picked={picked} narrow={narrow} onPick={setPicked} />
                         : null}
@@ -845,7 +865,7 @@ export function CodeDiff({ revision, after, lang, hash, failed, view: initial, s
     );
 }
 
-function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<RenderDescriptor, { type: "python-in" }>; live?: boolean; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
+function PythonInRender({ d, live, failLine, ctx, failed, pause, toolsHosted }: { d: Extract<RenderDescriptor, { type: "python-in" }>; live?: boolean; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; pause?: PauseSite | PauseSite[]; toolsHosted?: boolean }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
     const fmt = useMemo(() => pyFormat(d.code), [d.code]);
     // WHERE IT BROKE, marked on the code rather than only in the traceback — the traceback tells you a
@@ -859,7 +879,7 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<
     // carried onto the reflowed text by its tokens. Nothing when it does not fit the code.
     const paused = useMemo(() => {
         const sites = pause ? (Array.isArray(pause) ? pause : [pause]) : [];
-        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...at, ask: p.ask, n: p.n, of: p.of }] : []; });
+        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...p, ...at }] : []; });
     }, [d.code, fmt.text, pause]);
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
@@ -900,10 +920,11 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<
                     <div class={`code-block${find.bar ? " finding" : ""}`} data-cite="in" data-rev={rv} data-py-map={fmt.changed ? JSON.stringify(fmt.map) : undefined}
                         ref={block} tabIndex={0} onKeyDown={find.onKey}>
                         {find.bar ? <div class="code-find">{find.bar}</div> : null}
-                        {ctx ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}
+                        {ctx && !toolsHosted && !d.revision ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}
                         <Code text={fmt.text} lang="python" hash={ctx?.hash} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} pause={paused.length ? paused : undefined} />
                     </div>);
-                return d.revision ? <CodeDiff revision={d.revision} after={fmt.text} lang="python" hash={ctx?.hash} failed={failed}>{blk}</CodeDiff> : blk;
+                return d.revision ? <CodeDiff revision={d.revision} after={fmt.text} lang="python" hash={ctx?.hash} failed={failed}
+                    tools={ctx ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}>{blk}</CodeDiff> : blk;
             })()}
         </div>
     );
@@ -966,7 +987,7 @@ export function PlainOutput({ text, cuts, visible }: { text: string; cuts?: unkn
     const lines = text.split("\n");
     if (!codeLineNumbers.value || !text.replace(/\n+$/, "").includes("\n"))
         return <pre class="code"><code class="hljs">{lines.flatMap((l, i) => [i ? "\n" : "", <LinkedLine key={i} line={l} visible={visible} />])}</code></pre>;
-    return <pre class="code numbered"><code class="hljs">{lines.map((l, i) =>
+    return <pre class="code numbered"><code class="hljs" style={lnoWidth(lines.length)}>{lines.map((l, i) =>
         <span class="cline" key={i}><span class="lno">{i + 1}</span><span class="lcode"><LinkedLine line={l} visible={visible} />{l ? "" : " "}</span></span>)}</code></pre>;
 }
 
@@ -995,7 +1016,7 @@ function CutOutput({ parts }: { parts: MarkPart[] }) {
         });
     });
     if (!codeLineNumbers.value || lines.length < 2) return <pre class="code"><code class="hljs">{lines.flatMap((l, i) => [i ? "\n" : "", ...l])}</code></pre>;
-    return <pre class="code numbered"><code class="hljs">{lines.map((l, i) =>
+    return <pre class="code numbered"><code class="hljs" style={lnoWidth(lines.length)}>{lines.map((l, i) =>
         <span class="cline" key={i}><span class="lno">{i + 1}</span><span class="lcode">{l}{l.length ? "" : " "}</span></span>)}</code></pre>;
 }
 
@@ -1109,7 +1130,7 @@ let nextCellId = 1;
 // Text that is ON SCREEN BUT NOT THE CONTENT: a line-number gutter, a tooltip's hidden prose, a margin note under
 // a code line, a code block's own toolbar and find bar. Searching "3" in a numbered block matched every gutter
 // digit, and a JSON tree's key descriptions matched as invisible hits the reader could never see.
-const FIND_SKIP = ".lno, .tt-pop, .lnote, .code-tools, .r-find, .r-df-idx, .r-df-basis";
+const FIND_SKIP = ".lno, .tt-pop, .lnote, .pause-values, .code-tools, .r-find, .r-df-idx, .r-df-basis";
 
 /** Map match offsets over a container's concatenated text back onto real DOM Ranges, so matches can be painted
  *  with the CSS Custom Highlight API — no DOM surgery, so the syntax highlighting underneath is untouched. */
@@ -1574,8 +1595,9 @@ export function RanFor({ live, ms, since, remote, limit }: { live?: boolean; ms?
     const boot = remote?.bootMs;
     if (boot != null) return (
         <div class="r-ranfor" {...cursorTipPlain(`${fmtDur(boot)} starting the Python sandbox (downloading the runtime and its packages — once per session), then ${fmtDur(remote!.durationMs)} actually running your code. This call paid for the cold start; later ones will not.`)}>
-            ran in {fmtDur(ms)} — <b class="r-ranfor-part">{fmtDur(boot)}</b> cold start,{" "}
-            <b class="r-ranfor-part">{fmtDur(remote!.durationMs)}</b> script
+            {/* One span, so a stylesheet can set something beside the whole sentence (chat.css, the pointer chip). */}
+            <span>ran in {fmtDur(ms)} — <b class="r-ranfor-part">{fmtDur(boot)}</b> cold start,{" "}
+            <b class="r-ranfor-part">{fmtDur(remote!.durationMs)}</b> script</span>
         </div>
     );
     return <div class="r-ranfor">ran in {fmtDur(ms)}</div>;
@@ -1809,7 +1831,7 @@ export function PyBenchOut({ d, running, marks, vars }: { d: Extract<RenderDescr
  *  @gallery {"d":{"type":"code","lang":"javascript","text":"// Rule 1 of 2: allow\nreturn true;\n\n// Rule 2 of 2: deny\nreturn false;","note":"Rule 1 of 2. Covers 3 of 3 fetches.\n\nRule 2 of 2. Covers none.","rules":[{"effect":"allow","source":"return c.host === \"a.example\";","note":"Covers 3 of 3 fetches."},{"effect":"deny","source":"return c.url.includes(\"/admin/\");","note":"Covers none."}]}}
  *  @gallery unquoted JSX template {"d":{"type":"code","text":"const view = ml.view.compile(\"(d) => <p>\\n    <b>{d.title}</b>\\n</p>\"\n\n    );\nreturn view;","lang":"javascript","format":true,"note":"1 unquoted JSX template turned into text","templates":[{"start":29,"end":69,"from":"(d) => <p>\n    <b>{d.title}</b>\n</p>"}]}}
  *  @gallery two templates {"d": {"type": "code", "lang": "javascript", "text": "const v0 = ml.view.compile(\"(d) => <table>\\n    <tbody>\\n        {d.rows.map((r) => <tr key={r.id}>\\n            <td>{r.name}</td>\\n            <td class=\\\"num\\\">{r.price.toFixed(2)}</td>\\n        </tr>)}\\n    </tbody>\\n</table>\");\nconst v1 = ml.view.compile(\"(d) => <p>\\n    <b>{d.title}</b>\\n</p>\");\nreturn v0, v1;", "format": true, "note": "2 unquoted JSX templates turned into text", "templates": [{"start": 27, "end": 229, "from": "(d) => <table>\n    <tbody>\n        {d.rows.map((r) => <tr key={r.id}>\n            <td>{r.name}</td>\n            <td class=\"num\">{r.price.toFixed(2)}</td>\n        </tr>)}\n    </tbody>\n</table>"}, {"start": 259, "end": 299, "from": "(d) => <p>\n    <b>{d.title}</b>\n</p>"}]}} */
-export function CodeRender({ d, failLine, ctx, failed, gate, args }: { d: Extract<RenderDescriptor, { type: "code" }>; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; gate?: string; args?: unknown }) {
+export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted }: { d: Extract<RenderDescriptor, { type: "code" }>; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; gate?: string; args?: unknown; /** the host draws the toolbar (`StepCodeTools`) */ toolsHosted?: boolean }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
     // The annotator has to number the lines the READER sees, and `Code` beautifies JS internally — so the
     // source it will draw is derived here rather than assumed to be `d.text`.
@@ -1852,7 +1874,10 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args }: { d: Extrac
         </div>
     );
     const tools = ctx ? <CodeTools ctx={ctx} lang={d.lang === "python" ? "python" : "javascript"} src={shown} /> : null;
-    // The toolbar sits over the block's first line; on a rule card that line is the title, so it goes over the code instead.
+    // Where the toolbar is drawn: a rule card's over its code (the block's first line is the title), a revising call's in
+    // the diff header, a step's in the step's own row (`toolsHosted`), and otherwise with the block, where the stylesheet
+    // lifts it above (an embed in an answer).
+    const own = d.card || (!toolsHosted && !d.revision) ? tools : null;
     const body = <>
             {/* Said out loud, because the rendered text is not always what the caller typed: `exec` expands
                 pointer macros before running, so a reader comparing this against the raw args would
@@ -1870,16 +1895,17 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args }: { d: Extrac
                 notes={notesForBlock(ctx, rv)} />
     </>;
     const inner = d.card
-        ? <RuleCardRender card={d.card} args={args}><div class="code-body">{tools}{body}</div></RuleCardRender>
-        : <>{tools}{body}</>;
+        ? <RuleCardRender card={d.card} args={args}><div class="code-body">{own}{body}</div></RuleCardRender>
+        : <>{own}{body}</>;
     return (
         <div class={`code-block${find.bar ? " finding" : ""}`} data-cite="in" data-rev={rv} data-py-map={map ? JSON.stringify(map) : undefined}
             ref={block} tabIndex={0} onKeyDown={find.onKey}>
             {find.bar ? <div class="code-find">{find.bar}</div> : null}
-            {/* The toolbar is positioned against its nearest positioned ancestor. On a revising call that has to be
-                the CODE (`.code-body`), or it sits over the REVISES header above it. */}
+            {/* A rule card's toolbar is positioned against its nearest positioned ancestor, which on a revising call has to
+                be the CODE (`.code-body`), or it sits over the REVISES header above it. */}
             {d.revision
-                ? <CodeDiff revision={d.revision} after={shown} lang={d.lang === "python" ? "python" : "javascript"} hash={ctx?.hash} failed={failed}>
+                ? <CodeDiff revision={d.revision} after={shown} lang={d.lang === "python" ? "python" : "javascript"} hash={ctx?.hash} failed={failed}
+                    tools={d.card ? null : tools}>
                     <div class="code-body">{inner}</div>
                 </CodeDiff>
                 : inner}
@@ -2112,7 +2138,7 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
  *  @gallery paused on a call mid-line {"d":{"type":"python-in","mode":"script","code":"def f(v):\n    return 1\ny = 1 + f(await ml.sh.run([\"ls\"]))"},"pause":{"line":3,"col":16,"endLine":3,"endCol":34}}
  *  @gallery paused on a long call {"d":{"type":"python-in","mode":"script","code":"r = await ml.sh.run(['echo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccccccc'])\nprint(r)"},"pause":{"line":1,"col":10,"endLine":1,"endCol":139}}
  *  @gallery-flow sections slide in the calm chat tests/gallery-flows/RenderPanelSections.mjs {"d":{"type":"python-out","value":"{\"ls\":\"total 32\\nline\\ttab\",\"n\":3}","stdout":"one\ntwo\nthree\nfour\nfive\nsix"}} */
-export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, gate, args }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; gate?: string; args?: unknown }) {
+export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, gate, args, toolsHosted }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; gate?: string; args?: unknown; toolsHosted?: boolean }) {
     switch (d.type) {
         case "image": {
             // If the label references an @pt/@box (e.g. look's `element "@pt:…"`), hovering the shot
@@ -2121,7 +2147,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             return <div class={`r-image${th.onPointerEnter ? " r-hoverable" : ""}`} {...th}>
                 <ClickableImg src={d.src} alt={d.label || "image"} />{d.label ? <div class="r-image-label"><SurfaceText text={d.label} line /></div> : null}</div>;
         }
-        case "code": return <CodeRender d={d} failLine={failLine} ctx={ctx} failed={failed} gate={gate} args={args} />;
+        case "code": return <CodeRender d={d} failLine={failLine} ctx={ctx} failed={failed} gate={gate} args={args} toolsHosted={toolsHosted} />;
         case "packages": return <PkgCardRender request={d.request} verdict={d.verdict} />;
         case "setting": return <SettingCardRender d={d} />;
         case "files-rule": return <FilesRuleCardRender d={d} />;
@@ -2173,7 +2199,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             }
             return <Code text={pretty(d)} lang="json" />;
         case "locate": return <LocateRender d={d} />;
-        case "python-in": return <PythonInRender d={d} live={live} failLine={failLine} ctx={ctx} failed={failed} pause={pause} />;
+        case "python-in": return <PythonInRender d={d} live={live} failLine={failLine} ctx={ctx} failed={failed} pause={pause} toolsHosted={toolsHosted} />;
         case "python-out": return <PythonOutRender d={d} marks={marks} live={live} ranMs={ranMs} ranSince={ranSince} lineMap={lineMap} remoteMs={remoteMs} />;
         case "exec-out": return <ExecOutRender d={d} marks={marks} live={live} ranMs={ranMs} ranSince={ranSince} lineMap={lineMap} remoteMs={remoteMs} />;
         case "look": return <LookRender d={d} />;

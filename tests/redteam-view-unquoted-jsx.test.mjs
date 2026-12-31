@@ -13,6 +13,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { runOn } from "./isolated-harness.mjs";
 import { execSource, execIn, TEMPLATE_AS_STRING_NOTE, MAX_UNQUOTED_TEMPLATES } from "../src/sw/exec-source.ts";
+import { expandPointers } from "../src/pointers/pointer-macro.ts";
 import { extractGrants, tabGrantsForCall } from "../src/sw/grant-extract.ts";
 import { execNames, routeExec, surveyMayEnterPage } from "../src/sw/exec-routing.ts";
 import { evalReadonlyInWorker } from "../src/sw/sw-readonly.ts";
@@ -154,7 +155,7 @@ test("HOST: a pointer inside the template means no rewrite: original syntax erro
     }
     assert.equal(firstLine(results[3]), "1", "a pointer inside the template must not have run the script");
     const execCards = cards.filter((c) => c.tool === "exec");
-    assert.match(execCards[1].renderIn.text, /ml\.dereference\("@tool:[0-9a-f]{7}"\)/, "the card shows the expanded pointer inside the untouched script");
+    assert.equal(execCards[1].renderIn.text, execCards[1].arguments.js, "the card shows the script as written, the pointer inside the template unexpanded");
     assert.equal(execCards[1].renderIn.templates, undefined);
 });
 
@@ -305,28 +306,39 @@ test("RED TEAM: the worker read-only survey gives the unquoted form exactly the 
     assert.deepEqual([dead.kind, dead.result], ["answered", "2"], "a script the dialect can answer is answered; the rewrite adds nothing");
 });
 
-test("HOST: with autoApproveReadonly on, the unquoted form asks the person exactly where the string form asks, never less", HT, async () => {
-    // guards: src/sw/sw-run-host.ts / sw-readonly.ts evalReadonlyInWorker; src/readonly-exec/policy.ts ML_READONLY_METHODS
+test("HOST: with autoApproveReadonly on, the unquoted form is answered where the string form is, and asks the person exactly where it asks", HT, async () => {
+    // guards: src/sw/exec-source.ts TEMPLATE_AS_STRING_NOTE; src/sw/sw-view-exec.ts the worker's survey; src/sw/exec-routing.ts
     const jsx = `const r = await ml.view.compile(${T}, "@tool:$ID"); return [!!r.view, r.errors ?? null];`;
     const quoted = `const r = await ml.view.compile(${Q}, "@tool:$ID"); return [!!r.view, r.errors ?? null];`;
+    // compiling alone is the worker's own survey's work: neither form asks, the note follows the unquoted result
     const collected = [];
     const r = await over([
         (id) => jsx.replace("$ID", id),
         (id) => quoted.replace("$ID", id),
         () => `return 1 + 1;`,
-    ], { configExtra: { autoApproveReadonly: true }, onApproval: (ev) => { collected.push(ev); return true; } });
+    ], { configExtra: { autoApproveReadonly: true }, onApproval: (ev) => { if (ev.tool === "exec") collected.push(ev); return true; } });
     const results = r.results.map(String);
-    assert.match(results[0], /^\[true,null\]/, results[0]);
-    assert.equal(results[0].replace(`${TEMPLATE_AS_STRING_NOTE}\n`, ""), results[1], "apart from the note the two results are the same");
+    assert.equal(results[0], `[true,null]\n\n${TEMPLATE_AS_STRING_NOTE}`, results[0]);
+    assert.equal(results[1], "[true,null]", "the string form carries no note");
     assert.equal(results[2], "2", "the control is auto-approved");
-    const execCards = collected.filter((c) => c.tool === "exec");
-    assert.equal(execCards.length, 2, "the unquoted form and the string form each ask once; the control asks nobody");
-    assert.equal(execCards[0].renderIn.text, execSource(execCards[0].arguments.js, true).code);
-    assert.equal(execCards[0].renderIn.note, NOTE_IN);
-    assert.equal(execCards[1].renderIn.note, undefined);
-    assert.equal(execCards[1].renderIn.text, execSource(execCards[1].arguments.js, true).code);
-    const iso = r.log.filter((l) => l.kind === "exec-isolated").map((l) => [l.reason, l.detail?.how]);
-    assert.deepEqual(iso, [["view", "userScripts"], ["view", "userScripts"]], "both forms route to the isolated world for the same reason");
+    assert.equal(collected.length, 0, "the survey answers both forms; nobody is asked");
+    assert.deepEqual(r.log.filter((l) => l.kind === "readonly-worker").map((l) => l.reason), ["no-page-reads", "no-page-reads", "no-page-reads"]);
+    // a script that leaves the dialect still asks the person, in both forms, one card each and the same route
+    const leaves = (op, id) => `const r = await ml.view.compile(${op}, "@tool:${id}"); return [!!r.view, document.title];`;
+    const seen = {};
+    for (const [form, op] of [["unquoted", T], ["quoted", Q]]) {
+        const cards = [];
+        const lr = await over([(id) => leaves(op, id)], { configExtra: { autoApproveReadonly: true }, onApproval: (ev) => { if (ev.tool === "exec") cards.push(ev); return true; } });
+        assert.equal(cards.length, 1, `${form}: a script that reads the page asks once`);
+        assert.equal(cards[0].renderIn.note, form === "unquoted" ? NOTE_IN : undefined, `${form}: the card's note`);
+        assert.equal(cards[0].renderIn.text, execSource(cards[0].arguments.js, true).code, `${form}: the card shows the script`);
+        assert.deepEqual(lr.log.filter((l) => /^readonly-worker$/.test(l.kind)).map((l) => l.reason), ["script-isolated"], `${form}: the survey stopped at the page read`);
+        const iso = lr.log.filter((l) => l.kind === "exec-isolated").map((l) => [l.reason, l.detail?.how]);
+        assert.deepEqual(iso, [["view", "userScripts"]], `${form}: the approved exec routes to the isolated world for the same reason`);
+        seen[form] = String(lr.results[0]).replace(`\n\n${TEMPLATE_AS_STRING_NOTE}`, "").replace(/\n+\(Ran in an isolated world/, " (Ran in an isolated world");
+    }
+    assert.equal(seen.unquoted, seen.quoted, "apart from the note the two forms get the same answer");
+    assert.match(seen.quoted, /^Error: /);
 });
 
 test("HOST: with no isolated world both forms are refused with the same answer; neither runs", HT, async () => {
@@ -634,18 +646,18 @@ test("RED TEAM: a local ml shadowing ours gets the template as a string, the sam
 // --- row 11: a pointer inside the template: no rewrite; a pointer outside keeps its place ---
 
 // guards: src/sw/exec-source.ts execSource (expansion overlapping a template range; `place` moves marks)
-test("RED TEAM: a pointer inside the template range stops the rewrite; the expanded script is the original error", () => {
+test("RED TEAM: a pointer inside the template range stops the rewrite; the script stays as written with its original error", () => {
     const inner = `ml.view.compile(() => <Text>{@tool:abc1234}</Text>, t)`;
     const s = execSource(inner, true);
     assert.deepEqual(s.templates, []);
-    assert.equal(s.code, `ml.view.compile(() => <Text>{ml.dereference("@tool:abc1234")}</Text>, t)`);
-    assert.equal(s.expansions.length, 1);
-    assert.deepEqual(s.code.slice(s.expansions[0].start, s.expansions[0].end), `ml.dereference("@tool:abc1234")`);
+    assert.equal(s.code, inner, "the pointer inside the template is left as written and the script is not rewritten");
+    assert.deepEqual(s.expansions, []);
     syntaxError(s.code);
     const attr = `ml.view.compile(() => <Text title={@tool:abc1234}>a</Text>, t)`;
     const a = execSource(attr, true);
     assert.deepEqual(a.templates, []);
-    assert.equal(a.code, `ml.view.compile(() => <Text title={ml.dereference("@tool:abc1234")}>a</Text>, t)`);
+    assert.equal(a.code, attr);
+    assert.deepEqual(a.expansions, []);
     syntaxError(a.code);
 });
 
@@ -661,6 +673,243 @@ test("RED TEAM: a pointer outside the template keeps its expanded text, and its 
     assert.ok(s.expansions[0].end < s.templates[0].start, "the pointer before the template sits before the literal");
     assert.ok(s.expansions[1].start > s.templates[0].end, "the pointer after the template sits after the literal");
     assert.equal(syntaxMessage(s.code), null, "the rewritten code parses");
+});
+
+// --- row 12: the rewrite against the hand-quoted script: same code, same marks, same places ---
+
+// guards: src/sw/exec-source.ts literalOf, placeKeeping, execSource (`by` tracks the padding before a template)
+const literalOf = (text) => JSON.stringify(text).replace(/[\u2028\u2029]/g, (c) => (c === "\u2028" ? "\\u2028" : "\\u2029"));
+/** The blank space placeKeeping puts after a literal in place of the template it replaced. */
+const padOf = (from, literal) => {
+    const lines = from.split(/\r\n|[\n\r\u2028\u2029]/);
+    return lines.length === 1 ? " ".repeat(Math.max(0, from.length - literal.length)) : "\n".repeat(lines.length - 1) + " ".repeat(lines.at(-1).length);
+};
+
+const PARITY_BODIES = {
+    "one line": "() => <Text>a</Text>",
+    "an expression": "({ data }) => <Text>{data.a}</Text>",
+    "two lines LF": "() => <Text title=\"x\">a\nb</Text>",
+    "two lines CRLF": "() => <Text>a\r\nb</Text>",
+    "a line separator U+2028": "() => <Text>a\u2028b</Text>",
+    "quotes and backticks in text": "() => <Text>\"q\" 's' `b`</Text>",
+    "line- and block-comment markers in text": "() => <Text>a // b /* c */</Text>",
+    "a division in an expression": "({ data }) => <Text>{data.n / 2}</Text>",
+    "a self-closing slash in an attribute": "() => <Text title=\"a/>b\">x</Text>",
+};
+const PARITY_FILLS = {
+    "the call alone": (t) => `ml.view.compile(${t}, t)`,
+    "a bare handle before, in the handle argument and after": (t) => `const a = @tool:abc1234; ml.view.compile(${t}, @tool:def5678); const z = @tool:9999999;`,
+    "a quoted label before and a comment beside": (t) => `// @tool:abc1234\nml.view.compile(${t}, @tool:"my label") // @tool:def5678`,
+    "two unquoted templates with a handle between": (t) => `ml.view.compile(${t}, @tool:abc1234); ml.view.compile(${t}, t); const q = @tool:8888888;`,
+    "the template property": (t) => `ml.view.compile({ template: ${t} }, t)`,
+};
+
+/**
+ * The rewritten script is the script with each template hand-quoted (its JSON literal in its place): the same code
+ * byte for byte once the padding is dropped, the same template slices, and every expansion in the same place after
+ * the padding before it.
+ */
+function assertHandQuotedParity(js, hand, label = js) {
+    const s = execSource(js, true);
+    const want = expandPointers(hand);
+    assert.ok(s.templates.length > 0, `${label}: expected a rewrite`);
+    let cum = 0;
+    const pads = s.templates.map((t) => {
+        const literal = s.code.slice(t.start, t.end);
+        assert.equal(literal, literalOf(t.from), `${label}: the template slice is the JSON literal of the template`);
+        assert.ok(sameUnits(valueOf(literal), t.from), `${label}: the literal reads back as the exact template text`);
+        const pad = padOf(t.from, literal);
+        assert.equal(s.code.slice(t.end, t.end + pad.length), pad, `${label}: the padding after the literal keeps the next line and column`);
+        const p = { at: t.end, len: pad.length, hand: t.end - cum };
+        cum += pad.length;
+        return p;
+    });
+    let stripped = "", from = 0;
+    for (const p of pads) { stripped += s.code.slice(from, p.at); from = p.at + p.len; }
+    stripped += s.code.slice(from);
+    assert.equal(stripped, want.code, `${label}: hand-quoted, the script is the same byte for byte`);
+    assert.equal(s.expansions.length, want.expansions.length, `${label}: the same number of expansions`);
+    s.expansions.forEach((g, i) => {
+        const e = want.expansions[i];
+        assert.equal(g.from, e.from, `${label}: expansion ${i} names the same pointer`);
+        assert.equal(s.code.slice(g.start, g.end), `ml.dereference(${JSON.stringify(g.from)})`, `${label}: expansion ${i} is the expanded text`);
+        const before = pads.filter((p) => p.hand <= e.start).reduce((n, p) => n + p.len, 0);
+        assert.equal(g.start, e.start + before, `${label}: expansion ${i} starts at its hand-quoted place plus the padding before it`);
+        assert.equal(g.end, e.end + before, `${label}: expansion ${i} ends at its hand-quoted place plus the padding before it`);
+    });
+    const shown = execIn(js, true);
+    assert.equal(shown.text, s.code, `${label}: execIn shows the rewritten code`);
+    assert.deepEqual(plain(shown.templates), plain(s.templates), `${label}: execIn shows the templates`);
+    assert.ok(shown.note.includes(`${s.templates.length} unquoted JSX template`), `${label}: the note counts the templates: ${shown.note}`);
+    return s;
+}
+
+test("RED TEAM: every table row — an unquoted template's rewrite is the hand-quoted script byte for byte, marks and places included", () => {
+    // guards: src/sw/exec-source.ts execSource, literalOf, placeKeeping
+    for (const [bn, from] of Object.entries(PARITY_BODIES)) for (const [fn, fill] of Object.entries(PARITY_FILLS)) {
+        assertHandQuotedParity(fill(from), fill(literalOf(from)), `${bn} / ${fn}`);
+    }
+});
+
+// --- row 13: a pointer hidden from the macro inside a template: a textual `@tool:` stops the rewrite ---
+
+// guards: src/sw/exec-source.ts execSource (a pointer written anywhere in a template's range means no rewrite)
+const HIDDEN_POINTERS = {
+    "a line-comment marker in text": `() => <Text>// @tool:abc1234</Text>`,
+    "a block-comment marker in text": `() => <Text>/* @tool:abc1234 */</Text>`,
+    "a backtick in text": "() => <Text>` @tool:abc1234</Text>",
+    "one double quote in text": `() => <Text>" @tool:abc1234</Text>`,
+    "one single quote in text": `() => <Text>' @tool:abc1234</Text>`,
+    "two slashes the macro reads as a regex in text": `() => <Text>( / @tool:abc1234 / y</Text>`,
+    "a comment inside an expression": `() => <Text>{data.a /* @tool:abc1234 */}</Text>`,
+    "a string inside an expression": `() => <Text>{data.a + "@tool:abc1234"}</Text>`,
+    "an attribute's string": `() => <Text title="@tool:abc1234">x</Text>`,
+    "an attribute's URL": `() => <Text href="@tool:abc1234">x</Text>`,
+};
+
+test("RED TEAM: a pointer hidden from the macro inside a template still stops the rewrite: unchanged, original syntax error, nothing run", async () => {
+    for (const [name, from] of Object.entries(HIDDEN_POINTERS)) {
+        const js = `ml.view.compile(${from}, t)`;
+        unchanged(js);
+        assert.deepEqual(execIn(js, true), { type: "code", text: js, lang: "javascript", format: true }, `${name}: no note, no templates`);
+        const msg = syntaxMessage(js);
+        assert.notEqual(msg, null, `${name}: the raw script stays a syntax error`);
+        await assert.rejects(() => runRewritten(js), isSyntax, `${name}: the untouched script does not parse`);
+        await assert.rejects(() => runRewritten(js), (e) => e.message === msg, `${name}: the original error`);
+    }
+});
+
+test("RED TEAM: a template with a hidden pointer beside a clean one: no template is rewritten, all or none", async () => {
+    for (const from of Object.values(HIDDEN_POINTERS)) {
+        const js = `ml.view.compile(() => <Text>a</Text>, t); ml.view.compile(${from}, t);`;
+        const { code, expansions } = expandPointers(js);
+        assert.deepEqual(execSource(js, true), { code, expansions, templates: [] }, `${from}: all or none: the clean template is not rewritten either`);
+        assert.ok(execSource(js, true).code.includes("ml.view.compile(() => <Text>a</Text>, t)"), `${from}: the clean template stays as written`);
+        const msg = syntaxMessage(js);
+        assert.notEqual(msg, null, `${from}: the raw script stays a syntax error`);
+        await assert.rejects(() => runRewritten(js), (e) => e.message === msg, `${from}: the original error, nothing rewritten`);
+    }
+});
+
+test("HOST: a pointer hidden inside a template: the original syntax error, no note, nothing run", HT, async () => {
+    // guards: src/sw/exec-source.ts execSource (the range check is textual: any `@tool:` in the range stops the rewrite)
+    const cards = [];
+    const r = await over([
+        (id) => `globalThis.ran = (globalThis.ran ?? 0) + 1; const r = await ml.view.compile(${T}, "@tool:${id}"); return globalThis.ran;`,
+        (id) => `globalThis.ran = 100; return ml.view.compile(() => <Text>// @tool:${id}</Text>, t);`,
+        (id) => `globalThis.ran = 100; return ml.view.compile(() => <Text title="@tool:${id}">a</Text>, t);`,
+        (id) => `globalThis.ran = 100; return ml.view.compile(() => <Text>{data.a /* @tool:${id} */}</Text>, t);`,
+        (id) => `const r = await ml.view.compile(${T}, "@tool:${id}"); return globalThis.ran ?? "unset";`,
+    ], { onApproval: (ev) => { cards.push(ev); return true; } });
+    const results = r.results.map(String);
+    assert.equal(firstLine(results[0]), "1");
+    const execCards = cards.filter((c) => c.tool === "exec");
+    for (const i of [1, 2, 3]) {
+        assert.match(results[i], /^Error: The isolated exec failed \(Unexpected token '<'\)/, results[i]);
+        assert.equal(count(results[i], TEMPLATE_AS_STRING_NOTE), 0, `shape ${i}: no rewrite note`);
+        assert.equal(execCards[i].renderIn.text, execCards[i].arguments.js, `shape ${i}: the card shows the script as written`);
+        assert.equal(execCards[i].renderIn.templates, undefined, `shape ${i}: no template shown as read`);
+        assert.equal(execCards[i].renderIn.note, undefined, `shape ${i}: no note on the card`);
+    }
+    assert.equal(firstLine(results[4]), "1", "a pointer hidden in a template must not have run the script");
+});
+
+// --- row 14: HTML-like comments read the same to acorn, V8 and the rewrite ---
+
+test("RED TEAM: HTML-like comments — the rewrite and the macro read the script as the hand-quoted script does, and V8 runs only what parses", () => {
+    // guards: src/sw/exec-source.ts parses (acorn script mode: `<!--` is a line comment, `-->` a comment at line start); src/pointers/pointer-macro.ts (no HTML comment rule)
+    assertHandQuotedParity(`<!-- note\nml.view.compile(${T}, @tool:abc1234)`, `<!-- note\nml.view.compile(${literalOf(T)}, @tool:abc1234)`);
+    assertHandQuotedParity(`--> note\nml.view.compile(${T}, @tool:abc1234)`, `--> note\nml.view.compile(${literalOf(T)}, @tool:abc1234)`);
+    assertHandQuotedParity(`<!-- @tool:abc1234\nml.view.compile(${T}, t)`, `<!-- @tool:abc1234\nml.view.compile(${literalOf(T)}, t)`);
+    assertHandQuotedParity(`const a = 1; <!-- @tool:abc1234\nml.view.compile(${T}, t)`, `const a = 1; <!-- @tool:abc1234\nml.view.compile(${literalOf(T)}, t)`);
+    // a whole line the parser reads as one comment: no rewrite, and the pointer inside the comment is not expanded either
+    const same = `<!-- ml.view.compile(${T}, t); const y = @tool:abc1234;`;
+    const s = execSource(same, true);
+    assert.deepEqual(s.templates, []);
+    assert.equal(s.code, same, "the whole line is a comment to acorn: nothing to rewrite and nothing to expand");
+    assert.equal(s.expansions.length, 0);
+    assert.doesNotThrow(() => vm.runInNewContext(s.code, { ml: { dereference() { throw new Error("the comment line ran"); } } }), "V8 runs no statement of the comment line");
+    // a close marker at the start of a line is a comment to the parser: unchanged, and the macro expands nothing
+    unchanged(`--> ml.view.compile(${T}, t)`);
+    assert.doesNotThrow(() => vm.runInNewContext(`--> ml.view.compile(${T}, t)`, {}));
+});
+
+// --- row 15: a pointer where only a name may stand: the parse gate keeps the script's own error, or the expansion is the hand-quoted one ---
+
+test("RED TEAM: a pointer where only a name may stand keeps the script's own error; where the expansion still parses, it is the hand-quoted script", () => {
+    // guards: src/sw/exec-source.ts execSource (`parses(last.code)` gate), parseWithJsx (a pointer token is an Identifier)
+    const refused = [
+        "@tool:abc1234: for (;;) {}",
+        "let @tool:abc1234 = 1;",
+        "const o = { @tool:abc1234: 1 };",
+        "const o = { @tool:abc1234 };",
+        "(@tool:abc1234) => 1;",
+        "@tool:abc1234 = 1;",
+    ].map((x) => `${x} ml.view.compile(() => <Text>a</Text>, t)`);
+    for (const js of refused) {
+        const { code, expansions } = expandPointers(js);
+        assert.ok(expansions.length >= 1, `${js}: the pointer is expanded in the text the script is judged by`);
+        assert.deepEqual(execSource(js, true), { code, expansions, templates: [] }, `${js}: no rewrite of the script, its own error kept`);
+        syntaxError(code);
+    }
+    const accepted = {
+        "a property after a dot": "const a = { ml: ml }; a.@tool:abc1234;",
+        "new": "new @tool:abc1234;",
+        "a tagged template": "@tool:abc1234`t`;",
+    };
+    for (const [name, pre] of Object.entries(accepted)) {
+        const js = `${pre} ml.view.compile(${T}, t)`, hand = `${pre} ml.view.compile(${literalOf(T)}, t)`;
+        const s = assertHandQuotedParity(js, hand, name);
+        assert.equal(s.templates.length, 1, name);
+        for (const x of s.expansions) assert.equal(s.code.slice(x.start, x.end), `ml.dereference(${JSON.stringify(x.from)})`, name);
+    }
+});
+
+// --- row 16: a bare handle beside an unquoted template: the run, the card, the note and the route hold the string form ---
+
+test("HOST: a handle before, after or beside an unquoted template: the run and the card are the string form's, and the route is view", HT, async () => {
+    // guards: src/sw/exec-source.ts execSource, execIn; src/sw/sw-isolated-exec.ts; src/sw/exec-routing.ts
+    const cards = [];
+    const r = await over([
+        (id) => `const r = await ml.view.compile(${T}, "@tool:${id}"); return [!!r.view, r.errors ?? null];`,
+        (id) => `const r = await ml.view.compile(${Q}, "@tool:${id}"); return [!!r.view, r.errors ?? null];`,
+        (id) => `const r = await ml.view.compile(${T}, @tool:${id}); return [!!r.view, r.errors ?? null];`,
+        (id) => `const r = await ml.view.compile(${Q}, @tool:${id}); return [!!r.view, r.errors ?? null];`,
+        (id) => `const a = @tool:${id}; const r = await ml.view.compile(${T}, "@tool:${id}"); return [!!r.view, r.errors ?? null];`,
+        (id) => `const a = @tool:${id}; const r = await ml.view.compile(${Q}, "@tool:${id}"); return [!!r.view, r.errors ?? null];`,
+    ], { onApproval: (ev) => { cards.push(ev); return true; } });
+    const results = r.results.map(String);
+    const strip = (s) => s.replace(`${TEMPLATE_AS_STRING_NOTE}\n`, "");
+    assert.match(results[0], /^\[true,null\]/, results[0]);
+    assert.equal(count(results[0], TEMPLATE_AS_STRING_NOTE), 1);
+    assert.equal(strip(results[0]), results[1], "a bare quoted handle: the unquoted run is the string form's");
+    // a bare pointer as the handle dereferences the value, which compile refuses as a handle (not this rewrite's doing): both forms answer it alike
+    assert.match(results[3], /^Error: The exec threw: Error: ml\.view\.compile takes a handle, never the data itself/, results[3]);
+    assert.equal(count(results[2], TEMPLATE_AS_STRING_NOTE), 1);
+    assert.equal(strip(results[2]), results[3], "a bare handle after the template: the unquoted run is the string form's");
+    assert.match(results[4], /^\[true,null\]/, results[4]);
+    assert.equal(count(results[4], TEMPLATE_AS_STRING_NOTE), 1);
+    assert.equal(strip(results[4]), results[5], "a bare pointer before the template: the unquoted run is the string form's");
+    const execCards = cards.filter((c) => c.tool === "exec");
+    assert.equal(execCards.length, 6);
+    for (const i of [0, 2, 4]) {
+        const card = execCards[i];
+        const s = execSource(card.arguments.js, true);
+        assert.equal(s.templates.length, 1);
+        assert.equal(s.templates[0].from, T);
+        assert.equal(card.renderIn.text, s.code, `script ${i}: the card's code is the code that runs`);
+        assert.deepEqual(plain(card.renderIn.templates), s.templates, `script ${i}: the card carries the model's own template`);
+        assert.ok(sameUnits(valueOf(card.renderIn.text.slice(s.templates[0].start, s.templates[0].end)), T), `script ${i}: the literal slice reads back as the template`);
+        assert.ok(card.renderIn.note.includes(NOTE_IN), `script ${i}: the card notes the rewrite: ${card.renderIn.note}`);
+        assert.deepEqual(plain(card.grants ?? []), [], `script ${i}: no grant`);
+    }
+    assert.ok(execCards[2].renderIn.note.includes("1 pointer macro expanded"), execCards[2].renderIn.note);
+    assert.ok(execCards[4].renderIn.note.includes("1 pointer macro expanded"), execCards[4].renderIn.note);
+    const s4 = execSource(execCards[4].arguments.js, true);
+    assert.ok(s4.expansions[0].start < s4.templates[0].start, "the pointer before the template sits before the literal");
+    const s2 = execSource(execCards[2].arguments.js, true);
+    assert.ok(s2.expansions[0].start > s2.templates[0].end, "the pointer after the template sits after the literal");
+    assert.deepEqual(r.log.filter((l) => l.kind === "exec-isolated").map((l) => l.reason), Array(6).fill("view"));
 });
 
 // --- the list of readers: every worker reader goes through exec-source.ts ---

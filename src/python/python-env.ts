@@ -136,10 +136,11 @@ const preludeBinding = (line: string): string | null => {
 // beside the package + prelude source, so it can't drift: the library names (np/Image/pd) are
 // DERIVED from PY_PACKAGES; the rest are the prelude's fixed bindings — the stdlib imports
 // (`io, base64, sys, contextlib`), the injected-image vars (`img`/`img_np`/`H`/`W`), the
-// `to_base64` helper, and the `result` return-capture global. Keep in sync with offscreen.ts's
-// PRELUDE if you add a fixed binding there.
+// `to_base64` helper, the `result` return-capture global and the raw image the host hands in. Every one is bound again
+// before each cell of a run (the image's only when the cell has one), which the jump to a definition reads this list for.
+// tests/python-name-record.test.mjs compares it with what a real cell finds.
 export const PY_RESERVED_NAMES: string[] = [
-    "io", "base64", "sys", "contextlib", "to_base64", "img", "img_np", "H", "W", "result",
+    "io", "base64", "sys", "contextlib", "to_base64", "img", "img_np", "H", "W", "result", "INJECTED_IMAGE_B64",
     "ml", "MlError",
     ...PY_PACKAGES.map(p => preludeBinding(p.prelude)).filter((n): n is string => !!n),
 ];

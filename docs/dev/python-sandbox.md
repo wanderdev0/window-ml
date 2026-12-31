@@ -74,9 +74,8 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
   as wide as the columns, and a `rowCount` no smaller than the rows. Otherwise the cell's text stays and there is no
   table. Only those three fields are read; the stored value's key is added by whoever stored it.
 - A Python table has no column limit; a page's has 2,000. Both are held to 4,000,000 cells and 100,000 characters a cell,
-  and a cut of rows, columns or cells is a `python`/`table-capped` record in the run's execution log. A column name is
-  cut at 100,000 characters with no record, for a page too. A run a page built has no execution log; there a cut shows
-  only as a `rowCount` above the rows, and its table also passes the page's own limits on the way back.
+  and a cut is a `python`/`table-capped` record in the run's execution log. A run a page built has no execution log;
+  there a cut shows only as a `rowCount` above the rows, and its table also passes the page's own limits on the way back.
 
 **A returned Series is a table too.** The model reads its printed text, as for a frame. Its table is one column of values
 (named by the Series, else `value`), after a column per index level when the index holds data (anything but the default
@@ -327,6 +326,20 @@ worker drives with `autoApprovePython` on:
    approved cell left, this is a second layer behind the outside mark (below), which tries no later cell of that worker
    inside. That read uses what a value stores, never a pandas method, which an approved cell can
    replace. `tests/python-dialect-callers.test.mjs` fails when a manifest gains a name it has not classified.
+   **A built-in method that scans is charged by the length it reads** (`python-dialect-scan.ts`; the rule and what it
+   leaves out: `docs/spec/PYTHON_DIALECT.md`, "A scan is charged"). Each method in `SCAN_METHODS` has a check on its
+   descriptor, which only a direct call hands the gate. A bound method carries none, so `_ml_names` collects the scanning
+   names read any other way, in the cell, in every function it was left and in a library's functions, and
+   `_ml_scan_only` takes those names off the built-in types' lists for that cell. A dynamic rule then admits only
+   `LOAD_ATTR` in its method form, so the held read asks and `s.find(x)` elsewhere in the cell still runs. It works by
+   type, so `df.index` is untouched. The same file lists every method a cell may call on a built-in type (`SCAN_METHODS`,
+   and `FIXED_METHODS` for those that take a fixed time) and registers them over `whitelist.json`'s lists. A method a later
+   Python adds needs a place in one of the two, with its measured figure in `SCAN_ITEMS_PER_STEP`, or a reason to be left
+   out (`tests/python-dialect-methods.test.mjs` fails until then).
+   What an iterator hands a method is not charged, a numpy array and a pandas object included, until the fork charges
+   after the call. Time per item for `extend`, `set.update` and `join` on the shipped core (Node, 200,000 items, the best
+   of 3 runs, the slowest of the three): numbers and dates in an array up to 180 ns, texts in one up to 316 ns, a `Series`
+   up to 1,311 ns, an `Index` up to 1,430 ns. One step is 18.1 ns.
    **The fork's `load_manifests` admits reading each standard-library name but registers no call**, so `decimal.Decimal`,
    `io.StringIO` or `csv.reader` was refused inside although `manifest-stdlib.json` lists it. `_ml_stdlib` registers
    each listed callable from its row (lifted; fresh when the row returns fresh), its kind's listed methods, and a listed
@@ -426,7 +439,8 @@ covers the page's own loop, a page-started cell, a grant's prefix and the run's 
 A grant keeps the old prefixes (`full:` outside, `readonly:` inside), so a stored `full:` grant still covers its code
 and a stored `readonly:` one no longer does.
 Config `autoApprovePython`
-(ON by default, Advanced settings) lets the inside try run (badge provenance `sandbox`). A cell with hidden/bidi
+(off by default, Advanced settings) lets the inside try run (badge provenance `sandbox`). With it off every cell asks, and
+the card and the model are told that and nothing about the dialect (`pythonAutoOffWhy`, cause `auto-approval-off`). A cell with hidden/bidi
 characters (`suspiciousChars`, the same check the manual prompt shows), an unapproved external sheet or a raised
 output cap is never tried: it goes to the prompt. Cost: one inside run measured against the same cell on the full
 path in Node on the fork core (`tests/python-dialect-inside.test.mjs`, COST) differs by about a millisecond. The background
@@ -790,6 +804,22 @@ transport, on the server's per-call suspension. Two rules the wiring must keep: 
 reach it through the factory's closure, so a JsProxy there would be one in the namespace), and `codec` holds the
 harness's references captured before any cell ran, never the importable `json`/`base64`, which a cell may patch.
 Tested under real CPython against a fake transport: `tests/ml-facade.test.mjs`.
+
+## A traceback past the model's cap (`py-traceback.ts`)
+
+The model reads at most the output cap (2,000 by default) of a cell's traceback. Past it, library frames are left out
+first, each run of them as `[… N characters of library frames left out …]` (a run shorter than that note stays), then the error's own message keeps its head
+and end, and only then the whole text does. The panel has the whole text up to `UI_OUT_CAP`, and its head and tail
+beyond.
+
+**"The cell's own file" is the name the harness gave the cell, `<python_exec>`, compared exactly.** A frame of code the
+cell made with `exec` or `compile` under another name is a library frame here. Which pieces are frames comes from the
+traceback's frame records in the worker (`errorPieces`: lengths and kinds), never from reading the text; the host checks
+that they cover the text and otherwise keeps head and end. Registered values are masked after the tool, so the cut works
+on the raw text with the scrub's spans (`RawCut.spans`): lengths are the masked ones and no value is divided.
+
+Jupyter and VS Code show the whole traceback. Ours differs only where the model's budget cuts, and then keeps the parts
+a reader of a notebook looks at first.
 
 ## The outside mark (`py-mark.ts`)
 

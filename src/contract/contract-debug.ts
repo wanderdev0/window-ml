@@ -227,7 +227,15 @@ export interface DebugAgentStart extends DebugBase { kind: "agent"; /** what the
  *  Adding to it is NOT a breaking export change. */
 export type AskState = "pending" | "allowed" | "denied" | "cancelled" | "timeout" | "unattended" | "ended" | "limit" | "moved";
 
-/** Why a call asks: a policy that used to cover it is gone, or a Python cell is outside the read-only dialect. `line` for
+/** One name an earlier `exec` of the run left that a script uses. */
+export interface UsedName {
+    name: string;
+    /** The session-wide number of the step that last wrote it (`AgentStep.seq`); null when it is not known. */
+    step: number | null;
+}
+
+/** Why a call asks: a policy that used to cover it is gone, or a Python cell is outside the read-only dialect or in a run
+ *  with auto-approval of Python off. `line` for
  *  the approval card, `detail` the sentence the model read in the tool result (so the tooltip and the export show what
  *  the model saw). */
 export interface AskWhy {
@@ -237,7 +245,8 @@ export interface AskWhy {
      *  (an `ask` policy matched, and the card offers no "remember"), `nav-only` (a read of an origin a policy lets the run go
      *  to, not read), `start-left` (a read of the start origin once the tab has left it), or `reveals` (a call whose program shows other
      *  processes and is not in `shellRevealsAllow`, and would otherwise run unasked), `sandbox-marked` (a python_exec
-     *  cell not tried inside the dialect because an earlier cell ran outside it in the same worker), or `broken-policy` (a
+     *  cell not tried inside the dialect because an earlier cell ran outside it in the same worker), `auto-approval-off` (a
+     *  python_exec cell of a run with auto-approval of Python off, where every cell asks), or `broken-policy` (a
      *  `deny` or an `ask` policy would not run, so the call asks and the card offers no "remember" but an edit of that policy). */
     cause: string;
     /** The gone policy's label, or for `ask-policy` the policy that asks; absent when no policy is involved. */
@@ -246,7 +255,7 @@ export interface AskWhy {
     policyId?: string;
     /** `reveals` only: the program "Always allow" adds to `shellRevealsAllow`, the manifest's `program`. */
     program?: string;
-    /** `outside-dialect` only: an earlier cell of the run ran with the JavaScript bridges lifted, so this cell's namespace
+    /** `outside-dialect` and `auto-approval-off` only: an earlier cell of the run ran with the JavaScript bridges lifted, so this cell's namespace
      *  can hold what it took (the card shows `JS_BRIDGE_KEPT_LINE`). */
     bridged?: true;
 }
@@ -321,6 +330,11 @@ export interface StepAsk {
      *  cell, by the sidebar's step card and the chat page (one shared component); the phone app ignores it for now, though the
      *  event crosses the hub with it. */
     site?: AskSite;
+    /** What the cell's sandbox reported, at the call, of the variables the call's arguments use: masked, then cut, by the
+     *  worker, at most six, only beside a `site`, and never in a run privacy mode covers. DISPLAY ONLY, and the cell's own
+     *  claim: `facts` is what is approved. Never in anything the model reads. Drawn after the call's last line while the
+     *  ask waits; the Markdown export labels them "values the code reported at the call, not shown to the model". */
+    values?: { name: string; text: string }[];
 }
 
 /** ONE step of an agent run: a thought, or a tool call together with its result. One event, not three -- the
@@ -418,6 +432,9 @@ export interface DebugAgentStep extends DebugBase {
      *  executor (see ToolContext.stream), never inferred here. The UI reads the mark at or before a line's
      *  offset to show its time; absent → no timestamps to show (a non-streamed result has none). */
     streamMarks?: [number, number][];
+    /** Stop landed while this call ran and its result was not waited for. A survey was ended; any other call may still be
+     *  running. `streamOutput` then holds the kept part of what it had printed, which the person saw and the model was not given. */
+    stoppedMidCall?: true;
     /** the `@tool:<id>` this step was MINTED (opt-in `token:true` on a citable call). The answer renderer matches
      *  it EXACTLY to resolve a `[label](@tool:<id>)` citation — no re-derivation, so it can't drift. */
     token?: string;
@@ -442,6 +459,9 @@ export interface DebugAgentStep extends DebugBase {
     /** On a pending approval step: why this call asks when a policy that used to allow it is gone (archived, removed,
      *  edited). Text for the card; it never changed the decision. */
     askWhy?: AskWhy;
+    /** On an `exec` step: the names earlier execs left that the script uses or deletes, each with the step that had last
+     *  written it before this one ran. The worker's own word; not shown on the approval card. */
+    usesNames?: UsedName[];
     /** NESTED ASKS: calls made from inside this step while it ran that needed the person (an `ml.sh` from an approved
      *  exec), each answered like a gate under `${runId}:${seq}#${id}` (src/sw/sw-asks.ts). Every event of the step
      *  from the first ask on carries the whole list, its history included, so the DONE keeps what was asked. */
@@ -481,6 +501,14 @@ export interface SubcallUsage { prompt: number; completion: number; calls: numbe
     /** The individual calls behind `byModel`. Named `calls_` because `calls` is already the COUNT. */
     calls_?: SubcallRecord[]; }
 
+/** What one tool call's own model calls have spent, counted for that call alone. */
+export interface CallSpend {
+    /** Count one model call of it. */
+    count(one: SubcallRecord): void;
+    /** What it has spent so far; undefined when it made no model call. */
+    total(): SubcallUsage | undefined;
+}
+
 /** An agent run ENDED, and how: an answer, the step cap, a cancel, or an error. Every run emits exactly one,
  *  which is what lets a reader tell a finished run from one whose page went away. */
 export interface DebugAgentResult extends DebugBase { kind: "agent-result"; summary: string; steps: number; hitCap: boolean; cancelled?: boolean; error?: string | null; answerMedia?: AnswerMedia[];
@@ -494,6 +522,12 @@ export interface DebugAgentResult extends DebugBase { kind: "agent-result"; summ
 /** A handle raised the step cap mid-run (a.maxSteps = N) — every surface showing the run updates its
  *  "STEP x/N" display. */
 export interface DebugAgentCap extends DebugBase { kind: "agent-cap"; maxSteps: number; }
+
+/** The run's sub-call spend, when a call's own model calls were counted after its step was reported: past its turn's
+ *  end, or by a call that had detached. The worker writes it,
+ *  with the whole total and never the part that was added, so the same event twice changes nothing. Folded onto the run's
+ *  last step, where every surface and both exports read the total. */
+export interface DebugAgentSpend extends DebugBase { kind: "agent-spend"; subUsage: SubcallUsage; }
 
 /** The worker's record of what a page-built run sends the model: the system prompt and tools after its own rewrite (a
  *  tool named like a builtin gets the extension's texts), which the page's `agent` start event cannot know. Folded over
@@ -537,7 +571,7 @@ export interface DebugSessionResumed extends DebugBase {
     /** The run's policies the session carried across the resume, by label (sw-policies.ts). Absent when none. */
     kept?: string[];
     /** What the run's Python namespace kept (TABLESS_RUN.md, "As built, part 6"). Absent when the run does not offer
-     *  `python_exec`, or the event was written by older code: never "nothing kept". */
+     *  `python_exec` or never called it, or the event was written by older code: never "nothing kept". */
     python?: SessionResumedPython;
     /** Resumed with no tab because the tab it ran on, still open, shows another page. That page is never named. */
     tabMoved?: true;
@@ -546,7 +580,7 @@ export interface DebugSessionResumed extends DebugBase {
 /**
  * A resumed run's Python namespace, as the resume divider says it: `kept`, held in the offscreen document (`count` of
  * names, absent when not reported); `reset`, not held, with the session's stored drop record (its names scrubbed, at
- * most 50, `total` counting all); `gone`, not held, with no record of why.
+ * most 50, `total` counting all); `gone`, not held, with no record of why, for a run that called `python_exec`.
  */
 export type SessionResumedPython =
     | { kept: { count?: number } }
@@ -594,6 +628,12 @@ export interface DebugAgentTaskSay extends DebugBase {
     kind: "agent-task-say"; text: string; task: string;
     /** How it ended, how long it ran (ms) and its exit code (null when not known), for the calm view's short line. */
     status: "running" | "done" | "failed" | "cancelled" | "orphaned"; ms: number; code: number | null;
+    /** The picture the model was given with `text`, as it was given: a raster `data:image` URL (`rasterDataUrl`,
+     *  raster.ts). Absent when the model was given none, or one that is not a raster data URL. Set by the worker only. */
+    image?: string;
+    /** The model was given a picture with `text` that `image` does not carry, and why the check refused it
+     *  (`rasterRefusal`, raster.ts): not a picture format it draws, or too large. Never beside `image`. Set by the worker only. */
+    imageRefused?: "type" | "size";
 }
 
 /** The sources of a line the worker says to a run's model (`agent-notice-say`): a closed set. "files": files the run was
@@ -653,11 +693,11 @@ export interface DebugAgentCrashed extends DebugBase { kind: "agent-crashed"; cr
 export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: string; site?: string; }
 
 /** The events only the worker writes about a run: a site's agent (its start card, outcome, mark, turns, wait and notes)
- *  a detached call's result, a detached task's ask and a line the worker said to the model. Kept out of `MlDebugEvent`,
+ *  a detached call's result, a detached task's ask, a line the worker said to the model and a late sub-call total. Kept out of `MlDebugEvent`,
  *  since a page may never write one (event-admission.ts). The session index keeps `agent-site`, `agent-site-say`,
  *  `agent-task-say` and `agent-notice-say`, and the exports carry the three says; the rest are live notices for the
  *  surfaces that show the run. */
-export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote | DebugAgentCrashed;
+export type SiteRunEvent = DebugAgentSpend | DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote | DebugAgentCrashed;
 
 /** Window-bus envelopes between the core (main world) and the sidebar. */
 export interface MlDebugMessage { __mlDebug: MlDebugEvent; }

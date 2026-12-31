@@ -72,13 +72,13 @@ import { bringableSessions, bringHere } from "./sw/bring-here";
 import { detachRun } from "./sw/move-run";
 import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
-import { holdForSend, endsKnown, endsReady, isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, isArriving, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy, stopSends } from "./sw/sw-runs";
+import { forgetReplay, holdForSend, endsKnown, endsReady, isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, isArriving, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy, stopSends } from "./sw/sw-runs";
 import { personCancel, personTail, taskFeed } from "./sw/sw-task-feed";
 import { cancelLevelLostTasks, cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, hasOpenTasks, onTaskCounts, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
 import { moveTabKey } from "./sw/tab-replaced";
-import { relayDebugEvent, resetDebug, debugBuffer, serveDevtoolsPort, pageWriter, pageMayRead, type WorkerEntryFacts } from "./sw/sw-debug";   // the DevTools panel's copy of the page debug stream
+import { forgetInRings, relayDebugEvent, resetDebug, debugBuffer, serveDevtoolsPort, pageWriter, pageMayRead, type WorkerEntryFacts } from "./sw/sw-debug";   // the DevTools panel's copy of the page debug stream
 import { startBackgroundRun, delegateStreams, hostRun } from "./sw/sw-run-host";
 import { pageInject } from "./sw/sw-page-turn";
 import { approvalFor, approvalsReady, navigationSettled, configureStartApproval, dropRevoked, releaseRunSite, openedByRun, claimPersonTurn, personClaimed, recordNotStarted, resolveStart, cancelStarts, cancelAllStarts, waitingStarts } from "./sw/sw-start-approval";
@@ -92,7 +92,7 @@ import { FilesRefused, cleanFiles, isPdfFile, pdfToPageRun, textFiles } from "./
 import { adoptOnTab } from "./sw/adopt-run";
 import { pageRebuild } from "./agent/run-assembly";
 import { runControlPayloadError } from "./sw/run-payload-check";
-import { asIsTokens, forBackendFromPage, forEventEgress, forPage, forTurn, scanTurn, withAsIs } from "./sw/sw-scrub";   // error text bound for a page, without the config's secrets; a page's model request, without a registered secret
+import { asIsTokens, cutsHeld, forBackendFromPage, forEventEgress, forPage, forTurn, scanTurn, withAsIs } from "./sw/sw-scrub";   // error text bound for a page, without the config's secrets; a page's model request, without a registered secret
 import { TurnUnreadable } from "./secret-registry";
 import { registryFailure, secretRegistryOp } from "./sw/sw-secret-registry";
 import { addFilesRule, filesHideList, removeFilesRule, signalFilesHideChanges } from "./sw/sw-files-hide";
@@ -100,7 +100,7 @@ import { bookChunk } from "./sw/sw-mount-book";
 import { pythonPrewarm, pythonExec, pythonInterrupt, relayPyStdout, deletePythonRun, dropPythonLibraries, pythonReaped, filesAttached, filesSecretForms, filesSpliced, filesQuota, filesLost, pythonStarted, pythonDone } from "./sw/sw-python";
 import { focusLineFor } from "./sw/sw-focus";
 import { chatFileHashFor, chatFileOf, chatHashFor, dropChatFile, holdChatFile, openChatPage } from "./sw/sw-open-chat";
-import { eventSession, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
+import { eventSession, withoutAskValues, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
 import { withoutStepEdits } from "./session/step-edits";   // a page's dump carries no step's `edits`
 import { fetchUrlFor, pageFetchCaller } from "./sw/sw-fetch-url";
 import { watchRedirects } from "./sw/sw-redirects";
@@ -489,6 +489,11 @@ function storedSessionKey(sender: chrome.runtime.MessageSender, hash: string): {
 /** Judge a page's event now, or, when it woke this worker, once the runs whose ends are withheld are read back. Events
  *  that wait keep their order. */
 const onceEndsKnown = (judge: () => void): void => { if (endsKnown()) judge(); else void endsReady.then(judge); };
+
+/** A utility call one of our own frames wrote, as it leaves: its quoted texts read at their cuts, then masked. A page's
+ *  call never comes here: it would be told where a registered value begins. */
+const ownUtilityCall = async (payload: any): Promise<any> =>
+    forBackendFromPage(withoutWorkerSession({ ...payload, messages: await cutsHeld(payload.messages) }));
 
 /** The message router: every handler, behind the origin gate above. */
 function route(message: any, sender: chrome.runtime.MessageSender, sendResponse: (response?: any, onWithheld?: (refusal: string) => unknown) => void, gate?: AnswerGate): boolean | undefined {
@@ -1438,7 +1443,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // A page's request leaves for the backend with no registered secret in any message, and nothing about it said back.
         const fromPage = !!sender.tab && !isExtensionSender(sender);
         // The utility profile's calls (an extension frame's HUD summary included) leave with no registered secret too.
-        (fromPage || message.payload?.extend === "utility" ? forBackendFromPage(withoutWorkerSession(message.payload)) : Promise.resolve(sender.tab ? withoutWorkerSession(message.payload) : message.payload))
+        (fromPage ? forBackendFromPage(withoutWorkerSession(message.payload)) : message.payload?.extend === "utility" ? ownUtilityCall(message.payload) : Promise.resolve(sender.tab ? withoutWorkerSession(message.payload) : message.payload))
             .then((payload) => fetchLLM(payload, ctl.signal))
             // raw (ml.step) returns { content, tool_calls } as data; normal chat
             // returns the content string, with sources alongside only when present.
@@ -1579,7 +1584,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                 tabId: tabId ?? null,
                 // Nor a start card's notice: it names the ask a decision is keyed by, which is the person's to answer.
                 // Nor a step's `edits`, the person's diff rows of their files (step-edits.ts): a page gets nothing of them.
-                debug: tabId != null ? (await pageDebugDump(tabId, sender.origin)).map(withoutStepEdits) : [],
+                // Nor what a cell's variables held at a call that asked.
+                debug: tabId != null ? (await pageDebugDump(tabId, sender.origin)).map((e) => withoutAskValues(withoutStepEdits(e))) : [],
                 frames: recentFrames(),
                 stream: resourceStreamStatus(),
                 ps: await listLoadedModels().catch(() => null),
@@ -1828,7 +1834,7 @@ chrome.runtime.onConnect.addListener((port) => {
             if (closed) return;
             if (gate) gate.frame(() => { if (!closed) port.postMessage(m); }, refuse); else port.postMessage(m);
         };
-        (fromPage || message.payload?.extend === "utility" ? forBackendFromPage(withoutWorkerSession(message.payload)) : Promise.resolve(port.sender?.tab ? withoutWorkerSession(message.payload) : message.payload))
+        (fromPage ? forBackendFromPage(withoutWorkerSession(message.payload)) : message.payload?.extend === "utility" ? ownUtilityCall(message.payload) : Promise.resolve(port.sender?.tab ? withoutWorkerSession(message.payload) : message.payload))
             .then((payload) => streamLLM(payload, (delta) => post({ type: "chunk", delta }), ctl.signal))
             .then(({ content, sources, model, reasoning, usage }) => post({ type: "done", content, sources, model, reasoning, usage }))
             .catch((err) => {
@@ -1925,6 +1931,8 @@ configureSessionCommands({
         if (runControllers.has(hash)) return;   // never a live run: the command refuses those first
         bgRuns.delete(hash); hydratedRuns.delete(hash); releaseSessionTokens(hash);
         deleteRun(hash); forgetRunModel(hash); forgetRunPolicies(hash); void forgetPageBuilt(hash);
+        forgetReplay(hash);
+        return forgetInRings(hash);
     },
 });
 

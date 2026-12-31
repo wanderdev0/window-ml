@@ -12,6 +12,13 @@
 // only the worker's own `valueKey` becomes the table's value; a key held by another session of the same browser is
 // never read or drawn.
 //
+// A cut of a returned table is recorded, and an array with a hole is no table.
+// guards: a column name past the cell limit is cut to it and recorded, as a cut cell is: a `python`/`table-capped`
+// record (reason `cell`, detail `columns`) for a Python table built by the worker, and a `page`/`answer-capped` record
+// for a page's table answer; a rows or columns array with a hole, built without `JSON.parse`, is no table, on the
+// worker-built python_exec reply and on a page's `ml.pythonExec` answer too.
+// pin: a table of no rows or one row with up to the cell limit of columns is accepted, one past it is cut.
+//
 // The real python-worker.ts (full worker, fake self, real Pyodide) produces each answer; the built background bundle
 // (`dist/background.js`, so `npm run build:all` first) turns it into the step's render; RenderPanel (jsdom + preact)
 // and the real exports consume it.
@@ -33,10 +40,14 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const { ValueStore } = await import("../src/pointers/value-store.ts");
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
 const { sessionToJson, serializeSessionJson } = await import("../src/sidebar/export/export-json.ts");
-const { wireRun } = await import("./ml-wire-harness.mjs");
+const { pythonTable } = await import("../src/table/table-fit.ts");
+const { PAGE_TABLE_CAPS } = await import("../src/sw/worker-page-read.ts");
+const { wireRun, plain } = await import("./ml-wire-harness.mjs");
 
 const T = { timeout: 60000 };
 const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+/** A column name one character past the cell limit. */
+const LONG_NAME = "n".repeat(PAGE_TABLE_CAPS.cell + 1);
 
 /** The shapes a cell's table text can be that are NOT a table. */
 const FORGED = [
@@ -72,6 +83,7 @@ const CELLS = [
     { name: "good", code: forgeCell(JSON.stringify(GOOD)), extra: { run: "good" } },
     { name: "forged-big", code: forgeCell(JSON.stringify(FORGED_BIG)), extra: { run: "forged-big" } },
     { name: "real-big", code: REAL_BIG_CELL, extra: { run: "real-big" } },
+    { name: "long-name", code: forgeCell(JSON.stringify({ columns: [LONG_NAME, "ok", LONG_NAME], rows: [[1, 2, 3]] })), extra: { run: "long-name" } },
 ];
 
 /** The child script: boot the real python-worker.ts as the FULL worker (a fake `self`, `name: "full"`), run each cell
@@ -108,7 +120,8 @@ const BOOT_SCRIPT = [
     '    }',
     '    throw new Error("no answer for cell " + id);',
     '}',
-    'const jobs = JSON.parse(process.env.WML_TABLE_CELLS);',
+    // The cells come on stdin: the long-name cell alone is ~200 KB, past Linux's 128 KiB limit on one env string.
+    'const jobs = JSON.parse(fs.readFileSync(0, "utf8"));',
     'const out = [];',
     'for (const job of jobs) {',
     '    try {',
@@ -120,20 +133,21 @@ const BOOT_SCRIPT = [
     '    }',
     '}',
     'fs.rmSync(shim, { recursive: true, force: true });',
-    'process.stdout.write("\\n@@JSON@@\\n" + JSON.stringify(out));',
-    'process.exit(0);',
+    // Exit only once stdout has taken the whole payload: process.exit straight after write cuts it at the pipe's size.
+    'process.stdout.write("\\n@@JSON@@\\n" + JSON.stringify(out), () => process.exit(0));',
 ].join("\n");
 
 let answers = null;
-let h, render, RenderPanel, installServices, services, doc;
+let h, render, act, RenderPanel, installServices, services, doc;
 let indexedDBforStore = null;
 
 before(async () => {
     // 1. the real Python worker's answers.
     const r = spawnSync(process.execPath, ["--import", "tsx", "--import", NO_CDN_URL, "--input-type=module", "-e", BOOT_SCRIPT], {
-        cwd: ROOT, encoding: "utf8", timeout: 240000, maxBuffer: 64 * 1024 * 1024,
-        env: { ...process.env, WML_ROOT: ROOT, WML_TABLE_CELLS: JSON.stringify(CELLS) },
+        cwd: ROOT, encoding: "utf8", input: JSON.stringify(CELLS), timeout: 240000, maxBuffer: 64 * 1024 * 1024,
+        env: { ...process.env, WML_ROOT: ROOT },
     });
+    assert.equal(r.error, undefined, `python-worker spawn failed: ${r.error?.message}`);
     assert.equal(r.status, 0, `python-worker boot failed: ${r.stderr?.slice(0, 2000)}`);
     const marker = r.stdout.lastIndexOf("\n@@JSON@@\n");
     assert.ok(marker >= 0, `no JSON in the worker's stdout: ${r.stdout?.slice(-500)} ${r.stderr?.slice(-500)}`);
@@ -152,6 +166,7 @@ before(async () => {
     globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
     doc = dom.window.document;
     ({ h, render } = require_("preact"));
+    ({ act } = require_("preact/test-utils"));
     ({ RenderPanel } = await import("../src/sidebar/transcript/render-panel.tsx"));
     ({ installServices, services } = await import("../src/sidebar/services.ts"));
 
@@ -168,10 +183,11 @@ async function storedValue(idb, session, sentinel) {
 }
 const holdersOf = async (idb, key) => (await new ValueStore({ idb, budgetBytes: () => 1e9 }).rows()).find((row) => row.key === key)?.sessions ?? null;
 
-/** The built worker's answer, as the offscreen document hands it to the background (only what the rows read). */
+/** The built worker's answer, as the offscreen document hands it to the background (the table and its cuts as the
+ *  worker sent them). */
 const sandboxAnswer = (name) => {
     const a = answers.get(name).answer;
-    return { ok: true, stdout: a.stdout ?? "", value: a.value, ...(a.table !== undefined ? { table: a.table } : {}) };
+    return { ok: true, stdout: a.stdout ?? "", value: a.value, ...(a.table !== undefined ? { table: a.table } : {}), ...(a.tableCuts !== undefined ? { tableCuts: a.tableCuts } : {}) };
 };
 
 /** One python_exec step of a worker-built run, with `answer` as the offscreen document's reply; returns the step's renderOut. */
@@ -188,14 +204,15 @@ async function stepFor(answer, opts = {}) {
     return { renderOut: steps.at(-1).renderOut, step: steps.at(-1), run: r };
 }
 
-/** Mount a step's render desc in RenderPanel; returns what it drew and any error thrown while rendering. */
+/** Mount a step's render desc in RenderPanel, run its effects and let a table they read be drawn; returns what it drew and
+ *  any error thrown while rendering. */
 async function draw(desc, servicesPatch) {
     const before = services();
     if (servicesPatch) installServices({ ...before, ...servicesPatch });
     const host = doc.getElementById("root");
     render(null, host);
     let error = null;
-    try { render(h(RenderPanel, { d: desc }), host); await tick(); }
+    try { await act(async () => { render(h(RenderPanel, { d: desc }), host); }); await act(async () => { await tick(0); }); }
     catch (e) { error = e; }
     const html = host.innerHTML;
     render(null, host);
@@ -291,7 +308,6 @@ test("worker-built python_exec (worker-tools.ts pythonShape): a value key in the
     // PY_DF_ROWS); the spy catches a read of the table text's key and the HTML any stored row it drew.
     const reads = [];
     const drawn = await draw(renderOut, { storedTable: async (key) => { reads.push(key); return { rowCount: 1, columns: { x: [other.sentinel] } }; } });
-    await tick(80);
     assert.equal(drawn.error, null, `RenderPanel threw: ${drawn.error?.stack}`);
     assert.deepEqual(reads, [], `the panel read stored rows by the forged key: ${JSON.stringify(reads)}`);
     assert.ok(!drawn.html.includes(other.sentinel), "the other session's stored rows were drawn");
@@ -309,9 +325,9 @@ test("worker-built python_exec control: the worker's own valueKey is kept, and a
     assert.ok((await holdersOf(idb, own.key) ?? []).includes(run.hash), "the run holds its own returned frame");
     const reads = [];
     const drawn = await draw(renderOut, { storedTable: async (key) => { reads.push(key); return { rowCount: 1, columns: { x: [own.sentinel] } }; } });
-    await tick(80);
     assert.equal(drawn.error, null, `RenderPanel threw: ${drawn.error?.stack}`);
     assert.deepEqual(reads, [own.key], "control: the spy reads the run's OWN key (so a read is seen), and not the other's");
+    assert.ok(drawn.html.includes(own.sentinel), "control: the rows read by the run's own key are drawn");
 });
 
 /** A page world's end of the channel for ml.pythonExec: a fake window whose one dispatched port (page-channel.ts opens
@@ -346,7 +362,6 @@ test("page ml.pythonExec (ml-python.ts): a value key in the table text that is n
     assert.equal(r.resultTable.value, undefined, `the table text's other-session key reached resultTable: ${JSON.stringify(r.resultTable)}`);
     const reads = [];
     const drawn = await draw({ type: "python-out", stdout: "", value: "2", df: r.resultTable }, { storedTable: async (key) => { reads.push(key); return { rowCount: 1, columns: { x: [other.sentinel] } }; } });
-    await tick(80);
     assert.equal(drawn.error, null, `RenderPanel threw: ${drawn.error?.stack}`);
     assert.deepEqual(reads, [], `the panel read stored rows by the forged key: ${JSON.stringify(reads)}`);
     assert.ok(!drawn.html.includes(other.sentinel), "the other session's stored rows were drawn");
@@ -359,9 +374,9 @@ test("page ml.pythonExec control: the worker's own valueKey is kept, and a table
     assert.equal(r.resultTable.value, own.key, "the worker's own key is the resultTable's value");
     const reads = [];
     const drawn = await draw({ type: "python-out", stdout: "", value: "2", df: r.resultTable }, { storedTable: async (key) => { reads.push(key); return { rowCount: 1, columns: { x: [own.sentinel] } }; } });
-    await tick(80);
     assert.equal(drawn.error, null, `RenderPanel threw: ${drawn.error?.stack}`);
     assert.deepEqual(reads, [own.key], "control: the spy reads the run's OWN key, and not the other's");
+    assert.ok(drawn.html.includes(own.sentinel), "control: the rows read by the run's own key are drawn");
 });
 
 // --- (3) size: bounded as a real frame is; the magnitude is measured, not asserted ---
@@ -392,4 +407,87 @@ test("SIZE (measured, not asserted): figures for a 5000-row forged table text ag
     assert.equal(fig.real.workerRows, 200, "the real frame's table preview is 200 rows");
     assert.equal(realW.renderOut.df.rowCount, SIZE_N, "with the whole frame's row count");
     // pin: the forged figures are measured, not asserted.
+});
+
+// --- (4) a cut of a returned table is recorded: a column name past the cell limit, as a cut cell is ---
+
+test("a Python table's column name past the cell limit is cut to it, and the cut is a python/table-capped record of the run's execution log", T, async () => {
+    const C = PAGE_TABLE_CAPS.cell, ans = answers.get("long-name").answer;
+    assert.deepEqual(ans.table.columns.map((c) => c.length), [C, 2, C], "the worker cuts the long column names to the cell limit");
+    assert.deepEqual(ans.tableCuts, [{ field: "columns", what: "cell", from: 2, to: C }], "the worker notes one cut cell for the long column names");
+    const { renderOut, run } = await stepFor(sandboxAnswer("long-name"));
+    assert.equal(JSON.stringify(renderOut.df.columns.map((c) => c.length)), JSON.stringify([C, 2, C]), "the step's table carries the column names cut");
+    const said = plain((await run.bg.context.__mlRunLog.all()).filter((e) => e.run === run.hash && e.kind === "table-capped"));
+    assert.deepEqual(said.map((e) => [e.level, e.subsystem, e.reason, e.detail]), [["warn", "python", "cell", { field: "columns", from: 2, to: C }]], "the cut is a python/table-capped record");
+});
+
+test("a page's table answer with a column name past the cell limit is cut to it, and the cut is a page/answer-capped record of the run's execution log", T, async () => {
+    const C = PAGE_TABLE_CAPS.cell, evs = [];
+    const r = await wireRun(async () => {}, {
+        calls: [{ name: "click", args: { selector: "#x" } }],
+        onEvent: (e) => evs.push(e),
+        // Only the call itself carries the table; its render preview and precheck answer as a page's do, with no render.
+        pageAnswer: (m) => (m?.payload?.renderOnly || m?.payload?.precheck || m?.payload?.finish ? { result: "" }
+            : { result: "a table", renderOut: { type: "table", columns: [LONG_NAME, "ok"], rows: [[1, 2]] } }),
+    });
+    const steps = evs.filter((e) => e?.kind === "agent-step" && e.tool === "click" && e.renderOut !== undefined);
+    assert.ok(steps.length, `the fixture: one click step with a renderOut: ${JSON.stringify(evs.filter((e) => e?.kind === "agent-step").map((e) => e.tool))}`);
+    assert.deepEqual(plain(steps.at(-1).renderOut.columns).map((c) => c.length), [C, 2], "the step's table carries the column names cut");
+    const said = plain((await r.bg.context.__mlRunLog.all()).filter((e) => e.run === r.hash && e.kind === "answer-capped"));
+    assert.deepEqual(said.map((e) => [e.level, e.subsystem, e.reason, e.detail]), [["warn", "page", "cell", { tool: "click", slot: "renderOut", field: "columns", from: 1, to: C }]], "the cut is a page/answer-capped record");
+});
+
+// --- (5) the edges of a table's shape: the column limit for zero and one row, and an array with a hole ---
+
+test("the column limit of a Python table: a table of no rows or one row with up to the cell limit of columns is accepted, one past it is cut", T, () => {
+    const C = PAGE_TABLE_CAPS.cells;
+    // pin: a table of no rows or one row with up to the cell limit of columns is accepted, one past it is cut.
+    const shapes = {
+        "no rows": (n) => ({ columns: Array(n).fill("c"), rows: [] }),
+        "one row": (n) => ({ columns: Array(n).fill("c"), rows: [Array(n).fill(7)] }),
+    };
+    for (const [name, make] of Object.entries(shapes)) {
+        const at = make(C), cutsAt = [];
+        const kept = pythonTable(at, (c) => cutsAt.push(c));
+        assert.ok(kept, `${name}: a table of ${C} columns is a table`);
+        assert.equal(kept.columns, at.columns, `${name}: a table at the limit keeps its columns as they came`);
+        assert.equal(kept.columns.length, C, `${name}: a table of ${C} columns keeps all of them`);
+        assert.equal(kept.rows.length, at.rows.length, `${name}: the rows are kept`);
+        assert.deepEqual(cutsAt, [], `${name}: no cut is noted at the limit`);
+        const past = make(C + 1), cutsPast = [];
+        const cut = pythonTable(past, (c) => cutsPast.push(c));
+        assert.ok(cut, `${name}: one column past the limit is still a table`);
+        assert.equal(cut.columns.length, C, `${name}: one column past the limit is cut to ${C}`);
+        assert.deepEqual(cutsPast, [{ field: "columns", what: "columns", from: C + 1, to: C }], `${name}: the cut of the columns is noted`);
+        if (at.rows.length === 1) assert.equal(cut.rows[0].length, C, `${name}: the row is cut to the columns kept`);
+    }
+});
+
+test("pythonTable: a rows or columns array with a hole is not a table, built without JSON.parse", T, () => {
+    const holeyRows = { columns: ["x"], rows: [[1], , [2]] };
+    const holeyColumns = { columns: ["x", , "y"], rows: [] };
+    assert.ok(!(1 in holeyRows.rows), "the fixture: rows[1] is a hole");
+    assert.ok(!(1 in holeyColumns.columns), "the fixture: columns[1] is a hole");
+    assert.equal(pythonTable(holeyRows), undefined, "a hole in the rows is not a table");
+    assert.equal(pythonTable(holeyColumns), undefined, "a hole in the columns is not a table");
+    assert.equal(JSON.stringify(pythonTable({ columns: ["x"], rows: [[1], [2], [3]] })), JSON.stringify({ columns: ["x"], rows: [[1], [2], [3]] }), "control: the dense rows are a table");
+    assert.equal(JSON.stringify(pythonTable({ columns: ["x", "y"], rows: [[1, 2]] })), JSON.stringify({ columns: ["x", "y"], rows: [[1, 2]] }), "control: the dense columns are a table");
+});
+
+test("a worker-built python_exec answer whose table has a hole in its rows or columns leaves no table on the step", T, async () => {
+    for (const table of [{ columns: ["x"], rows: [[1], , [2]] }, { columns: ["x", , "y"], rows: [] }]) {
+        const { renderOut } = await stepFor({ ok: true, stdout: "", value: "2", table });
+        assert.equal(renderOut?.df, undefined, `a holey table reached the step's df: ${JSON.stringify(renderOut?.df)}`);
+    }
+    const dense = await stepFor({ ok: true, stdout: "", value: "2", table: { columns: ["x"], rows: [[1], [2], [3]] } });
+    assert.equal(JSON.stringify(dense.renderOut.df), JSON.stringify({ columns: ["x"], rows: [[1], [2], [3]] }), "control: the dense table is the step's df");
+});
+
+test("page ml.pythonExec: an answer whose table has a hole in its rows or columns carries no resultTable", T, async () => {
+    for (const table of [{ columns: ["x"], rows: [[1], , [2]] }, { columns: ["x", , "y"], rows: [] }]) {
+        const r = await pythonExecAnswer({ ok: true, stdout: "", value: "2", table });
+        assert.equal(r.resultTable, undefined, `a holey table reached resultTable: ${JSON.stringify(r.resultTable)}`);
+    }
+    const dense = await pythonExecAnswer({ ok: true, stdout: "", value: "2", table: { columns: ["x"], rows: [[1], [2], [3]] } });
+    assert.equal(JSON.stringify(dense.resultTable), JSON.stringify({ columns: ["x"], rows: [[1], [2], [3]] }), "control: the dense table reaches resultTable");
 });

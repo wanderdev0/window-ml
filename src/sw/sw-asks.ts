@@ -27,6 +27,7 @@ import { flatDetail } from "../log/run-log";
 import { forStored } from "./sw-scrub";
 import { endedAsksSettled, noteTaskAsk, settleEndedAsksWith, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, storableCell, taskCellOf, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
 import { askSiteIn } from "../ask-site";
+import { askValuesIn, type AskValue } from "../ask-values";
 import { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } from "../task-asks";
 export { ASK_ID, approvalKey } from "../approval-key";
 // The caps live in task-asks.ts; re-exported for the tests that destructure them from this module's namespace.
@@ -100,6 +101,9 @@ export interface AskRun {
     /** The stored scrub (sw-scrub.ts `forStored`) every fact, note and outcome the step's event keeps crosses first;
      *  the run host always passes it. Omitted → kept as given, synchronously. */
     keep?<T>(value: T): Promise<T>;
+    /** What may be kept of the values a cell sent with its call (sw-ask-values.ts `keptAskValues`): masked, then cut, and
+     *  nothing for a covered run. Read before the ask is drawn. Omitted → an ask has no values. */
+    values?(sent: readonly AskValue[]): Promise<AskValue[] | undefined>;
 }
 
 const runs = new Map<string, AskRun>();   // state: plumbing — the runs a turn is hosting now; a consumer finds its run here, and an evicted worker has none, so an ask then cannot be raised (fails closed)
@@ -243,8 +247,20 @@ export function raiseAsk(runId: string, seq: number, ask: AskRequest): Promise<A
     if (ask.task) return raiseTaskAsk(runId, seq, ask, ask.task);
     const facts = plainCopy(ask.facts);
     // First: what the step's event keeps of the facts and of why it asks. Synchronous when the run keeps them as given.
-    return withKept(runs.get(runId), { facts, why: ask.why ? { ...ask.why } : undefined }, { facts: FACTS_WITHHELD, why: undefined },
-        (k) => raiseKept(runId, seq, ask, facts, k.facts, k.why)) as Promise<AskOutcome>;
+    return withValues(runs.get(runId), ask, (values) => withKept(runs.get(runId), { facts, why: ask.why ? { ...ask.why } : undefined }, { facts: FACTS_WITHHELD, why: undefined },
+        (k) => raiseKept(runId, seq, ask, facts, k.facts, k.why, values))) as Promise<AskOutcome>;
+}
+
+/**
+ * Do `then` with what may be kept of the values the cell sent with its call: read BEFORE the ask is made, so a card is
+ * drawn with them or never has them. At once when the call sent none or the run keeps none.
+ * @param run the host whose rule applies
+ * @param ask the request
+ * @param then what to do with them
+ */
+function withValues<R>(run: Pick<AskRun, "values"> | undefined, ask: AskRequest, then: (values?: AskValue[]) => R): R | Promise<Awaited<R>> {
+    const sent = ask.site?.values;
+    return sent?.length && run?.values ? run.values(sent).catch(() => undefined).then((v) => then(v)) as Promise<Awaited<R>> : then();
 }
 
 /**
@@ -255,8 +271,9 @@ export function raiseAsk(runId: string, seq: number, ask: AskRequest): Promise<A
  * @param facts the raw facts: the card's and the policy's
  * @param kept the facts as the step's event keeps them
  * @param why why it asks, as kept
+ * @param values the cell's values as kept, not yet held to the call
  */
-function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<string, unknown>, kept: Record<string, unknown>, why: AskRequest["why"]): Promise<AskOutcome> {
+function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<string, unknown>, kept: Record<string, unknown>, why: AskRequest["why"], values?: readonly AskValue[]): Promise<AskOutcome> {
     const raisedAt = Date.now();
     const run = runs.get(runId);
     const ended = (state: AskOutcome["state"], note: string): AskOutcome => ({ allowed: false, state, note, raisedAt, answeredAt: raisedAt, waitedMs: 0 });
@@ -267,7 +284,8 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
     asksByStep.set(stepKey, list);
     const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const site = askSiteIn(run.code?.(seq), ask.site);
-    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}), ...(run.routing === "external" ? { external: true as const } : {}) };
+    const shown = askValuesIn(run.code?.(seq), site, values);
+    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}), ...(shown ? { values: shown } : {}), ...(run.routing === "external" ? { external: true as const } : {}) };
     const settle = (e: StepAsk, state: AskOutcome["state"], note?: string, instant = false, by?: string): AskOutcome => {
         e.state = state;
         if (by !== undefined) e.by = { policy: by };
@@ -333,7 +351,7 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
             if (ruled) return true;
             const out: MoveOut = { sync: true };
             let moved: Promise<AskOutcome> | null;
-            try { moved = raiseTaskKept(runId, seq, ask, { id: taskId, arrivedAt: raisedAt }, facts, entry.facts, entry.why, { id, raisedAt, out }); } catch { moved = null; }
+            try { moved = raiseTaskKept(runId, seq, ask, { id: taskId, arrivedAt: raisedAt }, facts, entry.facts, entry.why, entry.values, { id, raisedAt, out }); } catch { moved = null; }
             out.sync = false;
             if (!moved || out.failed) {
                 if (pendingApprovals.get(key) !== mine) pendingApprovals.set(key, mine);
@@ -402,6 +420,8 @@ export interface TaskAskRun {
     waitMs?: number;
     /** The stored scrub, as {@link AskRun.keep}. */
     keep?<T>(value: T): Promise<T>;
+    /** As {@link AskRun.values}. */
+    values?(sent: readonly AskValue[]): Promise<AskValue[] | undefined>;
 }
 
 /** One task's asks: whether one is showing, the ones queued behind it, whether the person denied the rest, how many it
@@ -493,8 +513,8 @@ export function hostTaskAsks(run: TaskAskRun): () => void {
  */
 function raiseTaskAsk(runId: string, seq: number, ask: AskRequest, task: { id: string; arrivedAt: number }): Promise<AskOutcome> {
     const facts = plainCopy(ask.facts);
-    return withKept(taskRuns.get(runId), { facts, why: ask.why ? { ...ask.why } : undefined }, { facts: FACTS_WITHHELD, why: undefined },
-        (k) => raiseTaskKept(runId, seq, ask, { id: String(task.id), arrivedAt: task.arrivedAt }, facts, k.facts, k.why)!) as Promise<AskOutcome>;
+    return withValues(taskRuns.get(runId), ask, (values) => withKept(taskRuns.get(runId), { facts, why: ask.why ? { ...ask.why } : undefined }, { facts: FACTS_WITHHELD, why: undefined },
+        (k) => raiseTaskKept(runId, seq, ask, { id: String(task.id), arrivedAt: task.arrivedAt }, facts, k.facts, k.why, values)!)) as Promise<AskOutcome>;
 }
 
 /** The `refused` causes a no-card task-ask refusal records, each the StepAsk's own `refused` value, verbatim. */
@@ -507,7 +527,7 @@ const REFUSED_CAUSES: ReadonlySet<string> = new Set<NonNullable<StepAsk["refused
  * @param state the ask's settled state
  * @param refused the StepAsk's `refused`, when it was refused with no card
  */
-export function taskAskLogOf(state: string, refused: unknown): { kind: "task-ask-refused"; reason: string; cause: string } | { kind: "task-ask"; reason: string } {
+export function taskAskLogOf(state: AskOutcome["state"], refused: StepAsk["refused"]): { kind: "task-ask-refused"; reason: NonNullable<StepAsk["refused"]>; cause: string } | { kind: "task-ask"; reason: AskOutcome["state"] } {
     return typeof refused === "string" && REFUSED_CAUSES.has(refused) ? { kind: "task-ask-refused", reason: refused, cause: refused } : { kind: "task-ask", reason: state };
 }
 
@@ -520,9 +540,10 @@ export function taskAskLogOf(state: string, refused: unknown): { kind: "task-ask
  * @param facts the raw facts: the card's and the policy's
  * @param kept the facts as the event keeps them
  * @param why why it asks, as kept
+ * @param values the cell's values as kept, not yet held to the call
  */
 function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: string; arrivedAt: number }, facts: Record<string, unknown>, kept: Record<string, unknown>, why: AskRequest["why"],
-    moving?: { id: string; raisedAt: number; out: MoveOut }): Promise<AskOutcome> | null {
+    values?: readonly AskValue[], moving?: { id: string; raisedAt: number; out: MoveOut }): Promise<AskOutcome> | null {
     const raisedAt = moving?.raisedAt ?? Date.now();
     const run = taskRuns.get(runId);
     const ended = (state: AskOutcome["state"], note: string): AskOutcome => ({ allowed: false, state, note, raisedAt, answeredAt: raisedAt, waitedMs: 0 });
@@ -558,7 +579,8 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     // the card boxes them in may differ in length.
     const cell = taskCellOf(runId, task.id);
     const site = cell !== undefined && storableCell(cell) ? askSiteIn(cell, ask.site) : undefined;
-    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}),
+    const shown = askValuesIn(cell, site, values);
+    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}), ...(shown ? { values: shown } : {}),
         ...(run.routing === "external" ? { external: true as const } : {}),
         task: { id: task.id, seq, step, localStep: row.localStep ?? seq, detachedAt: row.startedMs + row.leaseMs }, expiresAt };
     const emit = (): void => { const copy = { ...entry }; const raw = entry.state === "pending" ? rawFacts.get(entry) : undefined; run.emit({ kind: "agent-task-ask", ask: copy }, raw ? { ...copy, facts: raw } : { ...copy }); };

@@ -394,6 +394,29 @@ test("thinking: a reply with reasoning shows a collapsed thinking block; without
     sameNodeLoose(w.shadow.querySelector(".msg.asst details.thinking"), null, "no thinking block without reasoning");
 });
 
+// --- the toast at the foot of a view goes with the view ---
+
+for (const [where, leave] of [
+    ["the session list", (w) => w.shadow.querySelector('[aria-label="Back to sessions"]').click()],
+    ["Settings", (w) => w.shadow.querySelector('[aria-label="Settings"]').click()],
+]) test(`a file that did not open is said over the composer, and going to ${where} takes the note away`, async () => {
+    const w = await loadSidebarWorld();
+    const send = w.window.chrome.runtime.sendMessage;
+    w.window.chrome.runtime.sendMessage = (msg, cb) => msg?.type === "OPEN_CHAT_PAGE" ? cb({ error: "refused" }) : send(msg, cb);
+    await w.dispatch(agentStart("toastgo", "write a report"));
+    await w.dispatch(agentResult("toastgo", "See [the report](/files/agent/report.csv).", 1));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    const said = () => [...w.shadow.querySelectorAll(".toast .chat-notice > span")].map((n) => n.textContent);
+    w.shadow.querySelector("span.md-file").click();
+    await w.flush(); await w.flush();
+    assert.deepEqual(said(), ["This file can't be opened: its session was not saved, or it was deleted."]);
+    leave(w);
+    await w.flush(); await w.flush();
+    assert.ok(!w.shadow.querySelector("span.md-file"), "the reply is not on screen");
+    assert.deepEqual(said(), []);
+});
+
 // --- the composer and its usage gauge --------------------------------------------------------------------
 
 test("composer usage gauge: fills against the loaded model's context window (occupancy = latest turn, not a sum)", async () => {

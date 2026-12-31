@@ -1,6 +1,7 @@
 // python-dialect-run.ts — the Python a cell runs INSIDE the read-only dialect: the fork's gate, the readiness probe and the allow tables' load.
 
 import { CALLERS_SETUP } from "./python-dialect-callers";
+import { SCANS_SETUP } from "./python-dialect-scan";
 
 /**
  * The cell INSIDE the read-only dialect (docs/spec/PYTHON_DIALECT.md, "Membership replaces `mode`"): checked and run by
@@ -228,8 +229,8 @@ def _ml_inside_run(_src, _g):
         # SystemError: the undo log did not replay cleanly, so nothing about the run is trusted.
         _msg = str(_e) or type(_e).__name__
         # A refusal AT CHECK time names the cell's line itself; one AT RUN TIME (a module, call or attribute) names none,
-        # and the cell's own frame knows it.
-        if "(line " not in _msg:
+        # and the cell's own frame knows it. Only the end is looked at: a name quoted in the reason may hold "(line 9)".
+        if _msg[-1:] != ")" or "(line " not in _msg[-16:]:
             _t, _ln = _e.__traceback__, None
             while _t is not None:
                 if _t.tb_frame.f_code.co_filename == "<cell>":
@@ -441,7 +442,7 @@ eval(compile(${JSON.stringify(value)}, "<dialect>", "eval"), _ml_own)
  * leaves every cell outside (it asks).
  * @param files the dialect's data files by name (whitelist.json, manifest-*.json)
  */
-export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}
+export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}${SCANS_SETUP}
 def _ml_dialect_setup(_files):
     import importlib.util, json, os
     if importlib.util.find_spec("_restricted") is None or importlib.util.find_spec("restricted") is None:
@@ -471,7 +472,8 @@ def _ml_dialect_setup(_files):
             or _ml_read_csv_inside(_restricted, restricted, _done)
             or _ml_os_reads(_restricted, restricted, _done["modules"])
             or _ml_callers_after(_restricted, restricted, {**_done["modules"], **${JSON.stringify(DIALECT_OS_READS)}},
-                                 json.loads(_files["whitelist.json"])["refused_builtins"]))
+                                 json.loads(_files["whitelist.json"])["refused_builtins"])
+            or _ml_scans(_restricted, restricted, _done["kinds"]))
 
 def _ml_stdlib(_restricted, restricted, _man):
     # load_manifests admits READING each name manifest-stdlib.json lists (allow_module) but registers no call, so a
@@ -860,6 +862,8 @@ def _ml_library_load(_libs, _nodes, _reserved):
                 raise _restricted.NotInDialect(_why)
             _code = restricted.mark(compile(_src, "<library " + _name + ">", "exec"))
             _ns = {"__name__": _name}
+            _scans = restricted._ml_scan_values(_code)
+            restricted._ml_scan_only(_scans)
             _restricted.run(_code, _ns, restricted.DEFAULT_BUDGET)
         except _restricted.NotInDialect as _e:
             return str(_e)
@@ -885,6 +889,7 @@ def _ml_library_load(_libs, _nodes, _reserved):
         sys.modules[_name] = _mod
         _restricted.allow_module(_name, list(_lib["names"]))
         _loaded[_name] = _lib["sha256"]
+        restricted._ml_scan_always.update(_scans)
         return ""
     return json.dumps([{"name": _l["name"], "why": _one(_l)} for _l in _libs])
 `, `_ml_library_load(${JSON.stringify(libs)}, frozenset(${JSON.stringify(nodes)}), frozenset(${JSON.stringify(reserved)}))`);

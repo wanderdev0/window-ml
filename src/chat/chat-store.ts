@@ -9,13 +9,14 @@
 //
 // No `chrome` and no DOM: the local host, the hub host and the fake host all come through here unchanged.
 import { readWholeFile, type Downloaded } from "./file-download";
-import { signal, type ReadonlySignal } from "@preact/signals";
+import { batch, signal, type ReadonlySignal } from "@preact/signals";
 import type { Command, CommandError, CommandResult, FilesListing, SessionAttachments, HostStatus, RuntimeId, RuntimeInfo, SendOptions, SessionHost, SessionId, SessionIndexUpdate, SessionKey, SessionSummary, Unsubscribe } from "../session/session-host";
 import { takeAttachments } from "../sidebar/session-attachments";
 import { parseSessionKey, sessionKey } from "../session/session-host";
 import { FilesRoots } from "./files-roots";
 import { awaitingStart, batchReduce, forgetSessionReduced, onDebug, titleTried } from "../sidebar/debug-reducer";
 import { rev, sessionMap, view } from "../sidebar/store";
+import { forgetUntakenAnswers } from "../sidebar/ui-kit";
 import { SessionFeed } from "./session-feed";
 import type { CachedSession, EventCache } from "./event-cache";
 
@@ -53,6 +54,19 @@ const FAILURE: Record<CommandError["code"], string> = {
     failed: "Failed",
 };
 
+/**
+ * The one sentence a failed command is told in: what the page's notice says, and an approval card whose answer was
+ * refused (host-services.ts).
+ * @param error the command's failure
+ * @returns the sentence, or null for a command abandoned, which says nothing
+ */
+export function failureText({ code, message }: CommandError): string | null {
+    if (code === "aborted") return null;
+    // A whole sentence of ours stands alone. Only the exact text: a runtime's own message keeps what its code means.
+    const bare = code === "conflict" && message !== undefined && WHOLE_REFUSALS.has(message);
+    return bare ? message : `${FAILURE[code as keyof typeof FAILURE] ?? "Failed"}${message ? `: ${message}` : ""}`;
+}
+
 let noticeSeq = 0;
 /** How many pages the store fetches on its own to find a session's start, before leaving it to the reader. */
 const AUTO_PAGES = 5;
@@ -70,6 +84,14 @@ export interface EarlierState {
     error?: string;
 }
 
+/** What a `reset` sends for a session that is on screen, held until its `backfilled` (`ChatStore.holding`). */
+interface Rebuild {
+    events: { pos?: number; event: MlDebugEvent }[];
+    /** the ceilings for a `backfilled` that never comes: a silence after the last event, and a bound from the first */
+    quiet?: ReturnType<typeof setTimeout>;
+    latest?: ReturnType<typeof setTimeout>;
+}
+
 /** The client store over one host. Create it, then `start()`; `open(key)` subscribes to one session's events. */
 export class ChatStore {
     private readonly _status = signal<HostStatus>({ state: "connecting" });
@@ -78,6 +100,7 @@ export class ChatStore {
     private readonly _truncated = signal<ReadonlySet<SessionKey>>(new Set());
     private readonly _earlier = signal<ReadonlyMap<SessionKey, EarlierState>>(new Map());
     private readonly _loaded = signal<ReadonlySet<SessionKey>>(new Set());
+    private readonly _backfilled = signal<SessionKey | null>(null);   // state: plumbing
     // state: ui — sessions whose history arrived without forming a session to draw; cleared by an event that forms one
     private readonly _empty = signal<ReadonlySet<SessionKey>>(new Set());
     // state: ui — how long the open session's fresh subscription has heard nothing; cleared by anything it hears
@@ -91,6 +114,14 @@ export class ChatStore {
      * while there is something to page to; the strings are the same objects the reducer keeps, not copies.
      */
     private readonly applied = new Map<SessionKey, { pos?: number; event: MlDebugEvent }[]>();
+
+    /**
+     * Sessions on screen whose history is being sent again (`reset`). The old transcript stays drawn, what arrives is
+     * held here, and `backfilled` swaps one for the other in one pass, so a view with the same key stays mounted: an
+     * open step stays open and the reader keeps their place.
+     */
+    // state: plumbing — one rebuild's events, gone at the swap or with the subscription
+    private readonly holding = new Map<SessionKey, Rebuild>();
 
     /**
      * Sessions whose pages are being fetched WITHOUT being reduced yet (`loadEarlier({ defer: true })`): the pages
@@ -151,6 +182,8 @@ export class ChatStore {
      * draws the session once.
      */
     get loaded(): ReadonlySignal<ReadonlySet<SessionKey>> { return this._loaded; }
+    /** The open session once its subscription has said `backfilled`: what the runtime holds of it is here. */
+    get backfilled(): ReadonlySignal<SessionKey | null> { return this._backfilled; }
     /**
      * Sessions whose history has finished arriving (`backfilled`) without any of it forming a session the transcript can
      * draw: a run whose first event never reached its runtime's index, so all it holds is a result with no turn to put
@@ -261,6 +294,7 @@ export class ChatStore {
     /** Subscribe to a session's events through its feed, resuming from the feed's position when it has one. */
     private subscribe(key: SessionKey, id: SessionId, f: SessionFeed): void {
         const since = f.position;
+        this._backfilled.value = null;
         // A resume adds to a transcript already held, so there is nothing to wait for. A fresh subscription waits for
         // `backfilled`, with a ceiling: a host that never sends one must not leave the session on "Loading…".
         if (since) this.setLoaded(key, true);
@@ -278,24 +312,52 @@ export class ChatStore {
             if (!heard) { heard = true; this.stopWaiting(key); }
             const act = f.handle(msg);
             switch (act.type) {
-                case "apply":
+                case "apply": {
+                    const held = this.holding.get(key);
+                    if (held) {
+                        held.events.push({ pos: act.pos, event: act.event });
+                        this.holdCeiling(key, id.runtime, held);
+                        break;
+                    }
                     this.reduce(id.runtime, act.event);
                     if (sessionMap.has(key)) this.setEmpty(key, false);
                     this.applied.get(key)?.push({ pos: act.pos, event: act.event });
                     this.seen.get(key)?.events.push({ pos: act.pos, event: act.event });
                     this.saveSoon(key);
                     break;
+                }
                 case "reset":
-                    this.setLoaded(key, false);
+                    // What follows replaces the history: not all here until the next `backfilled`.
+                    this._backfilled.value = null;
                     this.setEmpty(key, false);
+                    // On screen: keep drawing it until the new history is all here ({@link swap}). A second `reset`
+                    // drops what the first one sent.
+                    if (this.holding.has(key) || (sessionMap.has(key) && this._loaded.value.has(key))) {
+                        this.dropHeld(key);
+                        this.holding.set(key, { events: [] });
+                        // A copy saved now would pair the old history with the new one's position.
+                        clearTimeout(this.saving.get(key));
+                        this.saving.delete(key);
+                        break;
+                    }
+                    this.setLoaded(key, false);
                     this.forgetReduced(key);
                     this.applied.set(key, []);
                     this.setEarlier(key, null);
                     // The history the copy held is not this one any more: start the copy over with what follows.
                     if (this.seen.has(key)) this.seen.set(key, { events: [], earlier: null, truncated: false });
                     break;
-                case "backfilled": {
+                case "backfilled": batch(() => {
+                    const held = this.holding.get(key);
+                    // Nothing was sent to replace what is shown with, and older history is gone (the runtime lost it
+                    // between the `reset` and now): keep what is shown, as for any lost history.
+                    if (held && !held.events.length && act.truncated) {
+                        this.dropHeld(key);
+                        this.applied.delete(key);
+                        this.setEarlier(key, null);
+                    } else if (held) this.swap(key, id.runtime);
                     this.setLoaded(key, true);
+                    this._backfilled.value = key;
                     this.setEmpty(key, !sessionMap.has(key));
                     this.setTruncated(key, act.truncated);
                     const s = this.seen.get(key);
@@ -316,8 +378,7 @@ export class ChatStore {
                         this.applied.delete(key);
                         this.setEarlier(key, null);
                     }
-                    break;
-                }
+                }); break;
                 case "gone":
                     this.setLoaded(key, false);
                     this.setEmpty(key, false);
@@ -359,7 +420,8 @@ export class ChatStore {
         const at = this._earlier.value.get(key);
         const feed = this.feeds.get(key);
         const id = parseSessionKey(key);
-        if (!at || at.loading || !at.more || !feed || !id) return;
+        // Not during a rebuild: `from` is a position in the history being replaced.
+        if (!at || at.loading || !at.more || !feed || !id || this.holding.has(key)) return;
         this.setEarlier(key, { ...at, loading: true, error: undefined });
         const epoch = feed.currentEpoch;
         const r = await this.send({ type: "session.backfill", session: id, before: at.from }, { quiet: true });
@@ -448,6 +510,57 @@ export class ChatStore {
     private reduce(runtime: RuntimeId, event: MlDebugEvent): void {
         const offset = this.runtime(runtime)?.clockOffsetMs ?? 0;
         onDebug(offset ? { ...event, ts: event.ts - offset } : event, runtime);
+    }
+
+    /**
+     * Swap a held session's old history for the one sent since its `reset`, in one batch: nothing renders between
+     * forgetting the one and reducing the other. The result is what reducing those events as they arrived would give.
+     */
+    private swap(key: SessionKey, runtime: RuntimeId): void {
+        const held = this.holding.get(key);
+        if (!held) return;
+        batch(() => {
+            this.forgetReduced(key);
+            this.setEarlier(key, null);
+            batchReduce(() => { for (const e of held.events) this.reduce(runtime, e.event); });
+            const s = sessionMap.get(key);
+            if (s) forgetUntakenAnswers(s);
+            this.applied.set(key, [...held.events]);
+            if (this.seen.has(key)) this.seen.set(key, { events: [...held.events], earlier: null, truncated: false });
+            this.setEmpty(key, !sessionMap.has(key));
+            this.saveSoon(key);
+        });
+    }
+
+    /** A `backfilled` that never comes must not leave the old history up and the new events unseen: swap anyway after
+     *  a silence of {@link LOADED_CEILING_MS}, or {@link WAIT_SILENT_MS} after the first held event. Events after that
+     *  are applied as they come. A `reset` with nothing after it has nothing to show, and keeps what is there. */
+    private holdCeiling(key: SessionKey, runtime: RuntimeId, held: Rebuild): void {
+        clearTimeout(held.quiet);
+        held.quiet = setTimeout(() => this.swap(key, runtime), LOADED_CEILING_MS);
+        held.latest ??= setTimeout(() => this.swap(key, runtime), WAIT_SILENT_MS);
+    }
+
+    private dropHeld(key: SessionKey): void {
+        const held = this.holding.get(key);
+        if (!held) return;
+        clearTimeout(held.quiet);
+        clearTimeout(held.latest);
+        this.holding.delete(key);
+    }
+
+    /**
+     * The subscription ends mid-rebuild. The feed is already in the new history and the transcript is still the old
+     * one, so neither is kept: the next open starts fresh (or from the phone's copy, which is still the old pair).
+     */
+    private abandonRebuild(key: SessionKey): void {
+        this.feeds.delete(key);
+        this.applied.delete(key);
+        this.seen.delete(key);
+        this.setEarlier(key, null);
+        this.setLoaded(key, false);
+        this.setTruncated(key, false);
+        this.forgetReduced(key);
     }
 
     private setWaiting(key: SessionKey, w: Waiting): void {
@@ -619,10 +732,13 @@ export class ChatStore {
 
     /** Stop following the open session. What it showed stays reduced, for a quick return. */
     close(): void {
+        this._backfilled.value = null;
         this.eventsOff?.();
         this.eventsOff = null;
-        if (this.openKey.value) this.stopWaiting(this.openKey.value);
+        const key = this.openKey.value;
+        if (key) this.stopWaiting(key);
         this.openKey.value = null;
+        if (key && this.holding.has(key)) this.abandonRebuild(key);
     }
 
     /** Send a command. A failure becomes a notice as well as the result, so a button needs no error handling of its
@@ -638,12 +754,9 @@ export class ChatStore {
     }
 
     /** The page's notice for a failed command, for a caller that sent it quietly; a command abandoned says nothing. */
-    notifyFailure(error: { code: string; message?: string }): void {
-        const { code, message } = error;
-        if (code === "aborted") return;
-        // A whole sentence of ours stands alone. Only the exact text: a runtime's own message keeps what its code means.
-        const bare = code === "conflict" && message !== undefined && WHOLE_REFUSALS.has(message);
-        this.notify(bare ? message : `${FAILURE[code as keyof typeof FAILURE] ?? "Failed"}${message ? `: ${message}` : ""}`, "error");
+    notifyFailure(error: CommandError): void {
+        const text = failureText(error);
+        if (text !== null) this.notify(text, "error");
     }
 
     /** Show a notice. */
@@ -684,6 +797,7 @@ export class ChatStore {
         // Anything fetched but not yet reduced belongs to the history being thrown away: replaying it afterwards
         // would rebuild a session that was reset out from under it, or one the runtime says is gone.
         this.deferred.delete(key);
+        this.dropHeld(key);
         forgetSessionReduced(key);
         titleTried.delete(key);
         rev.value++;

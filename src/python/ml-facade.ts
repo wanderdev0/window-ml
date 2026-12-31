@@ -13,7 +13,7 @@
 //   call raises when its source needs the person (None outside). `points` is the module holding `ml.Point` and `ml.Box`
 //   (ml-points.ts), built once per interpreter, never here: the facade is rebuilt each cell.
 // The request is `{ seq, call, args }` and, when it can tell, the call's `site`: where in the cell's own text the call was
-// made (`AskSite`, display only; `_site` below). Which client and run it is for is stamped outside, by the offscreen
+// made (`AskSite`, display only; `_site` below), with the texts of the variables it uses (`values`). Which client and run it is for is stamped outside, by the offscreen
 // document, so the facade sends nothing it did not get from the harness. It holds no JsProxy, and no function the cell can reach
 // gets to the transport except through a member call.
 
@@ -22,7 +22,7 @@ export const ML_FACADE_NAMES = ["ml", "MlError"] as const;
 
 /**
  * The facade's Python source: defines `_ml_make(send, codec)`, returning `(ml, MlError)`.
- * - A member is any public attribute: `await ml.config()`, `await ml.dereference("@tool:a1b2c3", pipe=".rows")`. Which
+ * - A member is any public attribute: `await ml.config()`, `await ml.dereference("@tool:a1b2c3f", pipe=".rows")`. Which
  *   members a realm has is the SERVER's list, so nothing is copied here; an absent one is an `MlError` the cell can catch.
  * - Keyword arguments become one trailing options object, the wire's convention.
  * - Data shaped like a tag (one key starting with "$") crosses wrapped as `{"$": …}` both ways, unwrapped one level.
@@ -118,9 +118,64 @@ def _ml_make(_send, _codec):
                     return None
                 head = lines[ln - 1].encode("utf-8")[:max(0, bc - _INDENT)].decode("utf-8", "ignore")
                 out.append((ln, len(head.encode("utf-16-le")) // 2))
-            return {"line": out[0][0], "col": out[0][1], "endLine": out[1][0], "endCol": out[1][1]}
+            site = {"line": out[0][0], "col": out[0][1], "endLine": out[1][0], "endCol": out[1][1]}
         except Exception:
             return None
+        try:
+            part = lines[pos[0] - 1:pos[1]]
+            part[-1] = part[-1][:len(lines[pos[1] - 1].encode("utf-8")[:max(0, pos[3] - _INDENT)].decode("utf-8", "ignore"))]
+            part[0] = part[0][len(lines[pos[0] - 1].encode("utf-8")[:max(0, pos[2] - _INDENT)].decode("utf-8", "ignore")):]
+            values = _values("\\n".join(part), f.f_locals, f.f_globals)
+            if values: site["values"] = values
+        except Exception:
+            pass
+        return site
+
+    # WHAT THE CALL'S VARIABLES HELD, for the same card (ask-values.ts: display only; the worker picks the names from its own
+    # copy of the code, masks and cuts). Only plain values are read, by exact type: nothing of the cell's runs here, no
+    # __repr__, no __str__, no property. Anything else is its type's name. A text is JSON's, so a registered value is found
+    # in it as in any JSON.
+    try:
+        import re as _re
+        _words = _re.compile(r"(?<![\\w.])[^\\W\\d]\\w*").finditer
+        _u16 = lambda s: s.encode("utf-16-le", "surrogatepass")
+        _SKIP = (type(_re), type(_dumps), type(len), type)
+    except Exception:
+        _words = None
+    _SENT, _NAMES, _ITEMS = 400, 32, 3
+
+    def _text(v, deep=False):
+        t = type(v)
+        if v is None or t is bool or t is float: return repr(v)
+        if t is int: return repr(v) if v.bit_length() < 1024 else "int"
+        if t is str: return _dumps(v[:_SENT], ensure_ascii=False)
+        if t is list or t is tuple or t is dict:
+            a, b = ("{", "}") if t is dict else ("[", "]") if t is list else ("(", ")")
+            n = len(v)
+            if deep: return a + ("…" if n else "") + b
+            parts = []
+            for x in (v.items() if t is dict else v):
+                if len(parts) == _ITEMS: break
+                parts.append(_text(x[0], True) + ": " + _text(x[1], True) if t is dict else _text(x, True))
+            if n > _ITEMS: parts.append("… " + str(n - _ITEMS) + " more")
+            return a + ", ".join(parts) + ("," if t is tuple and n == 1 else "") + b
+        name = type.__dict__["__name__"].__get__(t)
+        return name if type(name) is str else "object"
+
+    def _values(src, near, far):
+        out, seen = [], {"ml"}
+        if _words is None: return out
+        for m in _words(src):
+            name = m.group()
+            if name in seen or len(out) == _NAMES or len(name) > 64: continue
+            seen.add(name)
+            ns = near if name in near else far
+            if name not in ns: continue
+            v = ns[name]
+            if type(v) in _SKIP: continue
+            # Cut by UTF-16 units, as the worker counts.
+            out.append({"name": name, "text": _u16(_text(v))[:_SENT * 2].decode("utf-16-le", "ignore")})
+        return out
 
     _seq = [0]
     _run_sync, _charge, _frame, _asks, _points = (getattr(_codec, _k, None) for _k in ("run_sync", "charge", "frame", "asks", "points"))
