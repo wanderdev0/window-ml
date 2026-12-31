@@ -1,7 +1,7 @@
 // policy-time-breadth.test.mjs — what a proposed rule that compares `c.now` is said to cover: every later time counted (docs/spec/POLICIES.md, "A rule that reads the time").
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkProposal, checkProposals, measureBreadth, breadthNote, measureActBreadth, actBreadthNote, measureSettingBreadth, measureSettingRows, settingBreadthNote } from "../src/sw/policy-proposal.ts";
+import { SETTING_MEASURE_STEPS, checkProposal, checkProposals, measureBreadth, breadthNote, measureActBreadth, actBreadthNote, measureSettingBreadth, measureSettingRows, settingBreadthNote } from "../src/sw/policy-proposal.ts";
 import { shCardNote, shRuleCard } from "../src/sw/sh-card.ts";
 import { judgeProbes, recordedDisagree } from "../src/sw/sh-probes.ts";
 import { deriveBreadth } from "../src/shell/sh-breadth.ts";
@@ -152,8 +152,8 @@ test("the setting rule known to cost more than the budget at the limit is counte
     const whole = measureSettingBreadth(p, deps, [], budget, NOW);
     const steps = 1e9 - budget.left;
     assert.deepEqual(r.measures[0].keys.map((k) => k.key), whole.keys.map((k) => k.key), "every setting is counted, not those the budget reached");
-    // 1,342,660 to 1,360,596 when this was written: some settings' `from` and `to` are drawn at random, so the band is 5% wide each way.
-    assert.ok(steps > 1_284_000 && steps < 1_420_000, `the measure's cost changed: ${steps} steps`);
+    // 1,193,092 to 1,360,596 when this was written: some settings' `from` and `to` are drawn at random. Below the budget, the rule would be measured at every time.
+    assert.ok(steps > SETTING_MEASURE_STEPS && steps < 1_420_000, `the measure's cost changed: ${steps} steps`);
 });
 
 test("at the budget's edge: a step under what a rule's later times cost, it is counted now only; a step over, at every time", () => {
