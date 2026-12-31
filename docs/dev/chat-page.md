@@ -203,7 +203,7 @@ short ring: a page that covers its `pos` replaces it, and one that does not reac
 brought no start at all, the store asks for that one event (`before: 1, limit: 1`) and puts it first, so the tail is drawn
 at once and the rest is paged as the reader scrolls. Only a runtime whose history does not reach the start is paged back
 for it, at most `AUTO_PAGES` times. The one-event request goes out once when a history has arrived without its start, and
-once more with each page the reader asks for while nothing is drawn; never two at a time. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
+once more with each page the reader asks for while nothing is drawn; never two at a time for one history. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
 
 Timestamps are moved onto this client's clock (`ts - clockOffsetMs`) on the way in, for `ts` only.
 

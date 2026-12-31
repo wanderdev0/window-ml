@@ -398,6 +398,44 @@ test("store: a start from another history or another session, or one that is not
     }
 });
 
+/** A session opened without its start whose first request for one is still out when the history is replaced; `later`
+ *  answers every request after that one, and `release` answers the first. */
+async function replacedWhileAsking(later) {
+    const K = "laptop:bbbb0001";
+    const { fake, store } = pagedWorld(400, 5);
+    fake.ringDropsStart = true;
+    let release, asked = 0;
+    const start = (c, epoch) => ({ ok: true, data: { session: c.session, epoch, events: [agentStart("bbbb0001")], from: 0, more: false, truncated: false } });
+    fake.handlers["session.backfill"] = (c) => {
+        const epoch = store.feeds.get(K).currentEpoch;
+        if (asked++) return later(c, () => start(c, epoch));
+        return new Promise((r) => { release = () => r(start(c, epoch)); });
+    };
+    store.open(K);
+    await flush(12);
+    assert.equal(asked, 1);
+    fake.restart(K, true);
+    await flush(12);
+    return { K, store, release };
+}
+
+test("store: the start of a history that was replaced while it was asked for is not put before the new one's events", async () => {
+    const { K, store, release } = await replacedWhileAsking(() => ({ ok: false, error: { code: "unavailable", message: "asleep" } }));
+    release();
+    await flush(12);
+    assert.equal(sessionMap.has(K), false);
+    store.dispose();
+});
+
+test("store: a history that replaced another asks for its own start, though the old request is still out", async () => {
+    const { K, store, release } = await replacedWhileAsking((c, start) => c.limit === 1 ? start() : { ok: false, error: { code: "unavailable", message: "asleep" } });
+    assert.equal(sessionMap.get(K)?.steps.length, 5, "drawn without the old answer, and without a page");
+    release();
+    await flush(12);
+    assert.equal(sessionMap.get(K).steps.length, 5, "which changes nothing when it comes");
+    store.dispose();
+});
+
 test("store: a deleted session leaves the index and the reduced state, and the open view returns to the list", async () => {
     const { fake, store } = world();
     view.value = { name: "detail", hash: "laptop:aaaa0001" };

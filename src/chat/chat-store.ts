@@ -523,14 +523,17 @@ export class ChatStore {
         if (this.feeds.get(key) === feed && !this.holding.has(key)) this.setEmpty(key, !sessionMap.has(key));
     }
 
-    /** The request for a session's first event, while one is out. */
-    private readonly asking = new Map<SessionKey, Promise<void>>();   // state: plumbing — one request, gone when it answers
+    /** The request for a session's first event, while one is out, and the history (epoch) it asks about. */
+    private readonly asking = new Map<SessionKey, { epoch: string | null | undefined; out: Promise<void> }>();   // state: plumbing — one request, gone when it answers
 
     /** Ask the runtime for a session's first event and put it before what is held: once when a history has arrived without
-     *  it, once more with each page a reader asks for while nothing is drawn, and never two at a time. */
+     *  it, once more with each page a reader asks for while nothing is drawn, and never two at a time for one
+     *  history. A history that replaced another asks for its own: the answer to the old request is not its start. */
     private askStart(key: SessionKey): Promise<void> {
-        let out = this.asking.get(key);
-        if (!out) this.asking.set(key, out = this.fetchStart(key).finally(() => { if (this.asking.get(key) === out) this.asking.delete(key); }));
+        const epoch = this.feeds.get(key)?.currentEpoch, now = this.asking.get(key);
+        if (now && now.epoch === epoch) return now.out;
+        const out = this.fetchStart(key).finally(() => { if (this.asking.get(key)?.out === out) this.asking.delete(key); });
+        this.asking.set(key, { epoch, out });
         return out;
     }
 
