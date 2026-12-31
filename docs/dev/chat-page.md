@@ -199,9 +199,10 @@ session can still page, and on each page clears the reduced session (`forgetSess
 parked for a start) and re-applies page + held in history order. That makes the transcript the one the runtime's own
 order produces, whatever the reducer assumes about order (an `agent-say` appends and records `atStep`, so applying
 it before its steps puts it in the wrong place). A held event before the tail is the session's start, sent ahead of a
-short ring: a page that covers its `pos` replaces it, and one that does not reach it leaves it first. A page from another epoch is discarded. When the ring holds no start
-at all (`awaitingStart`), the store pages back on its own, at most `AUTO_PAGES` times, since the reducer shows
-nothing until a start arrives. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
+short ring: a page that covers its `pos` replaces it, and one that does not reach it leaves it first. A page from another epoch is discarded. When the subscription
+brought no start at all, the store asks for that one event (`before: 1, limit: 1`) and puts it first, so the tail is drawn
+at once and the rest is paged as the reader scrolls. Only a runtime whose history does not reach the start is paged back
+for it, at most `AUTO_PAGES` times. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
 
 Timestamps are moved onto this client's clock (`ts - clockOffsetMs`) on the way in, for `ts` only.
 

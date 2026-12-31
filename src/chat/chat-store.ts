@@ -417,6 +417,13 @@ export class ChatStore {
      * shows the tail it had before the pull, with the rest fetched and invisible.
      */
     async loadEarlier(key: SessionKey, opts?: { defer?: boolean }): Promise<void> {
+        await this.page(key, opts);
+        // Asked again by a reader whose runtime could not be reached when the session was opened.
+        if (!opts?.defer && awaitingStart(key)) await this.askStart(key);
+    }
+
+    /** One page, for {@link loadEarlier} and for {@link untilStart}, which has asked for the start already. */
+    private async page(key: SessionKey, opts?: { defer?: boolean }): Promise<void> {
         const at = this._earlier.value.get(key);
         const feed = this.feeds.get(key);
         const id = parseSessionKey(key);
@@ -499,16 +506,44 @@ export class ChatStore {
     }
 
     /**
-     * A ring that no longer holds the session's START shows nothing: the reducer parks every step until the start
-     * arrives, rather than inventing a session around them. Page back until it does, a bounded number of times. The
-     * runtime is meant to keep the start in the ring, so this is the fallback, not the path.
+     * A subscription that did not bring the session's START shows nothing: the reducer parks every step until it
+     * arrives, rather than inventing a session around them. So ask for that one event, and leave the rest to the reader's
+     * scrolling. A runtime whose history does not reach the start cannot give it: then page back, a bounded number of times.
      */
     private async untilStart(key: SessionKey): Promise<void> {
+        if (sessionMap.has(key)) return;
+        this.setEmpty(key, false);   // not known until the runtime has answered
+        const feed = this.feeds.get(key);
+        await this.askStart(key);
         for (let i = 0; i < AUTO_PAGES && awaitingStart(key) && this._earlier.value.get(key)?.more; i++) {
             const before = this._earlier.value.get(key)?.from;
-            await this.loadEarlier(key);
-            if (this._earlier.value.get(key)?.from === before) return;   // failed, or discarded: stop, and say so above
+            await this.page(key);
+            if (this._earlier.value.get(key)?.from === before) break;   // failed, or discarded: stop, and say so above
         }
+        if (this.feeds.get(key) === feed && !this.holding.has(key)) this.setEmpty(key, !sessionMap.has(key));
+    }
+
+    /** Ask the runtime for a session's first event and put it before what is held. Nothing changes where it is not the
+     *  first event of this history that comes back, or where a page brought it meanwhile. */
+    private async askStart(key: SessionKey): Promise<void> {
+        const feed = this.feeds.get(key), id = parseSessionKey(key);
+        if (!feed || !id) return;
+        const epoch = feed.currentEpoch;
+        const r = await this.send({ type: "session.backfill", session: id, before: 1, limit: 1 }, { quiet: true });
+        if (!r.ok || r.data.epoch !== epoch || r.data.from !== 0) return;
+        const event = r.data.events[0];
+        if (event?.session?.hash !== id.hash || this.feeds.get(key) !== feed || feed.currentEpoch !== epoch || this.holding.has(key)) return;
+        const held = this.applied.get(key);
+        if (!held || held.some((e) => e.pos === 0)) return;
+        const start = { pos: 0, event };
+        held.unshift(start);
+        forgetSessionReduced(key);
+        batchReduce(() => { for (const e of held) this.reduce(id.runtime, e.event); });
+        this.setEmpty(key, !sessionMap.has(key));
+        rev.value++;
+        // The phone's copy draws from its own events, with no runtime to ask.
+        const seen = this.seen.get(key);
+        if (seen && !seen.events.some((e) => e.pos === 0)) { seen.events.unshift(start); this.saveSoon(key); }
     }
 
     /** One event into the shared reducer, its timestamp on this client's clock, so a remote run's durations and the

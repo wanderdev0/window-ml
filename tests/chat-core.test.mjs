@@ -308,17 +308,75 @@ test("store: a page from another epoch is discarded, and a whole history is neve
     whole.store.dispose();
 });
 
-test("store: a ring without the session's start pages back on its own until the transcript has one", async () => {
-    // Every step waits in the reducer for its start, so a ring that lost it would show nothing at all. An older runtime
-    // sends such a ring; the store fetches pages until the start arrives.
+for (const [name, ring, drawn] of [["the newest events and not the start", 5, 5], ["nothing at all", 0, 0]]) {
+    test(`store: a subscription that brings ${name} asks for the start alone, and is drawn at once`, async () => {
+        const K = "laptop:bbbb0001";
+        const { fake, store, total } = pagedWorld(400, ring);
+        fake.ringDropsStart = true;
+        const asked = [];
+        fake.handlers["session.backfill"] = (c) => { asked.push({ before: c.before, limit: c.limit }); return undefined; };
+        store.open(K);
+        await flush(12);
+        assert.deepEqual(asked, [{ before: 1, limit: 1 }], "one request, for one event");
+        const s = sessionMap.get(K);
+        assert.equal(s?.task, "t");
+        assert.equal((s.steps ?? []).length, drawn);
+        assert.equal(store.empty.value.has(K), false);
+        assert.deepEqual(store.earlier.value.get(K), { from: total - ring, more: true, truncated: false, loading: false }, "the rest is still to page");
+
+        while (store.earlier.value.get(K).more) await store.loadEarlier(K);
+        assert.deepEqual(sessionMap.get(K).steps.map((x) => x.seq), Array.from({ length: 400 }, (_, i) => i + 1));
+        assert.equal(sessionMap.get(K).says.length, 1);
+        store.dispose();
+    });
+}
+
+test("store: a runtime that cannot give the start is paged back on its own until the transcript has one", async () => {
+    // Every step waits in the reducer for its start, so a ring that lost it would show nothing at all. A runtime that
+    // answers no single first event is paged, a bounded number of times, until the start arrives.
     const K = "laptop:bbbb0001";
     const { fake, store } = pagedWorld(60, 5);
     fake.ringDropsStart = true;
+    fake.handlers["session.backfill"] = (c) => c.limit === 1 ? { ok: false, error: { code: "unsupported", message: "no" } } : undefined;
     store.open(K);
     await flush(12);
     assert.equal(store.earlier.value.get(K).from, 0);
     assert.deepEqual(sessionMap.get(K).steps.map((x) => x.seq), Array.from({ length: 60 }, (_, i) => i + 1));
     store.dispose();
+});
+
+test("store: a runtime that was asleep when the session opened gives the start with the page the reader asks for again", async () => {
+    const K = "laptop:bbbb0001";
+    const { fake, store } = pagedWorld(400, 5);
+    fake.ringDropsStart = true;
+    let asleep = true;
+    fake.handlers["session.backfill"] = () => asleep ? { ok: false, error: { code: "unavailable", message: "asleep" } } : undefined;
+    store.open(K);
+    await flush(12);
+    assert.equal(sessionMap.has(K), false);
+    assert.equal(store.earlier.value.get(K).error, "asleep");
+    asleep = false;
+    await store.loadEarlier(K);
+    assert.equal(sessionMap.get(K)?.task, "t");
+    assert.equal(sessionMap.get(K).steps.length, 45, "the tail and one page");
+    assert.equal(store.empty.value.has(K), false);
+    store.dispose();
+});
+
+test("store: a start from another history, or one that is not the first event, is not put before what is held", async () => {
+    const K = "laptop:bbbb0001";
+    for (const answer of [{ epoch: "another", from: 0 }, { from: 7 }]) {
+        const { fake, store } = pagedWorld(400, 5);
+        fake.ringDropsStart = true;
+        fake.handlers["session.backfill"] = (c) => c.limit === 1
+            ? { ok: true, data: { session: c.session, epoch: store.feeds.get(K).currentEpoch, events: [agentStart("bbbb0001")], from: 0, more: false, truncated: false, ...answer } }
+            : { ok: false, error: { code: "unavailable", message: "asleep" } };
+        store.open(K);
+        await flush(12);
+        assert.equal(sessionMap.has(K), false);
+        assert.equal(store.empty.value.has(K), true, "nothing can be shown, and the page says so");
+        store.dispose();
+    }
 });
 
 test("store: a deleted session leaves the index and the reduced state, and the open view returns to the list", async () => {
