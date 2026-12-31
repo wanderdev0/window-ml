@@ -19,6 +19,9 @@ export interface ChatExtras {
     resourcePanel?(runtime: RuntimeId, hash?: string): ComponentChildren | null;
     /** A Python bench running against one runtime's sandbox. */
     bench?(runtime: RuntimeId): ComponentChildren | null;
+    /** The most bytes a session's runs may keep under `/files/agent` on one runtime (the `filesQuotaMB` setting), or null
+     *  where this device cannot read that runtime's settings: the limit is then drawn as not known. */
+    filesQuota?(runtime: RuntimeId): number | null;
     /** The runtime's own settings, editable from here — offered where the runtime reports `localSettings`. */
     settings?(runtime: RuntimeId): ComponentChildren | null;
     /** The runtime's housekeeping log (what it decided on its own: evictions, sweeps, worker restarts), read-only. */
