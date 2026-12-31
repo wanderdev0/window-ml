@@ -785,8 +785,11 @@ test("control: a page-built run never handed over gets its answer back on its ow
 for (const fails of [false, true]) test(`a page-built run that navigated and stays the page's ends its registration where it landed${fails ? ", also when its turn fails" : ""}: ifLeft, since only that document knows whether its caller still waits`, T, async () => {
     const gone = Promise.reject(new Error("the model is gone")); gone.catch(() => {});
     const w = await run({ answer: SUMMARY, calls: [{ name: "navigate", args: { url: ALSO_APPROVED } }], ...(fails ? { hold: gone } : {}) });
-    const r = plain(await w.started);
-    assert.equal(!!r?.error, fails);
+    await w.started;
+    // Read from the run's own end event: the document that started the turn is gone, so its START_RUN is refused either way.
+    const ends = w.bg.tabMessages.map(([, m]) => plain(m)).filter((m) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === "page-run");
+    assert.ok(ends.length, "the turn ended");
+    assert.deepEqual([...new Set(ends.map((m) => !!m.event.error))], [fails]);
     assert.deepEqual(finishes(w), [{ runId: "page-run", finish: true, ifLeft: true }], "the finish names the run and nothing else");
     assert.deepEqual(summaryReached(w), []);
 });

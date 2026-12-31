@@ -309,7 +309,7 @@ test("a model call that starts after the last turn has ended is shown and not co
 
 test("the page's own chat after the turn has ended is shown and in no report, while a delegated call never answers", T, async () => {
     const w = await heldByWorker(1);
-    void w.ask();
+    const out = w.ask();
     await until(() => w.llm.length === 1);
     await w.end();
     const own = w.world.ml.chat("the page's own");
@@ -318,6 +318,7 @@ test("the page's own chat after the turn has ended is shown and in no report, wh
     const other = w.world.ml.agent("a second run", { tools: w.tools }), next = await w.nextRun();
     assert.equal(await w.ask("quiet", next), undefined);
     next.release({ data: { summary: "", steps: 1, transcript: [] } }); await other;
+    w.llm[0](); await out;   // let go only here: a call left open keeps the file's process alive for two minutes
 });
 
 test("a chat that starts before any turn and ends during one is shown and not counted", T, async () => {
@@ -384,12 +385,13 @@ test("a delegated call in a document the run moved to reports its model call, wh
 
 test("in a document the run moved to, a chat that starts after the run has ended is shown, though a call never answered", T, async () => {
     const w = await movedTo();
-    void w.ask();
+    const out = w.ask();
     await until(() => w.llm.length === 1);
     await w.end();
     const own = w.world.ml.chat("the page's own");
     await until(() => w.llm.length === 2); w.llm[1](); await own;
     assert.deepEqual(w.chats, ["chat", "chat-result"]);
+    w.llm[0](); await out;
 });
 
 test("a run whose own caller waits in the document keeps its record at an `ifLeft` end, also once it was sent the run again", T, async () => {
