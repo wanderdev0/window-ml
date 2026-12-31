@@ -143,6 +143,7 @@ def _ml_make(_send, _codec):
         _steps = _re.compile(_IDX).finditer
         _u16 = lambda s: s.encode("utf-16-le", "surrogatepass")
         _SKIP = (type(_re), type(_dumps), type(len), type)
+        _LOCALS = type((lambda: __import__("sys")._getframe().f_locals)())
     except Exception:
         _words = None
     _SENT, _NAMES, _ITEMS, _DICT_MAX, _MISS = 400, 32, 3, 10000, []
@@ -188,9 +189,16 @@ def _ml_make(_send, _codec):
             else: return _MISS
         return v
 
+    # A frame's names as a plain dict of exact str keys; None for a namespace of any other kind.
+    def _plain(ns):
+        if type(ns) is not dict and type(ns) is not _LOCALS: return None
+        return {k: v for k, v in ns.items() if type(k) is str}
+
     def _values(src, near, far):
         out, seen, inside = [], {"ml"}, set()
         if _words is None: return out
+        near, far = _plain(near), _plain(far)
+        if near is None or far is None: return out
         for m in _words(src):
             name, steps = m.group(1), m.group(2)
             for part in ((steps, None) if steps else (None,)):
@@ -199,7 +207,7 @@ def _ml_make(_send, _codec):
                 if whole in seen or len(out) == _NAMES or len(_u16(whole)) > 128: continue
                 seen.add(whole)
                 v = _held(name, part, near, far)
-                if v is _MISS or type(v) in _SKIP: continue
+                if v is _MISS or any(type(v) is t for t in _SKIP): continue
                 out.append({"name": whole, "text": _u16(_text(v))[:_SENT * 2].decode("utf-16-le", "ignore")})
                 if part: inside.add(name)
         # A container whose element is shown says nothing more.
