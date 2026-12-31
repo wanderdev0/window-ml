@@ -67,8 +67,10 @@ export const SH_LIFT_REASONS = [
     "a constant with an invisible, control or text-direction character; write it without that character",
     // The lifter's for argv, which has no equality on an element: the forms that do lift.
     '.includes(…) on argv (no exact test for a word anywhere in it; test one place, c.argv[1] === "…", or a prefix, c.argv.some((x) => x.startsWith("…")), which also admits longer words)',
-    // The lifter's, last: the tests name a reason by its place.
+    // The lifter's. The tests name a reason by its place, so a new one goes at the end.
     "the resource kind api, which the rule language does not have",
+    "reads now in a form other than a compare (<, <=, >, >=) with a UTC time written in the code",
+    "compares now inside .some or .every",
 ] as const;
 
 /** One of {@link SH_LIFT_REASONS}. */
@@ -94,6 +96,8 @@ export const SH_REFUSAL_PIN = 'Error: Not proposed: this "sh" rule does not say 
  */
 const QUOTING: readonly [test: (w: string) => boolean, why: ShLiftReason][] = [
     [(w) => w.startsWith("does not parse"), "it does not parse"],
+    // Before the row for any other read, which it would match too.
+    [(w) => w.startsWith("reads now in a form other than"), "reads now in a form other than a compare (<, <=, >, >=) with a UTC time written in the code"],
     [(w) => w.startsWith("reads "), "it reads a name or a field the call does not have"],
     [(w) => w.startsWith("a value computed by"), "it computes a value with a method call"],
     [(w) => w.startsWith("an expression the fragment does not have"), "an expression the rule language does not have"],
@@ -138,9 +142,9 @@ export type ShRule = { tree: PolicyTree; source: string; breadth: Extract<ShBrea
  * @returns nothing when they agree; else refusal 2, and what the run log records of it: a rule with more probes than the
  *   cap as over-cap, a disagreement by the kind of the probe that found it
  */
-export function probeShRule(r: ShRule, effect: PolicyEffect): { error: string; log: ShRefusalLog } | undefined {
+export function probeShRule(r: ShRule, effect: PolicyEffect, now?: string): { error: string; log: ShRefusalLog } | undefined {
     const { atoms } = r.breadth;
-    const j = judgeProbes(r.tree, r.source, effect, r.breadth, SHIPPED_MANIFESTS);
+    const j = judgeProbes(r.tree, r.source, effect, r.breadth, SHIPPED_MANIFESTS, now);
     if (!j) return undefined;
     return { error: SH_REFUSAL_BREADTH, log: "overCap" in j ? { kind: "over-cap", detail: { atoms } } : { kind: "derive-disagree", detail: { probe: j.disagree, atoms } } };
 }
@@ -149,8 +153,8 @@ export function probeShRule(r: ShRule, effect: PolicyEffect): { error: string; l
  * Test what was derived of a rule on the calls its run made, before its card counts them.
  * @returns nothing when they agree; else refusal 2, and what the run log records of it, with no call's facts
  */
-export function probeRecordedCalls(r: Pick<ShRule, "tree" | "breadth">, calls: readonly TreeFacts[]): { error: string; log: ShRefusalLog } | undefined {
-    return recordedDisagree(r.tree, r.breadth, calls) ? { error: SH_REFUSAL_BREADTH, log: { kind: "derive-disagree", detail: { probe: "call", atoms: r.breadth.atoms } } } : undefined;
+export function probeRecordedCalls(r: Pick<ShRule, "tree" | "breadth">, calls: readonly TreeFacts[], now?: string): { error: string; log: ShRefusalLog } | undefined {
+    return recordedDisagree(r.tree, r.breadth, calls, now) ? { error: SH_REFUSAL_BREADTH, log: { kind: "derive-disagree", detail: { probe: "call", atoms: r.breadth.atoms } } } : undefined;
 }
 
 /**
@@ -160,9 +164,10 @@ export function probeRecordedCalls(r: Pick<ShRule, "tree" | "breadth">, calls: r
  * model's text. Pure: a refusal the run log keeps comes back as `log`, for the host to record.
  * @param when the rule's source, as the model sent it
  * @param effect the rule's effect
+ * @param now the time of the check (the worker's clock by default)
  * @returns the rule, or the error the model reads (and what the run log records of it)
  */
-export function checkShRule(when: string, effect: PolicyEffect = "allow"): ShRule | { error: string; log?: ShRefusalLog } {
+export function checkShRule(when: string, effect: PolicyEffect = "allow", now?: string): ShRule | { error: string; log?: ShRefusalLog } {
     const l = liftPolicy(when, "sh");
     if (!l.tree) return { error: SH_REFUSAL_LIFT(liftWhy(l.why)) };
     const tree = l.tree;
@@ -178,5 +183,5 @@ export function checkShRule(when: string, effect: PolicyEffect = "allow"): ShRul
         return { error: e instanceof UnseenConstant ? SH_REFUSAL_LIFT("a constant with an invisible, control or text-direction character; write it without that character") : SH_REFUSAL_BREADTH };
     }
     const rule: ShRule = { tree, source, breadth };
-    return probeShRule(rule, effect) ?? rule;
+    return probeShRule(rule, effect, now) ?? rule;
 }

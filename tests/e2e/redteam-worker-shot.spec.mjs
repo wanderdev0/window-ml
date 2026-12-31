@@ -134,7 +134,7 @@ test("a page that blocks its main thread as the shot starts does not get the sid
         await blockSoon(page, STARVE_MS);
         const got = await shot().then((s) => offGreen(page, s.dataUrl), (e) => `refused: ${e.message}`);
         expect(typeof got === "string" || got === 0, `the sidebar is in the worker's shot: ${got} pixels`).toBe(true);
-        if (typeof got === "string") expect(got).toMatch(/too busy/);
+        if (typeof got === "string") expect(got).toMatch(/could not locate its own panels on it in time/);
     } finally { await close(); }
 });
 
