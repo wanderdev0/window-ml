@@ -1059,6 +1059,5 @@ of description and parameters, the test's measure.
 | an attached file | 1,370 | 1,380 |
 | both | 1,536 | 1,540 |
 
-So 177 characters more in a request of such a turn. `ml.current.policies` lists such a rule as it lists any policy, with an
-`until`, only while it can hold. The refusals and the two answers after an approval (FILE_MANAGE.md, "The literals") are paid
+So 177 characters more in a request of such a turn. `ml.current.policies` lists such a rule as it lists any policy. The refusals and the two answers after an approval (FILE_MANAGE.md, "The literals") are paid
 once by the call that gets them. Not measured against a bench.

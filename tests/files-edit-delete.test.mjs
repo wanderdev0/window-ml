@@ -388,6 +388,23 @@ test("ask: a policy saved while the card waits answers it: an allow deletes, a d
         if (effect === "allow") assert.deepEqual(r, OK); else assert.equal(r.fail, "forbidden");
         assert.equal(held(w).length, effect === "allow" ? 0 : 1);
         assert.equal(cards(w.hash).length, 0);
+        const [shown] = w.asks();
+        // What the answered line says: "allowed by the policy", or the refusal's note.
+        assert.deepEqual([shown.state, shown.by], [effect === "allow" ? "allowed" : "denied", { policy: "the rule" }]);
+        if (effect === "deny") assert.equal(shown.note, 'the policy "the rule" refuses it');
+        w.end();
+    }
+});
+
+test("ask: a policy with the effect ask, or one that does not match, saved while the card waits leaves it up for the person", T, async () => {
+    for (const [source, effect] of [["(c) => true", "ask"], ["(c) => c.size > 1e12", "allow"], ["(c) => c.size > 1e12", "deny"]]) {
+        const w = await asking(1), [a] = w.files, done = w.ask(a), key = await card(w.hash);
+        rule(w.hash, source, effect);
+        await flush();
+        assert.deepEqual(cards(w.hash), [key], `${effect}: ${source}`);
+        assert.deepEqual([w.asks().length, w.asks()[0].state, held(w).length], [1, "pending", 1]);
+        await answer(w.hash, true);
+        assert.deepEqual(await done, OK);
         w.end();
     }
 });

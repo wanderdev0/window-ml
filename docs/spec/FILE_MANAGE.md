@@ -327,7 +327,8 @@ card is for one file: a call that removes several files asks for each when it re
 size, when it was attached, and whether the conversation the model reads still names it. The name is text from outside:
 one line, cut in its middle past 60 characters, control characters marked, never markup. The wait does not count toward
 the code's own time limit. Code with no step to ask on is refused (literal below). A policy saved while the card waits
-answers it.
+is judged against it. An `allow` that matches lets the delete go on, and the card closes with its answered line naming the
+policy. A `deny` refuses the delete, with the same line. An `ask`, or a policy that does not match, leaves the card up.
 
 **A second judgement at the commit.** A delete is judged when the call is made and again directly before the journal
 entry is written, in the task that starts that write, with a fresh `now`, the rows as stored then and the facts resolved
@@ -353,9 +354,8 @@ version. While privacy mode covers the run, every delete is refused with that mo
 ([`PRIVACY_MODE.md`](PRIVACY_MODE.md), "Over-cover").
 
 **What the model is told.** `ml.current.policies` lists a `files-edit` rule as it lists any other, `{ scope, effect,
-label, source }`, with `until` when the rule's code has a last instant: that instant, in `c.now`'s form. It is listed
-only while it can hold: absent before its `from` and after its `until`. No sentence says what it covers, since a rule is
-free code and one fixed sentence could not say that truly. The one place the model learns the consumer exists is
+label, source }`, whatever the time is: a rule that compares `c.now` says so in its source. No sentence says what it
+covers, since a rule is free code and one fixed sentence could not say that truly. The one place the model learns the consumer exists is
 `propose_policy`'s description and its `consumer` enum (literals below), and only in a turn whose session holds an
 attached file: the worker decides it each time a turn's tool list is built, so for a file attached in the middle of a
 session a rule can be proposed from the next turn. No `ml.current` line, refusal or prompt line points at it. A refused
