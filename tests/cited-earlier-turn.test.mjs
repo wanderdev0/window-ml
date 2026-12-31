@@ -21,7 +21,7 @@ const HOME = "https://builder.example/start", FRIEND = "https://friend.example/l
 /** A page on tab 7 whose run `page-run` takes turns. A script's text comes back as its output, so each call is told apart. */
 function session({ tools = ["python_exec", "exec"] } = {}) {
     const tab = { id: 7, windowId: 3, active: true, url: HOME, title: "Builder", documentId: "doc-1" };
-    let seqBase = 0, stepBase = 0, docN = 1, script = [], final = "done", atAnswer = null;
+    let seqBase = 0, stepBase = 0, docN = 1, script = [], final = "done", atAnswer = null, atTool = null;
     const asked = [];
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off", cdp: false },
@@ -42,6 +42,7 @@ function session({ tools = ["python_exec", "exec"] } = {}) {
             const p = plain(msg.payload);
             if (p.finish || p.renderOnly || p.precheck || p.readonlyTry || !p.name) return { result: "" };
             const out = String(p.args.code ?? p.args.js ?? p.args.text ?? "");
+            atTool?.(out);
             return { result: out, renderOut: { type: "code", text: out } };
         },
     });
@@ -59,15 +60,15 @@ function session({ tools = ["python_exec", "exec"] } = {}) {
         /** The tab's document is replaced: the same page again, or another. */
         load: (url = tab.url) => { tab.url = url; docN++; bg.commit(7, { documentId: `doc-${docN}`, url }); },
         /** One turn from the page: `calls`, then `answer`. Resolves to what the page is answered. */
-        turn: async (calls, answer, { during = null, type = "START_RUN", task = "do it" } = {}) => {
-            script = [...calls]; final = answer; atAnswer = during;
+        turn: async (calls, answer, { during = null, onTool = null, type = "START_RUN", task = "do it" } = {}) => {
+            script = [...calls]; final = answer; atAnswer = during; atTool = onTool;
             let reply;
             const payload = type === "START_RUN"
                 ? { runId: "page-run", task, systemPrompt: "sys", tools: tools.map(tool), model: "text-driver", think: null, maxSteps: 20, surface: "off", crossOrigin: true, toolTokens: true, seqBase, stepBase, approvalRouting: "both",
                     rebuild: { toolNames: tools, model: "text-driver", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } }
                 : { runId: "page-run", task };
             void bg.send({ type, payload }, sender()).then((r) => { reply = plain(r) ?? {}; });
-            for (let i = 0; i < 5000 && !reply; i++) {
+            for (let i = 0; i < 12000 && !reply; i++) {
                 for (const g of bg.context.__mlApprovals.list()) bg.context.__mlApprovals.resolve(g.key, true);
                 await sleep(2);
             }
@@ -224,3 +225,13 @@ for (const [form, cite] of Object.entries(FORMS)) {
         }
     });
 }
+
+// --- a call's own site, when the tab moved during the turn ---
+for (const [what, cite] of [["began on another site and ended on the run's own", "python_exec"], ["ran wholly on another site", "exec"]])
+    test(`a call that ${what} is handed to nobody`, { timeout: 60000 }, async () => {
+        const s = session(), ran = [];
+        const onTool = (out) => { ran.push(out); if (out === "OUT") s.load(FRIEND); if (out === "BACK") s.load(HOME); };
+        await s.turn([py("OUT"), { name: "exec", args: { js: "AWAY" } }, py("BACK")], "first", { onTool });
+        assert.deepEqual(ran, ["OUT", "AWAY", "BACK"]);
+        assert.deepEqual(handed(await s.turn([], `Again: ![t](@tool:${cite})`)), []);
+    });
