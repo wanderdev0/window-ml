@@ -9,9 +9,10 @@ export const STOPPED_NOTE_MS = 250;
  * the last note waits, and a newer one takes its place.
  * @param o `send` posts a position; `waiting` says whether a call of the cell still has no answer; `now` and `setTimer`
  *   are the clock
- * @returns what the cell's runtime calls with the position as JSON text
+ * @returns `say`, what the cell's runtime calls with the position as JSON text; `carried`, called with a request's `site`
+ *   before the request goes out: a position it carries is newer than a note still held back, so that note is dropped
  */
-export function stoppedNotes(o: { send: (at: unknown) => void; waiting: () => boolean; now: () => number; setTimer: (fn: () => void, ms: number) => void }): (json: string) => void {
+export function stoppedNotes(o: { send: (at: unknown) => void; waiting: () => boolean; now: () => number; setTimer: (fn: () => void, ms: number) => void }): { say: (json: string) => void; carried: (site: unknown) => void } {
     let last = -Infinity, next: string | undefined, timed = false;
     const flush = (): void => {
         timed = false;
@@ -21,7 +22,7 @@ export function stoppedNotes(o: { send: (at: unknown) => void; waiting: () => bo
         last = o.now();
         try { o.send(JSON.parse(json)); } catch { /* not a position: the arrow stays as it was */ }
     };
-    return (json) => {
+    const say = (json: string): void => {
         // Nothing waits, so nothing is drawn: an answered call's resume says nothing.
         if (!o.waiting()) { next = undefined; return; }
         next = String(json);
@@ -29,4 +30,5 @@ export function stoppedNotes(o: { send: (at: unknown) => void; waiting: () => bo
         if (left <= 0) return flush();
         if (!timed) { timed = true; o.setTimer(flush, left); }
     };
+    return { say, carried: (site) => { if (site && typeof site === "object" && "at" in site) next = undefined; } };
 }

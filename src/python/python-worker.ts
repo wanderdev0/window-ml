@@ -107,9 +107,10 @@ const pendingWire = new Map<number, { resolve: (answerJson: string) => void; bin
  * later `ML_ANSWER` push (LANE_1_PR2_DESIGN.md).
  * @param id the run message id this call rides (so a late answer can be dropped if the run is gone)
  * @param bind binds a stored table's bytes, which an `ml.table` answer carries beside its JSON, into the cell's namespace
+ * @param carried told each request's `site` just before it is posted ({@link stoppedNotes})
  * @returns `send(request_json) -> answer_json`, awaiting through a per-call ask
  */
-function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => void): (requestJson: string) => Promise<string> {
+function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => void, carried: (site: unknown) => void): (requestJson: string) => Promise<string> {
     return (requestJson: string) => new Promise((resolve) => {
         let seq: number;
         try { seq = Number(JSON.parse(requestJson)?.seq); } catch { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request was not readable" } })); return; }
@@ -119,6 +120,7 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
         // client and run it is for is stamped outside.
         try {
             const { call, args, site } = JSON.parse(requestJson) as { call: string; args: unknown[]; site?: unknown };
+            carried(site);
             post({ id, mlCall: { seq, call, args: args ?? [], ...(site !== undefined ? { site } : {}) } });
         } catch (e) {
             pendingWire.delete(seq);
@@ -406,9 +408,10 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // The worker never sees the client handle (the offscreen document stamps it); this only posts
         // `{ seq, call, args }` and resolves when the answer comes back (LANE_1_PR2_DESIGN.md).
         if (wire) {
-            ns.set("_ml_send", makeWireSend(msgId, (buffer, name) => { bindTableBytes(py, ns, buffer, name); tableBufs.push(name); }));
-            // Beside it, where the cell is stopped while a call waits: the position alone, stamped outside like a call.
-            ns.set("_ml_stopped", stoppedNotes({ send: (at) => post({ id: msgId, mlStopped: { at } }), waiting: () => pendingWire.size > 0, now: () => performance.now(), setTimer: (fn, ms) => { setTimeout(fn, ms); } }));
+            // Where the cell is stopped while a call waits: the position alone, stamped outside like a call.
+            const notes = stoppedNotes({ send: (at) => post({ id: msgId, mlStopped: { at } }), waiting: () => pendingWire.size > 0, now: () => performance.now(), setTimer: (fn, ms) => { setTimeout(fn, ms); } });
+            ns.set("_ml_send", makeWireSend(msgId, (buffer, name) => { bindTableBytes(py, ns, buffer, name); tableBufs.push(name); }, notes.carried));
+            ns.set("_ml_stopped", notes.say);
         }
         // LIVE stdout tee (opt-in streaming): Pyodide's JS-side setStdout wraps the interpreter's real stdout,
         // which the prelude's _MlTee writes through to. No callback object lands in the namespace — a JsProxy

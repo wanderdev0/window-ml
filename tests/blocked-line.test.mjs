@@ -8,13 +8,15 @@ import "./stub-css.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+/** What was written to storage.session, in order. */
+const sessionSets = [];
 globalThis.chrome = {
     runtime: { id: "test", lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}`,
         sendMessage: async (m) => (m.type === "PY_TAIL" ? { running: true, text: "" } : m.type === "PY_RESULT" ? { result: null } : {}) },
     offscreen: { hasDocument: async () => true },
     storage: {
         local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
-        session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        session: { get: async () => ({}), set: async (o) => { sessionSets.push(structuredClone(o)); }, remove: async () => {} },
         sync: { get: async (d) => ({ ...(d ?? {}) }), onChanged: { addListener() {} } },
         onChanged: { addListener() {} },
     },
@@ -51,9 +53,9 @@ function spanOf(code, needle) {
 function channel() {
     const sent = [], timers = [];
     let now = 1000, waiting = true;
-    const say = stoppedNotes({ send: (at) => sent.push(at), waiting: () => waiting, now: () => now, setTimer: (fn, ms) => timers.push({ fn, at: now + ms }) });
+    const { say, carried } = stoppedNotes({ send: (at) => sent.push(at), waiting: () => waiting, now: () => now, setTimer: (fn, ms) => timers.push({ fn, at: now + ms }) });
     const pass = (ms) => { now += ms; for (const t of timers.splice(0)) if (t.at <= now) t.fn(); else timers.push(t); };
-    return { sent, timers, say, pass, answered: () => { waiting = false; } };
+    return { sent, timers, say, carried, pass, answered: () => { waiting = false; } };
 }
 
 test("the first position goes at once, and of those that come too soon only the newest goes, once the time is up", () => {
@@ -84,6 +86,20 @@ test("with no call waiting it says nothing, a note held back included, and text 
     const d = channel();
     d.say("not json"); d.pass(STOPPED_NOTE_MS); d.say("[4,0,4,5]");
     assert.deepEqual(d.sent, [[4, 0, 4, 5]]);
+});
+
+test("a note held back is dropped when a call goes out with a newer position, and only then", () => {
+    const c = channel();
+    c.say("[1,0,1,5]"); c.say("null");
+    c.carried({ line: 5, col: 0, endLine: 5, endCol: 9, at: [5, 0, 5, 9] });
+    c.pass(STOPPED_NOTE_MS);
+    assert.deepEqual(c.sent, [[1, 0, 1, 5]], "the call said where the cell is");
+    c.say("[6,0,6,5]");
+    assert.deepEqual(c.sent, [[1, 0, 1, 5], [6, 0, 6, 5]], "the next place is told as before");
+    c.say("[7,0,7,5]");
+    for (const site of [undefined, null, "at", { line: 5 }]) c.carried(site);
+    c.pass(STOPPED_NOTE_MS);
+    assert.deepEqual(c.sent.at(-1), [7, 0, 7, 5], "a call that says no position drops nothing");
 });
 
 // --- what the worker keeps of a position: an `await` of the code it holds, or the ask's own call ---
@@ -236,6 +252,9 @@ test("a detached cell's ask follows its cell: checked against the task's own cod
         const p = c.ask({ ...SITE, at: SITE }, { task: { id: t.id, arrivedAt: Date.now() } });
         await flush();
         assert.deepEqual(c.tasks.at(-1).at, SITE);
+        const stored = sessionSets.map((o) => o[`ml_tasks:${c.runId}`]).filter(Boolean).at(-1)?.find((x) => x.askWaiting)?.askWaiting;
+        assert.equal(stored?.id, c.tasks.at(-1).id, "the task's row holds the waiting ask");
+        assert.ok(!("at" in stored), "without the place, which a later worker could not keep true");
         const before = c.tasks.length;
         c.note(GATHER);
         assert.deepEqual(c.tasks.at(-1).at, GATHER);

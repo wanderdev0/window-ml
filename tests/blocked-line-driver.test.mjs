@@ -200,6 +200,16 @@ test("`cr_await` is read at one place in the wrapper, and that place holds the o
     assert.match(src, /_CORO = type\(_co\)/);
 });
 
+// --- what is told while a call waits ---
+
+test("while a call waits, a cell that runs on says so, and its next stop is told", { skip }, async () => {
+    const notes = [];
+    const { sent, err } = await run("import asyncio\nt = asyncio.create_task(ml.sh.run(['a']))\nawait asyncio.sleep(0)\nawait t", true, notes);
+    assert.equal(err, null);
+    assert.equal(sent[0].site.at.line, 3);
+    assert.deepEqual(notes.map((n) => n && n.line), [null, 4]);
+});
+
 // --- the restricted dialect has no await, so no driver is in its path ---
 
 test("a cell inside the dialect has no coroutine to drive: await is refused, and the script never names the driver", { skip, timeout: 240000 }, async (t) => {
