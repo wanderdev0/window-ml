@@ -104,6 +104,7 @@ result reaches the model through the run inbox at the next step boundary, or thr
   given. `rasterDataUrl` (`raster.ts`) checks its type and its first bytes at the worker and again where the reducer
   reads it, and both views and both exports draw it; the Tasks tab stays text. A result whose row was released, or whose stored image is gone, has
   none. Over a hub `fit-event.ts` drops it first from an event too large, and the line says so.
+  An image the check refuses is not on the event; the event says so (`imageRefused`, by type or by size), and both views and both exports write that the model was given one.
 - **A call that must not detach** (the extension's own read in `sw-library-proposal.ts`) passes `lease: false`.
 
 ## Mode 1 on `python_exec`

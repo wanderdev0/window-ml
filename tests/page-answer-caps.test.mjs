@@ -162,7 +162,7 @@ test("an honest python_exec error with its stdout, at the raised ceiling, passes
     ml.pythonExec = async () => ({ ok: false, error: "e".repeat(30000), stdout: "s".repeat(30000), stdoutDropped: 99 });
     const args = { code: "x", maxChars: 1e9, maxCharsReason: "need it" };
     const out = await ml.pythonTool().run(args);
-    assert.match(out.content, /^Python error: e{20000}… \[first 20000 of 30000 chars\]/);
+    assert.match(out.content, /^Python error: (?=[^]{20000}\n)e+… \[first \d+ of 30000 chars\]\ne+\n/);
     assert.ok(out.content.length > 2 * OUTPUT_CAP.python_exec.ceiling, `${out.content.length}`);
     const env = { result: out.content };
     assert.equal(capPageAnswer(env, "python_exec", args), env);

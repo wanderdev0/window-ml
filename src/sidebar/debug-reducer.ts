@@ -203,7 +203,8 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         // task's. It starts nothing: the run was already running when the inbox carried it.
         // Its picture is checked here, once, for every surface that reads a say: the transcript, the card and both exports.
         const image = rasterDataUrl(ev.image);
-        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, task: ev.task, taskEnd: { status: ev.status, ms: ev.ms, code: ev.code ?? null }, ...(image ? { images: [image] } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}) }];
+        const refused = !image && (ev.imageRefused === "type" || ev.imageRefused === "size") ? ev.imageRefused : undefined;
+        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, task: ev.task, taskEnd: { status: ev.status, ms: ev.ms, code: ev.code ?? null }, ...(image ? { images: [image] } : {}), ...(refused ? { imageRefused: refused } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}) }];
     } else if (ev.kind === "agent-notice-say") {
         // A line the worker said to the model, as the model read it: drawn in order with the says, as the worker's. Its replay
         // (a cross-page run's buffer) is the same line, drawn once.
