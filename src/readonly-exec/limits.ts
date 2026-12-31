@@ -198,7 +198,7 @@ export const HOST_SCAN_ELEMENTS_PER_STEP = 256;
 
 /** Array elements a host call COPIES or MOVES that cost one step: every new array a host call returns (`slice`,
  *  `concat`, `map`, `split`), `reverse`, `fill`, `shift`/`unshift`/`splice`, a one-level read of an argument
- *  (`Object.keys`, `Array.from`, `new Set(arr)`), a destructured iterable. Measured: `concat` 262 to 390 a step, `slice`
+ *  that copies it (`Array.from`), a destructured iterable. Measured: `concat` 262 to 390 a step, `slice`
  *  528. */
 export const HOST_COPY_ELEMENTS_PER_STEP = 128;
 
@@ -209,9 +209,9 @@ export const HOST_COPY_ELEMENTS_PER_STEP = 128;
 export const HOST_HASH_ELEMENTS_PER_STEP = 32;
 
 /** Elements a host call reads BY NAME, or makes an object for, that cost one step: `Object.keys`, `values` and `entries` of
- *  an object, a `[key, value]` pair each (`entries`), a promise each (`Promise.all`). `Object.assign` reads and writes, so
- *  it pays twice. Measured: `Object.entries` of 100k string keys 0.18 microseconds a key, `Object.assign` 0.52,
- *  `Promise.allSettled` 0.3 an element. */
+ *  any value, a `[key, value]` pair each (`entries`), a promise each (`Promise.all`). `Object.assign`, `values`, `entries`
+ *  and `allSettled` do two such things for each, so they pay twice. Measured: `Object.entries` of 100k string keys 0.18
+ *  microseconds a key, `Object.assign` 0.52, `Promise.allSettled` 0.3 an element. */
 export const HOST_NAMED_ELEMENTS_PER_STEP = 8;
 
 /** Parts (array elements, object members) a value EXPANDS to that cost one step when a host call or a coercion walks

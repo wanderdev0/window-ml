@@ -44,7 +44,7 @@ import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft
 import type { PauseSite } from "../code-block";
 import { AskList, pausedSites } from "./ask-card";
 import { TaskAskStepLines } from "./task-ask-card";
-import { TaskAskDeck } from "./task-ask-deck";
+import { TaskAskDeck, useTaskPauseSites } from "./task-ask-deck";
 import { CrashedTurnEnd } from "./crash-note";
 import { ShCalls } from "./sh-calls";
 import { WhyText } from "../policy-name";
@@ -612,6 +612,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // reads the runtime's index signal, which would otherwise memoize the step on a `st` that is mutated in place.
     const stepRev = rev.value;
     const live = !hash || services().stillLive(hash);
+    const taskPauses = useTaskPauseSites(st, hash, live);
     // THE STEP THE RUN DIED ON: pending here, with nothing on the other side left to finish it. Every cue that means
     // "this is still happening" is then a claim from a clock that stopped — and the step was making three of them in
     // three vocabularies at once, beside a card that already said the run had ended. The amber gate rail, the
@@ -719,8 +720,9 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                             failLine={failLine}
                             ctx={codeCtx} toolsInHead={toolsInHead}
                             failed={stepFailed}
-                            /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`): drawn on python_exec's code. */
-                            pause={pausedSites(st, hash ?? undefined, live)}
+                            /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`), or a task it detached asks
+                               (task-ask-deck.tsx `taskPauseSites`): drawn on python_exec's code. */
+                            pause={[...pausedSites(st, hash ?? undefined, live), ...taskPauses]}
                             /* The names it takes from earlier scripts are not in its text, so they stand under it, in the raw view only. */
                             raw={<><RawArgs args={args || {}} schema={paramSchema} />{st.usesNames?.length ? <RawArgs args={{ usesNames: st.usesNames }} /> : null}</>} rawText={rawArgsText(args || {})} />
                         : null}
@@ -1202,18 +1204,6 @@ export function AgentRunView({ s }: { s: Session }) {
     // its turn's steps, and a following user message just after that.
     const lastAnswerTs = (s.answers && s.answers.length) ? s.answers[s.answers.length - 1].ts : -1;
     const answers = s.answers || [];
-    // A tool-name ALIAS (`@tool:python_exec`) in a PRIOR answer must resolve within THAT turn's steps, not the
-    // whole run — else it drifts to a later turn's call. The turn's steps are the groups between the previous
-    // answer's boundary and this one's (mirrors buildRunBlocks' segmentation). The LATEST answer is NOT scoped
-    // (undefined → whole run): a tool-name alias means "that tool's latest call", and a follow-up answer
-    // legitimately cites a tool it ran in an EARLIER turn (e.g. "show me how you computed this" → the prior
-    // python_exec). Per-turn-scoping the latest answer was the bug that made such a cross-turn citation show
-    // "unresolved" in the DevTools panel while the HUD (which passes no scope for the final answer) resolved it.
-    const scopeFor = (i: number): AgentStep[] => {
-        const lo = i > 0 ? answers[i - 1].atStep : -Infinity;
-        const hi = answers[i].atStep;
-        return groups.filter(g => g.step > lo && g.step <= hi).flatMap(g => g.tools);
-    };
     // A CAP STOP THE RUN WENT PAST is a seam, not an ending (see CapDivider). "Has the run gone past it" and not
     // "is this the latest answer": the latter stays true for the whole continued stretch, so the collapse would
     // happen only when the run finally ended — long after the reader met the version that reads as a contradiction.
@@ -1236,7 +1226,7 @@ export function AgentRunView({ s }: { s: Session }) {
             // has since moved past, and a live run has nothing to resume.
             ? <ReplyBubble key={key} content="" status="err" model={s.model} profile={sessionProfile(s)} ts={a.ts} error={a.error} label="run failed"
                 retry={a.ts === lastAnswerTs && s.status !== "pending" ? { hash: s.hash } : undefined} />
-            : <ReplyBubble key={key} content={a.text} status={a.status} model={s.model} profile={sessionProfile(s)} ts={a.ts} tokenRun={s} tokenScope={a.ts === lastAnswerTs ? undefined : scopeFor(i)} atStep={a.atStep} latest={a.ts === lastAnswerTs} msg={{ key: s.hash, self: `a${a.ts}` }}
+            : <ReplyBubble key={key} content={a.text} status={a.status} model={s.model} profile={sessionProfile(s)} ts={a.ts} tokenRun={s} atStep={a.atStep} latest={a.ts === lastAnswerTs} msg={{ key: s.hash, self: `a${a.ts}` }}
                 label={a.cancelled ? "cancelled" : a.hitCap ? "stopped at its step cap" : undefined} capped={a.hitCap || a.cancelled}
                 // Only the LATEST answer, and only a step-cap stop (not a cancel/error), offers Continue — resuming
                 // an old buried answer would be confusing, and a live run has nothing to resume.

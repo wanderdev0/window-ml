@@ -144,7 +144,7 @@ export function FactList({ lines, cls = "ask-facts", skipCommand }: { lines: ShC
 }
 
 /** The handlers that light a card's own box in the code while the pointer or focus is on the card. */
-function hotOn(id: string): Record<string, () => void> {
+export function hotOn(id: string): Record<string, () => void> {
     const on = () => { hotAsk.value = id; }, off = () => { if (hotAsk.value === id) hotAsk.value = null; };
     return { onPointerEnter: on, onPointerLeave: off, onFocusIn: on, onFocusOut: off };
 }

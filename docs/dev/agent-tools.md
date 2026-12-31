@@ -164,6 +164,15 @@ what the page reported, the capture's wins and the run log notes `routing`/`dpr-
 itself (nine tiles, seventeen when the capture is short, a canvas of at most 65536 device px). Tests: `tests/geometry-check.test.mjs`,
 `tests/worker-vision-host.test.mjs`.
 
+**What a run's screenshot shows of its tab.** A screenshot of a tab that is not showing is taken through the debugger,
+or refused. A screenshot covers our own panels as they stand in the frame it shows (how: `docs/dev/sidebar.md`, "Keeping
+the extension out of a shot"). Tested on a background tab of a headless browser
+(`tests/e2e/worker-shot-hidden.spec.mjs`). Expected to hold and not measured:
+
+- a tab hidden for more than five minutes;
+- the active tab of a minimised window;
+- a browser with a window on the screen.
+
 **The `look` of a worker-built run is the worker's** (`src/sw/worker-look.ts`). For a run the worker built or was
 handed, the run host never sends the page a `look` call: it builds the page's own tool (`buildNativeLookTool` when the
 driver sees, `buildLookTool` with the run's reader otherwise, from the run's carried vision facts) over a worker host

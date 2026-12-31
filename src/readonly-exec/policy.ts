@@ -376,8 +376,11 @@ const BRANDS: readonly (readonly [Brand, (o: object) => boolean])[] = [
     ["map", slotGetter(Map.prototype, "size")],
     ["date", (o) => { Date.prototype.getTime.call(o); return true; }],
     ["regexp", (o) => typeof regexpGlobal?.call(o) === "boolean"],
+    ["boxed", (o) => { Number.prototype.valueOf.call(o); return true; }],
+    ["boxed", (o) => { Boolean.prototype.valueOf.call(o); return true; }],
+    ["boxed", (o) => { BigInt.prototype.valueOf.call(o); return true; }],
 ];
-type Brand = "string" | "set" | "map" | "date" | "regexp";
+type Brand = "string" | "set" | "map" | "date" | "regexp" | "boxed";
 
 /** The test "does this accessor answer for it", for a class told by an accessor on its prototype. */
 function slotGetter(proto: object, prop: string): (o: object) => boolean {
@@ -386,7 +389,7 @@ function slotGetter(proto: object, prop: string): (o: object) => boolean {
 }
 
 // state: cache — an object's brand, which never changes: the slots are given when it is made. One failed test costs a thrown
-// error, and a method call asks up to five of them several times, so a call on a Map cost ten times one on a string.
+// error, and a method call asks up to eight of them several times, so a call on a Map cost ten times one on a string.
 const brands = new WeakMap<object, Brand | "none">();
 
 /** Which built-in class an object really is, or null for none of {@link BRANDS}. Remembered per object, except when a test
@@ -414,6 +417,9 @@ const isDate = (o: object): boolean => brandOf(o) === "date";
 
 /** Is this a real String object, from any realm? */
 export const isStringObject = (o: object): boolean => brandOf(o) === "string";
+
+/** Is this a real Number, Boolean or BigInt object, from any realm? `JSON.stringify` writes one as its primitive, never its names. */
+export const isBoxedPrimitive = (o: object): boolean => brandOf(o) === "boxed";
 
 /** Is this a real RegExp, from any realm? */
 export const isRegExpObject = (o: object): boolean => brandOf(o) === "regexp";

@@ -325,6 +325,11 @@ export interface ExportMessage {
      *  messages with {@link ExportSession.steps} in the order they happened. Agent
      *  runs only. */
     atStep?: number;
+    /** Assistant only, agent runs: each tool NAME `text` cites as `@tool:<name>`, once, with the `@tool:` id of the call
+     *  it means: that tool's last call at or before {@link atStep}. `token` is null when there was no such call. A
+     *  citation by id is not listed, as it names its call itself. Absent when no name is cited, and in an export
+     *  written before this field: such an export does not say, which is not the same as a null. */
+    cites?: { name: string; token: string | null }[];
     /** Attached images, as data URLs. On a message with `task`, the picture the model was given with a background task's
      *  result: a raster data URL. */
     images?: string[];
