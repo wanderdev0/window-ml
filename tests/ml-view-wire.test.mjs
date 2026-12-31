@@ -3,12 +3,16 @@
 // "Where it is reachable").
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { wireRun, wireCall, plain, DATA_URL, OFFSCREEN } from "./ml-wire-harness.mjs";
+import vm from "node:vm";
+import "./stub-css.mjs";
+import { wireRun, wireCall, plain, DATA_URL, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
 import { STEP_BUDGET, VIEW_COMPILE_STEPS, VIEW_STEPS_PER_TEMPLATE_CHAR, VIEW_SURVEY_CALLS } from "../src/readonly-exec/limits.ts";
 import { VIEW_MAX_CHARS } from "../src/view/view-node.ts";
 import { ISO_REFUSED } from "../src/sw/iso-channel.ts";
 
 const { findViewRecord } = await import("../src/view/view-embed.ts");
+const { onDebug, forgetSessionReduced } = await import("../src/sidebar/debug-reducer.ts");
+const { sessionMap } = await import("../src/sidebar/store.ts");
 
 const T = { timeout: 60_000 };
 const TPL = "({ data }) => <List>{data.rows.map((r) => <Li>{r.region}</Li>)}</List>";
@@ -73,17 +77,61 @@ test("a cell that falls out of the dialect leaves no view; the approved run afte
     assert.deepEqual(viewsOf(r).map((v) => [v.view, v.n, v.name]), [[ids[1], 0, "regions"]]);
 });
 
-test("a cell that detached: its compiles are answered, and its step keeps none, as a detached exec's does", T, async () => {
-    let after;
+/** A cell that detaches after its first compile, runs `during`, and compiles a second view; every event the run's surface got. */
+async function detachedCell(during = async () => {}, { rest = 300, ...opts } = {}) {
+    const answers = [], events = [];
     const r = await cellRun(async (compile, { handle, bg, wire, msg }) => {
         void bg.send({ type: "PY_STARTED", cell: msg.cell, client: wire.client, startedAt: Date.now() }, { ...OFFSCREEN });   // never answered
-        await compile(TPL, handle);
-        await new Promise((res) => setTimeout(res, 300));
-        after = await compile(TPL, handle);
-    }, { args: { expect_ms: 20 } });
+        answers.push(await compile(TPL, handle, { name: "regions" }));
+        await new Promise((res) => setTimeout(res, rest));
+        await during({ bg, events });
+        answers.push(await compile(TPL, handle));
+    }, { args: { expect_ms: 20 }, ...opts, onEvent: (ev) => events.push(plain(ev)) });
+    for (let i = 0; i < 100 && !events.some((e) => e.kind === "agent-step-views"); i++) await new Promise((res) => setTimeout(res, 10));
+    return { ...r, events, ids: answers.map((a) => a.value?.view), late: events.filter((e) => e.kind === "agent-step-views") };
+}
+
+test("a cell that detached: both its views reach its own step once its task has ended, and an embed finds them", T, async () => {
+    const r = await detachedCell();
     assert.match(String(r.steps[0]?.result), /detached as task/);
-    assert.match(after.value?.view ?? "", /^@view:/);
-    assert.deepEqual(viewsOf(r), []);
+    assert.deepEqual(viewsOf(r), [], "the step was answered before the cell ended");
+    assert.equal(r.late.length, 1, "one event, with the task's end");
+    assert.deepEqual(r.late[0].views.map(({ arrived, ...v }) => v), [
+        { view: r.ids[0], template: TPL, handle: r.handle, n: 0, name: "regions" },
+        { view: r.ids[1], template: TPL, handle: r.handle, n: 1 },
+    ]);
+    assert.ok(r.late[0].views.every((v) => v.arrived === r.late[0].ts), "each says when it came");
+    forgetSessionReduced(r.hash);
+    for (const e of r.events) onDebug(e);
+    const held = sessionMap.get(r.hash).steps;
+    for (const id of r.ids) assert.ok(findViewRecord(held, r.hash, id.slice("@view:".length)), `${id} names no view the run holds`);
+    assert.equal(held.filter((s) => s.views?.length).map((s) => s.tool).join(), "python_exec");
+});
+
+test("a worker clock set back while a detached cell ran: its views are stamped no earlier than the run's newest message", T, async () => {
+    let back;
+    const r = await detachedCell(({ bg }) => { back = vm.runInContext("(() => { const now = Date.now, at = now(); Date.now = () => now() - 3600000; return at - Date.now(); })()", bg.context); });   // the worker's own clock
+    const newest = Math.max(...r.events.filter((e) => e.kind !== "agent-step-views" && e.kind !== "agent-tasks").map((e) => e.ts));
+    assert.ok(back > 3_500_000, "control: the clock was set back");
+    assert.equal(r.late.length, 1);
+    assert.ok(r.late[0].views.every((v) => v.arrived >= newest), `${r.late[0].views[0].arrived} against ${newest}`);
+});
+
+test("a value registered while a detached cell ran: a view that holds it is not kept, the others are", T, async () => {
+    const r = await detachedCell(({ bg }) => bg.setLocal({ ml_secret_registry: [{ name: "R", value: "regions" }] }));
+    assert.equal(r.late.length, 1, "control: the other view arrives");
+    assert.deepEqual(r.late[0].views.map((v) => v.view), [r.ids[1]]);
+});
+
+test("a run privacy mode covers when its detached cell ends gets none of the cell's views", T, async () => {
+    const covers = { "every tab": { all: true, tabs: [], urls: {}, pending: [] }, "the run's tab": { all: false, tabs: [SITE.id], urls: {}, pending: [] }, "another tab": { all: false, tabs: [78], urls: {}, pending: [] } };
+    for (const [what, privacyMode] of Object.entries(covers)) {
+        const r = await detachedCell(({ bg }) => bg.setLocal({ privacyMode }));
+        assert.match(String(r.steps[0]?.result), /detached as task/, what);
+        assert.match(r.ids[0] ?? "", /^@view:/, `control, ${what}: the first compile was answered`);
+        assert.equal(r.late.length, what === "another tab" ? 1 : 0, what);
+        assert.deepEqual(viewsOf(r), [], what);
+    }
 });
 
 // --- refusals, the count and the price ---

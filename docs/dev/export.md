@@ -226,6 +226,11 @@ them (registered secrets replaced). The offer's id never leaves the worker. Abse
 session stored before it. The Markdown/PDF export writes a collapsed `Offered tools: <count> from <origin>` block with the
 tools as JSON. It only accepts more, so `x-schemaVersion` stays 1. `tests/page-tools-session.test.mjs`.
 
+**Schema widening, 2026-12-27 (no version bump).** `ExportStep.views[].arrived` is new and optional: when the record reached
+its step (epoch ms), only on a view a detached call compiled, whose records come with its task's end. Volatile
+(`VOLATILE_FIELDS`). Absent on every other view and on every step stored before it. The Markdown export places such a view's
+name by it, as the live transcript does. It only accepts more, so `x-schemaVersion` stays 1. `tests/step-views-late.test.mjs`.
+
 **Schema widening, 2026-12-26 (no version bump).** `ExportStep.stoppedMidCall` (`true`) is new and optional: the person's
 Stop landed while the call ran and its result was not waited for. `result` is what the model was told, and
 `streamOutput`, with its `streamMarks`, is what the call had printed, which the model was not given. Absent otherwise and

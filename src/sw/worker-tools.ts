@@ -778,15 +778,19 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const attachedEnd = async (r: Promise<Awaited<ReturnType<typeof send>>>) => {
         let res: ReturnType<typeof shape> | undefined;
         try { res = shape(await r); } finally { if (!res && waiter) cellEnded(waiter, false); }
-        // Its views go on the step (`pyCellViews`), unless a Stop ended it. A detached cell never comes here: its step is
-        // already answered, as a detached exec's is.
+        // Its views go on the step (`pyCellViews`), unless a Stop ended it. A detached cell never comes here: its
+        // step is already answered, and its views come with its task's end (`late`, below).
         if (pyCall?.views && !stopped()) pyCall.made = await pyCall.views.end();
         const collectedLine = waiter ? cellEnded(waiter, (res as { ok?: unknown }).ok !== false) : "";
         return collectedLine ? { ...res, collectedLine } : res;
     };
     const seq = pyCall?.step?.seq ?? pyCall?.trySeq;
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
-    const late = async (x: Awaited<ReturnType<typeof send>>): Promise<TaskOutcome> => { let res: Record<string, unknown>; try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return opts.late!(res); };
+    const late = async (x: Awaited<ReturnType<typeof send>>): Promise<TaskOutcome> => { let res: Record<string, unknown>; try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; }
+        // Its views go to its step with the task's end (`TaskOutcome.views`): the step itself was answered at the detach.
+        const out = await opts.late!(res), views = pyCall?.views ? await pyCall.views.end() : [];
+        return views.length ? { ...out, views } : out;
+    };
     const waited = await takeKernel({
         runId: ctx.runId, cell: requestId, code, ...(seq !== undefined ? { seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}),
         // Privacy mode turned on during the wait covers the run's page, and what this cell was handed of it.

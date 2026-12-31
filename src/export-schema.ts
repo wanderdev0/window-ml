@@ -443,8 +443,10 @@ export interface ExportStep {
      *  `view` is the id minted from the run's hash, the step's seq, `n`, the template and the handle. Absent when the step
      *  compiled none, and in exports of steps stored before it was recorded (2026-12-19). `name` is the name the compile
      *  was given, cleaned to a-z, 0-9, `_` and `-`, which an embed may write in place of the id; the id is not minted from
-     *  it. Absent without one, and in steps stored before names existed (2026-12-22). */
-    views?: { view: string; template: string; handle: string; n: number; name?: string }[];
+     *  it. Absent without one, and in steps stored before names existed (2026-12-22). `arrived` is when the record reached
+     *  the step (epoch ms), only on a view a detached call compiled: it came when the call's task ended (2026-12-27).
+     *  Volatile. */
+    views?: { view: string; template: string; handle: string; n: number; name?: string; arrived?: number }[];
     /** Output the tool streamed as it worked, when it streamed. */
     streamOutput?: string;
     /** `[offsetInStreamOutput, epochMs]` per line, stamped by whatever produced the
@@ -708,6 +710,7 @@ export const VOLATILE_FIELDS: readonly string[] = [
     "session.steps[].durationMs",
     "session.steps[].streamMarks",
     "session.steps[].token",
+    "session.steps[].views[].arrived",
     "session.steps[].usage.genMs",
     "session.steps[].usage.evalMs",
     "session.steps[].usage.loadMs",

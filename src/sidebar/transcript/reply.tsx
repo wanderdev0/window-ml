@@ -259,8 +259,8 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
                         ? <div class="asst-collapsed" onClick={toggleCollapsed}>{preview!.text}{preview!.more ? <span class="more"> …</span> : null}</div>
                         : showRaw
                             ? <Code text={content} lang="markdown" hash={tokenRun?.hash || anchorHash} />
-                            : tokenRun && hasTokens(content, aliasOf(tokenRun), viewsOf(tokenRun, atStep))
-                                ? <AnswerBody text={content} run={tokenRun} cls="asst-answer" scope={tokenScope} atStep={atStep} msg={msg} />
+                            : tokenRun && hasTokens(content, aliasOf(tokenRun), viewsOf(tokenRun, atStep, ts))
+                                ? <AnswerBody text={content} run={tokenRun} cls="asst-answer" scope={tokenScope} atStep={atStep} atTs={ts} msg={msg} />
                                 : streamed.current
                                     ? <StreamingMd content={content} live={!!streaming} msg={msg} />
                                     : <div class="md" onClick={linkClick(msg)} {...linkKeys} dangerouslySetInnerHTML={{ __html: markdown(content, { math: true, addr: linkTipFor, msg: msgOpt(msg), file: fileOpt(msg) }) }} />}
