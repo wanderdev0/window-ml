@@ -795,6 +795,49 @@ test("a transcript that arrives from a short ring pages back to its start as you
     await failing.page.close();
 });
 
+/** The demo session `RUN` with 600 messages an hour old, of which a subscription brings the newest 60. */
+async function openLongRun(latencyMs, dropsStart) {
+    const { page, errors } = await open(DESKTOP);
+    await page.evaluate(({ latencyMs, dropsStart }) => {
+        const fake = globalThis.__chatFake, key = "laptop:c0ffee12", hash = "c0ffee12", base = Date.now() - 3600e3;
+        for (let i = 1; i <= 600; i++) fake.emit(key, { id: hash, ts: base + i, save: true, session: { hash, turn: 0 }, kind: "agent-say", text: `message number ${i} of the long run` });
+        fake.ringLimit = 60;
+        fake.ringDropsStart = dropsStart;
+        fake.latencyMs = latencyMs;
+        location.hash = `#/s/${encodeURIComponent(key)}`;
+    }, { latencyMs, dropsStart });
+    await expect(page.getByText("message number 600 of")).toBeVisible();
+    return { page, errors };
+}
+
+test("a reader who scrolls on while an older page loads is not put back where they asked for it", async () => {
+    const { page, errors } = await openLongRun(1500, false);
+    const transcript = page.locator(".chat-transcript");
+    await transcript.hover();
+    const place = () => transcript.evaluate((el) => el.scrollTop);
+    // Up to where the page is asked for, and a little further.
+    while (await place() > 700) await page.mouse.wheel(0, -400);
+    await expect(page.locator(".chat-earlier")).toContainText("Loading earlier events");
+    const asked = await place();
+    await page.mouse.wheel(0, -300);
+    await expect.poll(place).toBeLessThan(asked - 250);
+    await transcript.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    // What the reader is on now, and where; the page has not landed yet.
+    const drawn = await page.locator(".chat-transcript .utext").count();
+    const top = (text) => transcript.evaluate((el, text) => [...el.querySelectorAll(".utext")].find((e) => e.textContent === text).getBoundingClientRect().top, text);
+    const read = await transcript.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return [...el.querySelectorAll(".utext")].find((e) => e.getBoundingClientRect().bottom > (box.top + box.bottom) / 2).textContent;
+    });
+    const before = await top(read);
+    await expect(page.locator(".chat-earlier")).toContainText("Loading earlier events");
+    await expect.poll(() => page.locator(".chat-transcript .utext").count()).toBeGreaterThan(drawn);
+    expect(Math.abs(await top(read) - before)).toBeLessThanOrEqual(2);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("the tab list ends inside the window however short it is, and scrolls instead", async () => {
     for (const height of [360, 460, 700]) {
         const { page, errors } = await open({ width: 1000, height });
