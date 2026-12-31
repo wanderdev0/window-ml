@@ -160,6 +160,33 @@ print(f"{launched} runs launched = {recorded} that reached the model, each kept,
 """)
 
 md("""
+## Are the ten runs of a cell ten draws?
+
+The intervals and the comparison below treat them as independent draws. The bench sent no temperature and no seed (no run's
+record holds a sampling setting), so each driver ran at what the server serves for it. `gemma4:31b` and `qwen4:latest`
+have a temperature of 1 in their model file and no seed. The model files of `qwen3.8-flash-next:vision` and
+`dsv4-flash:q4kxl` set no sampling parameter, so the server's built-in defaults applied; their values were not read. The
+model files were read on the evening of the run, after it ended.
+
+Had a model answered the same way every time, ten runs would be one draw. The table counts the distinct (steps, completion
+tokens) pairs among each cell's ten runs.
+""")
+
+code("""
+pairs = runs.groupby(["task", "model"])[["steps", "completion"]].apply(lambda g: len(g.drop_duplicates()))
+one_draw = pairs[pairs == 1]
+print("cells whose ten runs are one draw, their intervals void:", ", ".join(f"{t} / {m}" for t, m in one_draw.index) or "none")
+print(f"distinct pairs per cell: {pairs.min()} to {pairs.max()} of 10")
+assert one_draw.empty   # the sentence below holds only then
+pairs.unstack().loc[TASKS, MODELS]
+""")
+
+md("""
+Every cell varies, so no interval is void on this ground. That rules out ten copies of one run; it does not prove the
+runs independent.
+""")
+
+md("""
 ## Pass rates
 
 Passes out of 10 per cell, and out of 50 per model, with the exact (Clopper-Pearson) 95% interval.
