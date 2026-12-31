@@ -76,6 +76,7 @@ import { isNoTab } from "./no-tab";
 import { forModelMessages, headCutRead } from "./sw-scrub";
 import { withOnAsk } from "./sw-on-ask";
 import type { PageTableData } from "./worker-page-read";
+import { asPerson, credentialsRefusal } from "../fetch-credentials";
 
 /** The builtin tools a worker-built run executes in the worker rather than the page. `look` and `locate` are built per
  *  call, over a vision host pinned to the call's document (worker-look.ts, worker-locate.ts); naming them here gives a
@@ -465,10 +466,12 @@ export function runChat(runId: string, payload: FetchLlmPayload, spend?: CallSpe
 function runMl(ctx: RunCtx, spend?: CallSpend, signal?: AbortSignal): MlApi {
     return {
         defineTool,
-        fetch: async (url: string, opts: { credentials?: boolean; rendered?: boolean; format?: string } = {}): Promise<FetchResult> => {
+        fetch: async (url: string, opts: { credentials?: boolean | "include" | "omit"; rendered?: boolean; format?: string } = {}): Promise<FetchResult> => {
+            const refusal = credentialsRefusal(opts.credentials);
+            if (refusal) throw new Error(refusal);
             // Its lease's abort, which a Stop reaches only while the call is attached; else its turn's.
             const turn = signal ?? turnSignal(ctx.runId, ctx.fetchSeq);
-            const credentials = !!opts.credentials, rendered = !!opts.rendered;
+            const credentials = asPerson(opts.credentials), rendered = !!opts.rendered;
             const format = opts.format === "html" ? "html" : "markdown";
             const tabUrl = ctx.tabUrl();
             // A SESSION RENDER OF THE PAGE THE RUN IS ON: what the page's own `ml.fetch` answers from its live DOM, with

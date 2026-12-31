@@ -25,6 +25,7 @@ import { externalSheetIds } from "../dom/dom";
 import { isSelfSourceUrl } from "./self-source";
 import { policyRefusal } from "../policy-refusal";
 import { BUILD_INFO } from "../build-info.gen";
+import { asPerson } from "../fetch-credentials";
 
 /** The run's resolved setup, sent from ml.agent's START_RUN shim. The system prompt is built PAGE-SIDE
  *  (it needs page context + the vision/answer/compute clauses + the toolset), so the background receives
@@ -300,8 +301,9 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
             // Each branch here that lets a call run is named in the fetch default row's words (`DEFAULT_ROWS`, sw-policies.ts): add one, name it there.
             if (name === "fetch_url") {
                 const url = String((args as { url?: unknown }).url ?? "");
+                const given = (args as { credentials?: unknown }).credentials;
                 // A POLICY first: a `deny` wins over every free tier below, as it wins over any `allow`.
-                const pol = deps.fetchPolicy?.(url, { credentials: !!(args as { credentials?: unknown }).credentials, rendered: !!(args as { rendered?: unknown }).rendered });
+                const pol = deps.fetchPolicy?.(url, { credentials: asPerson(given), rendered: !!(args as { rendered?: unknown }).rendered });
                 // The saved policies are not read yet (a worker that just woke): a `deny` may exist, so nothing below
                 // may answer for the person, and the call asks.
                 if (pol === "unknown") return null;
@@ -311,7 +313,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
                 if (pol?.decision === "ask") return null;
                 if (deps.fetchIsCurrentPage?.(url)) return "same-origin";   // the page you are on: any mode, no prompt
                 const sameOrigin = !!deps.fetchSameOrigin?.(url);
-                if ((args as { credentials?: unknown }).credentials) {
+                if (asPerson(given)) {
                     // CREDENTIALED (as-you): free on the origin of the page the run is on, as navigating there is, and on an
                     // origin the person approved a navigate to this run (an origin grant). Anything else asks.
                     if (deps.fetchOnPageOrigin?.(url)) return "same-origin";
