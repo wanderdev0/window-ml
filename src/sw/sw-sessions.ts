@@ -522,7 +522,7 @@ export function configureSessionCommands(run: RunDeps): void {
         },
         tabRefusal: (tabId) => placementRefusal(tabId),
         leaveTab: (hash) => { const row = sessionServer.leftTab(hash); if (row?.saved) sessionStore?.putSummary(row); },
-        highlight: (tabId, ref, documentId) => { const msg = { type: "ML_HL_REMOTE", ref, anyMode: true }; (documentId ? chrome.tabs.sendMessage(tabId, msg, { documentId }) : chrome.tabs.sendMessage(tabId, msg)).catch(() => { /* tab gone */ }); },
+        highlight: (tabId, ref, documentId) => { (documentId ? chrome.tabs.sendMessage(tabId, { type: "ML_HL_REMOTE", ref, anyMode: true }, { documentId }) : chrome.tabs.sendMessage(tabId, { type: "ML_HL_REMOTE", ref, anyMode: true })).catch(() => { /* tab gone */ }); },
         steer: run.steer,
         setRunModel: run.setRunModel,
         cancelRun: run.cancelRun,
