@@ -208,7 +208,7 @@ def _ml_make(_send, _codec):
                 if whole in seen or len(out) == _NAMES or len(_u16(whole)) > 128: continue
                 seen.add(whole)
                 v = _held(name, part, near, far, left)
-                if v is _MISS or any(type(v) is t for t in _SKIP): continue
+                if v is _MISS or [t for t in _SKIP if type(v) is t]: continue
                 out.append({"name": whole, "text": _u16(_text(v))[:_SENT * 2].decode("utf-16-le", "ignore")})
                 if part: inside.add(name)
         # A container whose element is shown says nothing more.
