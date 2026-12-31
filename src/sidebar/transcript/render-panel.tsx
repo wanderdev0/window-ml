@@ -30,6 +30,7 @@ import { markdown, truncate, pretty, highlight } from "../format";
 import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes, LocalAddressLine } from "./summaries";
 import { localHostOf } from "../../local-address";
 import { Prose } from "./prose";
+import { stepBefore } from "../../pointers/answer-tokens";
 import { JsonNode, JT_CUT, JT_SEEN } from "./json-tree";
 import { parseLooseJson } from "../../json-repair";
 import { notesByLine } from "../code/annotate";
@@ -641,6 +642,9 @@ function PyInTable({ fold, label, children }: { fold: boolean; label: ComponentC
  *  data and knows nothing about the run it came from. Absent (the export, a preview) → no tools. */
 export interface CodeCtx { hash: string; seq: number; result?: string; }
 
+/** The last step a tool's name in a call's own code may mean (`stepBefore`), from the run the panel holds. */
+const ctxStep = (ctx?: { hash?: string; seq?: number }): number | undefined => stepBefore(sessionMap.get(ctx?.hash ?? "")?.steps ?? [], ctx?.seq);
+
 /** The affordances on a rendered code block: annotate it, show/hide those annotations, and get the source
  *  somewhere you can run it. Deliberately quiet — half-opacity until the block is hovered, because a
  *  toolbar competing with the code for attention is the opposite of what a code block is for. */
@@ -769,7 +773,7 @@ function RevisionSwitch({ views, picked, narrow, onPick }: { views: [RevisionVie
  *  @gallery-flow maximised tests/gallery-flows/CodeDiff.mjs {"revision":{"ref":"9d3822f","tool":"exec","seq":1,"label":"the timeline survey","before":"const a = [1, 2, 3];\nconst n = a.length;\nreturn n;","claim":"Counts both lists."},"after":"const a = [1, 2, 3];\nconst b = [4, 5];\nconst n = a.length + b.length;\nreturn n;","lang":"javascript","view":"split"}
  *  @gallery failed step opens on the diff {"revision":{"ref":"9d3822f","tool":"exec","seq":1,"before":"const n = 1;\nreturn n;"},"after":"const n = 2;\nreturn nn;","lang":"javascript","failed":true}
  */
-export function CodeDiff({ revision, after, lang, hash, failed, view: initial, splitMinPx = SPLIT_MIN_PX, tools, children }: { revision: CodeRevision; after: string; lang: string; hash?: string; failed?: boolean; view?: RevisionView; splitMinPx?: number; /** the code view's toolbar, drawn in the header while that view is shown */ tools?: ComponentChildren; children?: ComponentChildren }) {
+export function CodeDiff({ revision, after, lang, hash, seq, failed, view: initial, splitMinPx = SPLIT_MIN_PX, tools, children }: { revision: CodeRevision; after: string; lang: string; hash?: string; seq?: number; failed?: boolean; view?: RevisionView; splitMinPx?: number; /** the code view's toolbar, drawn in the header while that view is shown */ tools?: ComponentChildren; children?: ComponentChildren }) {
     const mark = useSurfaceText();
     // THE DIFF IS WHERE IT OPENS ONLY WHEN THE STEP FAILED. That is when "what did I change" is the question you
     // are actually asking — a retry that WORKED is a step whose output you want, and a diff in front of the
@@ -791,6 +795,7 @@ export function CodeDiff({ revision, after, lang, hash, failed, view: initial, s
     const seeded = useRef(focus);
     if (seeded.current !== focus) { seeded.current = focus; setPicked(dflt); }
     const [maxed, setMaxed] = useState(false);
+    const atStep = ctxStep({ hash, seq });
     const root = useRef<HTMLDivElement>(null);
     const narrow = useNarrow(root, splitMinPx);
     const before = lang === "python" ? pyFormat(revision.before).text : displaySource(revision.before, lang, true);
@@ -800,12 +805,12 @@ export function CodeDiff({ revision, after, lang, hash, failed, view: initial, s
     const stat = rows ? diffStat(rows) : { added: 0, removed: 0 };
     const shown: RevisionView = !rows ? "code" : picked === "split" && narrow ? "diff" : picked;
     const bodyOf = (v: RevisionView, plain: boolean): ComponentChildren => v === "code"
-        ? (plain || !children ? <Code text={after} lang={lang} hash={hash} /> : children)
-        : v === "split" ? <SplitLines rows={rows!} lang={lang} numbers={nums} class="r-diff-body" links={panelCodeLinks(hash)} />
-        : <DiffLines rows={rows!} lang={lang} numbers={nums} class="r-diff-body" links={panelCodeLinks(hash)} />;
+        ? (plain || !children ? <Code text={after} lang={lang} hash={hash} atStep={atStep} /> : children)
+        : v === "split" ? <SplitLines rows={rows!} lang={lang} numbers={nums} class="r-diff-body" links={panelCodeLinks(hash, atStep)} />
+        : <DiffLines rows={rows!} lang={lang} numbers={nums} class="r-diff-body" links={panelCodeLinks(hash, atStep)} />;
     const claimFor = (v: RevisionView): ComponentChildren => v !== "code" && revision.claim
         ? <div class="r-diff-claim"{...cursorTipOn("The model's own account of what it changed. The diff below is computed from the two sources; this is not.")}>
-            <span class="r-diff-claim-tag">the model says:</span> <Prose md={revision.claim} steps={sessionMap.get(hash || "")?.steps} hash={hash} /></div>
+            <span class="r-diff-claim-tag">the model says:</span> <Prose md={revision.claim} steps={sessionMap.get(hash || "")?.steps} hash={hash} atStep={atStep} /></div>
         : null;
     const claim = claimFor(shown);
     // The maximised view is as wide as the panel gives it, so `split` is not folded to the diff there on the strength of
@@ -879,7 +884,7 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause, toolsHosted }: 
     // carried onto the reflowed text by its tokens. Nothing when it does not fit the code.
     const paused = useMemo(() => {
         const sites = pause ? (Array.isArray(pause) ? pause : [pause]) : [];
-        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...at, ask: p.ask, n: p.n, of: p.of }] : []; });
+        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...p, ...at }] : []; });
     }, [d.code, fmt.text, pause]);
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
@@ -921,9 +926,9 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause, toolsHosted }: 
                         ref={block} tabIndex={0} onKeyDown={find.onKey}>
                         {find.bar ? <div class="code-find">{find.bar}</div> : null}
                         {ctx && !toolsHosted && !d.revision ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}
-                        <Code text={fmt.text} lang="python" hash={ctx?.hash} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} pause={paused.length ? paused : undefined} />
+                        <Code text={fmt.text} lang="python" hash={ctx?.hash} atStep={ctxStep(ctx)} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} pause={paused.length ? paused : undefined} />
                     </div>);
-                return d.revision ? <CodeDiff revision={d.revision} after={fmt.text} lang="python" hash={ctx?.hash} failed={failed}
+                return d.revision ? <CodeDiff revision={d.revision} after={fmt.text} lang="python" hash={ctx?.hash} seq={ctx?.seq} failed={failed}
                     tools={ctx ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}>{blk}</CodeDiff> : blk;
             })()}
         </div>
@@ -1130,7 +1135,7 @@ let nextCellId = 1;
 // Text that is ON SCREEN BUT NOT THE CONTENT: a line-number gutter, a tooltip's hidden prose, a margin note under
 // a code line, a code block's own toolbar and find bar. Searching "3" in a numbered block matched every gutter
 // digit, and a JSON tree's key descriptions matched as invisible hits the reader could never see.
-const FIND_SKIP = ".lno, .tt-pop, .lnote, .code-tools, .r-find, .r-df-idx, .r-df-basis";
+const FIND_SKIP = ".lno, .tt-pop, .lnote, .pause-values, .code-tools, .r-find, .r-df-idx, .r-df-basis";
 
 /** Map match offsets over a container's concatenated text back onto real DOM Ranges, so matches can be painted
  *  with the CSS Custom Highlight API — no DOM surgery, so the syntax highlighting underneath is untouched. */
@@ -1855,7 +1860,7 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted }
     const deckGate = ctx && ctx.seq != null ? stepKey(ctx.hash, ctx.seq) : gate;
     if (deckGate && deckRules(d)) return (
         <div class="code-block rule-sections" data-cite="in">
-            <RuleDeck key={d.text} d={d} gate={deckGate} hash={ctx?.hash} args={args} />
+            <RuleDeck key={d.text} d={d} gate={deckGate} hash={ctx?.hash} atStep={ctxStep(ctx)} args={args} />
         </div>
     );
     if (d.rules && d.rules.length > 1) return (
@@ -1864,9 +1869,9 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted }
                 <section class="rule-section" data-effect={r.effect} key={i}>
                     <div class="rule-head"><span class="rule-n">Rule {i + 1} of {d.rules!.length}</span><span class={`rule-effect rule-${r.effect}`}>{r.effect}</span></div>
                     {r.card
-                        ? <RuleCardRender card={r.card} args={args}><Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} /></RuleCardRender>
+                        ? <RuleCardRender card={r.card} args={args}><Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} atStep={ctxStep(ctx)} /></RuleCardRender>
                         : <>
-                            <Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} />
+                            <Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} atStep={ctxStep(ctx)} />
                             <div class="rp-note"><SurfaceText text={r.note} /></div>
                         </>}
                 </section>
@@ -1887,7 +1892,7 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted }
                 statement across several rows, so the marked row is where the statement STARTS and the token
                 that actually threw can be a few lines down. Said only when the line really moved — an
                 unconditional caveat is noise that undermines the times it is true. */}
-            <Code text={d.text} lang={d.lang} format={d.format} marks={d.marks} templates={d.templates} hash={ctx?.hash}
+            <Code text={d.text} lang={d.lang} format={d.format} marks={d.marks} templates={d.templates} hash={ctx?.hash} atStep={ctxStep(ctx)}
                 lineIds="line" markLine={shownFail}
                 markTitle={shownFail != null && shownFail !== failLine
                     ? "This line failed. It is shown reflowed for reading — in the code as written this was one line, so the failure is somewhere in the statement starting here."
@@ -1904,7 +1909,7 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted }
             {/* A rule card's toolbar is positioned against its nearest positioned ancestor, which on a revising call has to
                 be the CODE (`.code-body`), or it sits over the REVISES header above it. */}
             {d.revision
-                ? <CodeDiff revision={d.revision} after={shown} lang={d.lang === "python" ? "python" : "javascript"} hash={ctx?.hash} failed={failed}
+                ? <CodeDiff revision={d.revision} after={shown} lang={d.lang === "python" ? "python" : "javascript"} hash={ctx?.hash} seq={ctx?.seq} failed={failed}
                     tools={d.card ? null : tools}>
                     <div class="code-body">{inner}</div>
                 </CodeDiff>
