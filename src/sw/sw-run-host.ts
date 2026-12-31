@@ -23,7 +23,7 @@ import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { maskedReason, recordRunLog, runLogForModel } from "./sw-run-log";
 import { registryNeedsRepair, registryReady, registryStateNow, SECRETS_NEED_REPAIR } from "./sw-secret-registry";
-import { cutSnapshot, forHistory, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forCodeError, forRunError, forLive, forPerson, forKeptOutput, forStored, forTurn, historyCheck, redactedNote, REQUEST_HELD, stepHeld, withAsIs } from "./sw-scrub";
+import { cutSnapshot, forCurrent, forHistory, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forCodeError, forRunError, forLive, forPerson, forKeptOutput, forStored, forTurn, historyCheck, redactedNote, REQUEST_HELD, stepHeld, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
 import { execIn, execSource, TEMPLATE_AS_STRING_NOTE } from "./exec-source";
@@ -87,7 +87,7 @@ import { EXEC_FS_WRITES, namesMounts, withMounts } from "./sw-current-mounts";
 import { ISO_DYN_OFF, isolationAvailable, pageApproved, runIsolatedExec } from "./sw-isolated-exec";
 import { handOverSettled } from "./nav-handover";
 import { fetchTarget } from "./sw-fetch-url";
-import { grantRunFetch, grantRunOrigin, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, pyGrantHeld, noteRunFetchSeq, takePyRefusal, takePyFacts, pythonDialectReady, retabWorkerRun } from "./worker-tools";
+import { grantRunFetch, grantRunOrigin, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, pyGrantHeld, noteRunFetchSeq, takePyRefusal, takePyFacts, pyCellViews, pythonDialectReady, type PyViews, retabWorkerRun } from "./worker-tools";
 import { composeCellFacts, sanitizeCellFacts, type CellNote } from "../agent/cell-facts";
 import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
@@ -1747,12 +1747,13 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // Stamped as a dispatched call is, so a cell that detaches is judged by when it was handed on.
             const trySeq = seq === undefined ? undefined : seqBase + seq;
             if (!noteDispatch(runId, trySeq, abortCtl.signal)) return { result: `Error: ${TURN_STOPPED}.` };
-            const pyGrant = grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: null, ...(trySeq !== undefined ? { trySeq } : {}), turn: abortCtl.signal, inside: true });
+            const pyGrant = grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: null, ...(trySeq !== undefined ? { trySeq } : {}), turn: abortCtl.signal, inside: true, ...pyViews(seq) });
             let env: Partial<import("../contract").PageToolEnvelope> | null;
             let refused: string | undefined;
             let facts: CellNote | undefined;
+            let made: ReturnType<typeof pyCellViews> = [];
             try { env = await sendTool({ runId, name: "python_exec", args }) as Partial<import("../contract").PageToolEnvelope> | null; }
-            finally { refused = takePyRefusal(pyGrant); facts = pyNote(takePyFacts(pyGrant)); if (pyGrantHeld(runId, pyGrant)) grantRunPython(runId, null); }
+            finally { refused = takePyRefusal(pyGrant); facts = pyNote(takePyFacts(pyGrant)); made = pyCellViews(pyGrant); if (pyGrantHeld(runId, pyGrant)) grantRunPython(runId, null); }
             noteCell(seq, facts);
             if (refused !== undefined) {
                 recordRunLog(runId, { subsystem: "routing", kind: "python-outside", reason: "not-in-dialect", detail: { tool: "python_exec", where: refused } });
@@ -1761,7 +1762,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             }
             if (!env) return declined("the worker did not run it");
             recordRunLog(runId, { subsystem: "routing", kind: "python-inside", reason: "in-dialect", detail: { tool: "python_exec" } });
-            return { result: env.result || "", renderIn: env.renderIn, renderOut: env.renderOut, feedback: env.feedback, image: env.image, imageLabel: env.imageLabel, images: env.images, ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.edits ? { edits: env.edits } : {}) };
+            return { result: env.result || "", ...(made.length ? { views: made } : {}), renderIn: env.renderIn, renderOut: env.renderOut, feedback: env.feedback, image: env.image, imageLabel: env.imageLabel, images: env.images, ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.edits ? { edits: env.edits } : {}) };
         };
         // What a run with no tab is offered that its exec texts may name (no-tab.ts `NoTabExecOffer`): `ml.sh` only when the
         // run was offered it at its start (the prompt's own condition), and `python_exec` only when its tools hold it.
@@ -1780,6 +1781,14 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         /** `ml.view.compile` for the exec at a step of this run, whichever route it takes (sw-view-exec.ts). */
         const stepViews = (seq: number): ExecViews => execViews({ runHash: runId, seq: seqBase + seq }, runHeldValues(runId), scrubForModel,
             async (e) => (await forPage({ error: (e as Error)?.message || String(e) })).error);
+        /** Why nothing may be compiled now for a survey or a Python cell: the run is covered by privacy mode. Null: it may. */
+        const viewGate = async (): Promise<string | null> => !isNoTab(tabId) && await runCovered(runId, tabId) ? PRIVACY_REFUSAL : null;
+        /** `ml.view.compile` for a python_exec cell at a step of a run the worker built; none for any other run (sw-ml-view.ts). */
+        const pyViews = (seq: number | undefined): { views?: PyViews } => {
+            if (seq === undefined || !byWorker()) return {};
+            const v = stepViews(seq);
+            return { views: { host: v.survey(viewGate), end: async () => (await v.end("")).views } };
+        };
         /**
          * The run's read-only try of a call (the loop's `tryReadonly`): a python_exec cell inside the dialect, or an exec's
          * survey in the worker, then on the page. Null sends the call on to the gate.
@@ -1871,7 +1880,6 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // ml.view.compile, for a script that names ml.view: this run's own outputs, minted at this step as an approved exec's are. What it
             // makes is kept only for an answered survey (below). A run covered meanwhile compiles nothing, as in the isolated route's channel.
             const views = typeof args.js === "string" && call && byWorker() && execNames(args.js).view ? stepViews(call.seq) : undefined;
-            const viewGate = async (): Promise<string | null> => !isNoTab(tabId) && await runCovered(runId, tabId) ? PRIVACY_REFUSAL : null;
             // ml.fs, for a script that names it: the reads of THIS run's files, on a channel of this script's own, closed when it ends.
             const files = typeof args.js === "string" && call && byWorker() && execNames(args.js).fs ? surveyFs(runId, viewGate) : undefined;
             // The prompt's own condition for naming `ml.sh` (a run the worker built, offered it at its start): a budget trip then names it.
@@ -2366,7 +2374,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // Not waited for: no wait comes between the stop's check and the send.
                     if (pageScript) void changeJsNames(runId, (r) => afterPageExec(r, pageScript));
                     if (fetchInWorker && call) noteRunFetchSeq(runId, seqBase + call.seq);
-                    const pyGrant = pyInWorker ? grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => { if (!turnStopped()) approvedSheets.add(id); }, code: outsideCode, turn: abortCtl.signal, ...(call?.person || call?.external ? { approved: true } : {}), ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}), ...(bridgeMark ? { mark: bridgeMark } : {}) }) : undefined;
+                    const pyGrant = pyInWorker ? grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => { if (!turnStopped()) approvedSheets.add(id); }, code: outsideCode, turn: abortCtl.signal, ...(call?.person || call?.external ? { approved: true } : {}), ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}), ...(bridgeMark ? { mark: bridgeMark } : {}), ...pyViews(call?.seq) }) : undefined;
                     // The tab its grants are put on, kept for their drop: a live move changes the run's tab while the call runs.
                     const grantTab = tabId;
                     // What it was given ends with its turn: at the Stop, not once its own wait has ended.
@@ -2699,6 +2707,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 env = { ...env, result: (env.result || "") + v.content, image: v.image, imageLabel: v.imageLabel, feedback: v.feedback };
                             } else env = { ...env, result: (env.result || "") + VERIFY_WITHHELD };
                         }
+                        const made = pyCellViews(pyGrant);
                         // The page already computed the rendered In/Out slots (descriptorFor) — forward them so
                         // the sidebar shows the rich view. `image` rides along for INLINE VISION (native look):
                         // the loop injects it into the model's next turn (pushToolImages).
@@ -2706,7 +2715,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         if (nameHint) execNote = execNote ? `${execNote}\n${nameHint}` : nameHint;
                         const stayed = pageNamed ? pageUnchangedLine(pageNamed, pageScript) : "";
                         if (stayed) execNote = execNote ? `${execNote}\n${stayed}` : stayed;
-                        return answered();
+                        return made.length ? { ...answered(), views: made } : answered();
                     } finally {
                         abortCtl.signal.removeEventListener("abort", dropGiven);
                         dropGiven();   // grants were for THIS approved call's sub-ops only; another run's call on the tab keeps its own
@@ -2738,7 +2747,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 // gets the reads its script names resolved by it (preReadsFor). Dropped in the run's finally.
                 tokenSink: (fn) => { derefByRun.set(runId, fn); },
                 // The live context, for `ml.current` and the state inspector (contextByRun). Per turn, like the resolver.
-                contextSink: (fn) => { contextByRun.set(runId, fn); },
+                contextSink: (fn) => { contextByRun.set(runId, (extra) => { const s = fn(extra); return { ...s, messages: forCurrent(s.messages) }; }); },
                 // A pointer to a stored table: this session holds it until the session is released. The key is read off the
                 // step's render, which a page's answer writes, so only a value this run may hold is claimed (runMayClaim).
                 claimValue: (key) => claimValue(key, runId, runMayClaim(byWorker() ? null : pageValueSession(tabId))),

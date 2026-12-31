@@ -93,6 +93,27 @@ export function storeText(text: string, source: string, o?: { json?: boolean }):
 }
 
 /**
+ * Store a finished task's image (its data URL) for the run that holds it, and return its key. Undefined when there is no
+ * store or no room: nothing the run holds, and nothing in `protect`, is evicted to make room for it.
+ * @param image the data URL
+ * @param taskId the task that drew it, for `run.values`
+ * @param session the run
+ * @param protect keys the run's task rows name, held by it or not
+ */
+export async function storeTaskImage(image: string, taskId: string, session: string, protect: readonly string[]): Promise<string | undefined> {
+    const s = values();
+    if (!s) return undefined;
+    const source = `image of task ${taskId}`;
+    try {
+        const own = (await s.rows()).filter((r) => r.sessions.includes(session)).map((r) => r.key);
+        return (await s.put(new Blob([image]), { format: "text", source, session, protect: [...own, ...protect] })).key;
+    } catch (e) {
+        recordHousekeeping({ subsystem: "value-store", kind: "refuse", reason: e instanceof ValueTooLarge ? "budget" : "error", key: source, detail: { message: String((e as Error)?.message ?? e).slice(0, 200) } });
+        return undefined;
+    }
+}
+
+/**
  * The whole of a stored text, for a session that holds it. Throws the store's ValueMissing (with its reason) for one that
  * is gone, and the same "not in the store" for one the session does not hold, so a key a run was never given reads as
  * absent rather than as someone else's.

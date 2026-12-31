@@ -23,7 +23,8 @@ changes to them proposed here are the chat-page lane's to make (`src/chat/route.
 ## What exists today
 
 - **The chat page has hash routes**, parsed and written in `src/chat/route.ts`: `#/s/<runtime:hash>`,
-  `#/s/<runtime:hash>/summary[/<tab>]` (the session's summary page on a tab), `#/search`, `#/attention`,
+  `#/s/<runtime:hash>/summary[/<tab>]` (the session's summary page on a tab), `#/s/<runtime:hash>/step/<n>` (the session
+  at one step; a page address only, never a link's), `#/search`, `#/attention`,
   `#/tasks[/<status>]` (the background-task page, one status preset), `#/settings`, `#/settings/<tab>` for the tabs `page | runtimes | devices | extension |
   housekeeping`, and one anchor, `#/settings/extension/backup` (`src/chat/settings-page.tsx`). Anything the parser does
   not know opens the list, never an error. The popup's `openChat(hash)` (`src/popup/settings.tsx`) opens or focuses the page at
@@ -427,8 +428,11 @@ the page hosts has no `/files/` and is not told. The wording is the coordinator'
    and 2.44 (1.08 to 5.54) with its four errored runs counted as misses. GPT-6 Luna gains in all three sweeps.
 2. Whether the chat page's web and phone builds should offer "open on that browser" for a setting of a runtime they
    cannot draw, through the hub; out of scope here.
-3. Whether a step of a session (`s/<runtime:hash>/step/<n>`) is an address; the `@tool:` pointer already links a step
-   inside the run, so the lean is no.
+3. ~~Whether a step of a session (`s/<runtime:hash>/step/<n>`) is an address.~~ Settled: it is an address of the chat
+   page, which a row of the tasks list opens, and never a `window-ml:` link. `parseViewAddress` refuses it, so one a model
+   writes is drawn as no link; the `@tool:` pointer already links a step inside the run. `n` is the step's stored `seq`,
+   0 to 999999 in plain decimal; any other form opens the session alone. The page takes it as an instruction: it replaces
+   the address by the session's as it reads it, then scrolls once the transcript can be asked.
 4. What else counts as a "hidden" tab for `/tab` (slice 2): a tab in a minimised window, one in a window a run opened
    for itself. The lean is that both are the person's and switch; open until the builder sees how runs open windows.
 

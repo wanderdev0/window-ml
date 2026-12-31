@@ -479,6 +479,10 @@ reports background work the page says "Tasks on other runtimes are not listed he
 - A header per session, in the feed's order (by session, then newest start first): the session's title from the list, as
   a button that opens it. A session the list no longer holds (`owner.gone`) is headed by `owner.title` as text, or "A
   session that is gone" when it is null, with nothing to click, and its rows still draw: a task can outlive its session.
+- A row's summary opens the session at the step that started the task, marked as a followed `@tool:` pointer is
+  (`#/s/<runtime:hash>/step/<n>`); with no step in the record (`owner.step` null) it opens the session alone. It is text
+  where the session is gone. A step nothing holds any more shows the notice a dead pointer shows.
+  While the history loads the jump waits, at most 15 s, then is tried as it stands; scrolling first gives it up.
 - Filters: an All chip and one chip per status some row has, each with its count, on one line that scrolls sideways where
   it is narrow. A chip carries the dot its rows have, still even where a row's pulses; All has none. A queued row is
   counted under Waiting, not Running. A selected chip whose count drops to 0 stays until it
@@ -517,7 +521,8 @@ reports background work the page says "Tasks on other runtimes are not listed he
 - **Selecting rows.** Ctrl click (Cmd on a Mac) anywhere on a row, or a long press on a touch screen, selects a row that
   can be stopped, or takes it out again; a plain click never selects, and the row's own buttons keep their meaning. On a
   touch screen, while any row is selected, a plain tap on a row that can be stopped does the same as the long press;
-  with none selected a tap selects nothing. A tap on the row's own buttons or in its open detail never selects. With the
+  with none selected a tap selects nothing. A tap on the row's own buttons or in its open detail never selects, except on
+  the summary, which selects while a row is selected and opens its step otherwise. With the
   focus on a row's button, Ctrl+Enter (Cmd+Enter on a Mac) does the same, and presses no button. A row with nothing to
   stop is never selected. A selected row is highlighted, and says "Selected" to assistive technology. While any row is
   selected "Stop all" reads "Stop 3 selected" and stops those rows only. Its confirm names the same count ("Stop 3

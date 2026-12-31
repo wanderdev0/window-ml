@@ -248,6 +248,8 @@ on real captured output in its PR.
     value, [`sw-shell-call.ts`](../../src/sw/sw-shell-call.ts) `peekTail`, and the task messages);
   - a resumed run's history ([`forModelHistory`](../../src/sw/sw-scrub.ts)), so a value registered after a session
     was stored is scrubbed from what a resumed model is sent, though the stored session still holds it;
+  - `ml.current.messages` in a run the worker drives: masked whole when a script reads it, a person's turn included, so
+    no cut a print or a script makes divides a value;
   - a live run's or worker chat's history, when the registry changes while it is live: right before EVERY request to the
     model, a retry included, the registry's list is compared with the one the history was last masked under, with nothing
     awaited between the comparison and the send. The same list sends the history as it is. Another list masks it first:
@@ -1128,6 +1130,14 @@ a value registered after a row was sent is sent again scrubbed (`onRegistryChang
 leaves scrubbed. A live search matches the text a client is sent, so a query holding a value finds nothing and confirms
 no guess. By registered value only: a token-shaped string that is not registered is the shape detector's (ruling 39,
 "Two detectors").
+
+A cut never divides a registered secret's value. The index cuts a task and a title when it keeps them, so the ending of a
+cut one is read on the kept string, before the mask; a text cut to fit a title's or a summary's prompt, before it goes
+to the utility model. A text cut to fit such a prompt ends with `…`, and what begins a value right before that mark is
+left out. An archived search's snippet is cut by the database at either end: an end that is part of a value is
+dropped, and a snippet wholly inside one is withheld. A fetched answer's clip, for the reading model or the asking one, is
+cut on the text as it came, where no value is divided, and then masked; a body longer than a fetch reads ends where it
+divides none. A fetched body's end is placed by the values registered when it arrives.
 
 **Fails closed.** The scrub is synchronous, since the index is sent from synchronous code. Before the registry's first
 read, a row's text is withheld: a client reads the field as absent, and a page whose URL is withheld is dropped whole.

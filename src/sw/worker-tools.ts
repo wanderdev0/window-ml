@@ -64,6 +64,7 @@ import { WORKER_BUILTINS } from "../tools/tool-registry";
 import { makeDomTools } from "../tools/tools";
 import { workerAnswerTool } from "./worker-answer";
 import { publicConfig } from "../contract/contract-config";
+import type { ViewRecord } from "../contract/contract-view";
 import { senderSelfApproves } from "./sw-site-access";
 import { invocationInfo } from "./sw-invocation";
 import { senderTrust } from "./sw-consent";
@@ -71,7 +72,7 @@ import { htmlToMarkdownOffscreen } from "./sw-offscreen";
 import { fetchLLM, getConfig } from "./sw-llm";
 import { isWorkerRun, runReadsCurrent } from "./sw-runs";
 import { isNoTab } from "./no-tab";
-import { forModelMessages } from "./sw-scrub";
+import { forModelMessages, headCutRead } from "./sw-scrub";
 import { withOnAsk } from "./sw-on-ask";
 import type { PageTableData } from "./worker-page-read";
 
@@ -119,6 +120,10 @@ interface RunCtx {
     media?: WorkerPyMedia;
 }
 
+/** `ml.view.compile` for one python_exec call: what its cell's wire client compiles through, and the views it made once it
+ *  has ended, every compile still running finished first. */
+export interface PyViews { host: import("../readonly-exec/policy").SurveyViewHost; end(): Promise<ViewRecord[]> }
+
 /** What one python_exec call was approved for (`RunCtx.pyCall`). Taken by its cell as the call is made and carried on the
  *  cell's wire client, so a cell is judged on its own call's approval whichever call the run is making now. */
 export interface PyGrant {
@@ -140,6 +145,11 @@ export interface PyGrant {
     facts?: PyCellFacts;
     /** The tables the cell read with `ml.table`, in order, for the run's log (`inputTables`). */
     read?: { src: string; answer: TableAnswer }[];
+    /** The compiles of the call's step (sw-view-exec.ts), made for this one try or approved run of the cell: a cell that falls
+     *  out of the dialect drops them, and the approved run's are new. Absent: the cell has no `ml.view.compile`. */
+    views?: PyViews;
+    /** The views an attached cell made, once it ended ({@link pyCellViews}). */
+    made?: ViewRecord[];
     /** Remember a Sheet the person approved on a nested ask for the rest of the run (the store the card's sheets go to). */
     approveSheet?: (id: string) => void;
 }
@@ -197,9 +207,21 @@ const newRunCtx = (runId: string, tabId: number, tabUrl: () => string, python: b
     ({ runId, tabId, tabUrl, python, cache: new Map(), spent: { prompt: 0, completion: 0, calls: 0 }, consented: new Set(), credOnce: new Set(), origins: new Set() });
 
 /**
- * What every fetch a run makes in the worker does once its body is in: the Markdown distillation, the derived fields, and
- * the run's fetch cache (the page's cache rule, the same function), keyed as the fetch was judged so `ml.table(url)` finds
- * it by the absolute URL.
+ * End a body the read cap cut where it splits no registered value. `data` is the caller's own, given to nobody yet, so a
+ * call that was stopped meanwhile changes nothing outside itself.
+ * @returns whether the end could be placed; false when the secrets were not read
+ */
+async function endCappedBody(data: FetchResult): Promise<boolean> {
+    if (!data.truncated || typeof data.text !== "string") return true;
+    const end = await headCutRead(data.text);
+    if (end !== null) data.text = data.text.slice(0, end);
+    return end !== null;
+}
+
+/**
+ * What every fetch a run makes in the worker does once its body is in: a capped body's end, the Markdown distillation,
+ * the derived fields, and the run's fetch cache (the page's cache rule, the same function), keyed as the fetch was judged
+ * so `ml.table(url)` finds it by the absolute URL.
  * @param ctx the run
  * @param data the fetch's result, completed in place
  * @param key the absolute URL it was judged as
@@ -208,9 +230,11 @@ const newRunCtx = (runId: string, tabId: number, tabUrl: () => string, python: b
  * @returns `data`
  */
 async function settleFetch(ctx: RunCtx, data: FetchResult, key: string, mode: { credentials: boolean; rendered: boolean; format: "html" | "markdown" }, stopped: StopCheck): Promise<FetchResult> {
+    // Before anything is derived from its text. A body whose cut could not be placed is not kept: the next read fetches and cuts it.
+    const placed = await endCappedBody(data);
     const md = data.type === "html" && typeof data.text === "string" && data.markdown === undefined ? await htmlToMarkdownOffscreen(data.text) : undefined;
     derivedFetchFields(data, { markdown: () => md, python: ctx.python });
-    if (!stopped() && fetchIsCacheable(data, mode)) ctx.cache.set(key, cacheCopy(data));
+    if (placed && !stopped() && fetchIsCacheable(data, mode)) ctx.cache.set(key, cacheCopy(data));
     return data;
 }
 
@@ -309,10 +333,10 @@ export function noteRunFetchSeq(runId: string, seq: number | undefined, held?: n
 /** Grant the python_exec call about to run in the worker what its approval covers, and the step it runs in (its `ml`
  *  calls' asks are shown there); `null` ends the call's grant, asked only while {@link pyGrantHeld}. `bridges`: a person approved the cell with the
  *  card's JavaScript-bridge line showing (bridge-names.ts), so it runs with that refusal lifted. Returns the grant written. */
-export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; trySeq?: number; turn?: AbortSignal; approved?: boolean; inside?: boolean; bridges?: boolean; mark?: BridgeMark; approveSheet?: (id: string) => void } | null): PyGrant | undefined {
+export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; trySeq?: number; turn?: AbortSignal; approved?: boolean; inside?: boolean; bridges?: boolean; mark?: BridgeMark; approveSheet?: (id: string) => void; views?: PyViews } | null): PyGrant | undefined {
     const ctx = runs.get(runId);
     if (!ctx) return undefined;
-    return ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.trySeq !== undefined ? { trySeq: grant.trySeq } : {}), ...(grant.turn ? { turn: grant.turn } : {}), ...(grant.approved ? { approved: true as const } : {}), ...(grant.mark ? { mark: grant.mark } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}) } : undefined;
+    return ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.trySeq !== undefined ? { trySeq: grant.trySeq } : {}), ...(grant.turn ? { turn: grant.turn } : {}), ...(grant.approved ? { approved: true as const } : {}), ...(grant.mark ? { mark: grant.mark } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}), ...(grant.views ? { views: grant.views } : {}) } : undefined;
 }
 
 /** Whether the run's Python grant is still `grant`, the one this call was given. A stopped turn's call ends whenever its
@@ -367,6 +391,14 @@ export function takePyFacts(call: PyGrant | undefined): PyCellFacts | undefined 
     if (call) delete call.facts;
     return f;
 }
+
+/**
+ * The views the python_exec cell `call` granted made (`ml.view.compile`), for its step: none for a cell that fell out of the
+ * dialect, failed to answer, was stopped or detached. A read of the call's own grant, which ends with the call.
+ * @param call the call's own grant, as `grantRunPython` returned it
+ * @returns the views' records
+ */
+export const pyCellViews = (call: PyGrant | undefined): ViewRecord[] => call?.made ?? [];
 
 /** Whether this run's worker-side fetch_url was already approved for `url` (a new one goes to the gate). */
 export function runFetchConsented(runId: string, url: string): boolean | undefined {
@@ -726,6 +758,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         pyCodeOk: (c) => pyCall?.code === c && (!queued || pyCall.approved === true), runGated: true, edits: true,
         wireRun: ctx.runId, tabUrl: ctx.tabUrl, ...(pyCall?.step ? { wireStep: pyCall.step } : {}), ...(pyCall ? { wireGrant: pyCall } : {}), ...(turn && !queued ? { wireTurn: turn } : {}),
         cuts,
+        ...(pyCall?.views ? { views: pyCall.views.host } : {}),
         ...(onStdout ? { stream: onStdout } : {}),
         ...(pyCall?.inside ? { inside: true } : {}),
         ...(pyCall?.bridges ? { bridges: true } : {}),
@@ -745,6 +778,9 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const attachedEnd = async (r: Promise<Awaited<ReturnType<typeof send>>>) => {
         let res: ReturnType<typeof shape> | undefined;
         try { res = shape(await r); } finally { if (!res && waiter) cellEnded(waiter, false); }
+        // Its views go on the step (`pyCellViews`), unless a Stop ended it. A detached cell never comes here: its step is
+        // already answered, as a detached exec's is.
+        if (pyCall?.views && !stopped()) pyCall.made = await pyCall.views.end();
         const collectedLine = waiter ? cellEnded(waiter, (res as { ok?: unknown }).ok !== false) : "";
         return collectedLine ? { ...res, collectedLine } : res;
     };

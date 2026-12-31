@@ -307,7 +307,9 @@ call; in a survey the worker reads the value store itself), and `DerefText` hand
 **Views a template draws from a pointer** ([`PROVENANCE_TEMPLATES.md`](../spec/PROVENANCE_TEMPLATES.md), 2026-12-02;
 `compile_view`, `ml.view.compile` and the `@view:` embed are built). The model compiles a template, a strict subset of TSX, against a pointer, the worker checks it against
 the value, and an answer embeds the view by id; every value drawn is copied by the worker and marked as data. It reuses
-the pointer, its claim rules and the `schema` stage's shape notation, not the rest of the pipe dialect.
+the pointer, its claim rules and the `schema` stage's shape notation, not the rest of the pipe dialect. An answer that writes a
+view's id as `@tool:<id>` still draws the view: an output with that id comes first, and only this session's own views count
+(`ownViews`, `src/view/view-embed.ts`).
 
 **What gets a reference and what stays a value in code** (`@tool:`, `@pt:`, `@box:`, `@focus`, `@view:`, `@file:`, task
 ids; kept names, `ml.vars`): [`SPECIAL_OBJECTS.md`](../spec/SPECIAL_OBJECTS.md), the target, with a table of what in
@@ -318,3 +320,25 @@ today's code does not fit it.
 - **`PIPE_CMDS` is the single source for every description of the pipe dialect.**
 - **The three reference forms (`@tool:"label"`, a 7-hex id, a bare tool name) are told apart by SHAPE, never tried
   in order.**
+
+## The pointer macro's parser
+
+`expandPointers` (`src/pointers/pointer-macro.ts`) finds the pointers that are code with acorn, extended so that a
+pointer where a token may start is one name (`pointerParser`, shared with `execSource`). A script with no `@tool:` is not
+parsed. Whether a `/` divides or starts a regex depends on the whole grammar before it, so a hand-written scan kept
+expanding pointers inside regex literals.
+
+- **One set of options (`EXEC_PARSE`), equal to how every route runs the text:** a sloppy script's code in the body of an
+  async function, so a top-level `await` is the operator, a top-level `return` is allowed and `yield` is a name. That is
+  the page's async form (`asyncWrapper`), both isolated worlds (`isolatedWrapper`), and the JS sandbox (`wrapScript`).
+  The read-only dialect takes the same top-level `await` and `return`, then reads the expanded text with its own
+  tokenizer. The page tries a direct `eval` first, where `await` is no operator: a script that uses it fails to parse
+  there and goes to the async form with the same text.
+- **A script acorn refuses:** the pointers read before the error are expanded, those after it stay as written, and the
+  engine reports the script's own error. We add no message.
+- **Acorn refuses a few scripts V8 runs** (acorn 8.18.0, `ecmaVersion: "latest"`): a top-level `new.target`, an
+  assignment to a call. A pointer after such a place stays as written.
+- **Two places where acorn takes a dividing `/` for a regex are corrected in `pointerParser`:** after a property read by
+  `?.` whose name is a keyword (`x?.in / 2`), and after an anonymous `async function () { }`.
+- **A missed pointer never runs as something else:** `@` is a syntax error in the engine wherever code stands, so the whole
+  script is refused before any of it runs.

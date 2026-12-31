@@ -18,8 +18,9 @@ function rowKeyAt(t: EventTarget | null): string | null {
     return el?.closest?.<HTMLElement>("[data-sel]")?.dataset.sel ?? null;
 }
 
-/** Whether an event came from a row's own button or link, whose tap keeps its meaning. */
-const onControl = (t: EventTarget | null) => !!(t as Element | null)?.closest?.("button, a");
+/** Whether an event came from a row's own button or link, whose tap keeps its meaning. The summary is not one here: it
+ *  opens its step, but while rows are selected a finger's tap on it selects, as it does anywhere else on the row. */
+const onControl = (t: EventTarget | null) => !!(t as Element | null)?.closest?.("button:not(.task-go), a");
 
 /**
  * The tasks page's row selection. A key that is no longer selectable leaves it for good, and `selected` never holds one,
