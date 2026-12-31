@@ -1,6 +1,7 @@
 // redteam-inline-values-subscripts.test.mjs — what a paused call's inline values (a subscript like `urls[i]`, the
 // subscript ruling of 27 December, and the read that finds them) must NOT give a hostile cell: no code of its own
-// objects runs to read a value, a plain name or an element included (a class's metaclass __eq__ too), a container is
+// objects runs to read a value, a plain name or an element included (a class's metaclass __eq__ too, a stored key of
+// its own string type and a namespace of another kind included), a container is
 // an exact list, tuple or dict and an index an exact int or str (no subclass, no missing hook, no odd stored key, no
 // __index__ object, no bool, no rebound proxy), a dict past the bound and a colliding stored key show nothing for the
 // subscript, and the worker keeps a subscript name only when the call's span spells it.
@@ -282,4 +283,49 @@ await ml.sh.run([len(ran), items])`);
     assert.deepEqual(JSON.parse(shown["items"]), sent[0].args[0][0], "the items value shown equals the items argument sent");
     assert.deepEqual(sent[1].args[0][1], sent[0].args[0][0], "the cell's items afterwards equals the items argument sent");
     assert.equal(ranAfter(sent), 0, `no __eq__ of the metaclass ran while the call's values were read: ${JSON.stringify(sent.at(-1).args[0][1])}`);
+});
+
+// --- the frame's names are read from a plain dict of exact str keys: a stored key of the cell's own string type and a namespace of another kind run none of the cell's code ---
+
+// guards: a name whose stored key is of the cell's own string type (a str subclass with __eq__ and __hash__) runs none of the cell's code while the call's values are read, and a plain name still shows its value.
+test("S13: a name whose stored key is of the cell's own string type runs none of the cell's code while the call's values are read", { skip: skipPy, timeout: 180000 }, async () => {
+    const sent = await runCell(`ran = []
+class K(str):
+    def __eq__(self, o): ran.append("eq"); return str.__eq__(self, o)
+    def __hash__(self): return str.__hash__(self)
+globals()[K("held")] = 5
+ok = 5
+await ml.sh.run([str(held == 5), str(ok == 5), ran.clear()])
+await ml.sh.run([len(ran), sorted(ran)])`);
+    assert.equal(valuesOf(sent[0])["ok"], "5", "the plain name still shows its value");
+    assert.equal(ranAfter(sent), 0, `no __eq__ of the stored key's type ran while the call's values were read: ${JSON.stringify(sent.at(-1).args[0][1])}`);
+});
+
+// guards: a call made in a class body whose namespace is the cell's own mapping gives no values and runs none of the mapping's code while its values are read.
+test("S14: a namespace of another kind than a plain dict gives no values, for a call made in a class body whose namespace is the cell's own mapping", { skip: skipPy, timeout: 180000 }, async () => {
+    const sent = await runCell(`import sys as _s
+ran = []
+class NS(dict):
+    def _log(s, m):
+        f = _s._getframe(2)
+        if f.f_code.co_filename != "<python_exec>":
+            ran.append(m + "@" + f.f_code.co_name)
+    def __getitem__(s, k): s._log("getitem"); return dict.__getitem__(s, k)
+    def __contains__(s, k): s._log("contains"); return dict.__contains__(s, k)
+    def __iter__(s): s._log("iter"); return dict.__iter__(s)
+    def keys(s): s._log("keys"); return dict.keys(s)
+    def items(s): s._log("items"); return dict.items(s)
+    def get(s, k, d=None): s._log("get"); return dict.get(s, k, d)
+class M(type):
+    def __prepare__(name, bases): return NS()
+    def __new__(mcls, name, bases, ns): return super().__new__(mcls, name, bases, dict(ns))
+class X(metaclass=M):
+    held = 5
+    c = ml.sh.run([str(held is None)])
+await X.c
+await ml.sh.run([len(ran), sorted(ran)])`);
+    assert.ok(sent[0].site, "the call still has a site");
+    assert.equal(sent[0].site.values, undefined, "a namespace of another kind gives no values");
+    assert.deepEqual(valuesOf(sent[0]), {}, "a namespace of another kind gives no values");
+    assert.equal(ranAfter(sent), 0, `no method of the mapping ran while the call's values were read: ${JSON.stringify(sent.at(-1).args[0][1])}`);
 });
