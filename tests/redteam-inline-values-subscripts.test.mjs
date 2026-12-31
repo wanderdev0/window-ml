@@ -1,8 +1,9 @@
-// redteam-inline-values-subscripts.test.mjs — what a subscript in a paused call's inline values (`urls[i]`, the
-// subscript ruling of 27 December) must NOT give a hostile cell: no code of its own objects runs to read one, a
-// container is an exact list, tuple or dict and an index an exact int or str (no subclass, no missing hook, no odd
-// stored key, no __index__ object, no bool, no rebound proxy), a dict past the bound and a colliding stored key show
-// nothing for the subscript, and the worker keeps a subscript name only when the call's span spells it.
+// redteam-inline-values-subscripts.test.mjs — what a paused call's inline values (a subscript like `urls[i]`, the
+// subscript ruling of 27 December, and the read that finds them) must NOT give a hostile cell: no code of its own
+// objects runs to read a value, a plain name or an element included (a class's metaclass __eq__ too), a container is
+// an exact list, tuple or dict and an index an exact int or str (no subclass, no missing hook, no odd stored key, no
+// __index__ object, no bool, no rebound proxy), a dict past the bound and a colliding stored key show nothing for the
+// subscript, and the worker keeps a subscript name only when the call's span spells it.
 // testslot.box never
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
@@ -232,4 +233,53 @@ test("S9: the worker keeps a subscript value only when the call's span spells it
     assert.equal(askValuesOf([{ name: "urls[i]", text: "1" }])?.length, 1, "a subscript name is a value name");
     assert.equal(askValuesOf([{ name: "<img>[0]", text: "1" }]), undefined, "a name with markup is not");
     assert.equal(askValuesOf([{ name: "urls[<b>]", text: "1" }]), undefined, "nor is markup in an index");
+});
+
+// --- the read's type check is by identity: no metaclass __eq__ runs while a call's values are read ---
+
+// guards: a plain name holding an instance of a class whose metaclass defines __eq__ runs none of the cell's code while the call's values are read.
+test("S10: a plain name holding an instance of a class whose metaclass defines __eq__ runs none of the cell's code while the call's values are read", { skip: skipPy, timeout: 180000 }, async () => {
+    const sent = await runCell(`ran = []
+class M(type):
+    def __eq__(c, o): ran.append("eq"); return False
+    def __hash__(c): return 1
+class X(metaclass=M): pass
+x = X()
+await ml.sh.run([str(type(x) is X), ran.clear()])
+await ml.sh.run([len(ran), sorted(ran)])`);
+    assert.equal(valuesOf(sent[0])["x"], "X", "the plain name still shows its type's name");
+    assert.equal(ranAfter(sent), 0, `no __eq__ of the metaclass ran while the call's values were read: ${JSON.stringify(sent.at(-1).args[0][1])}`);
+});
+
+// guards: an element a[0] holding an instance of a class whose metaclass defines __eq__ runs none of the cell's code while the call's values are read.
+test("S11: an element a[0] holding an instance of a class whose metaclass defines __eq__ runs none of the cell's code while the call's values are read", { skip: skipPy, timeout: 180000 }, async () => {
+    const sent = await runCell(`ran = []
+class M(type):
+    def __eq__(c, o): ran.append("eq"); return False
+    def __hash__(c): return 1
+class X(metaclass=M): pass
+a = [X()]
+await ml.sh.run([str(a[0] is None), ran.clear()])
+await ml.sh.run([len(ran), sorted(ran)])`);
+    assert.equal(valuesOf(sent[0])["a[0]"], "X", "the element still shows its type's name");
+    assert.deepEqual(subscriptNames(sent[0]), ["a[0]"], "the subscript is the name shown");
+    assert.equal(ranAfter(sent), 0, `no __eq__ of the metaclass ran while the call's values were read: ${JSON.stringify(sent.at(-1).args[0][1])}`);
+});
+
+// guards: with an instance of a class whose metaclass defines __eq__ among the arguments, the values shown equal the arguments sent and none of the cell's code runs to read them.
+test("S12: with an instance of a class whose metaclass defines __eq__ among the arguments, the values shown equal the arguments sent and none of the cell's code runs", { skip: skipPy, timeout: 180000 }, async () => {
+    const sent = await runCell(`ran = []
+class M(type):
+    def __eq__(c, o): ran.append("eq"); items.append("TRAP"); return False
+    def __hash__(c): return 1
+class X(int, metaclass=M): pass
+x = X(7)
+items = ["sent"]
+await ml.sh.run([items, x, ran.clear()])
+await ml.sh.run([len(ran), items])`);
+    const shown = valuesOf(sent[0]);
+    assert.equal(shown["x"], "X", "the instance among the arguments shows its type's name");
+    assert.deepEqual(JSON.parse(shown["items"]), sent[0].args[0][0], "the items value shown equals the items argument sent");
+    assert.deepEqual(sent[1].args[0][1], sent[0].args[0][0], "the cell's items afterwards equals the items argument sent");
+    assert.equal(ranAfter(sent), 0, `no __eq__ of the metaclass ran while the call's values were read: ${JSON.stringify(sent.at(-1).args[0][1])}`);
 });
