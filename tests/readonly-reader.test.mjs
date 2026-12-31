@@ -290,8 +290,18 @@ test("`new X` asks when the script or an earlier exec declares X, whatever decla
     breaks("(c) => { const Map = (x) => x; return new Map([[1, 2]]).size === 1 }", /is a name you declared; rename it/);
     breaks("(Set) => new Set([1]).size === 1", /is a name you declared; rename it/);
     await assert.rejects(over("return new Map([[1, 2]]).size", ["Map", 1]), (e) => e instanceof NotInDialect && text.test(e.message));
-    await agree(["{ const Set = 1 } return new Set([1]).size", "const f = (Set) => Set; return new Set([f(1)]).size", "return new Map([[1, 2]]).size"], 3);
+    await agree(["{ const Set = 1 } return new Set([1]).size", "{ let v = 1 } const f = () => v; const v = 2; return f()", "const f = (Set) => Set; return new Set([f(1)]).size", "return new Map([[1, 2]]).size"], 4);
 });
+
+test("a function expression whose body reads, deletes or constructs its own name asks, and an earlier exec's name of that spelling stays", async () => {
+    for (const src of ["let g = 1; const f = function g() { return typeof g }; return f()", "const f = function g() { return g }; return f()", "const f = function g() { g = 1; return 1 }; return f()"]) await asksFor(src, /^'g' is not available$/);
+    const names = { given: new Map([["g", { copy: takeCopy(1, 1000).copy, home: false, isConst: false }]]), declared: [], deletes: ["g"] };
+    await assert.rejects(evalReadonly("const f = function g() { delete g; return 1 }; return f()", null, {}, undefined, { realm: "worker", names }), (e) => e instanceof NotInDialect && e.message === "'g' is not available");
+    assert.equal(names.left, undefined, "refused where it is read, so nothing is deleted");
+    await agree(["const f = function g(n) { return n + 1 }; return f(1)"], 1);
+});
+
+test("`for await` asks", () => asksFor("for await (const x of [1]) return x", /^`for await` is not supported$/));
 
 test("a read of `arguments` asks, whether or not a name of that spelling is bound", async () => {
     for (const src of ["let arguments = 1; return (function () { return arguments })()", "let arguments = 1; const f = function (a) { return arguments.length }; return f(1, 2)", "return (function () { return arguments[0] })(1)", "return (function () { return { arguments } })(1)"])
