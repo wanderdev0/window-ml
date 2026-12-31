@@ -75,8 +75,8 @@ import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "./python/py-mark";
 import { nsResetLine } from "./python/ns-reset";
 import { makeHideRule } from "./session/files-hide-rule";
 import type { HideEntry } from "./files-hide";
-import { askSiteOf } from "./ask-site";
 import { placedNames } from "./session/step-names";
+import { sentSiteOf } from "./ask-values";
 
 // The value store, reached here rather than in the worker: stored bytes are TRANSFERRED to the worker (no copy), and the
 // one copy is the worker's, into Pyodide's memory. A returned frame's IPC comes back the same way and is written here,
@@ -675,7 +675,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
             const entry = own(e.data.id, "ml-call");
             const wire = entry?.wire;
             const { seq, call, args, site } = e.data.mlCall as { seq: number; call: string; args: unknown[]; site?: unknown };
-            const placed = askSiteOf(site);   // display only: a bad one is dropped here, and the worker checks it again
+            const placed = sentSiteOf(site);   // display only: a bad one is dropped here, and the worker checks it again
             if (!wire || wireByClient.get(wire.client)?.sandbox !== "py") {
                 w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Refused", message: "this cell has no ml wire" } } } });
                 return;

@@ -15,9 +15,9 @@ const PAGE_LIFECYCLE: ReadonlySet<string> = new Set(["agent", "agent-result"]);
 
 /** The kinds only the worker writes about a site's agent (contract-debug.ts `SiteRunEvent`): a start card, its outcome,
  *  the mark that a run is a site's, the site's turns shown with its name, a detached call's result, a detached task's ask, the names a detached cell set, its wait for the
- *  person, a quiet note. A page
+ *  person, a quiet note, the run's sub-call total when it grew after its turn. A page
  *  that could write one could draw a start card the worker never raised, or a turn the person never sent. */
-export const WORKER_ONLY_KINDS: ReadonlySet<SiteRunEvent["kind"]> = new Set<SiteRunEvent["kind"]>(["agent-start-ask", "agent-start-decided", "agent-site", "agent-person", "agent-wait", "agent-site-say", "agent-task-say", "agent-notice-say", "agent-tasks", "agent-note", "agent-task-ask", "agent-step-names", "agent-crashed"]);
+export const WORKER_ONLY_KINDS: ReadonlySet<SiteRunEvent["kind"]> = new Set<SiteRunEvent["kind"]>(["agent-spend", "agent-start-ask", "agent-start-decided", "agent-site", "agent-person", "agent-wait", "agent-site-say", "agent-task-say", "agent-notice-say", "agent-tasks", "agent-note", "agent-task-ask", "agent-step-names", "agent-crashed"]);
 
 /**
  * Whether a page-sent event may enter a session. A page that could write into a run the worker hosts could draw a step
@@ -38,12 +38,26 @@ export function pageMayWrite(kind: unknown, claim: WorkerClaim, endWithheld = fa
     return true;
 }
 
+/**
+ * An event whose asks carry no `values`: what a page's dump holds, and what a page may add. They are what a cell's
+ * variables held, shown to the person beside the call (ask-values.ts); a page reads none and says none.
+ * @param ev any event
+ * @returns a copy when an ask has some; the event itself is untouched
+ */
+export function withoutAskValues<T>(ev: T): T {
+    const e = ev as { asks?: unknown; ask?: unknown } | null;
+    const has = (a: unknown): boolean => !!a && typeof a === "object" && "values" in a;
+    const bare = (a: unknown): unknown => { if (!has(a)) return a; const { values: _v, ...r } = a as { values?: unknown }; return r; };
+    if (!e || typeof e !== "object" || !((Array.isArray(e.asks) && e.asks.some(has)) || has(e.ask))) return ev;
+    return { ...e, ...(Array.isArray(e.asks) ? { asks: e.asks.map(bare) } : {}), ...("ask" in e ? { ask: bare(e.ask) } : {}) } as T;
+}
+
 /** A PAGE's event with the fields only the worker may say removed: why a call asks (`askWhy`, a nested ask's `why`) is
  *  the extension's voice, so a page cannot write it onto its own run's card either. A copy; the event is untouched. */
 export function withoutPageWhy<T>(ev: T): T {
     const e = withoutPageCuts(ev) as { askWhy?: unknown; usesNames?: unknown; asks?: unknown } | null;
     if (!e || typeof e !== "object" || (!("askWhy" in e) && !("usesNames" in e) && !Array.isArray(e.asks))) return e as T;
-    const { askWhy: _w, usesNames: _n, ...rest } = e;
+    const { askWhy: _w, usesNames: _n, ...rest } = withoutAskValues(e);
     return { ...rest, ...(Array.isArray(rest.asks) ? { asks: rest.asks.map((a) => { if (!a || typeof a !== "object") return a; const { why: _y, ...r } = a as { why?: unknown }; return r; }) } : {}) } as T;
 }
 

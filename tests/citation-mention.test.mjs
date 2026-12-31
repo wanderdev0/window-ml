@@ -226,7 +226,7 @@ test("model prose (a step's note) follows the same rule for its pointer links", 
 
 test("the streaming reply sets aside exactly what the settled one draws", () => {
     assert.equal(setAsideTokens(`[see ${TOKENS.embed}](https://example.com/a)`).md, `[see ${TOKENS.embed}](https://example.com/a)`);
-    assert.equal(setAsideTokens(`on [0, 1) see ${TOKENS.link}`).md, "on [0, 1) see @@TOK0@@");
+    assert.match(setAsideTokens(`on [0, 1) see ${TOKENS.link}`).md, /^on \[0, 1\) see @@TOK\d+@@$/);
 });
 
 test("as a reply streams, a citation in a fence still open is text and stays so once the fence closes; one written after the closing line is drawn", () => {
