@@ -110,6 +110,19 @@ test("a run whose attach had not answered when the shot began keeps the debugger
     assert.ok((await run).dataUrl);
 });
 
+test("a debugger a run used and let go of before the shot began is the shot's to let go of", async () => {
+    const w = world(), wait = w.bg.context.setTimeout;
+    // The idle timer that lets go of the run's attachment comes at once here.
+    w.bg.context.setTimeout = (f, ms, ...x) => wait(f, ms === 20_000 ? 0 : ms, ...x);
+    await w.bg.context.__mlWorkerVisionForTest.captureRunTab(3);
+    for (let i = 0; i < 100 && !w.debuggerSaw().includes("detach"); i++) await new Promise((r) => setTimeout(r, 5));
+    w.bg.context.setTimeout = wait;
+    const run = ["attach", "Page.captureScreenshot", "detach"];
+    assert.deepEqual(w.debuggerSaw(), run, "the fixture: used, and let go of");
+    assert.equal(said(await w.shoot()), "ok");
+    assert.deepEqual(w.debuggerSaw(), [...run, ...run]);
+});
+
 test("an attach that answers after the shot was given up is let go of, and nothing is captured", async () => {
     const w = world(), held = holdAttach(w, 1);
     // The shot's bound comes at 50 ms here.
@@ -161,6 +174,17 @@ test("a cover that begins during the capture gives no picture, neither to that s
     assert.deepEqual((await Promise.all([w.shoot(), w.shoot()])).map(said), [`forbidden: ${IN_TAB}`, `forbidden: ${IN_TAB}`]);
     assert.equal(taken, 1);
     assert.equal(w.debuggerSaw().filter((c) => c === "detach").length, 1);
+});
+
+test("a tab covered right before the debugger would attach is not attached to", async () => {
+    let located = false, covered = false;
+    const w = world({ shell: () => { located = true; return NO_UI; } });
+    // The settings are the last thing the capture reads before it attaches.
+    const sync = w.bg.context.chrome.storage.sync, get = sync.get;
+    sync.get = async (...x) => { const got = await get.apply(sync, x); if (located && !covered) { covered = true; w.bg.setLocal(COVERS); } return got; };
+    assert.equal(said(await w.shoot()), `forbidden: ${IN_TAB}`);
+    assert.ok(covered, "the fixture: covered after our panels were located");
+    assert.deepEqual(w.debuggerSaw(), []);
 });
 
 test("a covered tab in front is refused the same way: before the capture, and when the cover begins during it", async () => {
