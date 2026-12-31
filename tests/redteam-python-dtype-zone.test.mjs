@@ -798,6 +798,7 @@ test("RED TEAM (dtype): text built at run time is judged at the call and never o
         ["replace", `z = "datetime64[ns, dateutil/X]".replace("X", "/files/attached/h1/ordinary.txt")\ns.astype(z)`],
         ["slice", `z = ("XX" + "datetime64[ns, dateutil//files/attached/h1/ordinary.txt]")[2:]\ns.astype(z)`],
         ["percent", `z = "datetime64[ns, dateutil/%s]" % "/files/attached/h1/ordinary.txt"\ns.astype(z)`],
+        ["decode", `z = b"datetime64[ns, dateutil//files/attached/h1/ordinary.txt]".decode()\ns.astype(z)`],
         ["NUL in zone", `z = "datetime64[ns, UTC\\x00]"\ns.astype(z)`],
         ["NUL in path", `z = "datetime64[ns, dateutil//files/attached/h1/ordinary.txt\\x00]"\ns.astype(z)`],
         ["tab in zone", `z = "datetime64[ns, UTC\\t]"\ns.astype(z)`],
@@ -810,7 +811,6 @@ test("RED TEAM (dtype): text built at run time is judged at the call and never o
     }
     for (const [label, code, re] of [
         ["format", `p = "/files/attached/h1/ordinary.txt"\nz = "datetime64[ns, dateutil/{}]".format(p)\ns.astype(z)`, /attribute 'format' of str/],
-        ["decode", `z = b"datetime64[ns, dateutil//files/attached/h1/ordinary.txt]".decode()\ns.astype(z)`, /attribute 'decode' of bytes/],
     ]) {
         const r = await cell(PRE + code);
         refusedClean(r, label);
