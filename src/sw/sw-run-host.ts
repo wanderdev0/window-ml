@@ -1914,7 +1914,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 const missing = missingInSandbox(alone);
                 if (missing.length) {
                     const text = noTabExecMissing(missing, noTabExecOffer());
-                    recordRunLog(runId, { subsystem: "routing", kind: "no-tab-missing-name", reason: "sandbox-lacks", detail: { tool: name, names: missing.length } });
+                    if (!turnStopped()) recordRunLog(runId, { subsystem: "routing", kind: "no-tab-missing-name", reason: "sandbox-lacks", detail: { tool: name, names: missing.length } });
                     return { result: text, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: text.replace(/^Error: /, "") } };
                 }
                 // Outside the dialect: to the gate, with a tab or without.

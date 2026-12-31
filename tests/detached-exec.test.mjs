@@ -579,7 +579,7 @@ test("a run resumed with no tab reads C1 in its no-tab note: after \"the others 
 async function stoppedAt(nth, autoApproveReadonly) {
     let armed = false, seen = 0, before = null;
     const r = await run({
-        cfg: { autoApproveReadonly }, calls: [exec("let n = 0; while (n < 3) n++; setTimeout(() => 1); n")], gates: () => { armed = true; return true; },
+        cfg: { autoApproveReadonly }, calls: [exec("let n = 0; while (n < 3) n++; JSON.parse = null; n")], gates: () => { armed = true; return true; },
         onLoad: (bg, jsRuns) => {
             for (const area of ["local", "session"]) for (const op of ["get", "set"]) {
                 const store = bg.context.chrome.storage[area], real = store[op];
@@ -614,7 +614,7 @@ for (const stop of [true, false]) test(stop ? "an approved exec stopped while th
     // guards: a call that was stopped starts nothing after its stop.
     let made = 0;
     const r = await run({
-        cfg: { autoApproveReadonly: true }, calls: [exec("let n = 0; while (n < 3) n++; setTimeout(() => 1); n")], gates: () => true,
+        cfg: { autoApproveReadonly: true }, calls: [exec("let n = 0; while (n < 3) n++; JSON.parse = null; n")], gates: () => true,
         onLoad: (bg, jsRuns) => {
             const { offscreen } = bg.context.chrome;
             offscreen.hasDocument = async () => made > 0;
@@ -635,7 +635,7 @@ for (const stop of [true, false]) test(stop ? "a script already running in the s
     let bg, ends, looked;
     const whileRunning = new Promise((r) => { looked = r; });
     const r = await run({
-        cfg: { autoApproveReadonly: true }, calls: [exec("let n = 0; while (n < 3) n++; setTimeout(() => 1); n")], gates: () => true,
+        cfg: { autoApproveReadonly: true }, calls: [exec("let n = 0; while (n < 3) n++; JSON.parse = null; n")], gates: () => true,
         onLoad: (b, _runs, e) => { bg = b; ends = e; },
         sandbox: async (msg) => {
             if (stop) void bg.send({ type: "CANCEL_RUN", payload: { runId: msg.run } }, PAGE);
