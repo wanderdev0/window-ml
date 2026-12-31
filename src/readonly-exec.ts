@@ -126,11 +126,14 @@ export async function evalReadonly(code: string, doc: Document | null, ml?: unkn
     // A statement, not an expression: it returned `logs.push`'s count, so a survey ending in `console.log(…)` had the
     // VALUE 1 (seen in the ml.current demo) where JavaScript gives `undefined`.
     const rec = (...a: unknown[]): void => {
+        let written = 0;   // a string is charged as it is printed; the rest, what it was written as
         const line = a.map((x, i) => {
             if (typeof x === "string") return x;
-            return safeStr(printable(x, prints.console, a.length > 1 ? `console.log argument ${i + 1}` : "console.log"));
+            const text = safeStr(printable(x, prints.console, a.length > 1 ? `console.log argument ${i + 1}` : "console.log"));
+            written += text?.length ?? 0;
+            return text;
         }).join(" ");
-        ev.wrote(line.length);
+        ev.wrote(written);
         // Streamed only while kept, as an approved exec streams: past the ceiling the panel ends where the result does.
         if (capture.add(line)) opts.onLog?.(line);
     };

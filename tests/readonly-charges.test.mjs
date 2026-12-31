@@ -486,3 +486,56 @@ test("an answer reached with the stack used up is not remembered", async () => {
     out = false;
     assert.equal(policy.isMap(m), true);
 });
+
+test("an indentation is written too: a JSON text with one is charged by its length", async () => {
+    let deep = [1]; for (let i = 0; i < 600; i++) deep = [deep];
+    const length = JSON.stringify(deep, null, 10).length;
+    for (const op of ["JSON.stringify(v, null, 10)", 'JSON.stringify(v, null, "          ")']) {
+        const { steps, error } = await chargeOn(op, deep);
+        assert.equal(error, null, String(error));
+        assert.ok(steps >= length / 64, `${op}: ${steps} for ${length} characters`);
+    }
+});
+
+test("a cycle under a number or a boolean object ends no charge, and a function's toJSON is charged by its text", async () => {
+    const big = Array.from({ length: KIND_N }, (_, i) => i), text = "x".repeat(KIND_N * 8);
+    for (const make of [() => Object(1), () => Object(true)]) {
+        const v = { n: make() }; v.n.self = v.n; v.big = big;
+        const { steps, error } = await chargeOn("JSON.stringify(v)", v);
+        assert.equal(error, null, String(error));
+        assert.ok(steps >= KIND_N / 16, `${steps}`);
+    }
+    const { steps, error } = await chargeOn("JSON.stringify(v)", { f: Object.assign(() => 1, { toJSON: () => text }) });
+    assert.equal(error, null, String(error));
+    assert.ok(steps >= text.length / 64, `${steps}`);
+});
+
+test("an indentation is charged before the call, so one that throws at the end has paid for it", async () => {
+    let deep = [1]; for (let i = 0; i < 600; i++) deep = [deep];
+    const v = [deep, 1n], owed = JSON.stringify(deep, null, 10).length / 64;
+    for (const gap of ["10", "99", '"          "', '"a long word, cut to ten"']) {
+        const { steps, error } = await chargeOn(`try { JSON.stringify(v, null, ${gap}); } catch (e) {} const done = 1`, v);
+        assert.equal(error, null, String(error));
+        assert.ok(steps >= owed, `${gap}: ${steps} of ${owed}`);
+    }
+    // None is written for what the host takes as no indentation.
+    for (const gap of ["0", "-1", '""', "null", "true"]) assert.ok((await chargeOn(`try { JSON.stringify(v, null, ${gap}); } catch (e) {} const done = 1`, v)).steps < 200, gap);
+    // One whole text past the character bound is stopped before it is built.
+    let wide = Array.from({ length: 20_000 }, () => 1); for (let i = 0; i < 600; i++) wide = [wide];
+    assert.equal((await chargeOn("JSON.stringify(v, null, 10)", wide)).error?.constructor.name, "ResourceStop");
+});
+
+test("text is charged once: a string's by the walk before the call, a number's digits when they are written", async () => {
+    const digits = Array.from({ length: KIND_N }, (_, i) => i + 0.123456789012), words = ["x".repeat(KIND_N * 16)];
+    for (const op of WRITES) {
+        const n = await chargeOn(op, digits), w = await chargeOn(op, words);
+        assert.ok(n.steps >= JSON.stringify(digits).length / 64, `${op}: ${n.steps}`);
+        assert.ok(w.steps >= KIND_N / 4 && w.steps < KIND_N / 4 * 1.2, `${op}: ${w.steps}`);
+    }
+});
+
+test("an object that says it is a number, and is none, is walked", async () => {
+    const v = { [Symbol.toStringTag]: "Number", big: Array.from({ length: KIND_N }, (_, i) => i) };
+    Object.setPrototypeOf(v, Number.prototype);
+    for (const op of WRITES) assert.ok((await chargeOn(op, v)).steps >= KIND_N / 16, op);
+});
