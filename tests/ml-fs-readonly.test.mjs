@@ -255,6 +255,15 @@ test("an unattended run with exec alone reads its own session's files, and nothi
     } finally { await bg.context.__mlCancelAllRunsForTest(); }
 });
 
+test("with no tab, a script that tries one folder after another and keeps each error is answered with no card", HT, async () => {
+    const js = `const out = {}; for (const r of ["/", "/files", "/files/agent", "/files/attached", "/files/mounted", "/mnt", "/tmp", "/home"]) { try { out[r] = await ml.fs.readdir(r) } catch (e) { out[r] = String(e.message || e) } } return out;`;
+    const w = await runs(["return 1;", js], { between: (i, { bg }) => { if (i === 0) bg.closeTab(7); } });
+    assert.doesNotMatch(w.results[1], /has no tab|no `document`/);
+    assert.match(w.results[1], /attached/);
+    assert.match(w.results[1], /ENOENT: no such file or directory, [a-z]+ '\/tmp'/);
+    assert.equal(w.state.cards, 0);
+});
+
 test("with no tab the reads are answered, and a script that also writes is refused with no card and no write", HT, async () => {
     const w = await runs([`return (await ml.fs.readFile("${NOTES}", "utf8")).length;`, `await ml.fs.writeFile("/files/agent/a.txt", "x"); return 1;`], { between: (i, { bg }) => { if (i === 0) bg.closeTab(7); } });
     assert.doesNotMatch(w.results[0], /Error/);
