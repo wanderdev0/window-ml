@@ -198,8 +198,8 @@ is applied by REPLAY, not by prepending: the store keeps the raw events it appli
 session can still page, and on each page clears the reduced session (`forgetSessionReduced`, which also drops events
 parked for a start) and re-applies page + held in history order. That makes the transcript the one the runtime's own
 order produces, whatever the reducer assumes about order (an `agent-say` appends and records `atStep`, so applying
-it before its steps puts it in the wrong place). A held event inside the page's range is the session's start, sent
-ahead of a short ring, and is dropped by `pos`. A page from another epoch is discarded. When the ring holds no start
+it before its steps puts it in the wrong place). A held event before the tail is the session's start, sent ahead of a
+short ring: a page that covers its `pos` replaces it, and one that does not reach it leaves it first. A page from another epoch is discarded. When the ring holds no start
 at all (`awaitingStart`), the store pages back on its own, at most `AUTO_PAGES` times, since the reducer shows
 nothing until a start arrives. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
 

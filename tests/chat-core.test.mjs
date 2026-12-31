@@ -219,6 +219,33 @@ test("store: a short ring says where paging starts, and each page replays into t
     store.dispose();
 });
 
+for (const [name, load] of [
+    ["one page", (store, K) => store.loadEarlier(K)],
+    ["pages fetched aside and applied together", async (store, K) => { await store.loadEarlier(K, { defer: true }); await store.loadEarlier(K, { defer: true }); store.applyEarlier(K); }],
+]) {
+    test(`store: ${name}, not reaching the session's start, keeps the start sent ahead of the tail`, async () => {
+        const K = "laptop:bbbb0001";
+        const { store, total } = pagedWorld(150, 5);
+        store.open(K);
+        await flush();
+        const before = sessionMap.get(K).steps.length;
+        await load(store, K);
+        const { from, more } = store.earlier.value.get(K);
+        assert.equal(more, true, "the start is older than what was loaded");
+        const s = sessionMap.get(K);
+        assert.equal(s?.task, "t", "the session is still there");
+        // Position 0 is the start, 1 and 2 the first steps, 3 the message: every later position p is step p - 1.
+        assert.deepEqual(s.steps.map((x) => x.seq), Array.from({ length: total - from }, (_, i) => from - 1 + i));
+        assert.ok(s.steps.length > before);
+
+        // On to the start: it is there once, in its place.
+        while (store.earlier.value.get(K).more) await store.loadEarlier(K);
+        assert.deepEqual(sessionMap.get(K).steps.map((x) => x.seq), Array.from({ length: 150 }, (_, i) => i + 1));
+        assert.equal(sessionMap.get(K).says.length, 1);
+        store.dispose();
+    });
+}
+
 test("host services: earlierMore is true while an older page remains, false at the first event and for a session never paged", async () => {
     const K = "laptop:bbbb0001";
     const { store } = pagedWorld(50, 5);

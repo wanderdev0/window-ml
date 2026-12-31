@@ -131,7 +131,7 @@ export class ChatStore {
      * reset or a re-subscribe in between makes it a different one, and replaying these over it would append every
      * answer and user message a second time.
      */
-    private readonly deferred = new Map<SessionKey, { feed: SessionFeed; epoch: string; from: number; pages: { pos?: number; event: MlDebugEvent }[][] }>();
+    private readonly deferred = new Map<SessionKey, { feed: SessionFeed; epoch: string; from: number; oldest: number; pages: { pos?: number; event: MlDebugEvent }[][] }>();
     /** How many files each session holds, as the root `files.list` last said (`count`); absent until asked, and after a
      *  runtime that answered `unsupported`: the session menu offers Files only for a session with an entry. */
     private readonly _filesCount = signal<ReadonlyMap<SessionKey, NonNullable<FilesListing["count"]>>>(new Map());
@@ -446,10 +446,10 @@ export class ChatStore {
         // reducer.
         if (opts?.defer) {
             const d = this.deferred.get(key);
-            if (d) d.pages.push(page);
-            else this.deferred.set(key, { feed, epoch, from: at.from, pages: [page] });
+            if (d) { d.pages.push(page); d.oldest = r.data.from; }
+            else this.deferred.set(key, { feed, epoch, from: at.from, oldest: r.data.from, pages: [page] });
         } else {
-            const all = [...page, ...this.heldFrom(key, at.from)];
+            const all = this.spliced(key, page, r.data.from, at.from);
             forgetSessionReduced(key);
             batchReduce(() => { for (const e of all) this.reduce(id.runtime, e.event); });
             rev.value++;
@@ -476,7 +476,7 @@ export class ChatStore {
         if (!id || this.feeds.get(key) !== d.feed || d.feed.currentEpoch !== d.epoch) return;
         // The pages were fetched newest-first, so history order is the reverse of them, then what was already held
         // when the deferral began — plus anything the live stream has appended since, which sorts after all of it.
-        const all = [...d.pages.reverse().flat(), ...this.heldFrom(key, d.from)];
+        const all = this.spliced(key, d.pages.reverse().flat(), d.oldest, d.from);
         forgetSessionReduced(key);
         batchReduce(() => { for (const e of all) this.reduce(id.runtime, e.event); });
         rev.value++;
@@ -485,11 +485,17 @@ export class ChatStore {
         else this.applied.delete(key);
     }
 
-    /** What is held for a session from history position `from` on. A held event BEFORE it is one the stream sent
-     *  ahead of the tail (the session's start, kept in a short ring), which the page being applied already has in
-     *  its proper place. An event with no position cannot be placed and is kept where it was. */
-    private heldFrom(key: SessionKey, from: number): { pos?: number; event: MlDebugEvent }[] {
-        return (this.applied.get(key) ?? []).filter((e) => e.pos == null || e.pos >= from);
+    /**
+     * Fetched pages (in history order, the oldest at `oldest`) put into what is held, which began at `from`.
+     *
+     * A held event before `from` is one the stream sent ahead of the tail (the session's start, kept in a short ring).
+     * One the pages cover is dropped, since they have it in its proper place; one older than every page stays first,
+     * or a page that does not reach the start would leave the reducer with no session at all until one did. An event
+     * with no position cannot be placed and is kept where it was.
+     */
+    private spliced(key: SessionKey, pages: { pos?: number; event: MlDebugEvent }[], oldest: number, from: number): { pos?: number; event: MlDebugEvent }[] {
+        const held = this.applied.get(key) ?? [];
+        return [...held.filter((e) => e.pos != null && e.pos < oldest), ...pages, ...held.filter((e) => e.pos == null || e.pos >= from)];
     }
 
     /**
