@@ -1155,4 +1155,88 @@ test("a round whose first exec outruns its lease: the second call starts only on
     await wait(30);
 });
 
+// --- two execs on one tab, and a thread that does not answer ---
+
+test("an exec that detaches while an earlier one's cancel still records its names is armed, and its cancel ends it", T, async () => {
+    const { runId, tabId } = fresh();
+    const a = leased({ runId, tabId });
+    a.ctl().atStop(() => wait(400));
+    const ra = await a.p;
+    dbg.pauseQueue = [`wml-exec-${a.ctl().tag}`];
+    const first = taskAction(runId, { op: "cancel", id: ra.detached.id });
+    for (let i = 0; dbg.enabled && i < 500; i++) await wait(20);
+    assert.equal(dbg.enabled, false, "control: the first cancel's window is over");
+    const b = leased({ runId, tabId, expectMs: 10 });
+    const rb = await b.p;
+    dbg.pauseQueue = [`wml-exec-${b.ctl().tag}`];
+    const second = await taskAction(runId, { op: "cancel", id: rb.detached.id });
+    assert.equal(await first, `task ${ra.detached.id}: ${execCancelText("terminated")}`);
+    assert.equal(second, `task ${rb.detached.id}: ${execCancelText("terminated")}`);
+    assert.equal(dbg.enabled, false, "and the domain is disabled again");
+});
+
+/** Answer some of the debugger's commands another way while `f` runs. */
+async function answering(how, f) {
+    const real = chrome.debugger.sendCommand;
+    chrome.debugger.sendCommand = async (t, m, p) => how(m, p, () => real(t, m, p));
+    try { return await f(); } finally { chrome.debugger.sendCommand = real; }
+}
+
+for (const [other, silent] of [[false, ["Debugger.disable"]], [true, ["Debugger.setBreakpointsActive", "Debugger.removeBreakpoint", "Debugger.disable"]]])
+    test(`a busy thread that does not answer the window's clean-up holds no cancel past its bound (${other ? "another exec of the tab armed" : "the only one"})`, T, async () => {
+        const f = fresh();
+        const y = other ? leased(f) : null;
+        if (y) await y.p;
+        const x = await waiting(f);
+        dbg.pauseIn = "https://page.example/app.js";
+        const r = await answering((m, p, real) => { if (!silent.includes(m) || p?.active) return real(); sent.push([m, p]); return new Promise(() => {}); },
+            () => Promise.race([x.cancel(), wait(X.EXEC_CANCEL_BOUND_MS + 1000).then(() => "no answer")]));
+        assert.equal(r, `task ${x.id}: ${execCancelText("idle")}`);
+        assert.ok(methods().includes(silent[0]), "control: the clean-up was sent");
+        y?.settle({ result: "x" });
+    });
+
+test("places that arrive after the window's end make no breakpoint active while another exec of the tab is armed", T, async () => {
+    const f = fresh();
+    const y = leased(f);
+    await y.p;
+    const x = await waiting(f);
+    let late;
+    await answering((m, p, real) => m === "Debugger.getPossibleBreakpoints" ? new Promise((r) => { late = async () => r(await real()); }) : real(), async () => {
+        await x.cancel();
+        assert.ok(late, "control: the places were asked for");
+        sent.length = 0;
+        await late();
+        await wait(50);
+        assert.deepEqual(sent.filter(([m, p]) => m === "Debugger.setBreakpoint" || (m === "Debugger.setBreakpointsActive" && p.active)), []);
+        assert.deepEqual([dbg.enabled, dbg.active, dbg.points.size], [true, false, 0]);
+    });
+    y.settle({ result: "x" });
+});
+
+test("the place a call names for its script is where the script begins in the source that is sent, in both worlds", T, async () => {
+    const { runInUserScriptWorld, runInCdpWorld } = await import("../src/sw/sw-isolated-exec.ts");
+    const code = "const placed = 1; return placed + 1;";
+    const seen = [];
+    let place, answer;
+    const hooks = { tag: "place", onBody: (p) => { place = p; } };
+    const note = (world, source) => { if (source.includes(code.slice(0, -1))) seen.push([world, source, place]); };
+    chrome.webNavigation = { getFrame: async () => ({ documentId: "doc-7", frameId: 0 }) };
+    chrome.userScripts = { configureWorld: async () => {}, execute: async ({ js }) => { note("userScripts", js[0].code); return [{ result: undefined }]; } };
+    try {
+        await runInUserScriptWorld(7, "doc-7", "r1", code, { reads: [] }, undefined, undefined, hooks);
+        answer = await answering((m, p) => {
+            if (m === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
+            if (m === "Page.createIsolatedWorld") return { executionContextId: 11 };
+            if (m === "Runtime.evaluate") note("cdp", p.expression);
+            return m === "Runtime.evaluate" ? { result: { value: { __mlWrapped: true, v: "2", logs: [] } } } : {};
+        }, () => runInCdpWorld(880, "doc-7", "r1", code, { reads: [] }, undefined, undefined, hooks));
+    } finally { delete chrome.userScripts; delete chrome.webNavigation; }
+    assert.deepEqual([...new Set(seen.map(([w]) => w))], ["userScripts", "cdp"], `control: both worlds were sent the script (${JSON.stringify(answer)})`);
+    for (const [world, source, p] of seen) {
+        assert.ok(p.lineNumber > 0, "control: the wrapper's helpers stand in front of it");
+        assert.match((source.split("\n")[p.lineNumber] ?? "").slice(p.columnNumber) + "\n" + source.split("\n").slice(p.lineNumber + 1).join("\n"), /^[({\s]*const placed = 1;/, world);
+    }
+});
+
 test.after(() => dropAllTaskMemory());

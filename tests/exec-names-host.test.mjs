@@ -539,6 +539,30 @@ test("a Stop's own work on an attached script ends before the turn's end detache
     assert.ok(seen.indexOf("Debugger.disable") !== -1 && seen.indexOf("detach") > seen.lastIndexOf("Debugger.disable"), seen.join(" "));
 });
 
+test("a Stop that lands before the run host has sent an attached script sends nothing to the page through the debugger", T, async () => {
+    let worker, asked = false, sentScript = false;
+    await runOn("userScripts", [iso("globalThis.neverSent = 1")], {
+        ...NONE, ticks: 8000, configExtra: { cdp: true },
+        onExecute: (bg, inj) => { if (inj.js[0].code.includes("neverSent")) sentScript = true; },
+        onBg: (bg) => {
+            worker = bg;
+            const us = bg.context.chrome.userScripts, configure = us.configureWorld;
+            // The last wait before the send: the Stop lands while it is open.
+            us.configureWorld = async (...a) => {
+                if (!asked) {
+                    asked = true;
+                    void bg.send({ type: "CANCEL_RUN", payload: { runId: bg.context.__mlRunStateForTest().controllers[0] } }, { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" });
+                    await new Promise((r) => setTimeout(r, 300));
+                }
+                return configure?.apply(us, a);
+            };
+        },
+    });
+    assert.ok(asked, "control: the Stop landed before the send");
+    assert.equal(sentScript, false, "the script was not sent after it");
+    assert.deepEqual(worker.debuggerCalls.map(([what, , method]) => method ?? what), []);
+});
+
 // --- names dropped after the idle time ---
 
 /** Two turns of a run with alarms: `during` runs once the first turn's scripts are done, before the next turn or script. */

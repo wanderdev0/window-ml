@@ -195,7 +195,8 @@ export interface ExecArm { armed: Promise<boolean>; disarm: () => void }
  */
 export function armExecTask(tabId: number, counts = true): ExecArm {
     let a = tabArms.get(tabId);
-    if (!a) {
+    // One already off is as good as none: it arms nothing more, and its own `disarm` still lets go of it.
+    if (!a || a.state === "off") {
         const target: chrome.debugger.Debuggee = { tabId };
         const send: Send = (method, params) => chrome.debugger.sendCommand(target, method, params) as Promise<unknown>;
         const scripts = new Map<string, ParsedScript>();
@@ -328,7 +329,7 @@ async function cancelArmed(a: TabArm, task: ExecFrames, over: Promise<unknown>):
             await Promise.race([ended, sleep(EXEC_STEP_WINDOW_MS, undefined)]);
         }
         await w.last;
-    } finally { a.windows.delete(w); await endWindow(a, points); }
+    } finally { a.windows.delete(w); endWindow(a, points); }
     if (!w.hits) return "idle";
     const ok = await Promise.race([
         a.send("Runtime.evaluate", { expression: "1", returnByValue: true }).then((r) => (r as { result?: { value?: unknown } })?.result?.value === 1, () => false),
@@ -368,23 +369,23 @@ async function breakOn(a: TabArm, scriptIds: string[], from: SourcePlace, points
 
 /**
  * Leave nothing of a finished window on the tab: the domain disabled, or, while another exec of the tab is armed, this
- * window's breakpoints removed and breakpoints inactive again.
+ * window's breakpoints removed and breakpoints inactive again. Nothing here is waited for: a busy thread answers a disable
+ * only once it frees, and the tab takes a session's commands in the order they were sent.
  * @param a the tab's armed domain, the window already out of `windows`
  * @param points the window's breakpoints
  */
-async function endWindow(a: TabArm, points: string[]): Promise<void> {
+function endWindow(a: TabArm, points: string[]): void {
     if (a.state !== "armed") return;
-    if (a.users <= 1) { a.state = "off"; await a.send("Debugger.disable").catch(() => {}); return; }
+    const send = (method: string, params?: { [key: string]: unknown }): void => { void a.send(method, params).catch(() => {}); };
+    if (a.users <= 1) { a.state = "off"; send("Debugger.disable"); return; }
     const last = !a.windows.size;   // another cancel's window needs them active, and takes a pending pause
-    await Promise.all([
-        ...(last ? [a.send("Debugger.setBreakpointsActive", { active: false })] : []),
-        ...points.map((breakpointId) => a.send("Debugger.removeBreakpoint", { breakpointId })),
-    ].map((x) => x.catch(() => {})));
+    if (last) send("Debugger.setBreakpointsActive", { active: false });
+    for (const breakpointId of points) send("Debugger.removeBreakpoint", { breakpointId });
     // A pause still pending would land on whatever runs next, the page's own script included: only a disable takes it back.
     if (!last || !a.pausePending) return;
     a.pausePending = false;
-    await a.send("Debugger.disable").catch(() => {});
-    await a.send("Debugger.enable").then(() => a.send("Debugger.setBreakpointsActive", { active: false })).catch(() => { a.state = "off"; });
+    send("Debugger.disable");
+    void a.send("Debugger.enable").then(() => a.send("Debugger.setBreakpointsActive", { active: false })).catch(() => { a.state = "off"; });
 }
 
 /** The attached calls each run's Stop is ending now: what the turn's release of the debugger waits for. */
