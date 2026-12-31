@@ -56,6 +56,7 @@
     {"file":"src/sw/sw-debug.ts","in":"resetDebug","send":"port of devtoolsPorts","kind":"to the DevTools panel","count":1},
     {"file":"src/sw/sw-exec-task.ts","in":"armExecTask>send","send":"chrome.debugger.sendCommand","kind":"debugger command","count":1},
     {"file":"src/sw/sw-exec-task.ts","in":"leaseExec>detach","send":"armExecTask","kind":["debugger attach","debugger command"],"count":1},
+    {"file":"src/sw/sw-exec-task.ts","in":"leaseExec>stopAttached","send":"armExecTask","kind":["debugger attach","debugger command"],"count":1},
     {"file":"src/sw/sw-fetch.ts","in":"emulateForeground","send":"chrome.debugger.sendCommand","kind":"debugger command","count":2},
     {"file":"src/sw/sw-fetch.ts","in":"fetchRenderedContent","send":"chrome.scripting.executeScript","kind":"run code in the page","count":1},
     {"file":"src/sw/sw-fetch.ts","in":"settleRender","send":"chrome.scripting.executeScript","kind":"run code in the page","count":2},
@@ -86,7 +87,7 @@
     {"file":"src/sw/sw-run-host.ts","in":"hostRun","send":"hostTurn","kind":["debugger attach","debugger command","message to the content script","over a port kept for the tab","port to the content script","run code in the page","to the DevTools panel"],"count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostRunTaskAsks>emit","send":"relayDebugEvent","kind":"to the DevTools panel","count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostRunTaskAsks>emit","send":"toPageUi","kind":"message to the content script","count":1},
-    {"file":"src/sw/sw-run-host.ts","in":"hostTurn","send":"delegateSend","kind":"message to the content script","count":2},
+    {"file":"src/sw/sw-run-host.ts","in":"hostTurn","send":"delegateSend","kind":"message to the content script","count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn","send":"lateSpend","kind":["message to the content script","to the DevTools panel"],"count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>delegateTool","send":"cdpClick","kind":["debugger attach","debugger command","message to the content script","over a port kept for the tab"],"count":2},
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>delegateTool","send":"cdpEval","kind":["debugger attach","debugger command"],"count":1},
@@ -101,6 +102,7 @@
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>emitLifecycle","send":"toPageUi","kind":"message to the content script","count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>emitStep","send":"relayDebugEvent","kind":"to the DevTools panel","count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>emitStep","send":"toPageUi","kind":"message to the content script","count":1},
+    {"file":"src/sw/sw-run-host.ts","in":"hostTurn>endOnPage","send":"delegateSend","kind":"message to the content script","count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>fanEvent","send":"relayDebugEvent","kind":"to the DevTools panel","count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>fanEvent","send":"toPageUi","kind":"message to the content script","count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>readonlyTry>tellStop","send":"chrome.tabs.sendMessage","kind":"message to the content script","count":1},
@@ -130,6 +132,8 @@
     {"file":"src/sw/sw-start-approval.ts","in":"fan","send":"toPageUi","kind":"message to the content script","count":1},
     {"file":"src/sw/sw-start-approval.ts","in":"gatePageTurn","send":"askPerson","kind":["message to the content script","to the DevTools panel"],"count":1},
     {"file":"src/sw/sw-start-approval.ts","in":"recordNotStarted","send":"fan","kind":["message to the content script","to the DevTools panel"],"count":1},
+    {"file":"src/sw/sw-step-names.ts","in":"sendStepNames","send":"relayDebugEvent","kind":"to the DevTools panel","count":1},
+    {"file":"src/sw/sw-step-names.ts","in":"sendStepNames","send":"toPageUi","kind":"message to the content script","count":1},
     {"file":"src/sw/sw-task-rows.ts","in":"announceTasks","send":"relayDebugEvent","kind":"to the DevTools panel","count":1},
     {"file":"src/sw/sw-task-rows.ts","in":"announceTasks","send":"toPageUi","kind":"message to the content script","count":1},
     {"file":"src/sw/trusted-click.ts","in":"clickOwnTarget","send":"cdpClickAimed","kind":["debugger attach","debugger command","message to the content script","over a port kept for the tab"],"count":1},
@@ -139,6 +143,7 @@
     {"file":"src/sw/worker-page-read.ts","in":"askPage","send":"delegateSend","kind":"message to the content script","count":1},
     {"file":"src/sw/worker-vision-host.ts","in":"workerVisionHost>send","send":"delegateSend","kind":"message to the content script","count":1},
     {"file":"src/sw/worker-vision.ts","in":"askRects","send":"chrome.tabs.sendMessage","kind":"message to the content script","at":"top frame and one document","count":1},
-    {"file":"src/sw/worker-vision.ts","in":"maskedShot","send":"askRects","kind":"message to the content script","count":2},
-    {"file":"src/sw/worker-vision.ts","in":"maskedShot","send":"chrome.tabs.sendMessage","kind":"message to the content script","at":"top frame and one document","count":1}
+    {"file":"src/sw/worker-vision.ts","in":"endWatch","send":"chrome.tabs.sendMessage","kind":"message to the content script","at":"top frame and one document","count":1},
+    {"file":"src/sw/worker-vision.ts","in":"maskedShot","send":"askRects","kind":"message to the content script","count":1},
+    {"file":"src/sw/worker-vision.ts","in":"maskedShot>begin","send":"askRects","kind":"message to the content script","count":1}
 ]

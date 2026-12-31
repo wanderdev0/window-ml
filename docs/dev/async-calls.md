@@ -100,6 +100,7 @@ result reaches the model through the run inbox at the next step boundary, or thr
   given. `rasterDataUrl` (`raster.ts`) checks its type and its first bytes at the worker and again where the reducer
   reads it, and both views and both exports draw it; the Tasks tab stays text. A result whose row was released, or whose stored image is gone, has
   none. Over a hub `fit-event.ts` drops it first from an event too large, and the line says so.
+  An image the check refuses is not on the event; the event says so (`imageRefused`, by type or by size), and both views and both exports write that the model was given one.
 - **A call that must not detach** (the extension's own read in `sw-library-proposal.ts`) passes `lease: false`.
 
 ## Mode 1 on `python_exec`
@@ -198,14 +199,16 @@ rules and the measurements behind them: docs/spec/ASYNC_CALLS.md, "Mode 1 on `ex
 - The task is `pageBound` and `turnBound`. `settle` calls `endTurnTasksThenRelease`: with a turn-bound task running it
   cancels first and releases the debugger after (at most `EXEC_CANCEL_BOUND_MS`, through `releaseDebuggerAfter`, which
   leaves the attachment alone when anything called `ensureDebuggerAttached` meanwhile: a new turn's), otherwise it
-  releases at once as before. A Stop while the exec is still attached sets the guard, so its served calls fail, and the
-  lease never detaches once the turn's inbox is gone. A cancel verdict of not-confirmed or orphaned settles the task
+  releases at once as before. A Stop while the exec is still attached sets the guard, so its served calls fail, the lease
+  never detaches once the turn's inbox is gone, and the script is ended by the same function as a detached one's (armed at
+  the Stop; `execStopsUnderWay` is what the release then waits for). A cancel verdict of not-confirmed or orphaned settles the task
   `orphaned` (`confirmedVerdict`).
   `endTurnTasks` and `cancelPageTasks` CLAIM the task before they cancel it, and `finish` drops an executor's own end on
   a claimed task: an exec's cancel settles its task at once, and that end would otherwise park a result with no turn
   live and start a turn.
-- The tab's Debugger domain is shared by its tasks (`armExecTask`, a count; the last `disarm` disables it), and its
-  cancels run one at a time, so a second pause never lands while the first is read.
+- The tab's Debugger domain is shared by its tasks (`armExecTask`, a count; the last `disarm` disables it). Cancels
+  at the same time share its pauses: `onPause` gives each to the cancel whose own script it is in (`ownScript`), and the last
+  window to end makes breakpoints inactive.
 
 ## A finished task starts a turn (rule 4b, slice C)
 

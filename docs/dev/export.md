@@ -212,6 +212,8 @@ never repaired, and with none left the key is absent.
 
 **A background task's picture (2026-12-27, no version bump).** A `python_exec` cell that detached and ended in an image gives the model the picture with the result line, so the `agent-task-say` event carries it (`image`) and both exports draw it: the Markdown/PDF export under `Task <id> Result`, after the text (a sidecar `images/say-<n>-task-img.png` in the `.md`), the JSON export as `messages[].images` on the message with `task`. No new field. What is drawn is what `rasterDataUrl` (`raster.ts`) passes, checked where the reducer reads the event, so an http(s) or SVG URL draws and fetches nothing. A session stored before the field has no picture. `tests/task-say.test.mjs`, section "the picture a task's result carried".
 
+**Schema widening, 2026-12-27 (no version bump).** `messages[].imageRefused` (`"type"` or `"size"`) is new and optional, on the message with `task`: the model was given a picture that was not kept. The Markdown/PDF export says so in words after the result's text.
+
 **Schema widening, 2026-12-27 (no version bump).** `messages[].omitted` (`true`) is new and optional, on a chat's user message: a hub left the message out because it was too large, so `text` is empty in this export, though the session holds it. Written only by a client that read the session over a hub. The Markdown/PDF export writes "Too large to show over the hub; open this session on the computer." in its place. `tests/hub-chat-words.test.mjs`.
 
 **Schema widening, 2026-12-26 (no version bump).** `session.notes` is new and optional: the lines the worker said about the session (`agent-note`: a write that failed, Python state that was lost, a message that was not sent), each `{ text, at, atStep }`, `atStep` on an agent run only. Absent when there are none. The Markdown/PDF export writes each as a note line: after its step on a run, after the turns that had begun on a chat. The text arrives already masked. `session.notes[].at` is in `VOLATILE_FIELDS`. `tests/session-notes-export.test.mjs`.
@@ -254,6 +256,12 @@ export. Every inline code value of the Markdown export takes that span (`codeSpa
 before. The rows are a
 snapshot of what was visible at the close: an export does not filter them by today's hide rule. It only accepts more,
 so `x-schemaVersion` stays 1. `tests/step-edits-export.test.mjs`.
+
+**Schema widening, 2026-12-24 (no version bump).** `ExportMessage.cites` (`{name, token}[]`) is new and optional: for
+each tool NAME an answer cites (`@tool:python_exec`), the id of the call it means, or null when no call by the answer's
+step has one. The text keeps the name as the model wrote it. Absent means "not stated" (an export written before the
+field, or an answer that cites none by name), never "unresolved". It only accepts more, so `x-schemaVersion` stays 1.
+`tests/cited-name.test.mjs`.
 
 **Schema widening, 2026-12-22 (no version bump).** `ExportSession.pageTools` (`{origin, tools}`) is new and optional: the
 tools the run's page offered it (`ml.offerTools`) and the origin of the document that offered them, as the worker stored
@@ -356,6 +364,9 @@ inside the dialect, outside it or was refused, and the step meter and the functi
 is and in `run.md` as one `cell:` line (`cellFactsLine`). It is never model-facing and nothing reads it back. It is
 absent on exports written before it landed and on page-hosted runs, and a reader treats absent as unknown, never as
 inside or outside. `docs/spec/CELL_FACTS.md`.
+
+A `python_exec` step's `names` (`set`, `gone`, and which namespace and cell) is in `run.json` alone, under the same rules:
+display only, never model-facing, absent means unknown. `names.ns` is volatile: a random id per namespace.
 
 ## Traps
 

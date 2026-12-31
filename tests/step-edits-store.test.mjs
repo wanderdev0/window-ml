@@ -30,6 +30,14 @@ test("S1 a token that occurs only inside an edits row's text finds no session an
     assert.deepEqual(rows.map((r) => r.snippet), []);
 });
 
+test("the names a python_exec cell set are kept in the archive and searched only through its code", async () => {
+    const db = fresh(), names = { ns: "11111111-2222-3333-4444-555555555555", order: 0, set: ["SRCHNAME4z"], gone: [] };
+    await put(db, "aaaa0011", base("aaaa0011", "agent-step", { step: 1, seq: 1, tool: "python_exec", result: "ok", names }));
+    assert.deepEqual(hashes(listArchived(db, { query: "SRCHNAME4z" })), []);
+    await put(db, "aaaa0012", base("aaaa0012", "agent-step", { step: 1, seq: 1, tool: "python_exec", arguments: { code: "SRCHNAME4z = 1" }, result: "ok", names }));
+    assert.deepEqual(hashes(listArchived(db, { query: "SRCHNAME4z" })), ["aaaa0012"], "control: the code is searched");
+});
+
 test("S2 the same over sessions.search, the command a hub client calls: no session, no match snippet", async () => {
     const db = fresh();
     await put(db, "aaaa0002", base("aaaa0002", "agent-step", { step: 1, seq: 1, tool: "python_exec", result: "wrote a file", edits: { files: [file(`line with ${TOKEN} inside`)] } }));
