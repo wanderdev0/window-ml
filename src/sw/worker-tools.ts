@@ -789,7 +789,8 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const late = async (x: Awaited<ReturnType<typeof send>>): Promise<TaskOutcome> => { let res: Record<string, unknown>; try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return opts.late!(res); };
     const waited = await takeKernel({
         runId: ctx.runId, cell: requestId, code, ...(seq !== undefined ? { seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}),
-        // Privacy mode turned on during the wait covers the run's page, and what this cell was handed of it.
+        // Privacy mode turned on during the wait covers the run's page, and what this cell was handed of it. No policy
+        // decides a Python cell; one that does is read again here (ASYNC_CALLS.md, "Python work that outlives its cell", the cell queue).
         recheck: async () => {
             if (await runCovered(ctx.runId, ctx.tabId)) return `Not run: ${privacyRefusal("delegate", { tabId: ctx.tabId, runId: ctx.runId })}`;
             if (pyCall?.approved) return null;
