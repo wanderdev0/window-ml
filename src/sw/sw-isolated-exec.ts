@@ -462,6 +462,8 @@ export async function runInCdpWorld(tabId: number, documentId: string, runId: st
         const out = r?.result?.value;
         return isWrapped(out) ? unwrap(out) : { error: "The isolated exec returned nothing." };
     } catch (e) {
+        // A world dies with its document, and the debugger then says only that the context is gone.
+        if (!(await stillOn(tabId, documentId))) return { error: "The exec stopped before it finished: the page navigated." };
         return { error: `The isolated exec failed (${(e as Error)?.message || e}).` };
     } finally {
         release();
