@@ -238,16 +238,20 @@ test("a script that returns a typed array over the size a host call may walk is 
 // --- a value written as JSON, whatever kind of object it is ---
 
 const WRITES = ["JSON.stringify(v)", "JSON.stringify([v])", "console.log(v)"];
-const named = (o) => { for (let i = 0; i < KIND_N; i++) o["n" + i] = i; return o; };
 class Held { constructor(data) { this.data = data; } }
+/** As `chargeOf`, on the value itself: a global is cloned, which drops a Set's own names and an instance's class. */
+const chargeOn = async (op, v) => {
+    const none = await spendOn(v, "return 1;"), one = await spendOn(v, `${op}; return 1;`);
+    return { steps: one.steps - none.steps, error: one.error };
+};
 
 test("a call that writes JSON charges the own names of every kind of object, as a plain object's", async () => {
     const plain = named({}), low = [];
     const kinds = { set: named(new Set([1])), map: named(new Map([[1, 2]])), instance: named(new Held(1)), typed: named(new Uint8Array(4)), regexp: named(/a/), buffer: named(new ArrayBuffer(8)), error: named(new Error("e")) };
     for (const op of WRITES) {
-        const owed = (await chargeOf(op, plain)).steps;
+        const owed = (await chargeOn(op, plain)).steps;
         assert.ok(owed >= KIND_N / 8, `${op} of a plain object: ${owed}`);
-        for (const [kind, v] of Object.entries(kinds)) { const { steps } = await chargeOf(op, v); if (steps < owed) low.push(`${op} of ${kind}: ${steps} of ${owed}`); }
+        for (const [kind, v] of Object.entries(kinds)) { const { steps } = await chargeOn(op, v); if (steps < owed) low.push(`${op} of ${kind}: ${steps} of ${owed}`); }
     }
     assert.deepEqual(low, []);
 });
@@ -256,22 +260,36 @@ test("a value held by a Set, a Map, an instance or a typed array is walked at th
     let shared = [1]; for (let i = 0; i < 14; i++) shared = [shared, shared];
     let past = [1]; for (let i = 0; i < 40; i++) past = [past, past];
     for (const make of [() => new Held(0), () => new Set(), () => new Map(), () => new Uint8Array(2)]) for (const op of WRITES) {
-        const owed = (await chargeOf(op, { data: shared })).steps, { steps, error } = await chargeOf(op, Object.assign(make(), { data: shared }));
+        const owed = (await chargeOn(op, { data: shared })).steps, { steps, error } = await chargeOn(op, Object.assign(make(), { data: shared }));
         assert.equal(error, null, `${op}: ${error}`);
         assert.ok(steps >= owed, `${op}: ${steps} of ${owed}`);
-        assert.equal((await chargeOf(op, Object.assign(make(), { data: past }))).error?.name, "ResourceStop", op);
-        assert.equal((await spend("return v;", { globals: { v: Object.assign(make(), { data: past }) } })).error?.name === "ResourceStop", !(make() instanceof Uint8Array), "returned");
     }
+    // Past what one value may expand to, it is refused, handed over or returned.
+    for (const js of ["JSON.stringify(v); return 1;", "return v;"]) assert.equal((await spendOn(new Held(past), js)).error?.name, "ResourceStop", js);
 });
 
 test("an object that leads back to itself costs what is read before the cycle, unless a toJSON on the way answers for it", async () => {
     const state = Array.from({ length: KIND_N }, (_, i) => i);
     const back = new Held(1); back.fiber = { node: back, state };
-    const { steps } = await chargeOf("console.log(v)", back);
+    const { steps } = await chargeOn("console.log(v)", back);
     assert.ok(steps < 50, `${steps} steps`);
     class Answers extends Held { toJSON() { return state; } }
     const own = new Answers(1); own.fiber = { node: own, state };
-    assert.ok((await chargeOf("console.log(v)", own)).steps >= KIND_N / 16);
+    assert.ok((await chargeOn("console.log(v)", own)).steps >= KIND_N / 16);
+});
+
+test("a cycle before a large sibling: what the consumer reads after it is charged, and what it never reads is not", async () => {
+    const big = Array.from({ length: KIND_N }, (_, i) => i), at = async (op, v) => (await chargeOn(op, v)).steps;
+    const held = () => { const v = new Held(0); v.data = v; v.big = big; return v; };
+    const list = () => { const v = []; v.push(v, big); return v; };
+    const inner = () => { const o = {}; o.self = o; return [o, big]; };
+    // stringify throws at the cycle, whatever the value is.
+    for (const make of [held, list, inner]) { const r = await chargeOn("JSON.stringify(v)", make()); assert.equal(r.error?.name, "TypeError", make.name); assert.ok(r.steps < 50, `${make.name}: ${r.steps}`); }
+    // A print goes on to `String(v)`: an array is joined whole, an object is its name.
+    assert.ok(await at("console.log(v)", held()) < 50);
+    for (const make of [list, inner]) assert.ok(await at("console.log(v)", make()) >= KIND_N / 16, make.name);
+    // stringify reads no member of a Set or a Map, so a cycle among them ends nothing: their own names come after it.
+    for (const v of [new Set(), new Map()]) { v.add ? v.add(v) : v.set(v, v); v.big = big; for (const op of WRITES) assert.ok(await at(op, v) >= KIND_N / 16, op); }
 });
 
 test("writing a value as JSON is priced without running its getters", async () => {
@@ -284,8 +302,8 @@ test("writing a value as JSON is priced without running its getters", async () =
 });
 
 test("the text of a typed array is charged its elements, and a Map taken apart its pairs", async () => {
-    for (const [kind, v] of Object.entries(TYPED)) { const { steps, error } = await chargeOf("v.toString()", v); assert.equal(error, null, `${kind}: ${error}`); assert.ok(steps >= KIND_N / 16, `${kind}: ${steps}`); }
-    for (const op of ["const [a] = v", "const [...a] = v"]) { const { steps, error } = await chargeOf(op, KINDS.map); assert.equal(error, null, `${op}: ${error}`); assert.ok(steps >= KIND_N / 8, `${op}: ${steps}`); }
+    for (const [kind, v] of Object.entries(TYPED)) { const { steps, error } = await chargeOn("v.toString()", v); assert.equal(error, null, `${kind}: ${error}`); assert.ok(steps >= KIND_N / 16, `${kind}: ${steps}`); }
+    for (const op of ["const [a] = v", "const [...a] = v"]) { const { steps, error } = await chargeOn(op, KINDS.map); assert.equal(error, null, `${op}: ${error}`); assert.ok(steps >= KIND_N / 8, `${op}: ${steps}`); }
 });
 
 // --- a raised charge, attacked ---

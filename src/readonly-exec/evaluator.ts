@@ -335,8 +335,9 @@ export class Evaluator {
      *  deep value cannot overflow the stack here. `elements`: count a typed array's elements too, for a host call that
      *  is about to write each; without it a typed array is one part (the returned value, {@link checkExpands}).
      *  `serialises`: the value is about to be written as JSON, which reads the own names of EVERY kind of object, so each
-     *  is entered by them. */
-    private expanded(v: unknown, elements = false, serialises = false): { parts: number; named: number; chars: number } {
+     *  is entered by them. JSON.stringify throws at the first cycle, so the walk ends there too, in stringify's order. Not
+     *  under a `joins` value: an array printed after that throw is joined whole (`safeStr`, print.ts). */
+    private expanded(v: unknown, elements = false, serialises = false, joins = false): { parts: number; named: number; chars: number } {
         let parts = 0, named = 0, chars = 0;
         // Stop as soon as the walk alone would spend what is left of the budget: the refusal is the same either way.
         const cap = Math.min(MAX_EXPANDED, Math.max(0, this.fuel) * EXPANDED_PARTS_PER_STEP);
@@ -348,7 +349,8 @@ export class Evaluator {
             throw new ResourceStop("expanded");
         };
         const onPath = new Set<object>();
-        // Objects on the path whose `toJSON` may answer something else than their members, so a cycle below one may never be met.
+        // Objects on the path that stringify may read otherwise than this walk: one with a `toJSON`, and a Set or a Map, whose
+        // members it never reads. A cycle below one may never be met.
         const answersItself = new Set<object>();
         // A value, or LEAVE followed by the container being left (popped in that order).
         const stack: unknown[] = [v];
@@ -370,7 +372,7 @@ export class Evaluator {
             }
             if (onPath.has(x)) {
                 // JSON.stringify throws here and reads nothing more. An element of a page built with a framework holds such a cycle.
-                if (serialises && !answersItself.size) break;
+                if (serialises && !joins && !answersItself.size) break;
                 continue;
             }
             // A toJSON the SCRIPT wrote (an arrow on an object or an array it built) is called by JSON.stringify, inside
@@ -378,7 +380,7 @@ export class Evaluator {
             if (!coll && typeof Object.getOwnPropertyDescriptor(x, "toJSON")?.value === "function")
                 throw new NotInDialect("a value with its own toJSON, which a serialisation would call: it needs approval");
             onPath.add(x);
-            if (serialises && "toJSON" in x) answersItself.add(x);
+            if (serialises && (coll || "toJSON" in x)) answersItself.add(x);
             stack.push(x, LEAVE);
             // An object's members are read as DATA: a getter is not run by the walk. An ARRAY's elements are read
             // directly, so a getter on a page array's index does run: a descriptor a read costs 35 ns an element against
@@ -401,10 +403,10 @@ export class Evaluator {
         return { parts, named, chars };
     }
     /** Charge the walk of `v` (see {@link expanded}) to the budget: what a host call or a coercion is about to do to it. */
-    private expands(v: unknown, serialises = false): void {
+    private expands(v: unknown, serialises = false, joins = false): void {
         if (typeof v === "string") { this.tick(Math.floor(v.length / HOST_CHARS_PER_STEP)); return; }
         if (v === null || typeof v !== "object") return;
-        const { parts, named, chars } = this.expanded(v, true, serialises);
+        const { parts, named, chars } = this.expanded(v, true, serialises, joins);
         // A member read by its NAME costs about twice an element, so an object's are counted again.
         this.tick(Math.floor((parts + named) / EXPANDED_PARTS_PER_STEP) + Math.floor(chars / HOST_CHARS_PER_STEP));
     }
@@ -448,7 +450,7 @@ export class Evaluator {
     }
     /** Refuse a value that expands past {@link MAX_EXPANDED}, without charging: for what the caller serialises after the
      *  survey has finished (the returned value). */
-    checkExpands(v: unknown): void { if (v !== null && typeof v === "object") this.expanded(v, false, true); }
+    checkExpands(v: unknown): void { if (v !== null && typeof v === "object") this.expanded(v, false, true, Array.isArray(v)); }
     /** A COERCION of operands (`+`, `<`, a template, a computed key), returned as the values to USE: each is judged by
      *  {@link converts}, and a String object is replaced by its primitive. */
     private coerces(via: string, ...vs: unknown[]): unknown[] {
@@ -601,10 +603,10 @@ export class Evaluator {
         // of its own; anything else the console stringifies.
         const printing = kindOf(obj, this.isTokenList) === "console";
         if (member === "ml" && DATA_MEMBERS.has(key)) { /* reads as data, charges its own work */ }
-        else if (member !== null) args.forEach((a) => this.expands(a, true));
+        else if (member !== null) args.forEach((a) => this.expands(a));
         else if (str === null && STORES.has(key)) { if (KEYED.has(key)) this.scans(...args); }
         else if (ONE_LEVEL.has(key) && str === null) args.forEach((a, i) => { if (!(key === "assign" && i === 0)) this.shallow(a, key); });
-        else args.forEach((a) => { if (printing && typeof a === "string") this.tick(Math.floor(a.length / HOST_PRINT_CHARS_PER_STEP)); else this.expands(a, printing || key === "stringify"); });
+        else args.forEach((a) => { if (printing && typeof a === "string") this.tick(Math.floor(a.length / HOST_PRINT_CHARS_PER_STEP)); else this.expands(a, printing || key === "stringify", printing && Array.isArray(a)); });
         // `Array.from({ length: n })` walks n indices inside the host, with or without a mapper.
         const src = args[0];
         if (key === "from" && src !== null && typeof src === "object" && !Array.isArray(src) && !isTable(src)
