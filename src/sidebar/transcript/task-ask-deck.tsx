@@ -14,6 +14,7 @@ import { ASK_ID } from "../../approval-key";
 import { decidedSteps, sendApproval, askKey, cursorTipPlain, CardDeck, DeckHead, Code } from "../ui-kit";
 import { ApprovalRow } from "./approval-row";
 import { VisibleText } from "../visible-text";
+import { WhyText } from "../policy-name";
 import { visibleControls } from "../../agent/security";
 import { services } from "../services";
 import { afterOwnAnimations } from "../after-animations";
@@ -271,7 +272,7 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
                 {at < 0 ? seen : <>{seen.slice(0, at)}<a href="#" class="task-ask-step-link" onClick={reveal}>{stepText}</a>{seen.slice(at + stepText.length)}</>}
                 {more ? <span class="appr-unseen">{more}</span> : null}
             </span>
-            {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
+            {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><WhyText why={a.why} session={hash} /></span></div> : null}
             <ShownFacts a={a} />
             <AskDetails key={`details-${a.id}`} a={a} />
             <CellExcerpt key={a.id} a={a} hash={hash} />
