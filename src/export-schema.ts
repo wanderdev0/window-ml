@@ -326,7 +326,8 @@ export interface ExportMessage {
      *  messages with {@link ExportSession.steps} in the order they happened. Agent
      *  runs only. */
     atStep?: number;
-    /** Attached images, as data URLs. */
+    /** Attached images, as data URLs. On a message with `task`, the picture the model was given with a background task's
+     *  result: a raster data URL. */
     images?: string[];
     /** User only: how `text` was SHOWN, when that is not what the person typed: their words and what they attached
      *  (a right-clicked element, whose content `text` has folded in). `text` stays what the model got. */

@@ -555,14 +555,14 @@ export interface DebugSessionResumed extends DebugBase {
     /** The run's policies the session carried across the resume, by label (sw-policies.ts). Absent when none. */
     kept?: string[];
     /** What the run's Python namespace kept (TABLESS_RUN.md, "As built, part 6"). Absent when the run does not offer
-     *  `python_exec`, or the event was written by older code: never "nothing kept". */
+     *  `python_exec` or never called it, or the event was written by older code: never "nothing kept". */
     python?: SessionResumedPython;
 }
 
 /**
  * A resumed run's Python namespace, as the resume divider says it: `kept`, held in the offscreen document (`count` of
  * names, absent when not reported); `reset`, not held, with the session's stored drop record (its names scrubbed, at
- * most 50, `total` counting all); `gone`, not held, with no record of why.
+ * most 50, `total` counting all); `gone`, not held, with no record of why, for a run that called `python_exec`.
  */
 export type SessionResumedPython =
     | { kept: { count?: number } }
@@ -602,6 +602,9 @@ export interface DebugAgentTaskSay extends DebugBase {
     kind: "agent-task-say"; text: string; task: string;
     /** How it ended, how long it ran (ms) and its exit code (null when not known), for the calm view's short line. */
     status: "running" | "done" | "failed" | "cancelled" | "orphaned"; ms: number; code: number | null;
+    /** The picture the model was given with `text`, as it was given: a raster `data:image` URL (`rasterDataUrl`,
+     *  raster.ts). Absent when the model was given none, or one that is not a raster data URL. Set by the worker only. */
+    image?: string;
 }
 
 /** The sources of a line the worker says to a run's model (`agent-notice-say`): a closed set. "files": files the run was

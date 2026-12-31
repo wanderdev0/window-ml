@@ -893,7 +893,7 @@
           "type": "number"
         },
         "images": {
-          "description": "Attached images, as data URLs.",
+          "description": "Attached images, as data URLs. On a message with `task`, the picture the model was given with a background task's result: a raster data URL.",
           "type": "array",
           "items": {
             "type": "string"
