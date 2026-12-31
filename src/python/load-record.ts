@@ -39,3 +39,18 @@ export function loadRecord(): LoadRecord {
         },
     };
 }
+
+/**
+ * Record the tier 3 libraries of one load script ({@link LoadRecord.track}), one entry each, in the order given.
+ * @param record the worker's record
+ * @param libs the libraries the script was given: the names and hashes recorded are these, not the script's
+ * @param answer runs the script and gives its text, JSON `[{name, why}]` in the order of `libs`, `why` "" when loaded
+ * @returns the answer, unread
+ */
+export async function trackLibraries(record: LoadRecord, libs: readonly { name: string; sha256: string }[], answer: () => Promise<unknown>): Promise<unknown> {
+    const text = answer();
+    const whys = text.then((t): unknown => { try { return JSON.parse(String(t)); } catch { return null; } });
+    await Promise.all(libs.map(({ name, sha256 }, i) => record.track({ kind: "library", name, sha256 },
+        async () => ((await whys) as { why?: unknown }[] | null)?.[i]?.why === "")));
+    return text;
+}
