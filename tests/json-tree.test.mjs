@@ -148,22 +148,6 @@ test("a labelled root with nothing to open keeps the chevron's width, so its nam
     sameNode(plain.querySelector(".jt-tri-space"), null, "only for a caller's labelled root");
 });
 
-// --- nesting: a member with nothing to open keeps the chevron's width, so it stands one step right of its parent's key ---
-
-test("in a tree that folds, every row under the root that has no chevron keeps its width: leaves, closing brackets and marker rows; a tree with no chevrons has none", () => {
-    // [the row's text, whether it keeps the width]
-    const spaced = (host) => [...host.querySelectorAll(".jt-row")].map((r) => [r.textContent, !!r.querySelector(":scope > .jt-tri-space")]);
-    const v = { res: { kind: "net", list: [] }, op: "read" };
-    assert.deepEqual(spaced(show({ v, opened: T.jtOpenSet(v, 20) })), [
-        ["{", false], ['"res":{', false], ['"kind":"net",', true], ['"list":[]', true], ["},", true], ['"op":"read"', true], ["}", false],
-    ]);
-    for (const [text, has] of spaced(show({ v, allOpen: true }))) assert.equal(has, false, text);
-    const long = show({ v: Array.from({ length: T.JT_PAGE + 1 }, (_, i) => i), defaultOpen: true });
-    assert.equal(spaced(long).find(([text]) => text.startsWith("show "))[1], true, "the show-more row");
-    const marked = show({ v: { a: 1, b: T.JT_SEEN, c: T.JT_CUT }, defaultOpen: true });
-    for (const cls of [".jt-seen-end", ".jt-cut"]) assert.ok(marked.querySelector(`${cls} > .jt-tri-space`), cls);
-});
-
 // --- commas: every member another follows ends in `,`, as the JSON would ---
 
 test("a comma after every member but the last, in arrays and objects, after a closing brace and a folded preview", () => {

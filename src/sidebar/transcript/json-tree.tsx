@@ -223,23 +223,19 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, u
     // Where the text was cut. Its own row, in the container that was still open, so the reader sees exactly
     // which member is the last one that arrived. `cut` is the sentence; the tree's caller writes it.
     const dimCls = dim ? " jt-unsent" : "";
-    // A chevron's width with no chevron. In a tree that folds, a row under the root that has none keeps it, so a member
-    // stands one step right of its parent's key and a closing bracket lines up with it.
-    const space = <span class="tri jt-tri-space" aria-hidden="true"><IconChevron /></span>;
-    const nest = !allOpen && depth > 0 ? space : null;
     const sep = comma ? <span class="jt-comma">,</span> : null;
-    if (v === JT_CUT) return <div class={`jt-row jt-cut${dimCls}`} style={pad}>{nest}{cut ?? "… truncated here"}</div>;
+    if (v === JT_CUT) return <div class={`jt-row jt-cut${dimCls}`} style={pad}>{cut ?? "… truncated here"}</div>;
     // Where the MODEL's copy ended. Everything after this row, here and in every enclosing container, it never read.
     if (v === JT_SEEN) return <div class="jt-row jt-seen-end" style={pad}
         {...cursorTipOn("The panel kept more of this value than the tool's output cap let through. The model read up to here, and none of what follows.")}>
-        {nest}↓ not sent to the model</div>;
+        ↓ not sent to the model</div>;
     // An empty array or object has nothing to open: it is a leaf that reads `[]` / `{}`, never a node with a chevron and a closing row.
     const empty = branch && (Array.isArray(v) ? (v as unknown[]).length === 0 : Object.keys(v as object).length === 0);
     if (!branch || empty) {
         const t = v === null ? "null" : typeof v;
         return <div class={`jt-row${dimCls}`} style={pad} onContextMenu={menu}>
             {/* A labelled root with no chevron keeps the chevron's width, so its name lines up with a branch's. */}
-            {label != null ? space : nest}
+            {label != null ? <span class="tri jt-tri-space" aria-hidden="true"><IconChevron /></span> : null}
             {label ?? (k != null ? <JtKey name={k} desc={desc} unknown={unknown} /> : null)}
             {times && isTimeField(k, v)
                 ? <span class="jt-val jt-number jt-time" {...cursorTipPlain(`${new Date(v).toISOString()} (${v})`)}>{timeLabel(v)}{sep}</span>
@@ -288,9 +284,9 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, u
                     unsent={unsent} dim={from != null && i >= from} path={path != null && !mark ? childPath(path, ek, arr) : undefined} times={times} menuExtra={menuExtra} comma={!mark && i < lastReal} />;
             })}
             {!allOpen && entries.length > shown
-                ? <div class="jt-row" style={{ paddingLeft: `${(depth + 1) * 13}px` }}>{allOpen ? null : space}<button class="jt-more" onClick={() => setShown(n => n + JT_PAGE)}>show {Math.min(JT_PAGE, entries.length - shown)} more of {entries.length - shown}</button></div>
+                ? <div class="jt-row" style={{ paddingLeft: `${(depth + 1) * 13}px` }}><button class="jt-more" onClick={() => setShown(n => n + JT_PAGE)}>show {Math.min(JT_PAGE, entries.length - shown)} more of {entries.length - shown}</button></div>
                 : null}
-            <div class="jt-row" style={pad}>{nest}<span class="jt-brace">{arr ? "]" : "}"}</span>{sep}</div>
+            <div class="jt-row" style={pad}><span class="jt-brace">{arr ? "]" : "}"}</span>{sep}</div>
         </> : null}
     </div>;
 }

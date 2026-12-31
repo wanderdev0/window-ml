@@ -1685,8 +1685,6 @@ html[data-calm] .appr-note svg { color: inherit; }
 /* A key is never broken to make room for its value: the value goes under it instead, and wraps there. */
 .astep-approve .ask-facts dd.json .jt-row { flex-wrap: wrap; }
 .astep-approve .ask-facts dd.json .jt-key { flex: 0 0 auto; max-width: 100%; }
-/* Beside the spacer of a row with no chevron, so a long key stays on its row. */
-.astep-approve .ask-facts dd.json .jt-tri-space + .jt-key { max-width: calc(100% - 13px); }
 .astep-approve .ask-facts dd.json .jt-val { flex: 1 1 10ch; min-width: 0; overflow-wrap: anywhere; }
 /* How many entries a closed node holds is in its preview's braces already. */
 .astep-approve .ask-facts dd.json .jt-hidden { display: none; }
