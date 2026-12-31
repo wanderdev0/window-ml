@@ -76,6 +76,9 @@ async function setPin(store: ChatStore, s: SessionSummary, rt: RuntimeInfo, on: 
  *
  * `onExport` is the one honest difference and the phone draws the same one: a chat is written out of the transcript
  * the page is holding, so it can only be offered where the session is OPEN. Everything else works from either place.
+ *
+ * @group chat
+ * @gallery none the rows ask a live chat store and runtime what they may do; each row is a MenuItem, which has its own
  */
 export function SessionActions({ store, s, rt, title, onExport, onPicked, withGroups, files }: {
     store: ChatStore; s: SessionSummary; rt: RuntimeInfo; title: string;
