@@ -20,7 +20,7 @@ import type { SessionSummary } from "../session/session-host";
 import { openSessionPolicy, SessionSummaryDialog, SessionTasksPill, summaryFor, summaryTab } from "../chat/session-summary";
 import { taskHost } from "./step-tasks";
 import { askFileOpen } from "./transcript/file-goto";
-import { filesQuotaBytes } from "../contract/contract-config";
+import { filesQuotaBytes } from "../contract";
 import { IconLog, IconMore } from "./icons";
 import { bareHash, services } from "./services";
 import { forgetSessionReduced, titleTried } from "./debug-reducer";

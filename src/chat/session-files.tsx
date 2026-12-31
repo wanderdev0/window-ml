@@ -101,14 +101,15 @@ export function FilesStatsView({ stats, quotaBytes, mounts = [], largest, onLarg
                     {largest === "loading" ? <p class="sum-files-note">Looking for the largest files…</p>
                         : largest ? <>
                             <h4 class="sum-files-h">Largest files{largest.partial ? <span>not every folder was read</span> : null}</h4>
-                            {largest.rows.length ? <ol class="sum-files-list">{largest.rows.map((f) => {
+                            {largest.rows.length ? <ol class="sum-files-list">{largest.rows.map((f, i) => {
                                 const body = <>
                                     <span class="sum-files-kind" aria-hidden="true"><KindIcon kind={fileKindOf({ name: f.name, kind: "file" })} /></span>
                                     <span class="sum-files-name" {...cursorTipPlain(visibleControlsLine(f.name), { delayMs: 500, onlyIf: truncated })}><Name text={f.name} /></span>
                                     <span class="sum-files-where" {...cursorTipPlain(visibleControlsLine(f.folder), { delayMs: 500, onlyIf: truncated })}><Name text={f.folder} /></span>
                                     <span class="sum-files-size">{formatBytes(f.size)}</span>
                                 </>;
-                                return <li key={f.path}>{onOpenFile
+                                // By position: two files may share a shown path.
+                                return <li key={i}>{onOpenFile
                                     ? <button type="button" class="sum-files-row" onClick={() => onOpenFile(f.path)}>{body}</button>
                                     : <div class="sum-files-row">{body}</div>}</li>;
                             })}</ol> : <p class="sum-files-note">{largest.partial ? "No files were read." : "No files."}</p>}
