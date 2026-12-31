@@ -69,6 +69,8 @@ export interface TaskOutcome {
     /** The views the call compiled, for its own step, which was answered when the call detached ({@link sendTaskViewsTo}).
      *  Kept only for a call that ended by itself (`done`, `failed`), and never part of what the model or a waiter reads. */
     views?: ViewRecord[];
+    /** A python_exec cell's record of the names it set, unread: told to {@link onTaskNames} and kept on no row. */
+    names?: unknown;
 }
 
 /** How a finished task is announced to the run's surfaces beside its text, so a short line never parses the text. */
@@ -805,6 +807,14 @@ const endListeners: ((runId: string, id: string, end: TaskEndKind) => void)[] = 
  */
 export function onTaskEnd(f: (runId: string, id: string, end: TaskEndKind) => void): void { endListeners.push(f); }
 
+let namesListener: ((runId: string, step: number, names: unknown) => void) | undefined;   // state: plumbing — one slot, filled once at load
+
+/**
+ * Hear the names record of each detached python_exec cell that ended on its own, done or failed: a cancelled one has none.
+ * @param f called with the run, the stored seq of the step that started the cell, and the record as it came
+ */
+export function onTaskNames(f: (runId: string, step: number, names: unknown) => void): void { namesListener = f; }
+
 /**
  * Tell each listener a task's end was decided.
  * @param runId the run
@@ -1143,7 +1153,8 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     if (tasks.get(runId)?.get(t.id) !== t) { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "run-ended", detail: { id: t.id, tool: t.tool } }); return; }
     // On its step before anyone is handed the result, so a view exists before the model can name it.
     if (views.length && t.step !== undefined) viewSink?.(runId, t.step, views);
-    const { views: _views, ...answer } = o;
+    if (o.names !== undefined && t.tool === "python_exec" && t.step !== undefined && (o.status === "done" || o.status === "failed")) namesListener?.(runId, t.step, o.names);
+    const { views: _views, names: _names, ...answer } = o;
     if (release(runId, t, { ...answer, text: t.text, cuts: t.cuts })) return;
     persist(runId);
     if (t.delivered) return;

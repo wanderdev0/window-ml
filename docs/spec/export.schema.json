@@ -1444,6 +1444,10 @@
           "description": "What the cell (exec / python_exec) did, recorded by the worker: where it ran, why it was not inside the dialect, the step meter, the functions it called. Never model-facing. Absent means unknown, never inside nor outside (docs/spec/CELL_FACTS.md).",
           "$ref": "#/$defs/CellFacts"
         },
+        "names": {
+          "description": "Which names a python_exec cell set or removed, by object identity: `set` and `gone` are names of its source, `ns` which kept namespace it ran in, `order` its place among the cells started there. Approved code can falsify it. Never model-facing. Absent means unknown (docs/spec/CELL_FACTS.md, \"The names a cell set\").",
+          "$ref": "#/$defs/StepNames"
+        },
         "elements": {
           "description": "A COUNT of matched DOM elements. Never the nodes: they cannot cross the bus.",
           "type": "number"
@@ -3332,6 +3336,10 @@
         },
         "detail": {
           "type": "string"
+        },
+        "now": {
+          "description": "`policy` only: the UTC instant the policies were judged at, present when a policy read `c.now`.",
+          "type": "string"
         }
       },
       "required": [
@@ -3571,6 +3579,10 @@
           "description": "The policy's label, when `by` is `policy`.",
           "type": "string"
         },
+        "now": {
+          "description": "The instant the call was judged at, UTC to the second, when a policy read `c.now`.",
+          "type": "string"
+        },
         "argv": {
           "description": "The argv the host got (after hardening), as its facts carried it: what was judged and what ran.",
           "type": "array",
@@ -3708,6 +3720,10 @@
         "at": {
           "description": "When it was refused, in epoch milliseconds (the worker's clock).",
           "type": "number"
+        },
+        "now": {
+          "description": "The instant the policy was judged at, UTC to the second, when it or another policy read `c.now`.",
+          "type": "string"
         },
         "ask": {
           "description": "The ask (`StepAsk.id`) that had allowed the call before the policy refused it. Absent when no one was asked.",
@@ -3886,6 +3902,53 @@
       "required": [
         "member",
         "calls"
+      ],
+      "additionalProperties": true
+    },
+    "StepNames": {
+      "type": "object",
+      "description": "A cell's NameRecord with its place, both stamped by the offscreen document and never by the sandbox. A reader drops a record holding any other key.",
+      "properties": {
+        "set": {
+          "description": "Names that are new, or hold another object than before the cell.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gone": {
+          "description": "Names the cell removed.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "others": {
+          "description": "How many further names changed that do not occur in the cell's source.",
+          "type": "number"
+        },
+        "cut": {
+          "description": "How many names of the source the size limit left out.",
+          "type": "number"
+        },
+        "unsure": {
+          "description": "The namespace changed between the last cell's end and this one's start, so a change may not be this cell's.",
+          "type": "boolean"
+        },
+        "ns": {
+          "description": "Which namespace the cell ran in: one id per worker and run, new after a reset, a restart or an idle reap.",
+          "type": "string"
+        },
+        "order": {
+          "description": "The cell's place among the cells started in that namespace. May have gaps.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "set",
+        "gone",
+        "ns",
+        "order"
       ],
       "additionalProperties": true
     },

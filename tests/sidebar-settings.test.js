@@ -1393,6 +1393,16 @@ test("policy page: a broken policy shows its reason and that it decides nothing"
     assert.match(rows[1].querySelector(".pol-broken").textContent, /Broken: unknown member c\.kind\. It decides nothing until fixed\./);
 });
 
+test("policy page: a policy whose time has passed says when it ended, one still running or broken does not", async () => {
+    const { w } = await settingsWithPolicies(policyView({ ends: { a: "2020-01-31T18:00:00Z", b: "2020-01-31T18:00:00Z", c: "2999-01-31T18:00:00Z" } }));
+    const rows = [...section(w, "Policies").querySelectorAll(".pol-row[data-policy-id]")];
+    assert.match(rows[0].querySelector(".pol-ended").textContent, /^No longer holds \(ended (31 Jan|1 Feb) 2020, \d\d:\d\d\)\.$/);
+    assert.deepEqual(rows.map((r) => r.querySelector(".pol-effect").classList.contains("pol-past")), [true, false, false], "its effect is said in grey, the word unchanged");
+    sameNodeLoose(rows[1].querySelector(".pol-ended"), null, "broken: its own card says it");
+    sameNodeLoose(rows[2].querySelector(".pol-ended"), null, "still to come");
+    assert.ok(rows[0].querySelector("button.perm-x"), "it can be removed");
+});
+
 test("policy page: Remove sends op remove with the id", async () => {
     const { w, calls } = await settingsWithPolicies(policyView());
     section(w, "Policies").querySelector('.pol-row[data-policy-id="a"] button.perm-x').click();

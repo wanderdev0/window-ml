@@ -17,7 +17,7 @@ const LIFECYCLE = new Set(["agent", "agent-result"]);
  *  and the views a detached call compiled (`agent-step-views`), which a page that could write would have its text drawn as
  *  copied values with; and a turn a page crash ended (`agent-crashed`), which a page that could write would draw a Reload for a tab it names;
  *  and a run's sub-call total counted late (`agent-spend`), with which a page could set what the run is said to have spent. */
-const WORKER_ONLY = new Set(["agent-start-ask", "agent-start-decided", "agent-site", "agent-person", "agent-wait", "agent-site-say", "agent-task-say", "agent-notice-say", "agent-tasks", "agent-note", "agent-task-ask", "agent-crashed", "agent-spend", "agent-step-views"]);
+const WORKER_ONLY = new Set(["agent-start-ask", "agent-start-decided", "agent-site", "agent-person", "agent-wait", "agent-site-say", "agent-task-say", "agent-notice-say", "agent-tasks", "agent-note", "agent-task-ask", "agent-crashed", "agent-spend", "agent-step-names", "agent-step-views"]);
 
 // --- what a page may add ---
 

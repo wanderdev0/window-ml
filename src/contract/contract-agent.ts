@@ -317,6 +317,8 @@ export interface ShPolicyRefusal {
     scope?: "global" | "run";
     /** When it was refused, in epoch milliseconds (the worker's clock). */
     at: number;
+    /** The instant the policy was judged at, UTC to the second, when it or another policy read `c.now`. */
+    now?: string;
     /** The ask (`StepAsk.id`) that had allowed the call before the policy refused it. Absent when no one was asked. */
     ask?: string;
 }
@@ -328,6 +330,8 @@ export interface ShUnasked {
     by: "default" | "policy";
     /** The policy's label, when `by` is `policy`. */
     policy?: string;
+    /** The instant the call was judged at, UTC to the second, when a policy read `c.now`. */
+    now?: string;
     /** The argv the host got (after hardening), as its facts carried it: what was judged and what ran. */
     argv: string[];
     /** The arguments whose leading `~` the host expanded (`HostTilde`), when any did: the line shows `~/x is /real/x`. */
@@ -399,6 +403,8 @@ export interface ReusedGrant {
      *  navigate to this origin earlier in the run, which consents a fetch of any URL under it, and `detail` is the origin. */
     kind: "fetch-url" | "sheet" | "policy" | "origin";
     detail: string;
+    /** `policy` only: the UTC instant the policies were judged at, present when a policy read `c.now`. */
+    now?: string;
 }
 
 /** A persistable egress consent a tool call would establish — the unit button #3 remembers for the session.
