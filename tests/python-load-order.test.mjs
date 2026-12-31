@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { drawHashSeed, loadInOrder, loadOrder, pinEnvironment, pyodideLoadOptions, PY_LAZY_LOADS, PY_PACKAGE_LOADS, PYTHON_ENV } from "../src/python/python-env.ts";
+import { drawHashSeed, loadInOrder, loadOrder, pinEnvironment, pyodideLoadOptions, startPackages, PY_LAZY_LOADS, PY_PACKAGE_LOADS, PYTHON_ENV } from "../src/python/python-env.ts";
 
 const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
 const skip = fs.existsSync(path.join(PYODIDE_DIR, "pyodide.mjs")) ? false : "no dist/pyodide — run `npm run fetch-pyodide` to enable";
@@ -52,6 +52,17 @@ test("load order: a package that fails to load mid-sequence does not stop the on
     await loadInOrder(py, ["d"]);
     assert.deepEqual(py.calls, ["c", "b", "a", "d"]);
     assert.deepEqual(Object.keys(py.loadedPackages), ["c", "a", "d"]);
+});
+
+test("load order: the start-up packages load one per call in load order, all before `placed` runs", async () => {
+    const packages = Object.fromEntries(PY_PACKAGE_LOADS.map((name) => [name, { depends: ["dep"] }]));
+    packages.dep = { depends: [] };
+    const py = { ...recorder(packages), runPython() {} };
+    let before;
+    await startPackages(py, () => { before = [...py.calls]; });
+    assert.deepEqual(before, ["dep", ...PY_PACKAGE_LOADS]);
+    assert.deepEqual(before, loadOrder(packages, PY_PACKAGE_LOADS));
+    assert.deepEqual(py.calls, before, "nothing loads after `placed`");
 });
 
 test("load order: for the shipped lock file, every start-up package comes after all of its dependencies", { skip }, () => {
