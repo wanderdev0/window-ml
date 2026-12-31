@@ -1265,7 +1265,7 @@ export class Evaluator {
                 case "New": {
                     // The constructor is the builtin, so one the script binds (`own`, from the reader) or an earlier exec left asks.
                     const front = this.frameOf(scope, node.ctor);
-                    if (node.own || front && Object.getPrototypeOf(front) !== null) throw new NotInDialect(`new ${node.ctor}(): '${node.ctor}' is a name the script declares`, { name: node.ctor });
+                    if (node.own || front && Object.getPrototypeOf(front) !== null) throw new NotInDialect(`new ${node.ctor}(): '${node.ctor}' is a name you declared; rename it`, { name: node.ctor });
                     const ctor = SAFE_CONSTRUCTORS[node.ctor];
                     // A policy is a function of the call alone: the clock is not one of its facts.
                     if (node.ctor === "Date" && this.realm === "policy") throw new NotInDialect("new Date() reads the clock, which is not a fact of the call");

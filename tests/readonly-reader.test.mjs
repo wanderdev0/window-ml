@@ -246,6 +246,8 @@ test("a nested function that reads a name before its block declares it asks when
     for (const src of ["let v = 0; { const g = () => v; const r = g(); let v = 2; return r }", "let x = 1; { let x = (() => x)(); return x }", "let x = 1; { let y = [1].map(() => x); let x = 2; return y }",
         "const f = (x) => { { const g = () => x; const r = g(); const x = 2; return r } }; return f(1)", "let x = 1; { const g = () => { x = 5 }; g(); let x = 2 } return x", "let x = 1; { const g = () => { x++ }; g(); let x = 2 } return x",
         "let x = [1]; const r = []; for (const x of [2].map(() => x)) r.push(x); return r", "try { null.a() } catch (e) { { const g = () => e; const r = g(); const e = 1; return r } }"]) await asksFor(src, EARLY);
+    // The reader does not know when the function is called, so a call after the declaration asks too.
+    await asksFor("let v = 0; { const g = () => v; let v = 2; return g() }", EARLY);
     breaks("(c) => { const ok = true; { const f = () => ok; const v = f(); const ok = false; return v } }", EARLY);
     await agree(["const f = () => g(); const g = () => 1; return f()", "{ const f = () => g(); const g = () => 1; return f() }", "const fact = (n) => n < 2 ? 1 : n * fact(n - 1); return fact(5)", "const a = (n) => n ? b(n - 1) : 0; const b = (n) => n ? a(n - 1) : 1; return a(3)",
         "let v = 0; { let v = 2; const g = () => v; return g() }", "const f = () => { n++ }; let n = 1; f(); return n"], 6);
@@ -280,14 +282,14 @@ test("`using` and `await using` are refused in every position", async () => {
 });
 
 test("`new X` asks when the script or an earlier exec declares X, whatever declares it", async () => {
-    const text = /^new \w+\(\): '\w+' is a name the script declares$/;
+    const text = /^new \w+\(\): '\w+' is a name you declared; rename it$/;
     for (const src of ["const Map = (x) => x; return new Map([[1, 2]]).size", "const f = (Map) => new Map([[1, 2]]).size; return f(1)", "const f = ({ Set }) => new Set([1]).size; return f({ Set: 1 })", "const f = ([Set]) => new Set([1]).size; return f([1])", "for (const Map of [1]) { return new Map().size }",
         "const s = new Set([1]); const Set = 2; return s.size", "const f = () => new Set([1]).size; const r = f(); const Set = 2; return r", "try { null.a() } catch (Set) { return new Set([1]).size }", "var Set = 1; return new Set([1]).size", "let Date = 1; { return new Date(0) }"]) await asksFor(src, text);
     await asksFor("return (function Date() { return new Date(0) })()", /^'Date' is not available$/);
     await asksFor("function Set() { return { size: 9 } } return new Set([1]).size", /function declaration/);
-    breaks("(c) => { const Map = (x) => x; return new Map([[1, 2]]).size === 1 }", /is a name the script declares/);
-    breaks("(Set) => new Set([1]).size === 1", /is a name the script declares/);
-    await assert.rejects(over("return new Map([[1, 2]]).size", ["Map", 1]), NotInDialect);
+    breaks("(c) => { const Map = (x) => x; return new Map([[1, 2]]).size === 1 }", /is a name you declared; rename it/);
+    breaks("(Set) => new Set([1]).size === 1", /is a name you declared; rename it/);
+    await assert.rejects(over("return new Map([[1, 2]]).size", ["Map", 1]), (e) => e instanceof NotInDialect && text.test(e.message));
     await agree(["{ const Set = 1 } return new Set([1]).size", "const f = (Set) => Set; return new Set([f(1)]).size", "return new Map([[1, 2]]).size"], 3);
 });
 
