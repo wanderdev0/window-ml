@@ -349,12 +349,13 @@ test("a first python_exec splits its cold start from its script; the second repo
             window.ml.agent("add twice", { approvalRouting: "both", extraTools: [window.ml.pythonTool()] });
         });
         const frame = await openRunInSidebar(page, { task: "add twice" });
-        for (let i = 0; i < 60; i++) {
+        // Both calls ask, and the second asks only once the first has run, its cold start included: approve until the run
+        // is over, not until the second step is drawn or a count of tries is used up.
+        await expect.poll(async () => {
             const pending = await ext.sw.evaluate(() => (globalThis.__mlApprovals?.list?.() || []).map((d) => d.key));
             for (const k of pending) await ext.sw.evaluate((key) => globalThis.__mlApprovals.resolve(key, true), k);
-            if (await frame.locator(".astep.tool").count() >= 2) break;
-            await sleep(400);
-        }
+            return fake.calls().length >= 3 && await frame.locator(".astep.tool").count() >= 2 && !(await frame.locator(".astep.tool.pending").count());
+        }, { message: "both calls ran and the run is over", timeout: 50_000, intervals: [400] }).toBe(true);
         for (const i of [0, 1]) {
             const st = frame.locator(".astep").nth(i);
             if (!(await st.locator(".r-py-out").count())) await st.locator(".astep-head").click();
@@ -368,6 +369,7 @@ test("a first python_exec splits its cold start from its script; the second repo
         await expect(first).toContainText("script");
         // The SECOND is warm: the absence is the signal, so there is nothing to explain and it says nothing.
         await expect(second).toBeVisible();
+        await expect(second, "the second call ran").toContainText("ran in");
         await expect(second).not.toContainText("cold start");
         // The split is real arithmetic, not a label: the two parts are each less than the whole.
         const [whole, boot, script] = (await first.textContent()).match(/([\d.]+m?s)/g).map((t) =>

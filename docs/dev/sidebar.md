@@ -81,9 +81,11 @@ everything the shell paints (every element in its shadow roots, padded by its bo
 running animation takes them; the hover highlight as a band round the element that follows its outline offset, never
 the element; any extension frame the page embedded). The shell WATCHES from a "begin" to an "end" round the capture: a
 read on every frame and one after every write to its hosts and roots (a MutationObserver runs before the next paint, so
-a move the page undoes between frames is still seen), and the begin answers only after two painted frames, so the
-screen holds nothing painted before the watch. The worker paints every place seen opaque grey (`sw/shot-mask.ts`). Why
-not hide: an inline hide is page-owned DOM, so a stylesheet overrides it, a MutationObserver times every shot, and a page
+a move the page undoes between frames is still seen), and the begin says whether two frames were painted under it. A
+begin with none (`unpainted`: a hidden document, answered at once, or a page that painted none in time) covers only the
+debugger's capture, which draws a frame of its own; the own-tab capture takes the screen, so it needs a begin after two
+painted frames, asked again under a new id, or the shot is refused. The worker paints every place seen opaque grey
+(`sw/shot-mask.ts`). Why not hide: an inline hide is page-owned DOM, so a stylesheet overrides it, a MutationObserver times every shot, and a page
 that blocks its main thread holds the ack.
 
 **Keeping the extension out of a click (SITE_PRESENCE gap 8).** The act judge hit-tests a point with our hosts hidden
