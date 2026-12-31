@@ -143,7 +143,7 @@ def _ml_make(_send, _codec):
         _steps = _re.compile(_IDX).finditer
         _u16 = lambda s: s.encode("utf-16-le", "surrogatepass")
         _SKIP = (type(_re), type(_dumps), type(len), type)
-        _LOCALS = type((lambda: __import__("sys")._getframe().f_locals)())
+        _LOCALS = type((lambda: _gf().f_locals)())
     except Exception:
         _words = None
     _SENT, _NAMES, _ITEMS, _DICT_MAX, _MISS = 400, 32, 3, 10000, []
