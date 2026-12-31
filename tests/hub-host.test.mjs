@@ -2,7 +2,7 @@
 // reads them through the SAME SessionHost contract the chat page reads the local browser through.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HUB, LIVE, device, hex, poll, startHub } from "./fixtures/hub-harness.mjs";
+import { HUB, LIVE, closedWhileAnswering, device, hex, poll, startHub } from "./fixtures/hub-harness.mjs";
 
 const { generateIdentity, SCOPE } = await import("../src/hub/keys.ts");
 const { ChannelKey } = await import("../src/hub/seal.ts");
@@ -35,7 +35,7 @@ function answering(client) {
                         return { ok: true, data: { session: c.session, epoch: "w1.0", events: stored.slice(from, end), from, more: from > 0, truncated: false } };
                     })()
                     : { ok: false, error: { code: "unsupported", message: c.type } };
-            await client.result({ principal: e.opened.from, agreementKey: e.opened.verified.leaf.agreementKey }, e.opened.nonce, new TextEncoder().encode(JSON.stringify(body)));
+            await client.result({ principal: e.opened.from, agreementKey: e.opened.verified.leaf.agreementKey }, e.opened.nonce, new TextEncoder().encode(JSON.stringify(body))).catch(closedWhileAnswering);
         }
     })();
 }

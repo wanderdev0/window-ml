@@ -389,6 +389,11 @@ test("a step's result stays as it was when a later script changes the name it ca
 const SALT = "a".repeat(64);
 const heldElsewhere = (url) => ({ privacyModeSalt: SALT, privacyMode: { all: false, tabs: [77], urls: { 77: createHash("sha256").update(`${SALT}\n${url}`).digest("hex") }, pending: [] } });
 const SWITCH_OFF = { privacyMode: { all: false, tabs: [], urls: {}, pending: [] } };
+/** `runOn`'s two hooks calling `f(bg)` each time the page is asked, on either path, for what a stopped script left. */
+const atEnd = (f) => ({
+    onExecute: (bg, inj) => { if (inj.js[0].code.includes("?.end(")) f(bg); },
+    onEvaluate: (bg, params) => { if (params.expression.includes("?.end(")) f(bg); },
+});
 
 /** An exec that waits for good after its first names, detached (late enough that the script has started) and then cancelled;
  *  the scripts after it. `atDetach` runs between the detach and the cancel. */
@@ -414,12 +419,27 @@ for (const path of ["userScripts", "cdp"]) {
 
 for (const path of ["userScripts", "cdp"]) {
     test(`a script cancelled while privacy mode covers its run by a recorded page alone leaves no name; one whose run is not covered does (${path})`, T, async () => {
-        for (const [url, left] of [[SITE_URL, "undefined"], ["https://other.example/x", "object"]]) {
+        for (const [url, left, sends] of [[SITE_URL, "undefined", 0], ["https://other.example/x", "object", 1]]) {
+            let asked = 0;
             const { results } = await cancelled(path, "const got = [1, 2]; await new Promise(() => {})", ["typeof got"], {
                 atDetach: (bg) => bg.setLocal(heldElsewhere(url)),
                 between: (i, { bg }) => { if (i === 2) bg.setLocal(SWITCH_OFF); },
+                ...atEnd(() => { asked++; }),
             });
             assert.match(results[0], /^Detached: exec detached as task t/);
+            assert.equal(value(results[2]), left, `${url}: ${results.join("\n---\n")}`);
+            assert.equal(asked, sends, `${url}: how often the page was asked for the names`);
+        }
+    });
+
+    test(`a script whose run is covered while the page is being asked for its names leaves none (${path})`, T, async () => {
+        for (const [url, left] of [[SITE_URL, "undefined"], ["https://other.example/x", "object"]]) {
+            let asked = 0;
+            const { results } = await cancelled(path, "const got = [1, 2]; await new Promise(() => {})", ["typeof got"], {
+                ...atEnd((bg) => { asked++; bg.setLocal(heldElsewhere(url)); }),
+                between: (i, { bg }) => { if (i === 2) bg.setLocal(SWITCH_OFF); },
+            });
+            assert.equal(asked, 1, "control: the page was asked once");
             assert.equal(value(results[2]), left, `${url}: ${results.join("\n---\n")}`);
         }
     });

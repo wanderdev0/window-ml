@@ -112,6 +112,17 @@ member that raises the ask (`sh.*`, `fetch`, `table`'s Sheet) puts it on the ask
 it on the cell's code while the ask waits: an arrow in the gutter, the rows tinted, the expression boxed. Nothing decides on
 it, no model reads it, and neither export carries it. The chat page draws it through the same shared step view; the phone ignores it for now. JavaScript cells send none.
 
+**What the call's variables held (`site.values`, display only).** Beside the span a Python cell may send name and text
+pairs, at most 400 UTF-16 units each, read at the call by exact type: `None`, booleans, numbers, strings, and lists, tuples
+and dicts to three items and one level. Any other value is its type's name, so nothing of the cell's runs to be read, and
+functions, modules and classes are left out. The worker reads the pairs with `sentSiteOf`, masks each in full, cuts it to 80
+characters with the cut live output uses, and keeps at most six as the ask's `values`, only for names the call's arguments
+use in its own copy of the code. A name that stands alone as a whole argument is never given a value, whether or not the card
+shows that argument as a fact. There are none without a kept `site`, for a run privacy mode covers, or when the secrets
+cannot be read. They are the cell's own claim: they are on the ask from its first event, no fact, gate or policy holds one,
+and the model reads none. Both exports label them "values the code reported at the call, not shown to the model". A page
+gets none: `ml.__events()` carries no ask's values, and an event a page adds loses them.
+
 ## One budget a cell
 
 Every call a client's code makes draws on ONE step budget, the dialect's `STEP_BUDGET` (built 2026-10-23), held by the

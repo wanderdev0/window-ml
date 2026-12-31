@@ -60,7 +60,7 @@ import { forgetAgentFiles } from "./sw-agent-files";
 import { readPdfOffscreen } from "./sw-attach";
 import type { PdfMessage } from "../pdf/pdf-wire";
 import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource, setSavedPayloadSource } from "./sw-python";
-import { resumePython } from "../python/ns-reset";
+import { calledPython, resumePython } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
 import { tabNow, topFrame } from "./top-frame";
 import { browserSession } from "./browser-session";
@@ -86,6 +86,7 @@ import { coveredBy, coveredNow, onPrivacyChange, placementRefusal, privacyState,
 import { PlacementRefused } from "../privacy-placement";
 import { type WorkerClaim, eventSession, pageMayWrite } from "../event-admission";
 import { approvalFor } from "./sw-start-approval";
+import { sumSpent } from "./subcall-tally";
 
 /**
  * Ask a tab's page something, PUTTING THE CONTENT SCRIPT BACK if it is not there.
@@ -713,7 +714,7 @@ export function configureSessionCommands(run: RunDeps): void {
             makeWorkerRun(hash);
             const offers = (name: string): boolean => (p.tools ?? []).some((t) => t.name === name);
             // The divider's answer, asked once by the command (`pythonState`); asked here only when the caller had none.
-            const py = python ?? (offers("python_exec") ? resumePython(true, await pythonNamespace(hash)) : undefined);
+            const py = python ?? (offers("python_exec") ? resumePython(true, await pythonNamespace(hash), undefined, calledPython(bgRuns.get(hash)?.messages)) : undefined);
             const nsGone = !!py && !("kept" in py);
             // A stored loss the run was not told is named in the note, and then it is told (`nsToldAt`): its next cell does not say it again.
             const nsLoss = py && "reset" in py && py.reset.at !== p.nsToldAt ? { at: py.reset.at, reason: py.reset.reason } : undefined;
@@ -752,7 +753,8 @@ export function configureSessionCommands(run: RunDeps): void {
             if (!offers) return undefined;
             const rec = history.nsDropped;
             const clean = rec ? { ...rec, reason: await forStored(rec.reason), ...(rec.names ? { names: await forStored(rec.names) } : {}) } : undefined;
-            return resumePython(true, await pythonNamespace(hash), clean);
+            // A run the restart left held has a newer copy than the store's: a cell it was cut off in is only there.
+            return resumePython(true, await pythonNamespace(hash), clean, calledPython(history.messages, bgRuns.get(hash)?.messages));
         },
         runPolicyLabels: (hash) => runPolicies(hash).map((p) => p.label),
         archivedPolicyLoss,
@@ -1510,6 +1512,11 @@ export async function saveChatSession(hash: string, session: StoredSession): Pro
  */
 export function saveRunHistory(hash: string, history: Omit<Extract<SessionHistory, { kind: "agent" }>, "kind">): void {
     sessionStore?.putHistory(hash, { kind: "agent", ...history });
+}
+
+/** Add a spend to the sub-call total a saved run would be continued from; nothing for a run the store does not hold. */
+export async function addSavedSpend(hash: string, spent: import("../contract").SubcallUsage): Promise<void> {
+    await sessionStore?.rewriteSpend(hash, (sub) => sumSpent(sub, spent));
 }
 
 /** Every history and event the session store holds, written to storage: what must wait until a saved history is stored. */
