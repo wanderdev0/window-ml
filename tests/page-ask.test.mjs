@@ -248,6 +248,21 @@ test("a tool name holding a lone surrogate gets no source, no rule in the facts 
     }
 });
 
+test("half of a surrogate pair is refused by the rule itself, in each literal, while the reader takes it and a whole pair gets a source", async () => {
+    const { R } = await load();
+    const { evalPolicy } = await import("../src/readonly-exec.ts");
+    for (const half of ["\ud800", "\udfff"]) {
+        const name = `a${half}b`;
+        const read = evalPolicy(`(c) => c.tool === ${JSON.stringify(name)}`, { tool: name }, "allow");
+        assert.equal(read.broken, undefined, "control: the reader takes the literal");
+        assert.equal(read.decision, "allow", "control: and reads it exactly, so nothing but the rule refuses it");
+        assert.equal(R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool: name, descriptor: DESC }), null, "tool");
+        assert.equal(R.pageRuleSource({ consumer: "page", origin: `${ORIGIN}${half}`, tool: "t", descriptor: DESC }), null, "origin");
+        assert.equal(R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool: "t", descriptor: `${DESC}${half}` }), null, "descriptor");
+    }
+    assert.equal(typeof R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool: "a\ud83d\ude00b", descriptor: DESC }), "string", "a whole pair");
+});
+
 test("a rule of another consumer, with every other field valid, gives no route", async () => {
     const { S } = await load();
     assert.equal(S.newPolicyRouteOf({ rule: { consumer: "fetch", origin: ORIGIN, tool: "add_item", descriptor: DESC } }), undefined);

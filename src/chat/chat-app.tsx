@@ -24,7 +24,7 @@ import { benchOpen, openBench, rev, sessionMap, view } from "../sidebar/store";
 import { truncate } from "../sidebar/format";
 import { announceGone, scrollToStepSeq, STEP_JUMP_EVENT, STEP_GONE_EVENT } from "../sidebar/transcript/step-scroll";
 import { WAIT_SILENT_MS, type ChatStore } from "./chat-store";
-import { mayCommand, resumableHere } from "./grants";
+import { approvalsToAnswer, mayCommand, resumableHere } from "./grants";
 import { noTabText, mayBringHere } from "./no-tab";
 import { pagePickState } from "./page-pick-state";
 import type { PagePickState } from "./page-pick";
@@ -489,7 +489,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     // WHERE IT RUNS, for the header's sub-line and the transcript's first line: the device only when there are several, and the page pick.
     // The phone app draws the page chip and its sheet natively: the embed gets no pick (a second "Pick a tab" control there is dead).
     const where = sessionWhere(store, rt, id, summary, sessionKey, native ? undefined : () => setAttaching(true));
-    const waiting = (summary?.pendingApprovals ?? 0) > 0 && !!rt && mayCommand(rt, "approval.answer", { key: sessionKey, summary }, store.host.self);
+    const waiting = approvalsToAnswer(rt, sessionKey, summary, store.host.self) > 0;
     const jumpToApproval = () => (scroller.current?.querySelector(".astep-approve") as HTMLElement | null)?.scrollIntoView({ block: "center", behavior: "smooth" });
     // The bar at the top exists for a gate several screens down a long run. When the gate is ON SCREEN it says,
     // in the loudest colour the page has, what the card right there already says with buttons — so in calm it
@@ -841,7 +841,7 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
     const att = useAttention(store, extras, cert);
     // WHAT REACHES SOMEONE WHO IS NOT LOOKING AT THIS PAGE: the certificate's deadlines while the page is alive, and
     // an approval arriving while they are elsewhere. Silent until the Settings row has been pressed (notify.ts).
-    useNotifications(cert, store.index);
+    useNotifications(cert, store);
     // THE SAME COUNT, ON THE ICON, where this page is installed as an app: the badge is what the inbox says, so a
     // phone or an iPad on a home screen shows a run waiting without being opened. A tab and a packaged app are both
     // left alone (app-badge.ts).

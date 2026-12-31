@@ -458,9 +458,11 @@ same thing with the tab left open.
 - **The divider's line.** A `session-resumed` event carries `python` (`DebugSessionResumed`, contract-debug.ts), on a
   resume with no tab and onto a tab alike: `kept` (with the count of names the run's last cell reported, offscreen.ts
   `PY_HAS_RUN`), `reset` (not held, with the session's stored drop record, `nsDropped`), or `gone` (not held, no
-  record). A held namespace wins over a record, which is kept for good and older than the names held now. Absent when
-  the run does not offer `python_exec`, and on every event older code wrote: never "nothing kept". The worker builds it
-  (`pythonState`, sw-sessions.ts), asked once per resume for the divider and the model's note alike, and passes the
+  record, and the run called `python_exec` at least once: `calledPython` reads the saved messages and the held
+  snapshot's). A held namespace wins over a record, which is kept for good and older than the names held now. Absent
+  when the run does not offer `python_exec` or never called it (then the model's note says nothing of names either),
+  and on every event older code wrote: never "nothing kept". The worker builds it (`pythonState`, sw-sessions.ts),
+  asked once per resume for the divider and the model's note alike, and passes the
   record's names and reason through `forStored` there, since `ingestSessionEvent` applies no scrub of its own. The
   session index refuses a note whose `python` is malformed (`isResumePython`), whoever sent it.
 - **The words** (ns-reset.ts `nsResetWords`, one table for both readers). The model's are those offscreen.ts printed
