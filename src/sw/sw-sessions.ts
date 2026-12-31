@@ -60,7 +60,7 @@ import { forgetAgentFiles } from "./sw-agent-files";
 import { readPdfOffscreen } from "./sw-attach";
 import type { PdfMessage } from "../pdf/pdf-wire";
 import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource, setSavedPayloadSource } from "./sw-python";
-import { resumePython } from "../python/ns-reset";
+import { calledPython, resumePython } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
 import { tabNow, topFrame } from "./top-frame";
 import { browserSession } from "./browser-session";
@@ -713,7 +713,7 @@ export function configureSessionCommands(run: RunDeps): void {
             makeWorkerRun(hash);
             const offers = (name: string): boolean => (p.tools ?? []).some((t) => t.name === name);
             // The divider's answer, asked once by the command (`pythonState`); asked here only when the caller had none.
-            const py = python ?? (offers("python_exec") ? resumePython(true, await pythonNamespace(hash)) : undefined);
+            const py = python ?? (offers("python_exec") ? resumePython(true, await pythonNamespace(hash), undefined, calledPython(bgRuns.get(hash)?.messages)) : undefined);
             const nsGone = !!py && !("kept" in py);
             // A stored loss the run was not told is named in the note, and then it is told (`nsToldAt`): its next cell does not say it again.
             const nsLoss = py && "reset" in py && py.reset.at !== p.nsToldAt ? { at: py.reset.at, reason: py.reset.reason } : undefined;
@@ -752,7 +752,8 @@ export function configureSessionCommands(run: RunDeps): void {
             if (!offers) return undefined;
             const rec = history.nsDropped;
             const clean = rec ? { ...rec, reason: await forStored(rec.reason), ...(rec.names ? { names: await forStored(rec.names) } : {}) } : undefined;
-            return resumePython(true, await pythonNamespace(hash), clean);
+            // A run the restart left held has a newer copy than the store's: a cell it was cut off in is only there.
+            return resumePython(true, await pythonNamespace(hash), clean, calledPython(history.messages, bgRuns.get(hash)?.messages));
         },
         runPolicyLabels: (hash) => runPolicies(hash).map((p) => p.label),
         archivedPolicyLoss,
