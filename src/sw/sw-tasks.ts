@@ -600,14 +600,16 @@ export function cellEnded(cell: CodeCell, done: boolean): string {
  * @returns the task's id
  */
 export function detachTask(runId: string, spec: TaskSpec): string {
-    const id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`;
+    let mine = tasks.get(runId);
+    if (!mine) tasks.set(runId, (mine = new Map()));
+    // Six hex digits can repeat, and a taken id would put this task in the other's place.
+    let id: string;
+    do id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`; while (mine.has(id));
     const { what, onAsk, cell, ...rest } = spec;
     // The step it was detached from, by the numbers the turn's step event carries, while that step is this turn's.
     const at = rest.step !== undefined ? stepsByRun.get(runId)?.(rest.step) : undefined;
     const t: Task = { ...rest, ...(cellOf(cell) !== undefined ? { cell: cellOf(cell) } : {}), ...(onAsk === "refuse" ? { onAsk: "refuse" as const } : {}), ...(at ? { stepNo: at.step, localStep: at.localStep } : {}),
         id, status: "running", result: null, text: null, delivered: false, code: null };
-    let mine = tasks.get(runId);
-    if (!mine) tasks.set(runId, (mine = new Map()));
     mine.set(id, t);
     watch(runId, t);
     persist(runId);
