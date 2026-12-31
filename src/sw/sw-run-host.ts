@@ -52,7 +52,7 @@ import { holdCardFocus } from "./card-focus-hold";   // our card leaves the keyb
 import { clickOwnTarget } from "./trusted-click";   // where a trusted click at an @pt or on a canvas lands
 import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, fetchConsent, resolveApproval } from "./sw-consent";
 import { settingBeforeCard, settingCard, settingMeasureDeps, holdSettingChange, releaseSettingChange, noteSettingDeclined, watchSetting, settingEntries, settingChangedElsewhere, type SettingChange } from "./sw-change-setting";
-import { saidLabel, settingFacts, newToRun, ASK_POLICY_CAUSE, BROKEN_POLICY_CAUSE, navOnlyWhy, startLeftWhy, judgeCall, fetchFacts, navigateFacts, actFacts, noteAct, dropActs, actsOf, rememberFetchUrls, withPolicies, addRunPolicy, askWhyOf, askedByPolicy, withoutAsked, takeArchiveNotice } from "./sw-policies";
+import { saidLabel, judgedNow, settingFacts, newToRun, ASK_POLICY_CAUSE, BROKEN_POLICY_CAUSE, navOnlyWhy, startLeftWhy, judgeCall, fetchFacts, navigateFacts, actFacts, noteAct, dropActs, actsOf, rememberFetchUrls, withPolicies, addRunPolicy, askWhyOf, askedByPolicy, withoutAsked, takeArchiveNotice } from "./sw-policies";
 import { shCallsOf } from "./sh-calls";
 import { proposalRender, shCardNote, shRuleCard } from "./sh-card";
 import { probeRecordedCalls } from "./sh-proposal";
@@ -150,6 +150,7 @@ import type { Copies } from "./js-names-copies";
 import type { UsedName } from "../contract";
 import type { SurveyLeft, SurveyNames } from "../readonly-exec";
 import { checkCopy, type NameCopy } from "../readonly-exec/name-copy";
+import { policyNow } from "../readonly-exec/policy-time";
 import { namesToPage, readLeft, type NamesToPage } from "../readonly-exec/names-wire";
 import type { NamesReport } from "./js-scope";
 import { pageUrlShown } from "./page-url-shown";
@@ -883,11 +884,11 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         const j = judgeCall(runId, "fetch", navigateFacts(href));
         const v = arrivalVerdict(href, j);
         if (v.kind !== "deny" || !j.by || j.by === "builtin") return undefined;
-        recordRunLog(runId, { subsystem: "policy", kind: "deny", detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: "click", url: v.url } });
+        recordRunLog(runId, { subsystem: "policy", kind: "deny", detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, ...judgedNow(j), tool: "click", url: v.url } });
         return clickDeniedText(v);
     };
     /** What the policies say of a click or a type (the `act` consumer, docs/spec/POLICIES.md), judged on the element the page resolves for it. */
-    const judgeAct = async (name: string, a: Record<string, unknown>): Promise<{ decision: "allow" | "deny" | "ask"; label: string; text?: string } | undefined> => {
+    const judgeAct = async (name: string, a: Record<string, unknown>): Promise<{ decision: "allow" | "deny" | "ask"; label: string; text?: string; now?: string } | undefined> => {
         if (name !== "click" && name !== "type") return undefined;
         const env = await sendTool({ runId, name, args: a, precheck: true }).catch(() => null) as Partial<import("../contract").PageToolEnvelope> | null;
         precheckOnce.set(actKey(name, a), env);
@@ -901,8 +902,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         const j = judgeCall(runId, "act", actFacts(url, name, element));
         for (const b of j.broken) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: "broken", reason: maskedReason(b.reason), detail: { policy: b.policy.id, tool: name } });
         if (j.decision && j.by && j.by !== "builtin") {
-            recordRunLog(runId, { subsystem: "policy", kind: j.brokenAsk ? BROKEN_POLICY_CAUSE : j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: name, url, element: element.name ?? "" } });
-            return { decision: j.decision, label: saidLabel(j.by.label) };
+            recordRunLog(runId, { subsystem: "policy", kind: j.brokenAsk ? BROKEN_POLICY_CAUSE : j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, ...judgedNow(j), tool: name, url, element: element.name ?? "" } });
+            return { decision: j.decision, label: saidLabel(j.by.label), ...judgedNow(j) };
         }
         // What lets an unmatched act run is named in the act default row's words (`DEFAULT_ROWS`, sw-policies.ts): add one, name it there.
         if (!j.decision && url && await senderSelfApproves({ url }).catch(() => false)) return { decision: "allow" as const, label: "this site is on the self-approval list" };
@@ -1128,6 +1129,15 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     // BACKGROUND must fan the terminal result to the destination page instead — else the run finishes but
     // no surface ever learns it did (the observer/HUD sat on "running"). See emitLifecycle below.
     let hasNavigated = false;
+    /** Ends the run's registration on its tab's page, when no caller there will: the worker holds the run (it built it or was
+     *  handed it: a navigation onto an unapproved site, a revoke, nav-handover.ts), or the turn navigated. `ifLeft`: a
+     *  navigation can stay in its document (a fragment), whose waiting caller assembles the answer from that record and
+     *  ends it itself, so there the page keeps it. Carries the run id and nothing of the run: no summary, which the page's world would read. Sent and not awaited: nothing the page
+     *  answers is read, and a page that never answers (content.ts waits two minutes) would hold the run's result and its
+     *  next turn. A next turn's adopt goes out behind it on the same channel, so the page ends the old registration first. */
+    const endOnPage = (): void => {
+        if ((byWorker() || hasNavigated) && !arrivalHold(runId)) void delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true, ...(byWorker() ? {} : { ifLeft: true }) } }, undefined, undefined, null).catch(() => null);
+    };
     // Undoes what this turn registered: run when the turn settles, and when its setup throws before the loop starts.
     let unhostAsks: (() => void) | undefined;   // set once the run's steps may raise nested asks (sw-asks.ts)
     let unwatchArrivals: (() => void) | undefined;   // set once the run judges its tab's arrivals (nav-arrival.ts)
@@ -1549,7 +1559,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             if (now?.kind === v.kind && now.url === v.url) return;   // the same page judged again: its card stands
             holdArrival(runId, v);
             denyCarded = false; askAnswer = undefined; unreadAnswer = undefined;
-            recordRunLog(runId, { level: "warn", subsystem: "policy", kind: v.kind === "deny" ? "arrival-denied" : "arrival-asks", ...(v.label === undefined ? { reason: "unread" } : {}), detail: { ...(v.label === undefined ? {} : { label: v.label }), tool: "arrival", url: v.url } });
+            recordRunLog(runId, { level: "warn", subsystem: "policy", kind: v.kind === "deny" ? "arrival-denied" : "arrival-asks", ...(v.label === undefined ? { reason: "unread" } : {}), detail: { ...(v.label === undefined ? {} : { label: v.label }), ...judgedNow(j), tool: "arrival", url: v.url } });
             if (v.kind === "deny") raiseDenyCard(); else void answerArrival();
         };
         unwatchArrivals = watchArrivals(tabId, runId, judgeHere);
@@ -2781,7 +2791,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (name === "propose_policy") {
                         if (!offersProposals()) return `Error: propose_policy is not offered in this run.`;
                         // "sh" only in a run the worker started with the shell (`shell` is stripped from a page's payload).
-                        const c = checkProposals(args, { shell: p.shell === true });
+                        // One reading of the clock for the whole check, so no two of its measures see two times.
+                        const now = policyNow();
+                        const c = checkProposals(args, { shell: p.shell === true, now });
                         if ("error" in c) {
                             // Only the cause and the atom count: never a token of the rule (sh-proposal.ts).
                             if (c.log) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: c.log.kind, reason: c.log.kind, detail: c.log.detail });
@@ -2789,13 +2801,13 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         }
                         // An sh rule's derivation is tested on the calls this run made too, before its card counts them.
                         for (const q of c.proposals) {
-                            const d = q.sh && probeRecordedCalls(q.sh, shCallsOf(runId).calls);
+                            const d = q.sh && probeRecordedCalls(q.sh, shCallsOf(runId).calls, now);
                             if (d) { recordRunLog(runId, { level: "warn", subsystem: "policy", kind: d.log.kind, reason: d.log.kind, detail: d.log.detail }); return d.error; }
                         }
                         // A `setting` row is measured here, once: an allow that frees nothing, or a rule too costly to measure,
                         // is refused before any card, and the measure that passed is the one the card shows (`settingMeasures`).
                         if (c.proposals.some((q) => q.consumer === "setting")) {
-                            const m = measureSettingRows(c.proposals, await settingMeasureDeps(), recordedSettingKeys(runMessages()));
+                            const m = measureSettingRows(c.proposals, await settingMeasureDeps(), recordedSettingKeys(runMessages()), undefined, now);
                             if ("error" in m) return m.error;
                             settingMeasures.set(args, m.measures);
                         }
@@ -2869,7 +2881,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // the person approves is `proposal`, and only that is added (the resolve below).
                     let proposal: PolicyProposal[] | undefined;
                     if (tool === "propose_policy") {
-                        const c = offersProposals() ? checkProposals(args, { shell: p.shell === true }) : undefined;
+                        const now = policyNow();   // the card's time, for every line of it
+                        const c = offersProposals() ? checkProposals(args, { shell: p.shell === true, now }) : undefined;
                         if (c && "proposals" in c) {
                             proposal = c.proposals;
                             const messages = runMessages();
@@ -2883,10 +2896,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             // One card, each rule its own section with its own measured note; one answer adds them all.
                             // A repeat inside the call is drawn once, and a rule the session holds says that nothing is added for it.
                             const drawn = newToRun(runId, proposal), at = drawn.map((d) => proposal!.indexOf(d.rule));
-                            renderIn = proposalRender(drawn.map((d) => d.rule), (q, i) => q.consumer === "act" ? actBreadthNote(q, measureActBreadth(q, actsOf(runId)))
-                                : q.consumer === "setting" ? settingBreadthNote(q, measured?.[at[i]] ?? measureSettingBreadth(q, settings!, recordedSettingKeys(messages)))
-                                : q.consumer === "sh" ? shCardNote(q, shCalls)
-                                : breadthNote(q, measureBreadth(q, calls)), (q) => q.consumer === "sh" ? shRuleCard(q, shCalls) : undefined, drawn.map((d) => d.held));
+                            renderIn = proposalRender(drawn.map((d) => d.rule), (q, i) => q.consumer === "act" ? actBreadthNote(q, measureActBreadth(q, actsOf(runId), undefined, now))
+                                : q.consumer === "setting" ? settingBreadthNote(q, measured?.[at[i]] ?? measureSettingBreadth(q, settings!, recordedSettingKeys(messages), undefined, now))
+                                : q.consumer === "sh" ? shCardNote(q, shCalls, now)
+                                : breadthNote(q, measureBreadth(q, calls, undefined, now)), (q) => q.consumer === "sh" ? shRuleCard(q, shCalls, now) : undefined, drawn.map((d) => d.held));
                         } else renderIn = { type: "code", text: "", lang: "javascript", note: "This proposal cannot be added: the run does not offer propose_policy, or it does not run." };
                     }
                     // propose_manifest's card is the worker's too: the draft pinned to what the host resolved, led by how it
@@ -3138,8 +3151,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (j.decision === "ask" && !j.by) return "unknown";
                     for (const b of j.broken) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: "broken", reason: maskedReason(b.reason), detail: { policy: b.policy.id, tool: "navigate" } });
                     if (!j.decision || !j.by || j.by === "builtin") return undefined;
-                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: "navigate", url: dest.href } });
-                    return { decision: j.decision, label: saidLabel(j.by.label) };
+                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, ...judgedNow(j), tool: "navigate", url: dest.href } });
+                    return { decision: j.decision, label: saidLabel(j.by.label), ...judgedNow(j) };
                 },
                 fetchNeedsConsent: (spelled) => { const url = fetchJudgedAs(spelled); return !(runFetchConsented(runId, url) ?? fetchConsent.get(tabId)?.has(url)); },   // a NEW url → gate; an already-approved one → auto
                 // The person's policies (sw-policies.ts), judged here in the worker over facts the worker resolved. A `deny`
@@ -3177,8 +3190,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // An `ask` policy puts the call to the person where a free tier or a remembered consent would run it; it
                     // judges any run the loop gates, as a `deny` does.
                     if (j.decision === "allow" && !(byWorker() && runsInWorker(p, "fetch_url"))) return undefined;
-                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, tool: "fetch_url", url } });
-                    return { decision: j.decision, label: saidLabel(j.by.label) };
+                    if (!j.brokenAsk) recordRunLog(runId, { subsystem: "policy", kind: j.decision, detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, ...judgedNow(j), tool: "fetch_url", url } });
+                    return { decision: j.decision, label: saidLabel(j.by.label), ...judgedNow(j) };
                 },
                 // An UNCREDENTIALED fetch to an origin the run is at / has been consented to (relative, or in
                 // consentedOrigins — seeded with the start origin) is FREE: the page can already fetch its own
@@ -3291,13 +3304,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 runInboxes.delete(runId);
                 await handOverSettled(tabId);
                 const workerNow = byWorker();
-                // The page's finish only ends the run's registration there, so it carries the run id and nothing of the run:
-                // no summary, which the page's world would read. A run the worker holds lends its page nothing, whether it
-                // built the run or was handed it (a navigation onto an unapproved site, a revoke, nav-handover.ts). Its answer
-                // is the worker's set (worker-answer.ts). Sent and not awaited: nothing the page answers is read, and a page
-                // that never answers (content.ts waits two minutes) would hold the run's result and its next turn. A next
-                // turn's adopt goes out behind it on the same channel, so the page still ends the old registration first.
-                if (workerNow && !arrivalHold(runId)) void delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }, undefined, undefined, null).catch(() => null);
+                endOnPage();
                 const own = workerNow ? await answerFor(runId) : undefined;
                 const answer = own ? (finalizeAnswer(own, res.summary, [...earlierRenders(sessionTokens(runId), [res.summary, own.toMarkdown()], res.tokenRenders ?? [], () => true), ...(res.tokenRenders ?? [])]) || undefined) : undefined;
                 if (own) { const m = own.media(); answerMedia = m.length ? m : undefined; }
@@ -3343,6 +3350,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // The history it reached holds a line its steps drained: its entries leave storage once that history is.
                     void filesLostHeld(runId, historiesWritten);
                 } else filesLostKept(runId);   // no history kept: a line drained in the failed turn stays parked, for the next turn
+                endOnPage();
                 // A fatal loop error — surface it to the off-mode card (the page's bus is dormant there,
                 // so injected can't), then reject the round-trip (injected re-throws → ml.agent rejects).
                 const failed = {

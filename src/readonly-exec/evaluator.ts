@@ -774,6 +774,18 @@ export class Evaluator {
      *  not count, so a policy that never named the fact has no say over a call that sends one (docs/spec/POLICIES.md, "A
      *  call that sends the person's credential"). */
     credentialRead = false;
+    /** The instant a policy's `c.now` is, in {@link policyNow}'s form, which `evalPolicy` gives; undefined when the caller gave
+     *  none, and `now` is then a field the call does not have. Never an own field of `c`, so a wholesale read (`Object.keys(c)`,
+     *  `JSON.stringify(c)`, a spread) does not carry it. */
+    now: string | undefined;
+    /** Whether this evaluation read `now`, so its verdict holds for that instant only. */
+    nowRead = false;
+    /** The instant, when this read is `now` by name off the call's root facade and there is one; else undefined. */
+    private instantRead(obj: unknown, key: string): string | undefined {
+        if (key !== "now" || this.now === undefined || obj === undefined || obj !== this.factsRoot) return undefined;
+        this.nowRead = true;
+        return this.now;
+    }
     /** Strict facades, to whether one holds a `null` field anywhere beneath it (they are frozen, so it is fixed). */
     private nullBeneath = new WeakMap<object, boolean>();
     /** Note a `null` field a builtin or a constructor takes out of the call wholesale (`JSON.stringify(c)`,
@@ -939,6 +951,8 @@ export class Evaluator {
     private prop(obj: unknown, key: string): unknown {
         this.guardKey(key);
         if (this.ml !== null && obj === this.ml && !Object.prototype.hasOwnProperty.call(this.ml, key)) this.absentRead(key);
+        const instant = this.instantRead(obj, key);
+        if (instant !== undefined) return instant;
         this.strictRead(obj, key);
         const v = (obj as any)?.[key];
         if (typeof v === "function") return METHOD_REF;
@@ -967,6 +981,8 @@ export class Evaluator {
         if (node.optional && obj == null) return SHORT;        // this `?.` short-circuits the rest of the chain
         const key = node.computed ? this.guardKey(yield* this.eval(node.prop, scope)) : this.guardKey(node.prop);
         if (this.ml !== null && obj === this.ml && !Object.prototype.hasOwnProperty.call(this.ml, key)) this.absentRead(key);
+        const instant = this.instantRead(obj, key);
+        if (instant !== undefined) return instant;
         this.strictRead(obj, key);
         const v = (obj as any)?.[key];
         if (typeof v === "function") return METHOD_REF;

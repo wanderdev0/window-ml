@@ -3329,6 +3329,10 @@
         },
         "detail": {
           "type": "string"
+        },
+        "now": {
+          "description": "`policy` only: the UTC instant the policies were judged at, present when a policy read `c.now`.",
+          "type": "string"
         }
       },
       "required": [
@@ -3568,6 +3572,10 @@
           "description": "The policy's label, when `by` is `policy`.",
           "type": "string"
         },
+        "now": {
+          "description": "The instant the call was judged at, UTC to the second, when a policy read `c.now`.",
+          "type": "string"
+        },
         "argv": {
           "description": "The argv the host got (after hardening), as its facts carried it: what was judged and what ran.",
           "type": "array",
@@ -3705,6 +3713,10 @@
         "at": {
           "description": "When it was refused, in epoch milliseconds (the worker's clock).",
           "type": "number"
+        },
+        "now": {
+          "description": "The instant the policy was judged at, UTC to the second, when it or another policy read `c.now`.",
+          "type": "string"
         },
         "ask": {
           "description": "The ask (`StepAsk.id`) that had allowed the call before the policy refused it. Absent when no one was asked.",

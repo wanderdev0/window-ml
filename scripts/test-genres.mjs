@@ -612,6 +612,8 @@ const GENRES = {
             "policy-effective-view.test.mjs",
             "policy-lift.test.mjs",
             "policy-proposals.test.mjs",
+            "policy-time-breadth.test.mjs",
+            "policy-time.test.mjs",
             "policy-tree.test.mjs",
             "sh-breadth.test.mjs",
         ],

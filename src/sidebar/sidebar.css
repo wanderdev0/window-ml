@@ -3631,8 +3631,9 @@ html[data-focus] .action-verb { font-weight: 500; }
     .secrets-bad .row-name { flex: 0 1 auto; }
     .secrets-bad .row-actions { order: 1; flex: 0 0 100%; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 }
-/* The line saying what a stored policy does not enforce: a limit to read before trusting it, so brighter than the grey facts. */
-.pol-row > .pol-unenforced { color: var(--fg-dim); }
+/* The lines saying what a stored policy does not enforce, and when it ended: to read before trusting it, so brighter than the
+   grey facts. */
+.pol-row > :is(.pol-unenforced, .pol-ended) { color: var(--fg-dim); }
 /* A stored entry's chips, together under its name. */
 .row-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
 /* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
@@ -3693,6 +3694,8 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-deny { color: var(--err); }
 /* A small tag on a policy row: its consumer, or where it came from ("from a card", "proposed by the model"). */
 .pol-tag { color: var(--fg-dim); }
+/* `.pol-past`: what a policy did while it held, on one whose time has passed. */
+.pol-past { color: var(--fg-dim); }
 /* An amber chip: the entry cannot be read. */
 .row-chip-warn { color: color-mix(in srgb, var(--warn) 75%, var(--fg)); border-color: currentColor; font-weight: 600; }
 /* A built-in policy's source, shown as code. */
