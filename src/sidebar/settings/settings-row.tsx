@@ -20,7 +20,7 @@ export function EffectChip({ effect }: { effect: keyof typeof EFFECT_CHIP }) {
  * The top of a stored entry's row: the name on a line of its own that wraps, the buttons fixed at its top right so a long
  * name never moves them, and the chips together on the line below.
  * @group settings
- * @gallery {"name": "node scripts/a-very-long-generator-name/with/many/folders/gen.mjs", "chips": [{"$h": ["span", {"class": "pol-effect pol-deny"}, "under the sandbox only"]}, {"$h": ["span", {"class": "pol-tag"}, "proposed by the model"]}], "actions": {"$h": ["button", {"class": "perm-x"}, "✕"]}}
+ * @gallery {"name": "node scripts/a-very-long-generator-name/with/many/folders/gen.mjs", "chips": [{"$h": ["span", {"class": "pol-effect pol-deny"}, "Applies under the sandbox only"]}, {"$h": ["span", {"class": "pol-tag"}, "proposed by the model"]}], "actions": {"$h": ["button", {"class": "perm-x"}, "✕"]}}
  * @param name what the entry is called; outside text comes already marked (`VisibleText`)
  * @param actions its buttons
  * @param chips its chips; with none, no chip line is drawn

@@ -15,7 +15,7 @@ import wmlnb
 
 HERE = wmlnb.ROOT / "notebooks" / "python-snapshot"
 DATA = HERE / "data"
-ITEMS = ["reach", "layout", "feasibility", "lockdown", "breaks", "compress", "timing", "restricted"]
+ITEMS = ["reach", "layout", "feasibility", "lockdown", "breaks", "compress", "timing", "restricted", "seeds", "restart"]
 
 
 def _h(v):

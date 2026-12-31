@@ -15,7 +15,7 @@
 // locked — that is why `self.name` is "readonly" or "full", set by the host when it spawns us.
 
 import { benchVarsScript } from "./bench-vars";
-import { startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment } from "./python-env";
+import { loadInOrder, startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
 import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
@@ -27,6 +27,7 @@ import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
 import { SLEEP_INSTALL } from "./sleep";
 import { makeRequester, type FilesShared } from "./files-wire";
 import { cellBoundary, cellDropped, onSpending } from "./cell-gate";
+import { OTHER_TEXT, repiece } from "./py-traceback";
 import { cutText, shownText } from "./pkg-card";
 import { unpackWheel } from "./pkg-archive";
 import { sharePackages, type SharedPackages } from "./shared-packages";
@@ -88,7 +89,7 @@ type WheelBytes = { filename: string; sha256: string; bytes: ArrayBuffer };
 // two never have to be inferred from one another.
 // `prewarm` is on the first run after a pre-warm started the runtime: whether that run found it `warm` or still
 // `starting`.
-type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; ipc?: ArrayBuffer; table?: PythonTable; tableCuts?: PythonTableCut[]; render?: "latex" | "img" | "figure"; points?: unknown; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean; names?: NameRecord };
+type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; errorPieces?: [number, number][]; ipc?: ArrayBuffer; table?: PythonTable; tableCuts?: PythonTableCut[]; render?: "latex" | "img" | "figure"; points?: unknown; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean; names?: NameRecord };
 /** A kept-state bench namespace after a run: which one it is (`id`, new whenever it is created afresh — a
  *  reset, or the worker restarting under it) and the variables the USER has in it, prelude names excluded. */
 type BenchSession = { id: string; vars: { name: string; type: string; repr?: string }[] };
@@ -188,7 +189,7 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
             // Lazy tooling (jedi) loads BEFORE the lockdown too: `complete()` calls `py.loadPackage(PY_LAZY_LOADS)`
             // after the strip has removed `fetch`, and Pyodide's loader needs it to fetch the wheel. Only readonly
             // workers pay this at boot — a full worker still has `fetch` and can load it on demand.
-            if (READONLY && PY_LAZY_LOADS.length) await py.loadPackage(PY_LAZY_LOADS);
+            if (READONLY && PY_LAZY_LOADS.length) await loadInOrder(py, PY_LAZY_LOADS);
             // The installed packages move to `/shared/packages` before anything imports from them, so every module names
             // that path; in the readonly worker the tree is read-only to cells from here on (shared-packages.ts).
             packages = sharePackages(py, String(py.runPython("import site\nsite.getsitepackages()[0]")), READONLY);
@@ -358,7 +359,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     // the queue ahead of it, or the imports in front of it (see runInWorker in offscreen.ts and the
     // "queued behind another" e2e). A setup that hangs is still the START bound's to clear.
     let t0 = Date.now();
-    let cancelled: { out: string; refusal: string; error: string } | null = null;   // the host's script-and-cancel answer
+    let cancelled: { out: string; refusal: string; error: string; pieces?: string } | null = null;   // the host's script-and-cancel answer
     // Callables an earlier cell handed to JavaScript that fired after its result, revoked and so running nothing
     // (cell-gate.ts). They fire between cells, so this cell reports them, against the cell before it: every cell of
     // this worker is the same principal's. The bench path sets no inputs, so the boundary is closed here too.
@@ -449,10 +450,20 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         const over = { ...(dropped ? { stdoutDropped: dropped } : {}), ...(named ? { names: named } : {}) };
         // A refusal from the cancel (a task that would not stop) refuses the result, as the wrapper's own did.
         const err = cancelled?.refusal ? `${String(at.get("_err") ?? "")}${cancelled.refusal}` : at.get("_err");
+        // Which parts of a traceback are frames (py-traceback.ts). A refusal appended after it is one more piece of text.
+        let errorPieces: [number, number][] | undefined;
+        const jsonPieces = err ? cancelled?.pieces : undefined;
+        if (jsonPieces !== undefined) {
+            try {
+                errorPieces = JSON.parse(jsonPieces) as [number, number][];
+                const rest = String(err).length - errorPieces.reduce((n, p) => n + p[0], 0);
+                if (rest > 0) errorPieces.push([rest, OTHER_TEXT]);
+            } catch { errorPieces = undefined; }
+        }
         // A kept-state run reports its namespace either way — what you defined before the line that failed
         // is still there, and the bench says so.
         const keptResult = bench ? { bench: { id: bench.id, vars: benchVars(py, ns, true) } } : keptRun ? { bench: { id: keptRun.id, vars: benchVars(py, ns) } } : {};
-        if (err) return timed({ ok: false, stdout, error: String(err), ...over, ...keptResult });
+        if (err) return timed({ ok: false, stdout, error: String(err), ...(errorPieces ? { errorPieces } : {}), ...over, ...keptResult });
         // A DataFrame/Series result also arrives structurally ({columns, rows}) so the UI can draw a real table.
         const tableJson = at.get("_json_table");
         let table: RunResult["table"];
@@ -731,7 +742,11 @@ function onMessage(e: MessageEvent): void {
                 if (fatal !== null) return;   // already answered as the kernel's death
                 // A fatal error the cell's own answer carried (a wasm trap): the interpreter is gone though the cell answered.
                 if (!result.ok && interpreterDead()) { fatal = fatalCause ?? String(result.error ?? "Pyodide fatal error"); post({ id: msg.id, ...result, error: fatal, fatal: true }); return; }
-                if (!result.ok && typeof result.error === "string" && filesMount) result.error = filesMount.inWords(result.error);
+                if (!result.ok && typeof result.error === "string" && filesMount) {
+                    const said = filesMount.inWords(result.error);
+                    if (result.errorPieces) result.errorPieces = repiece(result.error, said, result.errorPieces) ?? undefined;
+                    result.error = said;
+                }
                 post({ id: msg.id, ...result }, { transfer: result.ipc ? [result.ipc] : [] });
             },
             (err: unknown) => {
