@@ -47,7 +47,7 @@ export function ShowWork({ run }: { run: Session }) {
         ...(run.task || run.taskImages?.length ? [{ pos: -1, ts: run.createdTs || 0, el: <CardTraceMsg key="task" label="you asked" text={run.task || ""} cls="acard-you" images={run.taskImages} display={run.taskDisplay} session={run.hash} turn={1} /> }] : []),
         ...(run.says || []).map((s, i) => ({ pos: s.atStep + 0.5, ts: s.ts, el: s.task
             // A task's result is no one's prompt: the HUD card is a calm surface, so it gets the quiet line (task-line.tsx).
-            ? <TaskResultLine key={`say${i}`} task={s.task} text={s.text} end={s.taskEnd} />
+            ? <TaskResultLine key={`say${i}`} task={s.task} text={s.text} end={s.taskEnd} image={s.images?.[0]} omitted={s.omitted} />
             : <CardTraceMsg key={`say${i}`} label="you asked" text={s.text} cls="acard-you" images={s.images} steer={s.id ? { seen: s.seen } : undefined} display={s.display} session={run.hash} /> })),
         ...pastAnswers.map((a, i) => ({ pos: a.atStep + 0.5, ts: a.ts, el: <CardTraceMsg key={`ans${i}`} label={a.cancelled ? "cancelled" : a.hitCap ? "stopped early" : "answered"} text={a.text || "(no reply)"} cls="acard-ans" /> })),
         ...turns.map(t => ({ pos: t.step, ts: 0, el: <AgentTurn key={`t${t.step}`} turn={t} max={run.maxSteps} hash={run.hash} /> })),

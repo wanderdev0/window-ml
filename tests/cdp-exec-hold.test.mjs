@@ -235,6 +235,16 @@ test("an isolated exec over CDP whose evaluate rejects still releases its hold",
     assert.deepEqual(detaches, [110]);
 });
 
+test("an isolated exec over CDP whose page navigates while it runs says so, and not what the debugger said", async () => {
+    const { evals, fails, runInCdpWorld } = await setup(117);
+    const p = runInCdpWorld(117, "doc-7", "r1", "1+1", {});
+    await flush();
+    assert.equal(evals.length, 1, "it had started");
+    globalThis.chrome.webNavigation.getFrame = async () => ({ documentId: "doc-8", frameId: 0 });
+    fails[0](new Error("Cannot find context with specified id"));
+    assert.equal((await p).error, "The exec stopped before it finished: the page navigated.");
+});
+
 // --- what releases a hold ---
 
 test("a cdpEval that returns early because the main world is not found releases its hold: the idle detach follows 20 s later, not before", async () => {

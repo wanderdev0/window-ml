@@ -8,12 +8,14 @@
 // answers for DECK_INPUT_HOLD_MS, and a press answers only the card it began on. Answers key on `task.seq`. No product
 // caller raises a task ask until the wiring PR.
 
+import { pauseValuesOf } from "../pause-values";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { focusMode, rev, sessionMap, notTaken } from "../store";
 import { ASK_ID } from "../../approval-key";
 import { decidedSteps, sendApproval, askKey, cursorTipPlain, CardDeck, DeckHead, Code } from "../ui-kit";
 import { ApprovalRow } from "./approval-row";
 import { VisibleText } from "../visible-text";
+import { WhyText } from "../policy-name";
 import { visibleControls } from "../../agent/security";
 import { services } from "../services";
 import { afterOwnAnimations } from "../after-animations";
@@ -265,7 +267,7 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
             <span class="task-ask-sub">
                 {at < 0 ? sub : <>{sub.slice(0, at)}<a href="#" class="task-ask-step-link" onClick={reveal}>{stepText}</a>{sub.slice(at + stepText.length)}</>}
             </span>
-            {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
+            {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><WhyText why={a.why} session={hash} /></span></div> : null}
             <FactList lines={askLines(a)} />
             <CellExcerpt key={a.id} a={a} hash={hash} />
             {open && left ? <span class="task-ask-left">{left}</span> : null}
@@ -292,7 +294,8 @@ function CellExcerpt({ a, hash }: { a: HeldTaskAsk; hash: string }) {
     const ex = taskAskExcerpt(code, a.site, whole);
     if (!ex) return null;
     // The WHOLE cell is highlighted and each kept row cut to its window (`slice`), so the excerpt is coloured as the cell is.
-    const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol };
+    // The card's facts stand above this excerpt.
+    const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol, values: pauseValuesOf(a.values), factsAt: "above" as const };
     return (
         <div class="task-ask-excerpt">
             <Code text={code!} visible="prose" lang="python" slice={whole ? undefined : { first: ex.first, cuts: ex.cuts }} pause={mark} />
