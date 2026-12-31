@@ -602,7 +602,8 @@ export function cellEnded(cell: CodeCell, done: boolean): string {
 export function detachTask(runId: string, spec: TaskSpec): string {
     let mine = tasks.get(runId);
     if (!mine) tasks.set(runId, (mine = new Map()));
-    // Six hex digits can repeat, and a taken id would put this task in the other's place.
+    // Six hex digits can repeat, and a taken id would put this task in the other's place. Only the rows in memory are
+    // checked: a stored row not read back yet can hold the same id, and `mergeStored` then keeps this task and drops that row.
     let id: string;
     do id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`; while (mine.has(id));
     const { what, onAsk, cell, ...rest } = spec;
