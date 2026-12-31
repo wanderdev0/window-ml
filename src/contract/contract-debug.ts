@@ -330,6 +330,11 @@ export interface StepAsk {
      *  cell, by the sidebar's step card and the chat page (one shared component); the phone app ignores it for now, though the
      *  event crosses the hub with it. */
     site?: AskSite;
+    /** What the cell's sandbox reported, at the call, of the variables the call's arguments use: masked, then cut, by the
+     *  worker, at most six, only beside a `site`, and never in a run privacy mode covers. DISPLAY ONLY, and the cell's own
+     *  claim: `facts` is what is approved. Never in anything the model reads. Drawn after the call's last line while the
+     *  ask waits; the Markdown export labels them "values the code reported at the call, not shown to the model". */
+    values?: { name: string; text: string }[];
 }
 
 /** ONE step of an agent run: a thought, or a tool call together with its result. One event, not three -- the

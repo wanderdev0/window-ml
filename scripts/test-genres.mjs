@@ -253,7 +253,7 @@ const GENRES = {
     // Detached tasks (docs/spec/ASYNC_CALLS.md, docs/dev/async-calls.md): a detached call's result as the run reads and
     // shows it, a finished task starting the run's next turn, and a session's task counts on its index row.
     task: {
-        about: "detached tasks: the result the run reads, a finished task starting a turn, the counts on a session's row, an isolated exec's lease, a detached cell's asks",
+        about: "detached tasks: the result the run reads, a finished task starting a turn, the counts on a session's row, an isolated exec's lease, a detached cell's asks, and where and with what values a cell paused",
         files: [
             "ask-by.test.mjs",
             "exec-expect-note.test.mjs",
@@ -265,6 +265,10 @@ const GENRES = {
             "ml-tasks-readonly.test.mjs",
             "ml-tasks-wire.test.mjs",
             "ml-view-wire.test.mjs",
+            "pause-site-cell.test.mjs",
+            "pause-site-export.test.mjs",
+            "pause-site.test.mjs",
+            "pause-values.test.mjs", "pause-values-kept.test.mjs",
             "set-approval-between-turns.test.mjs",
             "sign-in-docs.test.mjs",
             "task-ask-card-lines.test.mjs",
