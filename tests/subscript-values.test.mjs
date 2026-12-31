@@ -82,3 +82,14 @@ test("the values are as they are when the call is made, not as its arguments rea
 await ml.sh.run([str(a[0]), a.reverse()])
 await ml.sh.run([str(a[0]), a.clear()])`), [{ "a[0]": "2" }, { a: "[]" }]);
 });
+
+test("the dicts of one call's subscripts are walked for 10,000 entries in all: past that a subscript gives nothing", { skip }, async () => {
+    // The last key of d is its 6,000th entry: one walk to it leaves 4,000, so a second dict of 6,000 is not walked, and one of 3 is.
+    assert.deepEqual(await kept(`d = {k: k for k in range(6000)}
+e, s = dict(d), {"a": 1, "b": 2, "c": 3}
+await ml.sh.run([d[5999], e[5999], s["c"]])
+await ml.sh.run([d[0], e[5999]])`), [
+        { "d[5999]": "5999", 's["c"]': "3", e: '{0: 0, 1: 1, 2: 2, … 5997 more}' },
+        { "d[0]": "0", "e[5999]": "5999" },
+    ]);
+});

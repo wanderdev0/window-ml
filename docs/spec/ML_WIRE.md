@@ -129,8 +129,9 @@ key of at most 40 characters; the pair's name is the subscript exactly as the co
 keeps one only when the call's arguments spell it in its own copy. A container is exactly a `list`, `tuple` or `dict` and an
 index exactly an `int` or a `str` (no `bool`, no subclass), so no `__getitem__`, `__missing__`, `__index__`, `__hash__` or `__eq__`
 of the cell's runs. A list or tuple is read by position after a range check. A dict is walked for the first key of the
-index's own type that equals it, never looked up, since a lookup would compare the cell's own keys; one of more than 10,000
-entries gives nothing. A key that Python finds by equality across types (`d[1]` on a key `True` or `1.0`) gives nothing here,
+index's own type that equals it, never looked up, since a lookup would compare the cell's own keys. All the subscripts of one
+call share 10,000 entries of walking; a dict longer than what is left of them gives nothing. Names are read from the frame's names as
+plain text keys, and a namespace of any other kind gives no values. A key that Python finds by equality across types (`d[1]` on a key `True` or `1.0`) gives nothing here,
 since only a key of the index's exact type is matched. A missing key, a place out of range or any other index gives nothing for the subscript, and the names
 still show. The values are as they are when the call is made, after its arguments ran, not as the call received them: `f(a[i], a.clear())`
 gives nothing for `a[i]`. A debugger evaluates any expression it is asked to (VS Code, IntelliJ); here only lookups that run

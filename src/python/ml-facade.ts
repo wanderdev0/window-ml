@@ -169,8 +169,8 @@ def _ml_make(_send, _codec):
     # What a name holds, or the element \`steps\` leads to, or _MISS. As it is NOW: the call may have changed it since its
     # arguments were read. A container is exactly a list, tuple or dict and an index exactly an int or a str, so no
     # __getitem__, __missing__, __index__, __hash__ or __eq__ of the cell's runs. A dict is walked, never looked up: a lookup
-    # would compare a stored key of the cell's own type.
-    def _held(name, steps, near, far):
+    # would compare a stored key of the cell's own type. \`left\` holds the entries the call may still walk, for all its subscripts.
+    def _held(name, steps, near, far, left):
         def get(n):
             ns = near if n in near else far
             return ns[n] if n in ns else _MISS
@@ -181,8 +181,9 @@ def _ml_make(_send, _codec):
             if t is list or t is tuple:
                 if type(k) is not int or not -len(v) <= k < len(v): return _MISS
                 v = v[k]
-            elif t is dict and len(v) <= _DICT_MAX and (type(k) is int or type(k) is str):
+            elif t is dict and len(v) <= left[0] and (type(k) is int or type(k) is str):
                 for a, b in v.items():
+                    left[0] -= 1
                     if type(a) is type(k) and a == k: break
                 else: return _MISS
                 v = b
@@ -195,7 +196,7 @@ def _ml_make(_send, _codec):
         return {k: v for k, v in ns.items() if type(k) is str}
 
     def _values(src, near, far):
-        out, seen, inside = [], {"ml"}, set()
+        out, seen, inside, left = [], {"ml"}, set(), [_DICT_MAX]
         if _words is None: return out
         near, far = _plain(near), _plain(far)
         if near is None or far is None: return out
@@ -206,7 +207,7 @@ def _ml_make(_send, _codec):
                 # Names and texts are cut by UTF-16 units, as the worker counts.
                 if whole in seen or len(out) == _NAMES or len(_u16(whole)) > 128: continue
                 seen.add(whole)
-                v = _held(name, part, near, far)
+                v = _held(name, part, near, far, left)
                 if v is _MISS or any(type(v) is t for t in _SKIP): continue
                 out.append({"name": whole, "text": _u16(_text(v))[:_SENT * 2].decode("utf-16-le", "ignore")})
                 if part: inside.add(name)
