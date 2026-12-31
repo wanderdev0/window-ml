@@ -65,6 +65,12 @@ test("one nobody awaited prints that it was not awaited, as in an approved exec"
     assert.equal(JSON.stringify((await run(`const v = ml.view.compile("t", "${H}"); return { v }`)).value), JSON.stringify({ v: ISO_REFUSED.viewAwait }));
 });
 
+test("one nobody awaited is written inside the script too, and only its own answer is let through", async () => {
+    const got = await run(`const v = ml.view.compile("t", "${H}"); return [JSON.stringify(v), JSON.stringify([v])]`);
+    assert.equal(JSON.stringify(got.value), JSON.stringify([JSON.stringify(ISO_REFUSED.viewAwait), JSON.stringify([ISO_REFUSED.viewAwait])]));
+    await assert.rejects(run(`const v = ml.view.compile("t", "${H}"); return { v, toJSON: () => 1 }`), /its own toJSON/);
+});
+
 // --- one reader of the calling forms for both routes ---
 
 test("the reader of the calling forms uses nothing outside itself: its source runs alone in a bare world and answers the same", () => {

@@ -362,8 +362,8 @@ export class Evaluator {
             if (x === LEAVE) { const left = stack.pop() as object; onPath.delete(left); answersItself.delete(left); continue; }
             if (typeof x === "string") { chars += x.length; continue; }
             if (x === null || typeof x !== "object" || isTable(x)) continue;
-            const coll = !(Array.isArray(x) || isWritableTarget(x)) && (isSet(x) || isMap(x));
-            if (!(Array.isArray(x) || isWritableTarget(x)) && !coll) {
+            const plain = Array.isArray(x) || isWritableTarget(x), coll = !plain && (isSet(x) || isMap(x));
+            if (!plain && !coll) {
                 // A String object (a pointer's text) is its characters; anything else is one part, read no further.
                 if (isStringObject(x)) { chars += String.prototype.valueOf.call(x).length; continue; }
                 const items = elements ? typedLength(x) : 0;
@@ -380,7 +380,8 @@ export class Evaluator {
             }
             // A toJSON the SCRIPT wrote (an arrow on an object or an array it built) is called by JSON.stringify, inside
             // the dialect or in the caller's serialisation of the result, and what it returns is never walked.
-            if ((!coll || serialises) && typeof Object.getOwnPropertyDescriptor(x, "toJSON")?.value === "function")
+            // On any other kind of object only the page, or this realm's own code, can have put one: charged by its text (`writesUnread`).
+            if (plain && typeof Object.getOwnPropertyDescriptor(x, "toJSON")?.value === "function")
                 throw new NotInDialect("a value with its own toJSON, which a serialisation would call: it needs approval");
             onPath.add(x);
             const answers = serialises && "toJSON" in x;
@@ -411,7 +412,7 @@ export class Evaluator {
         if (chars > MAX_EXPANDED_CHARS) throw new ResourceStop("expanded-chars");
         return { parts, named, chars };
     }
-    /** The last walk met what only the page's own code can answer, a `toJSON` it inherits or a getter: what that code hands
+    /** The last walk met what only the page's own code can answer, a `toJSON` no script wrote or a getter: what that code hands
      *  over is written too, and no walk can see it first. So the text is charged once it is written ({@link wrote}). */
     private writesUnread = false;
     /** A walk met a cycle since the last `JSON.stringify` call: that call is given {@link asIs}, see `jsonText` (print.ts). */

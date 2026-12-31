@@ -305,15 +305,21 @@ test("what the page's own code hands over to be written is charged once it is wr
     }
 });
 
-test("an own toJSON asks on every kind of object, and a returned value is judged by all its own names", async () => {
-    let past = [1]; for (let i = 0; i < 40; i++) past = [past, past];
-    for (const v of [new Set(), new Map(), new Uint8Array(2), new Held(1), {}]) {
-        v.toJSON = () => past;
-        for (const js of [...WRITES.map((op) => `${op}; return 1;`), "return v;"]) {
-            const { error } = await spendOn(v, js);
-            assert.ok(error instanceof NotInDialect, `${js} on ${Object.prototype.toString.call(v)}: ${error}`);
-        }
+test("an own toJSON asks where a script can write one; on another kind of object its text is charged", async () => {
+    const text = "x".repeat(KIND_N * 8);
+    for (const make of [() => ({}), () => [], () => Object.create(null)]) for (const js of [...WRITES.map((op) => `${op}; return 1;`), "return v;"]) {
+        const { error } = await spendOn(Object.assign(make(), { toJSON: () => 1 }), js);
+        assert.ok(error instanceof NotInDialect, `${js}: ${error}`);
     }
+    for (const make of [() => new Set(), () => new Map(), () => new Uint8Array(2), () => new Held(1)]) for (const op of WRITES) {
+        const { steps, error } = await chargeOn(op, Object.assign(make(), { toJSON: () => text }));
+        assert.equal(error, null, String(error));
+        assert.ok(steps >= text.length / 64, `${op}: ${steps}`);
+    }
+});
+
+test("a returned value is judged by all its own names", async () => {
+    let past = [1]; for (let i = 0; i < 40; i++) past = [past, past];
     assert.equal((await spendOn(Object.assign(new Uint8Array(4), { past }), "return v;")).error?.constructor.name, "ResourceStop");
 });
 
