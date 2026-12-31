@@ -41,7 +41,7 @@ export const gallery: GalleryEntry[] = [{
                 ...(c.settled ? { result: "3", toolMs: 40, approval: "user" } : { pending: true, awaitingApproval: true }),
             } as unknown as AgentStep;
             render(null, el);
-            sessionMap.set(KEY, { hash: KEY, kind: "agent", status: c.settled ? "ok" : "running", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {} as never, turns: [], steps: [st] });
+            sessionMap.set(KEY, { hash: KEY, kind: "agent", status: c.settled ? "ok" : "pending", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {} as never, turns: [], steps: [st] });
             render(<ToolStep st={st} hash={KEY} />, el);
         };
         draw(props);
