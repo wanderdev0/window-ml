@@ -780,6 +780,13 @@ flags moved the failure to `NameError: pa`. Measured in Node, loading it at star
 (3.1 s → 4.7 s); the pre-warm absorbs most of that, and pandas behaves the same in every run (its `str` columns
 are pyarrow-backed from the first).
 
+The start-up packages load one `loadPackage` call each, dependencies first (`loadInOrder`, python-env.ts), under a hash
+seed drawn at each start (`drawHashSeed`). One call for the whole set installs them at the same time, and where each
+library lands in memory then differs from start to start; a saved image needs the same layout twice
+(docs/spec/PYTHON_SNAPSHOT.md, Conditions 9 and 10). Load a package anywhere before the lockdown through `loadInOrder`. A
+wheel that fails is reported by Pyodide and the rest still load, as before; a missing dependency is tried again by each
+package that needs it.
+
 `PyPackage.prepare` runs once, before the lockdown, right after the start-up packages load (`PY_STARTUP_PREPARE`, in
 `getPyodide`, then `lockdownReadonly`). pyarrow needs it: its `unix_timezones` dependency does `import js` at import time, and a locked-down
 run has no `js` — while its prelude's `import pandas` imports pyarrow. Importing it first, where `js` exists, puts

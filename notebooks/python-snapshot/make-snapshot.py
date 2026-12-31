@@ -355,6 +355,51 @@ print(pd.DataFrame(rows).to_string(index=False))
 """)
 
 md("""
+### Seeds: one layout per random seed, and what slice 1's start costs
+
+Slice 1 of the spec. The start-up set booted under three random non-zero seeds with one package per call (`seq`), and as
+it was before slice 1 (`today`: one call, random seed). Taken in turn, every second round in the opposite order. A layout
+here is the function table's length, the heap's size, every library with its bases, and the address of `__main__`'s dict.
+Times are min / median / max in ms; `start` is boot + load + lockdown.
+""")
+
+code("""
+SD = pinned("seeds")
+lay = lambda o: json.dumps(o["layout"], sort_keys=True)
+rows = []
+def seed_row(name, runs):
+    o = [r["out"] for r in runs]
+    rows.append({"variant": name, "boots": len(o), "distinct layouts": len({lay(x) for x in o}), "load ms": mm([x["t"]["load"] for x in o]),
+                 "start ms": mm([x["t"]["boot"] + x["t"]["load"] + x["t"]["lockdown"] for x in o])})
+for v in dict.fromkeys(r["variant"] for r in SD["runs"]):
+    seed_row(v, [r for r in SD["runs"] if r["variant"] == v])
+for parity, order in ((0, "first order"), (1, "opposite order")):
+    seed_row(f"today, {order}", [r for r in SD["runs"] if r["variant"] == "today" and r["round"] % 2 == parity])
+    seed_row(f"seq, {order}", [r for r in SD["runs"] if r["variant"] != "today" and r["round"] % 2 == parity])
+print(pd.DataFrame(rows).to_string(index=False))
+print("load average when it started:", SD["machine"]["load1"])
+""")
+
+md("""
+### Restart: an image restored in another launch of the browser
+
+Each image is made under its own random seed, written to IndexedDB, the browser closed, and restored in a new worker of
+a second launch on the same profile. The last row is the control: the restoring boot used another seed.
+""")
+
+code("""
+RS = pinned("restart")
+rows = []
+for r in RS["runs"]:
+    t = r["out"]["t"]
+    rows.append({"kind": r["kind"], "stage": r["stage"], "verdict": r["verdict"][:60], "gzip MB": round(r["bytes"] / 1e6, 1) if r.get("bytes") else None,
+                 "take ms (copy + gzip)": round(r["make"]["t"]["copy"] + r["make"]["t"]["gzip"]) if r.get("make") else None,
+                 "restore ms over a boot": round(t["decompress"] + t["overwrite"] + t["check"]) if "overwrite" in t else None})
+print(pd.DataFrame(rows).to_string(index=False))
+print("same extension id in both launches:", RS["idFirst"] == RS["idSecond"])
+""")
+
+md("""
 ### Feasibility: make, then restore twice
 
 Per stage, one image taken and restored in two fresh workers, no lockdown and no `/files` (the Node driver's conditions);
