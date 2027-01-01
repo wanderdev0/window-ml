@@ -88,8 +88,8 @@ export const STDLIB_STEPS = {
 /**
  * Python that defines `_ml_members(_restricted, restricted, admitted)`, called in `dialectSetup` after the stdlib
  * manifest's names are registered: it admits each name of {@link STDLIB_MEMBERS} beside them and gives each function its
- * check. A check reads exact built-in types only, so nothing of an object's own class runs in it; numpy's and pandas'
- * own values pass without a charge, as the built-in methods take them.
+ * check. A check reads exact built-in types only, so nothing of an object's own class runs in it; an array, a
+ * Series and the like are charged by their number of items.
  */
 export const MEMBERS_SETUP = /* python */ `
 def _ml_members(_restricted, restricted, _admitted):

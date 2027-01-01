@@ -370,7 +370,8 @@ worker drives with `autoApprovePython` on:
      CPython 3.14 parses 100,000 levels and raises RecursionError when its stack runs out; here the stack is smaller and
      ends the interpreter instead, so an inside cell gets the RecursionError at 1,000. The words "maximum recursion depth
      exceeded" are ours, since 3.14 says "Stack overflow". An approved cell has no such bound ("how deep a value may nest",
-     below). Hooks (`object_hook=`, `default=`, `cls=`, `parse_*=`) ask. What `json.loads` makes is the cell's own.
+     below). Hooks (`object_hook=`, `default=`, `cls=`, `parse_*=`) ask. What `json.loads` makes is the
+     cell's own. It takes a `str` or `bytes`, and `bytes` are charged by their length in bytes, before they are decoded.
    - **A generator expression** handed to `Counter`, `deque`, `OrderedDict`, `math.fsum` or `math.prod` is made into a list
      first, as for `sum` and `list`: under the function's own name, through its module, or under an alias this cell's own
      imports give either. An alias an earlier cell imported asks, and a function of the cell's own that is named `Counter`
@@ -381,8 +382,11 @@ worker drives with `autoApprovePython` on:
      own asks at an item read of any, and a refused cell's added keys are taken out again.
    - **Counter** compares, adds and subtracts as Python code under the gate, so the result is the cell's own.
      `Counter.elements()` and `del c[k]` ask.
+   - **What `+`, `*` and `|` make of the other three is read and not written**: a write to the result asks, and `|` with an
+     `OrderedDict` asks at once. `copy()`, then `extend` or `update`, gives one the cell may write.
    - **Not charged:** reading an item in the middle of a long deque, hashing a key whose hash is not kept (a long whole
-     number, a tuple of many items), and comparing keys that share a hash. The 15 s watchdog is their bound.
+     number, a tuple of many items), comparing keys that share a hash, and the operators, as on the built-in types. The
+     memory cap and the 15 s watchdog are their bound.
 
    **The fork's `load_manifests` admits reading each standard-library name but registers no call**, so `decimal.Decimal`,
    `io.StringIO` or `csv.reader` was refused inside although `manifest-stdlib.json` lists it. `_ml_stdlib` registers

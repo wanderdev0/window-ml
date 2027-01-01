@@ -336,6 +336,17 @@ test("collections: one the cell made is its own, in a later cell too; any other 
     for (const k of ["a", "missing"]) assert.ok((await after([make, false], `v = x['d']['${k}']`)).refused.includes("item access on collections.defaultdict"));
 });
 
+test("collections: what an operator makes of a deque, a defaultdict or an OrderedDict is read and not written, and copy() gives one that is", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const make = `${FROM}q, d, o, c = deque([1]), defaultdict(int, a=1), OrderedDict(a=1), Counter('a')\n`;
+    for (const op of ["q + q", "q * 2", "d | d", "d | {'b': 1}", "{'b': 1} | d"]) {
+        await same(`${make}v = ${op}`);
+        await asks(`${make}v = ${op}\n${op.startsWith("q") ? "v.append(1)" : "v['z'] = 1"}`, "the cell does not own");
+    }
+    for (const op of ["o | o", "o | {'b': 1}", "{'b': 1} | o"]) await asks(`${make}v = ${op}`, "item assignment to a value the cell does not own");
+    for (const code of ["v = q.copy()\nv.extend(q)", "v = d.copy()\nv.update(d)\nv['z'] = 1", "v = o.copy()\nv.update(o)\nv['z'] = 1", "v = c + c\nv['z'] = 1", "q += [2]\nq *= 2\no |= {'b': 1}\nd |= {'b': 1}\ndel q[0], o['a'], d['a']\nv = (q, o, d)"]) await same(make + code);
+});
+
 test("collections: UPGRADE: one an older setup left in a run is read, and a write to it asks", T, async (t) => {
     if (skip) return t.skip(skip);
     // Made as the code before these tables left it: by plain Python, straight in the run's namespace.
