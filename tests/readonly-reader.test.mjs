@@ -359,7 +359,7 @@ test("a declared function is called before, after and inside its declaration, as
         "function f(n) { return n + 1 } return f(1)", "return f(1); function f(n) { return n + 1 }", "const r = f(2); const k = 1; function f(n) { return n * 2 } return r",
         "function fact(n) { return n < 2 ? 1 : n * fact(n - 1) } return fact(6)", "function even(n) { return n === 0 ? true : odd(n - 1) } function odd(n) { return n === 0 ? false : even(n - 1) } return [even(4), odd(4)]",
         "function f() { return 1 } function f() { return 2 } return f()", "const a = f(); function f() { return 1 } const b = f(); function f() { return 2 } return [a, b]",
-        "function f() { return 1 } f = () => 2; return f()", "function f() { f = 3; return 1 } const a = f(); return [a, f]", "var f = 1; function f() { return 2 } return f", "function f() { return 2 } var f = 1; return f",
+        "function f() { return 1 } f = () => 2; return f()", "function f() { f = 3; return 1 } const a = f(); return [a, f]", "var f = 1; function f() { return 2 } return f", "function f() { return 2 } var f = 1; return f", "const r = f(); var f = 1; function f() { return 2 } return [r, f]",
         "function outer(f) { return typeof f; function f() {} } return outer(1)", "function outer(n) { return inner(n); function inner(m) { return m + n } } return outer(2)", "const g = () => { return h(); function h() { return 5 } }; return g()",
         "const k = 3; function f() { return k } return f()", "const g = () => { const a = 1; function f() { return a } return f() }; return g()", "function f() { const k = 2; return k } const k = 1; return f() + k", "function f(k) { return k } const k = 1; return f(4) + k",
         "return [3, 1, 2].map(f); function f(x) { return x * 2 }", "function f(a, b) { return [a, b] } return f(1)", "function f() {} return typeof f() + typeof f", "async function f(x) { return x + 1 } return await f(7)",
@@ -371,7 +371,8 @@ test("a declared function is called before, after and inside its declaration, as
 
 test("a declared function that runs before a name outside it exists asks, and never reads the environment's or an earlier exec's of that spelling", async () => {
     const early = ["f(); const a = 1; function f() { return a }", "const r = f(); const a = 1; function f() { return a } return r", "const r = f(); const Math = 1; return typeof r; function f() { return Math }", "const a = 1; function f() { return b } const r = f(); const b = 2; return r",
-        "f(); let a = 1; function f() { a = 2 } return a", "return g(); function g() { const r = h(); const b = 1; return r; function h() { return b } }", "const r = f(); const JSON = 2; function f() { const g = () => JSON; return g() } return r"];
+        "f(); let a = 1; function f() { a = 2 } return a", "return g(); function g() { const r = h(); const b = 1; return r; function h() { return b } }", "const r = f(); const JSON = 2; function f() { const g = () => JSON; return g() } return r",
+        "let k = 1; const h = () => { const r = f(); let k = 2; function f() { return g(); function g() { return k } } return r }; return h()"];
     for (const src of early) await asksFor(src, /^'\w+' is used before its declaration$/);
     await agree(early, 0);
     await assert.rejects(over("const r = f(); const rows = 1; function f() { return rows } return r", ["rows", 7]), (e) => e instanceof NotInDialect && /used before its declaration/.test(e.message));
