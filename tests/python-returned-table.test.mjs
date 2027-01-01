@@ -3,7 +3,7 @@
 // wrapper's own variables back through a copy of the worker's reader, so it cannot see a table the worker leaves out.
 
 import { test, before, after } from "node:test";
-import assert from "node:assert";
+import assert from "node:assert/strict";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
@@ -191,6 +191,7 @@ test("a whole stored before indexes were kept still reads, with the columns it h
 
 for (const [name, code, columns, first, last] of [
     ["a totals row added to numbered rows", "d = pd.DataFrame({'n': range(300)})\nd.loc['Total'] = d.sum()\nd", ["index", "n"], ["0", 0], ["Total", 44850]],
+    ["a totals row added to dated rows", "d = pd.DataFrame({'n': range(300)}, index=pd.date_range('2020-01-01', periods=300))\nd.loc['Total'] = d.sum()\nd", ["index", "n"], ["2020-01-01 00:00:00", 0], ["Total", 44850]],
     ["a pivot table's margins under number keys", "pd.DataFrame({'k': range(300), 'c': ['x'] * 300, 'v': [1] * 300}).pivot_table(index='k', columns='c', values='v', aggfunc='sum', margins=True)", ["k", "x", "All"], ["0", 1, 1], ["All", 300, 300]],
 ]) {
     test(`labels of more than one kind are text, and the frame is stored whole: ${name}`, T, async () => {
