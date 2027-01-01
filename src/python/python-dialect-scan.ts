@@ -322,17 +322,24 @@ def _ml_scans(_restricted, restricted, _kinds):
         for _n, _f in _names.items():
             _restricted.allow_call(getattr(_t, _n), False, _f)
     _load, _frame = opcode.opmap["LOAD_ATTR"], sys._getframe
-    def _called(_names):
+    def _called(_names, _writes):
         def _rule(obj, name):
             # Whether the cell's own code is at the read a direct call makes: LOAD_ATTR in its method form.
             if name not in _names:
                 return False
             _f = _frame(1)
             _i, _b = _f.f_lasti, _f.f_code.co_code
-            return _b[_i] == _load and bool(_b[_i + 1] & 1)
+            if _b[_i] != _load or not _b[_i + 1] & 1:
+                return False
+            # A method that writes its value asks when the cell does not own the value.
+            if name in _writes:
+                if not _restricted.owned(obj):
+                    raise restricted.NotInDialect("not in dialect: a method that writes a value the cell does not own: " + repr(name) + " of " + type(obj).__name__)
+                _restricted.write_barrier(obj)
+            return True
         return _rule
     for _t, _names in _checks.items():
-        _restricted.allow_dynamic(_t, _called(frozenset(_names)))
+        _restricted.allow_dynamic(_t, _called(frozenset(_names), frozenset(restricted.MUTATORS.get(_t, ()))))
     _every = frozenset(_n for _names in _checks.values() for _n in _names)
     # The names off the lists now, and those off them for good: a library's function that reads one is called by any cell.
     _off, _always = [frozenset()], set()
