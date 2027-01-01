@@ -396,6 +396,7 @@ const GENRES = {
             "readonly-current.test.mjs",
             "readonly-dates.test.mjs",
             "readonly-exec.test.mjs",
+            "readonly-fields.test.mjs",
             "readonly-globals.test.mjs",
             "readonly-idioms.test.mjs",
             "readonly-jsonpath.test.mjs",

@@ -247,11 +247,12 @@ are enforced.
 page's view, and `ml` (a facade, below). Nothing else is reachable by name: an unknown identifier is `Denied`.
 
 **Reads.** Every property read goes through `guardKey`: `DENIED_PROPS` (`constructor`, `__proto__`, `prototype`,
-`ownerDocument`, `defaultView`, `contentWindow`, `location`, `cookie`, `window`, the CSS-object hops back to a
-document, …) throws, whether the key is static or computed at run time. A method read as a value becomes
-`METHOD_REF`, an inert stand-in that is truthy and typed `function`, so `el.closest && el.closest('x')` works, but
-calling it throws, so a method can never be carried past the call gate. A live DOM collection read as a property
-becomes a real array; a DOMTokenList (`classList`) does not (below, "A token list keeps its kind").
+`ownerDocument`, `defaultView`, `contentWindow`, `location`, `cookie`, `window`, the CSS-object hops back to a document,
+…) throws, whether the key is static or computed at run time. A symbol as a computed key asks, in a read, a write and a
+change alike. A method read as a value becomes `METHOD_REF`, an inert stand-in that is truthy and typed `function`, so
+`el.closest && el.closest('x')` works, but calling it throws, so a method can never be carried past the call gate. A
+live DOM collection read as a property becomes a real array; a DOMTokenList (`classList`) does not (below, "A token list
+keeps its kind").
 
 **Calls.** A call runs only if one of these holds:
 
@@ -382,6 +383,12 @@ its target meets the same rule as `o[k] = v` (owned, a plain object or array, no
 did not: the method gate is scoped by RECEIVER (`Object`), never looked at the target, and an auto-approved survey could
 assign into `document.body` (`innerHTML`) or into the host's own `Math`, `JSON` and `Array`, which outlive the survey
 and which every later guard calls. Found by the red-team pass on the policy realm.
+
+**What a name on the script's own object holds.** A written field and `Object.assign` follow one rule: a key the dialect
+withholds asks, and a page's function arrives as a reference the script cannot call. A call that builds an object from
+data gives it each name as a plain field: the prototype is not changed, a symbol name asks, and a page's function arrives
+as a reference the script cannot call. A call that builds a list keeps its items as they are, and the script reads a
+page's function among them as that same reference (`tests/readonly-fields.test.mjs`).
 
 **What a call writes besides a container.** Two values change by being USED, so the same rule covers them: a script that
 was not asked about uses only its own. A regex with the `g` or `y` flag keeps its place in `lastIndex`: as the receiver

@@ -288,13 +288,9 @@ test("once a comparator or a grouping function has answered, a later callback ma
     }
 });
 
-test("a grouping function's symbol stays a symbol, and once the call has ended a conversion is an ordinary one", async () => {
+test("a grouping function that answers a symbol asks, and once the call has ended a conversion is an ordinary one", async () => {
     // The dialect has no `Symbol`, so the key is one the script is given.
-    const key = Symbol("k");
-    for (const realm of REALMS) {
-        const groups = await withPage("return Object.groupBy([1, 2], () => p)", key, realm);
-        assert.deepEqual([Object.keys(groups), Object.getOwnPropertySymbols(groups), groups[key]], [[], [key], [1, 2]]);
-    }
+    for (const realm of REALMS) await assert.rejects(withPage("return Object.groupBy([1, 2], () => p)", Symbol("k"), realm), (e) => e instanceof NotInDialect && /^Object\.groupBy with a symbol key/.test(e.message), realm);
     await same([
         "Object.groupBy([1], () => 'k'); const o = { valueOf: () => ({}), toString: () => '7' }; return [+o, `${o}`, o + 1, [2, 1].map((x) => x)]",
         "Object.groupBy([1], () => ({ toString: () => 'k' })); return Object.entries({ a: 1 }).map(([k]) => ({ k }))",
