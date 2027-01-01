@@ -1158,8 +1158,9 @@ can write, in either realm, on an object or array it built: the expansion walk r
 carrying one, whoever wrote it, since what it returns would be serialised unwalked), `Symbol.iterator` in a spread or
 `for…of` over a page iterable, and a redefined prototype method, which is every built-in call. Accepted, as above: it is the page's
 world and the page leg holds nothing of the run's. A conversion is not among them: what a host call or an operator would
-convert is judged first, so a page object's `valueOf`, `toString` and `Symbol.toPrimitive` do not run (`converts`, below),
-and the collection constructors, `Array.from` and `Object.fromEntries` take no iterator from a page. `tests/readonly-soundness.test.mjs` pins that a getter runs and that
+convert is judged first, so a page object's `valueOf`, `toString` and `Symbol.toPrimitive` do not run (`converts`, below). A method the script calls by name on a page's value
+(`o.toString()`, `o.join(',')`) is a call, not a conversion, and is the page's if the page redefined it.
+The collection constructors, `Array.from` and `Object.fromEntries` take no iterator from a page. `tests/readonly-soundness.test.mjs` pins that a getter runs and that
 the page realm has no `ml.current`. The worker realm reads only copies of data (`ml.current`, deep-copied; pointer values,
 strings and tables), and the expansion walk added here reads members as data, never running a getter. Network: none.
 In Chromium 151 a survey that reads computed style (background images, fonts, a `::before` URL), geometry (`offsetHeight`,
@@ -1293,7 +1294,8 @@ unsafely" — new tests prove the new surface keeps that.
   internal slot (`policy.ts`: `isStringObject`, `isRegExpObject`, `drainIterator`); the internal slots are realm-agnostic, so a foreign realm's real value still passes.
 - **`join` turns only data into text.** The host's `join` coerces each element by running its own `toString`/`valueOf`, so an
   array reaching `join`, `toString`, `+`, a template or a `sort` with no comparator (its default order is by `ToString`, and `sort(undefined)` is that sort) is checked first (`evaluator.ts` `joinsData`, before `expands`): a primitive or an
-  array of them passes; any other element (a page object, a script-built one with a `toString` arrow, a Date, a function) is
+  array of them passes, where each array at every level, but for the receiver of a method called by name, finds this realm's own `toString`, `join` and `valueOf` and no
+  `Symbol.toPrimitive` (`arrayConvertsByIntrinsics`, by descriptors up the prototypes), so an array or a class with a conversion of its own, and another realm's array, ask when they are converted; any other element (a page object, a script-built one with a `toString` arrow, a Date, a function) is
   `NotInDialect`, as is an object or function SEPARATOR (judged by `typeof`, before anything stringifies it), a getter or an inherited index (own data descriptors are read, never run). A Proxy array's traps are page
   code by design and are not made worse, here and in `Object.fromEntries`, which reads its pairs the same way.
 - **Whatever a host call or an operator CONVERTS is judged once, by provenance** (`evaluator.ts` `converts`). A host method converts an
@@ -1306,7 +1308,9 @@ unsafely" — new tests prove the new surface keeps that.
   String object receiver is called as its primitive); an array passes `joinsData`; a RegExp passes where a pattern is taken; an object the
   SCRIPT built (`owned`) passes only if its own `toString`/`valueOf`/`Symbol.toPrimitive` are arrows the script wrote and it has no own
   `Symbol.toStringTag` and only intrinsic prototypes (`convertsByIntrinsics`); anything else, a page's object included, is
-  `NotInDialect` naming the method or operator and never the value (the survey asks). Never decided by inspecting a page's object, since
+  `NotInDialect` naming the method or operator and never the value (the survey asks). Every value judged for a host call or an operator is held
+  until it ends (`judged`, `letGo`), so a script's arrow that the conversion runs and that writes into one of them is refused. `++` and `--`, a `sort` comparator's answer and the members of
+  `ml` that convert an argument (`ML_CONVERTS`) go through the same predicate. The keys of one `Object.fromEntries` are charged as they are read and share one `MAX_EXPANDED`. Never decided by inspecting a page's object, since
   inspection can itself run its traps. A function converts through its own `toString` too, so only an arrow the script wrote (or the inert method reference) passes; any other function is `NotInDialect` (a callback position is also `onlyOurFunctions`'s). **Every admitted method is in
   `CONVERTS` or `NO_CONVERSION`** (with a reason); `tests/readonly-convert.test.mjs` walks `METHODS_BY_KIND` and fails for a method in
   neither, so a method added to the whitelist is decided. An operand String object is still charged its length (`expands` runs on the original before it is unboxed). A page's `Date` or element used as an operand now asks (a `new Date` the script made

@@ -232,6 +232,9 @@ export const CONVERTS: Readonly<Record<string, Readonly<Record<string, Positions
     table: { col: "all", select: "all", records: "all", head: "all" },
 };
 
+/** The same for the members of `ml` itself, which is no receiver kind: a count, a pointer, a URL, a model's name, a selector. */
+export const ML_CONVERTS: Readonly<Record<string, Positions>> = { range: "all", dereference: [0], fetch: [0], capabilities: [0], queryAll: [0] };
+
 const NONE = "takes no argument";
 const DATA = "its arguments are values compared or stored as data, never converted";
 /** The admitted methods that convert NO argument, each with the reason. A method here that gains a converting position is a bug the
@@ -270,7 +273,8 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
 /** The argument indexes of `args` that `kind`'s method `key` converts to a primitive, or none. */
 export function convertingArgs(kind: string | null, key: string, count: number): number[] {
     if (kind === null) return [];
-    const at = CONVERTS[kind] !== undefined && Object.hasOwn(CONVERTS[kind], key) ? CONVERTS[kind][key] : undefined;
+    const table = kind === "ml" ? ML_CONVERTS : CONVERTS[kind];
+    const at = table !== undefined && Object.hasOwn(table, key) ? table[key] : undefined;
     if (at === undefined) return [];
     return at === "all" ? Array.from({ length: count }, (_, i) => i) : at.filter((i) => i < count);
 }
@@ -466,6 +470,27 @@ export function walksByIntrinsic(o: object): boolean {
         if (d !== undefined) return d.value === (Array.isArray(o) ? ARRAY_WALK : isMap(o) ? MAP_WALK : SET_WALK);
     }
     return false;
+}
+
+/** What the host looks up on an array to convert it to a primitive, with this realm's own answer for each. */
+const ARRAY_CONVERSION: readonly (readonly [PropertyKey, unknown])[] = [["toString", Array.prototype.toString], ["join", Array.prototype.join], ["valueOf", Object.prototype.valueOf], [Symbol.toPrimitive, undefined]];
+
+/** Does converting this array to text or a number call only this realm's own functions? Found by descriptors up the prototypes,
+ *  so no getter is run. An array or a class with a conversion of its own, and another realm's array, answer no. `protos`
+ *  remembers the answer for each prototype, for a caller that asks about many arrays at once. */
+export function arrayConvertsByIntrinsics(a: object, protos: Map<object | null, boolean>): boolean {
+    const proto = Object.getPrototypeOf(a) as object | null;
+    const from = (start: object | null): boolean => ARRAY_CONVERSION.every(([k, want]) => {
+        for (let at = start; at !== null; at = Object.getPrototypeOf(at)) {
+            const d = Object.getOwnPropertyDescriptor(at, k);
+            if (d !== undefined) return "value" in d && d.value === want;
+        }
+        return want === undefined;
+    });
+    if (ARRAY_CONVERSION.some(([k]) => Object.hasOwn(a, k))) return from(a);
+    let known = protos.get(proto);
+    if (known === undefined) protos.set(proto, known = from(proto));
+    return known;
 }
 
 const ITERATOR_NEXTS = [[], new Set(), new Map()].map((c) => Object.getPrototypeOf((c as Iterable<unknown>)[Symbol.iterator]()).next as (this: unknown) => IteratorResult<unknown>);

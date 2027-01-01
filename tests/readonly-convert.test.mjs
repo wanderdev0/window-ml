@@ -7,8 +7,8 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
-import { evalReadonly } from "../src/readonly-exec.ts";
-import { METHODS_BY_KIND, CONVERTS, NO_CONVERSION, SAFE_CONSTRUCTORS, CTOR_CONVERTS, CTOR_ITERABLES, NO_CTOR_CONVERSION } from "../src/readonly-exec/policy.ts";
+import { evalPolicy, evalReadonly } from "../src/readonly-exec.ts";
+import { METHODS_BY_KIND, CONVERTS, ML_CONVERTS, ROOT_CONVERTS, NO_CONVERSION, SAFE_CONSTRUCTORS, CTOR_CONVERTS, CTOR_ITERABLES, NO_CTOR_CONVERSION } from "../src/readonly-exec/policy.ts";
 
 const doc = () => new JSDOM("<!doctype html><body><p class=\"x\">hi</p></body>").window.document;
 const handed = (...vs) => { const q = [...vs]; return { models: async () => q.shift() }; };
@@ -131,6 +131,123 @@ test("a function a page handed back, stored in the script's own object, is not a
 test("a script's object with an own toStringTag or an accessor conversion is refused", async () => {
     await assert.rejects(run(`return "abc".slice({ [Symbol.toStringTag]: "x" })`), refused);
     // A getter is not in the dialect's object literals, so the accessor case cannot be written; a tag can only be a computed key.
+});
+
+// --- an array is converted by this realm's own functions, and nothing changes once judged ---
+
+/** An expression whose value is the receiver, for every kind in CONVERTS; null where a script here has no such receiver. */
+const RECEIVERS = {
+    string: "'abc'", array: "[1, 2, 3]", number: "(5)", date: "new Date(0)", Math: "Math", JSON: "JSON", NumberCtor: "Number", DateCtor: "Date",
+    element: "document.querySelector('p')", document: "document", tokenlist: "document.querySelector('p').classList", style: "getComputedStyle(document.querySelector('p'))",
+    collection: null, table: null,   // a DOM collection reaches a script as an array; a table is a pointer's or a cell's
+};
+/** Every converting call the tables in policy.ts name, as [the call up to its arguments, its converting positions]. */
+function convertingCalls() {
+    const at = (p) => p === "all" ? [0, 1, 2] : [...p], calls = [];
+    for (const [kind, t] of Object.entries(CONVERTS)) {
+        assert.ok(Object.hasOwn(RECEIVERS, kind), `${kind} needs a receiver here`);
+        if (RECEIVERS[kind] !== null) for (const [m, p] of Object.entries(t)) if (kind !== "element" || m !== "getElementsByName") /* an element has none */ calls.push([`${RECEIVERS[kind]}.${m}`, at(p)]);
+    }
+    for (const [name, p] of Object.entries(ROOT_CONVERTS)) if (name !== "getComputedStyle") calls.push([name, at(p)]);
+    for (const [name, p] of Object.entries(CTOR_CONVERTS)) calls.push([`new ${name}`, at(p)]);
+    for (const [name, p] of Object.entries(ML_CONVERTS)) if (name !== "queryAll" && name !== "fetch") calls.push([`ml.${name}`, at(p)]);
+    assert.ok(calls.length > 60, `only ${calls.length} converting calls`);
+    return calls;
+}
+const ml = (v) => ({ models: async () => v, range: (a) => [Number(a)], dereference: async (r) => String(r), capabilities: async (m) => String(m) });
+const handedTo = (js, v) => evalReadonly(`const o = await ml.models(); ${js}`, doc(), ml(v), undefined, {});
+
+test("an array with a conversion of its own is refused before it runs, in every converting position", async () => {
+    const own = (k, ran) => Object.defineProperty(["a"], k, { value() { ran.push(String(k)); return "z"; } });
+    const ofClass = (k, ran) => { class Page extends Array {} Object.defineProperty(Page.prototype, k, { value() { ran.push(String(k)); return "z"; } }); return Object.setPrototypeOf(["a"], Page.prototype); };
+    const getter = (k, ran) => Object.defineProperty(["a"], k, { get() { ran.push(String(k)); return undefined; } });
+    const calls = convertingCalls().flatMap(([call, at]) => at.map((i) => `${call}(${[...Array(i).fill("1"), "o"].join(", ")})`));
+    const js = [...calls, "`${o}`", "o + '!'", "'!' + o", "o < 1", "+o", "-o", "({})[o]", "Object.fromEntries([[o, 1]])", "Object.fromEntries([[[o], 1]])", "['z', o].sort()", "[o].join('')", "[[o]].toString()", "[o].map(String)", "[2, 1].sort(() => o)", "'a'.replace('a', () => o)"];
+    for (const k of ["toString", "join", "valueOf", Symbol.toPrimitive]) for (const make of [own, ofClass, getter]) for (const e of js) {
+        const ran = [];
+        await assert.rejects(handedTo(`return ${e}`, make(k, ran)), refused, `${String(k)}: ${e}`);
+        assert.deepEqual(ran, [], `${String(k)}: ${e}`);
+    }
+});
+
+test("another realm's array, and a script's own array with an arrow for its toString, ask when they are converted", async () => {
+    const realm = new JSDOM("", { runScripts: "outside-only" }).window;
+    await assert.rejects(handedTo("return `${o}`", realm.eval("['a']")), refused);
+    await assert.rejects(run("const a = ['a']; a.toString = () => 'z'; return `${a}`"), refused);
+});
+
+test("an array that nothing converts is read as before: joined by name, stored, or converted when its conversions are this realm's", async () => {
+    const ran = [], odd = Object.defineProperty(["a", "b"], "toString", { value() { ran.push("toString"); return "z"; } });
+    for (const [js, want] of [["return o.join(',')", "a,b"], ["return new Map([[o, 1]]).size", 1], ["return o.map(String)", ["a", "b"]], ["return o.length", 2]])
+        assert.deepEqual([(await handedTo(js, odd)).value].flat(), [want].flat(), js);
+    assert.deepEqual(ran, []);
+    class Page extends Array {}
+    for (const v of [["a", "b"], Object.setPrototypeOf(["a", "b"], Page.prototype)]) assert.equal((await handedTo("return `${o}` + [o] + o.join(',')", v)).value, "a,ba,ba,b");
+});
+
+test("what a host call or an operator converts cannot be changed by an arrow the conversion runs", async () => {
+    const two = convertingCalls().filter(([, at]) => at.length > 1).map(([call, at]) => `${call}(${[...Array(at[0]).fill("1"), "x", "k"].join(", ")})`);
+    const three = ["Math.max(0, x, k)", "Math.min(0, x, k)", "new Date(0, x, k)", "Date.UTC(0, x, k)", "''.concat('a', x, k)"];
+    const other = ["x + k", "x - k", "x < k", "Object.fromEntries([[x, 1], [k, 1]])"];
+    // k an array given the page's object, or a script's object given the page's function.
+    const CHANGES = { "k[0] = o": "['a']", "k.push(o)": "['a']", "k[0][0] = o": "[['a']]", "k.toString = o": "{ toString: () => 'k' }", "k.valueOf = o": "{ toString: () => 'k' }" };
+    let held = 0;
+    for (const [change, k] of Object.entries(CHANGES)) for (const e of [...two, ...three, ...other]) {
+        const ran = [], f = () => { ran.push("page"); return "z"; };
+        const o = change.startsWith("k.") && !change.includes("push") ? f : page(ran);
+        const js = `const k = ${k}; const x = { toString: () => { ${change}; return '1'; } }; return ${e}`;
+        await handedTo(js, o).catch((err) => { if (/while it is being converted/.test(err.message)) held++; });
+        assert.deepEqual(ran, [], `${change}: ${e}`);
+    }
+    assert.ok(held >= Object.keys(CHANGES).length * 15, `held ${held}`);
+    for (const e of ["`${k}`", "k + ''", "+k", "({})[k]", "[2, 1].sort(() => k)", "k++"]) {
+        const ran = [];
+        await assert.rejects(handedTo(`let k = { toString: () => { k.valueOf = o; return {}; }, valueOf: () => { k.toString = o; return {}; } }; return ${e}`, () => { ran.push("page"); return "z"; }), /while it is being converted/, e);
+        assert.deepEqual(ran, [], e);
+    }
+});
+
+test("a value is free to change again once it is converted, also when the conversion threw", async () => {
+    assert.deepEqual((await run("const k = ['a']; const x = { toString: () => 'x' }; const s = x + k; k.push('b'); k[0] = 'c'; return [s, k.join('')]")).value, ["xa", "cb"]);
+    assert.deepEqual((await run("const k = ['a']; const x = { toString: () => 'a'.nope() }; for (const f of [() => x + k, () => 'a'.concat(x, k), () => new Date(x, k), () => Math.max(x, k), () => Object.fromEntries([[x, 1], [k, 1]])]) { try { f(); } catch (e) { k.push('threw'); } } return k")).value, ["a", ...Array(5).fill("threw")]);
+});
+
+test("++ and -- refuse a page object before its valueOf runs, and count as JavaScript does otherwise", async () => {
+    for (const js of ["let n = o; n++; return n", "let n = o; --n; return n", "const b = { n: o }; b.n++; return b.n"]) {
+        const ran = [];
+        await assert.rejects(handedTo(js, page(ran)), refused, js);
+        assert.deepEqual(ran, [], js);
+    }
+    assert.deepEqual((await run("let a = '4'; const b = { n: 1 }; let c = a++; b.n--; let u = undefined; u++; return [a, b.n, c, String(u)]")).value, [5, 0, 4, "NaN"]);
+});
+
+test("the keys of Object.fromEntries are charged as they are read, under one bound for the call", async () => {
+    const pairs = (n, size) => `const k = ml.range(${size}).map(() => 'a'); return Object.fromEntries(ml.range(${n}).map(() => [k, 1]))`;
+    const list = { range: (n) => Array.from({ length: n }, (_, i) => i) };
+    const on = (js, stepBudget) => evalReadonly(js, null, list, undefined, { realm: "worker", stepBudget });
+    await assert.rejects(on(pairs(200, 50_000), undefined), (e) => e.name === "ResourceStop" && /5,000,000 parts/.test(e.message));
+    // A page's list whose reads are counted: the budget ends before the last key has been read.
+    let reads = 0;
+    const key = new Proxy(Array(10_000).fill("a"), { getOwnPropertyDescriptor: (t, k) => { reads++; return Reflect.getOwnPropertyDescriptor(t, k); } });
+    await assert.rejects(evalReadonly("return Object.fromEntries(await ml.models())", null, { models: async () => Array.from({ length: 400 }, () => [key, 1]) }, undefined, { realm: "worker", stepBudget: 1_000 }), (e) => e.name === "ResourceStop");
+    assert.ok(reads < 400_000, `${reads} reads`);
+});
+
+test("a collection read by its contents is bounded and charged before it is copied", async () => {
+    const walked = (v) => { class Page extends v.constructor { *[Symbol.iterator]() { yield 1; } } return { v: Object.setPrototypeOf(v, Page.prototype) }; };
+    const size = (v, stepBudget) => evalReadonly("const o = (await ml.models()).v; return Array.from(o).length", null, ml(walked(v)), undefined, { realm: "worker", stepBudget });
+    await assert.rejects(size(Array(1_000_001).fill(1)), (e) => e.name === "ResourceStop" && /over 1,000,000 elements/.test(e.message));
+    // 200,000 items are 1,562 steps to copy, and as many again for Array.from's argument and for the array it answers.
+    for (const v of [Array.from({ length: 200_000 }, (_, i) => i), new Set(Array.from({ length: 200_000 }, (_, i) => i))]) {
+        await assert.rejects(size(v, 4_000), (e) => e.name === "ResourceStop");
+        assert.equal((await size(v, 5_000)).value, 200_000);
+    }
+});
+
+test("a policy's null fact among the pairs of Object.fromEntries is a read of it", () => {
+    const judge = (pair) => evalPolicy("(c) => Object.keys(Object.fromEntries(c.list)).length === 1", { list: [pair] }, "allow");
+    assert.equal(judge(["a", 1]).decision, "allow");
+    assert.equal(judge(["a", 1, { x: null }]).unknown, "a fact that is null");
 });
 
 // --- a String object is its slot's primitive ---
