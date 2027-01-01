@@ -4064,6 +4064,27 @@ for (const [where, viewport, touch, prefs] of [
     });
 }
 
+test("an answer citing a value nested a thousand levels draws it with the answer after it, and again once the history is read back", async () => {
+    const { page, errors } = await open(DESKTOP, "#s=laptop%3A5e6f7a80");
+    await citeJson(page, NESTED, { value: "[".repeat(1000) + JSON.stringify("a\u200bb") + "]".repeat(1000) });
+    await page.evaluate(() => globalThis.__chatFake.emit("laptop:5e6f7a80", { id: "5e6f7a80-j3", ts: Date.now(), save: true, session: { hash: "5e6f7a80", turn: 2 }, kind: "agent-result", steps: 9, hitCap: false, summary: "An answer after it." }));
+    const drawn = async () => {
+        await expect(page.locator(".tok-block").filter({ hasText: "the counts" }).locator(".jt-value .jt-row").first()).toBeVisible();
+        await expect(page.getByText("An answer after it.").first()).toBeVisible();
+    };
+    await drawn();
+    // A mark on the drawn block: the one drawn again does not have it.
+    await page.locator(".tok-block").filter({ hasText: "the counts" }).evaluate((el) => { el.dataset.before = "1"; });
+    await page.evaluate(() => globalThis.__chatFake.restart("laptop:5e6f7a80", true));
+    await row(page, CHAT).click();
+    await expect(page.locator(".chat-transcript")).toContainText("Quantising the cache");
+    await row(page, "laptop:5e6f7a80").click();
+    await drawn();
+    await expect(page.locator(".tok-block[data-before]")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 /** Open step 9, the one `citeJson` ran, and return it. */
 async function openCitedStep(page) {
     const step = page.locator('[data-astep-seq="9"]');

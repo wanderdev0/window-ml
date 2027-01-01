@@ -2856,7 +2856,7 @@ span.md-link:hover { text-decoration-style: solid; }
 /* A VALUE AS TEXT AND AS A TREE is one block drawn two ways, so its type and line positions stay on the flip.
    The text of an output cell is its block's type: inside `.md` the inline-code rule (`.md code`) also matched the
    `code` of the block and drew a cited value at 0.92 of the size around it. */
-.r-outscroll > pre.code > code, .r-unseen > pre.code > code { font: inherit; }
+.r-outscroll > pre.code > code { font: inherit; }
 /* The tree's padding is what the text has: the theme's `pre code.hljs { padding: 1em }`, or in `.md` the block's own.
    On the left both keep the tree's 16px for the root's chevron. Room on the right for the corner buttons. It wraps
    whatever the code-wrap setting says. */
