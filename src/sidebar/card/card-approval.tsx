@@ -63,11 +63,6 @@ export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; 
                         {intent.tool !== undefined && summary ? <div class="action-summary ml-reveal"><VisibleText text={summary} /></div> : null}
                         <IntentSentence intent={intent} />
                         {sel ? <div class="action-loc"><span class="loc-dot" aria-hidden="true" />Highlighted on the page{pos ? <> · <b>{pos}</b></> : null}</div> : null}
-                        {/* A REMOTE call. The risk is not "this might change your page" but "this sends your
-                            data somewhere", which has no read-only version to auto-approve — so it gets its
-                            own warning rather than borrowing the frame-click one, whose words describe a
-                            debugger click that is not happening here. */}
-                        {intent.offMachine ? <div class="action-xorigin"><IconWarn /><span><b>These arguments leave this machine</b> — they are sent to <b class="xorigin-host"><VisibleText text={intent.offMachine} line /></b> on the configured server, which runs the tool and can act on them.</span></div> : null}
                         {args}
                       </div>
                     : <div class="action-card">

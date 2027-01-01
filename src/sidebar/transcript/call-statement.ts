@@ -78,28 +78,29 @@ const PAGE_WORD_MAX = 120;
 
 const word = (x: unknown): string | undefined => (typeof x === "string" && x.trim() ? truncate(x.trim(), PAGE_WORD_MAX) : undefined);
 
+/** The tools whose card states all there is to say, an address or code: a page has no words beside them. */
+const NO_PAGE_WORDS: ReadonlySet<string> = new Set(["navigate", "fetch_url", "python_exec"]);
+
 /**
- * What the page says about a step's call. A render with `page` says it there. One stored before that field carries the
- * page's words in `kind`, `target` and `crossOrigin`, apart from those the worker writes itself: the tool's own name on
- * its server and tool cards, and the address of a navigate or a fetch.
+ * What the page says about a step's call: a click's, a type's or a page's own tool's. A render with `page` says it
+ * there. One stored before that field carries the page's words in `kind`, `target` and `crossOrigin`, apart from the
+ * tool's own name, which the worker writes on its tool cards.
  * @param st the step
  * @returns the words, or undefined when the page says nothing
  */
 export function pageWordsOf(st: AgentStep): PageWords | undefined {
     const d = st.renderIn, tool = st.tool || "";
-    if (!d || d.type !== "action") return undefined;
+    // A render with `offMachine` is a server tool's: no page had a part in it.
+    if (!d || d.type !== "action" || NO_PAGE_WORDS.has(tool) || d.offMachine) return undefined;
     let kind: unknown, name: unknown, frame: unknown;
     if (d.page && typeof d.page === "object") ({ kind, name, frame } = d.page);
     else {
         const own = (d.kind === "server tool" || d.kind === "tool") && d.target === tool;
         if (!own) { kind = d.kind; name = d.target; }
-        if (tool === "navigate" || tool === "fetch_url") {
-            const url = text(st.arguments?.url);
-            // A relative call's target may be the worker's own resolution of it, which nothing here can tell from a page's.
-            if (!isAbsolute(url) || sameAddress(url, name) !== undefined || (typeof name === "string" && fetchKey(name) === fetchKey(url))) name = undefined;
-        }
         if (tool === "click" || tool === "type") frame = d.crossOrigin;
     }
     const out: PageWords = { kind: word(kind), name: word(name), frame: word(frame) };
+    // "point" and "region" say only how the call spelled its target, which the card states already.
+    if (!out.name && (out.kind === "point" || out.kind === "region")) out.kind = undefined;
     return out.kind || out.name || out.frame ? out : undefined;
 }

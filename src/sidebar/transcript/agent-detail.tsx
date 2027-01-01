@@ -65,7 +65,7 @@ import { isRefusedPkgCard } from "../card/pkg-card-view";
 import { filesRuleAnswers } from "../card/files-rule-card-view";
 export { JsonNode, JtKey, jtPreview, type JsonSchemaNode } from "./json-tree";
 import { StepEditsRow } from "./step-edits-row";
-import { RenderPanel, OutputCell, SeenSplit, PlainOutput, StrippedInside, RanFor, RunningFor, StepCodeTools, hostsCodeTools, inLineMap, type CodeCtx } from "./render-panel";
+import { RenderPanel, OutputCell, SeenSplit, PlainOutput, StrippedInside, RanFor, RunningFor, StepCodeTools, hostsCodeTools, inLineMap, SaidAtGate, type CodeCtx } from "./render-panel";
 import { ReplyBubble } from "./reply";
 import { noteLiveAnswer } from "./streaming-md";
 import { CodeExplain, IntentSentence, codeOf, intentFor, waitingIn } from "./summaries";
@@ -717,19 +717,21 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {issues ? <div class="tt tt-row arg-issues"><IconWarn /><span>arg schema: <VisibleText text={issues.join("; ")} line /></span><span class="tt-pop wrap left" role="tooltip">The args don't match this tool's parameter schema.</span></div> : null}
                     {st.reused?.length ? <ReusedBlock reused={st.reused} /> : null}
                     {args || inRender
-                        ? <IoBlock label="In" args={st.arguments} tip="The arguments the model passed to this tool call."
-                            preview={<VisibleText text={inlineJson(args || {})} form="json" line />} render={inRender}
-                            /* WHERE IT BROKE, from the Out's traceback, marked on the In's code. The step is
-                               the only place that holds both halves — the two RenderDescriptors are rendered
-                               in separate blocks and neither can see the other. */
-                            failLine={failLine}
-                            ctx={codeCtx} toolsInHead={toolsInHead}
-                            failed={stepFailed}
-                            /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`), or a task it detached asks
-                               (task-ask-deck.tsx `taskPauseSites`): drawn on python_exec's code. */
-                            pause={[...pausedSites(st, hash ?? undefined, live), ...taskPauses]}
-                            /* The names it takes from earlier scripts are not in its text, so they stand under it, in the raw view only. */
-                            raw={<><RawArgs args={args || {}} schema={paramSchema} />{st.usesNames?.length ? <RawArgs args={{ usesNames: st.usesNames }} /> : null}</>} rawText={rawArgsText(args || {})} />
+                        ? <SaidAtGate.Provider value={!!(gate && stated && !approvalWords(st.tool, st.renderIn))}>
+                            <IoBlock label="In" args={st.arguments} tip="The arguments the model passed to this tool call."
+                                preview={<VisibleText text={inlineJson(args || {})} form="json" line />} render={inRender}
+                                /* WHERE IT BROKE, from the Out's traceback, marked on the In's code. The step is
+                                   the only place that holds both halves — the two RenderDescriptors are rendered
+                                   in separate blocks and neither can see the other. */
+                                failLine={failLine}
+                                ctx={codeCtx} toolsInHead={toolsInHead}
+                                failed={stepFailed}
+                                /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`), or a task it detached asks
+                                   (task-ask-deck.tsx `taskPauseSites`): drawn on python_exec's code. */
+                                pause={[...pausedSites(st, hash ?? undefined, live), ...taskPauses]}
+                                /* The names it takes from earlier scripts are not in its text, so they stand under it, in the raw view only. */
+                                raw={<><RawArgs args={args || {}} schema={paramSchema} />{st.usesNames?.length ? <RawArgs args={{ usesNames: st.usesNames }} /> : null}</>} rawText={rawArgsText(args || {})} />
+                        </SaidAtGate.Provider>
                         : null}
                     {/* THE PROGRAMS THIS STEP STARTED (`ml.sh`), between the code that started them and what it printed: it is the order
                         things happened in, and it folds and unfolds with the step. A call still WAITING on you stays outside

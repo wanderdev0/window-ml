@@ -114,6 +114,19 @@ test("a decision's card never loses a picture while its buttons stay: every card
     assert.equal(done.result, "ok");
 });
 
+test("a waiting step keeps its render's page words when it fits and when its pictures are dropped, and its arguments when the render goes", () => {
+    const page = { kind: "button", name: "Search" };
+    const gate = base("agent-step", { step: 4, seq: 4, pending: true, awaitingApproval: true, tool: "click", arguments: { selector: "#go" }, renderIn: { type: "action", verb: "Click", selector: "#go", page } });
+    assert.deepEqual(fitEvent(gate, 4_000).renderIn.page, page);
+    const pictured = fitEvent({ ...gate, renderOut: { type: "image", src: img(9_000) } }, 4_000);
+    assert.deepEqual(pictured.omitted, ["images"], "the control: the picture-dropping path");
+    assert.deepEqual(pictured.renderIn.page, page);
+    const cut = fitEvent({ ...gate, renderIn: { ...gate.renderIn, note: "n".repeat(9_000) } }, 4_000);
+    assert.deepEqual(cut.omitted, ["renderIn"]);
+    assert.deepEqual(cut.arguments, gate.arguments);
+    assert.equal(cut.awaitingApproval, true);
+});
+
 // --- every kind, never over ---
 
 const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-notice-say", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-spend", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];

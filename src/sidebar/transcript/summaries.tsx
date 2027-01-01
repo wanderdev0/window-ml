@@ -250,6 +250,9 @@ export function IntentSentence({ intent }: { intent: Intent }) {
                 ? <div class="action-xorigin"><IconWarn /><span><b>This runs as you</b> — it sends your cookies for <b class="xorigin-host"><VisibleText text={intent.asYou} line /></b>, so it reads whatever you can read there while signed in.</span></div>
                 : null}
             {intent.local ? <LocalAddressLine host={intent.local} /> : null}
+            {/* A REMOTE call. The risk is not "this might change your page" but "this sends your data somewhere", which has no
+                read-only version to auto-approve, so it has its own warning. */}
+            {intent.offMachine ? <div class="action-xorigin"><IconWarn /><span><b>These arguments leave this machine</b> — they are sent to <b class="xorigin-host"><VisibleText text={intent.offMachine} line /></b> on the configured server, which runs the tool and can act on them.</span></div> : null}
         </div>
     );
 }

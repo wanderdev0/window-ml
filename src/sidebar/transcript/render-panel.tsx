@@ -2,11 +2,11 @@
 // registry (RenderPanel) is keyed by `type`; a tool supplies one (page-side) or we
 // auto-derive image/elements, else the default In:/Out: renders the raw result.
 // Extracted from app.tsx; leans on the shared primitives in ./ui-kit.
-import type { ComponentChildren } from "preact";
+import { createContext, type ComponentChildren } from "preact";
 import { GLYPH, RESOLVED_LABEL, rungLabel, rungMeta } from "../export/fetch-ladder";
 import { IconBack, IconCheck, IconClose, IconCopy, IconExpand, IconEye, IconEyeOff, IconForward, IconRows, IconSummary } from "../icons";
 import { scrollToStepSeq, revisionStepSeq } from "./step-scroll";
-import { useState, useRef, useEffect, useLayoutEffect, useMemo } from "preact/hooks";
+import { useState, useRef, useEffect, useLayoutEffect, useMemo, useContext } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { RenderDescriptor, LocateSubstep, CodeRevision } from "../../contract/contract-render";
 import type { TableSource } from "../../contract/contract-fetch";
@@ -2151,6 +2151,9 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
     );
 }
 
+/** True over a step's In while the approval under it states the call, so the In does not say its warning lines again. */
+export const SaidAtGate = createContext(false);
+
 /** `lineMap` is the IN block's reflow map, handed to the OUT block so a failure can name the row the
  *  reader is actually looking at. The two are separate descriptors that cannot see each other; only the
  *  step holds both, so it is the step that passes this across.
@@ -2163,6 +2166,7 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
  *  @gallery paused on a long call {"d":{"type":"python-in","mode":"script","code":"r = await ml.sh.run(['echo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccccccc'])\nprint(r)"},"pause":{"line":1,"col":10,"endLine":1,"endCol":139}}
  *  @gallery-flow sections slide in the calm chat tests/gallery-flows/RenderPanelSections.mjs {"d":{"type":"python-out","value":"{\"ls\":\"total 32\\nline\\ttab\",\"n\":3}","stdout":"one\ntwo\nthree\nfour\nfive\nsix"}} */
 export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, gate, args, toolsHosted }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; gate?: string; args?: unknown; toolsHosted?: boolean }) {
+    const gateSays = useContext(SaidAtGate);
     switch (d.type) {
         case "image": {
             // If the label references an @pt/@box (e.g. look's `element "@pt:…"`), hovering the shot
@@ -2188,12 +2192,12 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             // sentence — that's ApprovalBody's job; the log stays a plain debugging view).
             if (d.selector) {
                 const el = <RenderElements items={[{ path: d.selector, ...(d.target ? { text: d.target } : {}), ...(d.index ? { index: d.index } : {}) }]} />;
-                return d.page ? <>{el}<PageLine page={d.page} /></> : el;
+                return d.page && !gateSays ? <>{el}<PageLine page={d.page} /></> : el;
             }
             if (d.target) {
                 const target = d.target;
                 // A fetch's URL, which after the call is the one the answer came from, a redirect's included.
-                const local = d.verb === "fetch" ? localHostOf(target) : null;
+                const local = d.verb === "fetch" && !gateSays ? localHostOf(target) : null;
                 return (
                     <div class="r-action">
                         <div>
@@ -2207,7 +2211,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
                             {d.note ? <span class="r-action-note"> · <SurfaceText text={d.note} line /></span> : null}
                         </div>
                         {local ? <LocalAddressLine host={local} /> : null}
-                        <PageLine page={d.page} />
+                        {gateSays ? null : <PageLine page={d.page} />}
                         {/* The Markdown ladder — which URL these bytes actually came from, and whether the
                             Markdown is the site's own or ours. Absent unless negotiation ran. */}
                         {d.attempts?.length ? <FetchLadder attempts={d.attempts} resolvedBy={d.resolvedBy} /> : null}
@@ -2233,7 +2237,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
                         {d.input != null ? <> <b class="r-action-input">“<SurfaceText text={truncate(d.input, 120)} line />”</b></> : null}
                         {d.kind ? <> <SurfaceText text={d.kind} line /></> : null}
                     </div>
-                    <PageLine page={d.page} />
+                    {gateSays ? null : <PageLine page={d.page} />}
                 </div>
             );
             return <Code text={pretty(d)} lang="json" />;

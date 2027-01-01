@@ -1029,11 +1029,11 @@ test("a render a page built cannot take the line off by naming another URL: a pu
 });
 
 test("the render's target is not read: a public url under a render whose target is a private address gets no line", async () => {
-    // The card states the call's own url; the other address is named as the page's word.
+    // The card states the call's own url and nothing else.
     const card = await fetchCard("loc10", { arguments: { url: "https://example.com/" }, renderIn: { type: "action", verb: "fetch", target: "http://10.0.0.5/", note: "full page" } });
     assert.match(card, /Agent wants to fetch/, "setup: the card drew its sentence");
     assert.doesNotMatch(card, /machine or local network/);
-    assert.match(card, /The page calls it: “http:\/\/10\.0\.0\.5\/”\./, card);
+    assert.doesNotMatch(card, /The page calls it|10\.0\.0\.5/, card);
 });
 
 test("a render a page built cannot take the line off by not being an action: the sentence is built from the call's url", async () => {
@@ -1235,6 +1235,61 @@ test("the page's line arriving on a shown card does not let a press land where a
     await c.w.flush();
     assert.deepEqual(c.posted.filter((m) => m.__mlSidebarApp === "approval"), [], "the moved button takes no press at once");
 });
+
+for (const [surface, card] of SURFACES) {
+    test(`${surface}: "point" and "region" alone are no word of the page's, and beside a frame only the frame is`, async () => {
+        for (const kind of ["point", "region"]) {
+            for (const d of [{ page: { kind } }, { kind }]) {
+                const c = await waitingCall(card, "click", { selector: "@pt:ab12" }, { type: "action", verb: "Click", selector: "@pt:ab12", ...d });
+                sameNodeLoose(c.q(".action-page"), null, `${kind} alone, ${JSON.stringify(d)}`);
+            }
+            for (const d of [{ page: { kind, frame: "pay.example" } }, { kind, crossOrigin: "pay.example" }]) {
+                const c = await waitingCall(card, "click", { selector: "@pt:ab12" }, { type: "action", verb: "Click", selector: "@pt:ab12", ...d });
+                const line = c.q(".action-sentence .action-page").textContent;
+                assert.match(line, /^The page says this click lands in an embedded frame from pay\.example\./, JSON.stringify(d));
+                assert.doesNotMatch(line, /calls it/, JSON.stringify(d));
+            }
+        }
+    });
+
+    test(`${surface}: a navigate, a fetch, a python_exec and a server tool have no page's line, in either stored shape`, async () => {
+        for (const [tool, args, more] of [
+            ["navigate", { url: "https://a.example/" }, {}],
+            ["fetch_url", { url: "https://a.example/" }, {}],
+            ["python_exec", { code: "1" }, {}],
+            ["web_search", { q: "x" }, { offMachine: "search-box" }],
+        ]) {
+            for (const d of [{ page: { kind: "button", name: "Elsewhere", frame: "pay.example" } }, { kind: "button", target: "https://b.example/", crossOrigin: "pay.example" }]) {
+                const c = await waitingCall(card, tool, args, { type: "action", verb: "Run", ...d, ...more });
+                sameNodeLoose(c.q(".action-page"), null, `${tool} ${JSON.stringify(d)}`);
+                assert.doesNotMatch(c.whole().textContent, /Elsewhere|b\.example|pay\.example/, `${tool} ${JSON.stringify(d)}`);
+            }
+        }
+    });
+
+    test(`${surface}: a navigate to a loopback address states it and has no local-network line, whatever the render says`, async () => {
+        const url = "http://127.0.0.1:8080/";
+        for (const d of [undefined, { type: "action", verb: "fetch", target: url }, { type: "action", verb: "go to", target: "http://192.168.1.1/" }]) {
+            const c = await waitingCall(card, "navigate", { url }, d);
+            assert.equal(c.statement(), `Agent wants to go to ${url}.`);
+            assert.doesNotMatch(c.whole().textContent, /machine or local network/, JSON.stringify(d ?? null));
+        }
+    });
+
+    test(`${surface}: a server tool's waiting call says its arguments leave this machine, once; a page's own tool does not`, async () => {
+        const said = (c) => c.whole().textContent.match(/These arguments leave this machine/g)?.length ?? 0;
+        const server = await waitingCall(card, "web_search", { q: "x" }, { type: "action", verb: "Run", kind: "server tool", target: "web_search", offMachine: "search-box" });
+        assert.equal(said(server), 1);
+        assert.match(server.q(".action-sentence .action-xorigin").textContent, /sent to search-box on the configured server/);
+        const own = await waitingCall(card, "send_report", { to: "ops" }, { type: "action", verb: "Run", kind: "tool", target: "send_report" });
+        assert.equal(said(own), 0);
+    });
+
+    test(`${surface}: a step whose render a hub left out states the call from its arguments`, async () => {
+        const c = await waitingCall(card, "click", { selector: "#pay" }, undefined);
+        assert.equal(c.statement(), "Agent wants to click #pay.");
+    });
+}
 
 // --- a decided step afterwards: reused grants, denials and focus mode ------------------------------------
 
