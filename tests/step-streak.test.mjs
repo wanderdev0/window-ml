@@ -95,6 +95,14 @@ test("a time is claimed only when something reported one", () => {
     assert.deepEqual(streakFacts(s), { failed: 0, stopped: 0, ms: null, calls: 3, pending: false });
 });
 
+test("a call that was refused or denied counts as a failed one, whatever its result says", () => {
+    const refused = 'Refused by the policy "no way", without asking.';
+    for (const [who, over] of [["a card's Deny", { approval: "denied", result: "Denied by the user." }], ["a refusal", { approval: "refused", result: refused }], ["a refusal stored as `denied`", { approval: "denied", result: refused }]]) {
+        const s = { tool: "exec", turns: [turn(1, "exec", over), turn(2, "exec", { result: "ok" })] };
+        assert.equal(streakFacts(s).failed, 1, who);
+    }
+});
+
 // --- a jump must be able to reach a step inside a folded one ---
 
 test("a streak knows whether it holds the step a jump is reaching for", () => {

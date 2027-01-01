@@ -264,7 +264,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         // (friction, never less safety — see auto-approve.ts).
         autoApprove: (name, args) => {
             const held = deps.arrivalRefused?.();
-            if (held) return { approval: "denied", refused: held };
+            if (held) return { approval: "refused", refused: held };
             if (name === "python_exec") {
                 const isApproved = deps.isSheetApproved || (() => false);
                 const prov = autoApprovePython(args, { autoApprovePython: !!cfg.autoApprovePython }, isApproved);
@@ -277,14 +277,14 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
             // click and type: the `act` consumer. An `allow` row (or the self-approval list) skips the card; anything else asks as before.
             if (name === "click" || name === "type") {
                 return (deps.actPolicy?.(name, args) ?? Promise.resolve(undefined)).then((pol) => {
-                    if (pol?.decision === "deny") return { approval: "denied" as const, refused: pol.text ?? policyRefusal(pol.label, `the ${name}`) };
+                    if (pol?.decision === "deny") return { approval: "refused" as const, refused: pol.text ?? policyRefusal(pol.label, `the ${name}`) };
                     return pol?.decision === "allow" ? { approval: "consented" as const, reused: [policyGrant(pol.label, pol.now)] } : null;
                 });
             }
             // change_setting: the `setting` consumer. Refused without a card, freed by an `allow` (ordinary keys only), or asked.
             if (name === "change_setting") {
                 return (deps.settingPolicy?.(args) ?? Promise.resolve(undefined)).then((v) => {
-                    if (v && "refused" in v) return { approval: "denied" as const, refused: v.refused };
+                    if (v && "refused" in v) return { approval: "refused" as const, refused: v.refused };
                     return v ? { approval: "consented" as const, reused: [policyGrant(v.allow, v.now)] } : null;
                 });
             }
@@ -295,7 +295,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
                 const url = String((args as { url?: unknown }).url ?? "");
                 const pol = deps.navPolicy?.(url);
                 if (pol === "unknown") return null;
-                if (pol?.decision === "deny") return { approval: "denied", refused: `Refused by the policy "${pol.label}", without asking. Do not navigate there; the person set this rule.` };
+                if (pol?.decision === "deny") return { approval: "refused", refused: `Refused by the policy "${pol.label}", without asking. Do not navigate there; the person set this rule.` };
                 if (pol?.decision === "ask") return null;
                 if (!deps.navNeedsConsent?.(url)) return "same-origin";
                 if (pol?.decision === "allow") return { approval: "consented", reused: [policyGrant(pol.label, pol.now)] };
@@ -314,7 +314,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
                 // The saved policies are not read yet (a worker that just woke): a `deny` may exist, so nothing below
                 // may answer for the person, and the call asks.
                 if (pol === "unknown") return null;
-                if (pol?.decision === "deny") return { approval: "denied", refused: `Refused by the policy "${pol.label}", without asking. Do not retry this fetch; the person set this rule.` };
+                if (pol?.decision === "deny") return { approval: "refused", refused: `Refused by the policy "${pol.label}", without asking. Do not retry this fetch; the person set this rule.` };
                 // An `ask` policy matched: the person is asked, and nothing below answers for them (the page you are on, a
                 // same-origin fetch, the self-source setting, a URL approved earlier, an `allow` policy).
                 if (pol?.decision === "ask") return null;

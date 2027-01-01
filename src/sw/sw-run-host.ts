@@ -88,6 +88,7 @@ import { ISO_DYN_OFF, isolationAvailable, pageApproved, runIsolatedExec } from "
 import { handOverSettled } from "./nav-handover";
 import { fetchTarget } from "./sw-fetch-url";
 import { grantRunFetch, grantRunOrigin, runGrantSets, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, pyGrantHeld, noteRunFetchSeq, takePyRefusal, takePyFacts, pyCellViews, pythonDialectReady, type PyViews, retabWorkerRun } from "./worker-tools";
+import { gateApproval } from "../agent/approval-outcome";
 import { composeCellFacts, sanitizeCellFacts, type CellNote } from "../agent/cell-facts";
 import { stepNames as checkedStepNames } from "../session/step-names";
 import { autoApprovePython } from "../agent/auto-approve";
@@ -3191,7 +3192,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 // not "denied", so a Stop doesn't flash a false accusation before the loop's own
                                 // cancelled DONE lands.
                                 const cancelledDecision = typeof decision === "object" && !!decision && !!decision.cancelled;
-                                emitStep({ step, seq, pending: true, awaitingApproval: false, approval: cancelledDecision ? "cancelled" : ok ? "user" : "denied", tool, arguments: args });
+                                emitStep({ step, seq, pending: true, awaitingApproval: false, approval: cancelledDecision ? "cancelled" : gateApproval(ok, typeof decision === "object" ? decision?.source : undefined), tool, arguments: args });
                                 resolve(decision);
                             },
                             // What the external approver sees when it enumerates gates (the UI shows the same
