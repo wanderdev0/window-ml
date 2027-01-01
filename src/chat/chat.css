@@ -2627,7 +2627,9 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .chat.calm .astreak.expanded .astep-said { display: inline-block; max-width: 46ch; vertical-align: bottom; }
 /* A tool row NOT in a group says it too: nothing folded it, so it is the one line that names what the call was for. It fades in
    with the row rather than standing there at once. A row inside a closed group stays plain (the group's head is the line). */
-.chat.calm .astep-said { display: inline-block; max-width: 46ch; vertical-align: bottom; animation: chat-said-in .22s ease-out both; }
+.chat.calm .astep-said { display: inline-block; max-width: 46ch; vertical-align: bottom; }
+/* It fades in with a row that ARRIVED (`.fresh`, or `.handoff` from the live call), never with one drawn when a chat was opened. */
+.chat.calm .astep:where(.fresh, .handoff) .astep-said { animation: chat-said-in .22s ease-out both; }
 /* A group that is CLOSING keeps its titles: `expanded` comes off at the click (the reader's intent), but the rows are still on screen for
    the whole close animation, and bare rows ("● exec") for 400 ms read as the titles being dropped. They go with the body. */
 .chat.calm .astreak:not(.expanded):not(.closing) .astep-said { display: none; }
@@ -2636,7 +2638,7 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    own open animation is the group's arrival; a title is simply part of its row. */
 .chat.calm .astreak .astep-said { animation: none; }
 @keyframes chat-said-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .chat.calm .astep-said { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .chat.calm .astep .astep-said { animation: none; } }
 
 /* THE ROW SITS WHERE THE TURNS DO. Its text begins on the transcript's own left edge — the line `thinking` and a
    turn's prose start from — so a folded run reads as one more thing in the column rather than as a control
@@ -2834,6 +2836,14 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
     .chat.calm .task-ask-card, .chat.calm .task-ask-card.swap, .chat.calm .task-ask-deck > .task-ask-ghost, .chat.calm .task-ask-card:not(.swap) > .task-ask-deck-head, .chat.calm .task-ask-deck-foot > div { animation: none; }
     .chat.calm .task-ask-deck.leaving { animation: none; }
 }
+/* DRAWN WITH THE CHAT, NOT ARRIVED (`.drawn`, history-paint.ts): a gate card, an open step's body and the composer's
+   figures that were already there when the chat was opened, switched to or reloaded play no entrance. Their exits still
+   play, so `closing` and `leaving` are left out. Last, so it wins over the entrances above at equal weight. */
+.chat.calm .astep-approve.drawn:not(.closing):not(.leaving),
+.chat.calm .astep-body.drawn:not(.closing),
+.chat.calm .task-ask-card.drawn,
+.chat.calm .task-ask-card.drawn > .task-ask-deck-head,
+.chat.calm .composer-foot .drawn { animation: none; }
 @keyframes chat-streak-bump {
     0% { transform: scale(1); }
     40% { transform: scale(1.14); }
