@@ -24,14 +24,13 @@
 // can't be honoured and throws NotInDialect → the whole survey falls back to approval).
 //
 // This file is the ENTRY (`evalReadonly`) and re-exports the public names; the pieces live in readonly-exec/:
-// limits.ts (refusals + halting bounds), tokenizer.ts, parser.ts, policy.ts (what may be read/called/built + the
+// limits.ts (refusals + halting bounds), read-script.ts (the reader), policy.ts (what may be read/called/built + the
 // `ml` facade), print.ts (the print boundary) and evaluator.ts (the evaluator + its two drivers).
 import { boundedLines } from "./agent/output-clip";
 import type { CurrentSnapshot } from "./agent/current-context";   // a TYPE: erased, so it adds nothing at runtime
 import { NotInDialect, Denied, NeedsPage } from "./readonly-exec/limits";
 import { lineExcerpt } from "./tools/exec-trace";
-import { tokenize } from "./readonly-exec/tokenizer";
-import { Parser } from "./readonly-exec/parser";
+import { readScript } from "./readonly-exec/read-script";
 import { DENIED_PROPS, ReadonlyRealm, mlFacade, tokenListBrand } from "./readonly-exec/policy";
 import { PrintSwap, safeStr } from "./readonly-exec/print";
 import { Evaluator, runAsync, type CellMeter, type GivenName } from "./readonly-exec/evaluator";
@@ -169,7 +168,7 @@ export async function evalReadonly(code: string, doc: Document | null, ml?: unkn
     // caller's to replace, and one that is not an identifier could not be written anyway: both are skipped.
     for (const [name, v] of Object.entries(opts.globals ?? {}))
         if (/^[A-Za-z_$][\w$]*$/.test(name) && !(name in root) && !DENIED_PROPS.has(name)) root[name] = structuredClone(v);
-    const ast = new Parser(tokenize(code)).parseProgram();
+    const ast = readScript(code);
     // THE SCRIPT GETS ITS OWN FRAME over the host's. `root` is where `document`, `ml` and `Math` live and it has a
     // null prototype, which is what marks a name as the environment's rather than the script's — so the script
     // must not declare INTO it, or its own top-level `let` would be indistinguishable from `document` and could
