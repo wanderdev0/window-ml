@@ -293,8 +293,9 @@ const CAPS = [
         `Stopped: the script read over 5,000,000 cells of stored tables, the most one script may read, ${KEPT}. Read fewer rows or columns, or work in pieces.`],
     ["depth", `const f = (n) => f(n + 1); f(0)`,
         `Stopped: the script's own functions nested past the depth limit (256 calls) ${KEPT}. Write the recursion as a loop.`],
-    ["loop", `while (true) { }`,
-        "Not run: the loop has a test that is always true and no `return` or `break` in its body, so it never ends. Add one, or give it a test that can turn false."],
+    // One row for each loop that can lack an end, and one whose only `break` belongs to the loop inside it.
+    ...["while (true) { }", "do { } while (true)", "for (;;) { }", "for (let i = 0; true; i++) { }", "for (;;) { for (const x of [1]) { break } }", "while (true) { while (true) { break } }", "do { for (;;) { break } } while (true)"].map((js) => ["loop", js,
+        "Not run: the loop has no test, or one that is always true, and no `return` or `break` in its body, so it never ends. Add one, or give it a test that can turn false."]),
 ];
 
 test("each cap stops the script with its own text: which cap and its figure, what was kept, the way on", async () => {

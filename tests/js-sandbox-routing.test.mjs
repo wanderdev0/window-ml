@@ -763,6 +763,7 @@ test("UPGRADE: a session tier 1 saved with a C3 refusal in its history resumes w
     assert.equal(r.cards.length, 1, "the script outside the dialect asks; the stored one runs with no card");
     assert.deepEqual(r.jsRuns.map((m) => m.script), [script], "and once approved runs in the sandbox");
     assert.equal(r.jsRuns[0].run, t1.hash, "for the resumed run");
+    assert.equal(r.results().at(-1), "3", "the stored script's own value, from the read-only survey, with no card and no sandbox");
     assert.ok(r.results().at(-2)?.includes(SANDBOX_VALUE), `the model reads the cell's value: ${r.results().at(-2)?.slice(0, 120)}`);
     reachedNoTab(r, "upgrade");
 });
