@@ -120,11 +120,24 @@ test("a page that never answers leaves the card as the call states it", async ()
 
 test("a page is asked for its words about an element or a tool of its own, and about nothing else", async () => {
     for (const t of ["click", "type", "shopTool"]) assert.equal(asksPageWords(t), true, t);
-    for (const t of ["navigate", "fetch_url", "python_exec"]) assert.equal(asksPageWords(t), false, t);
+    for (const t of ["navigate", "fetch_url", "exec", "python_exec"]) assert.equal(asksPageWords(t), false, t);
     assert.equal(asksPageWords("search", { server: "web" }), false);
     const { cards, asked } = await cardOfRun("navigate", { url: "https://other.example/x" }, { onRender: () => LIE });
     assert.equal(cards.length, 1);
     assert.equal(asked.length, 0);
+});
+
+test("a registered secret in a page's words is masked whole, where the cut falls inside it and where a hidden character splits it", async () => {
+    const VALUE = "s3cr3t-Value-9f8e7d6c5b4a";
+    for (const target of [`${"x".repeat(PAGE_WORD_MAX - 10)}${VALUE} tail`, `${VALUE.slice(0, 9)}\u200b${VALUE.slice(9)}`, VALUE]) {
+        const { cards } = await cardOfRun("click", { selector: "#pay" }, {
+            localExtra: { ml_secret_registry: [{ name: "PROBE_KEY", value: VALUE }] },
+            onRender: () => ({ renderIn: { type: "action", verb: "Click", kind: "button", target } }),
+        });
+        const name = cards.at(-1).renderIn.page?.name;
+        assert.ok(name, "the page's words came");
+        assert.ok(!name.includes(VALUE.slice(0, 6)), name);
+    }
 });
 
 test("the page is asked once for a card, and its card is sent at most twice", async () => {

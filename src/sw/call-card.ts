@@ -65,7 +65,7 @@ function fetchCard(args: Record<string, unknown>): RenderDescriptor {
 }
 
 /** The tools whose card states all there is to say: an address, a question or code, which a page has no name for. */
-const NO_PAGE_WORDS: ReadonlySet<string> = new Set(["navigate", "fetch_url", "python_exec"]);
+const NO_PAGE_WORDS: ReadonlySet<string> = new Set(["navigate", "fetch_url", "exec", "python_exec"]);
 
 /**
  * Whether a page is asked for its words about a call: an element it can name, or a tool of its own.

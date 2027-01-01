@@ -1161,7 +1161,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     const addPageWords = async (key: string, tool: string, args: Record<string, unknown>, shown: Record<string, unknown>, emit: (ev: Record<string, unknown>) => void): Promise<void> => {
         if (isNoTab(tabId) || !shown.renderIn || !asksPageWords(tool, { server: p.tools.find((t) => t.name === tool)?.remote?.toolId })) return;
         const reply = await sendTool({ runId, name: tool, args, renderOnly: true }).catch(() => null) as { renderIn?: unknown } | null;
-        const card = withPageWords(shown.renderIn as import("../contract").RenderDescriptor, reply?.renderIn);
+        // Masked before the words are cut, so a cut never leaves part of a registered value, and once more after: taking
+        // characters out of a word can make one whole.
+        const said = reply?.renderIn ? await forStored(reply.renderIn).catch(() => undefined) : undefined;
+        const card = withPageWords(shown.renderIn as import("../contract").RenderDescriptor, said);
         if (card === shown.renderIn || !pendingApprovals.has(key)) return;
         const renderIn = await forStored(card).catch(() => undefined);
         if (renderIn && pendingApprovals.has(key)) emit({ ...shown, renderIn });

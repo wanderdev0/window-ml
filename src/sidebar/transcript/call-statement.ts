@@ -79,7 +79,7 @@ const PAGE_WORD_MAX = 120;
 const word = (x: unknown): string | undefined => (typeof x === "string" && x.trim() ? truncate(x.trim(), PAGE_WORD_MAX) : undefined);
 
 /** The tools whose card states all there is to say, an address or code: a page has no words beside them. */
-const NO_PAGE_WORDS: ReadonlySet<string> = new Set(["navigate", "fetch_url", "python_exec"]);
+const NO_PAGE_WORDS: ReadonlySet<string> = new Set(["navigate", "fetch_url", "exec", "python_exec"]);
 
 /**
  * What the page says about a step's call: a click's, a type's or a page's own tool's. A render with `page` says it
