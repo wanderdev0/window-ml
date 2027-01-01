@@ -5,7 +5,7 @@
  * calls them after the cell, when `any`, `zip` or `str` in the cell's own namespace may be the cell's variables.
  * - `writable(o)`: what `json.dumps` writes for a value it cannot write itself.
  * - `shown(result)`: the result as the model reads it. A Series is its printed text, as a frame is.
- * - `series_frame(s)`: a Series as the frame its table and its stored whole are made from.
+ * - `table_frame(result)`: the frame a returned frame's or Series' table and stored whole are made from, its index as columns.
  */
 export const RESULT_SHAPES = /* python */ `
 def _bare_index(ix):
@@ -36,20 +36,36 @@ def _flat(x):
     _kind = str(getattr(getattr(x.dtype, "categories", x), "dtype", x.dtype))
     return x.astype(str) if "interval" in _kind or "period" in _kind else x
 
-def series_frame(s):
-    # One column of values, with the index before it when it holds data: a column per level, each under its own name. Names
-    # must differ for Arrow and for ml.table, so an index column that would repeat one is renamed.
-    _val = "value" if s.name is None else str(s.name)
-    _df = _flat(s).to_frame(_val).reset_index(drop=True)
-    if _bare_index(s.index):
-        return _df
-    _seen, _many = {_val}, s.index.nlevels > 1
-    for _i in range(s.index.nlevels):
+def _labels(x):
+    # An index level as its column. Labels of more than one kind (the numbers of the rows and a last one "Total") are
+    # written as text: Arrow holds one kind a column, and would refuse the whole frame. A missing label stays missing.
+    from pandas.api.types import infer_dtype
+    _kind = infer_dtype(x, skipna=True) if x.dtype == object else ""
+    if not _kind.startswith("mixed") or _kind == "mixed-integer-float":
+        return _flat(x)
+    return [None if _gone else str(_v) for _v, _gone in zip(x, x.isna())]
+
+def _indexed(df, ix):
+    # A frame with its index before its columns when the index holds data: a column per level, each under its own name.
+    # Names must differ for Arrow and for ml.table, so an index column that would repeat one is renamed. The names become
+    # text here, as the table and Arrow write them, so a name of a frame with two header rows stays one name.
+    if _bare_index(ix):
+        return df
+    _df = df.reset_index(drop=True)
+    _df.columns = [str(_c) for _c in _df.columns]
+    _seen, _many = set(_df.columns), ix.nlevels > 1
+    for _i in range(ix.nlevels):
         _alt = f"level_{_i}" if _many else "index"
-        _name, _j = _alt if s.index.names[_i] is None else str(s.index.names[_i]), 0
+        _name, _j = _alt if ix.names[_i] is None else str(ix.names[_i]), 0
         while _name in _seen:
             _name, _j = _alt if not _j else f"{_alt}_{_j}", _j + 1
         _seen.add(_name)
-        _df.insert(_i, _name, _flat(s.index.get_level_values(_i)))
+        _df.insert(_i, _name, _labels(ix.get_level_values(_i)))
     return _df
+
+def table_frame(result):
+    # A Series is one column of values; a frame is itself.
+    if result.__class__.__name__ == "Series":
+        return _indexed(_flat(result).to_frame("value" if result.name is None else str(result.name)), result.index)
+    return _indexed(result, result.index)
 `;
