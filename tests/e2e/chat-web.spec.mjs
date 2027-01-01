@@ -9439,6 +9439,41 @@ test("a call the approval card opened, and the person only answered, still folds
     expect(errors).toEqual([]);
     await page.close();
 });
+
+// --- a scrolling box inside a transcript: a thin bar of our own, its room kept whether or not there is anything to scroll ---
+
+test("an embedded output's scrollbar is thin, takes its room before there is anything to scroll, and the pane scrolls", async () => {
+    const { page, errors } = await openWithScrollbars(DESKTOP);
+    await page.goto(server.url + `#s=${encodeURIComponent(WATCHED)}`);
+    await page.evaluate((k) => {
+        const hash = k.split(":").pop();
+        const emit = (e) => globalThis.__chatFake.emit(k, { id: `${hash}-bar`, ts: Date.now(), session: { hash, turn: 9 }, ...e });
+        const long = Array.from({ length: 80 }, (_, i) => `line ${i} of a fetched page`).join("\n");
+        emit({ kind: "agent-step", id: `${hash}-bar1`, save: false, step: 1, seq: 901, tool: "fetch_url", token: "aaaa111", arguments: {}, result: long, toolMs: 5 });
+        emit({ kind: "agent-step", id: `${hash}-bar2`, save: false, step: 2, seq: 902, tool: "fetch_url", token: "bbbb222", arguments: {}, result: "one short line\nand a second", toolMs: 5 });
+        emit({ kind: "agent-result", save: true, steps: 9, hitCap: false, summary: "![long](@tool:aaaa111:out)\n\n![short](@tool:bbbb222:out)" });
+    }, WATCHED);
+    const panes = page.locator(".msg.asst").last().locator(".tok-block .r-outscroll");
+    await expect(panes).toHaveCount(2);
+    const measure = (pane) => pane.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return {
+            bar: el.offsetWidth - el.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth),
+            content: el.clientWidth, over: el.scrollHeight > el.clientHeight,
+        };
+    });
+    const long = await measure(panes.nth(0)), short = await measure(panes.nth(1));
+    expect(long.over, "the long output overflows its pane").toBe(true);
+    expect(short.over, "the short one does not").toBe(false);
+    expect(long.bar, "a classic bar is drawn here").toBeGreaterThan(0);
+    expect(long.bar, "and it is the thin one, not the browser's").toBeLessThanOrEqual(10);
+    expect(short.content, "the content is as wide with nothing to scroll").toBe(long.content);
+    await panes.nth(0).evaluate((el) => { el.scrollTop = 100; });
+    expect(await panes.nth(0).evaluate((el) => el.scrollTop)).toBe(100);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- what the paused call's variables held, drawn after its line ---
 test("pause marks: the values wrap inside a narrow code block, widen no scroll, move no code and are in no selection", async () => {
     for (const width of [246, 360]) {
