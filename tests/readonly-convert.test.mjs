@@ -55,6 +55,49 @@ test("JSON.parse, getRootNode and a locale options object do not run a page's co
     assert.deepEqual(ran, []);
 });
 
+test("Object.fromEntries refuses a page object as a pair's key before its toString runs, whatever holds the pairs", async () => {
+    const O = "const o = await ml.models(); ";
+    for (const pairs of ["[[o, 1]]", "[['a', 1], [o, 1]]", "new Map([[o, 1]])", "new Set([[o, 1]])", "new Map([[o, 1]]).entries()", "[[[o], 1]]", "[[[[o]], 1]]"]) {
+        const ran = [];
+        await assert.rejects(run(`${O}return Object.fromEntries(${pairs})`, page(ran)), refused, pairs);
+        assert.deepEqual(ran, [], pairs);
+    }
+    for (const make of [(o) => [[o, 1]], (o) => new Map([[o, 1]]), (o) => new Set([[o, 1]])]) {
+        const ran = [];
+        await assert.rejects(run(`${O}return Object.fromEntries(o)`, make(page(ran))), refused, String(make));
+        assert.deepEqual(ran, [], String(make));
+    }
+    // What was judged is what the host is given: a String object is its primitive.
+    const ran = [], text = new String("s");
+    text.toString = () => { ran.push("toString"); return "z"; };
+    assert.deepEqual((await run(`${O}return Object.keys(Object.fromEntries([[o, 1]]))`, text)).value, ["s"]);
+    assert.deepEqual(ran, []);
+});
+
+test("Object.fromEntries reads pairs as data: an iterable, a pair or an item that would run page code is refused before it does", async () => {
+    const own = (v, ran) => Object.defineProperty(v, Symbol.iterator, { value: function* () { ran.push("iterator"); yield ["a", 1]; } });
+    const getter = (v, k, ran) => Object.defineProperty(v, k, { enumerable: true, get() { ran.push("getter"); return "a"; } });
+    const SHAPES = {
+        "an iterable": (ran) => own({}, ran), "an array with an iterator of its own": (ran) => own([["a", 1]], ran), "a Map with one": (ran) => own(new Map([["a", 1]]), ran), "a Set with one": (ran) => own(new Set([["a", 1]]), ran),
+        "a getter for a pair": (ran) => getter([["a", 1]], 0, ran), "a getter for a key": (ran) => [getter(["a", 1], 0, ran)], "a getter for a value": (ran) => [getter(["a", 1], 1, ran)], "an inherited key": (ran) => [Object.setPrototypeOf([, 1], getter([], 0, ran))],
+        "an object for a pair": (ran) => [getter({ 1: 1 }, 0, ran)],
+    };
+    for (const [name, make] of Object.entries(SHAPES)) {
+        const ran = [];
+        await assert.rejects(run("const o = await ml.models(); return Object.fromEntries(o)", make(ran)), refused, name);
+        assert.deepEqual(ran, [], name);
+    }
+});
+
+test("Object.fromEntries answers as JavaScript does for keys that are data, and keeps each value as it is", async () => {
+    for (const js of ["[['a', 1], ['b', 2]]", "new Map([['a', 1]])", "new Set([['a', 1]])", "Object.entries({ a: 1, b: [2] })", "'a=1,b=2'.matchAll(/(.)=(.)/g)", "[[1, 2], [null, 3], [undefined, 4], [true, 5]]", "[[['a', 'b'], 1]]", "[[{ a: 1 }, 1]]", "[['a']]", "[[]]", "[]", "[['a', 1], ['a', 2]]", "[['__proto__', 1]]"])
+        assert.deepEqual((await run(`return Object.entries(Object.fromEntries(${js}))`)).value, Object.entries(Object.fromEntries((0, eval)(js))), js);
+    const ran = [], held = page(ran);
+    assert.equal((await run("const o = await ml.models(); return Object.fromEntries([['a', o]]).a === o", held)).value, true);
+    assert.deepEqual(ran, []);
+    for (const js of ["['ab']", "[null]", "null", "5", "'ab'", "{}"]) await assert.rejects(run(`return Object.fromEntries(${js})`), TypeError, js);
+});
+
 test("every operator, a template and a computed key refuse a page object before converting it", async () => {
     const ran = [];
     for (const js of [
@@ -202,6 +245,26 @@ test("a String object operand is charged its length, so a loop over a huge one i
 });
 
 // --- Array.from's source and JSON.stringify's space (janitor-2, 6724120604) ---
+
+test("the collection constructors, Array.from and Object.fromEntries take no iterator from a collection's class: they read its contents", async () => {
+    const IN = "const o = await ml.models(); return ";
+    const FORMS = ["Array.from(o)", "Array.from(o, (x) => x)", "[...new Set(o)]", "[...new Map(o)]", "Object.entries(Object.fromEntries(o))"];
+    for (const [name, Base] of Object.entries({ Array, Map, Set })) for (const by of ["a method", "a getter"]) for (const js of FORMS) {
+        const ran = [];
+        class Page extends Base { entries() { ran.push("entries"); return [].values(); } values() { ran.push("values"); return [].values(); } forEach() { ran.push("forEach"); } }
+        const walk = function () { ran.push("iterator"); return [].values(); };
+        Object.defineProperty(Page.prototype, Symbol.iterator, by === "a method" ? { value: walk } : { get() { ran.push("getter"); return walk; } });
+        const pairs = [["a", 1], ["b", 2]], held = Object.setPrototypeOf(Base === Array ? pairs : new Base(pairs), Page.prototype);
+        assert.deepEqual((await run(IN + js, held)).value, [["a", 1], ["b", 2]], `${name}, ${by}: ${js}`);
+        assert.deepEqual(ran, [], `${name}, ${by}: ${js}`);
+    }
+});
+
+test("another realm's array, Map and Set are read by their contents", async () => {
+    const realm = new JSDOM("", { runScripts: "outside-only" }).window;
+    for (const src of ["[['a', 1]]", "new Map([['a', 1]])", "new Set([['a', 1]])"]) for (const js of ["Array.from(o)", "[...new Set(o)]", "[...new Map(o)]", "Object.entries(Object.fromEntries(o))"])
+        assert.equal(JSON.stringify((await run(`const o = await ml.models(); return ${js}`, realm.eval(src))).value), '[["a",1]]', `${src}: ${js}`);
+});
 
 test("Array.from refuses a page iterable, with an iterator of its own or an array carrying one, without running it", async () => {
     const ran = [];

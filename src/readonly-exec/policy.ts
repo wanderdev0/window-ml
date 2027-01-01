@@ -260,7 +260,7 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
     embedding: { dot: "arguments are validated as embeddings by preflight", rank: "as dot" },
     fsnode: { isFile: NONE, isDirectory: NONE, isSymbolicLink: NONE, isBlockDevice: NONE, isCharacterDevice: NONE, isFIFO: NONE, isSocket: NONE },
     table: { copy: NONE },
-    ObjectCtor: { keys: "property reads, not conversion", values: "as keys", entries: "as keys", fromEntries: "as keys", assign: "as keys" },
+    ObjectCtor: { keys: "property reads, not conversion", values: "as keys", entries: "as keys", fromEntries: "each pair's key is converted, judged by the evaluator's `pairs`", assign: "as keys" },
     ArrayCtor: { from: "its first argument is an iterable judged by `iterates` (an array-like included), its mapper by onlyOurFunctions", isArray: DATA, of: DATA },
     PromiseCtor: { all: DATA, allSettled: DATA },
     DateCtor: { now: NONE },
@@ -455,6 +455,18 @@ const regexpSticky = Object.getOwnPropertyDescriptor(RegExp.prototype, "sticky")
 /** Does a search with this RegExp write its `lastIndex`? With the `g` or `y` flag it does. Read by the intrinsic accessors,
  *  so a flag the object claims for itself changes nothing. */
 export const regexKeepsPlace = (re: RegExp): boolean => regexpGlobal?.call(re) === true || regexpSticky?.call(re) === true;
+
+const ARRAY_WALK = Array.prototype[Symbol.iterator], SET_WALK = Set.prototype[Symbol.iterator], MAP_WALK = Map.prototype[Symbol.iterator];
+
+/** Does a walk of this array, Set or Map use this realm's own iterator for its kind? Found by descriptors up the prototypes, so
+ *  a getter a class puts there is not run. A subclass with an iterator of its own, and another realm's collection, answer no. */
+export function walksByIntrinsic(o: object): boolean {
+    for (let at: object | null = o; at !== null; at = Object.getPrototypeOf(at)) {
+        const d = Object.getOwnPropertyDescriptor(at, Symbol.iterator);
+        if (d !== undefined) return d.value === (Array.isArray(o) ? ARRAY_WALK : isMap(o) ? MAP_WALK : SET_WALK);
+    }
+    return false;
+}
 
 const ITERATOR_NEXTS = [[], new Set(), new Map()].map((c) => Object.getPrototypeOf((c as Iterable<unknown>)[Symbol.iterator]()).next as (this: unknown) => IteratorResult<unknown>);
 

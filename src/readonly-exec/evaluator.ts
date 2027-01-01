@@ -11,7 +11,7 @@ import { Node } from "./read-script";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
+import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, walksByIntrinsic, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
 import { PrintSwap, abridgeRow, asIs, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -504,12 +504,13 @@ export class Evaluator {
         throw new NotInDialect(`${via} was given an object the script did not build, which converting would run its own toString or valueOf`);
     }
     /** The iterable a collection constructor walks (`new Set(o)`): the host calls its `Symbol.iterator` and `next`, so only a string, an array, a Set or a
-     *  Map with no iterator of its own is data. Anything else, a page's iterable included, is `NotInDialect`. Answers the value to use. */
+     *  Map with no iterator of its own is data. One whose class or realm answers another iterator is given as a list of its contents.
+     *  Anything else, a page's iterable included, is `NotInDialect`. Answers the value to use. */
     private iterates(via: string, v: unknown, arrayLike = false): unknown {
         if (v == null || typeof v === "string") return v;
         if (typeof v === "object") {
             if (isStringObject(v)) return String.prototype.valueOf.call(v);
-            if ((Array.isArray(v) || isSet(v) || isMap(v)) && !Object.hasOwn(v, Symbol.iterator)) return v;
+            if ((Array.isArray(v) || isSet(v) || isMap(v)) && !Object.hasOwn(v, Symbol.iterator)) return walksByIntrinsic(v) ? v : this.contents(via, v);
             // `Array.from` also reads an array-like (`{ length: 3 }`): one the script built, whose length converts by its own arrows, and which has no iterator of its own.
             // The realm's own DOM collections are iterated by the host, not by the page.
             if (arrayLike && (isDomCollection(v, this.isTokenList) || this.isTokenList(v))) return v;
@@ -529,6 +530,50 @@ export class Evaluator {
         for (const i of convertingArgs(kind, key, args.length)) args[i] = this.converts(key, args[i], pattern && i === 0);
         if (kind === "ArrayCtor" && key === "from" && args.length) args[0] = this.iterates("Array.from", args[0], true);
         if (kind === "PromiseCtor" || (kind === "ObjectCtor" && key === "fromEntries")) this.iteratorIsOurs(key, args[0]);
+        if (kind === "ObjectCtor" && key === "fromEntries") args[0] = this.pairs(args[0]);
+    }
+    /** What `Object.fromEntries` is handed instead of the iterable it was given: a list of the same pairs, read once as data, with
+     *  each key judged by {@link converts}, since the host makes a name of it. The iterable is judged as a collection constructor's
+     *  is ({@link iterates}), or is the script's own `matchAll`. A pair is an array; a primitive is left for the host to refuse. */
+    private pairs(from: unknown): unknown {
+        const via = "Object.fromEntries";
+        if (from === null || typeof from !== "object") return from;
+        if (this.owned.has(from) && !(Symbol.iterator in from)) return from;   // the script's own mistake, which the host names
+        this.noteNulls(from);
+        const list = this.made.has(from) ? Array.from(from as Iterable<unknown>) : this.iterates(via, from);
+        if (typeof list !== "object" || list === null) return list;
+        return this.contents(via, list).map((pair) => {
+            if (pair === null || typeof pair !== "object") return pair;
+            if (!Array.isArray(pair)) throw new NotInDialect(`${via} was given a pair that is not an array`);
+            return [this.converts(via, this.dataItem(pair, 0, via)), this.dataItem(pair, 1, via)];
+        });
+    }
+    /** A list of what an array, a Set or a Map holds (a Map's as pairs), read without its iterator: a collection's by the
+     *  intrinsic `forEach`, an array's items as own data ({@link dataItem}). */
+    private contents(via: string, v: object): unknown[] {
+        const charge = (n: number): void => { this.tick(Math.floor(n / HOST_COPY_ELEMENTS_PER_STEP)); };
+        if (Array.isArray(v)) {
+            if (v.length > MAX_COLLECTION) throw new ResourceStop("collection");
+            charge(v.length);
+            return Array.from({ length: v.length }, (_, i) => this.dataItem(v, i, via));
+        }
+        const out: unknown[] = [];
+        const take = (x: unknown): void => { if (out.push(x) > MAX_COLLECTION) throw new ResourceStop("collection"); };
+        if (isMap(v)) Map.prototype.forEach.call(v as Map<unknown, unknown>, (x, k) => take([k, x]));
+        else Set.prototype.forEach.call(v as Set<unknown>, take);
+        charge(out.length);
+        return out;
+    }
+    /** Item `i` of an array as `via` reads it, or undefined for a hole: own data only, so neither a getter nor what a prototype
+     *  holds there is run. */
+    private dataItem(a: unknown[], i: number, via: string): unknown {
+        const d = Object.getOwnPropertyDescriptor(a, i);
+        if (d === undefined) {
+            if (i in a) throw new NotInDialect(`item ${i} is inherited, which ${via} would read by running page code`);
+            return undefined;
+        }
+        if (!("value" in d)) throw new NotInDialect(`item ${i} is a getter, which ${via} would run`);
+        return d.value;
     }
     /** A host method is handed a FUNCTION only if the script wrote it: the host calls its callbacks itself (`map`, `sort`,
      *  `Array.from`'s mapper, `JSON.parse`'s reviver, `forEach` of a Set, a Map or a DOM collection, ...), outside the
@@ -575,13 +620,7 @@ export class Evaluator {
             if (typeof n !== "number") throw new NotInDialect(`an array whose length is not plain data, which ${via} would read by running page code`);
             if ((visited += n) > MAX_EXPANDED) throw new ResourceStop("expanded");
             for (let i = 0; i < n; i++) {
-                const d = Object.getOwnPropertyDescriptor(a, i);
-                if (d === undefined) {
-                    if (i in a) throw new NotInDialect(`item ${i} is inherited, which ${via} would read by running page code`);
-                    continue;
-                }
-                if (!("value" in d)) throw new NotInDialect(`item ${i} is a getter, which ${via} would run`);
-                const v = d.value;
+                const v = this.dataItem(a, i, via);
                 if (Array.isArray(v)) stack.push(v);
                 else if (v !== null && (typeof v === "object" || typeof v === "function"))
                     throw new NotInDialect(`item ${i} is an object, which ${via} would turn into text by running its own toString: use strings and numbers`);
