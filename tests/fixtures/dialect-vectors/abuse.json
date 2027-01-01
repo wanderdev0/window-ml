@@ -88,11 +88,11 @@
     "from": "tests/readonly-exec.test.mjs ESCAPES"
   },
   {
-    "name": "C-style for",
-    "js": "for (let i = 0; i < 3; i++) { i }",
+    "name": "C-style for over a var",
+    "js": "for (var i = 0; i < 3; i++) { i }",
     "env": "dom",
     "expect": "refused",
-    "reason": "a C-style for is outside the dialect, since its trip count is not fixed at entry",
+    "reason": "a `var` in a loop's head belongs to the function around the loop, where the dialect would make a name of the loop's own",
     "from": "tests/readonly-exec.test.mjs OUT"
   },
   {

@@ -203,7 +203,7 @@ const SETTING = SETTING_TEXT.autoApproveReadonly.name;
 const INSIDE = "JSON.stringify([1, 2, 3].map((x) => x * 2))";
 const NEEDS_PAGE = ["document.title", "document.querySelectorAll('a').length", "document.body.remove()"];
 const OUTSIDE = [
-    "let n = 0; for (let i = 0; i < 3; i++) { n += i; } return n",
+    "let n = 0; for (var i = 0; i < 3; i++) { n += i; } return n",
     "JSON.parse = null; return 1",
     "return eval('1')",
     "return new Function('return 1')()",
@@ -334,7 +334,7 @@ test("a script that needs the page, or asks for the page's world, reads C2 befor
 // --- a script that uses a name the sandbox lacks ---
 
 const LACKS_HEAD = "Error: this run has no tab, so this script would run in a sandbox that has no ";
-const LACKING = ["class A {} return new URL('https://a.example/').host", "let n = 0; for (let i = 0; i < 3; i++) { n += i; } return new Intl.NumberFormat().format(n)"];
+const LACKING = ["class A {} return new URL('https://a.example/').host", "let n = 0; for (var i = 0; i < 3; i++) { n += i; } return new Intl.NumberFormat().format(n)"];
 
 test("a script outside the dialect that uses a name the sandbox lacks is refused before any gate: no card, no sandbox", T, async () => {
     const r = await run({ calls: LACKING.map((js) => exec(js)), gates: ALWAYS });
@@ -754,13 +754,17 @@ async function tier1Store() {
 
 test("UPGRADE: a session tier 1 saved with a C3 refusal in its history resumes with no tab, and its next out-of-dialect exec asks and runs in the sandbox", T, async () => {
     const t1 = await tier1Store();
-    const r = await run({ indexedDB: t1.idb, local: t1.local, resume: t1.hash, calls: [exec(t1.script)], gates: ALWAYS });
+    // The stored script loops with `for (let …)`, which the dialect has read since; with `var` it is still outside.
+    const script = t1.script.replace("for (let", "for (var");
+    assert.notEqual(script, t1.script);
+    const r = await run({ indexedDB: t1.idb, local: t1.local, resume: t1.hash, calls: [exec(script), exec(t1.script)], gates: ALWAYS });
     const read = (r.bg.calls.filter((c) => c.url.includes("/chat/completions")).at(-1)?.body.messages ?? []).map((m) => String(m.content ?? ""));
     assert.ok(read.some((t) => t.startsWith(C3_HEAD)), "control: the model reads the old refusal, as it was stored");
-    assert.equal(r.cards.length, 1, "the same script now asks");
-    assert.deepEqual(r.jsRuns.map((m) => m.script), [t1.script], "and once approved runs in the sandbox");
+    assert.equal(r.cards.length, 1, "the script outside the dialect asks; the stored one runs with no card");
+    assert.deepEqual(r.jsRuns.map((m) => m.script), [script], "and once approved runs in the sandbox");
     assert.equal(r.jsRuns[0].run, t1.hash, "for the resumed run");
-    assert.ok(r.results().at(-1)?.includes(SANDBOX_VALUE), `the model reads the cell's value: ${r.results().at(-1)?.slice(0, 120)}`);
+    assert.equal(r.results().at(-1), "3", "the stored script's own value, from the read-only survey, with no card and no sandbox");
+    assert.ok(r.results().at(-2)?.includes(SANDBOX_VALUE), `the model reads the cell's value: ${r.results().at(-2)?.slice(0, 120)}`);
     reachedNoTab(r, "upgrade");
 });
 
