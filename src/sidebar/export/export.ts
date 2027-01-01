@@ -11,6 +11,7 @@
 // deflated). Extracted from app.tsx.
 import { crc32 } from "../../crc32";
 import { imageRefusedNote } from "../../raster";
+import { stepImageNote } from "../../step-images";
 import { previewSize } from "../../table/table-preview";
 import { NOTICE_HEADINGS } from "../transcript/notice-line";
 import { pythonResumeText } from "../../python/ns-reset";
@@ -23,6 +24,7 @@ import { renderMermaid } from "../../mermaid/mermaid-client";
 import { exportedAsks, offeredToolsOf, serializeSessionJson } from "./export-json";
 import { answeredByPolicy, taskAskLine, taskAskLook } from "../../task-asks";
 import type { HeldTaskAsk } from "../../task-asks";
+import { noTabResumeText } from "../../contract/contract-debug";
 import type { Session, AgentStep } from "../store";
 import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED } from "../format";
 import { promptLine, type PromptDisplay } from "../../contract/contract-run";
@@ -46,14 +48,13 @@ const sizeTag = (s: string): string => `(${s.length.toLocaleString()} chars, ~${
 // commit in a log is trustworthy only when it's absent) — the same provenance the agent reads via agent_api_docs.
 const buildLabel = (): string => `${BUILD_INFO.shortCommit}${(BUILD_INFO as { dirty?: boolean }).dirty ? "-dirty (uncommitted changes)" : ""} · built ${fullStamp(Date.parse(BUILD_INFO.buildTime))}`;
 import { annotatedConfig, resolveModel, shownModel } from "../model";
+import { askSaid } from "../../ask-said";
 import { askOutcomeLines, refusalOfAsk, refusedOutright, refusedSaid, unaskedCalls, unaskedLines } from "../../shell/sh-call";
-import { serverCardLines } from "../../tools/server-ask";
 import { cellFactsLine } from "../../agent/cell-facts";
 import { type StepEdits } from "../../session/step-edits";
 import { stepEditNote, stepEditsLabel } from "../../session/step-edits-words";
 import { quotedPath } from "../../python/files-reader";
 import type { DiffRow } from "../../diff";
-import { putSubject } from "../../shell/sh-put";
 import { shownText } from "../../python/pkg-card";
 import { settingValueLines } from "../../setting-text";
 import { templateSources } from "../code/code-templates";
@@ -200,7 +201,7 @@ function emitTokenBlock(step: AgentStep, slot: "in" | "out", d: Sink): void {
     const desc = slot === "in" ? step.renderIn : step.renderOut;
     const base = `tok-${step.step}`;
     if (desc?.type === "image") { d.image(desc.src, base, desc.label || `step ${step.step}`); return; }
-    if (desc?.type === "look") { d.image(desc.image, base, desc.label || "look"); return; }
+    if (desc?.type === "look" && desc.image) { d.image(desc.image, base, desc.label || "look"); return; }
     if (desc?.type === "table") { prefixTable(d, desc.columns, desc.rows, desc.rowCount, desc.truncated === true); return; }
     if (desc?.type === "code") { d.code(desc.format ? beautifyJs(desc.text) : desc.text, desc.lang || "javascript"); emitTemplates(desc, d); return; }
     if (desc?.type === "python-in") { d.code(desc.code, "python"); return; }   // just the code, not the input table
@@ -490,7 +491,7 @@ function writeAgent(s: Session, d: Sink): void {
         // what the panel puts in a tooltip is written out here.
         if ("resume" in x) {
             const r = x.resume;
-            d.divider(`${r.url ? `resumed on ${r.url}` : "resumed with no tab"}${r.fromUrl ? ` (was ${r.fromUrl})` : ""} · after ${fmtDur(r.afterMs)}`);
+            d.divider(`${r.url ? `resumed on ${r.url}` : noTabResumeText(r)}${r.fromUrl ? ` (was ${r.fromUrl})` : ""} · after ${fmtDur(r.afterMs)}`);
             d.note(`did not survive the resume: ${r.dropped.join("; ")}`);
             if (r.kept?.length) d.note(`kept across the resume: ${r.kept.join("; ")}`);
             if (r.python) d.note(pythonResumeText(r.python));
@@ -699,7 +700,7 @@ function writeAgent(s: Session, d: Sink): void {
         } else if (st.renderOut && st.renderOut.type === "look") {
             // A delegated look: the image the reader saw + which model + its output.
             const lk = st.renderOut;   // local: TS widens st.renderOut back to the union inside the closure
-            d.image(lk.image, `step-${st.step}`, `step ${st.step} — ${lk.label || "look"} · viewed by ${lk.model || "default"}`);
+            if (lk.image) d.image(lk.image, `step-${st.step}`, `step ${st.step} — ${lk.label || "look"} · viewed by ${lk.model || "default"}`);
             if (lk.prompt) d.details("prompt sent", () => d.code(lk.prompt as string));
             if (lk.output) d.code(lk.output);
         }
@@ -733,6 +734,7 @@ function writeAgent(s: Session, d: Sink): void {
             if (st.feedback.via === "text" && st.feedback.prompt) d.details("prompt sent", () => d.code(st.feedback!.prompt as string));
             if (st.feedback.via === "text" && st.feedback.text) d.block("Description sent to the model", st.feedback.text);
         }
+        if (st.imageRefused) d.note(stepImageNote(st.imageRefused));
         // A page-transition marker after a SUCCESSFUL navigate step — the same run-log divider the sidebar
         // draws, so a run spanning pages reads the same in the export (skip a denied/errored nav — no change).
         if (st.tool === "navigate" && st.approval !== "denied" && st.result && !st.result.startsWith("Error")) {
@@ -875,12 +877,12 @@ export function askNote(a: import("../../contract").StepAsk, refused?: import(".
 }
 
 /**
- * What an ask's export line says it would run, the same for a nested ask and a task ask: `(kind: what)`, a put naming its
- * file, any other kind its argv. Reads the facts it is given, which an export has already withheld while the ask waits.
+ * What an ask's export line says it would run, the same for a nested ask and a task ask: `(kind: what)`, `what`
+ * being the panel's own words for it ({@link askSaid}). Reads the facts it is given, which an export has already withheld while the ask waits.
  * @param a the ask, as exported
  */
 function askSubject(a: Pick<import("../../contract").StepAsk, "kind" | "facts">): string {
-    const what = a.kind === "put" ? putSubject(a.facts) : a.kind === "server" ? serverCardLines(a.facts)?.[0]?.value ?? "" : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : "";
+    const { what } = askSaid(a);
     return `(${a.kind}${what ? `: ${what}` : ""})`;
 }
 

@@ -4,6 +4,7 @@
 // as running, a read result as unread. A smaller table that says what it lost is true, and it fits. Pure: `persist`
 // (sw-tasks.ts) writes the copies; memory's rows are never changed. docs/spec/ASYNC_CALLS.md, the `ml_tasks` paragraph.
 
+import { imageLeftOut } from "../step-images";
 import type { StoredTask } from "./sw-tasks";
 
 /** What a row's text becomes in a copy that leaves its output out. The model reads it, once a later worker has read the copy back. */
@@ -14,8 +15,10 @@ export const WHOLE_AT_POINTER = " The whole result is still at its pointer.";
 export const IMAGE_NOT_KEPT = "Its image was not kept: the browser's storage was full.";
 /** Added to a row's text when its image was stored outside the row and could not be read back. */
 export const IMAGE_GONE = "Its image is no longer kept.";
-/** The sentence about a lost image a row's text ends with, or none. A row never has both. */
-const imageSaid = (text: string): string | undefined => [IMAGE_NOT_KEPT, IMAGE_GONE].find((s) => text.endsWith(` ${s}`));
+/** Every sentence a row's text can end with about an image the row does not have. */
+const IMAGE_SENTENCES = [IMAGE_NOT_KEPT, IMAGE_GONE, imageLeftOut("type"), imageLeftOut("size")];
+/** The one of {@link IMAGE_SENTENCES} a row's text ends with, or none. A row never has two. */
+const imageSaid = (text: string): string | undefined => IMAGE_SENTENCES.find((s) => text.endsWith(` ${s}`));
 /** A row's text with a sentence about its image after it. */
 export const withImageSaid = (text: string | null, said: string): string => (text ? `${text} ${said}` : said);
 
@@ -36,8 +39,8 @@ function withoutCell(r: unknown): unknown {
 
 /**
  * The row without its image, and without its text when `text` says so. Its status, times, `delivered`, `result` and `value`
- * stay. A text no longer than the sentence that would replace it is kept, an image sentence of an earlier copy (read back since) not
- * counted.
+ * stay. A text no longer than the sentence that would replace it is kept, a sentence about its image not counted; a text that is
+ * left out keeps that sentence.
  */
 function withoutOutput(r: unknown, text: (row: StoredTask) => boolean): unknown {
     const row = endedRow(r);
@@ -48,7 +51,7 @@ function withoutOutput(r: unknown, text: (row: StoredTask) => boolean): unknown 
     const own = (row.text?.length ?? 0) - (lost ? lost.length + 1 : 0);
     const drop = own > said.length && text(row);
     if (!drop && !image) return r;
-    const kept = drop ? said : row.text;
+    const kept = drop ? (lost ? withImageSaid(said, lost) : said) : row.text;
     return { ...rest, text: image ? withImageSaid(kept, IMAGE_NOT_KEPT) : kept, ...(cuts && !drop ? { cuts } : {}) };
 }
 

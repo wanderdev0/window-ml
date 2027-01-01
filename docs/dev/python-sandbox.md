@@ -62,7 +62,7 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
 **A returned DataFrame larger than its 200-row preview becomes a stored table** (slice 6):
 
 - The wrapper adds the frame's real `rowCount` to `_json_table`, and writes the whole frame as Arrow IPC to `_ipc_result`
-  (`pa.Table.from_pandas(preserve_index=False)`, dropping the index as the preview does). A frame Arrow cannot hold,
+  (`pa.Table.from_pandas(preserve_index=False)`; an index that holds data is already a column). A frame Arrow cannot hold,
   such as mixed object cells, is not stored, and its preview still says how big it is.
 - The worker copies the bytes out (`takeIpc`, python-runtime.ts) and transfers them to the offscreen document. Bench
   runs never store.
@@ -77,13 +77,18 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
   and a cut is a `python`/`table-capped` record in the run's execution log. A run a page built has no execution log;
   there a cut shows only as a `rowCount` above the rows, and its table also passes the page's own limits on the way back.
 
+**An index that holds data is kept as columns** before the others, a column per level, in the preview and the stored whole
+alike (`table_frame`, `py-result.ts`). Only the default index is left out, and its TYPE decides that: an unnamed
+`RangeIndex` from 0 by 1. The same numbers held as a plain integer index are kept. A column has its level's name; an
+unnamed index is `index`, and unnamed levels are `level_0`, `level_1`. When the name is already a column's, the unnamed
+form is used instead (a level `k` beside a column `k` becomes `index`), and when that is taken too it gets a number (an
+unnamed index beside a column `index` becomes `index_1`). Labels of more than one kind in one level (numbers and
+a last `Total`) are written as text, since Arrow holds one kind a column; a missing label stays missing.
+
 **A returned Series is a table too.** The model reads its printed text, as for a frame. Its table is one column of values
-(named by the Series, else `value`), after a column per index level when the index holds data (anything but the default
-0, 1, 2, …): named by the level, else `index`, or `level_0`, `level_1` for several, and renamed `index`, `index_1` when it
-would repeat a name. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result
+(named by the Series, else `value`), after its index. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result
 is a JSON list of its values, and a Series whose index holds data a list of `[label, value]` pairs. The Python for
-this is in `py-result.ts` and runs in the points module, so a name the cell binds does not reach it. A frame's own index
-is still dropped, from the preview and the stored whole alike.
+this is in `py-result.ts` and runs in the points module, so a name the cell binds does not reach it.
 
 **A Google Sheets URL** or **`'current'`** (the sheet you're on) is fetched as CSV. Numeric columns are **auto-cast**
 (`castTableColumns`: a column ≥90%-numeric after stripping currency/commas/%/accounting-parens → `number|null`, else
@@ -931,6 +936,35 @@ after an approved one. The product never posts one: the wrapped `postMessage` ma
   worker, as everything a cell leaves in memory does. An approved cell can also break its own sandbox, so that every later
   cell fails with an error; a new worker is whole again. `tests/e2e/python-outside-leftover.spec.mjs` holds both.
 
+## Where an import looks (`python-import-path.ts`)
+
+**An inside cell imports from the library folders only, and so does the worker's start-up.** The library folders are the
+standard library's and `/shared/packages`. `sys.path` holds no entry for the working directory from the moment the
+interpreter exists. The worker notes the list once its packages are in place, and adds the working directory's entry
+(`""`, first, as Python has it) right before it runs the script of a cell OUTSIDE the dialect, after its own setup. So a
+person's approved cell imports a module it wrote in `/files/agent/`, and that module runs with what the cell has.
+
+- **Plain Python and Jupyter look in the script's or the notebook's folder first, for every cell.** An approved cell here
+  does the same. An inside cell gets the library's module whatever files the folder holds, because nobody is asked about
+  it: a name it imports means the one module the dialect was written for.
+- **What the worker imports for itself comes from the library folders**, around an outside cell too: a module the
+  wrapper needs once the working directory is on the path is loaded at the start (`IMPORT_PATH`).
+- **The next cell sets the path, nothing puts it back.** Each cell's start sets what that cell needs, so a cell that is
+  stopped, times out or takes the worker with it leaves nothing half done.
+- **An inside cell asks when the path is not the noted list**: the same list object, with exactly the noted texts
+  (`ODD_PATH`). The outside mark ("The outside mark", above) already keeps inside cells out of a worker an outside cell
+  ran in. This check covers the list alone. What else an outside cell can change (a finder, a package's own path, a
+  library's function) is the outside mark's.
+- **The working directory is entered at the first cell, not at the start** (`remount(false)`, files-mount.ts). Until then
+  it is `/home/pyodide`, in the worker's own memory, where nothing has written.
+- **A settings file read by a relative name.** Of the shipped packages only matplotlib reads one when it is imported
+  (`matplotlibrc`), and importing matplotlib asks, as it does for every cell.
+- Cost: about 2 microseconds a cell for the check and the change together (2027-01-01, one build on one machine, the
+  shipped core in Node, median of 2,000).
+
+`tests/python-import-folders.test.mjs` boots the real worker for each rule, with a file of every loaded module's name in
+the folder; `tests/e2e/python-import-folders.spec.mjs` does it in the built extension.
+
 ## Installing a package (`python_install`, slices 2 to 4b of docs/plan/repl/PACKAGES_INSTALL.md)
 
 Offered to a run the worker builds (`OFFER_PYTHON_INSTALL`, `sw-run-start.ts`). An install belongs to that run: its
@@ -1048,7 +1082,7 @@ disposes it when the worker dies, which aborts every write still open.
   first `open` drops the directory's listing, so the next lookup asks the reader, which has no such file: no phantom is
   left in the mount.
 - **The working directory is `/files/agent`**, the reader's `home`, posted with the channel's memory and entered at
-  every mount, so a relative `open()` lands where the run writes; `../attached/` reads, and never writes.
+  every cell's mount, so a relative `open()` lands where the run writes; `../attached/` reads, and never writes.
 - **A hidden file is refused in the reader's words**, since the model acts on the text and an errno carries none (the
   reader's hide rule is the resolved hide list since #2088: the offscreen document builds its `RangedReader` with
   `makeHideRule`, `src/session/files-hide-rule.ts`). The mount keeps this cell's EACCES messages by path; `open`,

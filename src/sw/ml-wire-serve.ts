@@ -7,9 +7,10 @@
 
 import type { AskSite, MlWireAnswer, MlWireErrorCode, MlWirePointer, MlWireRequest, WireRealm } from "../contract";
 import { sentSiteOf } from "../ask-values";
-import { STEP_BUDGET } from "../readonly-exec/limits";
+import { MAX_STRING, PIPE_CHARS_PER_STEP, STEP_BUDGET } from "../readonly-exec/limits";
 import { bytesToB64 } from "../contract/bytes-b64";
 import type { CodeCell } from "./task-waits";
+import type { PipeLimits } from "../pointers/text-pipe";
 
 /** The largest value a call answers in full, as JSON characters; past it, a pointer read answers its pointer instead.
  *  One megabyte: chrome serialises each message as JSON, and a cell awaiting more than this wants a pipe, not the bytes. */
@@ -25,12 +26,20 @@ export interface WireMember {
      *  puts it on the ask. The site is checked here, and a call with none (or a bad one) uses `run`. */
     at?: (site: AskSite, ...args: unknown[]) => unknown;
     gate?: (args: readonly unknown[]) => Promise<WireGateDecision>;
+    /** Hand it the arguments still in WIRE form, for a member that keeps bytes apart from data: once unwrapped, bytes and
+     *  the dict `{"$bytes": "…"}` have one shape. They are copied and checked for handles as any member's are. */
+    wireArgs?: true;
     /** Left out of the list of members an unknown call is answered with: a member no text a model reads names yet. */
     unlisted?: true;
 }
 
+/** The refusal of a call whose client the worker does not have, or whose sender is not the client's: one text, so neither is told apart. */
+export const WIRE_UNKNOWN_CLIENT = "this sender cannot call ml over the wire";
+
 /** What a member returns to answer with a pointer instead of a value: built by {@link wirePointer}. */
 const POINTER = Symbol("wire pointer");
+/** What a member returns to answer with a stored table: built by {@link wireTable}. */
+const TABLE = Symbol("wire table");
 
 /**
  * Mark a member's result as a pointer: the value stays in the run's store, and the client gets its token.
@@ -39,6 +48,15 @@ const POINTER = Symbol("wire pointer");
  */
 export function wirePointer(p: MlWirePointer): unknown {
     return { [POINTER]: { token: String(p.token), label: String(p.label), size: Number(p.size) || 0 } };
+}
+
+/**
+ * Mark a member's result as a stored table: the offscreen document reads its bytes, fakes them and hands them to the cell.
+ * @param t its row's key, and its name faked and quoted
+ * @returns the marker {@link serveWireCall} answers as `table`
+ */
+export function wireTable(t: { key: string; name: string }): unknown {
+    return { [TABLE]: { key: String(t.key), name: String(t.name) } };
 }
 
 /** Thrown by a member to answer with a specific error code rather than `Failed`. */
@@ -207,6 +225,8 @@ async function answerOf(seq: number, name: string, member: WireMember, args: unk
         return fail(seq, "Failed", namedOnce(name, (e as Error)?.message || String(e)), scrub);
     }
     const p = result && typeof result === "object" ? (result as { [POINTER]?: MlWirePointer })[POINTER] : undefined;
+    const t = result && typeof result === "object" ? (result as { [TABLE]?: { key: string; name: string } })[TABLE] : undefined;
+    if (t) return { seq, table: { ...t } };
     try {
         if (p) return { seq, pointer: fake ? fake({ ...p }) as MlWirePointer : { ...p } };
         return { seq, value: fake ? fake(toWire(result)) : toWire(result) };
@@ -304,6 +324,7 @@ export async function serveWireCall(req: Partial<MlWireRequest> | null | undefin
     }
     ctx.onCall?.(name);
     const member = ctx.members[name];
+    if (member.wireArgs) args = wireArgs;
     const site = sentSiteOf(req.site);
     if (!member.gate) return answerOf(seq, name, member, args, ctx.scrub, ctx.fake, site);
     let decision: WireGateDecision;
@@ -374,12 +395,18 @@ export interface WireClient {
     cell?: CodeCell;
     /** What aborts {@link cell}'s signal. */
     ended?: AbortController;
+    /** Where read-only code's `ml.vars` changes wait. Its opener applies or forgets them when the code ends, so only an
+     *  opener that does gives one; read-only code without it has no `ml.vars`. Approved code writes at once and needs none. */
+    vars?: import("./sw-ml-vars").VarsBuffer;
     /** The opener's record of page tool answers cut before the code received them: written by the call, read by the opener
      *  once the cell has ended. Never read by a decision. */
     cuts?: import("./page-tool-text").AnswerCuts;
     /** The compiles of the step that started the code (sw-ml-view.ts), set by the opener and never by a message. Absent:
      *  the client has no `ml.view.compile`. */
     views?: import("./sw-ml-view").WireViews;
+    /** Where its code is stopped, as its runtime last said ({@link noteStop}): display only, never read by a decision.
+     *  Null: running, or it could not tell. Absent: a runtime that does not say. */
+    stopped?: AskSite | null;
 }
 
 const clients = new Map<string, WireClient>();   // state: plumbing — one in-flight cell each
@@ -399,6 +426,17 @@ export function fakeKeyOf(client: Pick<WireClient, "run">, handle: string): stri
 export const wireClient = (handle: string): WireClient | undefined => clients.get(handle);
 
 /**
+ * Where the cell of one step is stopped, as its runtime last said. It goes with the cell's client.
+ * @param run the run
+ * @param seq the step's OFFSET seq, which a detached cell keeps
+ * @returns the span, not yet held to the code; null when running or unknown; undefined when no open cell of the step said
+ */
+export function stopOf(run: string, seq: number): AskSite | null | undefined {
+    for (const c of clients.values()) if (c.run === run && c.step?.seq === seq && c.stopped !== undefined) return c.stopped;
+    return undefined;
+}
+
+/**
  * Open a client for code the worker is about to start, and get the handle its calls must carry.
  * @param c where its calls will come from, the run it is for (null: none), its realm, its tab's URL now, the running
  *   step that started it (kept only with a run), and a page-started cell's hoisted tables (kept only without one).
@@ -406,11 +444,11 @@ export const wireClient = (handle: string): WireClient | undefined => clients.ge
  *   It starts with a whole {@link STEP_BUDGET}.
  * @returns the handle, and `close` to call when the code has finished: later calls on the handle are refused
  */
-export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; lang?: "js"; step?: WireClient["step"]; turn?: AbortSignal; grant?: WireClient["grant"]; tables?: WireClient["tables"]; deadline?: WireClient["deadline"]; cuts?: WireClient["cuts"]; views?: import("../readonly-exec/policy").SurveyViewHost; waits?: boolean }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
+export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; lang?: "js"; step?: WireClient["step"]; turn?: AbortSignal; grant?: WireClient["grant"]; tables?: WireClient["tables"]; deadline?: WireClient["deadline"]; cuts?: WireClient["cuts"]; views?: import("../readonly-exec/policy").SurveyViewHost; waits?: boolean; vars?: WireClient["vars"] }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
     const handle = `mlw-${crypto.randomUUID()}`;
     const calls = new Map<string, number>();
     const ended = c.run && c.waits ? new AbortController() : undefined;
-    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.lang ? { lang: c.lang } : {}), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), ...(c.run && c.turn ? { turn: c.turn } : {}), ...(c.run && c.grant ? { grant: c.grant } : {}), budget: { left: STEP_BUDGET }, calls, ...(c.cuts ? { cuts: c.cuts } : {}), ...(c.run && c.views ? { views: { host: c.views, calls: 0 } } : {}), ...(!c.run && c.tables ? { tables: c.tables } : {}), ...(c.deadline ? { deadline: { ...c.deadline } } : {}), ...(ended ? { ended, cell: { runId: c.run!, key: handle, signal: ended.signal } } : {}) });
+    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.lang ? { lang: c.lang } : {}), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), ...(c.run && c.turn ? { turn: c.turn } : {}), ...(c.run && c.grant ? { grant: c.grant } : {}), budget: { left: STEP_BUDGET }, calls, ...(c.cuts ? { cuts: c.cuts } : {}), ...(c.run && c.vars ? { vars: c.vars } : {}), ...(c.run && c.views ? { views: { host: c.views, calls: 0 } } : {}), ...(!c.run && c.tables ? { tables: c.tables } : {}), ...(c.deadline ? { deadline: { ...c.deadline } } : {}), ...(ended ? { ended, cell: { runId: c.run!, key: handle, signal: ended.signal } } : {}) });
     // A Stop ends the waits of a cell still attached; one that detached is its task's to end, as its other calls are.
     const onStop = () => { if (clients.get(handle)?.task === undefined) ended?.abort(); };
     if (ended) { if (c.turn?.aborted) onStop(); else c.turn?.addEventListener("abort", onStop, { once: true }); }
@@ -476,4 +514,34 @@ export function deliverIfOpen(handle: string, answer: MlWireAnswer, send: (m: { 
     if (wireClient(handle) === undefined) return false;
     send({ type: "ML_ANSWER", client: handle, answer });
     return true;
+}
+
+/**
+ * The pipe limits that charge a client's budget: what each stage reads and makes, at the dialect's rate, and what its
+ * searches can cost (regex-cost.ts). A search or a stage's input past what is left throws `OverBudget` before it runs;
+ * a stage's output is charged once made, and held to MAX_STRING, checked before building for the stages that grow
+ * by more than a constant factor (`sed`, pretty-printed JSON), as the dialect's pipe is. One cell's calls draw on one
+ * budget; without it each is bounded alone and a loop of them is not.
+ * @param client the client
+ * @returns the limits
+ */
+export function meterOf(client: Pick<WireClient, "budget">): PipeLimits {
+    const spend = (n: number): void => {
+        if ((client.budget.left -= n) < 0) throw new WireError("OverBudget", `this code's ml calls are over their ${STEP_BUDGET.toLocaleString("en-US")} steps together; read less per call, or read once and work on the value in the cell`);
+    };
+    return {
+        charge: (chars) => spend(Math.ceil(chars / PIPE_CHARS_PER_STEP)), steps: spend, maxChars: MAX_STRING,
+        tooLarge: (msg) => { throw new WireError("OverBudget", `${msg}, too much for one call to build`); },
+    };
+}
+
+/**
+ * The client's budget as a call's arguments are charged against it: the same meter and rate as the pipe's, so there is
+ * one budget and one price.
+ * @param client the client
+ * @returns what {@link serveWireCall} charges the arguments' size to
+ */
+export function argsMeterOf(client: Pick<WireClient, "budget">): WireArgsMeter {
+    const limits = meterOf(client);
+    return { room: () => Math.max(0, client.budget.left) * PIPE_CHARS_PER_STEP, charge: (chars) => limits.charge!(chars) };
 }
