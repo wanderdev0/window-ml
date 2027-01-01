@@ -687,23 +687,26 @@ test("control for the rows that answer a nested ask: the harness answers one bot
     }
 });
 
-test("a cell whose ml.sh call asks and is never answered ends by the ask's deadline, before the cell's kill: Denied, nobody declined, nothing started", { timeout: 90000 }, async () => {
+test("a cell whose ml.sh call asks and is never answered waits to 5 s before the person's cap, past the cell's engine time: Denied, nobody declined, nothing started", { timeout: 90000 }, async () => {
     const host = fakeNativeHost();
     const seen = [];
-    let sentAt = 0, answeredAt = 0;
+    const waits = [];
     // `python3 x.py` under the root is decided by no policy, so the call asks (tests/ask-deadline-wire.test.mjs).
-    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, onNative: host.onNative, cfg: { shellEnabled: true, shellRoots: ["/w/proj"] },
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, onNative: host.onNative, cfg: { shellEnabled: true, shellRoots: ["/w/proj"], detachedTaskMaxMin: 1 },
         sandbox: async (msg, bg) => {
-            sentAt = Date.now();
+            // The ask's own timer is the one just under the cap; it is played at once and its length kept.
+            const real = bg.context.setTimeout;
+            bg.context.setTimeout = (f, ms, ...rest) => (ms > 50_000 && ms <= 55_000 ? (waits.push(ms), real(f, 50, ...rest)) : real(f, ms, ...rest));
             seen.push(await call(bg, msg.wire.client, msg.run, "sh.run", [["python3", "x.py"]]));
-            answeredAt = Date.now();
+            bg.context.setTimeout = real;
             return ok();
         } });
     assert.equal(r.jsRuns.length, 1, "control: the cell ran");
     const [a] = seen;
     assert.equal(a?.error?.code, "Denied", JSON.stringify(a));
-    assert.match(a.error.message, /not answered before this cell's time limit \(.*\) was near; nobody declined it/, `the deadline's text (${deadlineNote(JS_CELL_MS, true)})`);
-    assert.ok(answeredAt - sentAt < JS_CELL_MS + JS_KILL_MS, `the ask ended before the cell's kill: ${answeredAt - sentAt} ms`);
+    assert.match(a.error.message, /not answered before this cell's time limit \(.*\) was near; nobody declined it/, `the deadline's text (${deadlineNote(60_000, true)})`);
+    assert.equal(waits.length, 1, "one timer, of the cap less 5 s");
+    assert.ok(waits[0] > JS_CELL_MS + JS_KILL_MS);
     assert.ok(!host.calls.some((c) => c.call === "start"), "nothing was started");
 });
 

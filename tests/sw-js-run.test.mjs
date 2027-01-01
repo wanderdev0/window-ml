@@ -41,15 +41,16 @@ test("JS_RUN carries the run, the script and the handle of one open client: full
     const c = seen.client;
     assert.ok(c, "the client was open while the cell ran");
     assert.deepEqual([c.run, c.realm, c.from.kind, c.step, c.budget.left], ["r1", "full", "offscreen", STEP, STEP_BUDGET]);
-    // The cell's own bound (P3, ruling B): a JS cell is killed at JS_CELL_MS + JS_KILL_MS, so no ask outlives it.
-    assert.equal(c.deadline.limitMs, Math.min(clampDetachedMs(120_000), JS_CELL_MS));
+    // JS_CELL_MS counts the engine's time, so a cell waiting on the person is alive past it: the person's cap ends its asks.
+    assert.equal(c.deadline.limitMs, clampDetachedMs(120_000));
     assert.ok(c.deadline.at >= t0 + c.deadline.limitMs && c.deadline.at <= Date.now() + c.deadline.limitMs);
 });
 
-test("the ask deadline is the cell's own bound: a cap above the detached ceiling, none, or nonsense read JS_CELL_MS, and only a shorter cap is kept", async () => {
+test("the ask deadline is the person's cap, never the cell's engine time: past the ceiling reads the ceiling, none or nonsense the default", async () => {
     const { PY_DETACHED_MAX_MS } = await import("../src/python/py-lease.ts");
-    const cases = [[PY_DETACHED_MAX_MS + 60_000, JS_CELL_MS], [Number.MAX_SAFE_INTEGER, JS_CELL_MS], [undefined, JS_CELL_MS], [-1, JS_CELL_MS], [Number.NaN, JS_CELL_MS], ["600000", JS_CELL_MS],
-        [JS_CELL_MS + 1, JS_CELL_MS], [JS_CELL_MS - 1, JS_CELL_MS - 1], [5_000, 5_000]];
+    const cases = [[PY_DETACHED_MAX_MS + 60_000, PY_DETACHED_MAX_MS], [Number.MAX_SAFE_INTEGER, PY_DETACHED_MAX_MS],
+        ...[undefined, -1, Number.NaN, "600000"].map((v) => [v, clampDetachedMs(undefined)]),
+        [JS_CELL_MS + 1, JS_CELL_MS + 1], [JS_CELL_MS - 1, JS_CELL_MS - 1], [120_000, 120_000]];
     for (const [detachedMaxMs, want] of cases) {
         let limitMs;
         onSend = async (m) => { limitMs = wireClient(m.wire.client)?.deadline.limitMs; return ok(); };

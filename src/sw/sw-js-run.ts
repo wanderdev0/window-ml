@@ -5,7 +5,7 @@
 import { clampDetachedMs } from "../python/py-lease";
 import type { JsHostAnswer, JsLeft } from "../js-sandbox/js-host";
 export type { JsLeft };
-import { JS_BOUND_TEXT, JS_CELL_MS, JS_KEPT_TEXT } from "../js-sandbox/limits";
+import { JS_BOUND_TEXT, JS_KEPT_TEXT } from "../js-sandbox/limits";
 import { openWireClient, type WireClient } from "./ml-wire-serve";
 import { TURN_STOPPED } from "./sw-call-dispatch";
 import { ensureOffscreen, forgetOffscreen } from "./sw-offscreen";
@@ -63,14 +63,14 @@ export const JS_LEFT_CANCELLED = JS_KEPT_TEXT;
  * and it is closed whatever happens, so an answer pushed after the cell ended is sent nowhere (`deliverIfOpen`). A cell that
  * left `ml` calls open keeps it until those have ended ({@link JsKeptCell}).
  * The realm is the full gated one, as a Python cell outside the dialect: each call is judged when made. A call waiting
- * on the person ends by the cell's ask deadline, counted from now: the cell's own time bound (`JS_CELL_MS`, after which the
- * offscreen document kills it), or the person's detached cap if that is shorter. A JS cell is never leased or detached.
+ * on the person ends by the cell's ask deadline, counted from now: the person's cap for a detached call. Waiting spends none
+ * of `JS_CELL_MS`, which counts the engine's time only. A JS cell is never leased or detached.
  * @param c the cell
  * @param deps injectable for the rows
  * @returns how its script ended, with its calls by member
  */
 export async function runJsCell(c: JsCellCall, deps: JsRunDeps = realDeps): Promise<JsCellResult> {
-    const capMs = clampDetachedMs(c.detachedMaxMs), limitMs = Math.min(capMs, JS_CELL_MS);
+    const capMs = clampDetachedMs(c.detachedMaxMs), limitMs = capMs;
     const wire = deps.open({ from: { kind: "offscreen" }, lang: "js", run: c.run, realm: "full", ...(c.tabUrl ? { tabUrl: c.tabUrl } : {}), ...(c.step ? { step: c.step } : {}), deadline: { at: Date.now() + limitMs, limitMs } });
     const message = { type: "JS_RUN", run: c.run, script: c.script, wire: { client: wire.handle, keep: { capMs, from: STARTED } } };
     let kept = false;
