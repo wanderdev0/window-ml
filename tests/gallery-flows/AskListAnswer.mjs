@@ -32,9 +32,9 @@ export default async ({ page, shot }) => {
     if (Math.abs(hs[0] - h0) > 3) fail(`the exit began at ${hs[0]}px, not the card's ${h0}px (a frame with no card, or a shorter copy of it)`, r);
     for (let i = 1; i < hs.length; i++) {
         if (hs[i] > hs[i - 1] + 1) fail("the card grew while leaving", r);
-        // 22% of the card in a frame of 60 a second, and as much more as the frame was longer.
+        // 22% of the card in a frame of 60 a second, and 8% for each such frame more: the exit's fastest is about 9% a frame.
         const frames = Math.max(1, (ts[i] - ts[i - 1]) / (1000 / 60));
-        if (hs[i - 1] - hs[i] > h0 * 0.22 * frames) fail(`the card dropped ${hs[i - 1] - hs[i]}px of ${h0} in ${ts[i] - ts[i - 1]} ms: it snapped`, r);
+        if (hs[i - 1] - hs[i] > h0 * (0.22 + 0.08 * (frames - 1))) fail(`the card dropped ${hs[i - 1] - hs[i]}px of ${h0} in ${ts[i] - ts[i - 1]} ms: it snapped`, r);
     }
     const first = hs.findIndex((h) => h <= h0 * 0.9);
     const done = hs.findIndex((h) => h === 0);
