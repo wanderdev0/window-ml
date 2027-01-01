@@ -1702,6 +1702,8 @@ const SENDERS = [
     ["the chat page", { id: "test", url: PAGE.url }],
     ["the side panel or DevTools panel", { id: "test", url: HUD_URL }],
     ["the offscreen document", { id: "test", url: "chrome-extension://test/offscreen.html" }],
+    ["another site's page at the popup's path", { id: "test", url: "https://other.example/popup.html" }],
+    ["a page of ours whose path ends in the popup's", { id: "test", url: "chrome-extension://test/x/popup.html" }],
     ["a path below the popup's", { id: "test", url: `${POPUP.url}/x` }],
     ["the popup's path in other letters", { id: "test", url: "chrome-extension://test/Popup.html" }],
     ["the popup's name in a query", { id: "test", url: "chrome-extension://test/chat.html?/popup.html" }],

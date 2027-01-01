@@ -57,6 +57,15 @@ test("popup bring: the row opens and shuts the list, and says which", async () =
     assert.equal(p.payloads("LIST_BRINGABLE").length, 1, "opening asks nothing new");
 });
 
+test("popup bring: opening a list long enough to search puts the focus in its search box", async () => {
+    const sessions = Array.from({ length: 7 }, (_, i) => ({ ...ROWS[0], hash: `s${i}`, title: `Session ${i}` }));
+    const p = await open({ answers: { LIST_BRINGABLE: lists({ sessions }) } });
+    await click(p, row(p), 3);
+    const box = body(p).querySelector(".card-bring-search");
+    assert.ok(box, "control: the box is drawn");
+    sameNode(p.doc.activeElement, box);
+});
+
 test("popup bring: a session's age is one unit", async () => {
     const p = await open({ answers: { LIST_BRINGABLE: lists({ sessions: [{ ...ROWS[0], lastTs: Date.now() - 608_000 }] }) } });
     await click(p, row(p));
@@ -104,6 +113,19 @@ test("popup bring: a refused move shows the worker's sentence and asks for a new
     await click(p, pick(p, "Read the release"), 5);
     assert.deepEqual(p.payloads("MOVE_RUN").at(-1), { runId: "c3", token: "t2" });
     assert.equal(p.closed.value, true);
+});
+
+test("popup bring: after a refused move the rows are the new list's", async () => {
+    let n = 0;
+    const p = await open({ answers: {
+        LIST_BRINGABLE: () => ({ data: { token: `t${++n}`, site: ORIGIN, sessions: n > 1 ? ROWS.slice(1) : ROWS } }),
+        MOVE_RUN: () => ({ error: "The session is gone." }),
+    } });
+    await click(p, row(p));
+    assert.deepEqual(titles(p), ROWS.map((r) => r.title));
+    await click(p, pick(p, "Summarise"), 5);
+    assert.deepEqual(titles(p), ROWS.slice(1).map((r) => r.title));
+    assert.equal(count(p), "2");
 });
 
 test("popup bring: when the tab went to another site, a refused move's card shows that site with its list, and the next move works", async () => {
@@ -160,6 +182,17 @@ test("popup bring: a queued move shows the worker's sentence and closes the popu
     assert.ok(p.timers.includes(2500));
     assert.equal(p.closed.value, true);
     assert.equal(p.payloads("LIST_BRINGABLE").length, 1);
+});
+
+test("popup bring: shutting the list after a queued move still closes the popup", async () => {
+    const p = await open({ fastTimers: true, answers: { MOVE_RUN: () => ({ data: { queued: QUEUED } }) } });
+    await click(p, row(p));
+    await click(p, pick(p, "Watch the build"), 1);
+    assert.equal(p.closed.value, false);
+    await click(p, row(p), 1);
+    assert.equal(row(p).getAttribute("aria-expanded"), "false");
+    await p.flush(8);
+    assert.equal(p.closed.value, true);
 });
 
 // --- what is not a list ---
