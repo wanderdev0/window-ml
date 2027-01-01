@@ -4694,7 +4694,7 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
 .scell-del { background: color-mix(in srgb, var(--err) 13%, transparent); }
 .scell-add { background: color-mix(in srgb, var(--ok) 13%, transparent); }
 .scell-del .dsign { color: var(--err); }
-.scell-add .dsign { color: var(--ok); }
+.scell-add .dsign { color: var(--ok-text); }
 .scell-fill { background: color-mix(in srgb, var(--fg-faint) 8%, transparent); }
 /* One number column per side (the pair's own old/new), not the unified view's two. */
 .scell .dno { border-right: 1px solid var(--border); margin-right: 8px; }
@@ -4738,7 +4738,7 @@ pre.code.dlines > code.hljs { display: block; }
 /* The +/− column, with real air after it: butted against the code, the sign reads as part of the first
    token rather than as a marker for the line. */
 .dsign { flex: 0 0 auto; width: 1.1em; margin-right: 0.7em; text-align: center; user-select: none; opacity: 0.8; }
-.dline-add .dsign { color: var(--ok); }
+.dline-add .dsign { color: var(--ok-text); }
 .dline-del .dsign { color: var(--err); }
 /* The code itself in a diff row, beside the gutter. Inherits the block's wrap setting so a diff and the
    code under it break lines the same way. */

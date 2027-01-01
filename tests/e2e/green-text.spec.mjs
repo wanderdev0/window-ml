@@ -21,7 +21,8 @@ const appr = (cls, word) => `<div class="astep-approve ask"><div class="appr-row
 const cardFoot = (cls, word) => `<div class="card-app"><div class="card-foot card-foot-appr"><div class="card-foot-row"><button class="appr-btn ${cls}">${word}</button></div></div></div>`;
 const modelRow = (cls) => `<div class="cmp-model-menu" style="position:static"><div class="cmp-model-row${cls}"><span class="cmp-model-row-name">qwen3:14b</span><span class="cmp-model-tag ollama">ollama</span></div></div>`;
 
-/** `find` is the element whose words are measured; `hover` is what the pointer goes over for a second measurement. */
+/** `find` is the element whose words are measured; `hover` is what the pointer goes over for a second measurement;
+ *  `floor` is the ratio it must reach in light, 4.5 unless the row says. */
 const ROWS = [
     { name: "popup status line", sheet: "popup", find: ".pm-status", html: `<div class="pm-status ok">Connected.</div>` },
     { name: "popup Allowed pill", sheet: "popup", find: ".st-pill", html: `<div class="pm-card"><div class="st-id"><span class="st-pill ok"><i></i>Allowed</span></div></div>` },
@@ -37,6 +38,10 @@ const ROWS = [
     { name: "rule allow word", find: ".rule-allow", html: `<div class="rulec"><div class="rule-head"><span class="rule-effect rule-allow">allow</span></div></div>` },
     // The toolbar is faded until pointed at or focused, and the word is drawn only after a click in it.
     { name: "code toolbar flash", find: ".code-tools-flash", hover: ".code-block", hoverOnly: true, html: `<div class="code-block" style="background:var(--hljs-bg);height:40px"><div class="code-tools"><span class="code-tools-flash">copied</span></div></div>` },
+    // A diff's "+": one glyph, on its row's green tint, which lies on the canvas or on a panel surface. It is drawn at
+    // opacity .8 (`.dsign`), so it is held to the 3:1 of a glyph (`floor`), not to the words' 4.5:1.
+    ...["dline", "scell"].flatMap((k) => [["white", "--bg"], ["the panel surface", "--panel"]].map(([where, token]) => (
+        { name: `added sign (.${k}-add) over ${where}`, floor: 3, find: ".dsign", html: `<div style="background:var(${token})"><div class="${k} ${k}-add"><span class="dsign">+</span></div></div>` }))),
     { name: "diff added count", find: ".r-diff-add", html: `<div class="r-diff"><div class="r-diff-head"><span class="r-diff-stat"><b class="r-diff-add">+12</b></span></div></div>` },
     { name: "pairing scan confirmed", find: ".pair-checked", html: `<div class="pair-card pair-box"><p class="pair-p pair-checked">Scanned: the keys match.</p></div>` },
     { name: "panel Keep button", find: ".appr-btn", hover: ".appr-btn", html: appr("yes remember", "Keep") },
@@ -95,10 +100,10 @@ async function everyRow(theme, check) {
         for (const row of ROWS) {
             await show(page, row, theme);
             const base = row.card ? CARD_BASE[theme] : "";
-            if (!row.hoverOnly) check(`${row.name}, at rest`, await measure(page, row.find, base));
+            if (!row.hoverOnly) check(`${row.name}, at rest`, await measure(page, row.find, base), row);
             if (!row.hover) continue;
             await page.hover(row.hover);
-            check(`${row.name}, hovered`, await measure(page, row.find, base));
+            check(`${row.name}, hovered`, await measure(page, row.find, base), row);
         }
     } finally {
         await browser.close();
@@ -107,11 +112,11 @@ async function everyRow(theme, check) {
 
 // --- green words by theme ---
 
-test("light: every green word reads at 4.5:1 or better on its background", async () => {
+test("light: green words read at 4.5:1 or better on their backgrounds, the diff signs at 3:1", async () => {
     const seen = [];
-    await everyRow("light", (name, m) => seen.push({ name, ...m }));
+    await everyRow("light", (name, m, { floor = 4.5 }) => seen.push({ name, floor, ...m }));
     if (process.env.GREEN_TABLE) console.log(seen.map((s) => `${s.name} | ${s.fg} on ${s.bg} | ${s.ratio}`).join("\n"));
-    expect(seen.filter((s) => s.ratio < 4.5).map((s) => `${s.name}: ${s.ratio} (${s.fg} on ${s.bg})`)).toEqual([]);
+    expect(seen.filter((s) => s.ratio < s.floor).map((s) => `${s.name}: ${s.ratio} (${s.fg} on ${s.bg})`)).toEqual([]);
 });
 
 test("dark: every green word is still exactly --ok", async () => {
