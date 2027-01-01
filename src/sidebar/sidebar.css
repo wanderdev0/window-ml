@@ -3967,7 +3967,7 @@ html[data-focus] .action-verb { font-weight: 500; }
    font's metrics place it: centred on the row, whose `.lno` is the positioned ancestor, in the space after the number, which
    is there whatever the number's digits. */
 .cline-pause-arrow { position: absolute; right: 1px; top: 50%; width: 5px; height: 7px; transform: translateY(-50%); background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
-/* The exact expression a paused cell is on, boxed: drawn as adjacent pieces (the highlighter's tags split it), so only the
+/* The exact expression a paused cell is on, or the one the read-only dialect refused (`askWhy.at`), boxed: drawn as adjacent pieces (the highlighter's tags split it), so only the
    first and last piece carry a side edge. */
 .site-box { background: color-mix(in srgb, var(--warn) 30%, transparent); box-shadow: inset 0 1px var(--warn), inset 0 -1px var(--warn); }
 /* The first piece of the box on the row the expression starts: its left edge. */

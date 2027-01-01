@@ -315,7 +315,8 @@ test("UPGRADE: the card's stored SVG is shown, sent and kept as a PNG, and a kep
         assert.deepEqual(drafts.loadDraftImages(NEW(K)), [PNG, SVG, PNG2], "the picture still being drawn is kept as stored");
         release();
         await waitFor(() => thumbs().length === 3, "the drawn picture");
-        await tick();
+        // The draft is written in an effect, after the draw that shows the picture.
+        await waitFor(() => drafts.loadDraftImages(NEW(K)).includes(DRAWN), "the drawn picture in the draft");
         assert.deepEqual(thumbs(), [PNG, DRAWN, PNG2]);
         assert.deepEqual(drafts.loadDraftImages(NEW(K)), [PNG, DRAWN, PNG2]);
         assert.deepEqual([...root().querySelectorAll(".file-pill .el-pill-txt")].map((e) => e.textContent.split(" · ")[0]), ["notes.txt", "A picture was left out: this browser cannot draw it."]);

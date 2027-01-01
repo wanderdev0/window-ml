@@ -7,7 +7,7 @@
 // walks the whitelists to fail for a name in neither or in both. A name in neither is not marked: a write to its result
 // is put to the person.
 //
-// Nine kinds here are not receivers of `kindOf`: `ml`, `answer`, `sh`, `tasks`, `vars`, `view` and `effects` are the facades, told by identity,
+// Ten kinds here are not receivers of `kindOf`: `ml`, `answer`, `sh`, `tasks`, `vars`, `fs`, `view` and `effects` are the facades, told by identity,
 // `new` is the constructors and `call` the bare roots.
 
 /** Whether one admitted call built what it returned: always, or judged from its arguments and its result. */
@@ -34,6 +34,7 @@ export const BUILDS: Readonly<Record<string, Readonly<Record<string, Built>>>> =
     ml: built("queryAll", "range", "a11y", "jsonPath", "models", "serverTools", "capabilities", "config", "ps", "info", "settings", "embed", "table"),
     answer: built("dump"),
     vars: built("get", "keys"),
+    fs: built("readdir", "statfs"),
     new: {
         ...built("Set", "Map", "WeakSet", "WeakMap", "Array", "Date", "RegExp", "Number", "String", "Boolean", "Error"),
         // `new Object(o)` is `o` itself when `o` is an object.
@@ -84,6 +85,8 @@ export const KEEPS_MARK: Readonly<Record<string, Readonly<Record<string, string>
     sh: kept("a promise of the worker's answer", "run", "read"),
     tasks: kept("a promise of the worker's answer", "tail"),
     vars: kept("a promise of nothing", "set", "delete"),
+    fs: keeps(kept(PRIMITIVE, "readFile", "access", "realpath"), kept("frozen data the facade made", "stat", "lstat")),
+    fsnode: kept(PRIMITIVE, "isFile", "isDirectory", "isSymbolicLink", "isBlockDevice", "isCharacterDevice", "isFIFO", "isSocket"),
     view: kept("a promise of the worker's answer", "compile"),
     effects: kept(PRIMITIVE, "has", "uses"),
     call: keeps(kept(PRIMITIVE, "String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite"), kept(NODE, "getComputedStyle"),

@@ -1,6 +1,6 @@
 // sw-capture.ts — a screenshot of the tab that asked for it, never of another tab that happens to be showing.
 
-import { refuseIfCovered, tabCovered, privacyRefusal, PrivacyRefused } from "./sw-privacy";
+import { coveredBy, onPrivacyChange, refuseIfCovered, tabCovered, privacyRefusal, PrivacyRefused } from "./sw-privacy";
 import { refuseIfStopped, type StopCheck } from "./sw-call-dispatch";
 
 /** Why a tab that is not showing gets no screenshot: without the debugger, the browser shoots whatever its window shows. */
@@ -65,4 +65,23 @@ export async function captureShowingTab(): Promise<string> {
     const shot = await chrome.tabs.captureVisibleTab({ format: "png" });
     await refuse();
     return shot;
+}
+
+/**
+ * Take a screenshot a page asked for of its own tab, dropped when privacy mode covered that tab at any time while it was
+ * taken. Judged by the tab's id alone, as the router judges what a page asks (gate 9).
+ * @param tabId the page's tab
+ * @param take takes it
+ * @returns what `take` gave, or null when the tab was covered
+ * @throws `take`'s own error, when the tab was not covered
+ */
+export async function whileTabUncovered<T>(tabId: number, take: () => Promise<T>): Promise<T | null> {
+    let was = false;
+    const unwatch = onPrivacyChange((s) => { if (coveredBy(s, tabId)) was = true; });
+    try {
+        const taken = await take().then((ok) => ({ ok }), (failed: unknown) => ({ failed }));
+        if (await tabCovered(tabId) || was) { privacyRefusal("capture", { tabId }); return null; }
+        if ("failed" in taken) throw taken.failed;
+        return taken.ok;
+    } finally { unwatch(); }
 }

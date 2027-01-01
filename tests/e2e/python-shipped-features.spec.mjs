@@ -288,7 +288,7 @@ test("ml.fetch of a local URL inside a cell asks for the cell and then for the U
     try {
         const code = `r = ml.fetch('${data.url}/data.txt')\nlines = r['text'].split()\n['FETCHED', lines, int(lines[1]) + int(lines[3])]`;
         const { out, asked } = await runCells(info, [{ code, shows: ["FETCHED", "beta", "42"] }], { task: "add up a fetched file" },
-            (frame) => expect(frame.locator(".astep.tool").first(), "the step says the URL was asked for").toContainText("Asked to run fetch: allowed"));
+            (frame) => expect(frame.locator(".astep.tool").first(), "the step says the URL was asked for").toContainText(`Asked to fetch ${data.url}/data.txt: allowed`));
         // Approving the cell does not cover a URL the run has not fetched: the worker asks again for that URL (docs/spec/ML_TABLE.md).
         expect(asked.map((a) => [a.tool, a.what]), "two approvals: the cell, then the URL").toStrictEqual([["python_exec", code], ["fetch", `${data.url}/data.txt`]]);
         // The value the cell returned, then the line that tells the model why this cell asked.
