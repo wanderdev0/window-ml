@@ -181,6 +181,7 @@ export const OTHER_STORES: readonly { name: string; backup: "yes" | "never"; why
     { name: "ml-archive-folder", backup: "never", why: "a handle to a folder on this machine" },
     { name: "ml-secret-vault", backup: "never", why: "the key stored secrets are encrypted under, non-extractable: neither they nor their key is ever in a backup" },
     { name: "ml-backup-keyring", backup: "never", why: "the backup data key, non-extractable; the backup file carries its wrapped copies instead" },
+    { name: "ml-python-snapshot", backup: "never", why: "the key saved Python states are verified under, non-extractable, and their age marks: a saved state is a rebuildable cache and is never in a backup" },
     { name: "ml-agent-files", backup: "never", why: "a session's run-made files under /files/agent/, which no backup file carries today; a cell's before copies in it are scratch, dropped when the cell ends, and never carried" },
 ];
 
