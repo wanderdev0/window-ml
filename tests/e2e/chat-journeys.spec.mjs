@@ -381,6 +381,8 @@ test("settings: the theme and the thinking switch hold across a reload, and the 
         const theme = () => chat.evaluate(() => document.documentElement.getAttribute("data-theme"));
         await expect(thinking).toHaveCount(0);
         expect(await theme()).toBe("light");
+        const drawn = (prop) => chat.locator(".chat").evaluate((el, p) => getComputedStyle(el)[p], prop);
+        const light = { ink: await drawn("color"), paper: await drawn("backgroundColor") };
 
         const openSettings = async () => {
             await chat.locator(".chat-gear-btn").first().click();
@@ -404,7 +406,8 @@ test("settings: the theme and the thinking switch hold across a reload, and the 
         await rowOf(chat, key).click();
         await expect(thinking).toHaveCount(1);
         await expect(thinking).toContainText("weighing the fare");
-        expect(await chat.evaluate(() => getComputedStyle(document.body).colorScheme + document.documentElement.getAttribute("data-theme"))).toContain("dark");
+        await expect.poll(() => drawn("backgroundColor")).not.toBe(light.paper);
+        await expect.poll(() => drawn("color")).not.toBe(light.ink);
         expect(errors).toEqual([]);
     } finally { await close(); }
 });
