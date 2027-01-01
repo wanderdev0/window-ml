@@ -218,7 +218,7 @@ test("RED TEAM (dtype): zone-text grammar attacks ask", T, async (t) => {
 });
 
 // guards: A dtype text may name a zone as a fixed offset or an `Area/Name` text, with a further `/Name` only where the zone data has one; any other asks.
-// pin: the shipped core has no zoneinfo tzdata, so pandas raises for every named zone; the check accepts the text and the cell matches plain pandas.
+// pin: tzdata loads at start, so pandas resolves a real three-part zone and raises for an unknown third part; the check accepts the text and the cell matches plain pandas.
 const REAL_THREE = ["America/Argentina/Buenos_Aires", "America/Indiana/Indianapolis", "America/Kentucky/Louisville", "America/North_Dakota/Center"];
 const UNKNOWN_THIRD = ["America/Indiana/x", "America/Argentina/x", "America/Kentucky/x", "America/North_Dakota/x"];
 test("RED TEAM (dtype): a three-part zone inside the four folders reaches pandas, never opens", T, async (t) => {
@@ -246,8 +246,8 @@ test("RED TEAM (dtype): a three-part zone inside the four folders reaches pandas
 });
 
 // guards: A dtype text may name a zone as a fixed offset or an `Area/Name` text, with a further `/Name` only where the zone data has one; any other asks.
-// pin: runs only when the zone data is loadable in the core; without it every named zone raises in pandas.
-test("RED TEAM (dtype): with zone data present a real three-part zone works and an unknown third part raises", T, async (t) => {
+// pin: tzdata loads at start; missing zone data fails this test, it is not a skip.
+test("RED TEAM (dtype): a real three-part zone resolves and an unknown third part raises", T, async (t) => {
     if (skip) return t.skip(skip);
     const tzOk = py.runPython(`import zoneinfo
 try:
@@ -256,7 +256,7 @@ try:
 except Exception:
     _ok = False
 _ok`);
-    if (!tzOk) return t.skip("zone data is not loadable in this core");
+    assert.strictEqual(tzOk, true, "zone data is not loadable in this core");
     const load = (z) => `d = pd.DataFrame({"t": ["2020-01-01 00:00:00+00:00"]})\nlen(str(d.astype({"t": ${P(`datetime64[ns, ${z}]`)} })))`;
     for (const z of ["America/Argentina/Buenos_Aires", "America/Indiana/Indianapolis", "America/Kentucky/Louisville", "America/North_Dakota/Center"]) {
         const r = await cell(PRE + load(z));

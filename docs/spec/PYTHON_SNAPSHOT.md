@@ -106,14 +106,17 @@ together, so one delete removes all of it and one MAC covers all of it.
 **Deleting it.** The person deletes the saved state with the files panel's own delete, the `files.delete` command of
 [`FILE_MANAGE.md`](FILE_MANAGE.md), which is built for `agent/` and for an attached file and does not reach `system/` yet. The rules for this file:
 
-- The person deletes the file by its exact path, `/files/system/python-state`; rename and move are refused, and no other
+- The command's path is `system/python-state`, and every other spelling, `/files/system/python-state` included, is refused
+  with `invalid`. Rename and move are refused, and no other
   path under `system/` can be deleted. The run is not told: it was never shown the file. The model is told only when a
   restore finds no image.
-- Download is refused for it, in the panel and in `files.read`: an image holds whatever the namespace held.
+- Download is refused for it, in the panel and in `files.read`: an image holds whatever the namespace held. `files.read`,
+  `files.preview` and `files.thumbnail` each refuse `system/` in the command itself, before any byte is read, and the
+  thumbnail server's channel is not the person's: two layers.
 - A delete removes the saved image only. A live kernel keeps its variables, and the next idle save writes the file again.
   To stop saving, the person turns the setting off.
 - A save in progress when the delete arrives is abandoned and stores nothing. A restore that has already read the image
-  finishes; one that has not finds none, and the model is told `lost`, reason `removed`.
+  finishes; one that has not finds none, and the model is told its names are lost.
 - It is answered only to this browser's extension pages (the `ml-sessions` port, which `serveSessionsPort` in
   `src/sw/sw-sessions.ts` serves only when `isExtensionSender` holds). A hub client is refused whatever its scopes, as
   FILE_MANAGE.md, "Who may send them", has it for every path. It is absent from `HANDLE_MAP` and `PAGE_STARTED_TYPES` (`src/page-relay.ts`), and no tool, `ml.*`
@@ -134,9 +137,9 @@ together, so one delete removes all of it and one MAC covers all of it.
 | Files row, stale | the row's kind column reads `no longer usable with this version, will be removed` |
 | Delete confirmation | `Delete the saved Python state (55 MB)? The session's variables are gone the next time it starts Python. Your files are not affected. It may be saved again while the setting is on.` |
 | After an eviction for space | `Python state: removed on 3 Jan to free space` |
-| Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `too large`, `not enough memory`, `turned off in Settings`, `this browser did not give its version or system` |
+| Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `too large`, `not enough memory`, `turned off in Settings`, `this browser did not give its version or system`, `a package may not have loaded completely` |
 | Summary line, not saved, a hub client | `Python state: not saved (<reason>)`, with the same reasons |
-| Summary line, refused | `Python state: could not be restored (<reason>)`: `the file was changed`, `this version differs`, `the layout differs` |
+| Summary line, refused | `Python state: could not be restored (<reason>)`: `the file was changed`, `this version differs`, `the layout differs`, `its packages could not be loaded the same way`, `the restore did not finish`, `turned off in Settings` |
 
 The person may see the fine reason; the model never does (Conditions 4). No reason names a secret (there is no scan,
 Conditions 11), so a hub client's line reads as this browser's. A skip leaves no
@@ -233,13 +236,34 @@ Each is a test or a row a builder writes.
    Jupyter keeps no kernel state across a kernel restart, so neither this row nor "The last good image outlives the
    worker" (Conditions 5) has a counterpart there.
 
+   **The load list** (`loadRecord`, `src/python/load-record.ts`). One entry per load that succeeded: its kind (package,
+   wheel or library), its name and its sha256, in the order the loads were started. A load that was refused or failed is
+   absent, and a repeat of one already in place adds nothing.
+   - **Names and hashes.** A package's are the lock file's. A wheel's or a library's hash is computed by our own code over
+     the bytes that are loaded, and a library whose source does not match its pin is refused before it reaches the
+     interpreter. Never a name or a hash a cell states.
+   - **Whether a package loaded.** Pyodide logs a wheel it could not load and does not throw, so this is read from its
+     list of loaded packages, straight after our own load returns. In a readonly worker every package load happens at the
+     boot, before any cell. In a full worker, which holds no run and of which no image is taken, a cell can edit that list,
+     so its record is not relied on.
+   - **Whether a library loaded** is the interpreter's answer, which a cell outside the dialect can falsify; an entry can
+     then name a library that was refused, never a name or a hash of the cell's choosing. A replay loads it under the same
+     check, and the image carries the outside mark. A recorded library that is refused when replayed refuses the restore:
+     it is never skipped, and the image is never restored without it.
+   - **A compiled wheel** is one entry. Its libraries are loaded when they are first imported, and that moment is not in the
+     list (Open point 16).
+   - **A load of unknown outcome** (it threw, or its answer could not be read) leaves no entry and sets a mark on the
+     record, which stays for the worker's life even when the same load works later. The mark is what stops the take. A
+     refused or failed load leaves neither; a wheel refused for a clash counts as refused, since nothing was written.
+
    **The outside mark is never guessed.** An image whose outside mark is missing or unreadable is refused; it never
    restores as unmarked. A refused image leaves a fresh namespace and the existing names-lost line, and nothing new for
    the model.
 3. **The marks ride with the image.** A worker restored from an image of a worker that ran a cell outside the dialect
-   gets the outside mark before any post (PYTHON_DIALECT.md, "What an inside run may leave behind is data, never
+   gets the outside mark before any post, the restore's own included (PYTHON_DIALECT.md, "What an inside run may leave behind is data, never
    code": an inside cell must never run in a namespace an outside cell shaped). The bridge mark is restored the same
-   way, since `python.bridged` lives in `chrome.storage.session` and a browser restart would otherwise lose it while the
+   way (each new post to a worker is entered in `WORKER_POSTS`, `src/python/py-mark.ts`, with its fields, or it would mark
+   the worker itself), since `python.bridged` lives in `chrome.storage.session` and a browser restart would otherwise lose it while the
    namespace comes back.
 4. **Truth to the model.** After a session resumes, the model is told in one line whether its namespace was restored or
    lost, true or absent. "Restored" only after a restore passed the MAC, the guard and the repairs, never on the cheap
@@ -254,13 +278,68 @@ Each is a test or a row a builder writes.
    from the heap, and the first `pytz.timezone(…)` raised `UnknownTimeZoneError` and `import pytz.reference`
    `ModuleNotFoundError`; with the same load replayed before the overwrite, both worked. So the binding's load list
    (2), not the layout guard, is what makes the replay in (7) complete, and slice 0's harness replays only the
-   boot's fixed set, never a load made during the run. The
-   facts the line carries: `restored` with the time the image was taken, or `lost` with one reason from a CLOSED,
-   coarse set: `not-saved` (no image was taken), `refused` (an image existed and failed a check), `removed` (evicted,
-   deleted by the person, or archived), with no finer reason. The fine reasons (`pending-task`, `memory`,
-   `size`, `setting-off`, `mac`, `build`, `browser`, `layout`, `loads`, `evicted`, `deleted`, `archived`) go only to the housekeeping log
-   and the person's summary line, never to the model, a page or a tool result. They plug into what exists: `nsLoss` and `dropNamespace`
-   (`src/offscreen.ts`), `nsResetWords` (`src/python/ns-reset.ts`), `PY_HAS_RUN` for the resume divider.
+   boot's fixed set, never a load made during the run. A
+   restore is told with the time the image was taken (the lines below). A loss is told with today's names-lost line
+   (`nsResetLine`, `src/python/ns-reset.ts`), unchanged, whatever became of the image: nothing in the model's text says
+   that an image existed, was skipped, refused or removed. What became of it has a coarse reason from a CLOSED set,
+   `not-saved` (no image was taken), `refused` (an image existed and failed a check) or `removed` (evicted, deleted by the
+   person, or archived), and a fine one (the table below). Both go only to the housekeeping log and the person's summary
+   line, never to the model, a page, a hub response or a tool result. They plug into what exists: `nsLoss` and
+   `dropNamespace` (`src/offscreen.ts`), `nsResetWords` (`src/python/ns-reset.ts`), `PY_HAS_RUN` for the resume divider.
+
+   **A session resumed from the archive** opens its first Python cell with the names-lost line. A namespace dropped before
+   the archiving has a record that travels with the archived history, so that loss is told. A namespace still held when
+   the session is archived is a silent drop (`SILENT_DROPS`, `src/offscreen.ts`) and leaves no record: the archive move
+   writes one into the history it stores, reason `archived`, in place of any older one, and the line reads `namespace reset
+   at <ISO>: the session was archived`. `<ISO>` is the moment of the archiving, the `archivedTs` the same move stores.
+
+   Resumed with no tab, the run reads the loss in the no-tab note instead (`resumedNoTabNote`, `src/sw/no-tab.ts`), and its
+   first cell does not say it again. The note is today's with the new words in its Python clause. Whole, for a run that has
+   `exec` and `navigate`, with read-only scripts run without asking:
+
+   > \[this session was resumed with no tab: the tab it ran on (https://example.com/) is not open. The tools that need a page
+   > answer that they need one; the others work. `exec` runs with no `document`: a read-only script that reads the run's own
+   > context and its pointers runs without asking; anything else that needs no page runs once the person approves, in a
+   > sandbox whose `ml` has `ml.fetch` and its pointers. Its Python namespace was not kept (reset at
+   > 2027-01-01T09:30:00.000Z: the session was archived): names defined in earlier cells are gone. `navigate` to an absolute
+   > http(s) URL opens a tab there once the person approves, and the run goes on there.\]
+
+   **A session archived by a build that wrote no record.** The resume can tell: the history holds a `python_exec` call
+   (`calledPython`, `src/python/ns-reset.ts`), no namespace is held and no record is stored, which the resume divider
+   already reads as `gone`. The first Python cell after a resume onto a tab then opens with `namespace reset: names defined
+   in earlier cells are gone`, with no time and no reason, and no later cell does. With no tab, the note's clause is the one it has
+   today, `Its Python namespace was not kept: names defined in earlier cells are gone.`, and the cell adds nothing. Limit: a
+   call the person refused counts as a call, so a session whose every Python call was refused reads the line too.
+
+   **Each fine reason and where it is written.** The list is closed.
+
+   | Fine reason | Coarse | Housekeeping record | The person's summary line |
+   | --- | --- | --- | --- |
+   | `pending-task`: a pending task, a spend queue that is not empty, or a scheduled webloop callback | `not-saved` | `snapshot-skip` | `a task was still running` |
+   | `size` | `not-saved` | `snapshot-skip` | `too large` |
+   | `memory` | `not-saved` | `snapshot-skip` | `not enough memory` |
+   | `setting-off`, an image found while the setting is off | `refused` | `snapshot-refused` | `turned off in Settings` |
+   | `browser`, a value absent at the take | `not-saved` | `snapshot-skip` | `this browser did not give its version or system` |
+   | `browser`, at the restore | `refused` | `snapshot-refused` | `this version differs` |
+   | `browser`, at the sweep | `removed` | `snapshot-sweep` | none |
+   | `build` at the restore, `build-changed` at the sweep | `refused`, `removed` | `snapshot-refused`, `snapshot-sweep` | `this version differs`, none |
+   | `mac` | `refused` | `snapshot-refused` | `the file was changed` |
+   | `layout` | `refused` | `snapshot-refused` | `the layout differs` |
+   | `loads`, at the take: a load of unknown outcome | `not-saved` | `snapshot-skip` | `a package may not have loaded completely` |
+   | `loads`, at the restore | `refused` | `snapshot-refused` | `its packages could not be loaded the same way` |
+   | `restore-unfinished` | `refused` | `snapshot-refused` | `the restore did not finish` |
+   | `unreadable`: a record the sweep cannot read | `removed` | `snapshot-sweep` | none |
+   | `evicted` | `removed` | `snapshot-evict`, reason `budget` | `removed on <date> to free space` |
+   | `deleted`, `archived` | `removed` | none: asked for | none |
+
+   `archived` in the table is the image's fine reason. The drop record of reason `archived`, above, is the namespace's: two
+   records, of two things.
+
+   A full worker holds no run, so a take is never considered for it and nothing is recorded.
+
+   **The setting off** means no take and no restore. A worker that starts for a run with the setting off and finds an image
+   deletes it, with one `snapshot-refused` record, reason `setting-off`. Cells run while it is off do not move the age mark,
+   so a kept image could come back as clean once it is on again.
 
    **A clean restore and a restore from an older image read differently.** A restore is CLEAN only when no cell of the
    run was posted to a worker after the image was taken. That is an age mark on disk beside the image, not a count in
@@ -328,7 +407,8 @@ Each is a test or a row a builder writes.
    the time the image was taken and by its own words (Conditions 4). A new image replaces the old one only once it is
    written whole. Beside what already deletes an image (Conditions 14 to 16, the person's delete, a refused restore) and a
    failed write of the age mark, one more thing does: a restore that does not finish, where the worker dies or times out
-   before its first cell is posted, so that a bad image cannot end every later worker.
+   before its first cell is posted, so that a bad image cannot end every later worker. The offscreen document closing during
+   a restore counts as a restore that did not finish. The record is `snapshot-refused`, reason `restore-unfinished`.
 6. **Only with an idle loop.** Taken only between cells, and only when the event loop holds no pending task, the spend
    queue (`spend-queue.ts`) holds nothing, and no webloop callback is scheduled: a pending task never wakes after a
    restore, silently (README, section 5). Recommended: SKIP the image and record the reason (`pending-task`, Conditions 4),
@@ -337,12 +417,16 @@ Each is a test or a row a builder writes.
    loads one per call, the same lockdown), and before any cell, cell-gate drain or wheel install of the run is posted.
    It is not "before any Python": the boot itself runs Python (`pinEnvironment`, the files mount's words,
    `PY_STARTUP_PREPARE`, the lockdown's Python half, in `getPyodide`, `src/python/python-worker.ts`), which is why the
-   boot-captured addresses are in the binding. Order: MAC, cheap check, layout guard, then the files mount re-entered,
-   the image's descriptors reserved, memory overwritten, the table and hiwire repairs.
+   boot-captured addresses are in the binding. Order: MAC, cheap check, the load list, layout guard, then the files mount re-entered,
+   the image's descriptors reserved, memory overwritten, the table and hiwire repairs. The load list comes before the layout
+   guard because a layout exists only once the loads are made: the worker replays the recorded loads and compares its own
+   list with the image's, and a list that differs only in order is refused, with `loads`.
 8. **Repairs, required.** A dead JS reference raises an ordinary exception (`JsException`), never a trap. The image's
    descriptors are reserved by dead streams, so a dead file object raises `EBADF` and never aliases a file opened later.
-   The layout guard (2). A hiwire slot rebound by a path from the JS globals is rebound only to what the restoring
-   worker's locked-down realm still holds; anything else is a dead marker.
+   The layout guard (2). A hiwire slot is rebound only by looking its recorded name up in a fixed table of the
+   boot's captured hand-offs, the list the binding records (2). Where Pyodide's record holds a path, the path is a key into
+   that table and nothing else: none is walked from `globalThis`, and no getter or function of the restoring realm runs.
+   A name that is not in the table becomes a dead marker.
 9. **Loading order, for EVERY run.** One `py.loadPackage` call for the whole start-up set installs the packages
    concurrently and gives a different layout each boot (README, section 6: 5 of 5 distinct). So `startPackages` loads
    one package per call, dependencies first (`loadOrder`, `loadInOrder`, python-env.ts), with `PYTHONHASHSEED` passed to
@@ -433,7 +517,12 @@ Each is a test or a row a builder writes.
 17. **State registry.** The image and its record are run state: `defineState` id `python.snapshot`, scope `session`,
     realm `worker`, audience `human`, declared in `src/sw/sw-agent-files.ts` beside `session.files`, reading the record
     (size, time taken, usable or not), never the bytes. The MAC key: `defineState`, audience `never`, beside its storage.
-    The seed and the marks are fields of the record, not stores of their own (`docs/dev/state.md`: no fourth copy).
+    The seed, the outside mark and the bridge mark are fields of the record, not stores of their own (`docs/dev/state.md`:
+    no fourth copy). The age mark is the one exception, because it changes after the image is written: `defineState` id
+    `python.snapshotAge`, scope `session`, realm `offscreen`, audience `human`, beside its database. Its `lostOn` is
+    empty: the registry's losses (`StateLoss`, `src/state-registry.ts`) have no value for a backup, and it survives each
+    one they name. The backup inventory classifies the MAC key and the age mark's database as `never`, so a restored
+    backup carries no mark, and an image met without its mark restores with the older wording.
 18. **Red team before it ships.** The restore is a new way state enters the sandbox. A red-team session writes, failing
     first: a run cannot read, write, stat or list the image by any path (every row above); a tampered image (one flipped
     byte of `restricted.c`'s allow tables, a wrong layout, a truncation, an image copied from another session) is
@@ -466,10 +555,21 @@ and a hash of the shipped wasm, computed once per extension version.
 **2. The sweep.** On `runtime.onInstalled` with reason `update`, and once per service-worker start, every image whose
 record fails the cheap check is deleted. Each deletion is one housekeeping record (`docs/spec/HOUSEKEEPING_LOG.md`: an
 eviction or sweep the system made on its own is logged; `docs/dev/housekeeping.md`): subsystem `pyodide`, kind
-`snapshot-sweep`, reason `build-changed` or `browser`, `key` the session hash, `bytes` freed. Nothing is deleted without a record.
+`snapshot-sweep`, reason `build-changed`, `browser` or `unreadable` (a record that cannot be read), `key` the session hash,
+`bytes` freed. Nothing is deleted without a record.
 The other automatic deletions log the same way: kind `snapshot-evict` (reason `budget`), `snapshot-refused` (reason
-`mac`, `build`, `browser`, `layout` or `loads`, found at restore), `snapshot-skip` (reason the fine reason the image was skipped for). A person's delete and a
+`mac`, `build`, `browser`, `layout`, `loads`, `setting-off` or `restore-unfinished`), `snapshot-skip` (reason the fine reason the image was skipped for). A person's delete and a
 session's delete or archive are asked for, so they are not logged, as `session.delete` is not.
+
+The sweep compares the browser row only when it can read it, and never deletes on an absent value; the restore's own check,
+in the offscreen document, still refuses one. The service worker can read it: measured 2027-01-01, `getHighEntropyValues`
+gave the `Chromium` version, the architecture and the platform in 5 of 5 fresh profiles (headless Chromium 151.0.7922.34,
+arm64 Mac, one machine).
+
+The sweep of files no session holds (`startFilesSweep`, `src/sw/sw-agent-files.ts`) removes an image too.
+`forgetSessionSized` takes the image in its one transaction, and the sweep's candidates are the sessions with a file node OR
+a `system` row. Its one `files` / `swept` record is the record for that path: its `bytes` count the image's, which it also
+names in a field of their own, and no `snapshot-*` record is written beside it.
 
 **3. The flag.** A sweep can lag: a profile with many sessions, a worker that has not started since the update. So the
 files row and the summary line run the same cheap check when they are drawn, and show "no longer usable with this
@@ -497,6 +597,11 @@ Beside the rows named in Conditions 1 and 18 and in the slices table. Each is a 
   write fails: no image is left and the cell runs. A browser restart between an image and its restore, with cells after
   the image: the unknown-count line. A mark that names another image: the older wording. A second image cut off while
   being written: the first restores with the older wording.
+- **Resumed from the archive.** A namespace held when the session is archived: the first cell after a resume onto a tab
+  opens with the archived line, its time the archiving's, and the second cell does not; with no tab, the note carries it and
+  the cell does not. The upgrade: a fixture of an archived session as the old build stored it, its history holding a
+  Python call and no record, opens its first cell on a tab with the line that has no reason, once; the same fixture with no
+  Python call opens with nothing.
 - **The sweep.** After a browser change it deletes the image and writes a record with reason `browser`; the record with
   no browser row is swept the same way.
 - **The person's line.** An image not taken because the browser gave no version, system or architecture reads `this
@@ -505,6 +610,8 @@ Beside the rows named in Conditions 1 and 18 and in the slices table. Each is a 
   refused. A marked worker restored, saved and restored again is still marked.
 - **The lines.** Clean; older with n = 1 ("before your last cell", never "last 1 cells"), with n = 3 and with no count.
   Each is on the first cell after the restore and not on the second.
+- **The load list.** No image is taken of a full worker. A worker whose record carries the mark of an unknown outcome takes
+  none. A recorded library that is refused when replayed refuses the restore.
 - **The lifetimes list.** Setting on, off, and on with 0 idle minutes; the figure follows `pythonIdleMinutes`;
   `LIFETIMES_RE` matches every form and a prompt stored by an older build; no run of two spaces in any form.
 
@@ -527,7 +634,7 @@ Items 1 to 3 are counts from a run on the build that is to ship, in Chrome. All 
      task near 5% at 95%; the sessions of one task, and the restores of one session, are not independent. If fewer
      replay, the pull request states that number and its bound.
 3. **Upgrade.** 20 images written by the build the previous release shipped, not by one made for the test, each met by
-   the new build: 20 refused before a byte of memory is written, 20 deleted, 20 times the model is told `lost`, 0 restored.
+   the new build: 20 refused before a byte of memory is written, 20 deleted, 20 times the model is told its names are lost, 0 restored.
 4. **The person's control.** The person can see that a session's state is kept and can delete it, by any control that does
    both, with a test row. This does not wait for the whole of slice 3.
 
@@ -592,6 +699,8 @@ A failure in items 1 to 3 resets that item's count after the repair.
 15. Whether the browser row (Conditions 2) can be loosened to the layout guard alone. The measurement: the same image
     restored under two Chromium versions, stated with the number of restores, both versions and the date. The version was
     read in one browser only (2026-12-31: headless Chromium 151, arm64 Mac); other browsers and systems are not checked.
+16. Which libraries are loaded on first import rather than at the load, and whether a replay loads them at the same point;
+    measured in slice 2 before the take is written.
 
 ## Not in scope
 
@@ -600,5 +709,6 @@ A failure in items 1 to 3 resets that item's count after the repair.
 - The JS sandbox's state (`docs/spec/JS_SANDBOX.md`).
 - Page-hosted runs, a page's `ml.pythonExec` and any stateless call: they keep no namespace.
 - Live loops: pending asyncio tasks, timers, a detached cell.
+- A run a page started: no image is taken or restored for it.
 - A central "clean up storage" page. It is a later, general view over the file tree; this feature only has to be
   visible to it, which the `system/` folder in the tree makes true.

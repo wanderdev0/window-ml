@@ -341,17 +341,18 @@ async function failing(code, after) {
 }
 const DEEP = "def deep(n):\n    import json\n    json.loads('{' + ' ' * 5)\n";
 
-test("a tz-aware pandas Timestamp with no tzdata: the model keeps the cell's frame, the ModuleNotFoundError line and the last line", T, async (t) => {
-    const r = await failing('import pandas as pd\npd.Timestamp("2026-12-21 11:00", tz="US/Pacific")');
+test("a pandas Timestamp in an unknown zone, made for each row of a group: the model keeps the cell's frames, the first error's line and the last line", T, async (t) => {
+    const r = await failing('import pandas as pd\ndf = pd.DataFrame({"at": ["2026-12-21 11:00"], "zone": ["US/Nowhere"]})\ndf.groupby("zone")["at"].apply(lambda g: g.map(lambda at: pd.Timestamp(at, tz=g.name)))');
     const out = await run(r);
     t.diagnostic(`raw ${r.error.length} chars; model:\n${out.content}`);
     assert.ok(r.error.length > CAP, "the real case is past the cap");
     assert.ok(out.content.length <= CAP, String(out.content.length));
-    // The missing module is the CHAIN's first part; the traceback itself ends on zoneinfo's own error.
-    assert.match(out.content, /^ModuleNotFoundError: No module named 'tzdata'$/m);
+    // The missing zone file is the CHAIN's first part; the traceback itself ends on zoneinfo's own error.
+    assert.match(out.content, /^FileNotFoundError: .*US\/Nowhere'$/m);
     assert.equal(out.content.trimEnd().split("\n").pop(), r.error.trimEnd().split("\n").pop());
     assert.match(out.content.trimEnd().split("\n").pop(), /^zoneinfo\._common\.ZoneInfoNotFoundError: /);
-    assert.match(out.content, /File "<python_exec>", line 2, in _user/);
+    assert.match(out.content, /File "<python_exec>", line 3, in _user/);
+    assert.match(out.content, /File "<python_exec>", line 3, in <lambda>/);
     assert.match(out.content, /characters of library frames left out …\]/);
     assert.equal(out.render.error, r.error);
 });
