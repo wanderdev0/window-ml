@@ -23,10 +23,12 @@ before(async () => {
     wireMaker = py.runPython(`
 import json as _j, asyncio as _a
 def _w(rec):
-    async def send(raw):
+    async def send(raw, buf=None):
         q = _j.loads(raw)
-        rec(raw)
-        await _a.sleep(.005)
+        refusal = rec(raw, None if buf is None else len(buf))
+        # A call named 'slow' is still waiting when the calls after it are answered.
+        await _a.sleep(.2 if 'slow' in raw else .005)
+        if refusal: return _j.dumps({"seq": q["seq"], "error": {"code": "Refused", "message": refusal}})
         return _j.dumps({"seq": q["seq"], "value": {"code": 0}})
     return send
 _w`, { globals: py.toPy({}) });
@@ -36,10 +38,10 @@ _w`, { globals: py.toPy({}) });
 const driverOf = (ns) => String(py.runPython("_ml_pts.drive.__name__", { globals: ns }));
 
 /** One cell on the full path; `driven` false runs it with the driver taken out of the runner's line. */
-async function run(code, driven = true, notes = [], during) {
+async function run(code, driven = true, notes = [], during, onSend) {
     const ns = py.globals.get("dict")(), sent = [];
     injectInputs(ns, null, undefined);
-    ns.set("_ml_send", wireMaker((raw) => { sent.push(JSON.parse(raw)); }));
+    ns.set("_ml_send", wireMaker((raw, bytes) => { sent.push({ ...JSON.parse(raw), ...(bytes == null ? {} : { bytes }) }); return onSend?.(bytes); }));
     ns.set("_ml_stopped", (t) => { notes.push(JSON.parse(String(t))); });
     await py.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
     assert.equal(driverOf(ns), "_Drive", "the driver itself is in place, not the plain await of a cell with no note channel");
@@ -208,6 +210,35 @@ test("while a call waits, a cell that runs on says so, and its next stop is told
     assert.equal(err, null);
     assert.equal(sent[0].site.at.line, 3);
     assert.deepEqual(notes.map((n) => n && n.line), [null, 4]);
+});
+
+/** A DataFrame is kept in place, on line 7, while an earlier call waits. */
+const KEEPS = "import asyncio\nimport pandas as pd\ndf = pd.DataFrame({'n': [1, 2, 3]})\nt = asyncio.create_task(ml.sh.run(['slow']))\nawait asyncio.sleep(0)\nprint('now')\nml.vars.set('t', df)\nprint('kept')\nawait t";
+
+test("a table kept in place sends its bytes and the place of its own call, and the earlier waiting call is told that place, then that the cell runs on", { skip, timeout: 60000 }, async () => {
+    const notes = [], { sent, err, out } = await run(KEEPS, true, notes);
+    assert.deepEqual([err, out], [null, "now\nkept\n"]);
+    const [earlier, set] = sent;
+    assert.deepEqual(sent.map((c) => c.call), ["sh.run", "vars.set"]);
+    assert.ok(set.bytes > 0, "the table's bytes went beside the request");
+    assert.equal("bytes" in earlier, false, "a call with no table sends none");
+    const { line, col, endLine, endCol } = set.site;
+    assert.deepEqual([line, col, endLine, endCol], [7, 0, 7, "ml.vars.set('t', df)".length]);
+    assert.deepEqual(set.site.at, { line, col, endLine, endCol }, "stopped at the call itself");
+    assert.deepEqual(notes.map((n) => n && n.line), [null, 7, null, 9]);
+});
+
+test("a table's call that is stopped while it waits ends the cell with the error at that call's line, as without the driver, and no place stays told", { skip, timeout: 60000 }, async () => {
+    const notes = [], ended = [];
+    for (const driven of [true, false]) {
+        const r = await run(KEEPS, driven, driven ? notes : [], undefined, (bytes) => bytes == null ? undefined : "stopped");
+        assert.ok(r.sent.at(-1).bytes > 0, "it is the table's call that was stopped");
+        ended.push([r.value, r.out, r.err]);
+    }
+    assert.deepEqual(ended[0], ended[1]);
+    assert.equal(ended[0][1], "now\n", "nothing after the call ran");
+    assert.match(ended[0][2], /line 7[^]*stopped/);
+    assert.deepEqual(notes.map((n) => n && n.line), [null, 7, null]);
 });
 
 // --- the restricted dialect has no await, so no driver is in its path ---
