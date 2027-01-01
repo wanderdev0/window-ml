@@ -1041,7 +1041,7 @@ async function confirmDelete(w) {
     await w.flush();
 }
 /** The plain note's sentences, the chat page's own (`.chat-notice`). */
-const notes = (w) => [...w.shadow.querySelectorAll(".chat-notice.error > span")].map((e) => e.textContent);
+const notes = (w) => [...w.shadow.querySelectorAll(".chat-notice:not(.error) > span")].map((e) => e.textContent);
 
 test("header ⋮ Delete, accepted: the session leaves the list and its view goes to the list; an unindexed row stays", async () => {
     const w = await loadPortWorld(["aa000001", "aa000002", "aa000003"], {
