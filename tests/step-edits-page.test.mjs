@@ -16,8 +16,9 @@ import { withoutStepEdits } from "../src/session/step-edits.ts";
 import { wireRun, SITE } from "./ml-wire-harness.mjs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, pageKey, FakeMessageChannel, FakeMessageEvent } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey, FakeMessageChannel, FakeMessageEvent, runIdOf } = require("./helpers");
 const { JSDOM } = require("jsdom");
+const BUILT_RUN = runIdOf("pagebuilt7"), PAGE_RUN = runIdOf("page-run");
 
 const T = { timeout: 30000 };
 const CANARY = "PAGEROWCANARY-9v";
@@ -104,7 +105,7 @@ async function pageBuiltPyRun() {
         },
     });
     const rebuild = { toolNames: ["python_exec"], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true };
-    void bg.send({ type: "START_RUN", payload: { runId: "pagebuilt7", task: "t", systemPrompt: "S",
+    void bg.send({ type: "START_RUN", payload: { runId: BUILT_RUN, task: "t", systemPrompt: "S",
         tools: [{ name: "python_exec", description: "run python", parameters: { type: "object", properties: {} }, requiresApproval: true, capabilities: [], precheck: false }],
         model: "m", think: null, maxSteps: 3, autoApprovePython: true, autoApproveReadonly: false, surface: "off", rebuild } }, B);
     await flush(300);
@@ -126,13 +127,13 @@ test("DUMP_EVENTS: the page that built a session reads its steps with no `edits`
     // the session (pageDebugDump's reader rule).
     const { B, OTHER, dumpOf } = await pageBuiltPyRun();
     const mine = await dumpOf(B);
-    const steps = mine.filter((e) => e?.kind === "agent-step" && e.tool === "python_exec" && e.session?.hash === "pagebuilt7" && e.result !== undefined);
+    const steps = mine.filter((e) => e?.kind === "agent-step" && e.tool === "python_exec" && e.session?.hash === BUILT_RUN && e.result !== undefined);
     assert.ok(steps.length > 0, `control: the builder's dump holds the run's python_exec steps (${JSON.stringify(mine.map((e) => e?.kind))})`);
     assert.ok(steps.some((e) => String(e.result).includes("RESULT-KEPT")), "control: a step's result is kept");
     for (const e of mine) assert.equal("edits" in e, false, `an event of the builder's dump carries \`edits\` (${e?.kind})`);
     assert.ok(!JSON.stringify(mine).includes(CANARY), "a row's text is in the builder's dump");
     const other = await dumpOf(OTHER);
-    assert.deepEqual(other.filter((e) => (e?.session?.hash ?? e?.id) === "pagebuilt7"), [], "a page of another origin read an event of the session");
+    assert.deepEqual(other.filter((e) => (e?.session?.hash ?? e?.id) === BUILT_RUN), [], "a page of another origin read an event of the session");
 });
 
 test("withoutStepEdits removes a top-level `edits` and keeps the rest; it never edits the event it was given, and leaves a nested `edits`", () => {
@@ -282,7 +283,7 @@ test("a page's held events, replayed when its START_RUN registers the run, come 
         onTabsGet: (id, answer) => { if (id === 7) answer.url = `${A}/`; },
     });
     const page = { tab: { id: 7, url: `${A}/` }, url: `${A}/`, origin: A, frameId: 0 };
-    const hash = "bbbb0004";
+    const hash = runIdOf("bbbb0004");
     const both = openIndex(bg, K(7, hash));
     const raw = openIndex(bg, hash);
     const post = (event) => bg.send({ type: "ML_SESSION_EVENT", event }, page);
@@ -386,7 +387,7 @@ async function pageBuiltRun(answer) {
         },
     });
     const tool = { name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
-    void bg.send({ type: "START_RUN", payload: { runId: "page-run", task: "do it", systemPrompt: "sys", tools: [tool], model: "m", think: null, maxSteps: 5, surface: "off", toolTokens: true, autoApprovePython: true,
+    void bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "do it", systemPrompt: "sys", tools: [tool], model: "m", think: null, maxSteps: 5, surface: "off", toolTokens: true, autoApprovePython: true,
         rebuild: { toolNames: [name], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } },
         { tab: { id: PAGE.id, url: PAGE.url }, url: PAGE.url, frameId: 0 });
     for (let i = 0; i < 3000 && bodies.length < 2; i++) {

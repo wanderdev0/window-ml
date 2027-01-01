@@ -4,7 +4,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { jsonResponse, loadBackground } from "./helpers.js";
+import { jsonResponse, loadBackground, runIdOf } from "./helpers.js";
+const BUILT1 = runIdOf("pagebuilt1"), BUILT2 = runIdOf("pagebuilt2");
 import { debugBuffer, forgetInRings, pageWriter, pageMayRead, relayDebugEvent, ringEvents, BY_WORKER } from "../src/sw/sw-debug.ts";
 
 const T = { timeout: 15000 };
@@ -123,46 +124,46 @@ test("a page-hosted run's own events are in its page's dump, and stay there afte
 
 test("a run a page built that the worker hosts: its worker-written steps are in the builder page's dump", T, async () => {
     const { bg } = world();
-    await pageBuild(bg, "pagebuilt1");
+    await pageBuild(bg, BUILT1);
     const d = await dumpOf(bg);
-    assert.ok(kindsOf(d, "pagebuilt1").length > 0, `the builder's dump holds the run's events: ${JSON.stringify(d.map((e) => e.kind))}`);
-    assert.ok(kindsOf(d, "pagebuilt1").includes("agent-result"), "including its result");
+    assert.ok(kindsOf(d, BUILT1).length > 0, `the builder's dump holds the run's events: ${JSON.stringify(d.map((e) => e.kind))}`);
+    assert.ok(kindsOf(d, BUILT1).includes("agent-result"), "including its result");
 });
 
 test("the same after a same-origin reload: a new sender on the same tab and origin", T, async () => {
     const { bg } = world();
-    await pageBuild(bg, "pagebuilt1");
-    const before = kindsOf(await dumpOf(bg), "pagebuilt1");
+    await pageBuild(bg, BUILT1);
+    const before = kindsOf(await dumpOf(bg), BUILT1);
     void bg.send({ type: "ML_DEBUG_RESET" }, SA);
     await flush(5);
     const reloaded = { ...SA, frameId: 0, documentId: "doc-2" };
-    assert.deepEqual(kindsOf(await dumpOf(bg, reloaded), "pagebuilt1"), before, "the reloaded page reads what the first page read");
+    assert.deepEqual(kindsOf(await dumpOf(bg, reloaded), BUILT1), before, "the reloaded page reads what the first page read");
 });
 
 test("a sender on the builder's tab with no origin, or an opaque one, reads none of a hosted run's entries", T, async () => {
     const { bg } = world();
-    await pageBuild(bg, "pagebuilt1");
-    assert.ok(kindsOf(await dumpOf(bg), "pagebuilt1").length > 0, "positive control");
-    assert.deepEqual(kindsOf(await dumpOf(bg, { ...SA, origin: undefined }), "pagebuilt1"), [], "a sender with no origin");
-    assert.deepEqual(kindsOf(await dumpOf(bg, { ...SA, origin: "null" }), "pagebuilt1"), [], "an opaque origin");
+    await pageBuild(bg, BUILT1);
+    assert.ok(kindsOf(await dumpOf(bg), BUILT1).length > 0, "positive control");
+    assert.deepEqual(kindsOf(await dumpOf(bg, { ...SA, origin: undefined }), BUILT1), [], "a sender with no origin");
+    assert.deepEqual(kindsOf(await dumpOf(bg, { ...SA, origin: "null" }), BUILT1), [], "an opaque origin");
 });
 
 test("after the person deletes a hosted run's session, its worker-written events are not in the dump", T, async () => {
     const { bg } = world();
-    await pageBuild(bg, "pagebuilt1");
-    assert.ok(kindsOf(await dumpOf(bg), "pagebuilt1").length > 0, "positive control");
-    await deleteSession(bg, "pagebuilt1");
-    assert.deepEqual(kindsOf(await dumpOf(bg), "pagebuilt1"), []);
+    await pageBuild(bg, BUILT1);
+    assert.ok(kindsOf(await dumpOf(bg), BUILT1).length > 0, "positive control");
+    await deleteSession(bg, BUILT1);
+    assert.deepEqual(kindsOf(await dumpOf(bg), BUILT1), []);
 });
 
 test("when the page-built record cannot be read, worker-written entries are absent and the page's own are still there", T, async () => {
     const { bg, sessionFails } = world();
-    await pageBuild(bg, "pagebuilt1");
+    await pageBuild(bg, BUILT1);
     await pageWrites(bg, ev("agent", "ovl00002", { task: "SAME ORIGIN OWN", model: "m", maxSteps: 5, config: null }));
-    assert.ok(kindsOf(await dumpOf(bg), "pagebuilt1").length > 0, "positive control");
+    assert.ok(kindsOf(await dumpOf(bg), BUILT1).length > 0, "positive control");
     sessionFails.get = (keys) => [].concat(keys).includes("ml_pagebuilt");
     const d = await dumpOf(bg);
-    assert.deepEqual(kindsOf(d, "pagebuilt1"), [], "no worker-written entry of the hosted run");
+    assert.deepEqual(kindsOf(d, BUILT1), [], "no worker-written entry of the hosted run");
     assert.ok(has(d, "SAME ORIGIN OWN"), "the page's own entry of the same origin remains");
 });
 
@@ -170,20 +171,20 @@ test("when the page-built record cannot be read, worker-written entries are abse
 
 test("after chrome.tabs.onReplaced the builder page on the new tab id reads the hosted run's entries as before; a page on another tab reads none", T, async () => {
     const { bg } = world();
-    await pageBuild(bg, "pagebuilt1");
-    const before = kindsOf(await dumpOf(bg), "pagebuilt1");
+    await pageBuild(bg, BUILT1);
+    const before = kindsOf(await dumpOf(bg), BUILT1);
     assert.ok(before.length > 0, "positive control");
     bg.replaceTab(7, 17);
     await flush(10);
-    assert.deepEqual(kindsOf(await dumpOf(bg, sender(17, A)), "pagebuilt1"), before, "the builder on its new id");
-    assert.deepEqual(kindsOf(await dumpOf(bg, sender(9, B)), "pagebuilt1"), [], "a page on a different tab");
-    assert.deepEqual(kindsOf(await dumpOf(bg, SA), "pagebuilt1"), [], "the old id names no tab now");
+    assert.deepEqual(kindsOf(await dumpOf(bg, sender(17, A)), BUILT1), before, "the builder on its new id");
+    assert.deepEqual(kindsOf(await dumpOf(bg, sender(9, B)), BUILT1), [], "a page on a different tab");
+    assert.deepEqual(kindsOf(await dumpOf(bg, SA), BUILT1), [], "the old id names no tab now");
 });
 
 test("a dump asked while the page-built record's move is pending never carries the hosted run's entries early, and carries them once it lands", T, async () => {
     const { bg, sessionFails } = world();
-    await pageBuild(bg, "pagebuilt1");
-    const before = kindsOf(await dumpOf(bg), "pagebuilt1");
+    await pageBuild(bg, BUILT1);
+    const before = kindsOf(await dumpOf(bg), BUILT1);
     assert.ok(before.length > 0, "positive control");
     let release;
     const gate = new Promise((r) => { release = r; });
@@ -194,12 +195,12 @@ test("a dump asked while the page-built record's move is pending never carries t
     let early;
     const asked = dumpOf(bg, sender(17, A)).then((d) => { early = d; return d; });
     await flush(20);
-    assert.ok(early === undefined || kindsOf(early, "pagebuilt1").length === 0, `answered before the record moved with: ${JSON.stringify(early && kindsOf(early, "pagebuilt1"))}`);
+    assert.ok(early === undefined || kindsOf(early, BUILT1).length === 0, `answered before the record moved with: ${JSON.stringify(early && kindsOf(early, BUILT1))}`);
     held = false; release();
     const late = await asked;
     const again = await dumpOf(bg, sender(17, A));
-    assert.deepEqual(kindsOf(again, "pagebuilt1"), before, "once the record has moved, the same dump carries them");
-    assert.deepEqual(kindsOf(late, "pagebuilt1"), before);
+    assert.deepEqual(kindsOf(again, BUILT1), before, "once the record has moved, the same dump carries them");
+    assert.deepEqual(kindsOf(late, BUILT1), before);
 });
 
 // --- the DevTools port ---
@@ -210,7 +211,7 @@ test("a DevTools port's replay equals the events as they entered, in order, and 
     const panel = bg.connect("ml-devtools");
     panel.send({ type: "ml-devtools-init", tabId: 7 });
     await pageWrites(bg, ev("agent", "ovl00003", { task: "first", model: "m", maxSteps: 5, config: null }));
-    await pageBuild(bg, "pagebuilt1");
+    await pageBuild(bg, BUILT1);
     await pageWrites(bg, ev("agent-result", "ovl00003", { summary: "last", steps: 1, hitCap: false }));
     await flush(5);
     const live = panel.messages.filter((m) => m.__mlDebug).map((m) => m.__mlDebug);
@@ -231,12 +232,12 @@ test("a worker-only kind the worker wrote for a hosted run is not in the builder
     const { bg } = world();
     const panel = bg.connect("ml-devtools");
     panel.send({ type: "ml-devtools-init", tabId: 7 });
-    await pageBuild(bg, "pagebuilt1");
+    await pageBuild(bg, BUILT1);
     const { WORKER_ONLY_KINDS } = await import("../src/event-admission.ts");
     const onPanel = panel.messages.filter((m) => m.__mlDebug).map((m) => m.__mlDebug).filter((e) => WORKER_ONLY_KINDS.has(e.kind));
     assert.ok(onPanel.length > 0, `positive control: the worker wrote a worker-only kind: ${JSON.stringify(panel.messages.filter((m) => m.__mlDebug).map((m) => m.__mlDebug.kind))}`);
     const d = await dumpOf(bg);
-    assert.ok(d.length > 0 && kindsOf(d, "pagebuilt1").length > 0, "the run's other events are there");
+    assert.ok(d.length > 0 && kindsOf(d, BUILT1).length > 0, "the run's other events are there");
     assert.deepEqual(d.filter((e) => WORKER_ONLY_KINDS.has(e.kind)), []);
 });
 
@@ -253,20 +254,20 @@ test("a run handed to the worker during its first turn: its events, the page's e
         },
     });
     void bg.send({ type: "START_RUN", payload: {
-        runId: "pagebuilt2", task: "first", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2,
+        runId: BUILT2, task: "first", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2,
         autoApprovePython: false, autoApproveReadonly: false, surface: "off", rebuild: REBUILD,
     } }, SA);
     await flush(20);
-    await pageWrites(bg, ev("agent", "pagebuilt2", { task: "PAGE EARLIER", model: "m", maxSteps: 2, config: null }));
+    await pageWrites(bg, ev("agent", BUILT2, { task: "PAGE EARLIER", model: "m", maxSteps: 2, config: null }));
     assert.ok(has(await dumpOf(bg), "PAGE EARLIER"), "positive control: the page's earlier event is in its dump while the run is the page's");
     tabs[0].url = B;
-    const r = await bg.send({ type: "USER_RUN_ACTION", payload: { hash: "pagebuilt2", action: "send", text: "and this" } }, { tab: { id: 7, url: B }, url: B });
+    const r = await bg.send({ type: "USER_RUN_ACTION", payload: { hash: BUILT2, action: "send", text: "and this" } }, { tab: { id: 7, url: B }, url: B });
     assert.equal(r.data, "steer", "the worker took the run over");
     release();
     await flush(30);
     tabs[0].url = A;
     const d = await dumpOf(bg);
-    assert.deepEqual(kindsOf(d, "pagebuilt2"), [], `the session's events: ${JSON.stringify(d.map((e) => e.kind))}`);
+    assert.deepEqual(kindsOf(d, BUILT2), [], `the session's events: ${JSON.stringify(d.map((e) => e.kind))}`);
     assert.ok(!has(d, "PAGE EARLIER"));
 });
 

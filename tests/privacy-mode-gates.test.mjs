@@ -479,7 +479,8 @@ test("gate 8: fetchSheetCsv under \"all tabs\" rejects with the fixed text befor
 // --- the reviewer's mutants (PR #2260 review at f32c1c11): each row fails when its one line is broken, in the built worker or the module ---
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, pageKey } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pr1");
 const HOST = "http://host/api/chat/completions";
 const EXT = { url: "chrome-extension://test/sidebar.html" };
 const VAULT = "https://vault.test/secret?token=T0K3N";
@@ -689,7 +690,7 @@ test("not asked (sw-cdp.ts:53): a refused attach is not counted as a use of the 
 test("mutant 7 (sw-run-host.ts:363): a page's START_RUN with env on a tab covered meanwhile puts neither the URL nor the title in the prompt", { timeout: 30000 }, async () => {
     const start = async (coverAt) => {
         const w = vaultWorld({ hook: (msg, bg) => { if (msg.type === "PRESENCE_CHECK" && coverAt) cover(bg); } });
-        await w.bg.send({ type: "START_RUN", payload: { runId: "pr1", task: "go", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, pageOn);
+        await w.bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "go", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, pageOn);
         await until(() => w.completions.length >= 1);
         return JSON.stringify(w.completions[0]);
     };

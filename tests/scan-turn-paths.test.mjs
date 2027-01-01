@@ -12,7 +12,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pagerun1");
 
 globalThis.chrome = {
     runtime: { id: "ext-id", lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => p },
@@ -152,7 +153,7 @@ test("the DevTools panel's follow-up (ML_SESSION_REMOTE) with a token sends that
 // --- a page: the field is accepted as a shape and ignored ---
 
 const pageStart = (extra = {}) => ({ type: "START_RUN", payload: {
-    runId: "pagerun1", task: `use ${VALUE} to sign in`, systemPrompt: "sys", tools: [], model: "m", think: null,
+    runId: PAGE_RUN, task: `use ${VALUE} to sign in`, systemPrompt: "sys", tools: [], model: "m", think: null,
     maxSteps: 3, autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...extra,
 } });
 
@@ -171,9 +172,9 @@ test("a page's steer carrying a token is scrubbed bare; an extension frame's ste
     const tok = await w.token();
     const first = w.bg.send(pageStart({ task: "watch" }), TAB);
     await w.waitChats(1);
-    const page = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "pagerun1", text: `page ${VALUE}`, sayId: "sy1", asIs: [tok] } }, TAB);
+    const page = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: PAGE_RUN, text: `page ${VALUE}`, sayId: "sy1", asIs: [tok] } }, TAB);
     assert.equal(page.data, true, JSON.stringify(page));
-    const frame = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "pagerun1", text: `mine ${VALUE}`, sayId: "sy2", asIs: [tok] } }, FRAME);
+    const frame = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: PAGE_RUN, text: `mine ${VALUE}`, sayId: "sy2", asIs: [tok] } }, FRAME);
     assert.equal(frame.data, true, JSON.stringify(frame));
     w.gates[0]();
     await w.waitChats(2);

@@ -7,7 +7,8 @@ import { createRequire } from "node:module";
 import { WORKER_RUN_REFUSED } from "../src/sw/page-session-map.ts";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, pageKey } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey, runIdOf } = require("./helpers");
+const STEER_RUN = runIdOf("steerorg1"), FLOOD_RUN = runIdOf("floodrun1"), ORD1 = runIdOf("runord01"), ORD3 = runIdOf("runord03"), CLOSED_RUN = runIdOf("closedrun1");
 
 // The debug relays never call sendResponse, so their `bg.send` never settles: never await one.
 const T = { timeout: 20000 };
@@ -100,27 +101,27 @@ test("a page's session event is filed under the sender's origin, whatever origin
 });
 
 test("a steer's payload origin is never read as its site: the next origin's page naming the previous one is refused byte-equal with an unknown id, and queues nothing", T, async () => {
-    const r = await livePageRun("steerorg1");
+    const r = await livePageRun(STEER_RUN);
     // A steer's `origin` is a PromptOrigin (where a message was typed, contract-messages.ts), an object. The object form
     // passes the payload check and reaches pageInject, which must take the site from the sender alone.
     const typed = { surface: "panel" };
     // Positive control, before the navigation: A's own page steers with that field, and the steer is taken as A's.
-    const own = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "steerorg1", text: "OWN STEER", origin: typed } }, pageOf(7, A));
+    const own = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: STEER_RUN, text: "OWN STEER", origin: typed } }, pageOf(7, A));
     assert.equal(JSON.stringify(own), JSON.stringify({ data: true }), `positive control: the run's own page could not steer it: ${JSON.stringify(own)}`);
     assert.equal(says(r.bg).find((e) => String(e.text).includes("OWN STEER"))?.site, A, "the steer is shown as the sender's");
     r.bg.commit(7, { documentId: "doc-b", url: `${B}/` });
     await tick();
     const ask = (runId, origin) => r.bg.send({ type: "INJECT_MESSAGE", origin: A, payload: { runId, text: "FORGED STEER", origin } }, pageOf(7, B));
     // The object form from the next origin's page: the plain `{ data: false }`, byte-equal with an unknown id's.
-    const forged = await ask("steerorg1", typed);
+    const forged = await ask(STEER_RUN, typed);
     assert.equal(JSON.stringify(forged), JSON.stringify({ data: false }), `the next origin's page steered A's run: ${JSON.stringify(forged)}`);
     assert.equal(JSON.stringify(forged), JSON.stringify(await ask("deadbeef02", typed)), "byte-equal with an unknown id's answer");
     // A site named as a string is refused by the payload check before any id is looked at: the same answer for both ids.
-    const named = await ask("steerorg1", A);
+    const named = await ask(STEER_RUN, A);
     assert.match(named?.error ?? "", /origin must be an object/, `a string origin reached pageInject: ${JSON.stringify(named)}`);
     assert.equal(JSON.stringify(named), JSON.stringify(await ask("deadbeef02", A)), "the shape refusal says nothing about the id");
     await r.finish();
-    await until(() => !live(r.bg, "steerorg1"));
+    await until(() => !live(r.bg, STEER_RUN));
     assert.equal(says(r.bg).some((e) => String(e.text).includes("FORGED STEER")), false, "the forged steer was shown");
     assert.equal(r.bodies.some((b) => b.includes("FORGED STEER")), false, "the forged steer reached the model");
 });
@@ -132,17 +133,17 @@ test("a steer's payload origin is never read as its site: the next origin's page
 // tells the flooding page the id is live.
 
 test("another origin's START_RUN under a live run id whose index row a flood dropped reads the one refusal", T, async () => {
-    const r = await livePageRun("floodrun1");
-    assert.ok(indexed(r.bg, "floodrun1"), "the run has its index row");
+    const r = await livePageRun(FLOOD_RUN);
+    assert.ok(indexed(r.bg, FLOOD_RUN), "the run has its index row");
     for (let i = 0; i < 301; i++) void r.bg.send({ type: "ML_SESSION_EVENT", event: startEv(`flood${String(i).padStart(4, "0")}`) }, pageOf(8, B));
-    assert.ok(await until(() => !indexed(r.bg, "floodrun1"), 5000), "precondition: B's own sessions pushed A's run's row out of the index");
-    assert.ok(live(r.bg, "floodrun1"), "precondition: A's run is still live on tab 7");
-    const got = await r.bg.send(startReq("floodrun1"), pageOf(8, B));
+    assert.ok(await until(() => !indexed(r.bg, FLOOD_RUN), 5000), "precondition: B's own sessions pushed A's run's row out of the index");
+    assert.ok(live(r.bg, FLOOD_RUN), "precondition: A's run is still live on tab 7");
+    const got = await r.bg.send(startReq(FLOOD_RUN), pageOf(8, B));
     assert.equal(got?.error, WORKER_RUN_REFUSED, `another origin learned where the run is: ${JSON.stringify(got)}`);
     // The same origin on another tab still reads the older per-tab text: the holder is told from the approval record.
-    const mine = await r.bg.send(startReq("floodrun1"), pageOf(9, A));
+    const mine = await r.bg.send(startReq(FLOOD_RUN), pageOf(9, A));
     assert.match(mine?.error ?? "", /belongs to another tab/, `A's own page on another tab: ${JSON.stringify(mine)}`);
-    assert.ok(live(r.bg, "floodrun1"), "A's run is untouched");
+    assert.ok(live(r.bg, FLOOD_RUN), "A's run is untouched");
     await r.finish();
 });
 
@@ -159,21 +160,21 @@ for (const [order, before] of [["before", true], ["after", false]]) {
     test(`a page's start event sent ${order} its START_RUN lands in the run's row once, and no row is left under the page's key`, T, async () => {
         const { bg, release } = heldWorker();
         const rows = indexRows(bg);
-        const announce = () => void bg.send({ type: "ML_SESSION_EVENT", event: startEv("runord01", { task: `PAGE START ${order}` }) }, pageOf(7, A));
+        const announce = () => void bg.send({ type: "ML_SESSION_EVENT", event: startEv(ORD1, { task: `PAGE START ${order}` }) }, pageOf(7, A));
         let done;
         if (before) {
             announce();
-            assert.ok(await until(() => rows().has(pageKey(A, "runord01"))), "precondition: the start was filed under the page's key while the worker had no claim");
-            done = bg.send(startReq("runord01", "devtools"), pageOf(7, A));
+            assert.ok(await until(() => rows().has(pageKey(A, ORD1))), "precondition: the start was filed under the page's key while the worker had no claim");
+            done = bg.send(startReq(ORD1, "devtools"), pageOf(7, A));
         } else {
-            done = bg.send(startReq("runord01", "devtools"), pageOf(7, A));
+            done = bg.send(startReq(ORD1, "devtools"), pageOf(7, A));
             announce();
         }
-        assert.ok(await until(() => live(bg, "runord01")), "the run is live");
-        await until(() => startsIn(bg, "runord01", `PAGE START ${order}`) > 0 && !rows().has(pageKey(A, "runord01")));
-        assert.ok(rows().has("runord01"), "the run has its row under its id");
-        assert.equal(rows().has(pageKey(A, "runord01")), false, "a second row for the run stayed under the page's key");
-        assert.equal(startsIn(bg, "runord01", `PAGE START ${order}`), 1, "the page's start event is in the run's row exactly once");
+        assert.ok(await until(() => live(bg, ORD1)), "the run is live");
+        await until(() => startsIn(bg, ORD1, `PAGE START ${order}`) > 0 && !rows().has(pageKey(A, ORD1)));
+        assert.ok(rows().has(ORD1), "the run has its row under its id");
+        assert.equal(rows().has(pageKey(A, ORD1)), false, "a second row for the run stayed under the page's key");
+        assert.equal(startsIn(bg, ORD1, `PAGE START ${order}`), 1, "the page's start event is in the run's row exactly once");
         release(); await done.catch(() => undefined);
     });
 }
@@ -182,21 +183,21 @@ test("another origin's event naming a run's id stays in its own namespace: the r
     const { bg, release } = heldWorker();
     const rows = indexRows(bg);
     // B's page names the id first, A's page then starts a run under it: A's START_RUN moves only A's own key's row.
-    void bg.send({ type: "ML_SESSION_EVENT", event: startEv("runord03", { task: "B START" }) }, pageOf(8, B));
-    assert.ok(await until(() => rows().has(pageKey(B, "runord03"))), "precondition: B's event is filed under B's key");
-    void bg.send({ type: "ML_SESSION_EVENT", event: startEv("runord03", { task: "A START" }) }, pageOf(7, A));
-    const done = bg.send(startReq("runord03", "devtools"), pageOf(7, A));
-    assert.ok(await until(() => live(bg, "runord03")), "A's run is live");
-    await until(() => startsIn(bg, "runord03", "A START") > 0);
+    void bg.send({ type: "ML_SESSION_EVENT", event: startEv(ORD3, { task: "B START" }) }, pageOf(8, B));
+    assert.ok(await until(() => rows().has(pageKey(B, ORD3))), "precondition: B's event is filed under B's key");
+    void bg.send({ type: "ML_SESSION_EVENT", event: startEv(ORD3, { task: "A START" }) }, pageOf(7, A));
+    const done = bg.send(startReq(ORD3, "devtools"), pageOf(7, A));
+    assert.ok(await until(() => live(bg, ORD3)), "A's run is live");
+    await until(() => startsIn(bg, ORD3, "A START") > 0);
     // And B again, while A's run is live and the worker hosts the id.
-    void bg.send({ type: "ML_SESSION_EVENT", event: startEv("runord03", { task: "B LATE" }) }, pageOf(8, B));
-    void bg.send({ type: "ML_DEBUG_EVENT", event: startEv("runord03", { task: "B LATE" }) }, pageOf(8, B));
+    void bg.send({ type: "ML_SESSION_EVENT", event: startEv(ORD3, { task: "B LATE" }) }, pageOf(8, B));
+    void bg.send({ type: "ML_DEBUG_EVENT", event: startEv(ORD3, { task: "B LATE" }) }, pageOf(8, B));
     for (let i = 0; i < 50; i++) await tick();
-    assert.equal(startsIn(bg, "runord03", "A START"), 1, "A's own start is in its run");
-    assert.ok(rows().has(pageKey(B, "runord03")), "B's own row was taken by A's run start");
-    assert.equal(startsIn(bg, pageKey(B, "runord03"), "B START"), 1, "B's own row lost its event");
-    for (const t of ["B START", "B LATE"]) assert.equal(startsIn(bg, "runord03", t), 0, `B's event "${t}" entered A's run`);
-    assert.equal(rows().has(pageKey(A, "runord03")), false, "A's start stayed under A's key");
+    assert.equal(startsIn(bg, ORD3, "A START"), 1, "A's own start is in its run");
+    assert.ok(rows().has(pageKey(B, ORD3)), "B's own row was taken by A's run start");
+    assert.equal(startsIn(bg, pageKey(B, ORD3), "B START"), 1, "B's own row lost its event");
+    for (const t of ["B START", "B LATE"]) assert.equal(startsIn(bg, ORD3, t), 0, `B's event "${t}" entered A's run`);
+    assert.equal(rows().has(pageKey(A, ORD3)), false, "A's start stayed under A's key");
     release(); await done.catch(() => undefined);
 });
 
@@ -233,15 +234,15 @@ test("the Run state panel says the run's tab is closed once it is gone, for a ru
     const tabs = TABS.map((t) => ({ ...t }));
     const asked = [];
     const { bg, release } = heldWorker(async (tabId, m) => { if (m?.type === "RUN_STATE_IN_PAGE") asked.push(m.payload?.runId); return null; }, tabs);
-    void bg.send({ type: "ML_SESSION_EVENT", event: startEv("closedrun1", { task: "count the widgets" }) }, pageOf(7, A));
-    const done = bg.send(startReq("closedrun1"), pageOf(7, A));
-    assert.ok(await until(() => live(bg, "closedrun1")), "the run is live");
+    void bg.send({ type: "ML_SESSION_EVENT", event: startEv(CLOSED_RUN, { task: "count the widgets" }) }, pageOf(7, A));
+    const done = bg.send(startReq(CLOSED_RUN), pageOf(7, A));
+    assert.ok(await until(() => live(bg, CLOSED_RUN)), "the run is live");
     release(); await done.catch(() => undefined);
-    await until(() => !live(bg, "closedrun1"));
+    await until(() => !live(bg, CLOSED_RUN));
     tabs.splice(tabs.findIndex((t) => t.id === 7), 1);
     bg.closeTab(7);
     for (let i = 0; i < 20; i++) await tick();
-    const dump = await bg.send({ type: "DUMP_RUN_STATE", payload: { run: "closedrun1" } }, PAGE);
+    const dump = await bg.send({ type: "DUMP_RUN_STATE", payload: { run: CLOSED_RUN } }, PAGE);
     assert.equal(dump?.data?.pageError, "the run's tab is closed", `the panel was told ${JSON.stringify(dump?.data?.pageError)}`);
     assert.deepEqual(asked, [], "a closed tab was asked");
 });

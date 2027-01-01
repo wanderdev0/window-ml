@@ -3,7 +3,8 @@
 // tab does to the sessions it hosted. Against the built bundle, like background.test.js.
 const { test } = require("node:test");
 const assert = require("node:assert");
-const { jsonResponse, loadBackground, pageKey } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey, runIdOf } = require("./helpers");
+const RUN1 = runIdOf("run00001"), RUN2 = runIdOf("run00002"), RUN3 = runIdOf("run00003"), RUN5 = runIdOf("run00005"), RUN10 = runIdOf("run00010"), RUN11 = runIdOf("run00011"), RUN20 = runIdOf("run00020");
 
 const PAGE = { url: "chrome-extension://test/chat.html" };
 const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "" };
@@ -84,11 +85,11 @@ test("a background run's own events reach the index, and the page's copy of its 
         onFetch: () => jsonResponse({ choices: [{ message: { content: "done" } }], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } }),
     });
     const { port, rows } = openPage(bg);
-    port.send({ type: "events", sub: 1, hash: "run00001" });
+    port.send({ type: "events", sub: 1, hash: RUN1 });
     // Off mode: the background fans the run's lifecycle itself; the page's bus (with listPageSessions) reports a start too.
-    void bg.send({ type: "ML_SESSION_EVENT", event: start("run00001") }, tab(7));
+    void bg.send({ type: "ML_SESSION_EVENT", event: start(RUN1) }, tab(7));
     await bg.send({ type: "START_RUN", payload: {
-        runId: "run00001", task: "look it up", systemPrompt: "sys", tools: [], model: "m", think: null,
+        runId: RUN1, task: "look it up", systemPrompt: "sys", tools: [], model: "m", think: null,
         maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
     } }, tab(7));
     await flush();
@@ -96,10 +97,10 @@ test("a background run's own events reach the index, and the page's copy of its 
     assert.equal(kinds.filter((k) => k === "agent").length, 1, "one start");
     assert.ok(kinds.includes("agent-step"));
     assert.equal(kinds.filter((k) => k === "agent-result").length, 1, "one result");
-    assert.equal(rows().get("run00001").status, "done");
+    assert.equal(rows().get(RUN1).status, "done");
     // Now background-hosted: the tab's page closing does not interrupt it.
     bg.closeTab(7);
-    assert.equal(rows().get("run00001").status, "done");
+    assert.equal(rows().get(RUN1).status, "done");
 });
 
 test("a closed tab or a new document interrupts the page-hosted runs it held", T, async () => {
@@ -158,9 +159,9 @@ test("a live background run, driven from the chat page: steered while its gate i
         },
         onTabMessage: async (tabId, msg) => {
             if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) {
-                cmd(1, { type: "session.send", session: { runtime: "local", hash: "run00002" }, text: "use the blue button" });
+                cmd(1, { type: "session.send", session: { runtime: "local", hash: RUN2 }, text: "use the blue button" });
                 await flush();
-                cmd(2, { type: "approval.answer", session: { runtime: "local", hash: "run00002" }, seq: msg.event.seq, decision: "approve" });
+                cmd(2, { type: "approval.answer", session: { runtime: "local", hash: RUN2 }, seq: msg.event.seq, decision: "approve" });
             }
             if (msg?.type === "RUN_TOOL_IN_PAGE" && !msg.payload?.renderOnly && !msg.payload?.precheck) return { result: "clicked" };
             return undefined;
@@ -168,9 +169,9 @@ test("a live background run, driven from the chat page: steered while its gate i
     });
     port = bg.connect("ml-sessions", PAGE);
     port.send({ type: "sessions" });
-    port.send({ type: "events", sub: 1, hash: "run00002" });
+    port.send({ type: "events", sub: 1, hash: RUN2 });
     const res = await bg.send({ type: "START_RUN", payload: {
-        runId: "run00002", task: "buy it", systemPrompt: "S",
+        runId: RUN2, task: "buy it", systemPrompt: "S",
         tools: [{ name: "click", requiresApproval: true, description: "", parameters: { type: "object", properties: { selector: { type: "string" } } }, capabilities: [] }],
         model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
     } }, tab(7));
@@ -186,14 +187,14 @@ test("a live background run, driven from the chat page: steered while its gate i
     assert.equal(seen?.message.event.sayId, say.message.event.sayId, "and is marked seen when drained");
 
     // Finished: a second answer finds the gate closed; delete forgets it, and the session is gone from the index.
-    cmd(3, { type: "approval.answer", session: { runtime: "local", hash: "run00002" }, seq: 1, decision: "approve" });
-    bg.localStore["ml_session_run00002"] = { messages: [] };
-    cmd(4, { type: "session.delete", session: { runtime: "local", hash: "run00002" } });
+    cmd(3, { type: "approval.answer", session: { runtime: "local", hash: RUN2 }, seq: 1, decision: "approve" });
+    bg.localStore[`ml_session_${RUN2}`] = { messages: [] };
+    cmd(4, { type: "session.delete", session: { runtime: "local", hash: RUN2 } });
     await flush();
     const later = Object.fromEntries(port.messages.filter((m) => m.type === "result").map((m) => [m.id, m.result]));
     assert.deepEqual(later[3], { ok: true, data: { resolved: false } });
     assert.deepEqual(later[4], { ok: true, data: {} });
-    assert.equal("ml_session_run00002" in bg.localStore, false);
+    assert.equal(`ml_session_${RUN2}` in bg.localStore, false);
     assert.ok(port.messages.some((m) => m.type === "stream" && m.message.type === "gone"));
 });
 
@@ -203,14 +204,14 @@ test("session.cancel on a background run blocked at its gate ends it cancelled",
         config,
         onFetch: () => jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "click", arguments: "{}" } }] } }] }),
         onTabMessage: async (tabId, msg) => {
-            if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) port.send({ type: "cmd", id: 1, command: { type: "session.cancel", session: { runtime: "local", hash: "run00003" } } });
+            if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) port.send({ type: "cmd", id: 1, command: { type: "session.cancel", session: { runtime: "local", hash: RUN3 } } });
             return undefined;
         },
     });
     port = bg.connect("ml-sessions", PAGE);
     port.send({ type: "sessions" });
     const res = await bg.send({ type: "START_RUN", payload: {
-        runId: "run00003", task: "x", systemPrompt: "S",
+        runId: RUN3, task: "x", systemPrompt: "S",
         tools: [{ name: "click", requiresApproval: true, description: "", parameters: { type: "object", properties: {} }, capabilities: [] }],
         model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
     } }, tab(7));
@@ -310,13 +311,13 @@ test("a run's history is kept for a session the store holds, and dropped for one
     } }, tab(7));
 
     // Kept: this browser's own UI reported the session so the worker keeps it past its life.
-    bg.context.__mlKeepSessionForTest("run00010");
-    await run("run00010");
+    bg.context.__mlKeepSessionForTest(RUN10);
+    await run(RUN10);
     await flush();
-    const row = await storedRow(idb, "run00010");
+    const row = await storedRow(idb, RUN10);
     assert.equal(row?.form, 2);
     assert.equal(row.history, undefined, "the row carries no history, the records do");
-    const stored = await storedHistory(idb, "run00010");
+    const stored = await storedHistory(idb, RUN10);
     assert.equal(stored.meta?.kind, "agent");
     assert.ok(stored.messages.length > 0, "what the model would be continued from");
     assert.equal(row.historyCount, stored.messages.length);
@@ -326,13 +327,13 @@ test("a run's history is kept for a session the store holds, and dropped for one
     // The page's context is the worker's to write for a run a site started (SITE_ACCESS_SLICE3.md, B1).
     assert.equal(stored.meta.payload.systemPrompt, "S", "the system prompt carries no page context");
     assert.match(stored.meta.payload.pageContext, /^URL: /, "it is kept beside it, for the first user message");
-    assert.equal(stored.meta.payload.runId, "run00010");
+    assert.equal(stored.meta.payload.runId, RUN10);
 
     // Not kept: a one-off run stays one-off. Whether a run persists is `ephemeral`/`persistUiRuns`, and writing a
     // history must never be a second way to answer that.
-    await run("run00011");
+    await run(RUN11);
     await flush();
-    assert.equal(await storedRow(idb, "run00011", 3), null);
+    assert.equal(await storedRow(idb, RUN11, 3), null);
 });
 
 test("a kept run whose first turn FAILED after a tool step stores the history it reached, with bases past that step", T, async () => {
@@ -346,14 +347,14 @@ test("a kept run whose first turn FAILED after a tool step stores the history it
         : jsonResponse({ error: { message: "model runner crashed" } }, 500)) });
     const port = bg.connect("ml-sessions", PAGE);
     port.send({ type: "sessions" });
-    bg.context.__mlKeepSessionForTest("run00020");
+    bg.context.__mlKeepSessionForTest(RUN20);
     const res = await bg.send({ type: "START_RUN", payload: {
-        runId: "run00020", task: "look it up", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 5,
+        runId: RUN20, task: "look it up", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 5,
         autoApprovePython: false, autoApproveReadonly: false, surface: "off",
     } }, tab(7));
     assert.match(res.error || "", /500/, "the turn failed on the second model call");
     await flush();
-    const stored = await storedHistory(idb, "run00020");
+    const stored = await storedHistory(idb, RUN20);
     assert.equal(stored.meta?.kind, "agent");
     const last = stored.messages.at(-1);
     assert.equal(last.role, "tool", "the reached history ends on the finished step's result");
@@ -696,9 +697,9 @@ test("session.model: a running loop's next step and a worker chat's next turn go
         onTabMessage: async (tabId, msg) => {
             // At the gate, between the first model call and the second: switch, then approve.
             if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) {
-                cmd(1, { type: "session.model", session: { runtime: "local", hash: "run00005" }, model: "m2" });
+                cmd(1, { type: "session.model", session: { runtime: "local", hash: RUN5 }, model: "m2" });
                 await result(1);
-                cmd(2, { type: "approval.answer", session: { runtime: "local", hash: "run00005" }, seq: msg.event.seq, decision: "approve" });
+                cmd(2, { type: "approval.answer", session: { runtime: "local", hash: RUN5 }, seq: msg.event.seq, decision: "approve" });
             }
             if (msg?.type === "RUN_TOOL_IN_PAGE" && !msg.payload?.renderOnly && !msg.payload?.precheck) return { result: "clicked" };
             return undefined;
@@ -707,7 +708,7 @@ test("session.model: a running loop's next step and a worker chat's next turn go
     port = bg.connect("ml-sessions", PAGE);
     port.send({ type: "sessions" });
     const res = await bg.send({ type: "START_RUN", payload: {
-        runId: "run00005", task: "buy it", systemPrompt: "S",
+        runId: RUN5, task: "buy it", systemPrompt: "S",
         tools: [{ name: "click", requiresApproval: true, description: "", parameters: { type: "object", properties: { selector: { type: "string" } } }, capabilities: [] }],
         model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
     } }, tab(7));

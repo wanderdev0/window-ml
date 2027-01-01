@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
 const require = createRequire(import.meta.url);
-const { aimAnswer, jsonResponse, loadBackground } = require("./helpers");
+const { aimAnswer, jsonResponse, loadBackground, runIdOf } = require("./helpers");
 /** The canvases of these pages by selector, as the worker finds them, each topmost at its centre. */
 const CANVASES = { "#c": { x: 100, y: 25 } };
 
@@ -97,7 +97,7 @@ async function run({ calls, page = () => undefined, model = "vlm-driver", cfg = 
     if (builtBy === "worker") {
         ({ hash } = await bg.context.__mlStartUserRunForTest(SITE.id, { task: "do it", surface: "hud", maxSteps: 60 }, { approvalRouting: "both" }));
     } else {
-        hash = "page-run";
+        hash = runIdOf("page-run");
         const tool = (name) => ({ name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] });
         void bg.send({ type: "START_RUN", payload: { runId: hash, task: "do it", systemPrompt: "sys", tools: ["click", "type", "wait", "scroll"].map(tool), model, think: null, maxSteps: 40, surface: "off",
             rebuild: { toolNames: ["click", "type", "wait", "scroll"], model, driverSees: model === "vlm-driver", visionModel: model === "vlm-driver" ? model : "reader-vl", groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } },
