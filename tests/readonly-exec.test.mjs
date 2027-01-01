@@ -2,6 +2,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
+import vm from "node:vm";
 import { evalReadonly, NotInDialect, Denied, ResourceStop, STEP_BUDGET } from "../src/readonly-exec.ts";
 import { expandPointers } from "../src/pointers/pointer-macro.ts";
 import { vectors } from "./dialect-vectors.mjs";
@@ -904,6 +905,74 @@ test("try/catch around a REJECTED await catches it (driver throws back into the 
     const down = { ...ML, models: async () => { throw new Error("boom"); } };
     const { value } = await run(`try { await ml.models(); return "no"; } catch (e) { return "rejected: " + e.message; }`, world(), down);
     assert.equal(value, "rejected: boom");
+});
+
+// --- a caught error: its name and its message -------------------------------------------------------------------------
+
+const CAUGHT = (answer) => `try { JSON.parse("{") } catch (e) { return ${answer} }`;
+
+test("a caught error's `stack` is its name and its message, by every way of reading it", async () => {
+    const { value: want } = await evalReadonly(CAUGHT("e.name + ': ' + e.message"), null, {});
+    assert.match(want, /^SyntaxError: /);
+    for (const read of ["e.stack", "e['stack']", "e?.stack", "e[['stack']]", "(({ stack }) => stack)(e)", "[e].map((x) => x.stack)[0]", "Array.from([e], ({ stack }) => stack)[0]",
+        "Object.values({ e })[0].stack", "new Map([[1, e]]).get(1).stack", "JSON.parse(JSON.stringify(e, (k, v) => k === '' ? v.stack : v))", "e.stack.split('\\n').join('\\n')"])
+        assert.equal((await evalReadonly(CAUGHT(read), null, {})).value, want, read);
+    assert.equal((await evalReadonly("try { JSON.parse('{') } catch (e) { const { stack } = e; return stack }", null, {})).value, want);
+});
+
+test("an error's `stack` is joined as its own `toString` joins it, and a plain object's `stack` is its own field", async () => {
+    const read = async (src) => (await evalReadonly(src, null, {})).value;
+    assert.equal(await read("return new Error('boom').stack"), "Error: boom");
+    assert.equal(await read("return new Error('').stack"), "Error");
+    assert.equal(await read("return new Error('boom', { cause: new Error('far') }).cause.stack"), "Error: far");
+    const lost = Promise.reject(new Error("far"));
+    lost.catch(() => {});
+    assert.equal((await evalReadonly("const p = await Promise.allSettled([document.lost]); return p[0].reason.stack", { lost }, {})).value, "Error: far");
+    assert.deepEqual(await read("const o = { stack: 'a', name: 'n', message: 'm' }; const { stack } = o; return [o.stack, stack]"), ["a", "a"]);
+});
+
+test("an error of another realm, and one with a name or a message that is no text, read the same way", async () => {
+    const other = vm.runInNewContext("new TypeError('far')"), odd = Object.assign(new Error("m"), { name: { toString() { throw new Error("ran"); } } });
+    const bare = Object.assign(new Error(""), { name: "" });
+    assert.equal((await evalReadonly("return document.e.stack", { e: other }, {})).value, "TypeError: far");
+    assert.equal((await evalReadonly("return document.e.stack", { e: odd }, {})).value, "Error: m");
+    assert.equal((await evalReadonly("return document.e.stack", { e: bare }, {})).value, "");
+    const tagged = vm.runInNewContext("const e = new TypeError('m'); Object.defineProperty(e, Symbol.toStringTag, { value: 'T' }); e");
+    assert.equal((await evalReadonly("return document.e.stack", { e: tagged }, {})).value, "TypeError: m");
+    const told = Error.isError;
+    Error.isError = undefined;
+    try { assert.equal((await evalReadonly("return document.e.stack", { e: other }, {})).value, "TypeError: far", "an engine without `Error.isError`"); } finally { Error.isError = told; }
+});
+
+test("JSON.stringify with `stack` in its list of names asks, and any other list is read", async () => {
+    for (const list of ["['stack']", "['name', 'stack']", "['sta' + 'ck']", "[new String('stack')]", "[0, 'stack']", "[{ toString: () => 'stack' }]", "[['stack']]"])
+        for (const v of ["e", "[e]", "{ e }"]) await assert.rejects(evalReadonly(CAUGHT(`JSON.stringify(${v}, ${list})`), null, {}), NotInDialect, `${v} ${list}`);
+    assert.equal((await evalReadonly("return JSON.stringify({ a: 1, b: 2, stack: 3, 4: 5 }, ['a', 'b', 4, null])", null, {})).value, '{"a":1,"b":2,"4":5}');
+    assert.equal((await evalReadonly("return JSON.stringify({ stack: 3 })", null, {})).value, '{"stack":3}');
+});
+
+test("JSON.stringify with an object, a function or a String object in its list of names asks by its own text", async () => {
+    for (const entry of ["{ toString: () => 'a' }", "['a']", "() => 'a'", "new String('a')"])
+        await assert.rejects(evalReadonly(`return JSON.stringify({ a: 1 }, ['b', ${entry}])`, null, {}),
+            (e) => e instanceof NotInDialect && e.message.startsWith("JSON.stringify with an object in its list of names is not read here: use strings"), entry);
+});
+
+// A script's own list holds data only, so its entries cannot change by themselves. A page's list can, by an index getter.
+test("JSON.stringify reads the list of names that was checked, when an entry answers differently from one read to the next", async () => {
+    let ran = 0;
+    for (let turn = 0; turn < 12; turn++) {
+        let reads = 0;
+        const list = Object.defineProperty(["a"], 0, { enumerable: true, get: () => reads++ < turn ? "a" : "stack" });
+        const e = Object.assign(new Error("m"), { a: 1 });
+        const got = await evalReadonly("return JSON.stringify(document.e, document.list)", { e, list }, {}).then((r) => r.value, (x) => { assert.ok(x instanceof NotInDialect || x instanceof Denied, String(x)); return null; });
+        if (got !== null) { ran++; assert.equal(got, '{"a":1}', `"stack" from read ${turn} on`); }
+    }
+    assert.ok(ran > 0, "a list that stays as it was is read");
+});
+
+test("a caught error printed, returned, spread or listed gives no more than its name and its message", async () => {
+    const r = await evalReadonly("try { JSON.parse('{') } catch (e) { console.log(e, [e]); return [e, { ...e }, Object.keys(e), Object.entries(e), Object.assign({}, e), JSON.stringify(e)] }", null, {});
+    assert.doesNotMatch(JSON.stringify(r), /evalCall|\n\s+at |evaluator/);
 });
 
 // ------------------------------------------------------------------------- template literals ---

@@ -11,7 +11,7 @@ import { Node } from "./read-script";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, walksByIntrinsic, arrayConvertsByIntrinsics, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
+import { isSet, isMap, isError, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, walksByIntrinsic, arrayConvertsByIntrinsics, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
 import { PrintSwap, abridgeRow, asIs, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -1033,6 +1033,7 @@ export class Evaluator {
         const instant = this.instantRead(obj, key);
         if (instant !== undefined) return instant;
         this.strictRead(obj, key);
+        if (key === "stack" && isError(obj)) return this.errorText(obj);
         const v = (obj as any)?.[key];
         if (typeof v === "function") return METHOD_REF;
         return this.memberValue(v);
@@ -1063,9 +1064,17 @@ export class Evaluator {
         const instant = this.instantRead(obj, key);
         if (instant !== undefined) return instant;
         this.strictRead(obj, key);
+        if (key === "stack" && isError(obj)) return this.errorText(obj);
         const v = (obj as any)?.[key];
         if (typeof v === "function") return METHOD_REF;
         return this.memberValue(v);
+    }
+
+    /** What `stack` reads as on an error: its name and its message, as `Error.prototype.toString` joins them. */
+    private errorText(e: Error): string {
+        const { name, message } = e as { name: unknown; message: unknown };
+        const n = typeof name === "string" ? name : "Error", m = typeof message === "string" ? message : "";
+        return this.sized(n && m ? `${n}: ${m}` : n || m);
     }
 
     /** A member's value as the script holds it. Uniformly with querySelectorAll (evalCall), a collection PROPERTY
@@ -1717,6 +1726,13 @@ export class Evaluator {
                 const wasReplacing = this.replacing;
                 if ((key === "replace" || key === "replaceAll") && typeof args[1] === "function" && (typeof obj === "string" || kindOf(obj, this.isTokenList) === "string"))
                     this.replacing = { depth: this.depth, chars: String(obj).length };
+                // A list of names is read by the engine, which converts an object in it by the object's own `toString`, so the
+                // list is taken as it stands now: strings and numbers, and no `stack`.
+                if (kind === "JSON" && key === "stringify" && Array.isArray(args[1])) {
+                    const list = args[1] as unknown[], names = args[1] = Array.from({ length: list.length }, (_, i) => list[i]);
+                    if (names.includes("stack")) throw new NotInDialect("JSON.stringify with `stack` in its list of names is not read here: read the fields you want and build an object of them");
+                    if (names.some((n) => n !== null && (typeof n === "object" || typeof n === "function"))) throw new NotInDialect("JSON.stringify with an object in its list of names is not read here: use strings");
+                }
                 const given = kind === "JSON" && key === "stringify" && this.looped && !replaces(args[1]) ? [args[0], asIs, args[2]] : args;
                 if (key === "stringify") this.looped = false;
                 try { out = fn.apply(obj, given); } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.comparing = wasComparing; this.replacing = wasReplacing; }

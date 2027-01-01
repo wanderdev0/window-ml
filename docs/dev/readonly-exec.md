@@ -153,6 +153,8 @@ incomplete and stay safe. Where a string, a comment, a regex or a statement ends
 - `new X` builds the builtin X, so it is refused where the script or an earlier exec declares a name X.
 - Known difference: a member read of `null` or `undefined` (`const a = null; return a.b`) is `undefined` in a survey,
   where JavaScript throws. A policy is strict: it breaks.
+- Known difference: a caught error gives a script its name and its message, so its `stack` reads as `name: message`.
+  `JSON.stringify` with `stack` in a list of names, or with an object or a function in it, asks.
 - A refusal of a text that is not JavaScript quotes at most one character of it, and gives the line.
 - `readPolicy` also reads zero or more `const` declarations followed by exactly one function declaration, the last
   statement, as a policy whose function that is. In any other policy a function declaration is refused.
