@@ -163,8 +163,12 @@
     .card-bring-list { display: flex; flex-direction: column; gap: 2px; max-height: 190px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
     /* Text starts under the words "Bring a session here": the 16px icon and its 8px gap. */
     /* A row is the title on a line of its own, then the running dot and the site with its age. */
-    /* With a search box there are more than fit: the last one in view fades, which says so. */
-    .card-bring-search ~ .card-bring-list { mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); }
+    /* While more rows are below, the last one in view fades, which says so. The fade follows the scroll and is gone at the end; a list
+       that does not scroll has none. It is no motion, so it stays under `prefers-reduced-motion`, whose rule stops animations. */
+    @property --list-more { syntax: "<length>"; inherits: false; initial-value: 0px; }
+    @keyframes list-more { from { --list-more: 18px; } to { --list-more: 0px; } }
+    .card-bring-list { mask-image: linear-gradient(to bottom, #000 calc(100% - var(--list-more)), transparent);
+        animation: list-more linear both !important; animation-timeline: scroll(self) !important; animation-range: calc(100% - 24px) 100% !important; }
     .card-bring-row { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 2px 6px; width: 100%; padding: 4px 8px 4px 24px; border: none; border-radius: 7px;
         background: none; text-align: left; transition: background .12s; }
     .card-bring-row:hover { background: var(--panel); }

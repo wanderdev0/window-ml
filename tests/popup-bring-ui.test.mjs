@@ -1,6 +1,6 @@
 // popup-bring-ui.test.mjs — "Bring a session here" as the toolbar popup draws it (src/popup/site-bring.tsx): the row and
 // its count, the list, the token a move carries, and what is shown when the worker refuses. The worker's side is
-// tests/popup-bring.test.mjs; the list's own search and rows are tests/card-bring.test.mjs.
+// tests/adopt-by-run.test.mjs, section Q; the list's own search and rows are tests/card-bring.test.mjs.
 //
 // The popup bundle runs in jsdom over the scriptable mock `chrome` of helpers-popup-fixture.mjs.
 import { test } from "node:test";
