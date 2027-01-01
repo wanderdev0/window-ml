@@ -1637,9 +1637,16 @@ test("what stands where the composer does keeps the column's edges in a pane tha
         const { page, errors } = await open({ width: 1000, height: 800 }, `#/s/${encodeURIComponent(key)}`);
         await arrange?.(page);
         await page.locator(`.chat-main > ${bar}`).waitFor();
-        const b = await cornerBoxes(page);
-        expect(b.col.right, `${bar}: the column ends before the button`).toBeLessThan(b.btn.left);
-        expectFootInLine(b, bar);
+        // The second pane is under the width where the two insets differ, so the bar is shifted to stay in line.
+        for (const pane of [null, 300]) {
+            if (pane) await page.evaluate((w) => { Object.assign(document.querySelector(".chat-main").style, { flex: "none", width: `${w}px` }); }, pane);
+            // `.chat-notab` stands beside the composer, so the bar is measured by its own name.
+            const b = { ...await cornerBoxes(page), foot: await page.evaluate((sel) => document.querySelector(sel).getBoundingClientRect().toJSON(), `.chat-main > ${bar}`) };
+            const at = `${bar} in ${pane ? `a ${pane}px pane` : "the whole pane"}`;
+            if (pane) expect(b.main.width, `${at}: the pane took its width`).toBe(pane);
+            expect(b.col.right, `${at}: the column ends before the button`).toBeLessThan(b.btn.left);
+            expectFootInLine(b, at);
+        }
         expect(errors).toEqual([]);
         await page.close();
     }
