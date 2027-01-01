@@ -1245,9 +1245,9 @@ test("a navigate to a relative address shows the render's resolution of it, and 
     sameNodeLoose(differs.q(".action-link"), null, "a relative address is no link on an extension page");
 });
 
-test("the page's line arriving on a shown card does not let a press land where a button stood before", async () => {
+/** A shown card the page's line has just reached, its buttons 40px lower than before (jsdom draws nothing), at one moment of its clock. */
+async function movedByPagesLine() {
     const c = await waitingCall(true, "click", { selector: "#go" }, { type: "action", verb: "Click", selector: "#go" });
-    // jsdom draws nothing: a button stands 40px lower once the page's line is there.
     c.w.window.HTMLElement.prototype.getBoundingClientRect = function () {
         const top = this.ownerDocument.querySelector(".action-page") ? 540 : 500;
         return { left: 10, top, x: 10, y: top, right: 90, bottom: top + 20, width: 80, height: 20 };
@@ -1257,12 +1257,25 @@ test("the page's line arriving on a shown card does not let a press land where a
     c.w.window.Date.now = () => at;   // the press comes at once, however long the drawing takes here
     await c.again({ type: "action", verb: "Click", selector: "#go", page: { name: "Go" } });
     assert.match(c.q(".action-page").textContent, /The page calls it: “Go”\./, "setup: the line arrived");
+    return { ...c, yes: c.q(".appr-btn.yes"), answers: () => c.posted.filter((m) => m.__mlSidebarApp === "approval") };
+}
+
+test("the page's line arriving on a shown card does not let a press land where a button stood before", async () => {
+    const c = await movedByPagesLine();
     // A pointer's press: where the button stands is read at the click itself, whatever frames were drawn before it.
-    const yes = c.q(".appr-btn.yes");
-    yes.dispatchEvent(new c.w.window.Event("pointerdown", { bubbles: true }));
-    yes.dispatchEvent(new c.w.window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    c.yes.dispatchEvent(new c.w.window.Event("pointerdown", { bubbles: true }));
+    c.yes.dispatchEvent(new c.w.window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
     await c.w.flush();
-    assert.deepEqual(c.posted.filter((m) => m.__mlSidebarApp === "approval"), [], "the moved button takes no press at once");
+    assert.deepEqual(c.answers(), [], "the moved button takes no press at once");
+});
+
+test("a keyboard press is refused once the card is drawn where the page's line moved it", async () => {
+    const c = await movedByPagesLine();
+    for (let i = 0; i < 200 && !c.yes.classList.contains("hold"); i++) await c.w.flush();   // the frames that see the move
+    assert.ok(c.yes.classList.contains("hold"), "setup: the card holds its answers");
+    c.yes.click();   // no pointer: what Enter on a focused button sends
+    await c.w.flush();
+    assert.deepEqual(c.answers(), [], "the held button takes no keyboard press");
 });
 
 for (const [surface, card] of SURFACES) {
