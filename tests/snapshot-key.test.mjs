@@ -3,7 +3,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { SNAPSHOT_KEY_DB, dropMark, isClean, loadSnapshotKey, makeSnapshotKey, readMark, signSnapshot, verifySnapshot, writeMark } from "../src/python/snapshot-key.ts";
-import { TAG_BYTES, joinSnapshot, signedBytes, splitSnapshot, tagName } from "../src/python/snapshot-file.ts";
+import { TAG_BYTES, joinSnapshot, openSnapshot, signedBytes, splitSnapshot, tagName } from "../src/python/snapshot-file.ts";
 
 beforeEach(() => { globalThis.indexedDB = new IDBFactory(); });
 
@@ -104,14 +104,30 @@ test("a file comes apart into what it was made from", async () => {
 test("any byte changed, cut or added is refused, wherever it is", async () => {
     const record = bytes('{"v":1}'), image = bytes("the image"), tag = await signSnapshot(await signedBytes(record, image));
     const whole = new Uint8Array(await joinSnapshot(record, tag, image).arrayBuffer());
-    const passes = async (b) => {
-        const p = await splitSnapshot(new Blob([b]));
-        return !!p && p.tag.length === TAG_BYTES && await verifySnapshot(await signedBytes(p.record, new Uint8Array(await p.image.arrayBuffer())), p.tag);
-    };
+    const passes = async (b) => !!await openSnapshot(new Blob([b]), verifySnapshot);
     assert.equal(await passes(whole), true);
     for (let i = 0; i < whole.length; i++) { const b = whole.slice(); b[i] ^= 1; assert.equal(await passes(b), false, `byte ${i} changed`); }
     for (let n = 0; n < whole.length; n++) assert.equal(await passes(whole.slice(0, n)), false, `cut to ${n} bytes`);
     assert.equal(await passes(new Uint8Array([...whole, 0])), false, "a byte added");
+});
+
+test("a record swapped between two files of one key is refused", async () => {
+    const make = async (r, i) => { const record = bytes(r), image = bytes(i); return { record, image, tag: await signSnapshot(await signedBytes(record, image)) }; };
+    const a = await make('{"v":1}', "image a"), b = await make('{"v":2}', "image b"), opens = (record, tag, image) => openSnapshot(joinSnapshot(record, tag, image), verifySnapshot);
+    for (const x of [a, b]) assert.ok(await opens(x.record, x.tag, x.image));
+    for (const [r, t, i] of [[b, a, a], [a, b, a], [a, a, b], [a, b, b], [b, a, b], [b, b, a]]) assert.equal(await opens(r.record, t.tag, i.image), null);
+});
+
+test("the buffer handed back is the one that was hashed, and a file of the wrong length is refused before any hash", async (t) => {
+    const record = bytes("{}"), image = bytes("the image"), file = joinSnapshot(record, await signSnapshot(await signedBytes(record, image)), image);
+    const digest = t.mock.method(crypto.subtle, "digest");
+    const got = await openSnapshot(file, verifySnapshot);
+    assert.deepEqual(got.image, image);
+    assert.equal(digest.mock.callCount(), 1);
+    assert.equal(digest.mock.calls[0].arguments[1], got.image);
+    let asked = 0;
+    for (const bad of [file.slice(0, file.size - 1), new Blob([file, "x"])]) assert.equal(await openSnapshot(bad, async () => { asked++; return true; }), null);
+    assert.deepEqual([digest.mock.callCount(), asked], [1, 0]);
 });
 
 test("a byte cannot move between the record and the image and keep the tag", async () => {

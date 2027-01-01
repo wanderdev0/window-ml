@@ -65,10 +65,11 @@ _bad`);
 if (job.role === "shipped") {
     // Every compiled module of the start-up set (and the lazy one), imported: does any library load at the import?
     await loadInOrder(py, [...PY_PACKAGE_LOADS, ...PY_LAZY_LOADS]);
+    sharePackages(py, site, true);
     const before = layout();
     // Left out: a package's own test modules, which no cell imports, and pillow's Tk bridge, whose import ends the
     // interpreter (no Tk here; python-worker.ts, "THE KERNEL'S DEATH").
-    const all = onDisk(site), files = all.filter((f) => !/(^|[/_])tests?([/_.]|$)/.test(f) && !/_imagingtk/.test(f));
+    const all = onDisk("/shared/packages"), files = all.filter((f) => !/(^|[/_])tests?([/_.]|$)/.test(f) && !/_imagingtk/.test(f));
     const got = importAll(files.map(moduleOf));
     const after = layout();
     out.shipped = { soOnDisk: all.length, asked: files.length, ...got, libsBefore: before.libs.length, libsAfter: after.libs.length, newLibs: after.libs.slice(before.libs.length).map((l) => l.name), tableBefore: before.table, tableAfter: after.table };

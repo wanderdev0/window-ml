@@ -186,8 +186,11 @@ forever, and a later front end (a byte-reading command, a backup reader, a host 
 
 - **A MAC over the record and the image**, HMAC-SHA-256 under a key that only the extension's own realms hold, written
   beside them when the image is taken and verified BEFORE a byte is written on restore, before the layout guard. The
-  signed bytes are the file's head, the record, the image's length and the image's SHA-256, so the image is hashed once
-  and no second copy of it is joined to the record.
+  signed bytes are the file's head (its magic, the record's length and the image's length), the record and the image's
+  SHA-256. Each field has a fixed length or has it stated in the head, so two different sets of fields never give the
+  same signed bytes. At a restore the image's length is checked against the file before anything is hashed; the image is
+  read once, and the buffer that was hashed is the one written into the worker; the tag is compared by WebCrypto's
+  `verify`, never by a comparison of ours.
 - **Where the key lives** (decided 2027-01-01). One HMAC-SHA-256 `CryptoKey`, `extractable: false`, usages `sign` and
   `verify` and no other, stored in the IndexedDB database of the extension's own origin that holds the age mark
   (Conditions 4). The offscreen document makes it with `crypto.subtle.generateKey` and is the only code that uses it: the
@@ -230,7 +233,7 @@ Each is a test or a row a builder writes.
    | the hash seed | the boot |
    | the layout: function-table length; each library's name, memory base and table base, in order; the address of `__main__.__dict__` | the dynamic linker (`LDSO`) |
    | the addresses of every Python object the boot handed to JS before the lockdown (the harness's captured modules, the cell gate's, the files mount's) | the boot |
-   | memory size; the table slots added after the loads as (library, export); the hiwire record (paths, primitives, dead markers) and its interned strings; the open descriptors | README, "What a design would have to record and guarantee" |
+   | memory size; the table slots added after the loads as (library, export); the library handles opened after the boot as (address, library); the hiwire record (paths, primitives, dead markers) and its interned strings; the open descriptors | README, "What a design would have to record and guarantee" |
    | the outside mark (`py-mark.ts`) and the bridge mark (`python.bridged`, `sw-python.ts`) | the offscreen document and the service worker |
 
    Any difference: refuse, delete the image, log it, and the run cold-starts with the loss told. Never restore without
@@ -274,7 +277,10 @@ Each is a test or a row a builder writes.
      it. The cost: removing a library, or approving it with other names, loses the saved names of each run that had loaded
      it. What the person reads of the refusal names the module, not its names.
    - **A compiled wheel** is one entry. Its libraries are loaded when they are first imported, and that moment is not in the
-     list. So **no image is taken of a worker that loaded a compiled library after its start-up** (fine reason `loads`): the
+     list. So **no image is taken of a worker that loaded a compiled library after its start-up** (fine reason `loads`), which is read from the linker's own list in JavaScript, compared with that list at
+     the end of the start-up, and never from anything Python says, since an approved cell can rewrite what Python keeps. The
+     comparison is of libraries, not of handles: the first import of a shipped compiled module opens another handle on a
+     library the start had loaded, which is no load; those handles are recorded and put back (the table above). The
      linker puts a library's data where the heap has room, which depends on what the cells had allocated, and a fresh
      worker has no such cells. Measured 2027-01-01 (Node, the shipped core, contourpy and kiwisolver on numpy, 5
      repetitions, the same each time): with the libraries loaded after cells had run, a replay put both at other
@@ -355,9 +361,9 @@ Each is a test or a row a builder writes.
    | `build` at the restore, `build-changed` at the sweep | `refused`, `removed` | `snapshot-refused`, `snapshot-sweep` | `this version differs`, none |
    | `mac` | `refused` | `snapshot-refused` | `the file could not be verified` |
    | `layout`, at the restore | `refused` | `snapshot-refused` | `the layout differs` |
-   | `layout`, at the take: the function table holds a function that no library exports | `not-saved` | `snapshot-skip` | `it held something that cannot be saved` |
+   | `layout`, at the take: the function table holds a function that no library exports, which no real cell has been seen to cause | `not-saved` | `snapshot-skip` | `it held something that cannot be saved` |
    | `loads`, at the take: a load of unknown outcome | `not-saved` | `snapshot-skip` | `a package may not have loaded completely` |
-   | `loads`, at the take: a compiled library loaded after the start-up | `not-saved` | `snapshot-skip` | `a package installed during the session cannot be saved` |
+   | `loads`, at the take: a compiled library loaded after the start-up | `not-saved` | `snapshot-skip` | `a package with compiled code was loaded during the session` |
    | `loads`, at the restore: a library of the list is gone or differs | `refused` | `snapshot-refused` | `its library <module> was removed or changed` |
    | `loads`, at the restore: anything else | `refused` | `snapshot-refused` | `its packages could not be loaded the same way` |
    | `restore-unfinished` | `refused` | `snapshot-refused` | `the restore did not finish` |
@@ -453,7 +459,8 @@ Each is a test or a row a builder writes.
    boot-captured addresses are in the binding. Order: MAC, cheap check, the load list, layout guard, then the files mount re-entered,
    the image's descriptors reserved, memory overwritten, the table and hiwire repairs. The load list comes before the layout
    guard because a layout exists only once the loads are made: the worker replays the recorded loads and compares its own
-   list with the image's, and a list that differs only in order is refused, with `loads`.
+   list with the image's, and a list that differs only in order is refused, with `loads`. A restored worker's start-up
+   imports from the library folders only, and holds no module loaded from outside them, or its next cell asks.
 8. **Repairs, required.** A dead JS reference raises an ordinary exception (`JsException`), never a trap. The image's
    descriptors are reserved by dead streams, so a dead file object raises `EBADF` and never aliases a file opened later.
    The layout guard (2). A hiwire slot is rebound only by looking its recorded name up in a fixed table of the

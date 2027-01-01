@@ -24,7 +24,8 @@ export interface ImageModule {
 export interface Layout {
     /** The function table's length. */
     table: number;
-    /** Each library: its name, where its data starts and where its table slots start, by its handle's address. */
+    /** Each open handle on a library, by address: the library's name, where its data starts and where its table slots
+     *  start (0 and 0 on a second handle). Then each library with no handle, loaded because another needs it. */
     libs: [name: string, memoryBase: number, tableBase: number][];
     /** The addresses of the Python objects the boot handed to JS, `__main__`'s namespace first. */
     handed: number[];
@@ -43,6 +44,8 @@ export interface ImageState {
     heap: number;
     /** The table slots added since the boot, in order: the library and the export each holds, or null for an empty one. */
     table: ([lib: string, symbol: string] | null)[];
+    /** The handles opened since the boot, on libraries the boot had loaded: every first import of a compiled module opens one. */
+    handles: [address: number, lib: string][];
     refs: RefState[];
     /** The strings interned since the boot. */
     interned: string[];
@@ -51,7 +54,7 @@ export interface ImageState {
 }
 
 /** A worker at the end of its boot: kept for its life, and what both a save and a restore are measured from. */
-export interface BootState { layout: Layout; refs: readonly unknown[]; names: ReadonlyMap<string, unknown> }
+export interface BootState { layout: Layout; libs: ReadonlySet<object>; handles: ReadonlySet<string>; refs: readonly unknown[]; names: ReadonlyMap<string, unknown> }
 
 /** The interned strings Pyodide's own start makes before index 7 are not readable; every later one is. */
 const FIRST_INTERNED = 7;
@@ -65,9 +68,16 @@ const refsNow = (m: ImageModule) => readAll((i) => m.__hiwire_get(i));
 const internedNow = (m: ImageModule) => readAll((i) => m.__hiwire_immortal_get(i), FIRST_INTERNED);
 const openFds = (m: ImageModule) => m.FS.streams.flatMap((s, fd) => (s ? [fd] : []));
 
-/** Each loaded library with where the linker put it, in the order of its handle's address. */
-function librariesNow(m: ImageModule): Layout["libs"] {
-    return Object.entries(m.LDSO.loadedLibsByHandle).map(([h, d]) => [d.name, m.HEAPU32[(Number(h) + 12) >> 2], m.HEAPU32[(Number(h) + 20) >> 2]]);
+/** Every library loaded now, each once: one library can stand under two paths (shared-packages.ts) and have several handles. */
+const librariesNow = (m: ImageModule) => new Set<{ name: string }>([...Object.values(m.LDSO.loadedLibsByHandle), ...Object.values(m.LDSO.loadedLibsByName)]);
+
+/** Where the linker put each library ({@link Layout.libs}). */
+function placesNow(m: ImageModule): Layout["libs"] {
+    const open = Object.entries(m.LDSO.loadedLibsByHandle), held = new Set(open.map(([, d]) => d));
+    return [
+        ...open.map(([h, d]): Layout["libs"][number] => [d.name, m.HEAPU32[(Number(h) + 12) >> 2], m.HEAPU32[(Number(h) + 20) >> 2]]),
+        ...[...librariesNow(m)].filter((d) => !held.has(d)).map((d): Layout["libs"][number] => [d.name, 0, 0]),
+    ];
 }
 
 /**
@@ -77,7 +87,7 @@ function librariesNow(m: ImageModule): Layout["libs"] {
  */
 export function bootState(m: ImageModule, handed: number[], names: ReadonlyMap<string, unknown> = new Map()): BootState {
     const refs = refsNow(m);
-    return { layout: { table: m.wasmTable.length, libs: librariesNow(m), handed, refs: refs.length, interned: internedNow(m).length }, refs, names };
+    return { libs: librariesNow(m), handles: new Set(Object.keys(m.LDSO.loadedLibsByHandle)), layout: { table: m.wasmTable.length, libs: placesNow(m), handed, refs: refs.length, interned: internedNow(m).length }, refs, names };
 }
 
 /** The first difference between an image's layout and this worker's, in words for the log, or null when they are equal. */
@@ -94,9 +104,14 @@ export function layoutDiff(image: Layout, here: Layout): string | null {
     return null;
 }
 
-/** Whether a library was loaded after the boot. Where it landed depends on what the cells had allocated, which a fresh worker cannot repeat. */
+/**
+ * Whether the libraries loaded now are not those of the boot. Where a later one landed depends on what the cells had
+ * allocated, which a fresh worker cannot repeat. Another handle on a library of the boot is not a load. Read from the
+ * linker's own list and never from anything Python says, which an approved cell can rewrite.
+ */
 export function loadedLate(m: ImageModule, boot: BootState): boolean {
-    return Object.keys(m.LDSO.loadedLibsByHandle).length !== boot.layout.libs.length;
+    const now = librariesNow(m);
+    return now.size !== boot.libs.size || [...now].some((d) => !boot.libs.has(d));
 }
 
 /** How one JS reference is written down. */
@@ -141,6 +156,7 @@ export function describeImage(m: ImageModule, boot: BootState): ImageState | nul
     }
     return {
         layout: boot.layout, heap: m.HEAP8.length, table,
+        handles: Object.entries(m.LDSO.loadedLibsByHandle).filter(([h]) => !boot.handles.has(h)).map(([h, d]) => [Number(h), d.name]),
         refs: refsNow(m).map((v, i) => (i < boot.refs.length && Object.is(v, boot.refs[i]) ? "boot" : describeRef(v, boot.names))),
         interned: internedNow(m).slice(boot.layout.interned).map(String),
         fds: openFds(m),
@@ -191,33 +207,42 @@ export function cannotRestore(m: ImageModule, boot: BootState, image: ImageState
     if (image.heap < m.HEAP8.length) return "the image's memory is smaller than a fresh start's";
     if (image.refs.length < boot.refs.length) return "the image holds fewer JavaScript references than a fresh start";
     for (const slot of image.table) if (slot && typeof m.LDSO.loadedLibsByName[slot[0]]?.exports?.[slot[1]] !== "function") return "a function of the image is in no library here";
+    if (image.handles.some(([, lib]) => !m.LDSO.loadedLibsByName[lib])) return "a library the image had open is not loaded here";
     return null;
 }
 
 /**
  * Become the image. Only after {@link cannotRestore} gave null, and nothing may run in the interpreter until this
  * settles. A throw leaves the memory half written: the worker must be ended, never used.
- * @param packed the image as {@link packMemory} made it
+ * @param packed the image as {@link packMemory} made it: the very buffer whose tag was checked
  */
-export async function restoreImage(m: ImageModule, boot: BootState, image: ImageState, packed: Blob): Promise<void> {
+export async function restoreImage(m: ImageModule, boot: BootState, image: ImageState, packed: Uint8Array<ArrayBuffer>): Promise<void> {
     // JS counts the interned strings in the memory about to be replaced: added first, both agree afterwards.
     for (const s of image.interned) m.__hiwire_immortal_add(s);
     reserveFds(m, image.fds);
     if (image.heap > m.HEAP8.length) m.growMemory(image.heap);
     let at = 0;
-    const r = packed.stream().pipeThrough(new Gunzip("gzip")).getReader();
-    for (;;) {
-        const { done, value } = await r.read();
-        if (done) break;
-        if (at + value.length > image.heap) throw new Error("the image is longer than its record says");
-        new Uint8Array(m.HEAP8.buffer, m.HEAP8.byteOffset).set(value, at);
-        at += value.length;
-    }
+    const gunzip = new Gunzip("gzip"), w = gunzip.writable.getWriter(), r = gunzip.readable.getReader();
+    const feed = (async () => {
+        for (let i = 0; i < packed.length; i += CHUNK) await w.write(packed.subarray(i, i + CHUNK));
+        await w.close();
+    })();
+    const write = (async () => {
+        for (;;) {
+            const { done, value } = await r.read();
+            if (done) return;
+            if (at + value.length > image.heap) { void r.cancel().catch(() => {}); throw new Error("the image is longer than its record says"); }
+            new Uint8Array(m.HEAP8.buffer, m.HEAP8.byteOffset).set(value, at);
+            at += value.length;
+        }
+    })();
+    await Promise.all([feed, write]);
     if (at !== image.heap) throw new Error("the image is shorter than its record says");
     m.HEAP8.fill(0, at);   // growth is by whole steps: what is past the image must read as never used
     const first = image.layout.table, t = m.wasmTable;
     if (image.table.length) t.grow(first + image.table.length - t.length);
     image.table.forEach((slot, i) => t.set(first + i, slot ? m.LDSO.loadedLibsByName[slot[0]].exports![slot[1]] : null));
+    for (const [h, lib] of image.handles) m.LDSO.loadedLibsByHandle[h] = m.LDSO.loadedLibsByName[lib];
     image.refs.forEach((ref, i) => { if (ref !== "boot") m.__hiwire_set(i, rebindRef(ref, boot.names)); });
 }
 
