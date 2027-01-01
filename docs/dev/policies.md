@@ -272,8 +272,9 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
 - A policy has no `while`, `do…while`, `for (;;)`, `break`, `continue` or `switch`: they are for exec scripts only
   (docs/dev/readonly-exec.md), and a policy containing one, reached or not, is broken when it is parsed (`not allowed in a
   policy`). A policy loops with `for (const x of …)`. A bit operator, a rest in an object pattern, `Object.groupBy` and `toSorted` are read in a
-  policy. A rest there takes every field and names none, as `{ ...c }` does, so it does not count as reading `c.credential` by name, and a rest
-  taken from `c` counts as reading the time.
+  policy. A rest there takes every field and names none, as `{ ...c }` does, so it does not count as reading `c.credential` by name.
+  A rest taken from `c` has no `now`, as a copy by `{ ...c }` has none. The scan for the times a rule names does not
+  rely on that: after either, a read by a key computed at run time (`o[k]`) counts as another read of the time.
 - A string in a script or a policy is read as JavaScript reads it, or the script asks and the policy is broken
   (docs/dev/readonly-exec.md, "The reader").
 - A policy is a function expression, `const` declarations and then one, or `const` declarations and then exactly one

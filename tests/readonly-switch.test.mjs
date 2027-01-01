@@ -237,13 +237,16 @@ test("a policy reads the bit operators, a rest, `Object.groupBy` and `toSorted`,
     for (const src of ["(c) => (c & 1) === 0", "(c) => (c.names & 1) === 0 && (c & c.names) === 0"]) assert.match(evalPolicy(src, facts, "allow").broken, /^not allowed in a policy: /, src);
 });
 
-test("in a policy a rest reads what a spread of the call reads: no credential by name, and the time", () => {
+test("in a policy a rest reads what a spread of the call reads: no credential by name, and no time", () => {
     const facts = { host: "a.com", credential: "none" }, now = "2026-06-30T12:00:00Z";
     const read = (src) => { const { readCredential, readNow, broken } = evalPolicy(src, facts, "allow", { now }); assert.equal(broken, undefined, src); return [readCredential, readNow]; };
     const spread = read("(c) => { const o = { ...c }; return o.host === 'a.com' }");
     assert.equal(spread[0], undefined);
     for (const src of ["(c) => { const { ...o } = c; return o.host === 'a.com' }", "({ ...o }) => o.host === 'a.com'", "(c) => { const { host, ...o } = c; return host === 'a.com' }"]) assert.deepEqual(read(src), spread, src);
     assert.equal(read("(c) => { const { credential, ...o } = c; return o.host === 'a.com' }")[0], true, "control: one the pattern names is read by name");
-    // What the scan for instants says of a name it cannot follow: the same for both.
+});
+
+test("in a policy, after a rest or a spread of the call, the scan for the times a rule names counts a key computed at run time as another read of the time", () => {
     for (const src of ["(c) => { const o = { ...c }; return o[c.host] === 1 }", "(c) => { const { ...o } = c; return o[c.host] === 1 }", "({ host, ...o }) => o[host] === 1"]) assert.equal(clockScan(src).other, true, src);
+    for (const src of ["(c) => { const o = { a: 1 }; return o[c.host] === 1 }", "({ host }) => { const o = { a: 1 }; return o[host] === 1 }", "({ host, ...o }) => o.host === host"]) assert.equal(clockScan(src).other, false, `control: ${src}`);
 });

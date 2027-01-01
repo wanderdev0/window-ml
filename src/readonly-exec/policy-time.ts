@@ -76,8 +76,8 @@ export function clockScan(source: string): ClockScan {
     let ast: Node;
     try { ast = readPolicy(source); } catch { return { atoms: [], other: false }; }
     const fn = policyFn(ast), name = callName(fn);
-    // A function whose parameter is a pattern of names, or which has none, binds the call to nothing; a pattern's rest holds
-    // what it does not name, the time included.
+    // A function whose parameter is a pattern of names, or which has none, binds the call to nothing. A pattern's rest is a copy
+    // of the call: it has no `now`, but is followed no better than any other name for it.
     let escapes = !fn || (name === undefined && fn.params.length > 0 && (fn.params[0]?.type !== "ObjectPattern" || !!fn.params[0].rest));
     // Reading a member of the call keeps it where it is; its name anywhere else may hand it on.
     const mark = (n: Node): boolean | void => {
