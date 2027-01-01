@@ -31,8 +31,8 @@ globalThis.chrome = {
     },
 };
 await import("../src/offscreen.ts");
-const { INT_AIM, INT_RUNNING, INT_SIGNAL } = await import("../src/python/cell-left.ts");
-const { PY_INTERRUPT_KILL_MS } = await import("../src/python/py-lease.ts");
+const { INT_AIM, INT_RUNNING, INT_SIGNAL, claimStart } = await import("../src/python/cell-left.ts");
+const { CELL_DROPPED, PY_INTERRUPT_KILL_MS } = await import("../src/python/py-lease.ts");
 
 const SW = { id: "test" };
 const send = (msg, sender = SW) => new Promise((resolve) => {
@@ -47,15 +47,15 @@ let n = 0, from = 1;
 const pass = (ms) => { for (let t = 0; t < ms; t += 250) mock.timers.tick(250); };
 
 /** One cell of a run, posted. `left` is the service worker's permission. */
-async function cell({ run = `r${++n}`, left = { capMs: 60_000, from }, sender = SW, extra = {} } = {}) {
+async function cell({ run = `r${++n}`, left = { capMs: 60_000, from }, sender = SW, extra = {}, starts = true } = {}) {
     const client = `c${++n}`, before = new Map(workers.map((w) => [w, w.posts.length]));
     const answer = send({ type: "PY_RUN", code: "x", hardened: true, tables: null, principal: `run:${run}`, wire: { client, run }, cell: `cell-${n}`, ...(left ? { left } : {}), ...extra }, sender);
     await settle();
     const w = workers.find((x) => x.posts.length > (before.get(x) ?? 0));
     assert.ok(w, `posted: ${JSON.stringify([extra, left, await now(answer)])}`);
     const post = w.posts.findLast((p) => p.code !== undefined);
-    w.reply({ id: post.id, started: true });
-    return { w, id: post.id, post, client, run, answer, left: () => send({ type: "PY_LEFT", client }), cancel: () => send({ type: "PY_LEFT_CANCEL", client }), tail: () => send({ type: "PY_LEFT_TAIL", client }) };
+    if (starts) w.reply({ id: post.id, started: true });
+    return { cell: `cell-${n}`, w, id: post.id, post, client, run, answer, left: () => send({ type: "PY_LEFT", client }), cancel: () => send({ type: "PY_LEFT_CANCEL", client }), tail: () => send({ type: "PY_LEFT_TAIL", client }) };
 }
 /** A cell whose script returned with work still running. */
 async function kept(o) {
@@ -131,6 +131,15 @@ test("a cell that left nothing has no row, and its wire is gone", async () => {
 });
 
 // --- what ends it ---
+
+test("beside work a cell left running the run's next cell is never tried inside the dialect; in a run with no approved cell it is", async () => {
+    const a = await kept(), posted = () => a.w.posts.filter((p) => p.code !== undefined).length, before = posted();
+    const next = send({ type: "PY_RUN", code: "x = 1", inside: true, hardened: true, principal: `run:${a.run}` });
+    assert.equal((await now(next)).marked, true);
+    assert.equal(posted(), before);
+    const other = await cell({ left: null, extra: { inside: true } });
+    assert.equal(other.post.code, "x");
+});
 
 test("the cap counts from the cell's start and cancels what is left", async () => {
     const c = await cell();
@@ -253,6 +262,66 @@ test("the idle stop waits while a row is open, and counts from its end", async (
     mock.timers.tick(3_000_000);
     await settle();
     assert.equal(c.w.posts.some((p) => p.takeDropped), true);
+});
+
+// --- a cell sent behind work that holds the thread ---
+
+test("a cancel of a cell that waits behind what another left is answered at once: it never starts, and the run's Python stays", async () => {
+    const a = await kept(), b = await cell({ run: a.run, starts: false });
+    assert.deepEqual(await now(send({ type: "PY_CANCEL", cell: b.cell })), { how: "unstarted" });
+    assert.deepEqual(await now(b.answer), { ok: false, stdout: "", error: CELL_DROPPED, ...((await now(b.answer)).markSet ? { markSet: true } : {}) });
+    assert.equal(claimStart(a.w.flag, b.id), false, "the worker may not start it");
+    b.w.reply({ id: b.id, ok: false, stdout: "", error: CELL_DROPPED });
+    pass(PY_INTERRUPT_KILL_MS * 3);
+    await settle();
+    assert.equal(a.w.terminated, false);
+    const c = await cell({ run: a.run, starts: false });
+    assert.equal(claimStart(a.w.flag, c.id), true, "the next cell may");
+});
+
+test("one the worker started just before its cancel is interrupted, and with nothing left running a cancel waits for the start", async () => {
+    const a = await kept(), b = await cell({ run: a.run, starts: false });
+    assert.equal(claimStart(a.w.flag, b.id), true);
+    const stop = send({ type: "PY_CANCEL", cell: b.cell });
+    assert.equal(await now(stop), "pending");
+    b.w.reply({ id: b.id, started: true });
+    assert.deepEqual([a.w.flag[INT_SIGNAL], a.w.flag[INT_AIM]], [2, b.id]);
+    b.w.reply({ id: b.id, ok: false, stdout: "", error: "KeyboardInterrupt" });
+    assert.equal((await stop).how, "interrupted");
+    const alone = await cell({ starts: false });
+    assert.equal(await now(send({ type: "PY_CANCEL", cell: alone.cell })), "pending");
+    assert.equal(claimStart(alone.w.flag, alone.id), true);
+});
+
+test("a cell that waits behind what another left is not ended by the sandbox's start limit, but by its own cap", async () => {
+    const alone = await cell({ starts: false });
+    const a = await kept({ left: { capMs: 3_600_000, from } }), b = await cell({ run: a.run, starts: false, extra: { detachedMaxMs: 600_000 } });
+    pass(130_000);
+    await settle();
+    assert.match((await now(alone.answer)).error, /did not start within 120s/);
+    assert.equal(await now(b.answer), "pending");
+    assert.equal(a.w.terminated, false);
+    pass(480_000);
+    await settle();
+    assert.match((await now(b.answer)).error, /did not start within 600 s: work an earlier cell left running held Python\. This run's Python was restarted, and its variables are gone\.$/);
+    assert.equal((await a.left()).how, "lost");
+});
+
+test("when the other cell's cap ends the run's Python first, the waiting cell did not run, says so, and its successor is told the names are gone", async () => {
+    for (const starts of [false, true]) {
+        const a = await kept({ left: { capMs: 5_000, from } }), b = await cell({ run: a.run, starts, extra: { detachedMaxMs: 600_000 } });
+        Atomics.store(a.w.flag, INT_RUNNING, a.id);
+        pass(8_000);
+        await settle();
+        assert.equal(a.w.terminated, true);
+        assert.equal((await a.left()).how, "killed");
+        assert.equal((await now(b.answer)).error, `${starts ? "Stopped" : "Not started, nothing of it ran"}: this run's Python was restarted to end work an earlier cell left running, and the run's variables are gone.`);
+        assert.equal(b.w.posts.filter((p) => p.code !== undefined).length, 2, "it is not sent again");
+        const c = await cell({ run: a.run });
+        assert.notEqual(c.w, a.w);
+        c.w.reply({ id: c.id, ok: true, stdout: "" });
+        assert.match((await c.answer).nsReset, /./);
+    }
 });
 
 // --- whose word it is ---

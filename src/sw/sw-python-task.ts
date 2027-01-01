@@ -10,7 +10,7 @@
 
 import { moveStepAsks } from "./sw-asks";
 import { onAskOf, onAskSentence } from "./sw-on-ask";
-import { detachTask, firstLine, levelLossMark, notRunText, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, TASK_NOT_STARTED, taskStarted, wakeLead, wakesOnFinish, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
+import { detachTask, firstLine, levelLossMark, notRunText, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, TASK_NOT_STARTED, taskRowsOf, taskStarted, wakeLead, wakesOnFinish, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
 import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, keptPyCell, tailPyCell } from "./sw-python";
 import { plainPyOutcome } from "./sw-python-late";
 import { recordRunLog } from "./sw-run-log";
@@ -77,6 +77,7 @@ export const NAMES_LOST = "this run's names are lost.";
 export function pyCancelText(a: CellCancel | CellCancelAnswer): string {
     const answer = typeof a === "string" ? { how: a } : a, { how, why } = answer;
     const kept = keptNamesText(answer);
+    if (how === "unstarted") return TASK_NOT_STARTED;
     if (kept) return `interrupted (KeyboardInterrupt); ${kept}`;
     if (how !== "killed") return "it had already ended.";
     if (why === "unread") return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt (the interpreter never reached it: a C call held the thread), so the sandbox was terminated; ${NAMES_LOST}`;
@@ -113,9 +114,12 @@ export function withKeptNames<R>(r: R, answer: CellCancelAnswer): R {
  * @param tail its output so far, already cut and scrubbed ("" for none)
  * @param capMs the cap the sandbox holds it to: the person's `detachedTaskMaxMin`, as the offscreen document applies it (default the ceiling)
  * @param asks the sentence on what its calls that need approval do ({@link onAskSentence}); "" leaves it out
+ * @param heldBy the tasks whose work kept it from starting, for a cell that has not
  */
-export function pyDetachedText(id: string, leaseMs: number, expectMs: number | null, tail: string, capMs: number = PY_DETACHED_MAX_MS, wake = false, asks = ""): string {
-    const why = expectMs === null
+export function pyDetachedText(id: string, leaseMs: number, expectMs: number | null, tail: string, capMs: number = PY_DETACHED_MAX_MS, wake = false, asks = "", heldBy: readonly string[] = []): string {
+    const why = heldBy.length
+        ? `It has not started: the work of task ${heldBy.join(" or ")} holds Python. Cancel that task to let it start, or`
+        : expectMs === null
         ? `No expect_ms was given, so the ${secs(leaseMs)} default applied and it is still running: estimate (expect_ms), investigate, or`
         : expectMs > PY_LEASE_MAX_MS
             ? `You expected ~${secs(expectMs)}, and a cell runs attached for at most ${secs(PY_LEASE_MAX_MS)}, so it is running as expected: wait for it, or`
@@ -297,7 +301,15 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
         const onAbort = () => { stopped = cancelPyCell(o.cell); };
         // Its turn is already stopped: the send refuses the cell (`PythonCaller.stopped`).
         if (signal?.aborted) onAbort(); else signal?.addEventListener("abort", onAbort, { once: true });
+        // Python is up when earlier cells left work running, and that work may never give the thread back: the lease then
+        // counts from the send, and again from the start.
+        const held = leftTasks(o.runId);
+        let started = !held.length;
+        if (!started) { const sentMs = Date.now(); timer = setTimeout(() => { if (!signal?.aborted) void detach(sentMs); }, leaseMs); }
         const forget = onPyCellStarted(o.cell, () => {
+            started = true;
+            if (settleTask) return;   // it detached before it started
+            clearTimeout(timer);
             const startedMs = Date.now();
             // A stopped turn's cell is being cancelled: it never becomes a task.
             timer = setTimeout(() => { if (!signal?.aborted) void detach(startedMs); }, leaseMs);
@@ -314,7 +326,7 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
             const task = detachTask(o.runId, { tool: "python_exec", startedMs, leaseMs, expectMs: o.expectMs, onAsk: onAskOf(o.onAsk), ...(o.code !== undefined ? { what: firstLine(o.code) } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), ...(o.code !== undefined ? { cell: o.code } : {}), ref: { kind: "py", cell: o.cell, capMs: clampDetachedMs(capMs) }, exec: {
                 pageBound: false,   // runs in the offscreen document
                 cancel: async () => { const answer = await cancelPyCell(o.cell); if (answer.how !== "ended") cancelled = answer; return cancelDone(answer); },
-                tail: pyTail(o.cell), kept: pyKept(o.cell),
+                tail: pyTail(o.cell, () => started), kept: pyKept(o.cell, () => started),
                 tailAbsent: "", settled,
             } });
             // What the cell is waiting on the person for goes on waiting as the task's, before the step's DONE.
@@ -325,7 +337,7 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
             const ring = await tailPyCell(o.cell).catch(() => null);
             const scrubbed = ring ? await forModel(pyTailText(ring, 20, OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined).text) : null;
             const tail = scrubbed?.text ?? "";
-            const text = pyDetachedText(task, leaseMs, o.expectMs, tail, capMs, await wakesOnFinish(o.runId), onAskSentence(o.runId, onAskOf(o.onAsk)));
+            const text = pyDetachedText(task, leaseMs, o.expectMs, tail, capMs, await wakesOnFinish(o.runId), onAskSentence(o.runId, onAskOf(o.onAsk)), started ? [] : held.filter((id) => leftTasks(o.runId).includes(id)));
             // The tail ends the text, so its cuts move by what comes before it (SECRET_HANDLES.md, "Cuts made inside a tool").
             const redactions = shiftCuts(scrubbed?.cuts, text.length - tail.length);
             resolve({ detached: { id: task, elapsedMs: Date.now() - startedMs, tail, text, ...(redactions.length ? { redactions } : {}) } });
@@ -341,6 +353,9 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
         });
     });
 }
+
+/** The tasks of work that returned cells of a run left running (sw-py-left.ts), read while no cell holds or waits for the kernel. */
+const leftTasks = (runId: string): string[] => taskRowsOf(runId).filter((t) => t.tool === "python_exec" && t.status === "running").map((t) => t.id);
 
 /** A cell that may have to wait for the run's kernel. */
 export interface QueuedCell<R> {

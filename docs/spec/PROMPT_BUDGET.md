@@ -1064,3 +1064,31 @@ Not measured against a bench.
 Nothing is added to a request. A Python `ml` call made by code no cell is running reads "Refused: this call could not be
 tied to a cell. Make it from a cell's own code." (79 characters), paid once by the call it answers. Nothing standing. Not
 measured against a bench.
+
+## 2027-01-01: what an approved Python cell left running (`src/python/py-left.ts`, ASYNC_CALLS.md "(b)", item 3)
+
+Nothing is added to a request: no description and no parameter changes. Each sentence is paid by the result it is in.
+Characters, counted from the strings, with a 7-character task id.
+
+| Sentence | Characters | When |
+| --- | --- | --- |
+| "Still running: work this cell started is task t1a2b3c. It runs on after your answer. `task` can await or cancel it." | 115 | a cell whose asyncio work runs on |
+| "Its unfinished asyncio tasks were cancelled: this run already keeps 4 cells running in the background." | 102 | the same, past the run's places |
+| "Its unfinished asyncio tasks were cancelled: the extension restarted while the cell ran." | 88 | the same, when the service worker restarted while the cell ran |
+| "Nothing this cell left is running any more." | 43 | its end |
+| " 1 of its asyncio tasks still waits for something only a later cell can give." | 77 | added to its end |
+| " 2 of its asyncio tasks still wait for something only a later cell can give." | 76 | added to its end |
+| "A task this cell left running raised: ValueError: bad." | 54 | its end, when a Task raised and nobody awaited it |
+| "the cell and its unfinished asyncio tasks have stopped. Calls it had already made are not undone." | 97 | a cancel |
+| "stopped by restarting this run's Python: its variables are gone, and so is anything else it had running." | 104 | a cancel that had to end the run's Python |
+| " It had reached the limit of 60 min." | 36 | added to that when the cap asked |
+| "What this cell left running was ended: this run's Python had to be restarted, and its variables are gone." | 105 | another row that kill ended |
+| "stopped: it reached the limit of 60 min." | 40 | the cap |
+| "It has printed nothing since its script returned." | 49 | a tail before any line |
+| "It has not started: the work of task t1a2b3c holds Python. Cancel that task to let it start, or" | 95 | a cell that detached before it started, in place of the sentence on `expect_ms`; " or t4d5e6f" (11) for each further task |
+| "Cancelled before it started: nothing of it ran." | 47 | a cell cancelled before it started |
+| "Not started, nothing of it ran: this run's Python was restarted to end work an earlier cell left running, and the run's variables are gone." | 139 | a cell that waited when ending an earlier cell's work took the run's Python |
+| "Stopped: this run's Python was restarted to end work an earlier cell left running, and the run's variables are gone." | 116 | the same, for a cell that ran |
+| "The cell did not start within 3600 s: work an earlier cell left running held Python. This run's Python was restarted, and its variables are gone." | 145 | a cell that reached its own cap unstarted |
+
+Not measured against a bench.

@@ -24,8 +24,30 @@ export const INT_ENDED = 1;
 export const INT_AIM = 2;
 /** The cell whose code runs now, 0 for nobody's. */
 export const INT_RUNNING = 3;
+/** Which cells may not start: the newest cell dropped before its start, or minus the newest that started. */
+export const INT_START = 4;
 /** How many slots there are. */
-export const INT_SLOTS = 4;
+export const INT_SLOTS = 5;
+
+/**
+ * The worker's word that a cell starts, asked right before its own code. A cell's number only grows and a run has one cell
+ * waiting at a time, so every cell up to a dropped one is over or dropped.
+ * @returns false when the document dropped it first: nothing of it may run
+ */
+export function claimStart(slots: Int32Array, id: number): boolean {
+    const was = Atomics.load(slots, INT_START);
+    return was < id && Atomics.compareExchange(slots, INT_START, was, -id) === was;
+}
+
+/**
+ * The document's word that a posted cell may not start. It needs no answer from the worker, whose thread another cell's
+ * work may hold.
+ * @returns false when the cell has started: it is interrupted instead
+ */
+export function dropUnstarted(slots: Int32Array, id: number): boolean {
+    const was = Atomics.load(slots, INT_START);
+    return was !== -id && Atomics.compareExchange(slots, INT_START, was, id) === was;
+}
 
 /** The longest error text a cell's end carries. */
 const ERROR_MAX = 4000;
@@ -79,8 +101,9 @@ export interface LeftCells {
     last(): void;
     /** From Python: a print; true when it was a cell's that runs on. */
     said(text: string): boolean;
-    /** From Python: what the pending interrupt is to the code that runs: 0 another cell's, 1 its own, 2 its own and the code is work that runs on. */
-    aimed(): 0 | 1 | 2;
+    /** From Python: what the pending interrupt is to the code that runs: 0 another cell's, 1 its own, 2 its own and the code is
+     *  work that runs on. With only the `loop`'s own code on the stack it is 0, and the interrupt is set again. */
+    aimed(loop: boolean): 0 | 1 | 2;
 }
 
 /**
@@ -181,13 +204,13 @@ export function makeLeftCells(queue: Pick<SpendQueue, "cell" | "enter" | "open" 
             host!.said(n, String(text));
             return true;
         },
-        aimed() {
+        aimed(loop) {
             const at = host?.aim() ?? 0;
             // With nothing left running there is one cell, and its own code runs without a number here and there.
             if (!at) return 1;
             if (!cells.has(at) && at !== host!.now()) { host!.taken(); return 0; }   // it came as its cell ended
-            if (!cells.size) return 1;
-            if (at === queue.cell()) { host!.taken(); return cells.has(at) ? 2 : 1; }
+            if (!loop && !cells.size) return 1;
+            if (!loop && at === queue.cell()) { host!.taken(); return cells.has(at) ? 2 : 1; }
             later(() => host!.again(at), 0);
             return 0;
         },

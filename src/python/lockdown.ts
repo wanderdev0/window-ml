@@ -124,8 +124,8 @@ def _ml_gate_calls(g):
     def said(s):
         return g.said(s)
     # Whether the interrupt now pending is meant for the code that runs.
-    def aimed():
-        return g.aimed()
+    def aimed(loop):
+        return g.aimed(loop)
     return begin, revoke, spending, (mark, turn, done), (keeping, last, said, aimed)
 _ml_cell_begin, _ml_cell_revoke, _ml_cell_spending, _ml_spend_queue, _ml_left_js = _ml_gate_calls(globals().pop("_ml_gate_js"))
 
@@ -133,7 +133,7 @@ _ml_cell_begin, _ml_cell_revoke, _ml_cell_spending, _ml_spend_queue, _ml_left_js
 # under a token in a ContextVar, which every Task it starts copies, so Python can tell whose a Task is. Approved code can
 # change all of it, so it decides which Tasks a cancel asks to stop and what the row says, never whose grant a call has,
 # whose output a print is or what may still run: those follow the queue's number, in JavaScript.
-def _ml_make_left(js, VAR, all_tasks, current_task, WeakSet, default_handler, isinstance_, str_, type_, len_, getattr_, setattr_, BaseException_, KeyboardInterrupt_, CancelledError_, sys_, HELD):
+def _ml_make_left(js, VAR, all_tasks, current_task, WeakSet, default_handler, isinstance_, str_, type_, len_, getattr_, setattr_, BaseException_, KeyboardInterrupt_, CancelledError_, sys_, signals, startswith_, LOOP, HELD):
     keeping, last, said, aimed = js
     kept = {}
     def of(t):
@@ -211,12 +211,21 @@ def _ml_make_left(js, VAR, all_tasks, current_task, WeakSet, default_handler, is
         if not keeping(len_(mine)):
             return None
         left = kept[tok] = Left(tok)
+        # Until now CPython's own handler stood, which a read-only cell needs: ours is Python code, whose reads the dialect
+        # would judge as the cell's. None runs in this sandbox any more (the outside mark). A cell's own handler stays.
+        signal, getsignal, SIGINT, own = signals
+        if getsignal(SIGINT) is own:
+            signal(SIGINT, interrupt)
         left.watch() if mine else None
         return left
     # The interrupt's handler: one aimed at a cell raises in that cell's code only, one aimed at nobody in any. In work that
     # runs on it is the cancel arriving where no await lets it in, so the Task ends cancelled and the loop reports nothing.
+    # Met by the loop's own code, before or after a cell's step, it is put off: raised there it would end no code and lose
+    # the step that was due, so the cell it was meant for would wait for ever.
     def interrupt(signum, frame):
-        how = aimed()
+        while frame is not None and startswith_(frame.f_code.co_filename, LOOP):
+            frame = frame.f_back
+        how = aimed(frame is None)
         if how == 2:
             raise CancelledError_()
         if how:
@@ -640,12 +649,11 @@ _ml_spend_guarded = frozenset(id(f) for f in (_ml_s.settrace, _ml_s.setprofile, 
 _ml_spend_skip = (_ml_os.path.dirname(_ml_aio.__file__), _ml_os.path.dirname(_ml_pyo.__file__), _ml_c.__file__, _ml_s._getframe().f_code.co_filename)
 from pyodide.ffi import create_proxy as _ml_proxy, create_once_callable as _ml_once, run_sync as _ml_run_sync
 import pyodide.webloop as _ml_wl
-import contextvars as _ml_cv, sys as _ml_cvsys
+import contextvars as _ml_cv, signal as _ml_signal, sys as _ml_cvsys
 _ml_var = _ml_cv.ContextVar("window.ml cell")
 _ml_left = _ml_make_left(_ml_left_js, _ml_var, _ml_aio.all_tasks, _ml_aio.current_task, _ml_wr.WeakSet,
-    _ml_aio.get_event_loop().default_exception_handler, isinstance, str, type, len, getattr, setattr, BaseException, KeyboardInterrupt, _ml_aio.CancelledError, _ml_cvsys, 16)
-import signal as _ml_signal
-_ml_signal.signal(_ml_signal.SIGINT, _ml_left[7])
+    _ml_aio.get_event_loop().default_exception_handler, isinstance, str, type, len, getattr, setattr, BaseException, KeyboardInterrupt, _ml_aio.CancelledError, _ml_cvsys,
+    (_ml_signal.signal, _ml_signal.getsignal, _ml_signal.SIGINT, _ml_signal.default_int_handler), str.startswith, _ml_spend_skip, 16)
 # An interrupted cell's traceback ends where the cell was, as with CPython's own handler, which has no frame: ours is taken off.
 def _ml_make_unframed(exception, BaseException_, CODE):
     def unframed():
@@ -661,6 +669,8 @@ def _ml_make_unframed(exception, BaseException_, CODE):
             pass
         return e
     return unframed
+# The one harness function a cell's capture already names carries where a print goes (python-runtime.ts \`_MlTee\`).
+_ml_cell_begin.route = _ml_left[2]
 _ml_unframed = _ml_make_unframed(_ml_s.exception, BaseException, _ml_left[7].__code__)
 _ml_cancel, _ml_part = _ml_make_cancel(_ml_cell_revoke, _ml_cell_spending, _ml_spend_queue, _ml_proxy, _ml_wl.__dict__, _ml_wl.scheduleCallback,
     _ml_aio.get_event_loop(), _ml_aio._set_running_loop, _ml_aio.all_tasks, _ml_aio.current_task, _ml_aio.Future,
@@ -719,7 +729,6 @@ object.__setattr__(_h, "_MlHarnessMod__ml_refs", {
     "cell_begin": _ml_cell_begin,
     "cell_revoke": _ml_cell_revoke,
     # A print of a cell that goes on after its return goes to that cell's row (the wrapper's capture asks it first).
-    "route": _ml_left[2],
     # The worker runs every cell's script through this (python-worker.ts \`hostRunScript\`): the script, then the cancel.
     "run_script": _ml_run,
     # A synchronous \`ml\` member (\`ml.table\`) waits on its wire answer in place, over JSPI. \`pyodide.ffi\` is a
@@ -970,7 +979,7 @@ export async function lockdownReadonly(py: any, scope: any = globalThis): Promis
         py.globals.set("_ml_gate_js", {
             begin: () => gate!.begin(), revoke: () => gate!.revoke(), spending: () => gate!.spending(),
             mark: (budget: number) => q.mark(budget), turn: (fn: () => void) => q.turn(fn), done: () => q.done(),
-            keeping: (tasks: number) => left.keeping(tasks), last: () => left.last(), said: (text: string) => left.said(text), aimed: () => left.aimed(),
+            keeping: (tasks: number) => left.keeping(tasks), last: () => left.last(), said: (text: string) => left.said(text), aimed: (loop: boolean) => left.aimed(loop),
         });
         harness = py.runPython(HARNESS_BOOT);
     } catch { /* the wrapper falls back */ }

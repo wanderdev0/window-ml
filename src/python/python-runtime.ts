@@ -273,7 +273,6 @@ if _ml_h is not None and getattr(_ml_h, "ast_parse", None) is not None:
     _ml_redir_out = _ml_h.redirect_stdout
     _ml_redir_err = _ml_h.redirect_stderr
     _ml_real_out = _ml_h.sys_stdout
-    _ml_route = getattr(_ml_h, "route", None)
 else:
     import ast as _ml_a2, json as _ml_j2, base64 as _ml_b2, textwrap as _ml_tw2, traceback as _ml_tb2, io as _ml_io2, contextlib as _ml_c2, sys as _ml_s2
     _ml_parse, _ml_loads, _ml_dumps = _ml_a2.parse, _ml_j2.loads, _ml_j2.dumps
@@ -286,7 +285,6 @@ else:
     _ml_stringio, _ml_fmt_exc = _ml_io2.StringIO, _ml_tb2.format_exc
     _ml_redir_out, _ml_redir_err = _ml_c2.redirect_stdout, _ml_c2.redirect_stderr
     _ml_real_out = _ml_s2.stdout
-    _ml_route = None
 # ASYNC CELL DRIVERS (the harness captures them; the fallback imports them). A cell's \`_user\` is a
 # coroutine function so \`await ml.*\` is legal — the runner is \`runPythonAsync\`, which allows top-level
 # await. When no loop is running (a sync \`exec()\` of this wrapper, compiled with
@@ -658,8 +656,11 @@ class _MlTee(_ml_stringio):
     _ml_kept = 0
     _ml_dropped = 0
     def write(self, _s):
-        # A print of an earlier cell's work that runs on is that cell's (lockdown.ts \`_ml_make_left\`).
-        if _ml_route is not None and _ml_route(_s): return len(_s)
+        # A print of an earlier cell's work that runs on is that cell's (lockdown.ts \`_ml_make_left\`). Read through the
+        # namespace: kept here, its handle to JavaScript would be reachable from any module that holds on to sys.stdout.
+        try: _there = _ml_cell_begin.route(_s)
+        except Exception: _there = False
+        if _there: return len(_s)
         if self._ml_dropped or self._ml_kept + len(_s) > ${OUTPUT_CEILING}:
             self._ml_dropped += len(_s)
             return len(_s)

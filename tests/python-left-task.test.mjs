@@ -14,13 +14,13 @@ globalThis.indexedDB = new IDBFactory();
 const T = { timeout: 20000 };
 const EXT = "ext-id";
 const sent = [], answers = new Map(), ends = new Map(), session = {};
-let output = null, onCancel = null;
+let local = {}, output = null, onCancel = null, onCellCancel = null;
 globalThis.chrome = {
     runtime: {
         id: EXT, lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://${EXT}/${p}`,
         sendMessage: async (m) => {
             sent.push(JSON.parse(JSON.stringify(m)));
-            if (m.type === "PY_CANCEL") return { how: "ended" };
+            if (m.type === "PY_CANCEL") return onCellCancel?.(m) ?? { how: "ended" };
             if (m.type === "PY_TAIL") return { running: true, text: "" };
             if (m.type === "PY_HAS_RUN") return { held: true };
             if (m.type === "PY_RESULT") return { result: null };
@@ -33,7 +33,7 @@ globalThis.chrome = {
     },
     offscreen: { hasDocument: async () => true },
     storage: {
-        local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        local: { get: async () => local, set: async () => {}, remove: async () => {} },
         sync: { get: async (d) => ({ ...(d ?? {}), chatUrl: "http://host/api/chat/completions", apiKey: "sk-test" }), set: async () => {} },
         session: {
             get: async (k) => { const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? session); return Object.fromEntries(keys.filter((x) => x in session).map((x) => [x, session[x]])); },
@@ -46,10 +46,13 @@ globalThis.chrome = {
 const { pyKernelBusy } = await import("../src/sw/sw-python-task.ts");
 const { pythonStarted } = await import("../src/sw/sw-python.ts");
 const { plainPyOutcome, PLAIN_NOTE } = await import("../src/sw/sw-python-late.ts");
-const { taskAction, endTasks, openTasks, closeTurnTasks, endTurnTasks, stopTaskByPerson, taskOutputOf, taskRowsOf, taskCallEnded, taskNow } = await import("../src/sw/sw-tasks.ts");
+const { taskAction, endTasks, openTasks, closeTurnTasks, endTurnTasks, stopTaskByPerson, taskOutputOf, taskRowsOf, taskCallEnded, taskNow, sendTaskViewsTo, TASK_NOT_STARTED } = await import("../src/sw/sw-tasks.ts");
 const { buildWorkerTools, grantRunPython } = await import("../src/sw/worker-tools.ts");
-const { runControllers, runInboxes, workerRunsStarting } = await import("../src/sw/sw-runs.ts");
+const { runControllers, runInboxes, releaseSessionTokens, workerRunsStarting } = await import("../src/sw/sw-runs.ts");
 const { wireClient } = await import("../src/sw/ml-wire-serve.ts");
+const { hostTaskAsks, raiseAsk } = await import("../src/sw/sw-asks.ts");
+const { detachPyLeft } = await import("../src/sw/sw-py-left.ts");
+const { __resetPrivacyCopy, PRIVACY_KEY } = await import("../src/sw/sw-privacy.ts");
 const P = await import("../src/python/py-left.ts");
 
 const OFFSCREEN = { id: EXT, url: `chrome-extension://${EXT}/offscreen.html` };
@@ -103,7 +106,7 @@ function newRun() {
         },
         inbox: () => runInboxes.get(runId)?.queue.map((q) => q.text) ?? [],
         row: (id) => taskRowsOf(runId).find((r) => r.id === id),
-        done: async () => { output = null; onCancel = null; await endTasks(runId); runControllers.delete(runId); runInboxes.delete(runId); workerRunsStarting.delete(runId); },
+        done: async () => { output = null; onCancel = null; onCellCancel = null; await endTasks(runId); runControllers.delete(runId); runInboxes.delete(runId); workerRunsStarting.delete(runId); },
     };
     return run;
 }
@@ -228,6 +231,19 @@ test("a cancel of its task ends the work and says so; one that had to end the ru
     assert.match(run.row(c.id).text, /names are lost/, "the person's stop says it too");
 }));
 
+test("from the cancel on its wire serves nothing, before the sandbox has answered", T, () => withRun(async (run) => {
+    const { id, client } = await run.leave("go()");
+    let answer;
+    onCancel = new Promise((r) => { answer = r; });
+    const stop = taskAction(run.runId, { op: "cancel", id });
+    await until(() => run.of("PY_LEFT_CANCEL").length === 1);
+    await flush();
+    assert.equal(run.row(id).status, "running");
+    assert.equal(wireClient(client), undefined);
+    answer(end({ how: "cancelled" }));
+    await stop;
+}));
+
 test("its tail is what it printed since the return, a sentence before that, and the person reads all that is kept", T, () => withRun(async (run) => {
     const { id } = await run.leave("go()");
     output = { text: "", marks: [], dropped: false, total: 0 };
@@ -235,6 +251,13 @@ test("its tail is what it printed since the return, a sentence before that, and 
     output = { text: "one\ntwo\n", marks: [], dropped: false, total: 8 };
     assert.match((await taskAction(run.runId, { op: "tail", id, lines: 1 })).content, /two/);
     assert.match(JSON.stringify(await taskOutputOf(run.runId, id)), /one\\ntwo/);
+}));
+
+test("releasing the session cancels it", T, () => withRun(async (run) => {
+    const { client } = await run.leave("go()");
+    releaseSessionTokens(run.runId, "person");
+    await until(() => run.of("PY_LEFT_CANCEL").length === 1);
+    assert.equal(run.of("PY_LEFT_CANCEL")[0].client, client);
 }));
 
 test("neither the turn's Stop nor its end ends it; the end of the session does", T, () => withRun(async (run) => {
@@ -247,6 +270,45 @@ test("neither the turn's Stop nor its end ends it; the end of the session does",
     assert.equal(run.of("PY_LEFT_CANCEL").length, 0);
     await endTasks(run.runId);
     assert.equal(run.of("PY_LEFT_CANCEL").length, 1);
+}));
+
+test("what it left is judged by its own cell's approval, while a later cell runs and after it", T, () => withRun(async (run) => {
+    const { client } = await run.leave("one()", {});
+    const own = wireClient(client).grant;
+    assert.equal(own.code, "one()");
+    const p = run.call("two()", {}, { sheets: ["sheet-two"] });
+    await until(() => run.sent("two()").length === 1);
+    run.start("two()");
+    const at = () => { const g = wireClient(client).grant; return [g === own, g.code, [...g.sheets]]; };
+    assert.deepEqual(at(), [true, "one()", []]);
+    assert.deepEqual([...wireClient(run.client("two()")).grant.sheets], ["sheet-two"]);
+    run.back("two()");
+    await p;
+    await flush();
+    assert.deepEqual(at(), [true, "one()", []]);
+}));
+
+test("the views it made since its return go to its cell's step at its end, and none does while privacy mode covers the run", T, () => withRun(async (run) => {
+    const view = { handle: "h1", template: "<b>1</b>" }, put = [];
+    sendTaskViewsTo((...a) => { put.push(a); });
+    const leave = () => {
+        let over;
+        const ended = new Promise((r) => { over = r; });
+        const id = detachPyLeft({ handle: `h-${++n}`, ended, cancel: async () => {}, output: async () => null }, { runId: run.runId, code: "go()", seq: 4, startedMs: Date.now(), capMs: 60_000, views: async () => [view] });
+        return { id, over: () => over(end()) };
+    };
+    try {
+        const open = leave();
+        open.over();
+        await until(() => run.row(open.id).status === "done");
+        assert.deepEqual(put, [[run.runId, 4, [view]]]);
+        const covered = leave();
+        local = { [PRIVACY_KEY]: { all: true, tabs: [], urls: {}, pending: [] } }; __resetPrivacyCopy();
+        covered.over();
+        await until(() => run.row(covered.id).status === "done");
+        assert.match(run.row(covered.id).text, /^Nothing this cell left is running any more\./);
+        assert.equal(put.length, 1);
+    } finally { local = {}; __resetPrivacyCopy(); sendTaskViewsTo(() => {}); }
 }));
 
 // --- a cell that had itself become a task ---
@@ -270,6 +332,21 @@ test("a detached cell that returns with work running ends its own task with its 
     assert.equal(taskCallEnded(run.runId, first), true);
 }));
 
+test("a call judged across the cell's return asks as the work's task, not as the one that ended", T, () => withRun(async (run) => {
+    const first = await run.detach("go()"), events = [];
+    const unhost = hostTaskAsks({ runId: run.runId, routing: "ui", emit: (e) => events.push(structuredClone(e)) });
+    try {
+        run.back("go()", { value: 41, left: true });
+        await until(() => run.row(first).status !== "running");
+        const second = idOf(run.row(first).text);
+        const ask = raiseAsk(run.runId, 4, { kind: "sh", facts: { argv: ["ls"] }, task: { id: first, arrivedAt: Date.now() } });
+        await until(() => events.some((e) => e.ask?.state === "pending"));
+        assert.equal(events.find((e) => e.ask?.state === "pending").ask.task.id, second);
+        run.over("go()");
+        assert.equal((await ask).state, "ended");
+    } finally { unhost(); }
+}));
+
 test("a detached cell cancelled as it returns leaves no second task", T, () => withRun(async (run) => {
     const first = await run.detach("go()");
     const stop = stopTaskByPerson(run.runId, first);
@@ -277,6 +354,70 @@ test("a detached cell cancelled as it returns leaves no second task", T, () => w
     await stop; await flush();
     assert.equal(taskRowsOf(run.runId).length, 1);
     assert.equal(run.of("PY_LEFT_CANCEL").length, 1);
+}));
+
+// --- the next cell, while that work holds the thread ---
+
+/** A cell sent beside work that holds Python, past its lease without a start: its text and its task. */
+async function heldCell(run, code = "next()") {
+    const p = run.call(code, { expect_ms: 20 });
+    await until(() => run.sent(code).length === 1);
+    const text = await p;
+    return { text, id: /as task (t[0-9a-f]{6})/.exec(text)?.[1] };
+}
+
+test("a cell that cannot start becomes a task after its lease and names the task that holds Python", T, () => withRun(async (run) => {
+    const left = await run.leave("go()"), b = await heldCell(run);
+    assert.ok(b.text.includes(`It has not started: the work of task ${left.id} holds Python. Cancel that task to let it start, or use the task tool`), b.text);
+    assert.doesNotMatch(b.text, / {2}|still running/);
+    assert.ok(pyKernelBusy(run.runId));
+    run.start("next()");
+    run.back("next()", { value: 9 });
+    await until(() => run.row(b.id).status !== "running");
+    assert.deepEqual([run.row(b.id).status, /9/.test(run.row(b.id).text), pyKernelBusy(run.runId)], ["done", true, null]);
+    assert.equal(run.row(left.id).status, "running");
+}));
+
+test("it names every task that may hold Python, each one the task tool can cancel", T, () => withRun(async (run) => {
+    const one = await run.leave("a()"), two = await run.leave("b()"), b = await heldCell(run);
+    assert.ok(b.text.includes(`It has not started: the work of task ${one.id} or ${two.id} holds Python.`), b.text);
+    for (const id of [one.id, two.id]) assert.equal(await taskAction(run.runId, { op: "cancel", id }), `task ${id}: ${P.PY_LEFT_CANCELLED}`);
+    run.start("next()"); run.back("next()", { value: 1 });
+    await until(() => run.row(b.id).status === "done");
+}));
+
+test("a cell that starts beside it has its whole lease from the start, and says nothing of the other task", T, () => withRun(async (run) => {
+    const left = await run.leave("go()"), p = run.call("next()", { expect_ms: 120 });
+    await until(() => run.sent("next()").length === 1);
+    await new Promise((r) => setTimeout(r, 70));
+    const at = Date.now();
+    run.start("next()");
+    const text = await p;
+    assert.ok(Date.now() - at >= 115, `${Date.now() - at} ms after the start`);
+    assert.match(text, /^Detached: /);
+    assert.ok(!text.includes(left.id) && !/not started/.test(text), text);
+    run.back("next()");
+}));
+
+test("a run with nothing left running waits for its cell's start, however long that takes", T, () => withRun(async (run) => {
+    const p = run.call("only()", { expect_ms: 20 });
+    await until(() => run.sent("only()").length === 1);
+    assert.equal(await Promise.race([p, new Promise((r) => setTimeout(() => r("waits"), 120))]), "waits");
+    run.back("only()");
+    await p;
+}));
+
+test("a cancel of a cell that never started says so, and the cell after it may run", T, () => withRun(async (run) => {
+    await run.leave("go()");
+    const b = await heldCell(run);
+    onCellCancel = () => { run.back("next()", { ok: false, error: "Cancelled before it started: nothing of it ran." }); return { how: "unstarted" }; };
+    assert.equal(await taskAction(run.runId, { op: "cancel", id: b.id }), `task ${b.id}: ${TASK_NOT_STARTED}`);
+    await flush();
+    assert.deepEqual([run.row(b.id).status, pyKernelBusy(run.runId)], ["cancelled", null]);
+    const p = run.call("after()");
+    await until(() => run.sent("after()").length === 1);
+    run.start("after()"); run.back("after()", { value: 5 });
+    assert.match(await p, /5/);
 }));
 
 // --- a cell whose service worker restarted while it ran ---

@@ -37,7 +37,7 @@ export const BENCH_STOP_KILLED = "Stopped by restarting the sandbox: it did not 
 
 import { TABLE_NOT_HELD, ValueStore } from "./pointers/value-store";
 import { KeptOutput } from "./agent/kept-output";
-import { PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_TIMEOUT_MS, benchStopGraceMs, clampDetachedMs, ringAppend, type CellCancelAnswer, type CellCancelWhy } from "./python/py-lease";
+import { CELL_DROPPED, PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_TIMEOUT_MS, benchStopGraceMs, clampDetachedMs, ringAppend, type CellCancelAnswer, type CellCancelWhy } from "./python/py-lease";
 import { htmlToMarkdown } from "./dom/html-to-md";
 import { PNG_DATA_URL } from "./session/image-compact";
 import { defineState } from "./state-registry";
@@ -72,7 +72,7 @@ import { scanCode } from "./python/pkg-scan";
 import { readScan, type ScanResult } from "./python/pkg-scan-note";
 import { holdResult, takeResult } from "./python/py-held-results";
 import { LeftRows, interrupt, type PyLeave } from "./python/left-rows";
-import { INT_SLOTS } from "./python/cell-left";
+import { INT_SLOTS, dropUnstarted } from "./python/cell-left";
 import { CELL_NOT_SENT, JsHost, jsTableRefusal, type JsWorkerLike } from "./js-sandbox/js-host";
 import { shownText } from "./python/pkg-card";
 import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "./python/py-mark";
@@ -348,11 +348,13 @@ function unbindPyWire(id: number, wire: WireStamp | undefined): void {
     if (entry?.sandbox === "py" && entry.runMsgId === id) wireByClient.delete(wire.client);
 }
 
+/** The error of a cell that was in flight when ending an earlier cell's left work took the run's Python with it. */
+const leftKilled = (started: boolean): string => `${started ? "Stopped" : "Not started, nothing of it ran"}: this run's Python was restarted to end work an earlier cell left running, and the run's variables are gone.`;
 /** The Python cells whose work runs on after their return. */
 const leftRows = new LeftRows({   // state: python.left-cells
     post: (principal, msg) => { try { workers.get(principal)?.w.postMessage(msg); } catch { /* a dead worker: its error ends the rows */ } },
     flag: (principal) => workers.get(principal)?.flag,
-    kill: (principal) => killWorker(principal, "stopped"),
+    kill: (principal) => killWorker(principal, "stopped", leftKilled),
     unbind: (id, client) => unbindPyWire(id, { client, run: null }),
     idle: (principal) => armReap(principal),
 });
@@ -517,7 +519,7 @@ function dropNamespace(run: string, reason?: string): void {
 // on a timeout kill (after the timed-out run itself has been resolved + removed from `pending`). A principal
 // respawn (the next run of the same principal) writes the housekeeping record the persistent namespace's
 // loss message reads (docs/dev/housekeeping.md): the kept bench namespace died with the worker.
-function killWorker(principal: string, reason: string): void {
+function killWorker(principal: string, reason: string, said?: (started: boolean) => string): void {
     const entry = workers.get(principal);
     // ROOT C: a kill wipes every run dict this worker held: its own run's for `run:<id>`, every run's for the
     // legacy shared `full` one (unreachable since `mode` went). Each such run's next cell opens with the loss line (PYTHON_DIALECT.md, "Lifetime and loss").
@@ -543,7 +545,7 @@ function killWorker(principal: string, reason: string): void {
     for (const [id, p] of [...pending.entries()]) {
         if (p.principal !== principal) continue;
         clearTimeout(p.timer);
-        p.resolve({ ok: false, stdout: "", error: MEMORY_DEATH.test(reason) ? memoryKilled(reason, !!p.spending) : `Python worker stopped (${reason}).` });
+        p.resolve({ ok: false, stdout: "", error: MEMORY_DEATH.test(reason) ? memoryKilled(reason, !!p.spending) : said?.(!!p.started) ?? `Python worker stopped (${reason}).` });
         pending.delete(id);
         unbindPyWire(id, p.wire);
     }
@@ -639,7 +641,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
     // The interrupt buffer goes first, before any run is posted, so the worker holds it when the runtime boots.
     // Int32 slots (cell-left.ts): [0] the SIGINT the interpreter polls (2 from us, 0 once it has read it), [1] the note the
     // worker's `endInterrupt` leaves when a run ends with that SIGINT still pending, which is not a kill (`stopWhyOf`),
-    // [2] the cell it is meant for, [3] the cell whose code runs, which the worker writes.
+    // [2] the cell it is meant for, [3] the cell whose code runs, which the worker writes, [4] which cells may not start.
     const flag = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(INT_SLOTS * 4)) : undefined;
     if (flag) w.postMessage({ interruptBuffer: flag });
     // A worker-hosted run's worker also gets `/files` (files-host.ts), its channel's memory posted before any run.
@@ -1022,7 +1024,10 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
         // charged to it: under load a first `time.sleep(4)` was killed with "simplify the computation", and a
         // run queued behind a 10s one could expire 5s into its own work. So the post arms only the generous
         // START bound, and the worker's `started` (the user's cell is about to run) swaps in the script's cap.
+        // Behind work an earlier cell left running the sandbox is up, and that work may hold it up to its own cap.
+        const behind = leftRows.busy(principal) ? clampDetachedMs(detachedMaxMs) : 0;
         const timer = noTimeout || complete || bench?.reset ? (0 as unknown as ReturnType<typeof setTimeout>)
+            : behind ? killAfter(id, behind, `The cell did not start within ${Math.round(behind / 1000)} s: work an earlier cell left running held Python. This run's Python was restarted, and its variables are gone.`, "start-timeout")
             : killAfter(id, PY_START_TIMEOUT_MS, `The Python sandbox did not start within ${PY_START_TIMEOUT_MS / 1000}s and was terminated.`, "start-timeout");
         const entry: Parameters<typeof pending.set>[1] = { resolve, timer, streamId, ...(edits ? { edits: true } : {}), ...(inside ? { inside: true } : {}), armOnStart: !(noTimeout || complete || bench?.reset), principal, wire, ...(bench?.persist && principal === "own" ? { bench: true } : {}),
             // The cap (the person's `detachedTaskMaxMin`, from the worker) is kept only for a leased cell: `cell` is the worker's alone.
@@ -1352,13 +1357,23 @@ const stopKillText = (why: CellCancelWhy): string => why === "unread" ? CELL_STO
 /**
  * Cancel a worker-hosted run's leased cell by its id (a task's cancel, a Stop, the turn's end): interrupt it, and kill its
  * sandbox if the interrupt has not ended it within PY_INTERRUPT_KILL_MS. A cell that has not started yet is interrupted
- * when it starts. Resolves once the cell has ended, with how (and, for a kill, why).
+ * when it starts; one that waits behind work an earlier cell left running never starts, for that work may hold the thread
+ * until its cap. Resolves once the cell has ended, with how (and, for a kill, why).
  * @param cell the service worker's id for the cell
  */
 export function interruptCell(cell: string): Promise<CellCancelAnswer> {
     const found = [...pending.entries()].find(([, p]) => p.cell === cell);
     if (!found) return Promise.resolve({ how: "ended" });
     const [id, entry] = found;
+    const slots = workers.get(entry.principal)?.flag;
+    if (!entry.started && slots && leftRows.busy(entry.principal) && dropUnstarted(slots, id)) {
+        clearTimeout(entry.timer);
+        pending.delete(id);
+        leftRows.unsent(id);
+        unbindPyWire(id, entry.wire);
+        entry.resolve({ ok: false, stdout: "", error: CELL_DROPPED, ...(entry.markSet ? { markSet: true as const } : {}) });
+        return Promise.resolve({ how: "unstarted" });
+    }
     return new Promise((done) => {
         const was = entry.resolve;
         // The kill timer answers `ended` through this when the run ended on its own before it: the result still arrives

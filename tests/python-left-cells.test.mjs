@@ -9,6 +9,8 @@ import os from "node:os";
 import { Worker } from "node:worker_threads";
 import { pathToFileURL } from "node:url";
 import { PY_PACKAGE_LOADS } from "../src/python/python-env.ts";
+import { INT_SLOTS, claimStart, dropUnstarted } from "../src/python/cell-left.ts";
+import { CELL_DROPPED } from "../src/python/py-lease.ts";
 
 const PYODIDE = path.resolve(import.meta.dirname, "../dist/pyodide");
 const skip = (() => {
@@ -20,7 +22,7 @@ const skip = (() => {
     } catch { return "no dist/pyodide — run `npm run fetch-pyodide` to enable"; }
 })();
 
-const flag = new Int32Array(new SharedArrayBuffer(16));
+const flag = new Int32Array(new SharedArrayBuffer(4 * INT_SLOTS));
 let shim = null, handler = null;
 const posted = [];
 before(async () => {
@@ -125,6 +127,33 @@ for i in range(4): await asyncio.sleep(0.03); print("b", i); await ml.sh.run([f"
     assert.deepEqual([a.calls(), b.calls()], [["a0", "a1", "a2", "a3", "a4", "a5"], ["b0", "b1", "b2", "b3"]]);
 });
 
+test("a Task started in an empty context is the cell's too: its prints, its calls and its cancel", T, async () => {
+    const c = start(`import asyncio, contextvars
+async def go():
+    for i in range(400): await asyncio.sleep(0.02); print("p", i); await ml.sh.run([f"c{i}"])
+t = asyncio.create_task(go(), context=contextvars.Context()); 0`);
+    assert.equal((await c.done).left, true);
+    await c.sees(() => c.calls().length >= 2);
+    const b = start(`import asyncio\nawait asyncio.sleep(0.1)\nprint("b"); 1`, { left: false });
+    assert.equal((await b.done).stdout, "b\n");
+    assert.match(c.said(), /^p 0\np 1\n/);
+    cancel(c);
+    assert.equal((await c.over()).cancelled, true);
+    const n = c.calls().length;
+    await sleep(200);
+    assert.equal(c.calls().length, n);
+});
+
+test("an answer that comes after its cell ended, with nothing left running, puts nothing in the run's names", T, async () => {
+    const a = start(`import asyncio\nt = asyncio.ensure_future(ml.sh.run(["open"])); await asyncio.sleep(0.05); 1`, { left: false, answer: false });
+    await a.done;
+    const seq = posted.find((m) => m.mlCall && m.id === a.id).mlCall.seq;
+    handler({ data: { id: a.id, mlAnswer: { seq, answer: { seq, value: { code: 0, stdout: "" }, table: {} }, buffer: new ArrayBuffer(8) } } });
+    await sleep(20);
+    const b = start(`[k for k in globals() if k.startswith("_ml_wbuf")]`);
+    assert.deepEqual((await b.done).value, []);
+});
+
 // --- how it ends ---
 
 test("an error nobody awaited is its end's error; one that was awaited is not", T, async () => {
@@ -157,8 +186,8 @@ t = asyncio.create_task(go()); 0`);
 
 test("past the bound a cell keeps nothing and says so", T, async () => {
     const held = [];
-    for (let i = 0; i < 4; i++) { const c = start(`import asyncio\nt${i} = asyncio.create_task(asyncio.sleep(30)); 0`); assert.equal((await c.done).left, true); held.push(c); }
-    const c = start(`import asyncio\nt9 = asyncio.create_task(asyncio.sleep(30)); 0`);
+    for (let i = 0; i < 4; i++) { const c = start(`import asyncio\nt${i} = asyncio.create_task(asyncio.sleep(8)); 0`); assert.equal((await c.done).left, true); held.push(c); }
+    const c = start(`import asyncio\nt9 = asyncio.create_task(asyncio.sleep(8)); 0`);
     const d = await c.done;
     assert.deepEqual([d.ok, d.left, d.leftMany], [true, undefined, true], d.error);
     for (const h of held) { cancel(h); assert.equal((await h.over()).cancelled, true); }
@@ -171,7 +200,7 @@ test("a cancel runs the Task's finally, serves it no call, and spares another ce
     await other.done;
     const c = start(`import asyncio
 async def go():
-    try: await asyncio.sleep(30)
+    try: await asyncio.sleep(8)
     finally:
         print("bye")
         try: await ml.sh.run(["late"])
@@ -245,6 +274,32 @@ while True: await asyncio.sleep(0.03); sum(range(1000))`);
     assert.doesNotMatch(d.error, /in interrupt/);
     await a.over();
     assert.equal(a.said(), "whole\n");
+});
+
+test("an interrupt the loop's own code meets is put off until the cell's code runs, so a cell that mostly waits always ends", T, async () => {
+    for (let i = 0; i < 12; i++) {
+        const c = start(`import asyncio\nwhile True: await asyncio.sleep(0.002)`);
+        await sleep(20);
+        await interrupt(c.id, 0);
+        assert.match((await Promise.race([c.done, sleep(3000).then(() => ({ error: "still running" }))])).error, /KeyboardInterrupt/, `round ${i}`);
+    }
+});
+
+// --- a cell dropped before its start ---
+
+test("a cell is either started or dropped, whichever came first, and a dropped one stays dropped under a later one's drop", () => {
+    const slots = new Int32Array(new SharedArrayBuffer(4 * INT_SLOTS));
+    assert.deepEqual([claimStart(slots, 3), dropUnstarted(slots, 3)], [true, false], "started first");
+    assert.deepEqual([dropUnstarted(slots, 5), claimStart(slots, 5)], [true, false], "dropped first");
+    assert.deepEqual([dropUnstarted(slots, 6), claimStart(slots, 5), claimStart(slots, 6), claimStart(slots, 7)], [true, false, false, true]);
+});
+
+test("a dropped cell runs nothing, and the next one runs on the same names", T, async () => {
+    const id = next + 1, c = start("dropped_ran = 1");
+    assert.equal(dropUnstarted(flag, id), true);
+    const d = await c.done;
+    assert.deepEqual([d.ok, d.error, posted.some((m) => m.id === id && m.started)], [false, CELL_DROPPED, false]);
+    assert.equal((await start("'dropped_ran' in globals()").done).value, false);
 });
 
 // --- the run's end ---

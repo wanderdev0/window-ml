@@ -211,6 +211,7 @@ namespace is recreated, which is how a loss is noticed (`benchLost`).
 - **Loss:** a watchdog kill (15 s script, 120 s start), a worker crash, the offscreen document closing, an extension
   reload. The housekeeping log records pyodide kills and cold starts with a time and a reason.
 
+- **What approved cells left running** (`python.left-cells`, offscreen `LeftRows`; the worker's own book is `cell-left.ts`): one row a kept cell, with its output since the return and the cap's timer. **Lost** with the worker or the document: its task then reads that the run's Python had to be restarted. The task row itself is the service worker's (`sw-tasks.ts`), and after a worker restart it is `orphaned` while the row here runs until the next cell, its next call or the cap.
 - **The keep's ended-run record** (`endedRuns`, declared `python.ended-runs`): the run ids `PY_END_TURN` or `PY_DELETE_RUN` ended, so a keep that
   arrives afterwards without the service worker's `turnLive` stamp arms nothing. The stamp itself is stored nowhere: the
   service worker derives it at every send from `runControllers`. **Loss:** the offscreen document closing empties the

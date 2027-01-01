@@ -18,21 +18,51 @@ A detach means a different thing for each kind of executor, and the code treats 
 
 The two compose: an `ml.sh` task belongs to the RUN, not to the cell that started it. A cell can start a long build,
 catch `Detached`, keep `e.task` and return; the kernel is free, and the build runs on. Parallel or long Python goes
-through `ml.sh` (`python sim.py`), not a background coroutine.
+through `ml.sh` (`python sim.py`): a background coroutine shares the kernel's one thread.
 
-## Why an asyncio task never outlives its cell
+## What an approved Python cell leaves running
 
-A cell may use asyncio freely INSIDE itself: top-level `await`, `asyncio.gather` over several `ml.sh` calls or fetches.
-A task it leaves pending does not survive it. After every cell's script, the sandbox's cancel runs as one coroutine
-with it (`docs/dev/python-sandbox.md`, "Where the cancel runs"): it spends every pending task under a 1 s budget, cuts
-the loop's queue, and revokes what the cell handed to JavaScript, and a task that keeps running refuses the cell's
-result. That is the sandbox's guarantee that no Python runs that nobody sees. It is also what keeps the namespace
-whole: a coroutine left running would interleave with the next cell at every `await`, on the same variables. And it
-would be invisible to the task table below, which is the only thing a model can await, tail or cancel.
+An asyncio Task that an APPROVED cell leaves pending runs on after the cell's result, as a task of the run. The result
+ends "Still running: work this cell started is task <id>…". A read-only cell's Tasks still end with the cell
+(`docs/dev/python-sandbox.md`, "Where the cancel runs"). The rules are [`ASYNC_CALLS.md`](../spec/ASYNC_CALLS.md) "(b)", item 3.
 
-This is what the code does today. The decided direction is that an approved cell's Tasks run on after it, under a task
-row; its plan is pending and nothing of it is built (`docs/spec/ASYNC_CALLS.md`, "Python work that outlives its cell",
-item 3).
+- **Whose work it is** is the cell's number, which the loop's queue carries in JavaScript (`spend-queue.ts`). Nothing
+  Python says decides it.
+- **cell-left.ts** (in the worker) decides at the return: entries, timers or open `ml` calls with the cell's number, and no
+  stop, so the cell is kept, at most `PY_LEFT_MAX` a run. It is over when none of the three is left. A Task that waits for
+  something only a later cell can give does not keep it.
+- **A cancel** refuses the number's calls, cancels its Tasks for a counted number of loop rounds, then drops its queued
+  entries, which ends code that swallows `CancelledError` with the variables kept. Code that never gives the thread back
+  meets an interrupt aimed at the number, then the kill, which takes the run's variables and every other kept cell.
+  The handler that reads the aim goes in when a worker first keeps a cell; until then CPython's own stands, for a
+  read-only cell would have the handler's attribute reads judged as its own.
+  An interrupt that only the loop's own code meets is set again: raised there it would lose the step that was due, and
+  the cell would wait for ever.
+- **left-rows.ts** (in the offscreen document) keeps a row for each kept cell: its output since the return, the cap's timer,
+  the kill. It answers `PY_LEFT` when the cell is over, `PY_LEFT_TAIL`, and `PY_LEFT_CANCEL`. The end is the reply to the service
+  worker's own question, so the service worker takes no new message for it.
+- **sw-py-left.ts** makes the task right after the stop check, with no wait between. The cell's wire client stays open until
+  the end and is marked with the task, so a call it makes later is judged, asked for and cancelled as that task's. The
+  next cell runs beside it.
+- **A cell that had itself detached** ends its own task with its result, which names a second task for what it left. Its
+  open calls and waiting asks are the second task's from then on (`goesOnAs`), so none is refused in between. `task` on the first id answers that it is done; those calls are awaited and
+  cancelled with the second id.
+- **A cell sent while such work never gives the thread back** cannot start. Its lease counts from the send (and again, in
+  full, from its start), so it detaches and its text names the tasks that run. A cancel of it is answered at once:
+  the document and the worker settle "started" or "dropped" on one slot of the interrupt channel (`claimStart`,
+  `dropUnstarted` in cell-left.ts), so a dropped cell never runs. The sandbox's 120 s start limit does not count behind
+  such work; the waiting cell's own cap does.
+- **When ending that work restarts Python** (its cap, or a cancel it does not obey), the waiting cell is not sent again: it
+  was written for variables that are gone. Its error says it did not run and why, and the run's next cell starts
+  on the fresh Python with the usual line on the lost names.
+- **What ends it:** its own end, a cancel, the cap (`detachedTaskMaxMin`, from the cell's start), and the session's end. The
+  turn's Stop and end do not.
+
+`PY_RUN` carries when the service worker started. After a restart nobody holds the grant of what an earlier one's cells
+left, so the first cell of the new one ends it, and a cell that was still running has its Tasks cancelled at its return.
+
+Names a kept cell writes between cells are in no cell's names record, and files it edits after the return are in no
+cell's list of edits.
 
 ## Mode 1 on `ml.sh`
 

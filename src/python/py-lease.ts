@@ -77,8 +77,11 @@ export function ringAppend(ring: string, chunk: string, max = PY_TAIL_RING_CHARS
 }
 
 /** What the cell's sandbox says a cancel did: the interrupt landed and the names are kept, or the sandbox was killed
- *  and they are lost, or the cell had already ended. */
-export type CellCancel = "interrupted" | "killed" | "ended";
+ *  and they are lost, or the cell had already ended, or it had not started and now never does. */
+export type CellCancel = "interrupted" | "killed" | "ended" | "unstarted";
+
+/** The error of a cell cancelled before its own code ran. */
+export const CELL_DROPPED = "Cancelled before it started: nothing of it ran.";
 
 /** Why a kill happened, as the offscreen document could read it from the interrupt channel AT KILL TIME: the
  *  interpreter never looked at the interrupt (a C call held the thread — the flag still held 2), it looked and the cell

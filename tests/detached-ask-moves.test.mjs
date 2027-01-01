@@ -774,6 +774,45 @@ test("left 3: the end of the work ends the ask it was waiting on, whose call is 
     } finally { await finish(run); }
 });
 
+for (const covered of [false, true]) test(`left 4: the end of the work ${covered ? "starts no turn while privacy mode covers the run's tab" : "starts the run's next turn"}`, T, async () => {
+    const run = await leftRun(), models = () => run.bg.calls.filter((c) => c.url.includes("/chat/completions")).length;
+    try {
+        answer(run.bg, { runId: run.hash, seq: run.moved.seq, ask: run.moved.id, decision: true });
+        await run.early[0];
+        await until(() => !run.turnLive());
+        await sleep(100);
+        if (covered) await run.bg.setLocal({ privacyMode: { all: true, tabs: [], urls: {}, pending: [] } });
+        const before = models();
+        run.over();
+        await until(async () => (await run.rows()).second.status === "done");
+        if (covered) { await sleep(300); assert.equal(models(), before); }
+        else await until(() => models() > before);
+    } finally { await finish(run); }
+});
+
+test("left 5: a cell that runs across a service worker restart keeps its result, a call it makes after the restart is refused, and what it left is said to be cancelled", T, async () => {
+    const run = await askRun({ urls: [] });
+    let bg;
+    try {
+        await until(async () => (await taskRows(run))[0]?.status === "running");
+        const key = `ml_tasks:${run.hash}`;
+        await until(() => run.bg.sessionStore[key]?.[0]?.status === "running");
+        bg = loadBackground({
+            config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", debugMode: "off", ...ON },
+            siteGate: true, openTabs: [SITE], session: structuredClone(run.bg.sessionStore), onPyTail: () => ({ running: true, text: "" }), onFetch: async () => jsonResponse({}),
+        });
+        const rt = bg.context.chrome.runtime, real = rt.sendMessage.bind(rt);
+        rt.sendMessage = (m, ...rest) => (m?.type === "PY_RESULT" ? Promise.resolve({ result: { ok: true, stdout: "", value: 41, left: true } }) : real(m, ...rest));
+        const call = await wireCall(bg, run.first, "fetch", [OTHER]);
+        assert.ok(call.error, JSON.stringify(call));
+        assert.equal(fetchCount(bg), 0);
+        assert.equal(bg.sessionStore[key][0].status, "running");
+        void bg.send({ type: "PY_DONE", cell: run.cell, run: run.hash, ok: true, bytes: 9 }, { ...OFFSCREEN });
+        await until(() => bg.sessionStore[key][0].status === "done");
+        assert.match(bg.sessionStore[key][0].text, /^41\n[^]*\n\nIts unfinished asyncio tasks were cancelled: the extension restarted while the cell ran\.$/);
+    } finally { await bg?.context.__mlCancelAllRunsForTest(); await finish(run); }
+});
+
 test("run log: the move writes one record naming the ask's kind and the task; a move that settled it writes it as a warning", T, async () => {
     const r = stepRun();
     try {

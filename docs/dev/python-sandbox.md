@@ -219,7 +219,8 @@ parses, encodes or injects — and the wrapper looks the harness up in the NAMES
 `sys.modules["_ml_harness"]` cannot force the import fallback onto patched modules. (4) No
 JsProxy lands in the Python namespace: injected inputs are `None`/`str` via `undefined`, and
 the stdout tee is Pyodide's JS-side `setStdout`, given the exact bytes (`stdoutWriter`; the `batched`
-handler strips each line's newline). (5) Nothing a cell scheduled runs AFTER its result is returned (`docs/plan/repl/PYTHON_CANCEL_GAPS.md`; its `finally`
+handler strips each line's newline). (5) Nothing a READ-ONLY cell scheduled runs AFTER its result is returned; what an approved cell left runs on under the
+cell's own number (`docs/dev/async-calls.md`, "What an approved Python cell leaves running") (`docs/plan/repl/PYTHON_CANCEL_GAPS.md`; its `finally`
 or `except` running during the cancel, inside the cell's own time, satisfies that). **Where the cancel runs:** in the
 readonly worker, in the HARNESS. The lockdown builds it at boot (`lockdown.ts` `_ml_make_cancel`, `run_script`) as a
 closure over captured callables and plain values, never modules, and the worker runs every cell's script and then the
@@ -592,7 +593,8 @@ announces itself). Six things are load-bearing:
   because you typed. A hung completion is still cleared by the next run's own start bound.
 - **The 15s cap is the SCRIPT's** (`PY_TIMEOUT_MS`). The timer armed at the post is the generous START bound
   (`PY_START_TIMEOUT_MS`, 120s: the queue ahead plus the cold start), and the worker's `started` message
-  (runtime up, this run's turn) swaps in the 15s. Armed from the post, the cold start and any queue were charged
+  (runtime up, this run's turn) swaps in the 15s. Behind work an earlier cell left running the bound is the cell's own cap
+  (`docs/dev/async-calls.md`). Armed from the post, the cold start and any queue were charged
   to the script: a run queued behind an 8s one was killed three seconds into its own work, and on a loaded CI
   runner a first `time.sleep(4)` was killed by the boot alone, both with "simplify the computation".
 - **Always locked down, and only from our own surfaces** (the `PYTHON_EXEC` choke point, `sender.url`): analysis

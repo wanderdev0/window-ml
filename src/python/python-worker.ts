@@ -35,7 +35,8 @@ import { sharePackages, type SharedPackages } from "./shared-packages";
 import { stoppedNotes } from "./stopped-note";
 import { makeCellWire } from "./cell-wire";
 import { cellNow, enterCell, tellCell } from "./spend-queue";
-import { leftCells, INT_AIM, INT_ENDED, INT_RUNNING, INT_SIGNAL, INT_SLOTS } from "./cell-left";
+import { claimStart, leftCells, INT_AIM, INT_ENDED, INT_RUNNING, INT_SIGNAL, INT_SLOTS } from "./cell-left";
+import { CELL_DROPPED } from "./py-lease";
 import { OUTPUT_CEILING } from "../agent/output-clip";
 import { pythonTable, type PythonTable, type PythonTableCut } from "../table/table-fit";
 
@@ -460,6 +461,8 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // Again, last before the script: the setup, or a library's load, can run what an approved cell left (a __del__).
         if (inside && names!.changed()) return timed({ ok: false, stdout: "", notInDialect: ODD_BUILTIN });
         watch?.start();
+        // Cancelled while an earlier cell's work held this thread (offscreen.ts `interruptCell`), and answered there.
+        if (interruptFlag && interruptFlag.length >= INT_SLOTS && !claimStart(interruptFlag, msgId)) return timed({ ok: false, stdout: "", error: CELL_DROPPED });
         // THE USER'S CELL IS ABOUT TO RUN. Said out loud so the offscreen watchdog swaps the generous START
         // bound for the script's own 15s at the only moment that 15s is meant to measure.
         onStarted?.();
