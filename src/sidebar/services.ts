@@ -140,6 +140,9 @@ export interface SidebarServices {
      * The panel says yes: its own stream IS the runtime's. Read during render, like `canContinue`.
      */
     stillLive(session: string): boolean;
+    /** Does the runtime report a running background task for this session? A turn ends while a cell it detached goes on, so
+     *  {@link stillLive} says no while that cell's question still waits. ABSENT where `stillLive` is always yes (the panel). */
+    tasksRun?(session: string): boolean;
     /** May this device answer this session's approvals? `{ runtime }`, its name (outside text), where it holds no grant to:
      *  the cards then keep what was asked and say so in place of their answers (answer-scope.tsx). ABSENT on the runtime's
      *  own surfaces (the panel, the overlay, the HUD): the answers are drawn. Read during render, like `stillLive`. */

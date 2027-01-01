@@ -34,7 +34,7 @@ import { evalReadonly, Denied } from "../readonly-exec";
 import { leftFromPage, namesInPage, type NamesToPage } from "../readonly-exec/names-wire";
 import { makeStreamSender } from "./stream-sender";
 import { formatReadonlyExec, readonlyRefused } from "./approval";
-import { takeSubcallUsage, emitDebug, enterDelegatedCall, exitDelegatedCall } from "../bus";
+import { takeSubcallUsage, emitDebug, enterDelegatedCall } from "../bus";
 import { defineState, readState, readableMembers } from "../state-registry";
 import { pageHostedAnswer } from "./page-run-state";
 import { type ChannelMessage, onIsolated, toIsolated } from "../page-channel";
@@ -45,14 +45,14 @@ import type { StoredReadPlan } from "../table/table-plan";
 /** Answer a delegated call with what the page's meter (bus.ts) has counted since its last report: the background loop
  *  can't read the meter, so it sums these. It is not that call's own spend where calls overlap, and the total is right.
  *  Undefined when nothing was delegated (keeps the envelope clean). */
-async function withSubUsage<T extends PageToolEnvelope>(fn: () => Promise<T>): Promise<T> {
-    enterDelegatedCall();
+async function withSubUsage<T extends PageToolEnvelope>(runId: string, fn: () => Promise<T>): Promise<T> {
+    const answered = enterDelegatedCall(() => runs.has(runId));
     try {
         const env = await fn();
         const sub = takeSubcallUsage();
         if (sub) env.subUsage = sub;
         return env;
-    } finally { exitDelegatedCall(); }
+    } finally { answered(); }
 }
 
 /** One active agent run's page-side state: its toolset by name. The designated answer (nodes, media,
@@ -63,6 +63,7 @@ export interface PageRun {
     driverSees?: boolean;          // does the driver see natively (native vs delegated look/locate feedback)
     visionModel?: string | null;   // the resolved vision reader — both carried onto the delegated ToolContext
     byWorker?: boolean;            // the worker drives the run; otherwise a page built it, and it has no `ml.current`
+    adopted?: boolean;             // the run came to this document: no caller here waits for its turn
     geo?: PageGeometry;            // the run's page geometry, answering the worker's vision host (made on first use)
 }
 
@@ -231,7 +232,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
         const ctx = toolContext(run.byName, run.model ?? null, null, run.driverSees ?? false, run.visionModel ?? null);
         const ml = (typeof window !== "undefined" ? window.ml : null) as unknown as import("../contract").MlApi;
         if (!ml) return { result: "" };
-        return withSubUsage(async () => {
+        return withSubUsage(runId, async () => {
             const v = await captureVerify(pageVisionHost(ml), ctx, null, "navigated");
             return { result: v.content || "", image: v.image, imageLabel: v.imageLabel, feedback: v.feedback };
         });
@@ -243,7 +244,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
         const ctx = toolContext(run.byName, run.model ?? null, null, run.driverSees ?? false, run.visionModel ?? null);
         const ml = (typeof window !== "undefined" ? window.ml : null) as unknown as import("../contract").MlApi;
         if (!ml) return { result: "" };
-        return withSubUsage(async () => {
+        return withSubUsage(runId, async () => {
             const host = pageVisionHost(ml);
             if (opts.verifyElement) {
                 const v = await captureVerifyElement(host, ctx, opts.verifyElement!, "typed");
@@ -263,7 +264,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
         const ml = (typeof window !== "undefined" ? window.ml : null) as unknown as import("../contract").MlApi;
         if (!ml) return { result: "" };
         // captureVerify makes a delegated describe sub-call for a text-only driver → meter its spend.
-        return withSubUsage(async () => {
+        return withSubUsage(runId, async () => {
             const v = await captureVerify(pageVisionHost(ml), ctx, { x: opts.verifyAt!.x, y: opts.verifyAt!.y }, "clicked");
             return { result: v.content || "", image: v.image, imageLabel: v.imageLabel, feedback: v.feedback };
         });
@@ -338,7 +339,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
     }
     // A tool (look/locate, or click/type/wait with verify) may make its own delegated vision sub-calls —
     // report their spend so the background loop can tally it (the page meter it can't read).
-    return withSubUsage(async () => {
+    return withSubUsage(runId, async () => {
         // The BACKGROUND-hosted path: the loop (and therefore the pointer store) lives in the service worker
         // while this tool runs in the page, so `ml.dereference` inside an approved exec has to ring back. Same
         // reverse channel the live-output stream uses, keyed by runId. Binding it here (rather than exposing a
@@ -417,11 +418,12 @@ export function envelopeFrom(tool: MlTool, args: Record<string, unknown>, env: A
 export function installToolDelegation(): void {
     onIsolated(async (event: ChannelMessage) => {
         if (!event.data || event.data.type !== "PAGE_TOOL_RUN") return;
-        const { callId, runId, name, args, reads, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker: inWorker, stream, finish, answerShape, answerSelect, geometry, pageRead, crossOriginWord, names } = event.data as { names?: NamesToPage; crossOriginWord?: boolean; verifyInWorker?: boolean; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; callId: string; runId: string; name: string; args: Record<string, unknown>; reads?: PreRead[]; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; stream?: boolean; finish?: boolean };
+        const { callId, runId, name, args, reads, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker: inWorker, stream, finish, ifLeft, answerShape, answerSelect, geometry, pageRead, crossOriginWord, names } = event.data as { names?: NamesToPage; crossOriginWord?: boolean; verifyInWorker?: boolean; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; callId: string; runId: string; name: string; args: Record<string, unknown>; reads?: PreRead[]; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; stream?: boolean; finish?: boolean; ifLeft?: boolean };
         // The END of a turn of a run the WORKER holds (sw-run-host.ts): it ends the run's registration here, as the page
         // path's caller does. Nothing of the run comes with it (the worker keeps the run's answer), and nothing goes back.
         if (finish) {
-            endRun(runId);
+            // `ifLeft`: only where no caller waits for the turn, since a waiting one takes the record itself.
+            if (!ifLeft || runs.get(runId)?.adopted) endRun(runId);
             toIsolated({ type: "PAGE_TOOL_RESULT", callId, envelope: { result: "" } });
             return;
         }

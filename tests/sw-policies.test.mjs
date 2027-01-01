@@ -192,6 +192,17 @@ test("the policy page's view lists the global policies, each session's, the buil
     assert.ok(v.global.length >= 1);
 });
 
+test("the policy page's view says when a rule bounded by the time ends, and nothing of one that reads the time in another way", () => {
+    const add = (source, label) => P.addRunPolicy("h-ends", { consumer: "fetch", effect: "allow", source, label, origin: "person" });
+    const other = add('(c) => c.host === "a.example" && c.now.slice(0, 10) === "2026-01-31"', "other"), until = add('(c) => c.host === "a.example" && c.now < "2026-01-31T18:00:00Z"', "until"), plain = add("(c) => true", "plain");
+    const v = P.policyView();
+    assert.equal(v.ends[until.id], "2026-01-31T18:00:00Z");
+    for (const p of [other, plain]) assert.ok(!(p.id in v.ends), p.label);
+    for (const p of [other, until, plain]) assert.ok(!(p.id in v.broken), p.label);
+    const rows = P.sessionPolicies("h-ends").rows;
+    assert.ok(rows.every((r) => r.entry.broken === undefined), "the session's own view too");
+});
+
 test("what the model reads lists the global and the run's policies, as written", () => {
     const seen = P.policiesForModel("h-old");
     const rows = seen.map((p) => `${p.scope} ${p.effect} ${p.label}`);
@@ -341,6 +352,25 @@ test("a call a REMOVED policy would have allowed asks with the cause removed, an
     assert.match(P.lapsedSentence(j.lapsed), /removed by the person/);
     assert.equal(P.judgeCall("h-lap-rm", "fetch", facts("https://rm.example/other")).lapsed, undefined, "a call it would not have covered gets no reason");
     assert.equal(P.judgeCall("h-lap-other", "fetch", facts("https://rm.example/a")).lapsed, undefined, "another run is not told about this one's policy");
+});
+
+test("a REMOVED policy that read the time puts a time on no decision: it is read only where nothing decided, for the reason", () => {
+    const run = "h-lap-now", later = '(c) => c.host === "lap.example" && c.now < "2999-01-01T00:00:00Z"';
+    for (const scope of ["global", "run"]) {
+        const add = (p) => scope === "global" ? P.addGlobalPolicy(p) : P.addRunPolicy(run, p);
+        const p = add({ consumer: "fetch", effect: "allow", source: later, label: "until then", origin: "person" });
+        assert.ok(P.judgeCall(run, "fetch", facts("https://lap.example/a")).now, "control: while it stands, the verdict holds for its instant");
+        P.removePolicy(p.id);
+        const asked = P.judgeCall(run, "fetch", facts("https://lap.example/a"));
+        // Its instant is on this judgement, and every record of a time is made for a decision: there is none here.
+        assert.deepEqual([asked.decision, asked.by, asked.lapsed.cause], [undefined, undefined, "removed"], scope);
+        for (const effect of ["allow", "deny", "ask"]) {
+            const live = add({ consumer: "fetch", effect, source: '(c) => c.host === "lap.example"', label: effect, origin: "person" });
+            const j = P.judgeCall(run, "fetch", facts("https://lap.example/a"));
+            assert.deepEqual([j.decision, "now" in j], [effect, false], `${scope}, ${effect}`);
+            P.removePolicy(live.id);
+        }
+    }
 });
 
 test("an ARCHIVED session's call asks with the cause archived; deleting the session drops the reason", () => {
@@ -689,4 +719,27 @@ test("an ask never allows: no combination with a matching ask returns allow, wha
         P.addRunPolicy(run, { ...precPolicy(eff), source: `(c) => c.url === ${JSON.stringify(PREC_URL)} && true` });
         assert.notEqual(P.judgeCall(run, "fetch", free ? FREE_FETCH : facts(PREC_URL)).decision, "allow", `${eff}, free ${free}`);
     }
+});
+
+// --- a policy that reads the time ---
+
+test("one judgement reads the clock once: two rules that meet at an instant are never both on or both off", (t) => {
+    const T = "2026-06-30T12:00:00Z", ms = Date.parse(T);
+    const run = "policy-now-1", url = "https://a.example/x";
+    P.addRunPolicy(run, { consumer: "fetch", effect: "allow", source: `(c) => c.now < "${T}"`, label: "until noon", origin: "person" });
+    P.addRunPolicy(run, { consumer: "fetch", effect: "deny", source: `(c) => c.now >= "${T}"`, label: "from noon", origin: "person" });
+    let reads = 0;
+    // Each reading of the clock is a second later than the one before, across the instant.
+    t.mock.method(Date, "now", () => ms - 1000 + 1000 * reads++);
+    const before = P.judgeCall(run, "fetch", P.fetchFacts(url));
+    assert.equal(before.decision, "allow");
+    assert.equal(before.now, "2026-06-30T11:59:59Z");
+    const after = P.judgeCall(run, "fetch", P.fetchFacts(url));
+    assert.equal(after.decision, "deny");
+    assert.equal(after.now, T, "the second judgement reads the clock again");
+});
+
+test("a judgement carries its instant only when a policy read the time", () => {
+    P.addRunPolicy("policy-now-2", { consumer: "fetch", effect: "allow", source: `(c) => c.host === "b.example"`, label: "b", origin: "person" });
+    assert.equal("now" in P.judgeCall("policy-now-2", "fetch", P.fetchFacts("https://b.example/")), false);
 });

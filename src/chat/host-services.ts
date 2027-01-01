@@ -221,6 +221,7 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
             const st = summaryOf(key as SessionKey)?.status;
             return st === undefined || st === "running" || st === "waiting";
         },
+        tasksRun: (key) => (summaryOf(key as SessionKey)?.background?.running ?? 0) > 0,
         highlight: (ref) => {
             // The shared views outline things on "the session's page" without naming it, because in a panel there is
             // only one. Here that is the session being read.

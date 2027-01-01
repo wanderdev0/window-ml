@@ -12,6 +12,7 @@
 import { pythonResumeText } from "../../python/ns-reset";
 import type { Session, Turn, AgentStep } from "../store";
 import { turnsRun } from "../store";
+import { citedCalls, citedNames } from "../../pointers/answer-tokens";
 import type { TokenUsage } from "../../contract/contract-chat";
 import type {
     ExportDocument, ExportDeletedFile, ExportSession, ExportBuild, ExportPage, ExportResume, ExportNote, ExportStep, ExportMessage,
@@ -117,6 +118,7 @@ function stepToJson(st: AgentStep): ExportStep {
         shRefused: st.shRefused?.length ? st.shRefused : undefined,
         shRefusedMore: st.shRefusedMore || undefined,
         cell: st.cell,
+        names: st.names,
 
         elements: st.elements,
         renderIn: st.renderIn,
@@ -219,6 +221,12 @@ function turnToMessages(t: Turn): ExportMessage[] {
     return out;
 }
 
+/** An answer's `cites`: the call each tool name in it means, by the rule the panel draws it with. Undefined when it cites no name. */
+function citesOf(text: string, s: Session, atStep?: number): ExportMessage["cites"] {
+    const cites = citedNames(text || "", citedCalls<AgentStep>(s.steps || [], atStep));
+    return cites.length ? cites : undefined;
+}
+
 /**
  * An agent session's conversation: the initial task, follow-up `say`s, and each turn's
  * answer, in the order they happened.
@@ -239,7 +247,7 @@ function agentMessages(s: Session): ExportMessage[] {
         pos: a.atStep || 0, ts: a.ts, isSay: false,
         msg: compact<ExportMessage>({
             role: "assistant" as const, text: a.text, at: iso(a.ts) || new Date(0).toISOString(),
-            atStep: a.atStep, status: a.status as ExportStatus, error: a.error,
+            atStep: a.atStep, cites: citesOf(a.text, s, a.atStep), status: a.status as ExportStatus, error: a.error,
         }),
     }));
 
@@ -260,7 +268,7 @@ function agentMessages(s: Session): ExportMessage[] {
     const msgs = inter.map(x => x.msg);
     if (!answers.length && (s.summary || s.answer)) {
         msgs.push(compact<ExportMessage>({
-            role: "assistant", text: s.answer || s.summary || "",
+            role: "assistant", text: s.answer || s.summary || "", cites: citesOf(s.answer || s.summary || "", s),
             at: iso(s.lastTs) || new Date(0).toISOString(),
             status: s.status as ExportStatus, error: s.error,
         }));
