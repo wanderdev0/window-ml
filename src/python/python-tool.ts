@@ -326,10 +326,10 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
             // built from the masked edits, at the end of whatever the cell's answer reads as, on every path.
             const format = async (r: PyExecResult, verify: boolean): Promise<string | ToolResult> => {
                 const out = await formatBody(r, verify);
-                // The worker's own lines about the cell, after every cut of the result: page tool answers it cut, then file edits.
+                // The worker's own lines about the cell, after every cut of the result: page tool answers it cut, file edits, its `ml.vars`, then what it left running (sw-py-left.ts).
                 // The tasks whose results the cell read come last (task-waits.ts `collectedLines`): nothing it printed follows them.
-                const { cutsLine, filesLine, varsLine, collectedLine } = r as { cutsLine?: unknown; filesLine?: unknown; varsLine?: unknown; collectedLine?: unknown };
-                const line = [cutsLine, filesLine, varsLine, collectedLine].filter((l) => typeof l === "string" && l).join("\n\n");
+                const { cutsLine, filesLine, varsLine, leftLine, collectedLine } = r as { cutsLine?: unknown; filesLine?: unknown; varsLine?: unknown; leftLine?: unknown; collectedLine?: unknown };
+                const line = [cutsLine, filesLine, varsLine, leftLine, collectedLine].filter((l) => typeof l === "string" && l).join("\n\n");
                 if (!line) return out;
                 return typeof out === "string" ? `${out}\n\n${line}` : { ...out, content: `${out.content}\n\n${line}` };
             };

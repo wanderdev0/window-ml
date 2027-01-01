@@ -190,3 +190,25 @@ test("a cell a page started has no member, whatever its message carries; an unkn
     assert.match(own.error.message, /this code has ml\./);
     assert.doesNotMatch(own.error.message + page.error.message.replace("ml.view.compile is not available", ""), /view/);
 });
+
+// --- a cell that returned with work still running ---
+
+test("a view compiled after the cell returned is on its step once that work ends, and the one from before is there once", T, async () => {
+    let over, before, after, compileLate;
+    const ended = new Promise((r) => { over = r; }), events = [];
+    const r = await cellRun(async (compile, { handle, bg }) => {
+        const rt = bg.context.chrome.runtime, real = rt.sendMessage.bind(rt);
+        rt.sendMessage = (m, ...rest) => (m?.type === "PY_LEFT" ? ended : real(m, ...rest));
+        before = await compile(TPL, handle);
+        compileLate = () => compile(TPL, handle);
+    }, { pyAnswer: () => ({ ok: true, value: 1, stdout: "", left: true }), onEvent: (e) => { events.push(plain(e)); } });
+    assert.match(r.toolResults.at(-1), /Still running: work this cell started is task t[0-9a-f]{6}\./);
+    assert.deepEqual(viewsOf(r).map((v) => v.view), [before.value.view]);
+    after = await compileLate();
+    assert.match(after.value?.view ?? "", /^@view:/, JSON.stringify(after));
+    const late = () => events.filter((e) => e.kind === "agent-step-views").flatMap((e) => e.views.map((v) => v.view));
+    assert.deepEqual(late(), [], "nothing before the work ends");
+    over({ how: "done", waiting: 0, error: "", text: "", dropped: 0 });
+    for (let i = 0; i < 200 && !late().length; i++) await new Promise((res) => setTimeout(res, 10));
+    assert.deepEqual(late(), [after.value.view]);
+});

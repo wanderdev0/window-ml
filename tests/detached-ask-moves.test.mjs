@@ -67,7 +67,7 @@ const fetchCount = (bg, url = OTHER) => bg.calls.filter((c) => c.url === url).le
  * `o.urls` (default one) waiting on the step from before the lease (Python's `asyncio.gather` raises several at once).
  * @param o `urls`: the early fetches; `hold`: keep the turn live (the model's final answer waits for `release`);
  *   `beforeStart(run, wire, bg)`: runs in the cell once the asks wait, before PY_STARTED; `idb`: keep the session so a
- *   second worker can read it; `config`
+ *   second worker can read it; `config`; `pyAnswer`: the cell's result
  * @returns the run, with `events`, `early` (each early call's outcome promise), `release`, `taskAsks()` and `cell` (the PY_RUN's cell id)
  */
 async function askRun(o = {}) {
@@ -88,13 +88,14 @@ async function askRun(o = {}) {
         for (const u of urls) early.push(wireCall(bg, wire, "fetch", [u]));
         if (urls.length) await until(() => earlyAskIds(self).length === urls.length && events.some((e) => e.kind === "agent-step" && (e.asks ?? []).filter((a) => a.state === "pending").length >= 1));
         await o.beforeStart?.(self, wire, bg);
-        await bg.send({ type: "PY_STARTED", cell: msg.cell, client: wire.client, startedAt: Date.now() }, { ...OFFSCREEN });
+        void bg.send({ type: "PY_STARTED", cell: msg.cell, client: wire.client, startedAt: Date.now() }, { ...OFFSCREEN });   // never answered
         await held;
     }, {
         calls, openTabs: [SITE], bodies: { [OTHER]: '{"n":42}', [OTHER2]: '{"n":2}', [OTHER3]: '{"n":3}', [SITE.url]: "the report" },
         ...(o.idb ? { idb: o.idb, keep: true } : {}),
         configExtra: { ...ON, ...(o.config ?? {}) },
         ...(o.hold ? { beforeModel: async (n) => { if (n >= calls.length) await turnOpen; } } : {}),
+        ...(o.pyAnswer ? { pyAnswer: o.pyAnswer } : {}),
         onEvent: (e) => { events.push(e); },
     });
     return Object.assign(self, r, {
@@ -709,6 +710,70 @@ test("upgrade 1: a step ask the old code stored (ended at the turn's end, no `mo
 });
 
 // ===== cleanup: nothing of ours leaves the process holding a timer =====
+// --- a detached cell that returned with work still running: what it asked is its second task's ---
+
+/** A cell with one moved ask that then returns leaving work running: the run, the ask, its two task rows, `over()` and the returned cell's `wire`. */
+async function leftRun(o = {}) {
+    let over;
+    const ended = new Promise((r) => { over = (how = {}) => r({ how: "done", waiting: 0, error: "", text: "", dropped: 0, ...how }); });
+    const run = await askRun({
+        ...o, pyAnswer: () => ({ ok: true, value: 41, stdout: "", left: true }),
+        beforeStart: async (_self, _wire, bg) => {
+            const rt = bg.context.chrome.runtime, real = rt.sendMessage.bind(rt);
+            rt.sendMessage = (m, ...rest) => (m?.type === "PY_LEFT" ? ended : m?.type === "PY_LEFT_CANCEL" ? (over({ how: "cancelled" }), Promise.resolve(true)) : real(m, ...rest));
+        },
+    });
+    const moved = await inDeck(run);
+    run.release();
+    await until(async () => (await taskRows(run)).length === 2);
+    const rows = async () => { const r = await taskRows(run); return { first: r.find((x) => x.id === moved.ask.task.id), second: r.find((x) => x.id !== moved.ask.task.id) }; };
+    await until(async () => (await rows()).first.status === "done");
+    return Object.assign(run, { moved, rows, over });
+}
+
+test("left 1: an ask of a cell that returned with work running goes on waiting, and an Approve runs its call once", T, async () => {
+    const run = await leftRun();
+    try {
+        const { id, seq } = run.moved;
+        assert.equal(taskAsk(run, id).state, "pending", "the cell's own end ends no ask of the work it left");
+        assert.equal((await run.rows()).second.status, "running");
+        answer(run.bg, { runId: run.hash, seq, ask: id, decision: true });
+        const r = await run.early[0];
+        assert.equal(r.error, undefined, JSON.stringify(r));
+        assert.equal(fetchCount(run.bg), 1);
+        assert.deepEqual(taskStates(run, id), ["pending", "allowed"]);
+    } finally { run.over(); await finish(run); }
+});
+
+test("left 2: a call made after the return asks as the second task, and is answered", T, async () => {
+    const run = await leftRun();
+    try {
+        const call = wireCall(run.bg, run.first, "fetch", [OTHER2]);
+        answer(run.bg, { runId: run.hash, seq: run.moved.seq, ask: run.moved.id, decision: true });
+        await run.early[0];
+        let ask;
+        await until(() => (ask = run.taskAsks().map((e) => e.ask).find((a) => a.id !== run.moved.id && a.state === "pending")));
+        assert.equal(ask.task.id, (await run.rows()).second.id);
+        answer(run.bg, { runId: run.hash, seq: ask.task.seq, ask: ask.id, decision: true });
+        assert.equal((await call).error, undefined);
+        assert.equal(fetchCount(run.bg, OTHER2), 1);
+    } finally { run.over(); await finish(run); }
+});
+
+test("left 3: the end of the work ends the ask it was waiting on, whose call is refused and never runs", T, async () => {
+    const run = await leftRun();
+    try {
+        run.over({ how: "cancelled" });
+        const r = await run.early[0];
+        assert.ok(r.error, JSON.stringify(r));
+        await until(() => taskAsk(run, run.moved.id).state !== "pending");
+        answer(run.bg, { runId: run.hash, seq: run.moved.seq, ask: run.moved.id, decision: true });
+        await sleep(60);
+        assert.equal(fetchCount(run.bg), 0);
+        assert.ok((await wireCall(run.bg, run.first, "fetch", [OTHER2])).error, "nor does a later call");
+    } finally { await finish(run); }
+});
+
 test("run log: the move writes one record naming the ask's kind and the task; a move that settled it writes it as a warning", T, async () => {
     const r = stepRun();
     try {

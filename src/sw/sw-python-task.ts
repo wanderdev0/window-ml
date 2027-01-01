@@ -64,8 +64,8 @@ const secs = (ms: number): string => `${Math.round(ms / 1000)} s`;
 /** The sentence for a cap, as the model reads it: whole minutes when it is, else seconds. */
 const capText = (ms: number): string => (ms % 60_000 === 0 ? `${ms / 60_000} min` : secs(ms));
 
-/** What a stop that ended the sandbox left of the run's names, as the model reads it. */
-const NAMES_LOST = "this run's names are lost.";
+/** What a stop that had to end the run's Python adds. */
+export const NAMES_LOST = "this run's names are lost.";
 
 /**
  * What a cancel did, in words: a fact, never a promise. A kill names WHY the interrupt did not end the cell only when
@@ -179,21 +179,33 @@ export function blocksNext(task: string, status: TaskOutcome["status"], cancelle
  * @param started whether the cell has started, for one that was sent and may not have; absent: it has
  */
 function pyTail(cell: string, started: () => boolean = () => true): TaskExecutor["tail"] {
+    return tailOf(() => tailPyCell(cell), () => (started() ? "It has just ended; its result arrives on its own." : "It has not started yet."), cell);
+}
+
+/**
+ * A `tail` over output the offscreen document keeps.
+ * @param read the output so far, null when the document has none of it
+ * @param gone the sentence when it has none
+ * @param name what the stored whole of a cut tail is called
+ * @param quiet the sentence for an output that is empty; absent: ""
+ */
+export function tailOf(read: () => Promise<string | null>, gone: () => string, name: string, quiet?: string): TaskExecutor["tail"] {
     return async (n, asked): Promise<string | TailAnswer | null> => {
-        const ring = await tailPyCell(cell);
-        if (ring === null) return started() ? "It has just ended; its result arrives on its own." : "It has not started yet.";
+        const ring = await read();
+        if (ring === null) return gone();
+        if (!ring && quiet !== undefined) return quiet;
         // Cut where it splits no secret (`cutSnapshot`; none read, at the cap): the caller masks `text`, and `whole` below.
         const d = pyTailText(ring, n, asked ? ASKED_TAIL_CHARS : OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined);
         if (!asked || !ring) return d.text;
         if (!d.cut || asked === "code") return { text: d.text };
         const whole = (await forModel(d.whole)).text;
-        const value = await storeText(whole, `task tail ${cell}`).catch(() => undefined);
+        const value = await storeText(whole, `task tail ${name}`).catch(() => undefined);
         return value ? { text: d.text, value, chars: whole.length } : { text: d.text };
     };
 }
 
 /** A sentence in place of a cell's output, for the person's detail. */
-const keptNotice = (notice: string): KeptRead => ({ rev: notice, parts: [{ notice }] });
+export const keptNotice = (notice: string): KeptRead => ({ rev: notice, parts: [{ notice }] });
 
 /**
  * A cell's output for the person's detail: all the offscreen document keeps of it, with its line times, or a sentence

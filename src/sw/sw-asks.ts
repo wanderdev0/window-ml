@@ -25,7 +25,7 @@ import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog, runLog } from "./sw-run-log";
 import { flatDetail } from "../log/run-log";
 import { forStored } from "./sw-scrub";
-import { endedAsksSettled, noteTaskAsk, settleEndedAsksWith, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, storableCell, taskCellOf, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
+import { endedAsksSettled, noteTaskAsk, settleEndedAsksWith, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, taskNow, hydrateTasks, storableCell, taskCellOf, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
 import { askSiteIn, stoppedSiteIn } from "../ask-site";
 import { stopOf } from "./ml-wire-serve";
 import { askValuesIn, type AskValue } from "../ask-values";
@@ -589,6 +589,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     // a new card never takes its place on the row. The call waits for nothing: no read, no sandbox, no sweep in flight. A
     // task whose row is not read yet has no row here: its call settles ended below, and its stored ask is the sweep's.
     if (storedTaskAsksLeft(runId)) settleStored(runId, takeReadTaskAsks(runId));
+    task = { ...task, id: taskNow(runId, task.id) };
     const row = taskRowsOf(runId).find((r) => r.id === task.id);
     if (!row || row.status !== "running" || (moving && row.step !== seq)) return moving ? null : Promise.resolve(ended("ended", "the run is not running here"));
     // The ask is keyed, logged and answered under the seq the task was detached in, as its row keeps it: a task is the one

@@ -18,7 +18,7 @@ import { filesRuleOutcome } from "./sw-files-proposal";
 import { pythonInstallTool } from "../tools/python-install-tool";
 import { installOutcome } from "./sw-pkg-install";
 import { taskTool } from "../tools/task-tool";
-import { cellDetached, cellEnded, detachedCapMs, notRunText, taskAction } from "./sw-tasks";
+import { cellDetached, cellEnded, detachedCapMs, goesOnAs, notRunText, taskAction, taskCallEnded } from "./sw-tasks";
 import { proposalOutcome } from "./sw-manifest-proposal";
 import { isLibraryDraft, libraryOutcome } from "./sw-library-proposal";
 import type { FetchLlmPayload, FetchResult, MlApi, MlTool, ShotBox, CallSpend, SubcallUsage, TokenUsage, ToolContext, ToolResult } from "../contract";
@@ -39,9 +39,13 @@ import { FILE_PREFIX } from "../pointers/token-prefixes";
 import { googleSheetCsvUrl, googleSheetId, isCurrentPage, typeFromExtension } from "../dom/dom";
 import { pythonTable } from "../table/table-fit";
 import { cellEditsLine } from "./sw-cell-edits-line";
-import { type BridgeMark, runPython } from "./sw-python";
+import { type BridgeMark, type PyKeptCell, runPython } from "./sw-python";
 import type { CellEdits } from "../session/cell-edits";
 import { stepEdits } from "../session/step-edits";
+import { detachPyLeft } from "./sw-py-left";
+import { PY_LEFT_MANY, pyLeftText } from "../python/py-left";
+import { clampDetachedMs } from "../python/py-lease";
+import { runInboxes } from "./sw-runs";
 import { leaseCell, pyQueueFull, takeKernel, type PyDetached } from "./sw-python-task";
 import { runCovered } from "./run-covered";
 import { privacyRefusal } from "./sw-privacy";
@@ -739,7 +743,10 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     let wireHandle: string | undefined;
     // The cell as a waiter on the run's tasks (`ml.tasks`): what it read is settled when it ends, or by its task's end.
     let waiter: CodeCell | undefined;
-    const isTask = (task: string): void => { if (wireHandle) markWireTask(wireHandle, task); if (waiter) cellDetached(waiter, task); };
+    // The task the cell became, once it did; and what it left running when it returned (null: as many as it may are kept).
+    let ownTask: string | undefined, left: PyKeptCell | null | undefined;
+    let sentMs = Date.now();
+    const isTask = (task: string): void => { ownTask = task; if (wireHandle) markWireTask(wireHandle, task); if (waiter) cellDetached(waiter, task); };
     const onStdout = opts.onStdout && ((chunk: string, ts?: number) => { if (attached) opts.onStdout!(chunk, ts); });
     const cuts = answerCuts();
     const untrusted = async () => isNoTab(ctx.tabId) || (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted";
@@ -764,7 +771,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         ...(pyCall?.bridges ? { bridges: true } : {}),
         stopped: queued ? queued.stopped : stopped,
         ...(mark ? { onSend: mark.sent } : {}),
-        ...(leased ? { cell: requestId, detachedMaxMs, onWire: (h: string) => { wireHandle = h; waiter = wireCell(h); if (queued) isTask(queued.task); } } : {}),
+        ...(leased ? { cell: requestId, detachedMaxMs, onLeft: (l: PyKeptCell | null) => { left = l; }, onWire: (h: string) => { sentMs = Date.now(); wireHandle = h; waiter = wireCell(h); if (queued) isTask(queued.task); } } : {}),
         ...(pyCall ? { onCellFacts: (f: { wire: { member: string; calls: number }[]; markSet: boolean; names?: unknown }) => { pyCall.facts = { ...pyCall.facts, wire: f.wire, ...(f.markSet ? { markSet: true } : {}), ...(f.names !== undefined ? { names: f.names } : {}) }; } } : {}),
     });
     // What the cell answered, as the tool reads it. A late one's (once detached) is read with the call's grant gone, so
@@ -772,6 +779,24 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const shape = (r: Awaited<ReturnType<typeof send>>) => {
         const res = pythonShape(r, pyCall, shot, loaded), cutsLine = cuts.text();
         return cutsLine ? { ...res, cutsLine } : res;
+    };
+    /**
+     * Make a task of what the returned cell left running, and say so; work whose turn was stopped, or whose own task has
+     * ended, is cancelled instead. Synchronous, and called after the cell's last await, so nothing comes between.
+     * @param made how many views its step already has
+     * @returns the line its result carries, "" for none
+     */
+    const leaves = (made: number): string => {
+        if (!left) return left === null ? PY_LEFT_MANY : "";
+        const kept = left, was = ownTask;
+        if (was === undefined ? stopped() || !runInboxes.has(ctx.runId) : taskCallEnded(ctx.runId, was)) { void kept.cancel(); return ""; }
+        const views = pyCall?.views;
+        const id = detachPyLeft(kept, { runId: ctx.runId, code, ...(seq !== undefined ? { seq } : {}), startedMs: sentMs, capMs: clampDetachedMs(detachedMaxMs), onAsk: opts.onAsk, ...(was !== undefined ? { was } : {}),
+            ...(views ? { views: async () => (await views.end()).slice(made) } : {}) });
+        if (was !== undefined) goesOnAs(ctx.runId, was, id);
+        // What it read before the return was settled with its result, or is its first task's to settle.
+        if (waiter) waiter.task = id;
+        return pyLeftText(id);
     };
     // An ATTACHED cell's result, or its error: it ends with a line for each task result the cell read, or, when the cell
     // did not end well, those results go to the model on their own.
@@ -782,7 +807,8 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         // step is already answered, and its views come with its task's end (`late`, below).
         if (pyCall?.views && !stopped()) pyCall.made = await pyCall.views.end();
         const collectedLine = waiter ? cellEnded(waiter, (res as { ok?: unknown }).ok !== false) : "";
-        return collectedLine ? { ...res, collectedLine } : res;
+        const leftLine = leaves(pyCall?.made?.length ?? 0);
+        return { ...res, ...(leftLine ? { leftLine } : {}), ...(collectedLine ? { collectedLine } : {}) };
     };
     const seq = pyCall?.step?.seq ?? pyCall?.trySeq;
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
@@ -793,7 +819,8 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         let res: Record<string, unknown>;
         try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null, ...kept }; }
         // Its views go to its step with the task's end (`TaskOutcome.views`): the step itself was answered at the detach.
-        const out = await opts.late!(res), views = pyCall?.views ? await pyCall.views.end() : [];
+        const views = pyCall?.views ? await pyCall.views.end() : [], leftLine = leaves(views.length);
+        const out = await opts.late!(leftLine ? { ...res, leftLine } : res);
         return { ...out, ...kept, ...(views.length ? { views } : {}) };
     };
     const waited = await takeKernel({

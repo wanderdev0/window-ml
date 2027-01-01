@@ -300,6 +300,9 @@ interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
     claimed?: boolean;
     /** The model's `task cancel` was asked: its end is decided, and the executor's own end still records it. */
     cancelAsked?: boolean;
+    /** The task its cell's work goes on as, once the cell returned ({@link goesOnAs}): a call or an ask of this one is then
+     *  that one's. Memory only: after a worker restart neither has a client to call through. */
+    heir?: string;
     /** Set on a row rebuilt from storage whose executor ran in another document (a cell): the executor's end, told after the
      *  worker that started it was gone, settles it. */
     settle?: (o: TaskOutcome) => void;
@@ -831,6 +834,15 @@ export function onTaskNames(f: (runId: string, step: number, names: unknown) => 
  * @param end how it ended
  */
 function taskEnded(runId: string, id: string, end: TaskEndKind): void {
+    const mine = tasks.get(runId);
+    // Its cell returned and left work running: what that work still asks ends with the task it goes on as.
+    if (end === "finished" && mine?.get(id)?.heir !== undefined) return;
+    for (const t of mine?.values() ?? []) if (t.heir === id) tellEnded(runId, t.id, end);
+    tellEnded(runId, id, end);
+}
+
+/** Call each listener for one task. */
+function tellEnded(runId: string, id: string, end: TaskEndKind): void {
     for (const f of endListeners) { try { f(runId, id, end); } catch { /* one listener's failure is not the rest's */ } }
 }
 
@@ -1522,6 +1534,21 @@ export function takeReadTaskAsks(runId: string): StoredTaskAsk[] {
 }
 
 /**
+ * A detached cell returned and left work running: every call and waiting ask of its task is now the task's that work goes
+ * on as. Said before the first one's end, so nothing in flight is refused between the two.
+ * @param runId the run
+ * @param from the cell's task
+ * @param to the task its work goes on as
+ */
+export function goesOnAs(runId: string, from: string, to: string): void {
+    const t = tasks.get(runId)?.get(from);
+    if (t) t.heir = to;
+}
+
+/** The task a call that arrived as `id`'s belongs to now ({@link goesOnAs}). */
+export const taskNow = (runId: string, id: string): string => tasks.get(runId)?.get(id)?.heir ?? id;
+
+/**
  * Whether a running task's end is decided before its row says so: its own end is being written (`ending`), another end
  * claimed it (`claimed`: a Stop, a page change, the turn's end), or the person stopped it (`personStopped`, the one of
  * these a row keeps across a worker's death), or the model's `task cancel` was asked (`cancelAsked`). A task's call is
@@ -1555,6 +1582,7 @@ export function taskEndedRefusal(what: string): string {
  * @param id the task
  */
 export function taskCallEnded(runId: string, id: string): boolean {
+    id = taskNow(runId, id);
     const t = tasks.get(runId)?.get(id);
     return !t || t.status !== "running" || taskEndDecided(runId, id);
 }

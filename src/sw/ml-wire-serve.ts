@@ -457,14 +457,15 @@ export function openWireClient(c: { from: WireFrom; run: string | null; realm: W
 
 /**
  * Mark an open client as the code of a detached task: its later nested asks are that task's. Called only by the worker's
- * own detach (a leased cell becoming a task), never for anything a message says; a client is marked once.
+ * own detach (a leased cell becoming a task, or what a returned cell left running), never for anything a message says.
  * @param handle the client the detached cell's calls carry
  * @param task the task's id, as `detachTask` made it
- * @returns whether it was marked: false for an unknown or closed handle, or one already marked
+ * @param was the task it is marked as now, for a detached cell whose work goes on as a second task once it returned
+ * @returns whether it was marked: false for an unknown or closed handle, or one marked as anything but `was`
  */
-export function markWireTask(handle: string, task: string): boolean {
+export function markWireTask(handle: string, task: string, was?: string): boolean {
     const c = clients.get(handle);
-    if (!c || c.task !== undefined) return false;
+    if (!c || c.task !== was) return false;
     c.task = task;
     return true;
 }

@@ -104,10 +104,11 @@ export class LeftRows {
         if (!r) return false;
         if (!left) { this.rows.delete(id); return false; }
         r.returned = true;
+        if (stopped) { if (r.over) this.close(r); else void this.stop(r); return false; }   // the service worker is told of nothing to hold
         this.unread.set(r.client, r);
         if (r.over) { this.close(r); return true; }   // it ended before its result was read
         r.cap = setTimeout(() => void this.stop(r), Math.max(0, r.leave.capMs - (Date.now() - r.bornAt)));
-        if (stopped || r.leave.from < this.newest) void this.stop(r);
+        if (r.leave.from < this.newest) void this.stop(r);
         return true;
     }
 

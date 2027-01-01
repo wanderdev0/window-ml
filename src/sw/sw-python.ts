@@ -34,12 +34,13 @@ import { hydrateTasks, rehydratedCellTask } from "./sw-tasks";
 import { plainPyOutcome } from "./sw-python-late";
 import { dialectLibraries } from "./sw-libraries";
 import type { DialectLibrary } from "../python/python-dialect-run";
-import { cellLimitMs, type CellCancelAnswer } from "../python/py-lease";
+import { clampDetachedMs, cellLimitMs, type CellCancelAnswer } from "../python/py-lease";
 import { defineState } from "../state-registry";
 import { DEFAULT_CONFIG, filesQuotaBytes } from "../contract/contract-config";
 import { idleMinutes } from "../python/py-reap";
 import { dropRunInstalls, runInstalls } from "./sw-pkg-installs";
 import type { KeptText } from "../agent/kept-output";
+import type { PyLeft } from "../python/left-rows";
 
 // LIVE python_exec stdout streaming: maps a run's streamId (the page requestId) → its tabId, so a PY_STDOUT
 // chunk the offscreen doc forwards can be relayed to the RIGHT page. Set when a streaming PYTHON_EXEC starts,
@@ -235,6 +236,9 @@ export interface PythonCaller {
     /** The cap on how long the leased cell may run detached, in ms (the person's `detachedTaskMaxMin`): sent with its PY_RUN,
      *  which the offscreen document clamps to its ceiling. Set only by worker code, with `cell`. */
     detachedMaxMs?: number;
+    /** Lets a leased cell outside the dialect leave work running after its return, and is told when it did, before the result
+     *  is: its handle, or null when the run already keeps as many as it may. Set only by worker code, with `cell`. */
+    onLeft?: (left: PyKeptCell | null) => void;
     /** Run the cell INSIDE the dialect only, under the fork's gate (docs/spec/PYTHON_DIALECT.md, "Membership replaces
      *  `mode`"): a run the worker drives trying it before its own gate. Honoured only with `runGated`. A cell outside
      *  comes back as `notInDialect` and nothing it did is kept. */
@@ -248,6 +252,34 @@ export interface PythonCaller {
      *  it set the outside mark, and which names the cell set, unread. For the cell's recorded facts (docs/spec/CELL_FACTS.md); set only by worker code, and
      *  never read by a decision. */
     onCellFacts?: (facts: { wire: { member: string; calls: number }[]; markSet: boolean; names?: unknown }) => void;
+}
+
+/** A cell that returned and left work running (left-rows.ts), reached by its wire handle. */
+export interface PyKeptCell {
+    handle: string;
+    /** How that work ended; asked for at once, so it is never missed. */
+    ended: Promise<PyLeft>;
+    /** End it. Its calls are refused from here on; resolves once none of it runs. */
+    cancel(): Promise<void>;
+    /** What it printed since the return, or null once it is over. */
+    output(): Promise<KeptText | null>;
+}
+
+const STARTED = Date.now();   // state: fixed
+
+/**
+ * The handle of a cell that left work running.
+ * @param handle its wire client
+ * @param close closes that client
+ */
+function keptCell(handle: string, close: () => void): PyKeptCell {
+    const ask = (type: string): Promise<unknown> => chrome.runtime.sendMessage({ type, client: handle });
+    return {
+        handle,
+        ended: ask("PY_LEFT").catch(() => null).then((end) => (end as PyLeft | null) ?? { how: "lost" as const, waiting: 0, error: "", text: "", dropped: 0 }).finally(close),
+        cancel: async () => { close(); await ask("PY_LEFT_CANCEL").catch(() => { /* the document is gone, and the work with it */ }); },
+        output: async () => (await ask("PY_LEFT_TAIL").catch(() => null) as KeptText | null) ?? null,
+    };
 }
 
 /** The most tables a page-started cell's page may read before it. */
@@ -447,6 +479,9 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     }
     // A keep is a LIVE turn's: checked again at every send, since the awaits above and the retry below can cross the turn's
     // end (`endPythonTurn`), and a keep landing after it would outlive its turn in the offscreen document.
+    // Only an approved cell's work may outlive it, and only in the sandbox this worker can still reach it in.
+    if (cell && outside && wire && caller.onLeft) Object.assign(run, { left: { capMs: clampDetachedMs(caller.detachedMaxMs), from: STARTED } });
+    let leaves = false;
     if (cell) liveCells.add(cell);
     const attempt = () => ensureOffscreen().then(() => {
         // Every cell of a worker-hosted run says whether its turn is live, so the offscreen document knows the run is not between turns.
@@ -464,6 +499,12 @@ export async function runPython(payload: any, requestId: string | undefined, cal
             forgetOffscreen();
             return attempt();
         });
+        // Taken off the result, as the names are below: the handle goes to the caller that can make a task of it.
+        const { left, leftMany } = (res ?? {}) as { left?: unknown; leftMany?: unknown };
+        if (left !== undefined) delete (res as { left?: unknown }).left;
+        if (leftMany !== undefined) delete (res as { leftMany?: unknown }).leftMany;
+        if (left === true && wire && caller.onLeft) { leaves = true; caller.onLeft(keptCell(wire.handle, wire.close)); }
+        else if (leftMany === true) caller.onLeft?.(null);
         // Closed first, so no call of the cell lands after its changes are settled.
         const settle = vars && (wire?.close(), vars.changes.size > 0) ? await settleCellVars(caller.wireRun!, vars, !res || (res as { notInDialect?: unknown }).notInDialect !== undefined || !!caller.stopped?.(), caller.stopped) : "";
         if (settle && res && typeof res === "object") Object.assign(res, { varsLine: settle });
@@ -495,7 +536,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         return { error: (err as Error)?.message || String(err) };
     } finally {
         if (streamId) pyStreamTabs.delete(streamId);
-        wire?.close();
+        if (!leaves) wire?.close();
         if (vars?.changes.size) await settleCellVars(caller.wireRun!, vars, true);   // the cell gave no result
         if (cell) { liveCells.delete(cell); settledCells.push(cell); if (settledCells.length > SETTLED_CELLS_MAX) settledCells.shift(); }
     }

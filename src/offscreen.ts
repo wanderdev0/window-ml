@@ -1292,7 +1292,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
             const len = (x: unknown) => (typeof x === "string" ? x.length : 0);
             const bytes = len(o.stdout) + len(o.error) + len(o.value);
             // Kept for a worker that was evicted meanwhile and asks (`PY_RESULT`), whose reply this one's went nowhere.
-            holdResult(cell, r);
+            holdResult(cell, (r as PyResult | undefined)?.left ? { ...(r as object), leftBy: wireStamp!.client } : r);
             try { chrome.runtime.sendMessage({ type: "PY_DONE", cell, run: wireStamp!.run, ok: (r as { ok?: boolean } | undefined)?.ok !== false, bytes }).catch(() => { /* no worker listening */ }); } catch { /* context gone */ }
         });
     return true;   // keep the channel open for the async result
@@ -1389,6 +1389,9 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
         // Once: the result is forgotten as it is handed over.
         // The worker that ran the cell is gone, and with it the changes to `ml.vars` it held back: the result says which.
         const result = takeResult(msg.cell);
+        // What it left running was for the service worker that sent it to hold: this one has no handle for it.
+        const leftBy = (result as { leftBy?: unknown } | null)?.leftBy;
+        if (typeof leftBy === "string") void leftRows.cancel(leftBy);
         const cellVars = result && typeof result === "object" ? varsOfResult.get(result) : undefined;
         if (!cellVars) { sendResponse({ result }); return undefined; }
         void cellVars.lost().catch(() => "").then((varsLine) => sendResponse({ result: varsLine ? { ...(result as object), varsLine } : result }));
