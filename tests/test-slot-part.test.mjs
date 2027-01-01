@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { NEVER_LEAVES, boxMark, partNames, partOnBox, partPlan, pushedBase, setBoxMark, sharedNever, PART_RUN_MAX_MS } from "../scripts/test-slot-part.mjs";
+import { NEVER_LEAVES, boxMark, partNames, partOnBox, partPlan, pushedBase, setBoxMark, sharedNever, PART_LONG_MS, PART_RUN_MAX_MS } from "../scripts/test-slot-part.mjs";
 import { CHANGE_MAX_BYTES, CHANGE_MAX_FILES, CHANGE_MAX_PACKED } from "../scripts/box-patch.mjs";
 import { attemptBoxJob, autoPartsEnabled, failedTitles } from "../scripts/test-slot-box.mjs";
 import { acquire, beforeLeaving, look, placePart, routeToBox, startTime, stayedWhy } from "../scripts/test-slot.mjs";
@@ -214,6 +214,15 @@ test("partOnBox: a free slot and a run that fits its ten minutes, else it is not
     assert.equal(at({ free: true }, [], [PART_RUN_MAX_MS]), PART_RUN_MAX_MS + 22_500);
     for (const box of [null, undefined, { free: false }]) assert.equal(at(box), null);
     assert.equal(at({ free: true }, [], [PART_RUN_MAX_MS + 1]), null);
+});
+
+test("partOnBox: a long run leaves the box's last free place to short ones, whatever fills the others", () => {
+    const at = (running, queued, ms) => partOnBox({ box: { free: running + queued < 5, running, queued, slots: 5 }, onBox: [ms], here: [], median: (d) => d.at(-1) });
+    for (let running = 0; running <= 5; running++) for (let queued = 0; running + queued <= 5; queued++) {
+        const places = 5 - running - queued;
+        assert.equal(at(running, queued, PART_LONG_MS) != null, places >= 1, `short, ${running} running, ${queued} queued`);
+        assert.equal(at(running, queued, PART_LONG_MS + 1) != null, places >= 2, `long, ${running} running, ${queued} queued`);
+    }
 });
 
 test("placePart: every state of the laptop, with the box free, full and silent", (t) => {
@@ -427,6 +436,15 @@ test("stayedWhy: every state of the box has its own reason", () => {
     assert.equal(new Set(why).size, 8, why.join("\n"));
     assert.match(why[4], /no free slot/);
     assert.match(why[5], /too long/);
+});
+
+test("stayedWhy: a run that started here while the box would have been earlier says a slot came free, not that the box was slow", () => {
+    const why = (est, o = {}) => stayedWhy({ on: true, asked: true, box: { free: true, running: 0, queued: 0, slots: 5 }, est, ...o });
+    assert.match(why({ laptop: 1_509_022, box: 47_500 }), /came free here first/);
+    assert.match(why({ laptop: 57_500, box: 47_500 }), /not finish it enough earlier/, "earlier by the margin and no more");
+    assert.match(why({ laptop: 57_501, box: 47_500 }), /came free here first/);
+    assert.match(why({ laptop: 57_501, box: 47_500 }, { margin: 20_000 }), /not finish it enough earlier/, "a suite's own margin");
+    assert.match(stayedWhy({ on: true, asked: true, box: { free: true, running: 4, queued: 0, slots: 5 }, est: { laptop: 9 } }), /last free place/);
 });
 
 test("tickets written by version 11, waiting and gone to the box, are read by this version", (t) => {

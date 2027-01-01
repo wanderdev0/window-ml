@@ -12,6 +12,8 @@ import { uncommittedChange } from "./box-patch.mjs";
 export const PART_COST = Object.freeze({ setup: 20_000, poll: 2_500, run: 25_000 });
 /** The box ends a part at 10 minutes: one expected to run longer than this is not offered. */
 export const PART_RUN_MAX_MS = 8 * 60_000;
+/** A part expected to run longer than this leaves the box's last free place to short ones. */
+export const PART_LONG_MS = 2 * 60_000;
 /** A waiting part goes to the box only for a finish earlier by more than this. */
 export const PART_MARGIN_MS = 10_000;
 
@@ -165,14 +167,17 @@ export function partPlan({ names, cwd, table, remoteHeads = defaultRemoteHeads }
     return { sha, only: named.only, change };
 }
 
+/** Whether the box, as last read, has one free place and no more. */
+export const lastPlace = (box) => box.free && box.slots - box.running - box.queued < 2;
+
 /**
- * The box's estimated finish for a waiting part, in ms from now, or null when it is not offered there: no free slot, or
- * a run the box would end before it is through.
- * @param {{ box: { free: boolean } | null, onBox: number[], here: number[], median: (xs: number[]) => number }} o the
+ * The box's estimated finish for a waiting part, in ms from now, or null when it is not offered there: no free slot, a
+ * run the box would end before it is through, or a long one ({@link PART_LONG_MS}) while only one place is free.
+ * @param {{ box: { free: boolean, running?: number, queued?: number, slots?: number } | null, onBox: number[], here: number[], median: (xs: number[]) => number }} o the
  *   durations of this shape on the box and on the laptop, oldest first
  */
 export function partOnBox({ box, onBox, here, median }) {
     if (!box?.free) return null;
     const run = onBox.length ? median(onBox) : here.length ? median(here) : PART_COST.run;
-    return run > PART_RUN_MAX_MS ? null : PART_COST.setup + run + PART_COST.poll;
+    return run > PART_RUN_MAX_MS || (run > PART_LONG_MS && lastPlace(box)) ? null : PART_COST.setup + run + PART_COST.poll;
 }
