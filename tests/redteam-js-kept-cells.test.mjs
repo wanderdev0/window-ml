@@ -137,7 +137,7 @@ test("keep.from and keep.capMs are finite numbers only: a numeric string, null, 
             const out = await c.answer;
             assert.equal(out.kept, undefined, `${field}=${name}: the new cell is not kept`);
             assert.equal(await oSend({ type: "JS_LEFT", client }), null, `${field}=${name}: nothing was kept under its client`);
-            assert.equal(await oSend({ type: "JS_TAIL", client: "mlw-old" }), [], `${field}=${name}: the kept cell was not dropped`);
+            assert.deepEqual(await oSend({ type: "JS_TAIL", client: "mlw-old" }), [], `${field}=${name}: the kept cell was not dropped`);
             assert.equal(old.w.terminated, false, `${field}=${name}: its worker still runs`);
         }
     }
