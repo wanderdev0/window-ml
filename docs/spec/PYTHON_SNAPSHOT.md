@@ -280,7 +280,11 @@ Each is a test or a row a builder writes.
      list. So **no image is taken of a worker that loaded a compiled library after its start-up** (fine reason `loads`), which is read from the linker's own list in JavaScript, compared with that list at
      the end of the start-up, and never from anything Python says, since an approved cell can rewrite what Python keeps. The
      comparison is of libraries, not of handles: the first import of a shipped compiled module opens another handle on a
-     library the start had loaded, which is no load; those handles are recorded and put back (the table above). The
+     library the start had loaded, which is no load; those handles are recorded and put back (the table above). At the
+     take, two entries are the same library when they are the same record object of the linker's, whatever path or handle
+     leads to it, since the start lists each library under two paths. In another worker no such object can be compared, so
+     at the restore a library is its path in the linker's list, and the layout guard has already required the same paths at
+     the same addresses; a handle whose path the fresh worker's start did not load is refused before a byte is written. The
      linker puts a library's data where the heap has room, which depends on what the cells had allocated, and a fresh
      worker has no such cells. Measured 2027-01-01 (Node, the shipped core, contourpy and kiwisolver on numpy, 5
      repetitions, the same each time): with the libraries loaded after cells had run, a replay put both at other

@@ -64,6 +64,7 @@ test("a fresh interpreter becomes the saved one: names, objects, generators, arr
     const state = JSON.parse(JSON.stringify(image));
     assert.strictEqual(cannotRestore(b.m, b.boot, state), null);
     await restoreImage(b.m, b.boot, state, await bytes());
+    assert.deepStrictEqual(describeImage(b.m, b.boot).handles, image.handles, "the handles put back are the ones recorded");
     const ask = (code) => b.py.runPython(code);
     const PROBE = `repr((float(frame.b.sum()), frame.groupby(frame.a % 3).b.mean().tolist(), point.twice(), next(numbers), float(big.sum()), order, list(set(order)), random.random(), float(np.linalg.det(np.eye(3)))))`;
     assert.strictEqual(ask(PROBE), maker.py.runPython(PROBE));
@@ -113,6 +114,7 @@ test("an image naming a function no library here has is refused before the write
     const m = { ...maker.m, wasmTable: { length: maker.boot.layout.table }, __hiwire_get: (i) => { if (i >= maker.boot.refs.length) throw new Error("end"); return maker.boot.refs[i]; } };
     assert.strictEqual(cannotRestore(m, maker.boot, image), null, "control: this worker would be accepted");
     for (const slot of [["gone.so", "PyInit_x"], [image.layout.libs[0][0], "no_such_export"]]) assert.match(cannotRestore(m, maker.boot, { ...image, table: [slot] }), /no library here/);
+    assert.match(cannotRestore(m, maker.boot, { ...image, handles: [...image.handles, [8, "/shared/packages/gone.so"]] }), /not loaded here/);
     assert.match(cannotRestore(m, maker.boot, { ...image, heap: 1 }), /smaller/);
     assert.match(cannotRestore(maker.m, maker.boot, image), /already run something/);
 });
