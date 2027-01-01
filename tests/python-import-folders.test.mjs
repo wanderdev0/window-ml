@@ -185,10 +185,17 @@ test("an outside cell imports from its folder after an inside one, and what it i
     assert.deepStrictEqual(json(r.answers[4]).path, json(r.answers[2]).path.slice(1));
 });
 
+test("a later outside cell imports from its folder again after an inside one", T, async () => {
+    const r = await boot({ seed: { "agent/zz_own.py": SAYS }, steps: [{ cell: "1 + 1" }, inside("1 + 1"), { cell: "import zz_own\nprint(zz_own.VALUE)" }] });
+    assert.deepStrictEqual([r.answers[1].asked, r.answers[2].stdout], [null, "7"], JSON.stringify(r.answers));
+});
+
 for (const [name, change] of Object.entries({
     "adds a folder to sys.path": `import sys\nsys.path.append("/files/agent")`,
     "puts another list in sys.path's place": "import sys\nsys.path = list(sys.path)",
     "takes a library folder off sys.path": "import sys\nsys.path.pop()",
+    "puts another folder in a library folder's place": `import sys\nsys.path[1] = "/files/agent"`,
+    "puts an object that counts as false in the first place": "import sys\nclass Empty:\n    def __bool__(self): return False\nsys.path[0] = Empty()",
     "puts a text that says it equals anything on sys.path": "import sys\nclass Same(str):\n    def __eq__(self, other): return True\n    def __ne__(self, other): return False\n    __hash__ = str.__hash__\nsys.path[1] = Same('/files/agent')",
 })) {
     test(`after an outside cell ${name}, an inside cell asks`, T, async () => {
