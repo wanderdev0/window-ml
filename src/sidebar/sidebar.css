@@ -5816,7 +5816,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* The tree in the text view's frame: `.code` and `.hljs` give its border and colours, and this the block's padding. */
 .page-ask-tree { white-space: normal; padding: 1em 1em 1em 16px; }
 /* …and the text view of the same arguments starts there too. */
-.page-ask-json pre.code:not(.numbered) > code.hljs { padding-left: 16px; }
+.page-ask-json pre:not(.numbered) > code.hljs { padding-left: 16px; }
 /* One type in both views: a tree row would otherwise take its own smaller size inside the block. */
 .page-ask-tree .jt-row { font: inherit; }
 /* What a collapsed node of the inert tree hides: the count of its entries, after its preview. */
