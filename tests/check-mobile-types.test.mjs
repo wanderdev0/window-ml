@@ -68,6 +68,7 @@ test("output cut off in the middle fails, with or without a final newline", () =
     assert.equal(ran(SHARED + "../src/util.ts(3,1): error TS2322: Type").ok, false);
     assert.equal(ran(SHARED + "../src/util.ts(3,1): err\n").ok, false);
     assert.equal(ran(SHARED + "../src/ut\n").ok, false);
+    assert.equal(ran("  Property 'x' is missing.\n" + SHARED).ok, false);
 });
 
 test("a compiler killed by a signal or never started fails", () => {
