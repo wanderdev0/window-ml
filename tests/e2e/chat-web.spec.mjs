@@ -4099,9 +4099,9 @@ test("wheeling back to the bottom keeps the page following output streamed strai
 /** A session that scrolls, with a settled answer holding a link, a finished step (with `tree`, one whose value is a
  *  JSON tree; with `result`, one returning that value), and (with `running`) a step still running. `stream(ms)` then
  *  grows it by a line every `ms` and `hush()` stops that. */
-async function followed(page, hash, { running = false, tree = false, result = "1" } = {}) {
+async function followed(page, hash, { running = false, tree = false, table = false, result = "1" } = {}) {
     const key = `laptop:${hash}`;
-    await page.evaluate(([k, h, running, tree, result]) => {
+    await page.evaluate(([k, h, running, tree, table, result]) => {
         const f = globalThis.__chatFake;
         const emit = (turn, ev) => f.emit(k, { id: h, ts: Date.now(), save: ev.kind !== "agent-stream", session: { hash: h, turn }, ...ev });
         f.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "running", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Compare fares" });
@@ -4112,7 +4112,8 @@ async function followed(page, hash, { running = false, tree = false, result = "1
         if (tree) {
             const value = JSON.stringify({ stops: [1, 2, 3, 4, 5, 6] });
             emit(1, { kind: "agent-step", step: 1, seq: 1, tool: "python_exec", arguments: { code: "1" }, result: value, renderOut: { type: "python-out", value }, toolMs: 90 });
-        } else emit(1, { kind: "agent-step", step: 1, seq: 1, tool: "exec", arguments: { js: "1" }, result, toolMs: 90, ...(result === "1" ? {} : { renderOut: { type: "python-out", value: result } }) });
+        } else if (table) emit(1, { kind: "agent-step", step: 1, seq: 1, tool: "exec", arguments: { js: "1" }, result: "ok", renderOut: { type: "table", columns: ["leg", "fare"], rows: [["out", 40], ["return", 55]] }, toolMs: 90 });
+        else emit(1, { kind: "agent-step", step: 1, seq: 1, tool: "exec", arguments: { js: "1" }, result, toolMs: 90, ...(result === "1" ? {} : { renderOut: { type: "python-out", value: result } }) });
         if (running) emit(1, { kind: "agent-step", step: 2, seq: 2, pending: true, tool: "python_exec", arguments: { code: "1" }, renderIn: { type: "python-in", mode: "script", code: "1" } });
         let n = 0, text = "";
         globalThis.__more = () => {
@@ -4122,7 +4123,7 @@ async function followed(page, hash, { running = false, tree = false, result = "1
         };
         globalThis.__clicked = [];
         window.addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (a) { globalThis.__clicked.push(a.textContent); e.preventDefault(); } }, true);
-    }, [key, hash, running, tree, result]);
+    }, [key, hash, running, tree, table, result]);
     await page.goto(`${server.url}#/s/${encodeURIComponent(key)}`);
     await page.locator(`main[data-session="${key}"] .astep.tool`).first().waitFor();
     const scroller = page.locator(".chat-transcript");
@@ -4692,6 +4693,32 @@ test("a press on a reply's raw switch that is released off it leaves the follow 
     const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
     await followed(page, "f011051f");
     expect(await pressWithNoClick(page, ".msg.asst .raw-btn")).toBeLessThan(2);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a drag of a table's column grip, which hears its own press, leaves the follow on, though a step was opened before it", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, "f0110520", { table: true });
+    await w.head(1).click();
+    await expect(w.head(1)).toHaveAttribute("aria-expanded", "true");
+    await page.waitForTimeout(600);
+    await page.locator(".chat-transcript").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect.poll(w.gap).toBeLessThan(2);
+    await page.waitForTimeout(200);
+    const grip = await page.locator(".chat-transcript .r-df-resize").first().boundingBox();
+    const at = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 };
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.evaluate(async () => {
+        const el = document.querySelector(".chat-transcript"), from = el.scrollHeight;
+        for (let i = 0; i < 4; i++) globalThis.__more();
+        while (el.scrollHeight < from + 60) await new Promise((r) => requestAnimationFrame(r));
+    });
+    await page.mouse.move(at.x + 40, at.y, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    expect(await w.gap()).toBeLessThan(2);
     expect(errors, "no page errors").toEqual([]);
     await page.close();
 });

@@ -2,6 +2,7 @@
 // one (src/chat/pin-glide.ts), retargets mid-glide, and stops when the reader takes over.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 
 const { pinGlide, glides, easeOut, GLIDE_MS, keepsFollow, watchOpen } = await import("../src/chat/pin-glide.ts");
 const { JSDOM } = await import("jsdom");
@@ -146,4 +147,53 @@ test("a link, plain text and a control of a popup open nothing", () => {
     assert.equal(pressed('<p id="t">fares</p>'), null);
     assert.equal(pressed('<button id="t" aria-haspopup="dialog" aria-expanded="false">more</button>', flip("true")), null);
     assert.equal(watchOpen(null), null);
+});
+
+// --- each control that opens something in the transcript says so, on the real component ---
+
+/** Draw `component` in a document and answer `open(selector)`: press the control there, click it, and say what `watchOpen` answers. */
+async function drawn(module, name, props) {
+    const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
+    globalThis.window = dom.window;
+    globalThis.document = dom.window.document;
+    await import("./stub-css.mjs");
+    const { h, render } = createRequire(import.meta.url)("preact");
+    const component = (await import(`../src/sidebar/transcript/${module}`))[name];
+    const root = dom.window.document.body;
+    const redraw = () => new Promise((r) => setTimeout(r, 20));
+    render(h(component, props), root);
+    await redraw();
+    return {
+        async press(selector) {
+            const target = root.querySelector(selector);
+            assert.ok(target, `${name} draws ${selector}`);
+            const ask = watchOpen(target);
+            target.click();
+            await redraw();
+            return ask ? ask() : null;
+        },
+        done: () => render(null, root),
+    };
+}
+
+const TOOL = { name: "exec", description: "Run JavaScript", parameters: { type: "object", properties: {} } };
+const LONG = "The first line of what the model said.\n\nAnd a second paragraph, which the one-line preview leaves out.";
+// [what, module, component, props, the presses in order: [selector, what `watchOpen` answers, or nothing where
+// the press only gets the component to where the case starts]]
+for (const [what, module, name, props, presses] of [
+    ["a thought's head", "agent-detail.tsx", "ThoughtBlock", { thought: "Compare both legs." }, [[".athinking .who", true], [".athinking .who", false]]],
+    ["a turn's prose toggle", "agent-detail.tsx", "TurnProse", { text: LONG }, [[".prose-tri .tri", false], [".prose-tri .tri", true]]],
+    ["a turn's folded prose", "agent-detail.tsx", "TurnProse", { text: LONG }, [[".prose-tri"], [".asst-collapsed", true]]],
+    ["a tool definition's head", "agent-detail.tsx", "ToolDefCard", { t: TOOL }, [[".tooldef-name", true], [".tooldef-name", false]]],
+    ["a run's options head", "agent-detail.tsx", "AgentOptionsBlock", { s: { model: "fake", agentConfig: { maxSteps: 30, tools: [TOOL], system: "s" } } }, [[".block-label", true], [".block-label", false]]],
+    ["a reply's options head", "reply.tsx", "OptionsBlock", { s: { config: { model: "fake" } } }, [[".block-label", true], [".block-label", false]]],
+    ["a table's show and hide", "render-panel.tsx", "PyDfTable", { columns: ["leg"], rows: [["out"]] }, [['[aria-label="Hide the table"]', false], ['[aria-label="Show the table"]', true]]],
+    ['"Explain this"', "summaries.tsx", "CodeExplain", { hash: "f0110521", seq: 1, lang: "js", code: "1" }, [[".step-explain-btn", true]]],
+]) test(`${what} is found, and answers what its click did`, async () => {
+    const t = await drawn(module, name, props);
+    for (const [selector, opened] of presses) {
+        const answer = await t.press(selector);
+        if (opened !== undefined) assert.equal(answer, opened, `${selector} answers ${opened}`);
+    }
+    t.done();
 });

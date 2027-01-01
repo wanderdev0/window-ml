@@ -366,7 +366,6 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         // The last gesture was on the session being left: it says nothing about this one.
         byUser.current = byTap.current = lastTop.current = 0;
         userKeeps.current = false;
-        tapped.current = null;
         const el = scroller.current;
         if (el) el.scrollTop = el.scrollHeight;
     }, [sessionKey]);
@@ -396,7 +395,8 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
             if (catchUp) el.scrollTop = el.scrollHeight;
         }, (t) => t instanceof Element && keepsFollow(t));
         // Registered after the hold's own listeners, so `at()` already answers for this press.
-        const pressed = (): void => { if (hold.at() !== null && pin.stop()) owed = true; };
+        // Every press forgets the last tap here: a control may stop the press before `markTap` hears it (a column grip).
+        const pressed = (): void => { tapped.current = null; if (hold.at() !== null && pin.stop()) owed = true; };
         el.addEventListener("pointerdown", pressed, true);
         const ro = new ResizeObserver(() => {
             if (hold.at() !== null) { owed = true; return; }
@@ -439,8 +439,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         // A person moving through the transcript gives up a step address's jump still waiting, so it cannot move them later:
         // a scroll key, or a press on the scroller itself (its scrollbar). `markScroll` is the wheel and the finger.
         if ("key" in e ? SCROLL_KEYS.has(e.key) : e.target === scroller.current) pendingJump.value = null;
-        // The transcript's own background, or its scrollbar: nothing is opened there, and the last tap is over.
-        if (e.target === scroller.current) { tapped.current = null; return; }
+        if (e.target === scroller.current) return;
         if ("key" in e && e.key !== "Enter" && e.key !== " ") return;
         byTap.current = Date.now();
         // Asked now, before the activation changes the control's state.
