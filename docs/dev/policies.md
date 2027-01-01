@@ -219,7 +219,7 @@ bind nothing, so neither consults a policy (`tests/redteam-policy-ask-free-tiers
 `fetch_url` is the consumer. In `autoApprove` (`agent-host.ts`) the policy is consulted FIRST, through `deps.fetchPolicy`,
 which `sw-run-host.ts` builds over `judgeCall`:
 
-- A `deny` refuses the call without a card: the loop sets approval `"denied"` and the model's result names the policy
+- A `deny` refuses the call without a card: the loop sets approval `"refused"` and the model's result names the policy
   and says not to retry. It wins over the free tiers below it (same origin as the run, the current page, self-source).
 - An `allow` covers an UNCREDENTIALED fetch only (the credentialed branch always asks), and only for a run whose
   `fetch_url` the worker itself runs (`byWorker() && runsInWorker(p, "fetch_url")`). The call then goes through as
@@ -268,11 +268,13 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
 
 ## Traps
 
-- A policy has no `while` or `do…while`: the loop forms are for exec scripts only (docs/dev/readonly-exec.md), and a
-  policy containing one is broken when it is parsed (`not allowed in a policy`). They will stay out of policies when
-  `break`, `continue` and the classic `for` join the exec dialect. A policy loops with `for (const x of …)`.
+- A policy has no `while`, `do…while`, `for (;;)`, `break` or `continue`: they are for exec scripts only
+  (docs/dev/readonly-exec.md), and a policy containing one, reached or not, is broken when it is parsed (`not allowed in a
+  policy`). A policy loops with `for (const x of …)`.
 - A string in a script or a policy is read as JavaScript reads it, or the script asks and the policy is broken
-  (docs/dev/readonly-exec.md, "Tokenizer and parser"). The same holds for a number: write `1000000`, not `1e6`.
+  (docs/dev/readonly-exec.md, "The reader").
+- A policy is a function expression, `const` declarations and then one, or `const` declarations and then exactly one
+  function declaration, last (`const hosts = […]; function when(c) { … }`); no other source with a declared function is one.
 - A page-built run's "remember" does not skip its later cards. Its fetch runs in the page, and skipping the card would
   mean lending a run policy to the tab. It is still stored; a `deny` still applies to it.
 - Never lend a run policy to the tab (`consentFetch`, `fetchConsent`, `credFetchGrants`). The tab's grants belong to

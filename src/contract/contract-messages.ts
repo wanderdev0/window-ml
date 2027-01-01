@@ -98,6 +98,9 @@ export interface MlWireRequest {
      *  the texts of the call's variables: DISPLAY ONLY, checked by `sentSiteOf` where it is read, and a bad one is ignored,
      *  never refused. Python cells only. */
     site?: unknown;
+    /** An `ml.vars.set` of a DataFrame: the row its Arrow bytes were stored under, written by the offscreen document, which
+     *  stored them for the run it is executing the cell for. Nothing a cell sends becomes this field. */
+    table?: { key: string; bytes: number };
 }
 
 /** Why a wire call failed. `Absent`: the client's realm has no such member (the dialect reports it as a refusal).
@@ -113,7 +116,9 @@ export type MlWireErrorCode = "Absent" | "Refused" | "SecretHandle" | "Denied" |
     | "Asks"
     /** `ml.tasks`: the run holds no task of that id; the wait ran out while the task (`error.task`) runs on; the code's own
      *  end came during its wait (docs/spec/ASYNC_CALLS.md "(b)"). */
-    | "UnknownTask" | "StillRunning" | "Aborted";
+    | "UnknownTask" | "StillRunning" | "Aborted"
+    /** `ml.vars`: the run has no such name; the name was set and its value was evicted since (docs/spec/ONE_EXECUTOR.md). */
+    | "NotFound" | "Evicted";
 
 /** A value too big to cross: it stays in the run's store under `token`, and a narrower read (a pipe) fetches part of it. */
 export interface MlWirePointer { token: string; label: string; size: number }
@@ -124,6 +129,9 @@ export interface MlWirePointer { token: string; label: string; size: number }
 export type MlWireAnswer =
     | { seq: number; value: unknown }
     | { seq: number; pointer: MlWirePointer }
+    /** A stored table (`ml.vars.get`): its row and its name quoted for a sentence, for the offscreen document, which hands the cell the bytes and drops the key. Its
+     *  own field, never a shape inside `value`, so no stored data can be read as one. */
+    | { seq: number; table: { key: string; name: string } }
     | { seq: number; error: { code: MlWireErrorCode; message: string; task?: string } }
     | { seq: number; ask: { card: string } };
 

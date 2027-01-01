@@ -496,7 +496,7 @@ same thing with the tab left open.
 
 - **What runs.** A run with no tab keeps `exec` in its tool list, and its call is answered by the worker's read-only
   survey (`evalReadonlyInWorker`, sw-readonly.ts) and by nothing else: the run's own context (`ml.current`), its
-  pointers, and `ml.sh` for a run offered it, with no `document`. The survey's `ml.fetch` reads the run's fetch cache
+  pointers, its session's files (`ml.fs`'s reads), and `ml.sh` for a run offered it, with no `document`. The survey's `ml.fetch` reads the run's fetch cache
   only; a URL it has not fetched is the `fetch_url` tool until tier 2.
 - **What it never reaches.** No `exec` of a run with no tab reaches a tab or a page. Tier 2 (JS_SANDBOX.md, P3) changed
   where the rest goes: a script outside the dialect, and every `exec` with `autoApproveReadonly` off, goes to the
@@ -522,6 +522,33 @@ same thing with the tab left open.
   with the setting off nothing runs before the card: no survey, no `ml.sh` program, no sandbox. Row:
   tests/js-sandbox-p3.test.mjs, "no tab, autoApproveReadonly off: a script that needs a page, its card unanswered, is
   surveyed by nothing and starts nothing; cancelled, it never ran".
+
+## As built, part 8 (2026-12-26): a run whose tab is still open after an eviction
+
+- **What it repairs.** An eviction drops a settled run, and the next worker restores its row with the tab it names
+  (`page.tabId`, kept only when this browser session gave it) and no binding to it. A send, a Continue, a highlight and a
+  screenshot answered that the tab was closed.
+- **`session.send` and `session.continue` put the run back first** (`backOnTab`, `session-commands.ts`), in this order:
+  privacy mode is asked about the tab, before anything of it is read; the document is read, then the address; the address
+  is compared with the site the run was last on (the index's own record, `recordedUrls`). On that site, `adoptSession`
+  places it with the checks of a resume, for that document only, and the message is its next turn there. The divider says
+  the resume.
+- **On another site, or a page the extension cannot run on**, nothing of the run is sent to the tab. The row stops naming
+  it and the run is held with no tab (part 4). The divider and both exports say "resumed with no tab: its tab is now on
+  another page" (`tabMoved`), and the model's note says the tab "is now on another page" where it otherwise says "is not
+  open". No text names that page.
+- **Refused, with nothing sent:** a tab privacy mode covers (its own sentence), and a page that did not answer ("that page
+  did not answer; it may still be loading"). Neither goes on with no tab.
+- **A second message during the placement** waits for it.
+- **A page's own session** is never placed: its message is relayed to the tab its row names, which `pageHashFor` limits
+  to the origin that made it.
+- **A highlight and a screenshot** by session go to the row's tab under the same privacy and site checks, for the checked
+  document; a screenshot during which the tab navigated is dropped. Otherwise they are refused: "the tab this session ran
+  on is now on another page", or, when the browser reports no document for the tab (one that is asleep, or between two
+  pages), "that page did not answer; it may still be loading".
+- Every surface takes this path, a hub client's command included: the rule is in the command, not in the client.
+- Tests: `tests/no-tab-send.test.mjs`, `tests/session-commands.test.mjs`, `tests/send-dedupe-sent.test.mjs`, and
+  `tests/resume-note-upgrade.test.mjs`, which holds the older event without `tabMoved`.
 
 ## A run live when the browser restarted (as built, 2026-12-09)
 

@@ -8,6 +8,7 @@ import { sessionMap, rev, config, sidebarOpen, backendError, unreachableIfNothin
 import type { Session, Status, Turn, AgentStep } from "./store";
 import { backgroundOf, type MlDebugEvent, type SiteRunEvent } from "../contract/contract-debug";
 import { WORKER_ONLY_KINDS } from "../event-admission";
+import { stepNames } from "../session/step-names";
 import { foldTaskAsk } from "../task-asks";
 import { isBackendUnreachable } from "../contract/contract-server";
 import { services } from "./services";
@@ -16,6 +17,7 @@ import { cleanTitle, titleMessages } from "../session/session-title";
 import { stepReopens } from "../session/run-seal";
 import { resetsResultKey, resultKey } from "../session/result-key";
 import { rasterDataUrl } from "../raster";
+import { withStepImages } from "../step-images";
 
 // The highest (cumulative) step number seen so far — the position a say()/answer arriving NOW belongs at,
 // so the chat log interleaves user messages + answers with the turn step-groups in order.
@@ -138,6 +140,12 @@ export function expireStartAsk(requestId: string): void {
     }
 }
 
+/** A step's views after another event of the step: the event's own, and those that came later than the step (`arrived`). */
+function withLateViews(own: AgentStep["views"], had: AgentStep["views"]): { views?: AgentStep["views"] } {
+    const late = (had ?? []).filter((v) => v.arrived !== undefined && !own?.some((o) => o.view === v.view));
+    return late.length ? { views: [...(own ?? []), ...late] } : {};
+}
+
 /**
  * The worker's notices about a SITE's agent (contract-debug.ts `SiteRunEvent`). The shell and the panel pass these
  * only when they came from the worker (event-admission.ts `WORKER_ONLY_KINDS`). A start card makes a session of its own
@@ -177,6 +185,20 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         return;
     }
     if (!s) { queueOrphan(key, ev as unknown as MlDebugEvent); return; }
+    if (ev.kind === "agent-step-names") {
+        // Set once, on a finished python_exec step without one, and checked against the source that step holds. A step not
+        // here yet is in an older page of the history, which is replayed whole with this event after it (chat-store.ts).
+        const steps = s.steps || [];
+        const i = batching ? batchStepAt(s, ev.step) : steps.findIndex((x) => x.seq === ev.step);
+        const st = steps[i];
+        if (!st || st.tool !== "python_exec" || st.pending || st.names) return;
+        const names = stepNames(ev.names, st.arguments?.code);
+        if (!names) return;
+        if (batching) batchSteps(s)[i] = { ...st, names };
+        else s.steps = steps.map((x, k) => (k === i ? { ...x, names } : x));
+        rev.value++;
+        return;   // no activity: the run's times are its steps'
+    }
     if (ev.kind === "agent-spend") {
         // The run's whole sub-call total, counted outside a step. It is a count and no activity: not the run's state, nor its
         // time in the list.
@@ -209,6 +231,17 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         // (task-asks.ts). Never on a step: the mark at the detach step is derived when drawn.
         const held = new Map((s.taskAsks ?? []).map((a) => [a.id, a]));
         if (foldTaskAsk(held, ev.ask)) s.taskAsks = [...held.values()];
+    } else if (ev.kind === "agent-step-views") {
+        // What a detached call compiled, added to the step it was made in. Only ADDED: a view the step has stays as it is, and
+        // a seq that is no tool step of this session is dropped, not held (its step was answered before its task could end).
+        const steps = batching ? batchSteps(s) : s.steps || [];
+        const i = batching ? batchStepAt(s, ev.seq) : steps.findIndex((x) => x.seq === ev.seq);
+        if (i < 0 || !steps[i].tool || !Array.isArray(ev.views)) return;
+        const has = new Set((steps[i].views ?? []).map((v) => v.view));
+        const added = ev.views.filter((v) => v && typeof v.view === "string" && !has.has(v.view));
+        if (!added.length) return;
+        const row = { ...steps[i], views: [...(steps[i].views ?? []), ...added] };
+        if (batching) steps[i] = row; else s.steps = steps.map((x, k) => (k === i ? row : x));
     } else if (ev.kind === "agent-tasks") {
         // A live notice of the run's task counts: replaces what was held, and null clears it. Not part of the history.
         const b = ev.background;
@@ -287,7 +320,12 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         }
         // `ts` is kept because a step is a point on the machine's TIMELINE as well as a row in a transcript: the
         // resource panel's event lane places it against what memory was doing at that moment.
-        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, ...(ev.shRefused ? { shRefused: ev.shRefused } : {}), ...(ev.shRefusedMore ? { shRefusedMore: ev.shRefusedMore } : {}), redactions: ev.redactions, strippedInside: ev.strippedInside, ...(ev.edits ? { edits: ev.edits } : {}), cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, usesNames: ev.usesNames, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.stoppedMidCall ? { stoppedMidCall: true as const, streamOutput: ev.streamOutput } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}), ...(Array.isArray(ev.views) && ev.views.length ? { views: ev.views } : {}), ...(typeof ev.viewCopy === "string" ? { viewCopy: ev.viewCopy } : {}), ...(typeof ev.viewCopyChars === "number" ? { viewCopyChars: ev.viewCopyChars } : {}) };
+        // Read as untrusted wherever the step came from (a hub, a stored session, an import): a bad record is no record.
+        const names = ev.names !== undefined && ev.tool === "python_exec" && !ev.pending ? stepNames(ev.names, ev.arguments?.code) : undefined;
+        // Its pictures pass the one check here, so both views and every export draw only those that do.
+        const { kept: pics, refused } = withStepImages({ renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback });
+        const imageRefused = refused ?? (ev.imageRefused === "type" || ev.imageRefused === "size" ? ev.imageRefused : undefined);
+        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, ...(ev.shRefused ? { shRefused: ev.shRefused } : {}), ...(ev.shRefusedMore ? { shRefusedMore: ev.shRefusedMore } : {}), redactions: ev.redactions, strippedInside: ev.strippedInside, ...(ev.edits ? { edits: ev.edits } : {}), cell: ev.cell, ...(names ? { names } : {}), ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: pics.renderIn, renderOut: pics.renderOut, feedback: pics.feedback, ...(imageRefused ? { imageRefused } : {}), argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, usesNames: ev.usesNames, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.stoppedMidCall ? { stoppedMidCall: true as const, streamOutput: ev.streamOutput } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}), ...(Array.isArray(ev.views) && ev.views.length ? { views: ev.views } : {}), ...(typeof ev.viewCopy === "string" ? { viewCopy: ev.viewCopy } : {}), ...(typeof ev.viewCopyChars === "number" ? { viewCopyChars: ev.viewCopyChars } : {}) };
         const steps = s.steps || [];
         // A step with no `seq` (a thought) cannot be patched, so the same one delivered twice (a replay into an app that
         // already has it, which a page can trigger at will) would show twice. It is the same row if it is the same step at
@@ -307,12 +345,18 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         const merged = i >= 0
             ? { ...step, renderIn: step.renderIn ?? steps[i].renderIn, renderOut: step.renderOut ?? steps[i].renderOut,
                 streamMarks: step.streamMarks ?? steps[i].streamMarks,
+                ...(step.imageRefused ?? steps[i].imageRefused ? { imageRefused: step.imageRefused ?? steps[i].imageRefused } : {}),
                 // A step's nested asks only grow: an event that does not carry them (one from before the first ask, or
                 // from a surface that does not know them) keeps what the row has.
                 asks: step.asks ?? steps[i].asks,
+                // A step event says what the step's own views are, so one that carries none leaves none. Those a detached call
+                // sent later (`agent-step-views`) are on no step event, so they stay.
+                ...withLateViews(step.views, steps[i].views),
                 // Why the call asked is said once, on the pending START; the DONE keeps it.
                 askWhy: step.askWhy ?? steps[i].askWhy,
                 usesNames: step.usesNames ?? steps[i].usesNames,
+                // A detached cell's names came by their own event: a replay of its step carries none and keeps them.
+                ...(steps[i].names && !names ? { names: steps[i].names } : {}),
                 // The resume's result for a cut call carries no call of its own: the row keeps the START's.
                 ...(ev.resumeResult ? { arguments: step.arguments ?? steps[i].arguments, thought: step.thought ?? steps[i].thought, reasoning: step.reasoning ?? steps[i].reasoning } : {}) }
             : step;
@@ -378,7 +422,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         else backendError.value = "";
         // REPLACE (not merge): each turn's result carries THIS turn's answer media, so a new round that
         // designates nothing CLEARS the old answer (resets to 0) — the card never shows a stale prior answer.
-        s.answerMedia = (ev.answerMedia && ev.answerMedia.length) ? ev.answerMedia : undefined;   // HUD card only
+        s.answerMedia = (ev.answerMedia && ev.answerMedia.length) ? ev.answerMedia.map((m) => m.image && !rasterDataUrl(m.image) ? { ...m, image: "" } : m) : undefined;   // HUD card only
         s.answer = ev.answer || undefined;   // the curated answer-set markdown → the card renders it when it cites a @tool
         s.status = status; s.lastTs = ev.ts;
         // A finished run has no in-flight step: clear any lingering pending/awaiting flags so a straggler START
@@ -480,7 +524,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // Both sides can report one resume, and events repeat around a reconnect: a second note for the same id is
         // the same resume, and two would be two dividers.
         if ((s.resumes ?? []).some((r) => r.id === ev.id)) return;
-        s.resumes = [...(s.resumes ?? []), { id: ev.id, ts: ev.ts, ...(ev.url ? { url: ev.url } : {}), ...(ev.fromUrl ? { fromUrl: ev.fromUrl } : {}), afterMs: ev.afterMs, dropped: ev.dropped, ...(ev.kept?.length ? { kept: ev.kept } : {}), ...(ev.python ? { python: ev.python } : {}) }];
+        s.resumes = [...(s.resumes ?? []), { id: ev.id, ts: ev.ts, ...(ev.url ? { url: ev.url } : {}), ...(ev.fromUrl ? { fromUrl: ev.fromUrl } : {}), afterMs: ev.afterMs, dropped: ev.dropped, ...(ev.kept?.length ? { kept: ev.kept } : {}), ...(ev.python ? { python: ev.python } : {}), ...(ev.tabMoved ? { tabMoved: true as const } : {}) }];
         s.lastTs = Math.max(s.lastTs, ev.ts);
         // `pageUrl` is the page the run STARTED on, which is what the export's schema promises and what the index's
         // row says (both first-wins). Moving it here made the JSON say the resume page with the original page's

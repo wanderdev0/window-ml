@@ -532,10 +532,10 @@ test("click verify (vision driver): folds a CLEAN (no-overlay) post-action AREA 
     const { ml, document } = loadDomWorld('<button id="b">Go</button>');
     mockRect(document.getElementById("b"), { x: 10, y: 20, w: 80, h: 30 });
     let shotOpts = null;
-    ml.screenshot = async (_t, o) => { shotOpts = o; return "data:image/png;base64,CROP"; };   // stub the capture (no real tab in jsdom)
+    ml.screenshot = async (_t, o) => { shotOpts = o; return "data:image/png;base64,iVBORw0KGgoAAAANCROP"; };   // stub the capture (no real tab in jsdom)
     const res = await ml.clickTool().run({ selector: "#b", verify: true }, visionCtx(true));
     assert.equal(typeof res, "object", "verify returns a ToolResult, not a bare string");
-    assert.equal(res.image, "data:image/png;base64,CROP", "the area crop is injected as an inline image (native driver)");
+    assert.equal(res.image, "data:image/png;base64,iVBORw0KGgoAAAANCROP", "the area crop is injected as an inline image (native driver)");
     assert.equal(shotOpts && shotOpts.noOverlay, true, "the crop is CLEAN — no click-mark overlay (can't occlude the result → fewer hallucinations)");
     assert.equal(res.feedback.via, "image", "feedback provenance is image");
     assert.match(res.content, /CENTRE of this crop/i, "the note says the target is dead-centre (no drawn box)");
@@ -546,7 +546,7 @@ test("click verify (vision driver): folds a CLEAN (no-overlay) post-action AREA 
 test("click verify (text-only driver): describes the CLEAN crop via the reader (target centred, no click-mark)", async () => {
     const { ml, document } = loadDomWorld('<button id="b">Go</button>');
     mockRect(document.getElementById("b"), { x: 10, y: 20, w: 80, h: 30 });
-    ml.screenshot = async () => "data:image/png;base64,CROP";
+    ml.screenshot = async () => "data:image/png;base64,iVBORw0KGgoAAAANCROP";
     let asked = "";
     ml.chat = async (prompt) => { asked = prompt; return "a dropdown opened below the button"; };
     const res = await ml.clickTool().run({ selector: "#b", verify: true }, visionCtx(false));
@@ -563,7 +563,7 @@ test("click verify: a self-removing element is flagged MUTATED (area centered on
     const b = document.getElementById("rm");
     mockRect(b, { x: 100, y: 200, w: 40, h: 20 });
     b.addEventListener("click", () => b.remove());
-    ml.screenshot = async () => "data:image/png;base64,CROP";
+    ml.screenshot = async () => "data:image/png;base64,iVBORw0KGgoAAAANCROP";
     const res = await ml.clickTool().run({ selector: "#rm", verify: true }, visionCtx(true));
     assert.match(res.content, /GONE|page changed/i, "the removed element is flagged as mutated");
     assert.match(res.feedback.reason, /changed/i, "and the feedback reason says the target changed");
@@ -572,9 +572,9 @@ test("click verify: a self-removing element is flagged MUTATED (area centered on
 test("type verify: captures the WHOLE field element after typing", async () => {
     const { ml, document } = loadDomWorld('<input id="q" type="text">');
     mockRect(document.getElementById("q"), { x: 5, y: 5, w: 200, h: 24 });
-    ml.screenshot = async () => "data:image/png;base64,CROP";
+    ml.screenshot = async () => "data:image/png;base64,iVBORw0KGgoAAAANCROP";
     const res = await ml.typeTool().run({ selector: "#q", text: "hello", verify: true }, visionCtx(true));
-    assert.equal(res.image, "data:image/png;base64,CROP", "a crop of the whole field is injected");
+    assert.equal(res.image, "data:image/png;base64,iVBORw0KGgoAAAANCROP", "a crop of the whole field is injected");
     assert.match(res.content, /after you typed it/i, "verify now shows the whole selector element, not a point crop");
     assert.match(res.content, /Value now: "hello"/, "the base type result is still there");
 });
@@ -589,10 +589,10 @@ test("verify without a vision model → no capture, an honest note (never crashe
 
 test("wait verify (vision driver): folds a settled-VIEWPORT screenshot in (area-first, not the waited element)", async () => {
     const { ml, document } = loadDomWorld('<div id="x">here</div>');
-    ml.screenshot = async (target) => { sameNodeLoose(target, null, "wait verify screenshots the whole VIEWPORT (null target), not a crop"); return "data:image/png;base64,VIEW"; };
+    ml.screenshot = async (target) => { sameNodeLoose(target, null, "wait verify screenshots the whole VIEWPORT (null target), not a crop"); return "data:image/png;base64,iVBORw0KGgoAAAANVIEW"; };
     const wait = ml.domTools.find(t => t.name === "wait");
     const res = await wait.run({ selector: "#x", verify: true }, visionCtx(true));   // #x already present → appears immediately
-    assert.equal(res.image, "data:image/png;base64,VIEW", "the viewport is injected as an inline image");
+    assert.equal(res.image, "data:image/png;base64,iVBORw0KGgoAAAANVIEW", "the viewport is injected as an inline image");
     assert.equal(res.feedback.via, "image");
     assert.match(res.content, /appeared/, "the base wait result is still there");
     assert.match(res.content, /viewport/i, "and the note frames it as the settled viewport");
@@ -600,7 +600,7 @@ test("wait verify (vision driver): folds a settled-VIEWPORT screenshot in (area-
 
 test("wait verify (text-only): describes the settled viewport WITHOUT the click-mark note (no marked box)", async () => {
     const { ml } = loadDomWorld('<p>hi</p>');
-    ml.screenshot = async () => "data:image/png;base64,VIEW";
+    ml.screenshot = async () => "data:image/png;base64,iVBORw0KGgoAAAANVIEW";
     let asked = "";
     ml.chat = async (p) => { asked = p; return "the search results finished loading"; };
     const wait = ml.domTools.find(t => t.name === "wait");
@@ -2228,9 +2228,9 @@ test("a throwing/absent render() falls back to the default (never breaks the run
 });
 
 test("agent auto-derives an image descriptor from a tool that returns a screenshot", async () => {
-    const { step } = await agentDebugEvents({ name: "shoot", run: () => ({ content: "shot", image: "data:image/png;base64,AAA", imageLabel: "viewport" }) });
+    const { step } = await agentDebugEvents({ name: "shoot", run: () => ({ content: "shot", image: "data:image/png;base64,iVBORw0KGgoAAAANAAA", imageLabel: "viewport" }) });
     // An auto-derived image describes the RESULT → the Out slot.
-    assert.deepEqual(step.renderOut, { type: "image", src: "data:image/png;base64,AAA", label: "viewport" });
+    assert.deepEqual(step.renderOut, { type: "image", src: "data:image/png;base64,iVBORw0KGgoAAAANAAA", label: "viewport" });
 });
 
 test("agent-start carries the resolved config (system prompt, tools, maxSteps)", async () => {
@@ -2704,8 +2704,8 @@ test("autoApproveReadonly: a MUTATING ml call (setModel) still goes through the 
 test("autoApproveReadonly: an out-of-dialect exec still goes through the approval gate", async () => {
     const world = loadPageWorld({
         config: { model: "", ocrModel: "", autoApproveReadonly: true },
-        // A C-style for loop is NOT in the read-only dialect (only for…of is) → it must still gate.
-        onRuntimeMessage: scriptedModel([toolCall("exec", { js: "for (let i = 0; i < 1; i++) { i }" }, "c1"), reply("done")]),
+        // `for…in` is NOT in the read-only dialect → it must still gate.
+        onRuntimeMessage: scriptedModel([toolCall("exec", { js: "for (const k in { a: 1 }) { k }" }, "c1"), reply("done")]),
     });
     const events = [];
     world.fromInjected((e) => { if (e.data && e.data.__mlDebug) events.push(e.data.__mlDebug); });
@@ -2714,7 +2714,7 @@ test("autoApproveReadonly: an out-of-dialect exec still goes through the approva
     const exec = world.ml.domTools.find(t => t.name === "exec");
     let approvals = 0;
     await world.ml.agent("x", { tools: [exec], vision: false, approve: () => { approvals++; return true; } });
-    assert.equal(approvals, 1, "the C-style for loop isn't in the read-only dialect → normal approval");
+    assert.equal(approvals, 1, "`for…in` isn't in the read-only dialect → normal approval");
     assert.equal(events.find(e => e.kind === "agent-step" && e.tool === "exec" && !e.pending).approval, "user", "tagged approved-by-user");
 });
 
@@ -3172,12 +3172,12 @@ test("agent skips auto-vision when the toolset already has a vision tool", async
 
 test("_nativeLookTool captures a screenshot as an image envelope + the live element", async () => {
     const { ml } = loadDomWorld('<div id="card">hi</div>');
-    ml.screenshot = async (sel) => `data:image/png;base64,SHOT_${sel || "viewport"}`;
+    ml.screenshot = async (sel) => `data:image/png;base64,iVBORw0KGgoAAAANSHOT_${sel || "viewport"}`;
     const look = ml._nativeLookTool();
     assert.deepEqual(look.capabilities, ["vision"]);
 
     const out = await look.run({ selector: "#card" });
-    assert.equal(out.image, "data:image/png;base64,SHOT_#card");     // raw image handed back
+    assert.equal(out.image, "data:image/png;base64,iVBORw0KGgoAAAANSHOT_#card");     // raw image handed back
     assert.match(out.content, /Screenshot of the element "#card"/);  // text result for the tool msg
     assert.match(out.content, /shown to you/);
     // the screenshotted node rides the side-channel (hoverable in logDebug/onStep)
@@ -3200,14 +3200,14 @@ test("inline vision (#3): a vision-capable agent model gets the screenshot in it
                 : { content: "I can see a search box at the top.", tool_calls: [] } };
         }
     });
-    world.ml.screenshot = async () => "data:image/png;base64,SHOT";
+    world.ml.screenshot = async () => "data:image/png;base64,iVBORw0KGgoAAAANSHOT";
 
     const res = await world.ml.agent("what's on this page?");
 
     // The screenshot was injected into the agent's own conversation as a user turn
     // carrying the actual image bytes — not delegated to a second model.
     const injected = steps.some(msgs => msgs.some(m =>
-        m.role === "user" && Array.isArray(m.images) && m.images.includes("data:image/png;base64,SHOT")));
+        m.role === "user" && Array.isArray(m.images) && m.images.includes("data:image/png;base64,iVBORw0KGgoAAAANSHOT")));
     assert.ok(injected, "screenshot injected into the agent's own history");
     const imgTurn = steps.flat().find(m => m.role === "user" && Array.isArray(m.images));
     // The carrier turn is MINIMAL — just a labelled marker (no forced "describe what you see" paragraph).
@@ -3225,9 +3225,9 @@ test("composer image: a VISION-capable agent gets the pasted image in its first 
             return { data: { content: "done", tool_calls: [] } };
         }
     });
-    await world.ml.agent("what's this?", { images: ["data:image/png;base64,PASTED"] });
+    await world.ml.agent("what's this?", { images: ["data:image/png;base64,iVBORw0KGgoAAAANPASTED"] });
     const firstUser = steps[0].find(m => m.role === "user");
-    assert.ok(Array.isArray(firstUser.images) && firstUser.images.includes("data:image/png;base64,PASTED"), "pasted image attached to the first user turn");
+    assert.ok(Array.isArray(firstUser.images) && firstUser.images.includes("data:image/png;base64,iVBORw0KGgoAAAANPASTED"), "pasted image attached to the first user turn");
     assert.match(firstUser.content, /what's this\?/);
 });
 
@@ -3242,7 +3242,7 @@ test("composer image: a TEXT-ONLY agent gets the pasted image transcribed (OCR f
             return { data: { content: "done", tool_calls: [] } };
         }
     });
-    await world.ml.agent("read it", { images: ["data:image/png;base64,PASTED"] });
+    await world.ml.agent("read it", { images: ["data:image/png;base64,iVBORw0KGgoAAAANPASTED"] });
     const firstUser = steps[0].find(m => m.role === "user");
     assert.ok(!firstUser.images, "no image attached — the driver can't see");
     assert.match(firstUser.content, /read it/);
@@ -3260,7 +3260,7 @@ test("composer image: a model of UNKNOWN vision with no reader refuses the run b
             return { data: { content: "done", tool_calls: [] } };
         }
     });
-    await assert.rejects(world.ml.agent("what's this?", { images: ["data:image/png;base64,PASTED"] }), /This model may not see images\. If it does, turn on 'This model sees images'/);
+    await assert.rejects(world.ml.agent("what's this?", { images: ["data:image/png;base64,iVBORw0KGgoAAAANPASTED"] }), /This model may not see images\. If it does, turn on 'This model sees images'/);
     assert.ok(!calls.includes("FETCH_LLM"), "nothing was sent to a model");
 });
 
@@ -3275,7 +3275,7 @@ test("composer image: a model KNOWN not to see, with no reader, is told the imag
             return { data: { content: "done", tool_calls: [] } };
         }
     });
-    await world.ml.agent("read it", { images: ["data:image/png;base64,PASTED"] });
+    await world.ml.agent("read it", { images: ["data:image/png;base64,iVBORw0KGgoAAAANPASTED"] });
     const firstUser = steps[0].find(m => m.role === "user");
     assert.ok(!firstUser.images);
     assert.match(firstUser.content, /\[Pasted image was not sent: you can't see images, and no reader model is set to read it\.\]/);
@@ -3293,7 +3293,7 @@ test("composer image: a model of unknown vision with a reader SET whose vision i
             return { data: { content: "done", tool_calls: [] } };
         }
     });
-    await world.ml.agent("read it", { images: ["data:image/png;base64,PASTED"] });
+    await world.ml.agent("read it", { images: ["data:image/png;base64,iVBORw0KGgoAAAANPASTED"] });
     const firstUser = steps[0].find(m => m.role === "user");
     assert.ok(!firstUser.images, "no pixels to a model whose vision is not known");
     assert.deepEqual(read, ["cloud-reader"]);
@@ -3312,14 +3312,14 @@ test("vision:true forces NATIVE look on the agent's own model, bypassing the cap
                 : { content: "It's a settings page.", tool_calls: [] } };
         }
     });
-    world.ml.screenshot = async () => "data:image/png;base64,SHOT";
+    world.ml.screenshot = async () => "data:image/png;base64,iVBORw0KGgoAAAANSHOT";
 
     const res = await world.ml.agent("what's here?", { vision: true });
 
     // Native despite the probe returning unknown — the image is injected into the agent's
     // OWN history (a delegated look would instead call a second model to describe it).
     const injected = steps.some(msgs => msgs.some(m =>
-        m.role === "user" && Array.isArray(m.images) && m.images.includes("data:image/png;base64,SHOT")));
+        m.role === "user" && Array.isArray(m.images) && m.images.includes("data:image/png;base64,iVBORw0KGgoAAAANSHOT")));
     assert.ok(injected, "vision:true → native look injects the screenshot (probe bypassed)");
     assert.equal(res.summary, "It's a settings page.");
 });
@@ -3445,7 +3445,7 @@ test("python_exec tool: `maxChars` raises the stdout/value cap (post-approval), 
 
 test("python_exec tool: prepends what the cell was handed and what it read, so models know what is loaded", async () => {
     const { ml } = loadDomWorld(`<table id="t"><tr><td>1</td></tr></table>`);
-    ml.pythonExec = async () => ({ ok: true, value: "42", stdout: "", inputImage: "data:image/png;base64,X",
+    ml.pythonExec = async () => ({ ok: true, value: "42", stdout: "", inputImage: "data:image/png;base64,iVBORw0KGgoAAAANX",
         inputTables: [{ name: "#t", source: { kind: "dom", label: "#t" }, columns: ["A", "B"], rows: [[1, 2], [3, 4]] }] });
     const out = await ml.pythonTool().run({ code: "sales = ml.table('#t')\nreturn 1", image: "#t" });
     assert.match(out.content, /\[ml\.table read\] "#t" \(2×2\)/, "names the source + its shape");
@@ -3917,12 +3917,12 @@ test("lookTool screenshots the element and asks the vision model about it", asyn
     const world = loadPageWorld({
         onRuntimeMessage: (msg) => {
             const last = msg.payload.messages.at(-1);
-            assert.deepEqual(last.images, ["data:image/png;base64,SHOT"]);
+            assert.deepEqual(last.images, ["data:image/png;base64,iVBORw0KGgoAAAANSHOT"]);
             assert.match(last.content, /sponsored/);
             return { data: "yes, it looks sponsored" };
         }
     });
-    world.ml.screenshot = async (sel) => { assert.equal(sel, "#card"); return "data:image/png;base64,SHOT"; };
+    world.ml.screenshot = async (sel) => { assert.equal(sel, "#card"); return "data:image/png;base64,iVBORw0KGgoAAAANSHOT"; };
 
     const look = world.ml.lookTool();
     assert.equal(look.name, "look");
@@ -3930,7 +3930,7 @@ test("lookTool screenshots the element and asks the vision model about it", asyn
     assert.equal(out.content, "yes, it looks sponsored");
     // A `look` Out render: the image the reader saw + which model + its output.
     assert.equal(out.render.type, "look");
-    assert.equal(out.render.image, "data:image/png;base64,SHOT", "the exact image the reader saw");
+    assert.equal(out.render.image, "data:image/png;base64,iVBORw0KGgoAAAANSHOT", "the exact image the reader saw");
     assert.match(out.render.output, /sponsored/, "the model's output");
 });
 
@@ -3942,7 +3942,7 @@ test("lookTool falls back to a default prompt and forwards a vision model", asyn
             return { data: "a product card" };
         }
     });
-    world.ml.screenshot = async () => "data:image/png;base64,SHOT";
+    world.ml.screenshot = async () => "data:image/png;base64,iVBORw0KGgoAAAANSHOT";
     const look = world.ml.lookTool({ model: "qwen2.5vl" });
     const out = await look.run({ selector: "#x" });
     assert.equal(out.content, "a product card");
@@ -3954,7 +3954,7 @@ test("lookTool caps the vision generation by default (roadmap #11 wedge guard)",
     const world = loadPageWorld({
         onRuntimeMessage: (msg) => { seen.push(msg.payload.maxTokens); return { data: "desc" }; }
     });
-    world.ml.screenshot = async () => "data:image/png;base64,SHOT";
+    world.ml.screenshot = async () => "data:image/png;base64,iVBORw0KGgoAAAANSHOT";
 
     await world.ml.lookTool().run({ selector: "#x" });                 // default cap
     assert.equal(seen[0], require("../src/contract/contract-render.ts").READER_MAX_TOKENS);
@@ -3972,7 +3972,7 @@ test("lookTool with no selector screenshots the whole page to orient", async () 
         }
     });
     let target = "unset";
-    world.ml.screenshot = async (t = null) => { target = t; return "data:image/png;base64,VIEW"; };
+    world.ml.screenshot = async (t = null) => { target = t; return "data:image/png;base64,iVBORw0KGgoAAAANVIEW"; };
 
     const out = await world.ml.lookTool().run({});          // no selector
     sameNodeLoose(target, null, "whole-page screenshot (no element target)");
@@ -3985,7 +3985,7 @@ test("lookTool scope:'page' stitches and frames it as a downscaled overview", as
         onRuntimeMessage: (m) => { prompts.push(m.payload.messages.at(-1).content); return { data: "desc" }; }
     });
     const seen = [];
-    world.ml.screenshot = async (t, o) => { seen.push([t, o]); return "data:image/png;base64,VIEW"; };
+    world.ml.screenshot = async (t, o) => { seen.push([t, o]); return "data:image/png;base64,iVBORw0KGgoAAAANVIEW"; };
 
     await world.ml.lookTool().run({ scope: "page" });
     assert.deepEqual(seen[0], [null, { fullPage: true, index: 0, margin: 0 }]); // whole page, stitched

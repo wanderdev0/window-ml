@@ -1,21 +1,8 @@
 // ml-fs-handle.ts — `ml.fs`'s `FileHandle`: Node's open file over the reader's channel, for reading, or for writing in one transaction that lands at its close.
 
 import type { FsTransport, FsOp, ReaderStat, Stats } from "./ml-fs";
-import { B64, Encoding, codeError, ML_FS_READFILE_MAX, abortError, ML_FS_READ_MAX, nodeError, noCallback, encodingOf, decode, toB64, asNodeError } from "./ml-fs-node";
-
-const B64_INDEX = new Map([...B64].map((c, i) => [c, i]));
-
-/** A base64 payload as bytes. */
-function fromB64(s: string): Uint8Array {
-    const t = s.replace(/=+$/, "");
-    const out = new Uint8Array(Math.floor(t.length * 3 / 4));
-    let bits = 0, n = 0, at = 0;
-    for (const c of t) {
-        bits = (bits << 6) | (B64_INDEX.get(c) ?? 0); n += 6;
-        if (n >= 8) { n -= 8; out[at++] = (bits >> n) & 0xff; }
-    }
-    return out;
-}
+import { Encoding, codeError, ML_FS_READFILE_MAX, abortError, ML_FS_READ_MAX, nodeError, noCallback, encodingOf, decode, asNodeError } from "./ml-fs-node";
+import { fromB64, toB64 } from "./plain-b64";
 
 /** A string as the bytes Node's `Buffer.from(s, encoding)` gives. */
 function encode(s: string, enc: Encoding): Uint8Array {

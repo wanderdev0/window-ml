@@ -291,7 +291,7 @@ test("UPGRADE: a session stored before steps recorded names exports with no such
 test("every approval decision has its own note, and only a denial reads as one", async () => {
     const { APPROVAL_NOTE, approvalNote } = await import("../src/sidebar/export/export.ts");
     // Enumerated from the contract's union, not sampled: a value missing here is a type error in export.ts.
-    const all = ["readonly", "sandbox", "same-origin", "consented", "self-source", "user", "denied", "skipped", "cancelled"];
+    const all = ["readonly", "sandbox", "same-origin", "consented", "self-source", "user", "denied", "refused", "skipped", "cancelled"];
     assert.deepStrictEqual(Object.keys(APPROVAL_NOTE).sort(), [...all].sort());
     for (const a of all) assert.equal(/denied/.test(approvalNote(a)), a === "denied", `${a}: ${approvalNote(a)}`);
     assert.equal(approvalNote("from-the-future"), "decided: from-the-future", "an unknown value is named, never called a denial");
@@ -333,6 +333,15 @@ test("a server call from code exports as its card's sentence and, once it ran, i
     assert.match(md, /Ran: 120 ms, answered 42 characters/);
     assert.match(md, /Failed: after 80 ms: quota exceeded/);
     assert.deepEqual(exportedAsks([ran]).map((a) => a.outcome), [{ server: { ms: 120, chars: 42 } }], "the JSON export carries the span");
+});
+
+test("askNote: a fetch, a sheet and a page's tool are named on the export's line, as on the panel's", async () => {
+    const { askNote } = await import("../src/sidebar/export/export.ts");
+    const a = (kind, facts) => askNote({ id: "a1", kind, facts, state: "allowed", raisedAt: 0, answeredAt: 2000 });
+    assert.match(a("fetch", { url: "https://site.example/a" }), /^asked \(fetch: https:\/\/site\.example\/a\): allowed/);
+    assert.match(a("sheet", { sheet: "https://docs.google.com/spreadsheets/d/abc/edit", id: "abc" }), /^asked \(sheet: https:\/\/docs\.google\.com\/spreadsheets\/d\/abc\/edit\): allowed/);
+    assert.match(a("page", { tool: "add_to_cart", origin: "https://shop.example" }), /^asked \(page: add_to_cart from https:\/\/shop\.example\): allowed/);
+    assert.match(a("fetch", {}), /^asked \(fetch\): allowed/);
 });
 
 test("a waiting ask's facts are left out of the Markdown export too: the note says it waits, and no registered value is written", () => {
@@ -477,6 +486,17 @@ test("UPGRADE: a step stored before `cell` existed prints no cell line (absent i
         steps: [{ step: 1, seq: 1, ts: 1, tool: "exec", arguments: { js: "x" }, result: "0", approval: "user" }], answers: [] };
     const { md } = serializeSession(s);
     assert.doesNotMatch(md, /cell:|inside|outside/);
+});
+
+// --- where a dialect's refusal stands (`askWhy.at`) ---
+
+test("the JSON export keeps a refusal's place, drops one of a wrong shape, and a step stored without one has none", async () => {
+    const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
+    const why = { line: "Outside", detail: "d", cause: "outside-dialect" }, at = { line: 2, col: 4, endLine: 2, endCol: 15 };
+    const step = (seq, askWhy) => ({ step: seq, seq, ts: 1, tool: "python_exec", arguments: { code: "a\nb = os.getcwd()" }, result: "0", approval: "user", askWhy });
+    const s = { hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t",
+        steps: [step(1, { ...why, at }), step(2, { ...why, at: { line: "2" } }), step(3, why), step(4, undefined)], answers: [] };
+    assert.deepEqual(sessionToJson(s).session.steps.map((x) => x.askWhy), [{ ...why, at }, why, why, undefined]);
 });
 
 // --- a step stored before every approval recorded its tool time ---

@@ -208,7 +208,10 @@ stores it (`addLibrary`, `sw-libraries.ts`, key `ml_libraries_global`, at most 5
 disagreement is a `python`/`library-disagreed` warn in the run log, a store a `python`/`library-added` record. The
 Settings page "Python libraries" (`libraries-section.tsx`) lists them through `LIBRARIES` (`list`, `remove`, extension
 pages only, no add), and a remove sends `PY_DROP_LIBRARIES`, which kills every Python worker the offscreen document
-handed a library (`libraryPrincipals`), so nothing can still import it.
+handed a library (`libraryPrincipals`), so nothing can still import it. A cell carries the libraries stored at the moment
+it is sent, and one that was waiting in the offscreen document when the removal came is stopped. The removal and the
+restart it owes (`ml_libraries_restart_owed`) are saved in one write; until the sandboxes answer, the restart is sent
+again before every cell, which does not run without it, and at the next worker start. The page says so when it failed.
 
 **CPU is a second measured fact beside memory** (host 0.7.0, root 1 of ROOT_K.md). `done.cpuMs`, the user and system
 time of the call's members with the children they reaped, reaches `ShResult.cpuMs`, the span (`shSpanOf`), the

@@ -72,6 +72,10 @@ function of the call's facts, fail closed (ruling 108 is the last). The whole di
 frozen record needs: it admitted recursion, helper functions and `try`/`catch`, and the last caught the host's stack
 overflow. Not built; small-fixes builds it.
 
+**What a policy's source is.** One function written as an expression, `(c) => …`, or any number of `const` declarations
+and then one function declaration, last, which is the policy's function. A function declaration anywhere else makes the
+policy broken, also where a script may have one.
+
 **Admitted.** `(c) => <expression>`, or a block of leading `const` bindings and `for…of` statements ending in one
 `return <expression>`. An expression is built from literals (string, number, boolean, an array of strings, a regex
 literal), `===`, `!==`, `&&`, `||`, `!`, same-type `<` and `>`, the ternary, strict reads on `c` (its `now`

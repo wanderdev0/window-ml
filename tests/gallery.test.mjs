@@ -3,7 +3,7 @@
 // placeholder values; and the page's URL state (src/gallery/gallery-url.ts). docs/spec/COMPONENT_GALLERY.md.
 import { test } from "node:test";
 import assert from "node:assert";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,7 +11,7 @@ import { galleryManifest, parseTags, placeholder, customEntryFiles } from "../sc
 import { parseHash, formatHash, encodeJson, decodeJson, DEFAULT_STATE } from "../src/gallery/gallery-url.ts";
 
 // One manifest for the file: building the checker is the slow part (~2 s).
-const manifest = galleryManifest({ only: /^(ReplyBubble|PointerChip|CopyBtn|FilterChips|Stepper|ComponentTile|SessionList)$/ });
+const manifest = galleryManifest({ only: /^(ReplyBubble|PointerChip|CopyBtn|FilterChips|Stepper|ComponentTile|SessionList|SpendBadge)$/ });
 const byName = (n) => manifest.components.find((c) => c.name === n);
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -22,8 +22,16 @@ const HAVE_BROWSER = existsSync(chromium.executablePath());
 // --- discovery ------------------------------------------------------------------------------------------------------
 
 test("components are found through the code index, and the gallery's own are not listed", () => {
-    for (const n of ["ReplyBubble", "PointerChip", "CopyBtn", "Stepper"]) assert.ok(byName(n), `${n} missing`);
+    for (const n of ["ReplyBubble", "PointerChip", "CopyBtn", "Stepper", "SpendBadge"]) assert.ok(byName(n), `${n} missing`);
     assert.strictEqual(byName("ComponentTile"), undefined);
+});
+
+test("the whole manifest is built within 1.2 GB of heap: the checker is not given the tests", () => {
+    // A process of its own, as a heap that runs out ends the process. With the tests loaded it took over 2 GB.
+    const code = 'import("./scripts/gallery-gen.mjs").then((m) => console.log("components " + m.galleryManifest().components.length))';
+    const r = spawnSync(process.execPath, ["--max-old-space-size=1200", "-e", code], { cwd: ROOT, encoding: "utf8" });
+    assert.equal(r.status, 0, `status ${r.status}, signal ${r.signal}: ${r.stderr.slice(0, 600)}`);
+    assert.ok(Number(/^components (\d+)$/m.exec(r.stdout)?.[1]) > 300, r.stdout);
 });
 
 test("custom entry modules are found by their file name, the gradient's among them", () => {
@@ -165,6 +173,40 @@ test("the theme toggle drives the code theme too: dark code blocks under dark, l
         assert.deepStrictEqual([dt, lt], ["dark", "light"]);
         assert.ok(dbg && lbg && dbg !== lbg, `--code-bg is ${JSON.stringify(dbg)} under dark and ${JSON.stringify(lbg)} under light: the code theme did not follow the gallery's theme`);
     } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("--theme system follows --color-scheme, on shot and on flow", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "gallery-scheme-"));
+    try {
+        const file = path.join(dir, "nothing.mjs");
+        writeFileSync(file, "export default async () => {};\n");
+        const probe = (cmd, ...flags) => {
+            const r = execFileSync("node", ["scripts/gallery.mjs", cmd, "DiffLines", ...flags, ...(cmd === "flow" ? ["--file", file] : []), "--out", path.join(dir, "shot.png"),
+                "--eval", "[document.documentElement.dataset.theme, getComputedStyle(document.documentElement).getPropertyValue('--code-bg').trim()]"],
+            { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 180_000 });
+            return JSON.parse(/^eval: (.*)$/m.exec(r)[1]);
+        };
+        // What each fixed theme draws, so "follows" means the whole pair and not only that the two differ.
+        const dark = probe("shot", "--theme", "dark"), light = probe("shot", "--theme", "light");
+        assert.notDeepStrictEqual(dark, light);
+        for (const cmd of ["shot", "flow"]) {
+            assert.deepStrictEqual(probe(cmd, "--theme", "system", "--color-scheme", "dark"), dark, `${cmd}: system under a dark scheme`);
+            assert.deepStrictEqual(probe(cmd, "--theme", "system", "--color-scheme", "light"), light, `${cmd}: system under a light scheme`);
+        }
+        assert.deepStrictEqual(probe("shot", "--theme", "system"), light, "the scheme is light when the flag is left out");
+        assert.deepStrictEqual(probe("shot", "--theme", "light", "--color-scheme", "dark"), light, "a fixed theme does not follow the scheme");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("--color-scheme takes light or dark and nothing else", () => {
+    for (const cmd of ["shot", "flow"]) for (const bad of [["--color-scheme", "sepia"], ["--color-scheme"], ["--color-scheme", "--page"]]) {
+        // An id no entry has and a flow file that is not there: the refusal comes before either is looked at.
+        const file = path.join(tmpdir(), "gallery-no-such-flow.mjs");
+        const r = spawnSync("node", ["scripts/gallery.mjs", cmd, "NoSuchEntry", "--file", file, ...bad], { cwd: ROOT, encoding: "utf8", timeout: 60_000 });
+        assert.strictEqual(r.status, 2, `${cmd} ${bad.join(" ")}: ${r.stderr}`);
+        assert.match(r.stderr, /--color-scheme takes light or dark/);
+        assert.strictEqual(existsSync(file), false, "a refused flow writes no template");
+    }
 });
 
 // Text meant to be in the code font and drawn in the BROWSER's `monospace` instead, two ways. A `<code>` with no family

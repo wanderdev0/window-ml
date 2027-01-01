@@ -49,6 +49,12 @@ export function rasterDataUrl(v: unknown): string | null {
     return rasterRefusal(v) === null ? v as string : null;
 }
 
+/** The formats a transcript draws, as a sentence names them: "PNG, JPEG, GIF or WebP". */
+export function drawnFormats(): string {
+    const names = [...DRAWN_FORMATS.values()];
+    return `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
+}
+
 /**
  * The sentence the views and the exports write where a background task's picture was refused (`imageRefused`), in our
  * words from the code alone.
@@ -56,9 +62,8 @@ export function rasterDataUrl(v: unknown): string | null {
  * @returns the sentence
  */
 export function imageRefusedNote(why: "type" | "size"): string {
-    const names = [...DRAWN_FORMATS.values()];
-    const reason = why === "size" ? "it is too large" : `it is not a ${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
-    return `The model was given an image with this result. It is not kept here: ${reason}.`;
+    const reason = why === "size" ? "it is too large" : `it is not a ${drawnFormats()}`;
+    return `This result came with an image that is not shown: ${reason}.`;
 }
 
 /** The drawing calls a helper may make, which a page canvas's 2D context and an OffscreenCanvas's both provide. */

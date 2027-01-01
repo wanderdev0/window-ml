@@ -19,14 +19,15 @@ import type { ShotRects } from "../sidebar/shell-shot";
 import type { VisionMemory } from "../contract/contract-render";
 import type { GroundCache } from "../tools/builtin-tools";
 import { defineState } from "../state-registry";
-import { refuseIfRunCovered } from "./run-covered";
+import { refuseIfRunCovered, whileUncovered } from "./run-covered";
+import { PrivacyRefused, privacyRefusal } from "./sw-privacy";
 import { topFrame } from "./top-frame";
 import { refuseIfStopped, type StopCheck } from "./sw-call-dispatch";
 
 /**
  * How long a debugger screenshot may take before the own-tab capture is tried instead. A shot of a showing tab, attach
- * included, takes well under a second; a tab in the background can hold `Page.captureScreenshot` until it next paints,
- * which for an occluded or throttled tab may be never. Five seconds is many times a real shot and still short beside a
+ * included, takes well under a second; a tab in the background can hold `Page.captureScreenshot` until it next paints, so
+ * it is asked for again while none has answered (`SHOT_ASK_AGAIN_MS`, sw-cdp.ts). Five seconds is many times a real shot and still short beside a
  * tool call's own budget, so a stuck one costs the run seconds rather than the call.
  */
 export const CDP_SHOT_MS = 5000;
@@ -45,29 +46,39 @@ const NAVIGATED = "Can't screenshot this tab: it went to another page while the 
 /** The sentence for a run tab that is not showing when the debugger's screenshot also failed: the own-tab capture can't help. */
 const cdpFailedNotShowing = (err: string): string => `Can't screenshot this tab: the debugger's screenshot failed (${err}), and without it a screenshot is only of the tab showing in its window, which this one isn't. Switch to it, or close Chrome DevTools on it if it's open, and retry.`;
 
+/** A `debuggerOnly` shot whose debugger did not attach to the tab, told apart from one whose capture failed. */
+export class ShotNotAttached extends Error {
+    constructor(message: string) { super(message); this.name = "ShotNotAttached"; }
+}
+
 /**
  * A screenshot of a run's tab, by its id, whatever the window shows. With "Debugger-based actions" on, the debugger
  * shoots that tab even in the background, bounded by `cdpTimeoutMs`; when it fails or runs out, and with the setting
  * off, `captureOwnTab` shoots it only while it is the one showing, and refuses otherwise. Never switches tabs.
  * @param tabId the run's tab
  * @param opts `runId`: the run the shot is for, by whose recorded pages privacy mode is judged too; `cdpTimeoutMs`: the debugger shot's bound ({@link CDP_SHOT_MS}); `stopped`: the check of the shot's turn, read before each capture;
- *   `beforeOwnTab`: awaited before the first own-tab capture of a tab that is showing, which its throw refuses
+ *   `beforeOwnTab`: awaited before the first own-tab capture of a tab that is showing, which its throw refuses;
+ *   `debuggerOnly`: the debugger's shot or none, on an attachment the caller has borrowed (`borrowDebugger`)
  * @returns the PNG data URL and its pixel size, read from its header
- * @throws {@link NOT_SHOWING} (or its debugger-failed variant) for a tab not showing; the browser's error otherwise
+ * @throws {@link NOT_SHOWING} (or its debugger-failed variant) for a tab not showing; {@link ShotNotAttached} for a `debuggerOnly` shot with no attachment; the browser's error otherwise
  */
-export async function captureRunTab(tabId: number, opts: { runId?: string; cdpTimeoutMs?: number; stopped?: StopCheck; beforeOwnTab?: () => Promise<void> } = {}): Promise<Required<Shot>> {
+export async function captureRunTab(tabId: number, opts: { runId?: string; cdpTimeoutMs?: number; stopped?: StopCheck; beforeOwnTab?: () => Promise<void>; debuggerOnly?: boolean } = {}): Promise<Required<Shot>> {
     // Privacy mode (gates 2 and 3) first: a refusal is the fixed text, never folded into "the debugger failed, and the
     // tab is not showing", which would say whether the covered tab is in front.
     await refuseIfRunCovered("capture", opts.runId, tabId);
     const cfg = await getConfig();
     let cdpErr = "";
     if (cfg.cdp) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const timeout = new Promise<{ error: string }>((r) => { timer = setTimeout(() => r({ error: "it did not finish in time" }), opts.cdpTimeoutMs ?? CDP_SHOT_MS); });
-        const shot = await Promise.race([cdpScreenshot(tabId, opts.stopped ?? null).catch((e) => ({ error: String((e as Error)?.message || e) })), timeout]).finally(() => clearTimeout(timer));
+        let timer: ReturnType<typeof setTimeout> | undefined, late = false;
+        const timeout = new Promise<{ error: string; attach?: true }>((r) => { timer = setTimeout(() => { late = true; r({ error: "it did not finish in time" }); }, opts.cdpTimeoutMs ?? CDP_SHOT_MS); });
+        // Past the bound nothing waits for the picture, so an attach that answers then sends no capture, and none is asked for again.
+        const stopped: StopCheck = () => late || !!opts.stopped?.();
+        const shot = await Promise.race([cdpScreenshot(tabId, !!opts.debuggerOnly, stopped).catch((e) => ({ error: String((e as Error)?.message || e) })), timeout]).finally(() => clearTimeout(timer));
         if ("ok" in shot) return sized(shot.dataUrl);
         cdpErr = shot.error;
+        if (opts.debuggerOnly && "attach" in shot && shot.attach) throw new ShotNotAttached(cdpErr);
     }
+    if (opts.debuggerOnly) throw new Error(cdpErr ? cdpFailedNotShowing(cdpErr) : NOT_SHOWING);
     if (opts.beforeOwnTab) {
         refuseIfStopped(opts.stopped ?? null);
         if (!(await chrome.tabs.get(tabId)).active) throw new Error(cdpErr ? cdpFailedNotShowing(cdpErr) : NOT_SHOWING);
@@ -131,21 +142,21 @@ async function askRects(tabId: number, documentId: string, ms: number, watch: { 
  * to the top frame's document: a commit during the shot, or a different document after it, refuses the shot.
  * @param tabId the run's tab
  * @param opts `rectsMs`: the bound on each of the shell's answers ({@link SHOT_RECTS_MS}); `cdpTimeoutMs` as
- *   {@link captureRunTab}; `documentId`: the document the shot must be of (refused when the tab holds another); `stopped`: the check of its turn; `runId`: as {@link captureRunTab}
+ *   {@link captureRunTab}; `documentId`: the document the shot must be of (refused when the tab holds another); `stopped`: the check of its turn; `runId`, `debuggerOnly`: as {@link captureRunTab};
+ *   `mustLocate`: refuse a tab with no content script to say where the extension's UI is, rather than read that as "no UI"
  * @returns the masked capture
- * @throws when privacy mode covers the run before the shot or once it is taken, the document changed, the shell did not answer in time or unreadably, or the mask covers most of the shot
+ * @throws when privacy mode covers the run before the shot or at any time while it is taken, the document changed, the shell did not answer in time or unreadably, or the mask covers most of the shot
  */
-export async function workerShot(tabId: number, opts: { runId?: string; rectsMs?: number; cdpTimeoutMs?: number; documentId?: string; stopped?: StopCheck } = {}): Promise<Required<Shot>> {
-    // Privacy mode, before the shell of a covered tab is asked anything (SHOT_RECTS is a send of its own, outside gate 1).
-    await refuseIfRunCovered("capture", opts.runId, tabId);
-    const shot = await maskedShot(tabId, opts).then((ok) => ({ ok }), (failed: unknown) => ({ failed }));
-    // And on what came back, a failure too: a shot takes seconds, and the switch may have been turned on meanwhile.
-    await refuseIfRunCovered("capture", opts.runId, tabId);
+export async function workerShot(tabId: number, opts: { runId?: string; rectsMs?: number; cdpTimeoutMs?: number; documentId?: string; stopped?: StopCheck; debuggerOnly?: boolean; mustLocate?: boolean } = {}): Promise<Required<Shot>> {
+    // Privacy mode, before the shell of a covered tab is asked anything (SHOT_RECTS is a send of its own, outside gate 1),
+    // and for as long as the shot takes: a failure is its refusal too, as the cover itself can be what failed the shot.
+    const shot = await whileUncovered([opts.runId], tabId, () => maskedShot(tabId, opts));
+    if ("covered" in shot) { privacyRefusal("capture", { tabId, runId: opts.runId }); throw new PrivacyRefused("capture"); }
     if ("failed" in shot) throw shot.failed;
     return shot.ok;
 }
 
-/** The capture of {@link workerShot}, between its two privacy checks. */
+/** The capture of {@link workerShot}, under its privacy watch. */
 async function maskedShot(tabId: number, opts: NonNullable<Parameters<typeof workerShot>[1]>): Promise<Required<Shot>> {
     const doc = await topDocument(tabId);
     if (!doc) throw new Error("Can't screenshot this tab: the browser does not say which page it holds.");
@@ -163,6 +174,7 @@ async function maskedShot(tabId: number, opts: NonNullable<Parameters<typeof wor
             id = crypto.randomUUID();
             before = await askRects(tabId, doc, ms, { watch: "begin", id }, opts.stopped);
             refuseIfStopped(opts.stopped);   // the shell was not asked, or nothing is to be captured
+            if (opts.mustLocate && !before) throw new Error(RECTS_SLOW);
             // Refused before the capture when the page has already tampered with the UI: nothing to take.
             if (before?.tampered) throw new Error(TAMPERED);
         };
@@ -180,6 +192,7 @@ async function maskedShot(tabId: number, opts: NonNullable<Parameters<typeof wor
         const after = await askRects(tabId, doc, ms, { watch: "end", id });
         // A commit, even one back to the same document from the back-forward cache, means the pixels may be another page's.
         if (moved || (await topDocument(tabId)) !== doc) throw new Error(NAVIGATED);
+        if (opts.mustLocate && !after) throw new Error(RECTS_SLOW);
         const masked = await maskShot(shot, [before, after], workerRaster);
         return { dataUrl: masked.dataUrl, w: masked.w, h: masked.h };
     } finally {

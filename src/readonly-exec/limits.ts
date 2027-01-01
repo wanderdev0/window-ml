@@ -90,7 +90,7 @@ function stopText(kind: StopKind, o: { budget?: number; left?: number; shell?: b
         case "expanded-chars": return `Stopped: the script used a value whose strings expand to over ${num(MAX_EXPANDED_CHARS)} characters, the most one step may walk, ${KEPT}. Narrow the selection or work in pieces.`;
         case "cells": return `Stopped: the script read over ${num(MAX_STORED_CELLS)} cells of stored tables, the most one script may read, ${KEPT}. Read fewer rows or columns, or work in pieces.`;
         case "depth": return `Stopped: the script's own functions nested past the depth limit (${MAX_CALL_DEPTH} calls) ${KEPT}. Write the recursion as a loop.`;
-        case "loop": return "Not run: the loop has a test that is always true and no `return` in its body, so it never ends. Add a `return` or give it a test that can turn false.";
+        case "loop": return "Not run: the loop has no test, or one that is always true, and no `return` or `break` in its body, so it never ends. Add one, or give it a test that can turn false.";
     }
 }
 
@@ -99,7 +99,7 @@ function stopText(kind: StopKind, o: { budget?: number; left?: number; shell?: b
 //   A. HALTS WITHIN THE BUDGET, a property of the language. Every evaluated node and iterated element spends a step
 //      from a counter no script can read or reset, so every run ends within STEP_BUDGET steps, `while` included
 //      (ruling 104). A loop whose test is constant-true and whose body has no exit is refused before it runs
-//      (parser.ts); a collection still cannot change while it is being iterated, and calls nest at most
+//      (read-script.ts); a collection still cannot change while it is being iterated, and calls nest at most
 //      MAX_CALL_DEPTH deep. Running out of steps is a {@link ResourceStop}, an error the model reads.
 //   B. BOUNDED COST, a resource policy. A script that halts can still take very long. The step budget and the size
 //      caps below stop it instead of freezing the page's main thread (each with a {@link ResourceStop}, an error the model reads, not a question to the person), a regex that could
@@ -139,8 +139,8 @@ export const EMBED_CALL_INPUTS = 512;
 export const MAX_STRING = 10_000_000;
 
 /** How deep calls may nest. Recursion is allowed, the way `ml.range` allows a loop: bounded. Deep enough to walk
- *  any real DOM or JSON tree, and far below where the JS stack itself would overflow, so the cap is what stops a
- *  runaway rather than a RangeError a dialect `try` could catch. */
+ *  any real DOM or JSON tree. The engine's own stack limit can end a runaway recursion first, as a RangeError a script's
+ *  `catch` can catch; the step budget ends the script either way. */
 export const MAX_CALL_DEPTH = 256;
 
 /** Characters of pipe INPUT that cost one step. `ml.pipe` is one host call doing work proportional to its input, which
@@ -173,6 +173,21 @@ export const HOST_PRINT_CHARS_PER_STEP = 16_384;
  *  loop around it would not bound. {@link STEP_BUDGET} divided by it is the most one script makes. Its text is bounded, so it needs no charge of its own here. */
 export const TASK_TAIL_STEPS = 30_000;
 
+/** What one `ml.vars` call costs read-only code besides the size of its value: each reads the run's names from the store and
+ *  the session's secrets, whose time no step counts. {@link STEP_BUDGET} divided by it is the most one script makes. */
+export const VARS_CALL_STEPS = 5_000;
+
+/** What one request of `ml.fs` to the reader costs read-only code, taken before it is sent: a `stat`, an open, one range of a
+ *  file, or one page of a folder's names. A member makes several (`readFile` opens, then reads by 512 KiB), and a recursive
+ *  listing at least one a folder. {@link STEP_BUDGET} divided by it is the most one script makes. */
+export const FS_CALL_STEPS = 5_000;
+/** What one page of a folder's names costs instead: up to 500 entries, each looked up and asked of the hide rules. Taken whole before the
+ *  page is asked for; what a shorter page did not use is given back. */
+export const FS_PAGE_STEPS = 50_000;
+/** What one `ml.fs.statfs` costs instead: it adds up every file the session holds. */
+export const FS_SPACE_STEPS = 30_000;
+/** Bytes of a file per step of read-only code, the whole file charged at its open, before its first byte is asked for. */
+export const FS_BYTES_PER_STEP = 64;
 /** What one `ml.view.compile` costs read-only code, charged before it runs: this many steps a character of its template, and
  *  the value it binds at {@link HOST_CHARS_PER_STEP}. A compile's work grows with both, inside one host call no step counts.
  *  Measured (Node 24, M-series laptop): the slowest template of 8,000 characters over the largest values took 91 ms, about

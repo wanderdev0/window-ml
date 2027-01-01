@@ -21,6 +21,7 @@ import { checkShRule, type ShRefusalLog, type ShRule } from "./sh-proposal";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX, PROPOSAL_ROWS_MAX } from "./policy-valid";
 import { cardFileName } from "../session/files-edit-ask";
 import { randoms, randomLabel } from "./random-label";
+import { asPerson } from "../fetch-credentials";
 
 /** A proposal as the worker accepted it: the strings it checked, which are what the card shows and what is added. */
 export interface PolicyProposal {
@@ -224,7 +225,7 @@ export function recordedFetches(messages: readonly NeutralMessage[]): RecordedFe
             const args = a as { url: string; rendered?: unknown; credentials?: unknown };
             const res = results.get(tc.id);
             out.push({
-                url: args.url, rendered: !!args.rendered, credentials: !!args.credentials,
+                url: args.url, rendered: !!args.rendered, credentials: asPerson(args.credentials),
                 outcome: res == null ? "pending" : res.startsWith("Denied by") ? "denied" : res.startsWith("Refused by") ? "refused" : res.startsWith("Error") ? "error" : "ran",
             });
         }

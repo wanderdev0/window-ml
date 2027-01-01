@@ -45,6 +45,7 @@ import { validateArgs } from "../tools/validate";
 import { surveyWhere } from "../tools/exec-trace";
 import { fetchFieldHint } from "./fetch-field-hint";
 import type { StoredReadPlan } from "../table/table-plan";
+import { asPerson } from "../fetch-credentials";
 
 /**
  * Run a full agent loop over a tool registry: the model calls tools, we
@@ -330,7 +331,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
     // Enrich the loop's event with the page-only bits: argIssues, the element COUNT for the debug
     // event + the real nodes for onStep, and a best-effort In/Out render for a step the executor
     // DIDN'T run (pending START / denied / skipped), preferring the executor's own render when present.
-    const emit = (ev: { step: number; seq?: number; pending?: boolean; thought?: string; reasoning?: unknown; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; token?: string; approval?: "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled"; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; usage?: unknown; elements?: unknown[]; reused?: import("../contract").ReusedGrant[]; streamOutput?: string }) => {
+    const emit = (ev: { step: number; seq?: number; pending?: boolean; thought?: string; reasoning?: unknown; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; token?: string; approval?: import("../agent/agent-loop").Approval; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; usage?: unknown; elements?: unknown[]; reused?: import("../contract").ReusedGrant[]; streamOutput?: string }) => {
         const tool = ev.tool ? byName[ev.tool] : undefined;
         const nodes = ev.elements as Node[] | undefined;
         const argIssues = ev.tool && tool ? validateArgs(tool.parameters, ev.arguments || {}) : undefined;
@@ -440,6 +441,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
             // could fetch its own origin itself, with its own cookies). A cross-origin fetch falls through to the gate.
             if (name === "fetch_url") {
                 const u = String((args as { url?: unknown }).url ?? "");
+                const given = (args as { credentials?: unknown }).credentials;
                 // THE PAGE YOU ARE ON, in ANY mode — as-you included. The page already holds it, can fetch
                 // its own URL with its own cookies, and a read-only exec reads its outerHTML for nothing, so
                 // no mode of it is worth a prompt. Checked before the credentials rule, which is about the
@@ -447,7 +449,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
                 if (isCurrentPage(u, location.href)) return "same-origin";
                 const so = sameOriginFetch(u);
                 if (so) return "same-origin";
-                if ((args as { credentials?: unknown }).credentials) return null;
+                if (asPerson(given)) return null;
                 // Uncredentialed read of the agent's OWN repo source (committed files / structural API, NOT
                 // a prose endpoint) → free (self-source.ts). Plain GET only — a `rendered` tab-load still asks.
                 if (autoSelfSrc && !(args as { rendered?: unknown }).rendered && isSelfSourceUrl(u, BUILD_INFO.repoUrl)) return "self-source";

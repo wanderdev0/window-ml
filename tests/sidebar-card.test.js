@@ -128,7 +128,7 @@ test("card surface: answer element visuals render in the HUD card (user-facing d
     await w.raw({ __mlSidebarSurface: "card" });
 
     const hash = "ansmedia";
-    const media = [{ image: "data:image/png;base64,CATPIC", label: "the best cat", selector: "img.cat" }];
+    const media = [{ image: "data:image/png;base64,iVBORw0KGgoAAAANCATPIC", label: "the best cat", selector: "img.cat" }];
     await w.dispatch(agentStart(hash, "find the best cat", "m"));
     await w.dispatch(agentStep(hash, 1, { seq: 0, tool: "answer", arguments: { selector: "img.cat" }, result: "Answer: 1 element(s)" }));
     await w.dispatch({ ...agentResult(hash, "Here's the best cat.", 1), answerMedia: media });
@@ -152,7 +152,7 @@ test("card surface: answer media renders inline vs highlight-chip, and hover-hig
     await w.raw({ __mlSidebarSurface: "card" });
     const hash = "ansmode";
     const media = [
-        { image: "data:image/png;base64,IMG", label: "the cat", selector: "img.cat", kind: "image", mode: "inline" },
+        { image: "data:image/png;base64,iVBORw0KGgoAAAANIMG", label: "the cat", selector: "img.cat", kind: "image", mode: "inline" },
         { image: "", label: "the buy button", selector: "button.buy", kind: "element", mode: "highlight" },
     ];
     await w.dispatch(agentStart(hash, "find things", "m"));
@@ -348,7 +348,7 @@ test("card surface: a NEW round with no answer CLEARS the prior answer media (re
     const hash = "ansreset";
     await w.dispatch(agentStart(hash, "find the cat", "m"));
     await w.dispatch(agentStep(hash, 1, { seq: 0, tool: "answer", arguments: { selector: "img.cat" }, result: "Answer: 1 element(s)" }));
-    await w.dispatch({ ...agentResult(hash, "here it is", 1), answerMedia: [{ image: "data:image/png;base64,CATPIC", label: "cat" }] });
+    await w.dispatch({ ...agentResult(hash, "here it is", 1), answerMedia: [{ image: "data:image/png;base64,iVBORw0KGgoAAAANCATPIC", label: "cat" }] });
     await w.flush();
     assert.ok(w.window.document.querySelector(".card-answer-media"), "media shows after the answer");
 
@@ -394,6 +394,118 @@ test("card surface: a finished run has an inline reply that continues the SAME s
     assert.ok(sent && sent.hash === hash && sent.text === "and now the next thing",
         "the reply posts sessionSend {hash,text} — the same channel the panel composer uses");
 });
+
+test("card surface: the reply box says a picture was left out, and does not send it", async () => {
+    const w = await loadSidebarWorld({ sync: { debugMode: "off" } });
+    const posted = [];
+    w.window.postMessage = (d) => posted.push(d);
+    // jsdom decodes no image: every one fails, as one the browser cannot draw does.
+    w.window.Image = class { set src(_url) { setTimeout(() => this.onerror(), 0); } };
+    await w.raw({ __mlSidebarSurface: "card" });
+    await w.dispatch(agentStart("cardpic1", "do a thing", "m"));
+    await w.dispatch(agentResult("cardpic1", "Done.", 1));
+    await w.flush();
+    const $ = (sel) => w.window.document.querySelector(sel);
+    const attach = async () => {
+        Object.defineProperty($(".card-reply input[type=file]"), "files", { configurable: true, value: [new w.window.File(["<svg/>"], "no.svg", { type: "image/svg+xml" })] });
+        $(".card-reply input[type=file]").dispatchEvent(new w.window.Event("change", { bubbles: true }));
+        for (let i = 0; i < 100 && !$(".card-reply .file-pill.refused"); i++) await new Promise((r) => setTimeout(r, 10));
+    };
+    $(".card-reply-open").click(); await w.flush();
+    await attach();
+    assert.equal($(".card-reply .file-pill.refused .el-pill-txt").textContent, "no.svg was left out: this browser cannot draw it.");
+    // Leaving the empty text box must not fold the sentence away.
+    $(".card-reply-in").dispatchEvent(new w.window.FocusEvent("focus"));
+    $(".card-reply-in").dispatchEvent(new w.window.FocusEvent("blur"));
+    await w.flush();
+    assert.ok($(".card-reply .file-pill.refused"), "the box stays open with the sentence in it");
+    $(".card-reply .file-pill .el-pill-x").click(); await w.flush();
+    sameNodeLoose($(".card-reply .file-pill"), null);
+    await attach();
+    $(".card-reply-in").value = "next";
+    $(".card-reply-in").dispatchEvent(new w.window.Event("input", { bubbles: true }));
+    await w.flush();
+    $(".card-reply-send").click(); await w.flush();
+    const sent = posted.find((m) => m.__mlSidebarApp === "sessionSend");
+    assert.equal(sent.text, "next");
+    assert.equal(sent.images.length, 0);
+});
+
+// --- the reply box waits for a picture still being drawn, and it stays with its run ---
+
+const PREPARING = "Still preparing what you attached.";
+
+/** A finished run with its reply box open, typed into, and a picture that draws only at `drawn()`. */
+async function replyWithSlowPicture(hash, other) {
+    const w = await loadSidebarWorld({ sync: { debugMode: "off" } });
+    const posted = [], drawings = [];
+    w.window.postMessage = (d) => posted.push(d);
+    w.window.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {} });
+    w.window.HTMLCanvasElement.prototype.toDataURL = () => "data:image/png;base64,iVBORw0KGgoDRAWN";
+    w.window.Image = class { naturalWidth = 4; naturalHeight = 3; set src(_url) { drawings.push(() => this.onload()); } };
+    await w.raw({ __mlSidebarSurface: "card" });
+    await w.dispatch(agentStart(hash, "do a thing", "m"));
+    await w.dispatch(agentResult(hash, "Done.", 1));
+    if (other) {
+        await w.dispatch(agentStart(other, "another thing", "m"));
+        await w.dispatch(agentResult(other, "Done too.", 1));
+    }
+    await w.flush();
+    const $ = (sel) => w.window.document.querySelector(sel);
+    const settle = async () => { await new Promise((r) => setTimeout(r, 20)); await w.flush(); };
+    $(".card-reply-open").click(); await w.flush();
+    $(".card-reply-in").value = "next";
+    $(".card-reply-in").dispatchEvent(new w.window.Event("input", { bubbles: true }));
+    Object.defineProperty($(".card-reply input[type=file]"), "files", { configurable: true, value: [new w.window.File(["<svg/>"], "slow.svg", { type: "image/svg+xml" })] });
+    $(".card-reply input[type=file]").dispatchEvent(new w.window.Event("change", { bubbles: true }));
+    for (let i = 0; i < 100 && !drawings.length; i++) await settle();
+    return {
+        w, $, settle,
+        drawn: async () => { drawings.splice(0).forEach((f) => f()); await settle(); },
+        sends: () => posted.filter((m) => m.__mlSidebarApp === "sessionSend"),
+        line: () => [...w.window.document.querySelectorAll('.card-reply [role="status"]')].map((e) => e.textContent).filter((t) => t === PREPARING),
+    };
+}
+
+test("card surface: while a picture is still being drawn, Enter and Send send nothing and keep the text; then they send it", async () => {
+    const r = await replyWithSlowPicture("cardslow1");
+    assert.deepEqual(r.line(), [PREPARING]);
+    r.$(".card-reply-in").dispatchEvent(new r.w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await r.settle();
+    r.$(".card-reply-send").click();
+    await r.settle();
+    assert.equal(r.sends().length, 0, "nothing went");
+    assert.equal(r.$(".card-reply-in").value, "next");
+    await r.drawn();
+    assert.equal(r.line().length, 0);
+    assert.equal(r.sends().length, 0, "and nothing went by itself");
+    r.$(".card-reply-send").click();
+    await r.settle();
+    assert.equal(r.sends().length, 1);
+    assert.equal(r.sends()[0].text, "next");
+    assert.equal(r.sends()[0].images.length, 1);
+});
+
+test("card surface: a picture still being drawn when the reply box turns to another run is not put there", async () => {
+    const r = await replyWithSlowPicture("cardslow2", "cardslow3");
+    const tabs = () => [...r.w.window.document.querySelectorAll(".card-tab")];
+    const startedOn = tabs().findIndex((t) => t.classList.contains("on")) === 0 ? "cardslow2" : "cardslow3";
+    const other = tabs().find((t) => !t.classList.contains("on"));
+    other.click();
+    await r.settle();
+    assert.equal(r.$(".card-reply-in").value, "next", "control: the same box, turned to the other run");
+    assert.equal(r.line().length, 0, "the line is not in the other run's box");
+    assert.equal(r.w.window.document.querySelectorAll(".card-reply .cthumb-load").length, 0);
+    await r.drawn();
+    assert.equal(r.w.window.document.querySelectorAll(".card-reply .cthumb").length, 0);
+    r.$(".card-reply-send").click();
+    await r.settle();
+    assert.equal(r.sends().length, 1);
+    assert.notEqual(r.sends()[0].hash, startedOn);
+    assert.equal(r.sends()[0].images.length, 0);
+});
+
+// --- the live caption ---
 
 test("card surface: a between-step thought expands the orb into a live prose CAPTION (Progress)", async () => {
     const w = await loadSidebarWorld({ sync: { debugMode: "off" } });   // default agentHud = progress

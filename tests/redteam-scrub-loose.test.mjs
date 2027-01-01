@@ -181,7 +181,7 @@ test("row 2: a page tool of a worker-built run is cut the same way: whitespace i
 
 // --- row 3: a no-tab (detached) exec keeps the exact match ---
 
-const OUTSIDE = "let n = 0; for (let i = 0; i < 3; i++) { n += i; } return n";
+const OUTSIDE = "let n = 0; for (var i = 0; i < 3; i++) { n += i; } return n";
 const cellOk = (value) => ({ ok: true, value, logs: [], droppedLogChars: 0, broken: false });
 
 /**

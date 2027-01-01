@@ -6,8 +6,7 @@
 // every form this walk does not model are "may hold" on both sides of a `!`. So a file is left out only when the code says
 // false whatever those are.
 
-import { tokenize } from "../readonly-exec/tokenizer";
-import { Parser, type Node } from "../readonly-exec/parser";
+import { readPolicy, type Node } from "../readonly-exec/read-script";
 import type { FilesEditFacts } from "./sw-policies";
 
 /** One attached file as a proposal's breadth reads it. */
@@ -88,7 +87,7 @@ function say(n: Node, c: string, known: Readonly<Record<string, unknown>>, lists
 /** Whether a rule may hold over `known`: false only when its code says so whatever the rest is. A source of another shape than `(c) => <expression>`, under const literals, may. */
 function mayHold(source: string, known: Readonly<Record<string, unknown>>): boolean {
     try {
-        const body = new Parser(tokenize(source)).parseProgram().body as Node[], lists = new Map<string, unknown>();
+        const body = readPolicy(source).body as Node[], lists = new Map<string, unknown>();
         const last = body.at(-1);
         if (last?.type !== "ExprStmt" || last.expr.type !== "Arrow" || last.expr.body.type !== "ExprBody" || last.expr.params.length !== 1 || typeof last.expr.params[0] !== "string") return true;
         for (const s of body.slice(0, -1)) {

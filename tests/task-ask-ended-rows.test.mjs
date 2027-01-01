@@ -22,6 +22,7 @@ import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
 const session = {};
+let runLogFault = null;   // called at each read and write of the run log's key, and may throw
 let tailAnswer = { running: true, text: "" };
 let heldAnswer = null;   // what PY_RESULT holds for a cell that ended unheard
 globalThis.chrome = {
@@ -31,8 +32,8 @@ globalThis.chrome = {
     storage: {
         local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
         session: {
-            get: async (k) => { const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? session); return structuredClone(Object.fromEntries(keys.filter((x) => x in session).map((x) => [x, session[x]]))); },
-            set: async (o) => { Object.assign(session, structuredClone(o)); },
+            get: async (k) => { const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? session); if (keys.includes("ml_run_log")) { const held = runLogFault?.("get"); if (held) await held; } return structuredClone(Object.fromEntries(keys.filter((x) => x in session).map((x) => [x, session[x]]))); },
+            set: async (o) => { if ("ml_run_log" in o) runLogFault?.("set"); Object.assign(session, structuredClone(o)); },
             remove: async (k) => { for (const x of [k].flat()) delete session[x]; },
         },
         sync: { get: async (d) => ({ ...(d ?? {}) }) }, onChanged: { addListener() {} },
@@ -42,10 +43,11 @@ globalThis.chrome = {
 };
 const first = await import("../src/sw/sw-asks.ts");
 const { ASK_WAIT_MS } = first;
-const { detachTask, dropAllTaskMemory, hydrateTasks, taskRowsOf, stopTaskByPerson, taskAction, endTurnTasks, endTasks, cancelPageTasks } = await import("../src/sw/sw-tasks.ts");
+const { detachTask, dropAllTaskMemory, endedAsksSettled, hydrateTasks, taskRowsOf, stopTaskByPerson, taskAction, endTurnTasks, endTasks, cancelPageTasks } = await import("../src/sw/sw-tasks.ts");
 const { runInboxes } = await import("../src/sw/sw-runs.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
+const { housekeeping } = await import("../src/sw/sw-housekeeping.ts");
 
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
 
@@ -196,6 +198,66 @@ test("the ask's id in its record is withheld from the model: ml.current.log's vi
     const recs = (await runLog.forRun(c.runId)).filter((e) => e.subsystem === "consent" && e.kind === "task-ask" && e.reason === "ended");
     assert.ok(recs.length >= 1);
     for (const r of currentLogRecords(recs)) assert.equal("ask" in (r.detail ?? {}), false, JSON.stringify(r.detail));
+});
+
+test("a settle that finds its ask already recorded leaves no housekeeping line, though a write of the run log beside it fails", async () => {
+    tailAnswer = { running: true, text: "" };
+    const { c, t } = await leftWaiting({ py: false });
+    const ask = storedRow(c.runId, t.id).askWaiting;
+    runLog.record(c.runId, { subsystem: "consent", kind: "task-ask", reason: "ended", detail: { ask: ask.id } });
+    await runLog.flush();
+    let failed = 0;
+    // Another record arrives while the settle reads, so the settle's own flush has a batch to write, and it fails.
+    runLogFault = (op) => {
+        if (op === "get" && !failed) runLog.record("another-run", { subsystem: "consent", kind: "other" });
+        if (op === "set") { failed++; throw new Error("storage.session unavailable"); }
+    };
+    try {
+        await hydrateTasks(c.runId);
+        assert.ok(await settledOff(c.runId, t.id), "the ask is cleared");
+        await flush();
+        assert.ok(failed > 0, "positive control: a run-log write failed");
+        assert.deepEqual((await housekeeping.all()).filter((e) => e.subsystem === "run-log"), []);
+    } finally { runLogFault = null; }
+});
+
+/** One stored ask settled with no host, under a run-log fault: what the settle answers, the ended events it sends
+ *  (ids and times left out) and the kinds of the run-log lines it leaves. */
+async function settledUnder(fault) {
+    tailAnswer = { running: true, text: "" };
+    const { c, W } = await leftWaiting({ py: false });
+    await runLog.flush();
+    const sent = [];
+    W.sendUnhostedTaskAsksTo((_run, ev) => sent.push(structuredClone(ev)));
+    // A read of the run log is held, so the settle's answer can be taken while it is in flight. A failing read fails until
+    // the settle sends its ended event: every read up to its own, whichever flush makes the first one, and none after.
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    let first = true;
+    runLogFault = (op) => {
+        const broken = () => { if ((fault === "read" && op === "get" && !sent.length) || (fault === "write" && op === "set")) throw new Error("storage.session unavailable"); };
+        if (op === "get" && first) { first = false; return gate.then(broken); }
+        broken();
+    };
+    try {
+        await hydrateTasks(c.runId);
+        const settle = endedAsksSettled(c.runId);
+        release();
+        const answer = await settle;
+        const events = sent.map(({ kind, ask: { id: _id, raisedAt: _r, answeredAt: _a, expiresAt: _e, task: _t, facts, ...ask } }) => ({ event: kind, facts, ...ask }));
+        const lines = (await housekeeping.all()).filter((e) => e.subsystem === "run-log" && e.key === c.runId).map((e) => e.kind);
+        return { answer, events, lines };
+    } finally { runLogFault = null; }
+}
+
+test("a settle answers the same count and sends the same ended events whether its run-log read fails, its write fails, or neither", async () => {
+    const clean = await settledUnder(null);
+    const unreadLog = await settledUnder("read");
+    const unwritten = await settledUnder("write");
+    assert.deepEqual([clean.lines, unreadLog.lines, unwritten.lines], [[], ["settle-read-failed"], ["settle-write-failed"]], "positive control: each fault hit the settle");
+    assert.equal(clean.answer, 1);
+    assert.deepEqual(clean.events.map((e) => [e.event, e.state, e.taskEnd]), [["agent-task-ask", "ended", "restart"]]);
+    for (const other of [unreadLog, unwritten]) assert.deepEqual([other.answer, other.events], [clean.answer, clean.events]);
 });
 
 // --- the control: a running row's ask waits for a host ---

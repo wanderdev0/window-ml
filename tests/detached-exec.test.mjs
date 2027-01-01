@@ -46,8 +46,9 @@ const exec = (js, world) => ({ name: "exec", args: { js, ...(world ? { world } :
  * @param o.gates `(gate) => boolean | null`: how the person answers a step's own gate (`approval.answer`); absent, none is
  * @param o.sandbox `(msg) => answer`: the offscreen document's answer to a `JS_RUN` (there is none in node:vm); absent,
  *   the cell returns {@link SANDBOX_VALUE}. Every `JS_RUN` and `JS_END_RUN` is kept in `jsRuns` and `jsEnds`.
+ * @param o.onLoad `(bg, jsRuns, jsEnds)`: called once, before the run starts
  */
-async function run({ calls = [], cfg = {}, host, onTab = false, local, fetchBody, onAsk, gates, task = "probe", sandbox } = {}) {
+async function run({ calls = [], cfg = {}, host, onTab = false, local, fetchBody, onAsk, gates, task = "probe", sandbox, onLoad } = {}) {
     const script = [...calls];
     const cards = [], asks = [], jsRuns = [], jsEnds = [];
     const negativeGets = [];
@@ -89,6 +90,7 @@ async function run({ calls = [], cfg = {}, host, onTab = false, local, fetchBody
     };
     const port = bg.connect("ml-sessions", PAGE);
     port.send({ type: "sessions" });
+    onLoad?.(bg, jsRuns, jsEnds);
     let hash;
     if (onTab) ({ hash } = await bg.context.__mlStartUserRunForTest(7, { task, surface: "hud", maxSteps: 20 }, { keep: true }));
     else {
@@ -164,7 +166,7 @@ const OUTCOMES = {
     answered: exec("JSON.stringify([1, 2, 3].map((x) => x * 2))"),
     namesDocument: exec("document.title"),
     readsPage: exec("document.querySelectorAll('a').length"),
-    outsideDialect: exec("let n = 0; for (let i = 0; i < 3; i++) { n += i; } n"),
+    outsideDialect: exec("let n = 0; for (var i = 0; i < 3; i++) { n += i; } n"),
     notReadonly: exec("JSON.parse = null"),
     mutates: exec("document.body.remove()"),
     worldPage: exec("1 + 1", "page"),
@@ -174,7 +176,7 @@ const OUTCOMES = {
 };
 
 // What the model reads, as src/sw/no-tab.ts builds it (`NoTabExecOffer` = { sh, python, ar }).
-const reach = (sh) => (sh ? "the run's own context, its pointers and `ml.sh`" : "the run's own context and its pointers");
+const reach = (sh) => (sh ? "the run's own context, its pointers, files (`ml.fs`) and `ml.sh`" : "the run's own context, its pointers and files (`ml.fs`)");
 const sbx = (sh) => (sh ? "`ml.sh`, `ml.fetch` and its pointers" : "`ml.fetch` and its pointers");
 /** C1: the clause a run with no tab is told, at its start and in the tab-closed note, in both settings of autoApproveReadonly. */
 const C1 = (sh, ar = true) => (ar
@@ -325,6 +327,20 @@ test("approved, an out-of-dialect script of a run with no tab runs in the JS san
     assert.ok(r.jsEnds.length >= 1 && r.jsEnds.every((m) => m.run === r.hash), `the run's JS worker is ended with it: ${JSON.stringify(r.jsEnds)}`);
 });
 
+test("a python_exec cell of a run with no tab has the run's files as one with a tab does: the same message but for the run's id (files-mount-real.test.mjs writes through that mount)", T, async () => {
+    const sent = [];
+    for (const onTab of [true, false]) {
+        const r = await run({ onTab, calls: [{ name: "python_exec", args: { code: "open('/files/agent/a.txt', 'w').write('x')" } }], gates: APPROVE });
+        const cells = () => r.bg.pyRuns.filter((m) => m.type === "PY_RUN");
+        assert.ok(await until(() => cells().length === 1), `one cell ran, onTab ${onTab}`);
+        r.stop();
+        const { wire, cell, streamId, ...rest } = cells()[0];
+        assert.equal(rest.principal, `run:${r.hash}`);
+        sent.push({ ...rest, principal: "run", wire: wire.run === r.hash });
+    }
+    assert.deepEqual(sent[1], sent[0]);
+});
+
 // --- autoApproveReadonly off: every no-tab exec asks, and the survey classifies once after the approval ---
 
 const OFF = { autoApproveReadonly: false };
@@ -463,7 +479,7 @@ test("RED TEAM: a denied out-of-dialect script that holds a registered secret le
     // placed where a reason, a card or an echo would have carried it (a token, an identifier, a string, a for-head), and
     // the model must read no prefix of it, with nothing reaching a tab or the sandbox.
     const VALUE = "Zq9SecretValue7731";
-    const scripts = [`1 ${VALUE}`, `for (${VALUE} in x) {}`, `JSON.parse = null; return "${VALUE}"`, `let ${VALUE} = 0; for (let i = 0; i < 3; i++) { ${VALUE} += i; } return ${VALUE}`, `return eval("${VALUE}")`];
+    const scripts = [`1 ${VALUE}`, `for (${VALUE} in x) {}`, `JSON.parse = null; return "${VALUE}"`, `let ${VALUE} = 0; for (var i = 0; i < 3; i++) { ${VALUE} += i; } return ${VALUE}`, `return eval("${VALUE}")`];
     const r = await run({ local: { ml_secret_registry: [{ name: "ACME_TOKEN", value: VALUE }] }, gates: DENY, calls: scripts.map((js) => exec(js)) });
     const out = r.results();
     assert.equal(out.length, scripts.length, "every exec answered");
@@ -569,4 +585,79 @@ test("a run resumed with no tab reads C1 in its no-tab note: after \"the others 
     assert.ok(off.startsWith("[this session was resumed with no tab"), `control: the note is there: ${off}`);
     assert.ok(off.includes(`the others work.${C1(false, false)}`), `the clause of the setting off: ${off}`);
     assert.ok(!off.includes(C1(false, true)), `not the clause of the setting on: ${off}`);
+});
+
+// --- a stopped exec ---
+
+/** An approved exec whose turn is stopped while its `nth` storage call after the yes is held; `nth` 0 stops nothing. */
+async function stoppedAt(nth, autoApproveReadonly) {
+    let armed = false, seen = 0, before = null;
+    const r = await run({
+        cfg: { autoApproveReadonly }, calls: [exec("let n = 0; while (n < 3) n++; JSON.parse = null; n")], gates: () => { armed = true; return true; },
+        onLoad: (bg, jsRuns) => {
+            for (const area of ["local", "session"]) for (const op of ["get", "set"]) {
+                const store = bg.context.chrome.storage[area], real = store[op];
+                store[op] = async (...a) => {
+                    if (armed && before === null && ++seen === nth) {
+                        before = jsRuns.length;
+                        const [runId] = bg.context.__mlRunStateForTest().controllers;
+                        void bg.send({ type: "CANCEL_RUN", payload: { runId } }, PAGE);
+                        for (let i = 0; i < 60; i++) await tick();
+                    }
+                    return real.apply(store, a);
+                };
+            }
+        },
+    });
+    for (let i = 0; i < 100; i++) await tick();
+    return { before, runs: r.jsRuns.length, cards: r.cards.length };
+}
+
+for (const readonly of [true, false]) test(`an approved exec stopped before its script starts sends none to the sandbox, at whichever wait the stop lands (autoApproveReadonly ${readonly})`, T, async () => {
+    // guards: a call that was stopped starts nothing after its stop.
+    assert.deepEqual(await stoppedAt(0, readonly), { before: null, runs: 1, cards: 1 }, "control: not stopped, it runs once");
+    const stops = [];
+    for (let nth = 1; nth <= 20 && !stops.some((s) => s.before === 1); nth += 4) stops.push(...await Promise.all([0, 1, 2, 3].map((i) => stoppedAt(nth + i, readonly))));
+    assert.ok(stops.some((s) => s.before === 1), "control: the waits up to the script's start were all reached");
+    const early = stops.filter((s) => s.before === 0);
+    assert.ok(early.length > 2, `control: waits before the start (${early.length})`);
+    assert.deepEqual(early.map((s) => s.runs), early.map(() => 0));
+});
+
+for (const stop of [true, false]) test(stop ? "an approved exec stopped while the sandbox's document is being made sends it no script" : "control: with no Stop the script is sent once the document is made", T, async () => {
+    // guards: a call that was stopped starts nothing after its stop.
+    let made = 0;
+    const r = await run({
+        cfg: { autoApproveReadonly: true }, calls: [exec("let n = 0; while (n < 3) n++; JSON.parse = null; n")], gates: () => true,
+        onLoad: (bg, jsRuns) => {
+            const { offscreen } = bg.context.chrome;
+            offscreen.hasDocument = async () => made > 0;
+            offscreen.createDocument = async () => {
+                assert.equal(jsRuns.length, 0, "control: before any script");
+                made++;
+                if (stop) void bg.send({ type: "CANCEL_RUN", payload: { runId: bg.context.__mlRunStateForTest().controllers[0] } }, PAGE);
+                for (let i = 0; i < 60; i++) await tick();
+            };
+        },
+    });
+    for (let i = 0; i < 100; i++) await tick();
+    assert.deepEqual([made, r.cards.length, r.jsRuns.length], [1, 1, stop ? 0 : 1]);
+});
+
+for (const stop of [true, false]) test(stop ? "a script already running in the sandbox at the Stop is ended by it, before it answers" : "control: with no Stop a running script is ended only with its run", T, async () => {
+    // guards: a call that was stopped writes nothing after its stop.
+    let bg, ends, looked;
+    const whileRunning = new Promise((r) => { looked = r; });
+    const r = await run({
+        cfg: { autoApproveReadonly: true }, calls: [exec("let n = 0; while (n < 3) n++; JSON.parse = null; n")], gates: () => true,
+        onLoad: (b, _runs, e) => { bg = b; ends = e; },
+        sandbox: async (msg) => {
+            if (stop) void bg.send({ type: "CANCEL_RUN", payload: { runId: msg.run } }, PAGE);
+            for (let i = 0; i < 60; i++) await tick();
+            looked(ends.map((m) => m.run === msg.run));
+            return ok();
+        },
+    });
+    assert.equal(r.jsRuns.length, 1, "control: the script was sent once");
+    assert.deepEqual(await whileRunning, stop ? [true] : []);
 });

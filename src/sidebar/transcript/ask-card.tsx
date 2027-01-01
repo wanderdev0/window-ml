@@ -10,6 +10,7 @@ import { rev, focusMode, notTaken } from "../store";
 import { ARRIVAL_ASK, ARRIVAL_DENIED, type AskSite, type StepAsk } from "../../contract";
 import { ASK_ID } from "../../approval-key";
 import { askSiteOf } from "../../ask-site";
+import { askSaid } from "../../ask-said";
 import { pauseValuesOf } from "../pause-values";
 import { answeredByPolicy } from "../../task-asks";
 import { WhyText } from "../policy-name";
@@ -24,12 +25,13 @@ import { IconWarn } from "../icons";
 import { REVEALS_CAUSE, shCardLines, type ShCardLine, type ShFacts } from "../../shell/sh-call";
 import { isCallAsk } from "../../shell/sh-entries";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { putCardLines, putSubject, type PutFacts } from "../../shell/sh-put";
+import { putCardLines, type PutFacts } from "../../shell/sh-put";
 import { serverCardLines } from "../../tools/server-ask";
-import { filesEditCardLines, filesEditSubject } from "../../session/files-edit-ask";
+import { filesEditCardLines } from "../../session/files-edit-ask";
 import { PAGE_ASK_KIND, pageCardLines } from "../../page-ask";
 import { PageAskFacts, pageAskGuard } from "./page-ask-card";
 import { made } from "../made";
+import { useHistoryPaint } from "./history-paint";
 
 /** What each kind of ask is, said as the card's question. A kind this build does not know is asked about plainly. */
 const ASK_TITLE: Readonly<Record<string, string>> = {
@@ -74,6 +76,9 @@ export function pausedSite(st: AgentStep, hash: string | undefined, live: boolea
     return undefined;
 }
 
+/** Where an ask's cell is stopped, as a mark reads it: `at` checked, null for a bad one, absent where the ask has none. */
+export const stopOf = (a: Pick<StepAsk, "at">): { at?: AskSite | null } => a.at === undefined ? {} : { at: askSiteOf(a.at) ?? null };
+
 /** What ties an ask's card to its box in the code: the ask within its STEP, since the wire counter restarts per cell and two steps can carry equal ids. */
 const markKey = (st: AgentStep, id: string): string => `${st.step}:${st.seq}:${id}`;
 
@@ -94,7 +99,7 @@ export function pausedSites(st: AgentStep, hash: string | undefined, live: boole
     // The four numbers only (`askSiteOf`), never the stored object spread: a site read from storage or a hub can carry any
     // other key, `n` and `of` included, and those reach the badge's markup. The number is computed here, never read.
     // The values' tip says where the facts stand: `AskList` draws a step's cards below its code.
-    return waiting.flatMap((a, i) => { const site = askSiteOf(a.site), values = pauseValuesOf(a.values); return site ? [{ ...site, ask: markKey(st, a.id), ...(values ? { values, factsAt: "below" as const } : {}), ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []; });
+    return waiting.flatMap((a, i) => { const site = askSiteOf(a.site), values = pauseValuesOf(a.values); return site ? [{ ...site, ...stopOf(a), ask: markKey(st, a.id), ...(values ? { values, factsAt: "below" as const } : {}), ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []; });
 }
 
 /**
@@ -187,6 +192,10 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
     // component on its props, which stops the parent's cascade reaching it, and that cascade is how an answer given here
     // (`decidedSteps`, a plain Set) takes the card away. Without this the card stayed until the worker's event landed.
     void rev.value;
+    // The cards that were waiting when the chat was drawn: they stand there, without the entrance a new ask plays.
+    const history = useHistoryPaint();
+    const drawn = useRef(new Set<string>());
+    if (history) for (const w of waitingNow) drawn.current.add(w.id);
     // Worked out IN the render that takes the card away, not in an effect after it: an effect put the exit card on screen one
     // frame later, and for that frame there was neither card.
     const now = Date.now();
@@ -219,7 +228,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                 const arrival = a.kind === ARRIVAL_ASK ? "ask" as const : a.kind === ARRIVAL_DENIED ? "deny" as const : undefined;
                 if (!waiting) return isCallAsk(a.kind) ? null : <AskDone key={a.id} a={a} session={hash} />;
                 return (
-                    <div key={a.id} class="astep-approve ask" {...hotOn(markKey(st, a.id))}>
+                    <div key={a.id} class={`astep-approve ask${drawn.current.has(a.id) ? " drawn" : ""}`} {...hotOn(markKey(st, a.id))}>
                         {live && waitingNow.length > 1 ? <PauseBadge n={waitingNow.indexOf(a) + 1} of={waitingNow.length} /> : null}
                         {arrival
                             // An arrival's card is its line: the page, and the policy that holds the run there.
@@ -279,7 +288,7 @@ function AskDone({ a, session }: { a: StepAsk; session?: string }) {
             : Object.hasOwn(ASK_DONE, a.state) ? ASK_DONE[a.state] : String(a.state);
         return <div class={`astep-ask-done ${a.state === "allowed" ? "ok" : "no"}`}>{a.why ? <WhyText why={a.why} session={session} /> : String(a.facts?.url ?? "")}: {outcome}</div>;
     }
-    const argv = a.kind === "put" ? putSubject(a.facts) : a.kind === "files-edit" ? filesEditSubject(a.facts) || "an attached file" : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : a.kind;
+    const { verb, what } = askSaid(a);
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";
     const policy = a.state === "allowed" ? answeredByPolicy(a) : undefined;
     // The label is the person's text: a text node, never markup.
@@ -287,7 +296,7 @@ function AskDone({ a, session }: { a: StepAsk; session?: string }) {
         : a.state === "pending" ? "answered, waiting for the run" : Object.hasOwn(ASK_DONE, a.state) ? ASK_DONE[a.state] : String(a.state);
     return (
         <div class={`astep-ask-done ${a.state === "allowed" ? "ok" : "no"}`}>
-            Asked to {a.kind === "put" ? "write" : a.kind === "files-edit" ? "delete" : "run"} <code>{argv}</code>: {outcome}{waited}{a.note ? <> — “{a.note}”</> : null}
+            Asked to {what ? verb : "run"} <code><VisibleText text={what || String(a.kind)} line /></code>: {outcome}{waited}{a.note ? <> — “{a.note}”</> : null}
         </div>
     );
 }
