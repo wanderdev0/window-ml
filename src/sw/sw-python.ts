@@ -17,7 +17,9 @@ import { activeRuns, attachedFilesOf, deletedFilesOf, execReads, hydrationDone, 
 import type { StartRunPayload } from "../contract/contract-messages";
 import type { DeletedFile, FilePointer } from "../pointers/file-pointer";
 import { TABLE_NOT_HELD } from "../pointers/value-store";
-import { valueHolders, budgetBytes as valueBudgetBytes, claimValue } from "./sw-values";
+import { valueHolders, budgetBytes as valueBudgetBytes, claimValue, varsStore } from "./sw-values";
+import { VarsBuffer, dropVars } from "./sw-ml-vars";
+import { keepVars } from "./sw-vars-door";
 import { PY_PACKAGE_LOADS } from "../python/python-env";
 import { defineJob } from "../job-registry";
 import { pyCodeCovers } from "./grant-extract";
@@ -420,8 +422,11 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     const cell = caller.cell && caller.wireRun ? caller.cell : null;
     const limitMs = cellLimitMs(!!cell, caller.detachedMaxMs, noTimeout);
     const deadline = limitMs === undefined ? undefined : { at: Date.now() + limitMs, limitMs };
-    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(caller.views ? { views: caller.views } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}), ...(cell ? { waits: true } : {}) });
+    // What a cell inside the dialect changes in `ml.vars` waits here: a cell refused part way is run again once approved.
+    const vars = !complete && !outside && caller.wireRun ? new VarsBuffer() : undefined;
+    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", ...(vars ? { vars } : {}), tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(caller.views ? { views: caller.views } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}), ...(cell ? { waits: true } : {}) });
     if (wire) caller.onWire?.(wire.handle);
+    if (wire && vars) vars.id = wire.handle;   // the offscreen document asks by it whether the changes were kept (cell-vars.ts)
     // A KEEP holds a worker-hosted run's sandbox through long idle gaps until the turn ends (py-reap.ts); it is told in
     // the run log once per turn, so the person sees the model asked for it.
     const keep = payload?.keep === true && !!caller.wireRun;
@@ -464,6 +469,9 @@ export async function runPython(payload: any, requestId: string | undefined, cal
             forgetOffscreen();
             return attempt();
         });
+        // Closed first, so no call of the cell lands after its changes are settled.
+        const settle = vars && (wire?.close(), vars.changes.size > 0) ? await settleCellVars(caller.wireRun!, vars, !res || (res as { notInDialect?: unknown }).notInDialect !== undefined || !!caller.stopped?.(), caller.stopped) : "";
+        if (settle && res && typeof res === "object") Object.assign(res, { varsLine: settle });
         // A returned DataFrame past its preview was stored by the offscreen document, and its key is about to reach the
         // caller. Same rule as a fetched body: disclosing the key to a tab entitles that tab's page-hosted run to it.
         const key = (res as { valueKey?: string } | undefined)?.valueKey;
@@ -493,8 +501,23 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     } finally {
         if (streamId) pyStreamTabs.delete(streamId);
         wire?.close();
+        if (vars?.changes.size) await settleCellVars(caller.wireRun!, vars, true);   // the cell gave no result
         if (cell) { liveCells.delete(cell); settledCells.push(cell); if (settledCells.length > SETTLED_CELLS_MAX) settledCells.shift(); }
     }
+}
+
+/**
+ * End the buffer of a cell that ran inside the dialect: keep its changes to `ml.vars`, or forget them.
+ * @param run the run
+ * @param buffer the cell's buffer
+ * @param drop the cell goes on to the person, was stopped, or gave no result
+ * @param stopped whether the turn was stopped, asked again right before the changes are written
+ * @returns a sentence for the model when they could not be kept, else ""
+ */
+async function settleCellVars(run: string, buffer: VarsBuffer, drop: boolean, stopped?: () => boolean): Promise<string> {
+    const store = varsStore();
+    if (!store) return "";
+    return drop ? (await dropVars({ store, run }, buffer).catch(() => {}), "") : keepVars({ store, run }, buffer, false, stopped);
 }
 
 /**

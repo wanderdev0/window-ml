@@ -968,6 +968,19 @@ in its JSDoc. The texts below are paid once, by the call they answer.
   the `on_ask` sentence a detached cell's text also has.
 - A cell that is not run says so with its reason and that nothing of it ran, so the model can send it again.
 
+## 2026-12-26: `ml.vars` (docs/spec/ONE_EXECUTOR.md, section 4)
+
+Nothing is added to a request: no tool, parameter or system prompt text changes. The text is in `agent_api_docs`, paid
+only by a call that returns it. Characters, and tokens at four characters each.
+
+| Part | Before | After | Change |
+| --- | --- | --- | --- |
+| `agent_api_docs`, whole | 104,603 | 106,353 | +1,750 chars, ~+438 tok |
+
+- It is the `MlApi` `vars` line and the `MlVars` page.
+- A refused call costs one sentence, paid by the call it answers. A cell whose worker restarted, and a stopped script that
+  had changed names, each get one line naming what was or was not kept.
+
 ## 2026-12-25: `ml.tasks` (docs/spec/ASYNC_CALLS.md, "(b)")
 
 Nothing is added to a request: no tool, parameter or system prompt text changes. The text is in `agent_api_docs`, paid

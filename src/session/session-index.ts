@@ -828,8 +828,10 @@ export class SessionIndex {
         return this.refreshSummary(s) ?? s.summary;
     }
 
-    /** Every page URL a session is recorded at: its row's page and current page, which the index keeps while privacy
-     *  mode hides them from what is sent (rows-latch.ts `RowsMask`). For the worker's privacy judge only (run-covered.ts). */
+    /** Every page URL a session is recorded at: its row's page first, its current page last, an order that is relied on.
+     *  The index keeps both while privacy mode hides them from what is sent (rows-latch.ts `RowsMask`), so this is for two
+     *  readers in the worker only: its privacy judge (run-covered.ts), and `lastSite` (session-commands.ts), which takes the
+     *  last. */
     recordedUrls(hash: string): string[] {
         const s = this.sessions.get(hash);
         if (!s) return [];

@@ -17,7 +17,7 @@
 import { benchVarsScript } from "./bench-vars";
 import { loadInOrder, startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment, type EachLoad } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
-import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
+import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, bytesOut, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
 import { nameRecorder, type NameRecord, type NameRecorder } from "./name-record";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
@@ -113,8 +113,8 @@ const pendingWire = new Map<number, { resolve: (answerJson: string) => void; bin
  * @param bind binds a stored table's bytes, which an `ml.table` answer carries beside its JSON, into the cell's namespace
  * @returns `send(request_json) -> answer_json`, awaiting through a per-call ask
  */
-function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => void): (requestJson: string) => Promise<string> {
-    return (requestJson: string) => new Promise((resolve) => {
+function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => void): (requestJson: string, bytes?: any) => Promise<string> {
+    return (requestJson: string, bytes?: any) => new Promise((resolve) => {
         let seq: number;
         try { seq = Number(JSON.parse(requestJson)?.seq); } catch { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request was not readable" } })); return; }
         if (!Number.isFinite(seq)) { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request carried no seq" } })); return; }
@@ -123,7 +123,9 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
         // client and run it is for is stamped outside.
         try {
             const { call, args, site } = JSON.parse(requestJson) as { call: string; args: unknown[]; site?: unknown };
-            post({ id, mlCall: { seq, call, args: args ?? [], ...(site !== undefined ? { site } : {}) } });
+            // An `ml.vars.set` of a DataFrame carries its Arrow bytes beside the request: copied out of the interpreter's memory, then moved.
+            const table = bytes === undefined || bytes === null ? undefined : bytesOut(bytes);
+            post({ id, mlCall: { seq, call, args: args ?? [], ...(site !== undefined ? { site } : {}), ...(table ? { table } : {}) } }, { transfer: table ? [table] : [] });
         } catch (e) {
             pendingWire.delete(seq);
             resolve(JSON.stringify({ seq, error: { code: "Failed", message: String((e as Error)?.message || e) } }));
@@ -642,8 +644,10 @@ function onMessage(e: MessageEvent): void {
             // An `ml.table` answer over a STORED table carries its bytes beside the JSON (offscreen.ts `tableAnswerBytes`):
             // copied once into a bytearray named for this call, which the frame builder takes from the namespace.
             const buffer = msg.mlAnswer.buffer;
-            const data = (msg.mlAnswer.answer as { value?: { data?: { kind?: unknown; buf?: unknown } } } | null)?.value?.data;
-            if (buffer instanceof ArrayBuffer && data && data.kind === "value") {
+            const answer = msg.mlAnswer.answer as { value?: { data?: { kind?: unknown; buf?: unknown } }; table?: { buf?: unknown } } | null;
+            // `table`: a stored `ml.vars` table (ml-facade.ts `_Stored`).
+            const data = answer?.table ?? (answer?.value?.data?.kind === "value" ? answer.value.data : undefined);
+            if (buffer instanceof ArrayBuffer && data) {
                 const name = `_ml_wbuf_${msg.mlAnswer.seq}`;
                 try { pending.bind(buffer, name); data.buf = name; }
                 catch { pending.resolve(JSON.stringify({ seq: msg.mlAnswer.seq, error: { code: "Failed", message: "the table's bytes could not be handed to the sandbox" } })); return; }
