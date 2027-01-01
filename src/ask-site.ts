@@ -30,7 +30,7 @@ export type PausedCall = "ml.sh.run" | "ml.sh.read" | "ml.sh.put" | "ml.fetch" |
 /** A site as a member hands it to the ask: the span, and the call it says it is the span of. `call` is the member's own
  *  (the worker knows which member is asking), never anything the cell sent. `values` is what the cell reported of its
  *  variables (ask-values.ts), through `sentSiteOf`. */
-export type SiteOfCall = AskSite & { call?: string; values?: { name: string; text: string }[] };
+export type SiteOfCall = AskSite & { call?: string; values?: { name: string; text: string }[]; at?: AskSite | null };
 
 /**
  * A site kept only when its span, in the code the WORKER holds for the step, is a call of the member that is asking, read
@@ -75,6 +75,40 @@ export function askSiteIn(code: string | undefined, site: SiteOfCall | undefined
         else if (")]}".includes(t.text) && --depth === 0) return t.text === ")" && at === to ? span : undefined;
     }
     return undefined;
+}
+
+/**
+ * Where a cell is stopped, kept only when the code the WORKER holds has an `await` there: the span starts on that keyword
+ * as a token (not in a string or a comment, not part of a longer name), ends where a token ends, and holds its brackets
+ * whole. A call that waits in place has no `await`; then the span is the ask's own, already checked ({@link askSiteIn}).
+ * RESIDUAL, as for the site: a cell can point the arrow at another `await` of its own code, and at nothing else.
+ * @param code the step's code as the run recorded it
+ * @param at what the cell's runtime said, or null when the cell is running or it could not tell
+ * @param site the ask's own span, as `askSiteIn` kept it
+ * @returns the span alone, or null: no arrow
+ */
+export function stoppedSiteIn(code: string | undefined, at: unknown, site: AskSite | undefined): AskSite | null {
+    const span = askSiteOf(at);
+    if (!span || typeof code !== "string") return null;
+    if (site && span.line === site.line && span.col === site.col && span.endLine === site.endLine && span.endCol === site.endCol) return span;
+    const lines = code.split("\n");
+    if (span.line > lines.length || span.endLine > lines.length || span.col > lines[span.line - 1].length || span.endCol > lines[span.endLine - 1].length) return null;
+    const offset = (line: number, col: number): number => lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + col;
+    const from = offset(span.line, span.col), to = offset(span.endLine, span.endCol);
+    const toks = tokenizePy(code);
+    if (!toks) return null;
+    let pos = 0, k = 0;
+    while (k < toks.length && pos < from) pos += toks[k++].text.length;
+    if (pos !== from || toks[k]?.text !== "await") return null;
+    let depth = 0;
+    const first = k;
+    for (; k < toks.length && pos < to; k++) {
+        const t = toks[k];
+        pos += t.text.length;
+        if (t.kind !== "op") continue;
+        for (const c of t.text) if ("([{".includes(c)) depth++; else if (")]}".includes(c) && --depth < 0) return null;
+    }
+    return pos === to && depth === 0 && k > first + 1 ? span : null;
 }
 
 /**

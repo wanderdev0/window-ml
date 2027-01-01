@@ -370,8 +370,8 @@ export interface ExportMessage {
 
 /* ------------------------------- steps ------------------------------- */
 
-/** One nested ask as an export records it: a {@link StepAsk} without its `site`, which only the sidebar's step card and the chat page draw. */
-export interface ExportedAsk extends Omit<StepAsk, "site"> {}
+/** One nested ask as an export records it: a {@link StepAsk} without its `site` and `at`, which only the sidebar's step card and the chat page draw. */
+export interface ExportedAsk extends Omit<StepAsk, "site" | "at"> {}
 
 /**
  * One agent step: either a thought, or a tool call with its arguments and result.

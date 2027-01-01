@@ -6,8 +6,9 @@ import { ApprovalSurface, VisibleText, visibleHtml } from "./visible-text";
 import type { MarkForm } from "../agent/security";
 import { useContext, useMemo, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
-import type { ComponentChildren } from "preact";
+import type { ComponentChildren, RefObject } from "preact";
 import { lineMapBetween } from "../line-map";
+import type { AskSite } from "../contract";
 import type { AskValue } from "../ask-values";
 import { paddingRows, templateSites, templateSources, type Templates } from "./code/code-templates";
 import { TemplatePreview } from "./code/code-template-preview";
@@ -65,6 +66,55 @@ export const displaySource = (text: string, lang?: string, format?: boolean, mar
 /** What a screen reader is told of the arrow in the gutter where a cell paused. */
 export const PAUSED_AT_LABEL = "Paused here, waiting for your approval";
 
+/** Why a code block marks a line, each with the row's class and what a screen reader is told of its arrow. One line of a
+ *  block is marked at a time; the numbered boxes of the waiting calls stand beside it. */
+const LINE_MARKS = { stopped: { row: "cline-paused", says: PAUSED_AT_LABEL } } as const;
+/** The line a block marks: what kind of mark, its first line (the arrow's) and its last, in the block's own numbers. */
+export interface LineMark { kind: keyof typeof LINE_MARKS; line: number; endLine: number }
+
+/**
+ * The marks of a block's paused calls. One line where the sandbox says where the cell is stopped (`PauseSite.at`), none
+ * where it says the cell is running, and the lines of every waiting call where it does not say.
+ * @param pause the waiting calls of ONE cell
+ * @returns the lines to mark
+ */
+export function lineMarksOf(pause: readonly PauseSite[]): LineMark[] {
+    const said = pause.filter((p) => p.at !== undefined);
+    const spans = said.length ? said.flatMap((p) => p.at ?? []).slice(0, 1) : pause;
+    // A span that ends at a line's column 0 holds nothing of that line.
+    return spans.map((p) => ({ kind: "stopped", line: p.line, endLine: p.endCol === 0 && p.endLine > p.line ? p.endLine - 1 : p.endLine }));
+}
+
+/** How long after the person last moved a block's scroll the block leaves it where they put it. */
+export const MARK_SCROLL_WAIT_MS = 3000;
+
+/**
+ * Bring the marked line into view inside the code block's OWN scroller, when it has one and the line is out of it. The
+ * transcript is never scrolled, and a block the person has just scrolled is left alone.
+ * @param pre the block
+ * @param line the marked line, or undefined for none
+ * @param drawn which lines are drawn, for a block that opens from a slice to the whole: the two may start at the same line
+ */
+function useMarkInView(pre: RefObject<HTMLPreElement>, line: number | undefined, drawn: string): void {
+    const touched = useRef(-Infinity);   // state: plumbing (when the person last moved this block's scroll)
+    useEffect(() => {
+        const el = pre.current?.closest<HTMLElement>(".action-codeblk") ?? pre.current;
+        if (!el) return;
+        const mine = () => { touched.current = Date.now(); }, on = ["wheel", "touchmove", "pointerdown", "keydown"];
+        for (const t of on) el.addEventListener(t, mine, { passive: true });
+        return () => { for (const t of on) el.removeEventListener(t, mine); };
+    }, []);
+    useLayoutEffect(() => {
+        const row = line === undefined ? null : pre.current?.querySelector(".cline-pause-arrow")?.closest<HTMLElement>(".cline");
+        if (!row || Date.now() - touched.current < MARK_SCROLL_WAIT_MS) return;
+        const box = [pre.current!, pre.current!.closest<HTMLElement>(".action-codeblk")].find((b) => b && b.scrollHeight > b.clientHeight + 1);
+        if (!box) return;
+        const seen = box.getBoundingClientRect(), at = row.getBoundingClientRect();
+        if (at.top >= seen.top && at.bottom <= seen.bottom) return;
+        box.scrollTop += at.top - seen.top - (box.clientHeight - at.height) / 2;
+    }, [line, drawn]);
+}
+
 /** What a screen reader is told of a number on a paused call and on its card, ahead of "n of m": the pair that tie them. */
 export const PAUSE_CALL_WORD = "Waiting call";
 /** The same for a call a detached cell made: its numbers are the deck's, not the step's, and its badge is an outline. */
@@ -76,6 +126,7 @@ export const hotAsk = signal<string | null>(null);
 
 /** Where one waiting ask's call is in the code: its span, the ask it belongs to, and (only with 2+ asks waiting) its number among them. */
 export interface PauseSite { line: number; col: number; endLine: number; endCol: number; ask?: string; n?: number; of?: number;
+    /** where the cell is stopped while this call waits (`StepAsk.at`): null when it is running, absent when its sandbox does not say */ at?: AskSite | null;
     /** the call is a detached cell's, so its number is the task deck's and its badge is told apart */ task?: boolean;
     /** what the call's variables held, as the cell reported it (`StepAsk.values`, through `askValuesOf`): drawn after the call's last line */ values?: AskValue[];
     /** where this card draws the ask's facts from the code, for the values' tip */ factsAt?: "above" | "below" }
@@ -218,7 +269,7 @@ export function cutLineHtml(html: string, s: number, e: number): string {
 /** The props `Code` and `CodeBlock` share: the source and how to mark it. */
 export interface CodeProps { text: string; lang?: string; format?: boolean; marks?: CodeMark[]; lineIds?: string; markLine?: number | null; markTitle?: string; notes?: Map<number, string>;
     /** where the cell paused, in THIS text's own lines (1-based) and columns (0-based, the end exclusive), already held to it:
-     *  an arrow in the gutter of the line each call starts on, its rows tinted, the span boxed. A list when several asks wait. Display only. */ pause?: PauseSite | PauseSite[];
+     *  the span boxed, and an arrow in the gutter of the line the cell is stopped on, its rows tinted ({@link lineMarksOf}). A list when several asks wait. Display only. */ pause?: PauseSite | PauseSite[];
     /** the model's unquoted JSX templates, with offsets into `text`: each literal that stands for one is boxed, with no arrow, tint or gutter of its own, and the box opens the model's source in a preview. Display only. */ templates?: Templates;
     onMap?: (map: number[] | null) => void;
     /** draw only lines `first`.. of `text` (1-based), line `first + i` cut to the columns `cuts[i]` = `[s, e)` of its raw text with an ellipsis at each end that was cut. The WHOLE text is highlighted, so the kept tokens are coloured as in the whole text; the gutter keeps the text's own numbers, and `pause`, `markLine` and `lineIds` name lines of the whole text, `pause` columns being the DRAWN row's (an ellipsis is one). Display only. */
@@ -244,6 +295,7 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
     const visible: MarkForm | undefined = visibleIn ?? (surface ? (lang === "json" ? "json" : "prose") : undefined);
     const src = displaySource(text, lang, format, marks);
     const pause = pauseIn ? (Array.isArray(pauseIn) ? pauseIn : [pauseIn]) : [];
+    const lineMarks = lineMarksOf(pause);
     const lit = hotAsk.value;
     const tpls = useMemo(() => templateSites(text, src, templates), [text, src, templates]);
     // Blank rows the template rewrite left: not drawn. The numbering keeps them, so every line-keyed mark is where it was.
@@ -257,6 +309,7 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
     // A reformatted script that replaces a live call's packed text flies into its new layout (code-morph.ts), once, on mount.
     const preRef = useRef<HTMLPreElement>(null);
     useLayoutEffect(() => { if (format && preRef.current) morphInto(preRef.current); }, []);
+    useMarkInView(preRef, lineMarks[0]?.line, slice ? `${slice.first}+${slice.cuts.length}` : "all");
     // An expansion is a single call and never contains a newline, so a marked span cannot straddle one —
     // which is what lets the line-number path below split this HTML as it always has.
     // The markers go in last: they add columns, and the pause boxes and links read the source's own.
@@ -314,10 +367,10 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
                 // one waits about a second, which on a mark you are hovering to find out what it MEANS is
                 // long enough to have given up. `.tt` makes the row the trigger; the pop is read into the
                 // shared floating layer.
-                <span class={`cline${markLine === i + 1 + off ? " cline-fail" : ""}${pause.some((p) => i + 1 + off >= p.line && i + 1 + off <= p.endLine) ? " cline-paused" : ""}`} key={i}
+                <span class={`cline${markLine === i + 1 + off ? " cline-fail" : ""}${[...new Set(lineMarks.filter((m) => i + 1 + off >= m.line && i + 1 + off <= m.endLine).map((m) => ` ${LINE_MARKS[m.kind].row}`))].join("")}`} key={i}
                     {...(markLine === i + 1 + off && markTitle && markTip ? markTip(markTitle) : {})}
                     {...(lineIds ? { "data-line": String(i + 1 + off) } : {})}>
-                    <span class="lno">{pause.some((p) => p.line === i + 1 + off) ? <span class="cline-pause-arrow" role="img" aria-label={PAUSED_AT_LABEL} /> : null}{i + 1 + off}</span>
+                    <span class="lno">{lineMarks.filter((m) => m.line === i + 1 + off).slice(0, 1).map((m) => <span class="cline-pause-arrow" role="img" aria-label={LINE_MARKS[m.kind].says} />)}{i + 1 + off}</span>
                     {(() => {
                         const calls = pause.filter((p) => p.values?.length && lastLine(p) === i + 1 + off) as PausedValues[];
                         // The one element that takes the line's HTML, whether the row holds values or not.
