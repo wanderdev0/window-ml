@@ -79,6 +79,9 @@ and the print document.
 | characters of HTML | 1,500,000 | 2,000,000 |
 | elements inside one another | 400 | |
 
+On screen, a formula wider than the text scrolls sideways: one on its own lines as a whole, and one inside a sentence by
+each piece KaTeX does not break across lines (`.tex-piece`), so its line breaks stay. The print document gives the boxes no style.
+
 A formula may define commands with `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareMathOperator` (also starred)
 or a plain `\def`; one defined outside every group holds for the later formulas of the same reply. MathJax, in Jupyter and
 VS Code, takes `\newcommand` and `\DeclareMathOperator`; we take the same forms under a count of the tokens they write.
