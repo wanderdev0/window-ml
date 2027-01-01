@@ -54,7 +54,7 @@ const AS_JAVASCRIPT = [
     ...["FullYear", "Month", "Date", "Day", "Hours", "Minutes", "Seconds", "Milliseconds"].map((g) => `new Date(1782831723456).getUTC${g}() === ${new Date(1782831723456)[`getUTC${g}`]()}`),
     "new Date(1) < new Date(2)", "!(new Date(2) < new Date(2))", "new Date(2) <= new Date(2)", "new Date(3) > new Date(2)", "new Date(2) >= new Date(2)", "new Date(1) < 2", "3 > new Date(2)", "new Date(1) < Infinity",
     "new Date(5) - new Date(3) === 2", "new Date(5) - 3 === 2", "5 - new Date(3) === 2", "+new Date(7) === 7", "Number(new Date(7)) === 7", "(() => { let d = new Date(1); d -= 1; return d === 0; })()",
-    "new Date(1) !== null", "new Date(1) !== undefined", "!(new Date(1) === null)", "!!new Date(0)", "Object.keys(new Date(1)).length === 0",
+    "new Date(1) !== null", "new Date(1) !== undefined", "!(new Date(1) === null)", "!(null === new Date(0))", "undefined !== new Date(0)", "1 / new Date(-0).getTime() === Infinity", "!!new Date(0)", "Object.keys(new Date(1)).length === 0",
     `JSON.stringify(new Date(0)) === '"1970-01-01T00:00:00.000Z"'`, `JSON.stringify({ a: [new Date(0)] }) === '{"a":["1970-01-01T00:00:00.000Z"]}'`, "new Date(8640000000000000).toJSON().length === 27", "JSON.stringify(new Date(-8640000000000000)).length === 29",
     "[new Date(2), new Date(1)].sort((a, b) => a - b)[0].getTime() === 1", "[new Date(1)].some((d) => d.getTime() === 1)", "new Set([new Date(1), new Date(1)]).size === 2",
 ];
@@ -116,6 +116,16 @@ test("a date becomes a number only where JavaScript makes it its time, and never
         refused(body, /getTime\(\)/);
     for (const other of ['"5"', "null", "undefined", "true"]) refused(`new Date(1) < ${other}`, /takes another date or a number/);
     for (const body of ['[new Date(1)].join() === ""', '[[new Date(1)]].flat().toString() === ""', "[new Date(2), new Date(1)].sort().length === 2", "({ [new Date(1)]: 1 }).x === 1"]) refused(body, /^not allowed/);
+});
+
+test("a date is no pair's key in Object.fromEntries, whatever holds the pairs, and may be a pair's value", () => {
+    for (const pairs of ["[[new Date(1), 1]]", "new Map([[new Date(1), 1]])", "new Set([[new Date(1), 1]])", "new Map([[new Date(1), 1]]).entries()", "[['a', 1], [new Date(1), 1]]"])
+        refused(`Object.keys(Object.fromEntries(${pairs})).join() === "1"`, /Object.fromEntries was given a date; use its getTime\(\)/);
+    for (const key of ["[new Date(1)]", "[[new Date(1)]]"]) refused(`Object.keys(Object.fromEntries([[${key}, 1]])).join() === "1"`, /^not allowed/);
+    for (const body of ['Object.fromEntries([["a", new Date(1)]]).a.getTime() === 1', 'Object.fromEntries(new Map([["a", new Date(1)]])).a.getTime() === 1', "Object.fromEntries([[new Date(1).getTime(), 2]])[1] === 2", 'Object.fromEntries([[["a", 1], 2]])["a,1"] === 2', "Object.keys(Object.fromEntries([])).length === 0"]) {
+        assert.equal(runExpression(body), true, `JavaScript: ${body}`);
+        holds(body);
+    }
 });
 
 // --- nothing else of the host's Date is there ---
