@@ -1215,13 +1215,14 @@ test("the corner card: a closed Arguments fold holds the raw call, and the outli
 });
 
 for (const [surface, card] of SURFACES)
-    test(`${surface}: a fetch stated by its resolved address names that address's host in its lines`, async () => {
-        const c = await waitingCall(card, "fetch_url", { url: "//192.168.1.1/x", credentials: true }, { type: "action", verb: "fetch", target: "https://192.168.1.1/x", asYou: "192.168.1.1" });
-        assert.equal(c.statement(), "Agent wants to fetch https://192.168.1.1/x.");
-        const lines = [...c.whole().querySelectorAll(".action-xorigin")].map((el) => el.textContent).join("\n");
-        assert.match(lines, /your cookies for 192\.168\.1\.1/);
-        assert.ok(lines.includes(localWords("192.168.1.1")), lines);
-    });
+    for (const [where, url, target] of [["with a tab", "https://192.168.1.1/x", "https://192.168.1.1/x"], ["with no tab, by the address it resolves to", "//192.168.1.1/x", "https://192.168.1.1/x"]])
+        test(`${surface}, a fetch ${where}: the cookies and local-network lines name the stated address's host`, async () => {
+            const c = await waitingCall(card, "fetch_url", { url, credentials: true }, { type: "action", verb: "fetch", target, asYou: "192.168.1.1" });
+            assert.equal(c.statement(), "Agent wants to fetch https://192.168.1.1/x.");
+            const lines = [...c.whole().querySelectorAll(".action-xorigin")].map((el) => el.textContent).join("\n");
+            assert.match(lines, /your cookies for 192\.168\.1\.1/);
+            assert.ok(lines.includes(localWords("192.168.1.1")), lines);
+        });
 
 test("the corner card: the outline is on the match the sentence names, for an index given as text", async () => {
     const c = await waitingCall(true, "click", { selector: "li a", index: "2" }, OTHER);
