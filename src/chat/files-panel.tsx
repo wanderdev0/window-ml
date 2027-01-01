@@ -37,7 +37,7 @@ import { startHistory, visit, replaceAt, goBack, goForward } from "./files-histo
 import { PathBar, noSuchFolder, parsePath } from "./files-path";
 import { filePreviewOpen, noteListing, openFilePreview, previewSteps, type PreviewStep } from "./file-preview";
 import { ThumbLoader, listedFiles, type ThumbSource } from "./files-thumbs";
-import { GridView, ListView, ModeToggle, SelectionBar, FILES_MODES, sortItems, type FilesMode, type ListSort } from "./files-views";
+import { GridView, ListView, ModeToggle, SelectedName, SelectionBar, FILES_MODES, sortItems, type FilesMode, type ListSort } from "./files-views";
 import { rowKeys } from "./files-selection";
 import { useFilesSelection, opensWith, type SelectionActs } from "./files-pointer";
 
@@ -417,6 +417,50 @@ function Level({ dirs, path, onToggle, onMore, notes, readonly = false, menuFor,
 /** The panel's back and forward: whether each has a folder to go to, and what a click does. */
 export interface FilesNav { canBack: boolean; canForward: boolean; onBack: () => void; onForward: () => void }
 
+/** Whether the row or tile `el` draws its name cut: a tile says so itself (`data-fit`), any other row by its ellipsis. */
+const nameCut = (el: HTMLElement): boolean => el.dataset.fit === "cut" || truncated(el);
+
+/** The name the row keyed `key` draws, or null when no open folder holds it. `asTree`: an open folder is drawn as a folder. */
+function drawnName(dirs: ReadonlyMap<string, DirState>, key: string, asTree: boolean): string | null {
+    const path = key.split("\u0000")[0]!, parent = parentOf(path), d = dirs.get(parent);
+    const e = d?.entries[rowKeys(parent, d.entries).indexOf(key)];
+    return d && e ? rowLabel(rowOf(d, e, asTree && dirs.has(path), false).entry) : null;
+}
+
+/**
+ * The name to show whole below the rows, or null: the one selected row's, for a finger (`touch`), while the row cuts it.
+ * A change of `place` (the view, the folder shown) puts it away until the selection changes.
+ */
+function useCutName(body: { current: HTMLDivElement | null }, selected: ReadonlySet<string>, touch: boolean, place: string): string | null {
+    const made = useRef<{ selected: ReadonlySet<string>; place: string | null }>({ selected, place });   // state: ui (the view and folder the selection was made in)
+    if (made.current.selected !== selected) made.current = { selected, place };
+    else if (made.current.place !== place) made.current.place = null;
+    const key = touch && selected.size === 1 && made.current.place === place ? [...selected][0]! : null;
+    const [cut, setCut] = useState<string | null>(null);   // state: ui (the selected row measured as cut)
+    const rowOfKey = () => [...body.current?.querySelectorAll<HTMLElement>("[data-sel]") ?? []].find((r) => r.dataset.sel === key);
+    useLayoutEffect(() => {
+        const el = body.current;
+        if (key == null || !el) { setCut(null); return; }
+        const measure = () => { const name = rowOfKey()?.querySelector<HTMLElement>(".fp-name"); setCut(name && nameCut(name) ? key : null); };
+        measure();
+        // A tile fits its name after this runs, and a new width cuts another length.
+        const seen = new MutationObserver(measure);
+        seen.observe(el, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-fit"] });
+        const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+        sized?.observe(el);
+        return () => { seen.disconnect(); sized?.disconnect(); };
+    });
+    const shown = key != null && cut === key ? key : null;
+    // The strip takes its height from the foot of the rows: a row it would cover is scrolled clear of it, once.
+    useLayoutEffect(() => {
+        const el = body.current, row = shown == null ? null : rowOfKey(), strip = el?.nextElementSibling as HTMLElement | null;
+        if (!el || !row || !strip) return;
+        const b = el.getBoundingClientRect(), r = row.getBoundingClientRect(), over = r.bottom - b.bottom;
+        if (over > 0 && r.top < b.bottom + strip.offsetHeight) el.scrollTop += Math.min(Math.ceil(over), r.top - b.top);
+    }, [shown]);
+    return shown;
+}
+
 /** The panel's body for one mode: the path bar, then the tree, or the list or grid of `cwd`. It holds which rows are selected. */
 function FilesBody({ onSort, dirs, mode, cwd, mount, roots, onMount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing, thumbs, target, note, onPreview, scope = "", initial, acts, request = 0, onAct }: {
     /** rename, move, delete and the drag of rows; absent, rows have none of them */
@@ -490,6 +534,8 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, roots, onMount, onMode, nav
     const bar = sel.selected.size ? actsFor([...sel.selected].sort()) : {};
     // A folder on disk is read-only as a whole, which the menu that picks it says: its rows carry no padlock each.
     const view = { d: dirs.get(cwd), path: cwd, readonly: !!mount, onOpen: onOpen ?? (() => undefined), onMore, menuFor, thumbs, target, onPreview, selected: sel.selected, extras };
+    const whole = useCutName(body, sel.selected, !fine, `${mode}\u0000${mount ?? ""}\u0000${mode === "tree" ? "" : cwd}`);
+    const wholeName = whole == null ? null : drawnName(dirs, whole, mode === "tree");
     const seen = useRef<string | undefined>(undefined);   // state: plumbing (the "go to" already scrolled to and focused)
     // A "go to" row is brought into view and focused once, when it is first drawn, in whichever view shows it.
     useEffect(() => {
@@ -522,6 +568,7 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, roots, onMount, onMode, nav
             {mode === "tree" ? <Level dirs={dirs} path="" readonly={!!mount} onToggle={onToggle} onMore={onMore} notes menuFor={menuFor} target={target} onPreview={onPreview} selected={sel.selected} extras={extras} />
                 : mode === "list" ? <ListView {...view} onSort={onSort} /> : <GridView {...view} />}
         </div>
+        {wholeName != null ? <SelectedName key={whole} name={wholeName} /> : null}
         {sel.menu}
     </div>;
 }

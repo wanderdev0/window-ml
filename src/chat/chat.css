@@ -2960,6 +2960,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-up:hover { background: var(--panel-2); color: var(--fg); }
 .fp-up svg { width: 13px; height: 13px; }
 .fp-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 6px 4px 12px; }
+/* The selected entry's whole name, for a finger, where its row cuts it: below the rows, so none of them moves when it comes. */
+.fp-selname { flex: 0 0 auto; max-height: 33%; overflow: auto; overscroll-behavior: contain; padding: 7px 10px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); color: var(--fg-dim); font-size: .88em; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
 .fp-level { list-style: none; margin: 0; padding: 0; }
 .fp-level .fp-level { padding-left: 14px; }
 .fp-row {
