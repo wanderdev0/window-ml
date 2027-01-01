@@ -19,7 +19,8 @@ import type { ShotRects } from "../sidebar/shell-shot";
 import type { VisionMemory } from "../contract/contract-render";
 import type { GroundCache } from "../tools/builtin-tools";
 import { defineState } from "../state-registry";
-import { refuseIfRunCovered } from "./run-covered";
+import { refuseIfRunCovered, whileUncovered } from "./run-covered";
+import { PrivacyRefused, privacyRefusal } from "./sw-privacy";
 import { topFrame } from "./top-frame";
 import { refuseIfStopped, type StopCheck } from "./sw-call-dispatch";
 
@@ -144,19 +145,18 @@ async function askRects(tabId: number, documentId: string, ms: number, watch: { 
  *   {@link captureRunTab}; `documentId`: the document the shot must be of (refused when the tab holds another); `stopped`: the check of its turn; `runId`, `debuggerOnly`: as {@link captureRunTab};
  *   `mustLocate`: refuse a tab with no content script to say where the extension's UI is, rather than read that as "no UI"
  * @returns the masked capture
- * @throws when privacy mode covers the run before the shot or once it is taken, the document changed, the shell did not answer in time or unreadably, or the mask covers most of the shot
+ * @throws when privacy mode covers the run before the shot or at any time while it is taken, the document changed, the shell did not answer in time or unreadably, or the mask covers most of the shot
  */
 export async function workerShot(tabId: number, opts: { runId?: string; rectsMs?: number; cdpTimeoutMs?: number; documentId?: string; stopped?: StopCheck; debuggerOnly?: boolean; mustLocate?: boolean } = {}): Promise<Required<Shot>> {
-    // Privacy mode, before the shell of a covered tab is asked anything (SHOT_RECTS is a send of its own, outside gate 1).
-    await refuseIfRunCovered("capture", opts.runId, tabId);
-    const shot = await maskedShot(tabId, opts).then((ok) => ({ ok }), (failed: unknown) => ({ failed }));
-    // And on what came back, a failure too: a shot takes seconds, and the switch may have been turned on meanwhile.
-    await refuseIfRunCovered("capture", opts.runId, tabId);
+    // Privacy mode, before the shell of a covered tab is asked anything (SHOT_RECTS is a send of its own, outside gate 1),
+    // and for as long as the shot takes: a failure is its refusal too, as the cover itself can be what failed the shot.
+    const shot = await whileUncovered([opts.runId], tabId, () => maskedShot(tabId, opts));
+    if ("covered" in shot) { privacyRefusal("capture", { tabId, runId: opts.runId }); throw new PrivacyRefused("capture"); }
     if ("failed" in shot) throw shot.failed;
     return shot.ok;
 }
 
-/** The capture of {@link workerShot}, between its two privacy checks. */
+/** The capture of {@link workerShot}, under its privacy watch. */
 async function maskedShot(tabId: number, opts: NonNullable<Parameters<typeof workerShot>[1]>): Promise<Required<Shot>> {
     const doc = await topDocument(tabId);
     if (!doc) throw new Error("Can't screenshot this tab: the browser does not say which page it holds.");

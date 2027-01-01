@@ -3,7 +3,8 @@
 
 import type { SessionServer } from "../session/session-server";
 import { bgRuns, tabPageUrl } from "./sw-runs";
-import { coveredBy, PrivacyRefused, privacyRefusal, privacyState, urlCovered, type PrivacyGate, type PrivacyState } from "./sw-privacy";
+import { coveredBy, onPrivacyChange, PrivacyRefused, privacyRefusal, privacyState, urlCovered, type PrivacyGate, type PrivacyState } from "./sw-privacy";
+import { watchAddress } from "./tab-address";
 
 let rowUrls: (hash: string) => string[] = () => [];   // state: plumbing — the session index's recorded-pages reader, bound once at worker start
 
@@ -73,4 +74,43 @@ export async function refuseIfRunCovered(gate: PrivacyGate, runId: string | null
     if (!(await runCovered(runId, tabId, extra))) return;
     privacyRefusal(gate, { tabId, runId });
     throw new PrivacyRefused(gate);
+}
+
+/**
+ * Judge runs against privacy mode from now until the returned function is called: by every value the switch takes
+ * meanwhile, at that change, by every address the tab moves to, and once more at the end. So a cover that has ended by
+ * then still counts.
+ * @param runs the runs, null for the tab alone
+ * @param tabId the tab they are on
+ * @returns ends the watch, and answers whether privacy mode covered any of them at any time; call it whatever happened
+ */
+export function watchRunCover(runs: readonly (string | null | undefined)[], tabId: number): () => Promise<boolean> {
+    let was = false;
+    const judged: Promise<void>[] = [];
+    const judge = (by: (run: string | null | undefined) => Promise<boolean>): void => { for (const run of runs) judged.push(by(run).then((c) => { if (c) was = true; })); };
+    const unwatch = onPrivacyChange((s) => judge((run) => runCoveredBy(s, run, tabId)));
+    const unwatchNav = watchAddress(tabId, (url) => judge((run) => runCovered(run, tabId, [url])));
+    return async () => {
+        judge((run) => runCovered(run, tabId));
+        await Promise.all(judged);
+        unwatch(); unwatchNav();
+        await Promise.all(judged);   // a change told while the line above waited
+        return was;
+    };
+}
+
+/**
+ * Do `work` (take a screenshot) only while privacy mode covers none of `runs`: not begun when one is covered, and what it
+ * gave dropped, a failure too, when one was covered at any time while it was done ({@link watchRunCover}).
+ * @param runs the runs, null for the tab alone
+ * @param tabId the tab they are on
+ * @param work does it
+ * @returns what `work` gave or threw, or that privacy mode covered a run
+ */
+export async function whileUncovered<T>(runs: readonly (string | null | undefined)[], tabId: number, work: () => Promise<T>): Promise<{ ok: T } | { failed: unknown } | { covered: true }> {
+    const covered = watchRunCover(runs, tabId);
+    let before = false;
+    for (const run of runs) before ||= await runCovered(run, tabId);
+    const done = before ? null : await work().then((ok) => ({ ok }), (failed: unknown) => ({ failed }));
+    return await covered() || !done ? { covered: true } : done;
 }

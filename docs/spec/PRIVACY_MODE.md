@@ -311,6 +311,12 @@ real index"; the latch: `rows-latch.test.mjs`, `privacy-rows-latch-sw.test.mjs`,
   streamed output is dropped. The script is not stopped: a user-scripts world cannot be stopped from outside (the CDP
   world ends when gate 2 lets go of the debugger), but nothing it reads reaches the run.
   A cover that begins while a Stop's own commands are already under way does not recall them.
+- A screenshot is refused when privacy mode covered its run at any time while it was taken, also when the cover has ended
+  first and also when the capture failed: a run's own (`workerShot`, every capture of `look`, `locate`, `verify`, an
+  answer's images and a python image), and a device's `tab.screenshot`, in front or behind (`uncoveredShot`). A full-page
+  picture counts as one from its first tile to its last. A page's own screenshot (`CAPTURE_TAB`) is judged by its tab,
+  and the page gets the refusal an unapproved site gets. A cover that begins and ends after the last change the worker
+  was told of before the picture was decided is not seen.
 - A detached call or a pending wake is not cancelled. Its next page call is refused like any other.
 
 ## The fixed text
