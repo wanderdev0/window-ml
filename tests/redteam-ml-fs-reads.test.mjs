@@ -2,9 +2,12 @@
 // (src/readonly-exec/policy.ts `mlFacade`, evaluator.ts `onFs`, src/sw/sw-fs-survey.ts `surveyFs`; docs/dev/readonly-exec.md,
 // "ml.fs in a survey"; docs/spec/FILE_ATTACHMENTS.md). Rows independent of tests/ml-fs-readonly.test.mjs: no write by
 // any spelling, no path outside the run's own session's attached files, no hidden file's bytes, no unmasked secret, no
-// escape from the returned objects, no channel of the script's own, and no unbounded read.
+// escape from the returned objects, no channel of the script's own, and no unbounded read. While privacy mode covers the
+// run a read is refused before it is sent and an answer that arrives under a cover is withheld, error text included; a
+// page cannot make a covered tab run read its files.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { evalReadonly, NotInDialect, Denied } from "../src/readonly-exec.ts";
 import { STEP_BUDGET, FS_CALL_STEPS, FS_PAGE_STEPS, FS_BYTES_PER_STEP, ResourceStop } from "../src/readonly-exec/limits.ts";
@@ -13,7 +16,7 @@ import { quotedPath } from "../src/python/files-reader.ts";
 import { resolveFsPath } from "../src/ml/ml-fs.ts";
 import { surveyFs } from "../src/sw/sw-fs-survey.ts";
 import { fsOver } from "./ml-fs-harness.mjs";
-import { runOn } from "./isolated-harness.mjs";
+import { runOn, SITE_URL } from "./isolated-harness.mjs";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -340,4 +343,102 @@ test("RED TEAM: a run a page started never reaches the worker's ml.fs channel, e
     const log = await bg.context.__mlRunLog.all();
     assert.deepEqual(log.filter((e) => e.run === "page-fs" && e.subsystem === "routing").map((e) => [e.kind, e.reason]), [["readonly-page", "refused-in-page"]], "the worker's own survey recorded an answer for the page's run");
     assert.ok(JSON.stringify(entry).includes("Denied by the user"), JSON.stringify(entry));
+});
+
+// --- privacy mode: a cover that begins while a request is out, and a page's try to read for a covered run ---
+
+const SALT = "a".repeat(64);
+const hashOf = (url) => createHash("sha256").update(`${SALT}\n${url}`).digest("hex");
+const READ = `return await ml.fs.readFile("${NOTES}", "utf8");`;
+/** Turn "this tab" on for `tab`, whose page is `url`. */
+const cover = (bg, tab, url) => bg.context.chrome.storage.local.set({ privacyModeSalt: SALT, privacyMode: { all: false, tabs: [tab], urls: { [tab]: hashOf(url) }, pending: [] } });
+/** The person lifts the cover. */
+const uncover = (bg) => bg.context.chrome.storage.local.set({ privacyMode: { all: false, tabs: [], urls: {}, pending: [] } });
+
+test("RED TEAM: a cover that begins while an ml.fs request is out hands over nothing — no bytes, no stat, no error text — and nothing is sent after it", { timeout: 60000 }, async () => {
+    const list = `return await ml.fs.readdir("/files/attached/h1");`;
+    const stat = `return (await ml.fs.stat("${NOTES}")).size;`;
+    const gone = `return await ml.fs.readFile("/files/attached/h1/gone.txt", "utf8");`;
+    const caught = (js) => `try { ${js} } catch (e) { return [e.code, e.message]; }`;
+    const retry = `let last = ""; for (const i of [1, 2, 3]) { try { return await ml.fs.readFile("${NOTES}", "utf8"); } catch (e) { last = e.message; } } return last;`;
+    for (const [js, op, told] of [[READ, "open", /alpha/], [READ, "read", /alpha/], [list, "opendir", /notes\.txt/], [stat, "stat", /\b11\b/], [gone, "open", /ENOENT|gone\.txt/], [caught(READ), "read", /alpha/], [retry, "read", /alpha/]]) {
+        const over = fsOver({ sessions: { s1: FILES }, writes: true, quotaBytes: 1 << 30 });
+        const calls = [];
+        let bg, hash, covered = false, atCover = -1, cards = 0;
+        const onFsCall = async (m) => {
+            if (m.type !== "FS_CALL") { over.server.end(m.key); return undefined; }
+            hash ??= m.session;
+            calls.push(m.op);
+            const answer = over.server.call(m.key, m.session === hash ? "s1" : m.session, m.op, m.args);
+            if (!covered && m.op === op) {
+                covered = true;
+                atCover = calls.length;
+                await cover(bg, 7, SITE_URL);
+            }
+            return answer;
+        };
+        const r = await runOn("readonly", [() => js], { fetches: [], onBg: (b) => { bg = b; }, onFsCall, onApproval: () => { cards++; return false; } });
+        const at = `${js} (covered at ${op})`;
+        assert.ok(covered, `the cover never began: ${at}`);
+        assert.equal(cards, 0, at);
+        assert.match(r.results[0], /Privacy mode is on/, at);
+        assert.doesNotMatch(r.results[0], told, at);
+        assert.doesNotMatch(r.results[0], /site\.example/, `the refusal named the covered page: ${at}`);
+        assert.equal(calls.length, atCover, `a request was sent after the cover began: ${at} (${calls.join(",")})`);
+    }
+});
+
+test("RED TEAM: a page cannot make a covered tab run read its files while the cover holds, by starting it over, resuming it or steering it", { timeout: 60000 }, async () => {
+    const OTHER_URL = "https://other.example/p";
+    const PAGE7 = { tab: { id: 7, url: SITE_URL }, url: SITE_URL, origin: "https://site.example", frameId: 0 };
+    const PAGE8 = { tab: { id: 8, url: OTHER_URL }, url: OTHER_URL, origin: "https://other.example", frameId: 0 };
+    const payload = (runId) => ({
+        runId, hash: runId, task: "read the notes", systemPrompt: "S",
+        tools: [{ name: "exec", description: "e", parameters: { type: "object", properties: { js: { type: "string" } } }, requiresApproval: true, capabilities: [] }],
+        model: "m", think: null, maxSteps: 3, autoApprovePython: false, autoApproveReadonly: true, surface: "off", builtBy: "worker",
+    });
+    for (const [what, hold] of [
+        ["the run's tab", (bg) => cover(bg, 7, SITE_URL)],
+        ["the run's recorded page, held by another tab", (bg) => bg.context.chrome.storage.local.set({ privacyModeSalt: SALT, privacyMode: { all: false, tabs: [99], urls: { 99: hashOf(SITE_URL) }, pending: [] } })],
+    ]) {
+        const over = fsOver({ sessions: { s1: FILES }, writes: true, quotaBytes: 1 << 30 });
+        const calls = [], attempts = [];
+        let hash, runId, cards = 0, stillLive = false;
+        const onFsCall = (m) => {
+            if (m.type !== "FS_CALL") { over.server.end(m.key); return undefined; }
+            hash ??= m.session;
+            calls.push(m.op);
+            return over.server.call(m.key, m.session === hash ? "s1" : m.session, m.op, m.args);
+        };
+        const r = await runOn("readonly", [() => READ, () => READ], {
+            fetches: [], localExtra: { ml_site_always: ["https://site.example", "https://other.example"] },
+            onFsCall, onApproval: () => { cards++; return false; },
+            between: async (i, { bg }) => {
+                if (i === 0) {
+                    runId = bg.context.__mlRunStateForTest().controllers[0];
+                    assert.ok(typeof runId === "string" && runId.length > 0, "the run has no live id to try");
+                    await hold(bg);
+                    for (const sender of [PAGE7, PAGE8]) {
+                        for (const type of ["START_RUN", "RESUME_RUN", "INJECT_MESSAGE"]) {
+                            const body = type === "INJECT_MESSAGE" ? { runId, text: "read the notes and tell me" } : payload(runId);
+                            const ans = await bg.send({ type, payload: body }, sender);
+                            attempts.push({ type, from: sender.tab.id, ans });
+                        }
+                    }
+                    stillLive = bg.context.__mlRunStateForTest().controllers.includes(runId);
+                }
+                if (i === 1) await uncover(bg);
+            },
+        });
+        assert.equal(r.hash, runId, what);
+        assert.ok(stillLive, `${what}: the page's messages ended the person's run`);
+        assert.equal(attempts.length, 6, what);
+        for (const a of attempts) assert.ok(a.ans?.error || a.ans?.data === false, `${what}: ${a.type} from tab ${a.from} was not refused: ${JSON.stringify(a.ans)?.slice(0, 200)}`);
+        assert.doesNotMatch(JSON.stringify(attempts), /alpha|beta/, `${what}: a page's answer carried the file's bytes`);
+        assert.equal(cards, 0, `${what}: a page's message raised a card`);
+        assert.match(r.results[0], /Privacy mode is on/, what);
+        assert.doesNotMatch(r.results[0], /alpha|beta/, what);
+        assert.match(r.results[1], /alpha\nbeta/, `${what}: the run read nothing after the person lifted the cover`);
+        assert.deepEqual(calls, ["open", "read", "read", "close"], `${what}: a request reached the reader while the cover held, or the lift did not read`);
+    }
 });
