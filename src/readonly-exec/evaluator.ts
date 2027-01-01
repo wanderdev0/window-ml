@@ -556,11 +556,15 @@ export class Evaluator {
     private convertingArgsAreData(kind: ReturnType<typeof kindOf> | "ml", key: string, args: unknown[]): void {
         const pattern = kind === "string" && REGEX_STRING.has(key);
         for (const i of convertingArgs(kind, key, args.length)) args[i] = this.converts(key, args[i], pattern && i === 0);
-        // The host is handed a copy whose fields are the values that were judged.
-        for (const i of (kind !== null && Object.hasOwn(READS_FIELDS, kind) && Object.hasOwn(READS_FIELDS[kind], key) ? READS_FIELDS[kind][key] : [])) {
-            const o = args[i];
-            if (o === null || typeof o !== "object" || Array.isArray(o)) continue;
-            args[i] = Object.fromEntries(Object.keys(o).map((k) => { this.tick(1); return [k, this.converts(key, Object.getOwnPropertyDescriptor(o, k)?.value)]; }));
+        // The host reads named fields of these: it is handed a copy of the judged own fields that inherits nothing. An array is a list
+        // only as the locales; as the options (the last position) its named fields are read like any object's.
+        const reads = kind !== null && Object.hasOwn(READS_FIELDS, kind) && Object.hasOwn(READS_FIELDS[kind], key) ? READS_FIELDS[kind][key] : [];
+        for (const i of reads) {
+            const o = args[i], locales = i !== reads[reads.length - 1];
+            if (o === null || o === undefined || (locales && (typeof o === "string" || Array.isArray(o)))) continue;
+            const copy: Record<string, unknown> = Object.create(null);
+            if (typeof o === "object") for (const k of Object.keys(o)) { this.tick(1); copy[k] = this.converts(key, Object.getOwnPropertyDescriptor(o, k)?.value); }
+            args[i] = copy;
         }
         if (kind === "ArrayCtor" && key === "from" && args.length) args[0] = this.iterates("Array.from", args[0], true);
         if (kind === "PromiseCtor" || (kind === "ObjectCtor" && key === "fromEntries")) args[0] = this.walked(key, args[0]);

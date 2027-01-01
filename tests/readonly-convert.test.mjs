@@ -346,6 +346,41 @@ test("the fields of an options object and of a list of locales are judged like a
         assert.equal((await run(`return ${e}`)).value, want, e);
 });
 
+const TAKES_OPTIONS = Object.entries(READS_FIELDS).flatMap(([kind, ms]) => Object.keys(ms).map((m) => [kind, m]));
+const OPTIONS_ON = { string: ["'a'", "'b', "], number: ["(5.5)", ""], date: ["new Date(0)", ""] };
+
+test("the named fields of an object or an array given as options are judged, for every method that takes options", async () => {
+    const build = (field, x) => [`const q = { ${field}: ${x} };`, `const q = []; q.${field} = ${x};`, `const q = Object.assign([], { ${field}: ${x} });`, `const q = [1, 2].map((v) => v); q.${field} = ${x};`];
+    assert.ok(TAKES_OPTIONS.length > 0);
+    let calls = 0;
+    for (const [kind, m] of TAKES_OPTIONS) for (const field of ["sensitivity", "minimumFractionDigits", "year"]) for (const key of ["toString", "valueOf", Symbol.toPrimitive]) for (const x of ["o", "[o]"]) for (const made of build(field, x)) {
+        const ran = [], o = { [key]: () => { ran.push(String(key)); return "base"; } };
+        const js = `${made} return ${OPTIONS_ON[kind][0]}.${m}(${OPTIONS_ON[kind][1]}'en', q)`;
+        await assert.rejects(handedTo(js, o), (e) => /was given an object the script did not build|item 0 is an object, which/.test(e.message), js);
+        assert.deepEqual(ran, [], js);
+        calls++;
+    }
+    assert.equal(calls, TAKES_OPTIONS.length * 72);
+    assert.equal((await run("const q = []; q.minimumFractionDigits = 2; return (5).toLocaleString('en', q)")).value, "5.00");
+});
+
+test("an option is the script's own field, never one a prototype holds", async () => {
+    assert.ok(TAKES_OPTIONS.length > 0);
+    const ran = [], fields = ["sensitivity", "minimumFractionDigits", "year", "0", "length"];
+    const held = () => { ran.push("toString"); return "2"; };
+    for (const f of fields) Object.defineProperty(Object.prototype, f, { configurable: true, get() { ran.push(f); return { toString: held }; }, set(value) { Object.defineProperty(this, f, { value, configurable: true, writable: true, enumerable: true }); } });
+    const seen = [];
+    try {
+        for (const [kind, m] of TAKES_OPTIONS) for (const opts of ["{}", "[]", "5", "true", "() => 1"]) for (const list of ["'en'", "{}", "5"]) {
+            ran.length = 0;
+            const js = `return ${OPTIONS_ON[kind][0]}.${m}(${OPTIONS_ON[kind][1]}${list}, ${opts})`;
+            await run(js).catch(() => {});
+            if (ran.includes("toString")) seen.push(js);
+        }
+    } finally { for (const f of fields) delete Object.prototype[f]; }
+    assert.deepEqual(seen, []);
+});
+
 test("JSON.stringify, a printed value and a returned one refuse a String or Number object with a conversion of its own", async () => {
     await assert.rejects(handedTo("return JSON.stringify(o)", armed([]).s), (e) => e.message === "a String or Number object with a conversion of its own, which a serialisation would call: it needs approval");
     for (const x of ["s", "n"]) for (const e of ["JSON.stringify(X)", "JSON.stringify([X])", "JSON.stringify({ k: X })", "JSON.stringify({ a: 1 }, () => X)", "JSON.stringify({ a: { b: 1 } }, (k, v) => k === 'b' ? X : v)", "JSON.stringify({ a: 1 }, (k, v) => k === 'a' ? [X] : v)", "console.log(X)", "console.log({ k: X })", "X", "({ k: X })"]) {

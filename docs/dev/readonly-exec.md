@@ -1164,7 +1164,7 @@ can write, in either realm, on an object or array it built: the expansion walk r
 carrying one, whoever wrote it, since what it returns would be serialised unwalked), `Symbol.iterator` in a spread, `for…of`, destructuring, `Promise.all` or
 `Promise.allSettled` over a page iterable, and a redefined prototype method, which is every built-in call. Accepted, as above: it is the page's
 world and the page leg holds nothing of the run's. A conversion is not among them: what a host call or an operator would
-convert is judged first, so a page object's `valueOf`, `toString` and `Symbol.toPrimitive` do not run (`converts`, below). The same judging covers a String or Number object written as JSON, each field of an options object, and a String object that is walked. A method the script calls by name on a page's value
+convert is judged first, so a page object's `valueOf`, `toString` and `Symbol.toPrimitive` do not run (`converts`, below). The same judging covers a String or Number object written as JSON, each own field of an options object or array, and a String object that is walked. A method the script calls by name on a page's value
 (`o.toString()`, `o.join(',')`) is a call, not a conversion, and is the page's if the page redefined it. So is what a search calls on a page's regex: its `exec`, its `Symbol.match` and the like.
 The collection constructors, `Array.from` and `Object.fromEntries` take no iterator from a page. `tests/readonly-soundness.test.mjs` pins that a getter runs and that
 the page realm has no `ml.current`. The worker realm reads only copies of data (`ml.current`, deep-copied; pointer values,
