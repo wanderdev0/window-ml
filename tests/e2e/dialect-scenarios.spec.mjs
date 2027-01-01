@@ -183,9 +183,9 @@ const SCENARIOS = [
 let fake, site, ext, watch, page, tabId;
 /** Every event of the followed runs, in order. */
 const events = [];
-/** Runs in this browser so far. Each run keeps a Python worker (~250 MB) for minutes, so the browser is replaced. */
-let runs = 0;
-const RUNS_PER_BROWSER = 12;
+/** Runs in this browser so far that ran Python. Each keeps its worker (~500 MB with pandas) for minutes, so the browser is replaced. */
+let pythonRuns = 0;
+const PYTHON_RUNS_PER_BROWSER = 4;
 
 /** A browser with the extension, set up as a new install but for the fake backend, on the fixture page. */
 async function openBrowser() {
@@ -197,7 +197,7 @@ async function openBrowser() {
     await waitForMl(page);
     tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(u))?.id, site.url);
     watch = await watchSessionEvents(ext, (ev) => events.push(ev));
-    runs = 0;
+    pythonRuns = 0;
 }
 
 test.beforeAll(async () => {
@@ -223,8 +223,9 @@ const lastTool = (call) => String(call?.messages.filter((m) => m.role === "tool"
  * @param {{ tab?: boolean, python?: boolean }} opts `python`: Python auto-approval (off is a new install's)
  */
 async function run(calls, { tab = false, python = true } = {}) {
-    if (runs >= RUNS_PER_BROWSER) { await ext.close(); await openBrowser(); }
-    runs++;
+    const isPython = calls.some((c) => c.tool === "python_exec");
+    if (isPython && pythonRuns >= PYTHON_RUNS_PER_BROWSER) { await ext.close(); await openBrowser(); }
+    if (isPython) pythonRuns++;
     await configureExtension(ext.sw, { autoApprovePython: python });
     if (tab) { await page.goto(site.url); await waitForMl(page); await page.bringToFront(); }
     const base = fake.calls().length;
