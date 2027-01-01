@@ -198,10 +198,12 @@ is applied by REPLAY, not by prepending: the store keeps the raw events it appli
 session can still page, and on each page clears the reduced session (`forgetSessionReduced`, which also drops events
 parked for a start) and re-applies page + held in history order. That makes the transcript the one the runtime's own
 order produces, whatever the reducer assumes about order (an `agent-say` appends and records `atStep`, so applying
-it before its steps puts it in the wrong place). A held event inside the page's range is the session's start, sent
-ahead of a short ring, and is dropped by `pos`. A page from another epoch is discarded. When the ring holds no start
-at all (`awaitingStart`), the store pages back on its own, at most `AUTO_PAGES` times, since the reducer shows
-nothing until a start arrives. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
+it before its steps puts it in the wrong place). A held event before the tail is the session's start, sent ahead of a
+short ring: a page that covers its `pos` replaces it, and one that does not reach it leaves it first. A page from another epoch is discarded. When the subscription
+brought no start at all, the store asks for that one event (`before: 1, limit: 1`) and puts it first, so the tail is drawn
+at once and the rest is paged as the reader scrolls. Only a runtime whose history does not reach the start is paged back
+for it, at most `AUTO_PAGES` times. The one-event request goes out once when a history has arrived without its start, and
+once more with each page the reader asks for while nothing is drawn; never two at a time for one history. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
 
 Timestamps are moved onto this client's clock (`ts - clockOffsetMs`) on the way in, for `ts` only.
 
@@ -227,7 +229,9 @@ A subscription that HEARS something but forms no session is a different case: it
 shared reducer built nothing from it, as when a run's first `chat` event never reached its runtime's index and all it
 holds is a `chat-result` with no turn to put it in. That session is in `ChatStore.empty`, and the pane says "This
 session's start was not recorded, so there is nothing to show." instead of "Loading…" with no end. An event that forms
-the session takes it out again, and so do a reset and the session going.
+the session takes it out again, and so do a reset and the session going. While older events are known to exist
+(`earlier.more`) nothing has been lost, so the pane does not say so: the edge above the transcript is all it shows, which
+is loading them or says why it could not, with "Try again".
 
 ## Rendering by capability and grant
 
@@ -243,6 +247,10 @@ ask and the detached tasks' deck then keep what was asked and draw one line in p
 `mayAnswerNow` first: a press that lands after the grant went, before the redraw, marks nothing decided and sends
 nothing. An offline runtime where the grant is held draws as before, and the extension's own surfaces do not define
 the member.
+
+A gate this device may only watch is not waiting on the person: it is out of "Needs you", the waiting bar and the
+notifications (`approvalsToAnswer` / `answerableIndex`, `grants.ts`). Its row keeps its place in the list and its
+"N pending" badge. The phone app's header asks the same rule; its list and notifications read the raw index.
 
 An answer refused AFTER it was sent (`forbidden`, `invalid`, `not-found`, `unsupported`, `conflict`) brings its card back
 with the sentence the page's notice would say, and raises no notice (`answerNotTaken`). `unavailable`, `failed` and
@@ -374,7 +382,7 @@ browser. Nothing new decides a gate, starts a loop or builds a request.
 | `session.pin` | pinning keeps the session first (`keepSession`, so the ring reaches the store), then sets `pinned` on the row, which `planEviction` never drops and a restarted worker restores. At most `MAX_PINNED` (100); unpinning leaves it saved |
 | `page.highlight` | `ML_HL_REMOTE` to the session's tab with `anyMode`, since the shell otherwise draws remote highlights only in devtools mode |
 | `side.call` | `fetchLLM` on the utility profile, `think: false`, `maxTokens` capped at 1024, the session on the hint; `unsupported` without a utility model, which `capabilities.sideCalls` also says (kept current from storage) |
-| `tab.screenshot` | `captureVisibleTab`, only for a tab in front in its window; PNG, then JPEG at falling quality until it fits `maxBytes` (ceiling 4 MB); size read from the image header |
+| `tab.screenshot` | `captureVisibleTab` for a tab in front in its window; any other tab through the debugger with our own panels masked, or refused (`shot-behind.ts`); PNG, then JPEG at falling quality until it fits `maxBytes` (ceiling 4 MB); size read from the image header |
 | `tabs.list` | `chrome.tabs.query`, http(s) tabs only, in strip order with the focused window first (`stripOrder`). Icons from each tab's `favIconUrl`, fetched by the worker without cookies, once per icon URL, images of 16 KB or less, as data URLs (`tab-favicons.ts`); a slow one is left out of this answer and cached for the next. `groups` from `chrome.tabGroups`, an OPTIONAL permission (install warning "View and manage your tab groups"), granted from Settings → DevTools; without it, `groupId` alone still groups. The `favicon` permission was not used: it carries a warning too, and `favIconUrl` needs none |
 | `chat.start` | a chat the worker hosts itself: `sw-chat.ts` (below) |
 | `agent.start` | the worker's run start (`sw-run-start.ts`), the one the HUD composer uses (below) |
@@ -427,8 +435,10 @@ another device (`PromptOrigin.remote`), on every path: a steer, a page's turn an
 the command body can say it, and a page's own `RESUME_RUN` cannot either: `hostRun` takes a resumed turn's origin as
 an argument only the worker passes. Before this, a steer carried no origin and inherited the HUD's.
 
-**A screenshot of a background tab is refused, not taken with the debugger.** CDP could capture it, but attaching
-puts the debugging banner on someone's screen for a look they did not start.
+**A screenshot of a tab that is not in front is taken through the debugger, or refused.** Attaching shows Chrome's
+debugging bar, so the debugger is let go after the last such shot of the tab, a shot given up while it was still attaching
+included, unless a run holds the debugger or is attaching it (`borrowDebugger`, `sw-cdp.ts`). With the debugger off, the
+shot is refused (SESSION_CONTRACT.md, "A one-off screenshot").
 
 ## Chats the worker hosts
 
@@ -599,7 +609,8 @@ because a tab had closed.
 
 **The start page takes images as the session composer does**: its `＋`, a paste into the box and the thumbnail strip
 are the composer's own `useImageAttach` and `ThumbStrip`, and the images ride on `agent.start` and `chat.start`
-(`images`, data URLs). An image alone is enough to start, as the backend accepts. They are kept under the `start`
+(`images`, data URLs). A picture outside PNG, JPEG, GIF and WebP is sent as PNG, and the composer says when the browser
+cannot draw it. An image alone is enough to start, as the backend accepts. They are kept under the `start`
 draft key (`drafts.ts`, written through to IndexedDB), so they survive leaving the page, a refused start and a
 reload. The `＋` is at the left of the box's bottom row, at every width.
 
@@ -646,7 +657,7 @@ panel closed is still told; `ChatStore.onSessionGone` drops it with a session th
 for one merely missing from a snapshot. The note is a card, `SavedNote`, in a live region that is always mounted
 (`SavedNotes`); it leaves after `SAVED_NOTE_MS` drawn in a
 visible document (not behind another tab of the dock; held under the pointer or focus), collapsing before it is removed;
-refusals, `PanelNote`, do not expire.
+refusals, `PanelNote`, do not expire. The clock and the collapse are `useLeavingNote` (`leaving-note.ts`).
 
 ### Attaching files
 

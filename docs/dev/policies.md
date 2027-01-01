@@ -141,6 +141,33 @@ The read follows evaluation order: `c.argv[0] === "git" || c.repoConfigRunsCode 
 the fact; the same terms the other way round ask. Tested by `tests/readonly-policy.test.mjs`, "a fact that is null is
 unknown", including a red-team pass's routes; the tree evaluator obeys the same rule (`treeVerdict`, "The lifter").
 
+## A policy that reads the time
+
+`c.now` is the one input of a policy that is not a fact of the call (`POLICIES.md`, "A rule that reads the time"). To the
+code it is a string; what follows is what the machinery does with it.
+
+- **Read by name, off the call only.** The evaluator answers `now` in its two member reads (`prop`, `readMember`) when the
+  object is the call itself, and notes that it did (`nowRead`). It is no own property of the facade, so nothing that
+  walks the call carries it. A fact named `now` in a consumer's facts is dropped when the facade is built: a call must
+  not be able to say what time it is.
+- **One reading.** `judgeCall` reads the clock once per call, and every policy judged for that call gets the same
+  instant (`evalPolicy`'s `now`). The realm has no clock of its own: with no instant given, `c.now` is a field the call
+  does not have and the policy is broken, and `evalTree` answers "cannot be judged".
+- **Recorded.** When a policy read the time, the verdict carries the instant (`now`), and so do the run log's `policy`
+  records, a step's `reused` answers and the shell's refusals: a verdict is only reproducible with it.
+- **Analysis is for display.** `src/readonly-exec/policy-time.ts` reads the source, never the evaluation: which compares
+  with a literal instant it holds, and whether it reads the time in any other way. Every measure of a proposal takes its
+  times from `timesOf` and shows the union, or, when the times cannot be derived or are more than `laterMax`, measures at
+  the card's time and shows the fixed line that says so. A new consumer's measure does the same; one that measures at the
+  card's time and says nothing understates a rule that starts later. `laterMax` is set by the cost of the `setting`
+  measure, which `tests/policy-time-breadth.test.mjs` pins.
+- **An ended rule stays stored.** Nothing removes it: `policyEnds` finds the bound the whole condition needs, and the
+  policy page says "No longer holds". A bound inside an `||` or a `?:` is not one, and no line is shown for it.
+
+Two traps. The scan must fail toward "not derived": a form it does not recognise as a compare with a literal instant is
+another read of the time, a computed key that could be `now` included. And the tree holds a compare with the time only
+outside a quantifier, on which `treeAt` and `treeClocks` rely.
+
 ## The `ask` answer
 
 `ask` is the third effect (`PolicyEffect`): across policies `deny` > `ask` > `allow` > nothing (`POLICIES.md`, "What a
@@ -161,8 +188,8 @@ policy decides"). It never refuses and never runs a call; it only takes away the
   further on still wins), then returns `decision: "ask"` with `by` and `brokenAsk: { policy, reason }` set to the first
   broken one, ahead of a clean `ask` and of every `allow` and free tier. `askWhyOf` gives it cause `broken-policy`
   (`brokenPolicyWhy`: the label, `brokenPhrase` of the reason in plain words, `policyId`); the card's `AskWhyLine` adds
-  "Edit policy", which opens the policy's editor in Settings (`PanelRoute.policy`; the HUD card, which draws no
-  Settings, opens the Policies section on the chat page). `askedByPolicy` is true for it, so no "remember". Run log:
+  "Edit policy", which takes the one-policy route with its editor open (`PanelRoute.policy` and `edit`; the HUD card, which
+  draws no Settings, opens the Policies section on the chat page). `askedByPolicy` is true for it, so no "remember". Run log:
   `policy`/`broken-policy` at the gate (`sw-run-host.ts`, `sw-shell-call.ts`); the model reads the same sentence as
   `detail`. The arrival hold carries `broken` and says the same. Not covered: a `click`/`type` ask has no card reason
   of any kind (`askWhy` is not built for `act`), so its card does not say the policy is broken.
@@ -244,6 +271,10 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
 - A policy has no `while` or `do…while`: the loop forms are for exec scripts only (docs/dev/readonly-exec.md), and a
   policy containing one is broken when it is parsed (`not allowed in a policy`). They will stay out of policies when
   `break`, `continue` and the classic `for` join the exec dialect. A policy loops with `for (const x of …)`.
+- A string in a script or a policy is read as JavaScript reads it, or the script asks and the policy is broken
+  (docs/dev/readonly-exec.md, "The reader").
+- A policy is a function expression, `const` declarations and then one, or `const` declarations and then exactly one
+  function declaration, last (`const hosts = […]; function when(c) { … }`); no other source with a declared function is one.
 - A page-built run's "remember" does not skip its later cards. Its fetch runs in the page, and skipping the card would
   mean lending a run policy to the tab. It is still stored; a `deny` still applies to it.
 - Never lend a run policy to the tab (`consentFetch`, `fetchConsent`, `credFetchGrants`). The tab's grants belong to
@@ -285,6 +316,13 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
   built-in default read-only, each session's run policies under its hash, and then the global hiding rules under their own
   subheading (a run's hiding rules stay under their run). It re-reads on `chrome.storage.onChanged`
   for the store's keys, which it duplicates rather than import worker code (a test holds the two lists together).
+- **One policy.** A policy's name in a transcript or card is a button (`policy-name.tsx`) where the record holds the
+  policy's id and the surface has an opener (`services().policyOpener`): the chat page opens the session's Access tab
+  (`openSessionPolicy`), and so do the DevTools panel and the page's sidebar for a session their leased index lists
+  (`taskHost`, session-menu.tsx). A session it does not list shows that one row here, with "Show all policies" back
+  (`showPolicy`; the same route "Edit policy" always takes, with `edit`). Never looked up by label. Records with no id keep plain
+  text: an `ask` or lapsed `AskWhy`, a `reused` grant, an ask's `by`, an `ml.sh` call that ran unasked, a refusal stored
+  before refusals kept the id. The HUD card has no opener.
 - **Adding and editing are dialogs** (`policy-dialog.tsx`, in the shared `Dialog`). "Add policy" opens the plain one; a
   page tool card's "Make a policy from this" opens it filled, or plain where the literals make no source (`draftOf`). No
   message opens or refills it: the draft is a signal only that click sets (`fillPolicyDraft`). Focus starts on the card,

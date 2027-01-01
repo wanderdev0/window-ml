@@ -15,7 +15,7 @@ import { T, REFUSED, WORKER, fire, mouse, keydown, press, assertMade, until, tur
 
 const require = createRequire(import.meta.url);
 const { closeSidebarWorlds } = require("./helpers");
-const { agentStart, agentStep, agentResult, openSettings } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, openSettings, actInCard } = require("./sidebar-helpers");
 const { JSDOM } = require("jsdom");
 const { IDBFactory } = require("fake-indexeddb");
 
@@ -265,7 +265,7 @@ const reviewing = async () => {
     return u;
 };
 for (const [name, world, label, kind, answer] of [
-    ["Allow this session", () => requesting(), "Allow this session", "access", "session"],
+    ["Allow until browser restarts", () => requesting(), "Allow until browser restarts", "access", "session"],
     ["Deny", () => requesting(), "Deny", "access", "deny"],
     ["Let it start agents, for an allowed site", () => requesting({ agents: true, allowed: true }), "Let it start agents", "access", "agents"],
     ["Deny, for an allowed site", () => requesting({ agents: true, allowed: true }), "Deny", "access", "deny"],
@@ -317,6 +317,7 @@ for (const [key, decision] of [["Enter", true], ["Escape", false]]) {
     test(`an arrival on the card, ${key}: by a key`, T, async () => {
         const u = await nested({ card: true, ask: { kind: "arrival-denied", facts: { url: "https://held.example/" } } });
         await u.button("End run", ".ask");
+        await actInCard(u.win);
         const ev = keydown(u.win, u.win.document.body, key);
         const m = await until(() => approval(u), "the answer");
         assert.equal(m.decision, decision);

@@ -97,7 +97,7 @@ test("`break`, `continue`, a label and `throw` are still not in the dialect: a l
     await assert.rejects(run("let i = 0; while (i < 3) { i++; throw 1 }"), Denied);
     await assert.rejects(run("for (const x of [1, 2]) { break }"), Denied, "nor does for…of have one");
     await assert.rejects(run("outer: while (i < 3) { }"), NotInDialect, "a label is a parse refusal, which still asks");
-    await assert.rejects(run("let i = 0; while (i < 3) { switch (i) { } }"), Denied);
+    await assert.rejects(run("let i = 0; while (i < 3) { switch (i) { } }"), NotInDialect, "refused where it is read, which still asks");
 });
 
 // --- the budget trip is its own error, and it is the model's -------------------------------------------------------------

@@ -3,7 +3,7 @@
 // wrapper's own variables back through a copy of the worker's reader, so it cannot see a table the worker leaves out.
 
 import { test, before, after } from "node:test";
-import assert from "node:assert";
+import assert from "node:assert/strict";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
@@ -144,6 +144,80 @@ test("past the preview the stored whole has the index too", T, async () => {
     assert.deepEqual(whole(r), { columns: ["index", "v"], rows: Array.from({ length: 300 }, (_, i) => [`k${i}`, i]) });
 });
 
+// --- a frame's index that holds data is kept too, by the same rule ---
+
+const F = "df = pd.DataFrame({'k': ['a', 'b', 'a'], 'j': [1, 2, 1], 'n': [1, 2, 3]})\n";
+const FRAMES = [
+    ["a groupby sum", F + "df.groupby('k')[['n']].sum()", ["k", "n"], [["a", 4], ["b", 2]]],
+    ["two keys", F + "df.groupby(['k', 'j']).sum()", ["k", "j", "n"], [["a", 1, 4], ["b", 2, 2]]],
+    ["levels with no names", "pd.DataFrame({'n': [5]}, index=pd.MultiIndex.from_tuples([('a', 1)]))", ["level_0", "level_1", "n"], [["a", 1, 5]]],
+    ["a named index", F + "df.set_index('k')[['n']]", ["k", "n"], [["a", 1], ["b", 2], ["a", 3]]],
+    ["no name", "pd.DataFrame({'n': [1, 2]}, index=['x', 'y'])", ["index", "n"], [["x", 1], ["y", 2]]],
+    ["a level k beside a column k", "pd.DataFrame({'k': [1]}, index=pd.Index(['a'], name='k'))", ["index", "k"], [["a", 1]]],
+    ["no name beside a column index", "pd.DataFrame({'index': [1]}, index=['a'])", ["index_1", "index"], [["a", 1]]],
+    ["a level and a column that read alike", "pd.DataFrame({1: [5]}, index=pd.Index(['a'], name='1'))", ["index", "1"], [["a", 5]]],
+    ["two header rows", F + "df.groupby('k').agg({'n': ['sum', 'max']})", ["k", "('n', 'sum')", "('n', 'max')"], [["a", 4, 3], ["b", 2, 2]]],
+    ["rows left by a filter", F + "df[df.n > 1][['n']]", ["index", "n"], [[1, 2], [2, 3]]],
+    ["dates", "pd.DataFrame({'n': [1]}, index=pd.to_datetime(['2020-01-02']))", ["index", "n"], [["2020-01-02T00:00:00.000", 1]]],
+    ["the default's numbers as a plain integer index", "pd.DataFrame({'n': [1, 2]}, index=pd.Index([0, 1], dtype='int64'))", ["index", "n"], [[0, 1], [1, 2]]],
+    ["a range that does not start at 0", F + "df[['n']].tail(1)", ["index", "n"], [[2, 3]]],
+    ["the default", F + "df[['n']]", ["n"], [[1], [2], [3]]],
+    ["the first rows of the default", F + "df[['n']].head(2)", ["n"], [[1], [2]]],
+];
+for (const [name, code, columns, rows] of FRAMES) {
+    test(`a frame's index in its table: ${name}`, T, async () => {
+        const r = await cell(PD + code);
+        assert.equal(r.ok, true, r.error);
+        assert.deepEqual(r.table, { columns, rows });
+    });
+}
+
+for (const n of [3, 300]) {
+    test(`ml.table on the pointer reads a groupby's keys: ${n} groups`, T, async () => {
+        const first = await cell(PD + `pd.DataFrame({'k': ['k%03d' % i for i in range(${n})], 'n': range(${n})}).groupby('k').sum()`);
+        assert.equal(!!first.ipc, n > 200);
+        const r = await cell("df = ml.table('@tool:abc1234')\nreturn [list(df.columns), len(df), int(df['n'].sum()), df['k'].iloc[-1]]", false, first, "keys");
+        assert.deepEqual(r.value, [["k", "n"], n, n * (n - 1) / 2, `k${String(n - 1).padStart(3, "0")}`], r.error);
+    });
+}
+
+test("a whole stored before indexes were kept still reads, with the columns it has", T, async () => {
+    // What the old wrapper wrote for the groupby above: Arrow with no index column, and a preview without one.
+    const old = await cell(PD + "pd.DataFrame({'n': range(300)})");
+    assert.deepEqual(old.table.columns, ["n"]);
+    const r = await cell("df = ml.table('@tool:abc1234')\nreturn [list(df.columns), len(df), int(df['n'].sum())]", false, old, "old");
+    assert.deepEqual(r.value, [["n"], 300, 44850], r.error);
+});
+
+for (const [name, code, columns, first, last] of [
+    ["a totals row added to numbered rows", "d = pd.DataFrame({'n': range(300)})\nd.loc['Total'] = d.sum()\nd", ["index", "n"], ["0", 0], ["Total", 44850]],
+    ["a totals row added to dated rows", "d = pd.DataFrame({'n': range(300)}, index=pd.date_range('2020-01-01', periods=300))\nd.loc['Total'] = d.sum()\nd", ["index", "n"], ["2020-01-01 00:00:00", 0], ["Total", 44850]],
+    ["a pivot table's margins under number keys", "pd.DataFrame({'k': range(300), 'c': ['x'] * 300, 'v': [1] * 300}).pivot_table(index='k', columns='c', values='v', aggfunc='sum', margins=True)", ["k", "x", "All"], ["0", 1, 1], ["All", 300, 300]],
+]) {
+    test(`labels of more than one kind are text, and the frame is stored whole: ${name}`, T, async () => {
+        const r = await cell(PD + code);
+        assert.deepEqual([r.table?.columns, r.table?.rowCount, r.table?.rows[0]], [columns, 301, first], r.error);
+        assert.ok(r.ipc, "the whole is stored");
+        const all = whole(r);
+        assert.deepEqual([all.columns, all.rows.length, all.rows[0], all.rows[300]], [columns, 301, first, last]);
+    });
+}
+
+test("a missing label beside two kinds stays missing, in the preview and the stored whole; labels of one kind keep it", T, async () => {
+    const r = await cell(PD + "pd.DataFrame({'n': range(300)}, index=pd.Index([1, None, 'x'] * 100, dtype=object))");
+    assert.deepEqual(r.table.rows.slice(0, 3), [["1", 0], [null, 1], ["x", 2]]);
+    assert.deepEqual(whole(r).rows.slice(0, 3), [["1", 0], [null, 1], ["x", 2]]);
+    const numbers = await cell(PD + "pd.DataFrame({'n': range(300)}, index=pd.Index([1, 2.5, None] * 100, dtype=object))");
+    assert.deepEqual(numbers.table.rows.slice(0, 3), [[1, 0], [2.5, 1], [null, 2]]);
+    assert.deepEqual(whole(numbers).rows.slice(0, 3), [[1, 0], [2.5, 1], [null, 2]]);
+});
+
+test("returning a frame does not change the cell's own", T, async () => {
+    await cell(PD + "g = pd.DataFrame({'n': [1]}, index=pd.Index(['a'], name='k'))\ng", false, null, "own");
+    const r = await cell("[list(g.columns), g.index.name, g.index.tolist()]", false, null, "own");
+    assert.deepEqual(r.value, [["n"], "k", ["a"]], r.error);
+});
+
 // --- an array, an Index or a nested Series is a JSON list ---
 
 const LISTS = [
@@ -215,4 +289,11 @@ test("a frame past the preview whose table has not a table's shape sends no tabl
     const bad = await cell(frame("[1]"), false, null, "shape-bad");
     assert.deepEqual([bad.ok, bad.table, bad.ipc], [true, undefined, undefined], bad.error);
     assert.match(bad.value, /299/, "its text stays");
+});
+
+test("a frame's kept index passes that check: labels first, rows as wide as the names, the count beside the preview", T, async () => {
+    const r = await cell(PD + "pd.DataFrame({'city': [f'c{i}' for i in range(300)], 'units': range(300)}).groupby('city', sort=False).sum()", false, null, "indexed");
+    assert.deepEqual([r.table?.columns, r.table?.rows.length, r.table?.rows[1], r.table?.rowCount, r.tableCuts, !!r.ipc], [["city", "units"], 200, ["c1", 1], 300, undefined, true], r.error);
+    const back = await cell("d = ml.table('@tool:abc1234')\n[list(d.columns), len(d), d['city'].iloc[-1]]", false, r, "indexed-back");
+    assert.deepEqual(back.value, [["city", "units"], 300, "c299"], back.error);
 });

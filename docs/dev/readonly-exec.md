@@ -16,8 +16,7 @@ below, so nothing outside the folder imports `readonly-exec/` directly. The piec
 | `readonly-exec/limits.ts` | the refusals (`NotInDialect`, `Denied`, `NeedsPage`) and the resource stop (`ResourceStop`, an error the model reads, not a refusal), the halting rationale and bounds (`STEP_BUDGET`, `MAX_COLLECTION`, `MAX_STORED_CELLS`, `MAX_STRING`, `MAX_CALL_DEPTH`, `PIPE_CHARS_PER_STEP`), `riskyRegex` |
 | `readonly-exec/regex-cost.ts` | `regexWork`/`regexSteps`: the bound on one regex search's backtracking over its input, and `REGEX_UNITS_PER_STEP` (the Halting row) |
 | `readonly-exec/replace-size.ts` | `replaceWorstCase`/`replaceSize`: how many characters a String `replace` will build, counted before the host builds it; the evaluator's `replaceCharge` and the pipe's `sed` both use it (the `replaceCharge` row) |
-| `readonly-exec/tokenizer.ts` | `tokenize`, regex-vs-division, template literals, the punctuators and `COMPOUND` |
-| `readonly-exec/parser.ts` | the `Parser` (Pratt, the `BP` table) and the AST `Node` type |
+| `readonly-exec/read-script.ts` | `readScript` and `readPolicy`: acorn reads the source, `CONVERT` turns its tree into the dialect's nodes and refuses every kind it does not list |
 | `readonly-exec/policy.ts` | what may be read, called, built and written: `DENIED_PROPS`, the method gate (`BY_KIND`, `kindOf`, `methodAllowed`, the Set/Map brand checks), `CALLABLE_ROOTS`, `isWritableTarget`, `SAFE_CONSTRUCTORS`, `MUTATING_METHODS`, `ANSWER_METHODS`, `ML_READONLY_METHODS`, and `mlFacade`, the `ml` object the dialect sees |
 | `readonly-exec/print.ts` | the print boundary's helpers: `abridgeRow` (`ABRIDGE_OVER`), `PrintSwap`, `describeSwaps` and the JSONPath that names a substitution |
 | `readonly-exec/evaluator.ts` | the `Evaluator` (scope, reads, calls, writes, ownership, iteration guard, `printable`) and its two drivers, `runAsync` and `runSync` |
@@ -54,6 +53,8 @@ Good for:
   dialect BEFORE any call goes to the approval gate and then runs isolated (`script-isolated`), never to the page's world; one that does
   so AFTER a call has started is stopped with a final result and not run again ("ml.sh in the worker's survey", below). Tests: `tests/readonly-sh.test.mjs`, `tests/ml-sh-survey.test.mjs`.
 - Reading a detached task's output so far: `ml.tasks.tail(id, { lines? })`, in the WORKER's survey only ("ml.tasks.tail in a survey", below).
+- Reading and changing the run's kept values: `ml.vars.get`, `keys`, `set` and `delete`, in the WORKER's survey only, with every change held
+  back until the script has ended for good ("ml.vars in a survey", below).
 - Walking a nested structure recursively, to a bounded depth.
 
 Not for, and falls back to approval: anything with an effect (a click, typing, a fetch of a new URL, changing the
@@ -87,8 +88,8 @@ A script goes through three passes, each of which can refuse it.
 
 Models write `@tool:abc1234` inline as though it were JavaScript, because that is how a captured output is named
 everywhere else they see it. It is not JavaScript, so the macro reads the script with acorn given one addition (a
-pointer in code is one name) and rewrites each before anything else reads the text. The dialect's own tokenizer,
-parser and whitelist do not know pointers: one the macro leaves as written is refused there ("not in the dialect").
+pointer in code is one name) and rewrites each before anything else reads the text. The dialect's own reader does not
+know pointers: one the macro leaves as written is not JavaScript there, so the script asks.
 How the script is parsed, and what happens to one acorn refuses: [pointers.md](pointers.md), "The pointer macro's
 parser".
 
@@ -99,7 +100,7 @@ parser".
 - The expansion is a fixed template naming one method. Nothing in a payload chooses what gets called.
 
 `dereference` is in the dialect's read-only `ml`, so a pointer read is free. That is the reason the macro runs
-before the dialect: without it, `@tool:abc` is a tokenizer error and the survey falls to approval, while the same read
+before the dialect: without it, `@tool:abc` is a syntax error and the survey falls to approval, while the same read
 spelled `ml.dereference("@tool:abc")` is free. The macro would be teaching the model the expensive spelling.
 
 In a run the worker built, `execSource` (`src/sw/exec-source.ts`) runs the macro and then reads an unquoted JSX template
@@ -116,16 +117,53 @@ runs before any tool call, so both call sites bind it themselves with `withRunDe
 read in a survey threw and went to the approval gate, on both paths, while the dialect's own tests (which stub `ml`)
 passed.
 
-### 2. Tokenizer and parser
+### 2. The reader (`readonly-exec/read-script.ts`)
 
-`tokenize` (`readonly-exec/tokenizer.ts`) and the `Parser` class (`readonly-exec/parser.ts`). The grammar is the
-first whitelist: a shape the parser does not know throws `NotInDialect`, so the parser can be deliberately incomplete
-and stay safe.
+**A script the dialect cannot read as JavaScript reads it asks first.** acorn reads the source as JavaScript, and
+`CONVERT`, a table keyed by acorn's node kinds, turns its tree into the nodes the evaluator walks. The table is the first
+whitelist: a kind it does not list throws `NotInDialect`, and so does a text acorn refuses, so the table can be
+incomplete and stay safe. Where a string, a comment, a regex or a statement ends is acorn's answer, never ours.
 
-- Tokens: numbers (no exponent or hex), strings, template literals (each `${…}` is re-tokenized and parsed as an
-  expression and must consume fully), regex literals (told from division by the previous token), identifiers,
-  punctuators. Comments are skipped.
-- Expressions, by precedence climbing (the `BP` table): literals, identifiers, member access (`.x`, `?.x`, `[e]`,
+- acorn runs with the pointer macro's options (`EXEC_PARSE`), no loose mode, at one exact version.
+  `tests/readonly-reader.test.mjs` lists every node kind the installed acorn can make as converted, a part of one that is,
+  or refused, so a version that brings a new kind fails there until someone decides.
+- V8 is the judge, not acorn: the same file runs hand-written shapes and generated scripts, respaced at their token
+  borders with line breaks and comments, in both, and a different answer without a refusal fails. A change here, and a
+  new acorn version, reruns it.
+- The parser is `ScriptParser` (`pointer-macro.ts`), the one the macro reads the same script with: acorn with two places
+  corrected where it takes a dividing `/` for a regex ([pointers.md](pointers.md), "The pointer macro's parser"). They
+  share it so that one script has one reading: the text the macro took for code is the text the dialect runs. It adds no
+  syntax. Only the macro's own extension of it reads a pointer as a name, so one left as written is refused here.
+- An HTML-like comment (`<!--`, `-->`) is refused.
+- Literals have the value JavaScript gives them. Legacy octal (`"\1"`, `010`) and a BigInt are refused.
+- **A string in a script or a policy is read as JavaScript reads it, or the script asks and the policy is broken.**
+- A name read in the block that declares it further down (`let v = 0; { const w = v; let v = 2 }`) is refused. In a
+  nested function it is refused when an outer name of that spelling exists: the script's by the reader, the
+  environment's or an earlier exec's by the evaluator, when the read is reached. Two arrows may name each other.
+- A `var` is read directly in a function's body or the script's. In a block, a branch or a loop it is refused, and
+  `using` is refused everywhere.
+- `arguments` is refused wherever it is read.
+- `new X` builds the builtin X, so it is refused where the script or an earlier exec declares a name X.
+- Known difference: a member read of `null` or `undefined` (`const a = null; return a.b`) is `undefined` in a survey,
+  where JavaScript throws. A policy is strict: it breaks.
+- A refusal of a text that is not JavaScript quotes at most one character of it, and gives the line.
+- `readPolicy` also reads zero or more `const` declarations followed by exactly one function declaration, the last
+  statement, as a policy whose function that is. Any other source, and every script, is read as JavaScript reads it: a
+  function declaration there is refused.
+
+What each statement JavaScript ends at a line break, and each statement keyword the dialect lacks, gets:
+
+| Written | Read as |
+| --- | --- |
+| `return` and a line break | `return` of `undefined`, as in JavaScript |
+| `a` and a line break, then `++b` or `--b` | two statements, as in JavaScript |
+| `break`, `continue`, with or without a line break after | one statement that asks when it is reached |
+| `throw <expression>` | one statement that asks when it is reached; its expression is never evaluated |
+| `throw` and a line break | refused, a syntax error in JavaScript |
+| `do … while (…)` without a `;` | as in JavaScript |
+| `switch`, `with`, `debugger`, `class`, `function*`, `yield`, a label (`break` with one too) | refused before anything runs |
+
+- Expressions: literals, identifiers, member access (`.x`, `?.x`, `[e]`,
   `?.[e]`), calls (`f(a)`, `?.(a)`, spread arguments), arrows and function expressions, array and object literals
   (with spread and shorthand; a key is a name, a string or a decimal number, which becomes the string JS makes of it,
   `{ 1.50: x }` is `{ "1.5": x }`; a `__proto__` key is refused in every spelling, since it would set the new object's
@@ -133,16 +171,17 @@ and stay safe.
   `**` (tighter than `*`, right-associative; an unparenthesised unary operand on its left — `-2 ** 2`, `await x ** 2`
   — is refused, as JavaScript refuses it; a BigInt operand is refused because its cost grows with the exponent inside
   one operation), `&& || ??`, the ternary, `await`, assignment (`=` and `+= -= *= /= %=`) and `++`/`--`, prefix or
-  postfix, whose target is either a member of a container the script built or a bare name the script declared.
+  postfix, whose target is either a member of a container the script built or a bare name the script declared. A compound
+  assignment runs in JavaScript's order: the object and the key once, then the old value, then the right side, then the write.
 - Statements: `const`/`let`/`var` with one declarator (or a shorthand array or object destructuring pattern),
   `if`/`else`, `for (const x of …)` (the loop variable a name or the same shorthand pattern, `for (const [k, v] of
   Object.entries(o))`, bound per iteration through `bindPattern` like a `const`), `try`/`catch`/`finally`, `return`, blocks, expression statements. The value of
   a program is its last expression statement or its `return`.
-- `while (test) body` and `do body while (test)` (ruling 104, "Halting"), in the EXEC realm only: a policy that contains one is refused when it is parsed (`policy-realm.ts`), and so will be `break`, `continue` and the classic `for` when they join. Every turn spends steps like any node, so the step budget bounds them; the one refusal made at parse time is a loop that cannot end (`while (true) {}`, below). `return` is the only way out of a loop: `break`, `continue`, labels, `throw` and `switch` are not in the dialect, so a loop using one is refused as it always was (`tests/readonly-while.test.mjs` pins it).
+- `while (test) body` and `do body while (test)` (ruling 104, "Halting"), in the EXEC realm only: a policy that contains one is refused when it is parsed (`policy-realm.ts`), and so will be `break`, `continue` and the classic `for` when they join. Every turn spends steps like any node, so the step budget bounds them; the one refusal made at parse time is a loop that cannot end (`while (true) {}`, below). `return` is the only way out of a loop: a loop that reaches a `break`, `continue` or `throw` asks (`tests/readonly-while.test.mjs` pins it).
 - Deliberately absent: C-style `for(;;)`, `for…in` (a prototype-chain read), the short-circuiting
   compound forms `||= &&= ??=` (whether the write happens at all depends on the value, and a form whose effect you
   have to evaluate the operand to predict is the wrong one for a dialect that exists to be predictable), classes,
-  generators, getters, labels, `break`, `continue`, `throw`, `switch`, `this`, `delete`.
+  generators, getters, labels, `break`, `continue`, `throw`, `switch`, `this`, `delete` of anything but a name an earlier exec left.
 
 #### Assignment to a bare name
 
@@ -381,7 +420,7 @@ reset it, and the run ends when it is spent (ruling 104). It needs no restrictio
   mutator or a property write on a held collection is `Denied`, so a `while` inside such a loop cannot grow it either.
 - Calls nest at most `MAX_CALL_DEPTH` (256) deep. Recursion with two self-calls is a tree of 2^256 calls, so depth is no
   bound on cost: the step budget is.
-- **A loop that cannot end is stopped before it runs** (`loopWithoutExit`, `parser.ts`), as a `ResourceStop` of kind
+- **A loop that cannot end is stopped before it runs** (`loopWithoutExit`, `read-script.ts`), as a `ResourceStop` of kind
   `loop` with one line of reason, an error and not a card, so nothing has to be rolled back (its text starts "Not run", the one stop that did not run anything). A loop is that when its test is CONSTANT-TRUE and its body has no
   exit. Constant-true is the whole definition: a literal that is truthy (`true`, a non-zero number, a non-empty string)
   or `!` of a falsy literal (`false`, `0`, `""`, `null`, `undefined`). Nothing cleverer is recognised (`-1`, `!!1`,
@@ -446,7 +485,7 @@ rates were set (2026-12-27): `notebooks/readonly/op-cost.ipynb`.
 | Limit | Value | What it stops |
 | --- | --- | --- |
 | `STEP_BUDGET` | 3,000,000 steps | Every node evaluated and every element iterated costs one. About a second of main thread when a script's own code exhausts it (measured at 3.2M steps/s), and under ten for host calls (above); a filter-and-map survey over 20,000 table rows uses 207k. Deterministic. |
-| `MAX_COLLECTION` | 1,000,000 | The largest array, `Set` or `Map` one step may produce, checked before `Array(n)`, `new Array(n)` and `Array.from({ length })` run and after every host call. |
+| `MAX_COLLECTION` | 1,000,000 | The largest array, `Set` or `Map` one step may produce, checked before `Array(n)`, `new Array(n)` and `Array.from({ length })` run and after every host call. One value may be larger: what `ml.vars.get` reads, a list inside it included. It is bounded by the 8 MiB of JSON one stored value may have (about 4 million elements) and charged by that size. |
 | `MAX_STRING` | 10,000,000 chars | The longest string one step may produce: checked before `repeat`, `padStart`, `padEnd` and `join` (on a String object too: `new String(…)` and `ml.dereference`'s text are not primitives), and after `+`, templates and host calls. |
 | `riskyRegex` | pattern check | A repeated group that contains a quantifier or an alternation (`(a+)+`, `(\w+\s?)*`, `(a\|a)+`) can backtrack exponentially inside one host call, where no budget reaches. An EXACT count (`{3}`, `{3,3}`) is not a quantifier inside the group: it repeats a fixed-width piece and opens no choice, so `(\d{3})+` (thousands separators) passes; an exact count OF a group with a choice in it multiplies the choices (`(a+){20}`, `(a\|ab){30}`) and is refused, and `{0,1}` is `?` and counts as one (it passed before 2026-10-24). The Python dialect's port (`risky_regex`, the fork's `Lib/restricted.py`) is a second implementation of the same rule, held to the same verdicts by the regex corpus in `tests/fixtures/dialect-vectors/halting.json` (each entry: pattern, flags, dialect, verdict, reason), which `tests/regex-cost.test.mjs` reads here and the fork's `Lib/test/test_restricted.py` reads there ([`PYTHON_DIALECT.md`](../spec/PYTHON_DIALECT.md), "one DEFINITION and one CORPUS"); a new shape gets an entry there, not a test of its own. The Python side also walks `re`'s own parse tree, for spellings only Python has (`{,n}`, verbose mode, conditional groups). Refused before it runs, for regex literals, `new RegExp`, string patterns given to `match`, `matchAll` and `search` (a String object's too), every RegExp a host call is handed as receiver or argument whoever built it (on the page realm a page value's property can be one), every pattern `ml.pipe`'s `grep`/`sed` stages are about to compile, and every `ml.jsonPath` `match()`/`search()` pattern. A pattern handed to `match`, `matchAll` or `search` that is neither a string nor a RegExp is refused: the host coerces it with its `toString`, and `s.match(["(a+)+$"])` or a `{ toString }` arrow ran an exponential pattern no check had read. |
 | `REGEX_UNITS_PER_STEP` | 512 units | POLYNOMIAL backtracking needs only one quantifier: `/a+b/` on 100,000 `a`s took 3.7 s in one host call, a million minutes. So every search is priced before it runs, on its INPUT (`regex-cost.ts`): from one start, a sequence multiplies the ways each item can end into the work of what follows it, an alternation adds its branches, a lookaround is one way, and a quantifier can stop at as many counts as the LONGEST RUN of its unit in this input allows (one linear scan per unit, charged at the scan rate before it runs); a backreference compares at most the widest capture; starts are every position, or those where an unquantified first atom matches, or one (one per line with `m`) after a leading `^`. On prose `\w+` runs a word and the search is linear; on a run of a million `a`, `a+b` is quadratic and over the budget. Charged for `match`, `matchAll` (the whole iteration, when called), `search`, `replace`, `replaceAll` and `split` handed a RegExp or compiling a pattern, a RegExp's `test` and `exec`, each `ml.pipe` `grep`/`sed` stage over its lines, and each `ml.jsonPath` `match()`/`search()` test over its value; over what is left of the budget, the survey goes to the person. A counted repeat (`{m,n}`) is weighted three times, for V8's counter. Calibrated in `notebooks/readonly/regex-cost.ipynb` (worst-case shapes, counted repeats at 2 million characters, ordinary surveys, 133 random patterns): the slowest is 0.44 ns a unit, so 713 units a step would still hold a budget to about a second; 512 leaves 1.39x. Before it, `/a+b/` on 300,000 `a` ran 31 s in one survey; now it is refused in a millisecond. The exact-count shapes the 2026-10-24 loosening admits (`(\d{3})+`, `(\d{3}){k}`) are priced on the same bound and the charges are pinned in `tests/redteam-dialect-widenings.test.mjs`: `(\d{3})+` over 100,000 non-matching characters is 2,735 units (linear in the input), `(\d{3})+b` over 100,000 digits is 273M (over the budget; V8 4.0 s for one `.test()`). It also catches what `riskyRegex` cannot see: a large bounded count (`a{1,60000}b`), a chain of optionals (thirty `a?`, 2^30 paths on 30 characters), and two quantifiers over one run (`a*a*b`, cubic). A pipe or a `jsonPath` outside the dialect, which has no budget (a run's own `dereference`), is refused over `UNCHARGED_SEARCH_STEPS`, one budget's worth; a Python cell's `dereference` over the wire charges the cell's one budget instead, its pipe stages, an unpiped read of a stored text and the call's arguments alike ([`ML_WIRE.md`](../spec/ML_WIRE.md), "One budget a cell"). The Python dialect prices `re.search`/`re.findall` the same way: `regex_work` in the fork's `Lib/restricted.py`, the same bound walked over `re`'s own parse tree, charged to the cell's one budget by `_restricted.charge` after the shape checks and before the search (scans first; `re.compile` has no input and costs nothing). Its constants are measured for sre in Pyodide (`notebooks/python-dialect/regex-cost.ipynb`), not copied from V8: 8 units a step (the slowest search 6.29 ns a unit against the fastest step's 73.4 ns, 1.46x), and 64 units for each match a `findall` can return (sre's restart and result per match, at most 191 ns net in the bench). Both bounds are held to the same growth orders by `tests/fixtures/dialect-vectors/regex-cost.json`. |
@@ -455,8 +494,8 @@ rates were set (2026-12-27): `notebooks/readonly/op-cost.ipynb`.
 | `HOST_CHARS_PER_STEP`, `HOST_SCAN_CHARS_PER_STEP` | 64 / 256 chars | A step is a fair unit only if no step does unbounded work, and `s.toLowerCase()` on a 10-million-character string is one step of milliseconds: a loop of them ran for hours inside the budget. A string method that BUILDS (case mapping, `split`, `replace`, `match`, `pad*`, `concat`) is charged its receiver and string arguments at 64 a step; one that only SCANS, hashes or compares (`includes`, `indexOf`, `search`, `localeCompare`, `normalize`, `trim`) at 256, each measured per family (Node 22: `split` 88 a step, `toUpperCase` 133, `includes` 673). The scan rate also charges every place a long string is consumed without a call: a Set or Map key (`has`, `get`, `set`, `add`, `delete`), a computed property key, an operand of any operator but `+` (`==`, `<`, `-`, unary `-`/`+`; `===` only between equal lengths). `s + i` is O(1) to build (a rope) and is not charged; what flattens it is. |
 | `FIXED_SLICE_FREE_CHARS` | 16,384 chars | A fixed-slice read (`charAt`, `charCodeAt`, `at`, `slice`, `substring`, `startsWith`, `endsWith`) is O(1) on a flat string and free on one this long or shorter. On a longer one it may flatten a rope first (`(s + i).charCodeAt(5)` on 8M characters, 0.17 ms a read), which the script cannot tell from a flat string, so it pays the scan rate on its receiver: an indexed loop over a longer text costs its length per read. |
 | `HOST_SCAN_ELEMENTS_PER_STEP`, `HOST_COPY_ELEMENTS_PER_STEP` | 256 / 128 elements | The same for arrays. `indexOf`, `includes`, `lastIndexOf` are charged the receiver's length at 256 a step (measured 495 over strings); `reverse`, `fill`, `shift`, `unshift`, `splice`, every NEW array a host call returns (`slice`, `concat`, `split`, `map`, `ml.range`), the Array a DOM collection is copied into (`querySelectorAll`, `getElementsBy*`, `.children`; charged before the copy, which once came after the new-array charge and cost one step on any page), a destructured string, `Set` or `Map`, and a ONE-LEVEL read of an argument at 128 (measured `concat` 262 to 390), except where the next row says otherwise. `Array(n)` and `new Array(n)` are charged n, and a rest pattern (`[a, ...b]`) what it copies. A one-level reader is `Object.keys`/`values`/`entries`/`assign`, `Array.from`/`of`, `concat`, `Promise.all`/`allSettled`, and `new Set`/`Map`/`WeakSet`/`WeakMap`/`Array`/`Object`: each reads its argument's top level and coerces nothing found there, so a shared-part array inside costs nothing until something expands it, where it is walked; it is charged that top level, and the strings at that level (which a Set hashes). `Object.fromEntries` is not one: it coerces every key, and is walked. A Map, Set or Array ITERATOR a host call returns is materialised into an array, charged, since a walk cannot see through an iterator. |
-| `HOST_HASH_ELEMENTS_PER_STEP`, `HOST_NAMED_ELEMENTS_PER_STEP` | 32 / 8 elements | One-level reads that do more for each element than copy it. Hashed into a collection, or read out of a Map as pairs (`new Set(x)`, `new Map(x)`, `Array.from(map)`), or a cell of a table that `copy`, `records`, `select` or `col` builds anew (a row that takes no cell counts as one): 32. A table's `head` shares its rows and pays the copy rate. Read by NAME, or given an object each (`Object.keys` and `values` of an object, `Object.entries`, `entries()` of an array, Set or Map, `Promise.all`, `Promise.allSettled`): 8; `Object.assign` reads and writes, so 4. Priced as copies until 2026-12-27, when a whole budget of `Object.assign` over 100,000 string keys took minutes. A string one of these takes apart counts a character an element. |
-| `MAX_EXPANDED`, `EXPANDED_PARTS_PER_STEP`, `MAX_EXPANDED_CHARS` | 5,000,000 parts, 16 a step; 100,000,000 chars | An array that SHARES its parts expands to far more than it holds: forty lines of `d = [d, d]` are 2^40 leaves, and `String(d)` at depth 24 took 3 s in one host call, doubling per level. So whatever is about to expand a value walks it first, counting a part (and a string's characters) each time a walk would visit it, charges it, and refuses it past either cap: the arguments of a host call that may coerce or walk them (every call but a store, `push`, `set`, `add`, an array's identity comparison, a one-level reader, a printed string (charged at `HOST_PRINT_CHARS_PER_STEP`), and the two `ml` members that read their arguments as data and charge their own work, `pipe` and `jsonPath`; every other `ml` member's arguments are walked, since `range` does `Number(a)`, `dereference` `String(ref)`, `schema` walks its value, and the answer facade's `add` does `String(x)`), the receiver of `join`, `toString`, a default `sort`, `flat` and `flatMap`, every coercion of an object (`+`, `<`, `-`, unary `-`/`+`, a template, a computed key, a callable root, a coercing constructor), what a script arrow RETURNS to a host call that coerces it (a `sort` comparator, a `replace`/`replaceAll` replacer, a `JSON.stringify` replacer), and the value the survey returns, which every caller serialises outside any budget. An object's members count twice in the charge, since each is read by its name. The walk enters arrays, plain objects, and a Map's keys and values or a Set's members; it reads an object's members as data, never running a getter, an array's elements directly (an index getter on a page array runs: a descriptor a read costs 35 ns an element against the walk's 20 a part, and the page leg runs the page's code anyway), and does not follow a cycle. A value carrying its own function-valued `toJSON` is refused when walked: `JSON.stringify` would call it, in the dialect or in the caller's serialisation of the result, and what it returns is never walked. |
+| `HOST_HASH_ELEMENTS_PER_STEP`, `HOST_NAMED_ELEMENTS_PER_STEP` | 32 / 8 elements | One-level reads that do more for each element than copy it. Hashed into a collection, or read out of a Map as pairs (`new Set(x)`, `new Map(x)`, `Array.from(map)`), or a cell of a table that `copy`, `records`, `select` or `col` builds anew (a row that takes no cell counts as one): 32. A table's `head` shares its rows and pays the copy rate. Read by NAME, or given an object each (`Object.keys`, `values` and `entries` of a value of any kind, counted by the names it has: a text's or a typed array's indexes, the names put on a Set or a Date; `entries()` of an array, Set or Map, `Promise.all`, `Promise.allSettled`, a Set built from a Map): 8; `Object.assign`, `values`, `entries` and `allSettled` do two such things for each, so 4. An object a call keeps whole (`Array.of(o)`) is one element. Priced as copies until 2026-12-27, when a whole budget of `Object.assign` over 100,000 string keys took minutes. A string one of these takes apart counts a character an element, and a String object counts like the string it holds. An array-like's `length` (`Array.from({ length: n })`) is judged as a number or text before the host builds anything; one that is an object is refused. |
+| `MAX_EXPANDED`, `EXPANDED_PARTS_PER_STEP`, `MAX_EXPANDED_CHARS` | 5,000,000 parts, 16 a step; 100,000,000 chars | An array that SHARES its parts expands to far more than it holds: forty lines of `d = [d, d]` are 2^40 leaves, and `String(d)` at depth 24 took 3 s in one host call, doubling per level. So whatever is about to expand a value walks it first, counting a part (and a string's characters) each time a walk would visit it, charges it, and refuses it past either cap: the arguments of a host call that may coerce or walk them (every call but a store, `push`, `set`, `add`, an array's identity comparison, a one-level reader, a printed string (charged at `HOST_PRINT_CHARS_PER_STEP`), and the two `ml` members that read their arguments as data and charge their own work, `pipe` and `jsonPath`; every other `ml` member's arguments are walked, since `range` does `Number(a)`, `dereference` `String(ref)`, `schema` walks its value, and the answer facade's `add` does `String(x)`), the receiver of `join`, `toString`, a default `sort`, `flat` and `flatMap`, every coercion of an object (`+`, `<`, `-`, unary `-`/`+`, a template, a computed key, a callable root, a coercing constructor), what a script arrow RETURNS to a host call that coerces it (a `sort` comparator, a `replace`/`replaceAll` replacer, a `JSON.stringify` replacer), and the value the survey returns, which every caller serialises outside any budget. An object's members count twice in the charge, since each is read by its name. The walk enters arrays, plain objects, and a Map's keys and values or a Set's members, and for a host call counts a typed array's elements (a RETURNED one's elements are a single part: it is serialised once, after the script has ended); it reads an object's members as data, never running a getter, an array's elements directly (an index getter on a page array runs: a descriptor a read costs 35 ns an element against the walk's 20 a part, and the page leg runs the page's code anyway), and does not follow a cycle. Where the value is about to be written as JSON (`JSON.stringify`, the console, the returned value), every kind of object is entered by its own names, a Number, Boolean or BigInt object is its primitive, the walk ends where `JSON.stringify` throws on a cycle, and an indentation is charged for each line at its depth. Text the walk could not count is charged once it is written: a number's digits, and what only the page's code can answer (a getter, a `toJSON` it inherits or carries on an object that is neither an array nor plain, or on a function). A value in which the walk met a cycle is written with a replacer that changes nothing, as the console and the returned value always are, so the work stays proportional to what was charged; where the script gives a replacer of its own the walk goes on past a cycle, since the replacer may leave it out. An array or a plain object carrying its own function-valued `toJSON` is refused when walked, since a script can write one there: `JSON.stringify` would call it, in the dialect or in the caller's serialisation of the result, and what it returns is never walked. |
 | `PIPE_CHARS_PER_STEP` | 64 chars | `ml.pipe` is one host call doing work proportional to its input, which the step count never sees: a pipe inside a `.map` would cost one step per call. So each stage is charged its input and its output at this rate. Calibrated on the slowest stage (`sort`, ~200M chars/s) so a budget spent on pipes is about a second, like everything else. |
 | `ml.jsonPath` | 1 step per node | One query is one host call whose work the step count never sees, and `$..[?@..x]` is quadratic in depth. Every node a descent visits, every member a selector or filter reads, every step of a `==` comparison and every key of a printed Normalized Path is charged to `STEP_BUDGET`. Each `match()`/`search()` pattern passes `riskyRegex` after translation from I-Regexp, and each test is priced on its value (`REGEX_UNITS_PER_STEP`); `match()` is anchored, so it starts once. Only a sanitized `{ paths }` is forwarded. Data is read as DATA: a getter (on a member or an array index), a `Map` or a DOM node is an error, not a walk, and a cycle under `..` is an error (`tests/readonly-jsonpath.test.mjs`). A RESULT whose matches nest inside each other is large: `$..*` returned bare over JSON of about 500,000 nodes at depth 10 expands past `MAX_EXPANDED` and the survey is refused when it returns or prints it; `.length` or a projection of the matches answers (a 5,000-item, 45,000-match query returns fine). |
 | `EMBED_SURVEY_CHARS`, `EMBED_SURVEY_CALLS`, `EMBED_CALL_INPUTS` | 500,000 chars, 32 calls; 512 strings a call | `ml.embed` is a round trip to the embedding server, whose time the step budget cannot see: the steps measure the interpreter, about a second, and charged in steps a survey could embed about five pages. So the server's work has caps of its own, per survey, checked before each call, and the interpreter's own work (the inputs scanned) is charged at `HOST_SCAN_CHARS_PER_STEP`. Measured in `notebooks/readonly/embed-cost.ipynb` (CPU placement, as the default config sends it): `embeddinggemma:300m` embeds about 23,000 characters a second, so the character cap is about 27 s of it, 250 pages of 2,000 characters; `qwen3-embedding:0.6b` is about four times slower, 87 s. The cap is in characters, not seconds, so the wall time scales with the model a person picked, and Stop halts the survey at its await. One call alone is 120 to 450 ms, mostly the round trip, which the call cap bounds; batching is the answer to it. `dot` and `rank` on an embedding are charged their dimensions (times the candidates, plus the sort) at `HOST_SCAN_ELEMENTS_PER_STEP`. |
@@ -684,7 +723,7 @@ Tests: the `stored table` block in `tests/readonly-exec.test.mjs`.
   a survey needing both the page and the run's pointers goes to the approval gate. Each decision is an execution-log
   record, subsystem `routing`: `readonly-worker` (`no-page-reads`, `out-of-dialect`, `world-isolated` for a
   survey whose exec would run isolated, by its `world` or the default world, or `script-isolated` for one whose
-  SCRIPT names `ml.current`, `ml.tasks`, `ml.dynamicTools` (function surface on) or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
+  SCRIPT names `ml.current`, `ml.tasks`, `ml.vars`, `ml.dynamicTools` (function surface on) or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
   neither ever goes to the page's leg) or
   `readonly-page` (`reads-page` or `refused-in-page`). The step's In is drawn in the worker too (`execIn`), so a survey the
   worker answers never sends its script to the page.
@@ -763,7 +802,9 @@ promise.
 - **`ml.fetch` is cache-only in both realms, each over its own cache.** In the worker a miss, or any mode the cache does
   not hold, raises `NeedsPage`: the page's cache (an approved exec's inline fetch) or its live document may answer it.
   On the page a miss is a refusal. Both caches hold frozen copies, so a survey that writes to a re-read result gets a
-  `TypeError` and the next re-read is unchanged.
+  `TypeError` and the next re-read is unchanged. `credentials` is read by the rule every fetch uses
+  (`src/fetch-credentials.ts`): `false`, `"omit"`, `null` or absent reads the cache, and any other value counts as the
+  person's own session, which no cache holds.
 - **`NeedsPage` subclasses `NotInDialect`**, so it inherits every refusal guarantee for free: `try/catch` re-raises it,
   the evaluator rolls back on it, and a caller that does not know the class reads it as a refusal and asks the human.
 - **On the page, `ml.current` refuses rather than reading `undefined`.** An absent member has always read as
@@ -861,6 +902,40 @@ the script never goes to the page's leg. The survey and the route read the name 
 
 Tests: `tests/ml-tasks-readonly.test.mjs`, `tests/ml-tasks-readonly-python.test.mjs`, and the read-only rows of `tests/ml-tasks-wire.test.mjs` and
 `tests/ml-tasks-isolated.test.mjs`.
+
+### ml.vars in a survey
+
+A `set` is an effect, and a script that leaves the dialect is run again from the top once the person approves it, or never. So a survey's
+`set` and `delete` go to a buffer in the worker (`VarsBuffer`, `sw-ml-vars.ts`), made for that one script (`surveyVars`, `sw-vars-door.ts`).
+
+- **Its own reads see the buffer first**, over what the run holds.
+- **Kept** in one transaction when the script has ended for good: it answered, it raised an error of its own, it ran out of steps, or it was
+  stopped after an `ml.sh` call (that result names what was kept). A commit that fails adds a line naming what was not kept.
+- **Dropped** when the script goes to the person or to the page, and when the turn is stopped, so an approved run starts from what the run
+  held before the first try. The dialect's rule that a failed attempt leaves nothing behind holds.
+- **One after another.** The calls are made in the order the script made them, awaited or not, and the end waits for the last.
+- **Admitted by identity** (`onVars`, `VARS_READONLY_METHODS`). The gate that lets a script write only into containers it built is skipped for
+  this one object; `set` and `delete` on anything else still meet it. A method taken off the facade is the inert `METHOD_REF`.
+- **What crosses** is a plain copy of the arguments (`plainCopy`, and `varToWire` for the value: no getter runs, and a function, a cycle or a
+  nesting past 64 levels is refused). What `get` and `keys` answer is a fresh copy, so the script may write to it. Errors are scrubbed and values faked
+  with the forms read at that call.
+- **Halting.** Each call costs `VARS_CALL_STEPS` before it is made, a value is charged as it is copied, parts it shares counted each time, and a
+  read is charged its stored size. A list it answers may be longer than `MAX_COLLECTION`; a step that builds a list that long from it stops. A `pipe` meets the limits `ml.pipe` has, a pattern that can backtrack for hours included.
+
+- **Python** admits `get`, `set`, `keys` and `delete` on the facade's class (`_ml_table_inside`, `python-runtime.ts`). They run lifted, so
+  `_var` (`ml-facade.ts`) takes each type EXACTLY (a subclass, whose methods would run outside the gate, is refused), and charges the cell's
+  budget as it copies. The buffer is bound to the cell's wire client (`sw-python.ts`), closed before `settleCellVars` keeps or drops it: kept
+  when the cell answered or raised, dropped when it left the dialect, was stopped, or the sandbox gave no result. What `get` answers is not a value the
+  cell owns, as for every `ml` read: copy it before writing to it (`[*rows, 2]`).
+
+- **Tables.** Python alone sets one, and only an exact `pandas.DataFrame` (`_ml_table_arrow`): each object cell, category and index value is
+  checked by exact type before Arrow sees it, so none of their methods runs lifted. The bytes go to the offscreen document beside the call,
+  never in it; it stores them for the run it is executing the cell for and names the row to the worker (`CellVars`, `cell-vars.ts`). In a
+  survey `get` answers the first 200 rows, and `col` and `records` read whole columns on request (`readStoredColumns`).
+- **A worker that restarts** loses a cell's buffer. The offscreen document kept what the cell changed, so the cell's next `ml.vars` call, or the
+  result fetched for the new worker, names what was not kept, unless the store says that cell's commit landed (`VarsStore.applied`).
+
+Tests: `tests/ml-vars-readonly.test.mjs`, `tests/ml-vars-readonly-python.test.mjs`, `tests/ml-vars-table.test.mjs`, `tests/ml-vars-offscreen.test.mjs`.
 
 ### ml.view.compile in the worker's survey
 
@@ -976,7 +1051,7 @@ of the dialect, asked six questions and described the design in four claims. The
 
 **The design, corrected.**
 
-- *"A Pratt parser and a custom evaluator; no `eval` on the read-only path."* Right: no string is ever compiled.
+- *"A parser and a custom evaluator; no `eval` on the read-only path."* Right: no string is ever compiled.
 - *"The evaluator runs in an isolated world."* Wrong. It runs in the service worker (`realm: "worker"`, tried first for a
   run the worker hosts) or in the page's MAIN world: a page-hosted run's loop lives there, and a worker-hosted survey that
   reads the page is posted there (`PAGE_TOOL_RUN`, `run-delegation.ts`). No survey runs in an isolated world. Isolated
@@ -1053,10 +1128,10 @@ row). Open: DOM query cost on the page realm (Known gaps).
 
 **5. Reads that run page code, or make the browser fetch.** On the page realm, yes, every one of the listed hooks runs the
 page's code: a getter, a `Proxy` trap, `valueOf`/`toString`/`Symbol.toPrimitive` in any coercion (the dialect checks no
-type before coercing, beyond the expansion walk), `toJSON` in `JSON.stringify` (a `toJSON` is also something a SCRIPT can
-write, in either realm, on an object or array it built: the expansion walk refuses a value carrying one, since what it
-returns would be serialised unwalked), `Symbol.iterator` in a spread or `for…of`
-over a page iterable, and a redefined prototype method, which is every built-in call. Accepted, as above: it is the page's
+type before coercing, beyond the expansion walk), `toJSON` in `JSON.stringify` (a `toJSON` is also something a SCRIPT
+can write, in either realm, on an object or array it built: the expansion walk refuses an array or a plain object
+carrying one, whoever wrote it, since what it returns would be serialised unwalked), `Symbol.iterator` in a spread or
+`for…of` over a page iterable, and a redefined prototype method, which is every built-in call. Accepted, as above: it is the page's
 world and the page leg holds nothing of the run's. `tests/readonly-soundness.test.mjs` pins that a getter runs and that
 the page realm has no `ml.current`. The worker realm reads only copies of data (`ml.current`, deep-copied; pointer values,
 strings and tables), and the expansion walk added here reads members as data, never running a getter. Network: none.
@@ -1132,7 +1207,7 @@ A survey takes part in the names that last across a run's execs (`docs/spec/ONE_
   survey that reads `u` asks. Data taken out of it (`{ ...ml.current.run }`, a mapped list) has a copy (`tests/current-kept-names.test.mjs`).
 - **A copy may be the page's word.** `checkCopy` rebuilds one field by field: only its eight node shapes, byte arrays by a fixed list of
   constructors, references inside the table, and no index or `length` as an extra field.
-- **`delete name`** parses with a bare name only; `delete o.k` and `delete rows[0]` are refused by the parser, whatever they are on. The
+- **`delete name`** parses with a bare name only; `delete o.k` and `delete rows[0]` are refused by the reader, whatever they are on. The
   evaluator accepts it only for a name the caller listed and nothing nearer declares. It removes a binding and touches no object, so a
   loop over the value goes on over the same elements.
 - **Failure.** What a survey leaves is read when it was ANSWERED: with a value, with the script's own error, or out of steps. A refused,

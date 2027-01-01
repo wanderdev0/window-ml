@@ -8,8 +8,7 @@ import fs from "node:fs";
 const { liftPolicy, CONSUMER_FIELDS } = await import("../src/readonly-exec/policy-lift.ts");
 const { renderPredicate, renderSentence, treeVerdict, evalTree } = await import("../src/readonly-exec/policy-tree.ts");
 const { evalPolicy } = await import("../src/readonly-exec.ts");
-const { tokenize } = await import("../src/readonly-exec/tokenizer.ts");
-const { Parser } = await import("../src/readonly-exec/parser.ts");
+const { readPolicy } = await import("../src/readonly-exec/read-script.ts");
 const { cells, asView } = await import("./fixtures/policy-tree-cells.mjs");
 const { NEEDS } = await import("./e2e/panel/policy-proposals.score.ts");
 
@@ -172,7 +171,7 @@ test("a policy written with a ternary judges every cell as its source does, thro
     // The lifter writes `a ? b : c` as `&&`/`||` would lift it, flattened (#2512), so the tree has one form and its
     // rendered predicate lifts back to it. No lifted corpus policy has a ternary today; any that gains one is judged here too.
     const hasCond = (n) => n && typeof n === "object" && (n.type === "Cond" || Object.values(n).some((v) => Array.isArray(v) ? v.some(hasCond) : hasCond(v)));
-    const fromCorpus = lifted.filter((e) => { try { return hasCond(new Parser(tokenize(e.src)).parseProgram()); } catch { return false; } }).map((e) => [e.consumer, e.src]);
+    const fromCorpus = lifted.filter((e) => { try { return hasCond(readPolicy(e.src)); } catch { return false; } }).map((e) => [e.consumer, e.src]);
     const written = [
         ["sh", '(c) => c.argv[0] === "git" ? c.cwd.inRoot && c.repoConfigRunsCode === false : c.argv[0] === "ls" && c.paths.every((p) => p.inRoot)'],
         ["sh", '(c) => c.argv[0] === "rg" && c.cwd.inRoot ? !c.effects.has("write") : false'],
@@ -182,7 +181,7 @@ test("a policy written with a ternary judges every cell as its source does, thro
     for (const [consumer, src] of [...fromCorpus, ...written]) {
         const { tree, why } = liftPolicy(src, consumer);
         assert.ok(tree, `${src}: ${why}`);
-        assert.ok(hasCond(new Parser(tokenize(src)).parseProgram()), `${src} is a ternary`);
+        assert.ok(hasCond(readPolicy(src)), `${src} is a ternary`);
         let n = 0;
         for (const f of cells(tree, consumer)) {
             for (const eff of ["allow", "deny"]) {

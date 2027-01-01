@@ -267,7 +267,7 @@ runtime answers a type or option it does not offer with `unsupported`.
 | `runtime.info`: what this runtime IS — its kind, contract version, capabilities and its own clock | view | | nothing |
 | `tabs.list`: windows in order (the focused one first), each window's tabs in strip order, with `index`, `groupId` and a `favicon` data URL the RUNTIME fetched (a client never loads a site's own icon URL); `groups` with names and colours where the runtime can name them | drive | `tabs` | nothing |
 | `tab.focus`: bring a tab and its window to the front; only a tab `tabs.list` would show | drive | `tabs` | nothing |
-| `tab.screenshot`: on demand, size-capped | screen | `screenshots` | `CAPTURE_TAB` |
+| `tab.screenshot`: on demand, size-capped; a tab not in front is taken through the debugger, or refused | screen | `screenshots` | `CAPTURE_TAB`, `workerShot` |
 | `page.highlight`: a selector, a canvas token, or clear | drive | `highlight` | `__mlHighlight` → `ML_HL_REMOTE` |
 | `side.call`: a utility-model call about a session | drive | `sideCalls` | `FETCH_LLM` with `extend: "utility"` |
 | `policy.files`: add a hiding rule for a session's files (`op: "add"`, `effect` `hide` or `show`, a path or glob `source`, `scope` `session` or `global`), or remove one by `id` (`op: "remove"`; removing a `hide` widens and answers `confirm` until sent with `confirm: true`). An add from a sender other than this browser is refused `invalid`, and nothing is stored, when its `source` holds, in any segment, a marker a masked name can be shown with: `[REDACTED` (bare or with a name), `[a GitHub token]`, `[server]`, `[price service]`, `[API key]` or `[model filter]`, whether or not that secret is set, so the answer tells a hub nothing about the configuration; the refusal's text names neither the source nor the marker. This browser's own page may still send one; it is stored and matches no file (a stated limit until remote unhide turns a shown name back into the stored one). A string the runtime never shows (a glob class such as `[0-9]*.csv`, a lowercase `[redacted:x]`) is stored as any source is. A rule stored before this refusal is kept; it matches no file, still lists, and either sender may remove it (ruling 131); POLICIES.md, "Hiding files" | approve | | nothing |
@@ -303,10 +303,14 @@ cannot be deduplicated by one, and a reducer that appends (a user message) would
 one; a short ring is then not reported `truncated`, since what the HUB kept is not what the RUNTIME still holds, and
 `session.backfill` answers that. No `from`: the client offers no paging.
 
-**A short ring keeps the session's START.** A reducer hangs every step on the session's first event and parks the
-rest until it arrives, so a ring without it shows nothing. The runtime re-publishes the start so the ring holds it
-(it arrives ahead of the tail, at a position below `from`, and a client drops by `pos` what a page repeats). A client
-facing a runtime that does not pages back on its own, a bounded number of times, until the start arrives.
+**A session is drawn from its START.** A reducer hangs every step on the session's first event and parks the rest until
+it arrives, so a stream that brings none shows nothing. A client whose subscription brought no start asks for that one
+event (`session.backfill { before: 1, limit: 1 }`) and puts it before what it holds, so the tail is drawn at once. A
+runtime does not put the start into the ring again; a client still drops by `pos` what a page repeats and keeps a start
+that no page has reached. Where the runtime's history does not reach the start, the client pages back on its own, a
+bounded number of times; when the history ends without one, the page says "This session's start was not recorded, so there
+is nothing to show." With the runtime unreachable and no start in the ring, the page says "Earlier events could not be
+loaded" with the reason and "Try again", which asks for the start as well.
 
 `more` says another page exists below this one. `truncated` says one does not and never will, which is a different
 sentence, and a client given an empty page without being told would wait for a page that is never coming. A kept
@@ -415,6 +419,10 @@ command because `session.send` would reach a page that no longer holds the sessi
   and both exports carry it. Its text is masked as every session row leaving the worker is; a workspace is named without
   its path. A note sent to other clients names no site. A line about one tab only is said on that tab and reaches no
   other client.
+- **`agent-spend` is a run's sub-call total, counted after its turn had ended or by a call that had detached.** It carries the whole total, never the
+  part that was added, so the same event twice changes nothing and an older one is ignored. Only the runtime writes it.
+  Like a note it creates no session and moves neither the row's status nor its last activity; a client draws no row for
+  it. A client that does not know the kind ignores it and shows the total its steps carry.
 - **What is kept and what is dropped** is `CHAT_PAGE.md` §Resuming — messages, config and captured outputs kept, so
   a `@tool:` pointer still resolves; live element references, the page's `state`, cached fetches, page-defined
   tools and approval grants dropped, and each named in `dropped`.
@@ -671,7 +679,18 @@ chosen.
 
 ### 1. A one-off screenshot
 
-`tab.screenshot` already covers a tab (scope `screen`, capability `screenshots`). Two additions:
+`tab.screenshot` already covers a tab (scope `screen`, capability `screenshots`). A tab in front in its window is
+captured from the window. A tab that is not in front is captured through Chrome's debugger, the way the agent's `look`
+captures its own tab, with window.ml's own panels covered in the picture. Chrome shows its debugging bar meanwhile,
+and the debugger is let go after the shot unless a run holds it. That way is refused with `conflict`, before any
+debugger command, when the debugger is off in Settings or its permission is not held. A page the debugger cannot
+attach to is refused with `conflict` too, and is not brought to the front. The sentences of these refusals are the
+device's to show. A tab window.ml cannot ask where its own panels are is refused. Both ways are refused with
+`forbidden` and privacy mode's sentence when privacy mode covers the tab, and when the tab's run was recorded at a
+covered page; a cover that begins during the capture gives no picture. The scope, the capability, `maxBytes` and the
+tabs a device can name are the same for both ways.
+
+Two additions:
 
 - **The result says what coordinates it is in**: the image's pixel size, the viewport's CSS size, `devicePixelRatio`,
   the scroll offset, and a `frame` id the runtime can recognise later (see input below).

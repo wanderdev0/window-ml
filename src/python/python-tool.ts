@@ -6,6 +6,7 @@ import { PYTHON } from "../tools/tool-details";
 import { outputCapPrecheck, resolveOutputCap } from "../contract/contract-pointers";
 import { UI_OUT_CAP } from "../contract/contract-chat";
 import { clipHeadTail, panelHead, ceilingNote } from "../agent/output-clip";
+import { cutTraceback } from "./py-traceback";
 import { type MlTool, type ToolResult } from "../contract/contract-agent";
 import { type RenderDescriptor, READER_MAX_TOKENS, VISION_NUM_CTX } from "../contract/contract-render";
 import { googleSheetCsvUrl, nonEmptyTables, clipOut, clipValue } from "../dom/dom";
@@ -214,7 +215,9 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     ({ content, renderIn, render: { type: "python-out", stdout, ...(capture ? { capture } : {}), seen, ...out }, ...(remoteMs ? { remoteMs } : {}) });
 
                 if (!r.ok) {
-                    const err = clipOut(r.error || "", PY_OUT_MAX, cut);
+                    // The model's copy leaves whole library frames out first (py-traceback.ts); the panel's is the whole text.
+                    const err = cutTraceback(r.error || "", (r as { errorPieces?: unknown }).errorPieces, PY_OUT_MAX, cut);
+                    const shown = clipHeadTail(r.error || "", UI_OUT_CAP, UI_OUT_CAP / 2, cut);
                     // Don't fight a hallucinated load pattern with docs alone — when the image was PRELOADED
                     // and the code errored trying to (re)load it (Image.open/open/requests/…), redirect to the
                     // preloaded var. Fires on the failure, so it covers every variant instead of enumerating them.
@@ -223,7 +226,7 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     const hint = r.inputImage && looksLikeReload
                         ? `\n\nHint: the tool ALREADY loaded the screenshot as \`img\`/\`img_np\` (the image parameter did it) — reference it directly; do not open or fetch it.`
                         : "";
-                    return done(`${tableNote}Python error: ${err}${hint}${stdoutClipped ? `\n\nstdout:\n${stdoutClipped}` : ""}`, { error: err });
+                    return done(`${tableNote}Python error: ${err}${hint}${stdoutClipped ? `\n\nstdout:\n${stdoutClipped}` : ""}`, { error: shown });
                 }
                 const v = r.value;
                 // HOW it is drawn is shared with the bench (py-render.ts); what the model is TOLD stays here.
@@ -325,8 +328,8 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 const out = await formatBody(r, verify);
                 // The worker's own lines about the cell, after every cut of the result: page tool answers it cut, then file edits.
                 // The tasks whose results the cell read come last (task-waits.ts `collectedLines`): nothing it printed follows them.
-                const { cutsLine, filesLine, collectedLine } = r as { cutsLine?: unknown; filesLine?: unknown; collectedLine?: unknown };
-                const line = [cutsLine, filesLine, collectedLine].filter((l) => typeof l === "string" && l).join("\n\n");
+                const { cutsLine, filesLine, varsLine, collectedLine } = r as { cutsLine?: unknown; filesLine?: unknown; varsLine?: unknown; collectedLine?: unknown };
+                const line = [cutsLine, filesLine, varsLine, collectedLine].filter((l) => typeof l === "string" && l).join("\n\n");
                 if (!line) return out;
                 return typeof out === "string" ? `${out}\n\n${line}` : { ...out, content: `${out.content}\n\n${line}` };
             };

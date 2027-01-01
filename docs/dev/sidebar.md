@@ -81,9 +81,13 @@ everything the shell paints (every element in its shadow roots, padded by its bo
 running animation takes them; the hover highlight as a band round the element that follows its outline offset, never
 the element; any extension frame the page embedded). The shell WATCHES from a "begin" to an "end" round the capture: a
 read on every frame and one after every write to its hosts and roots (a MutationObserver runs before the next paint, so
-a move the page undoes between frames is still seen), and the begin answers only after two painted frames, so the
-screen holds nothing painted before the watch. The worker paints every place seen opaque grey (`sw/shot-mask.ts`). Why
-not hide: an inline hide is page-owned DOM, so a stylesheet overrides it, a MutationObserver times every shot, and a page
+a move the page undoes between frames is still seen), and the begin says whether two frames were painted under it. A
+begin with none (`unpainted`: a hidden document, answered at once, or a page that painted none in time) covers only the
+debugger's capture, which draws a frame of its own; the own-tab capture takes the screen, so it needs a begin after two
+painted frames, asked again under a new id, or the shot is refused. A screenshot taken through the debugger is asked for
+again while the browser has not answered (`SHOT_ASK_AGAIN_MS`, at most `SHOT_ASKS_MAX` asks, `sw-cdp.ts`); the watch ends
+once the answer that is used has come, or the shot has ended, so it covers the frame of a later ask too. The worker paints every place seen opaque grey
+(`sw/shot-mask.ts`). Why not hide: an inline hide is page-owned DOM, so a stylesheet overrides it, a MutationObserver times every shot, and a page
 that blocks its main thread holds the ack.
 
 **Keeping the extension out of a click (SITE_PRESENCE gap 8).** The act judge hit-tests a point with our hosts hidden
@@ -250,8 +254,19 @@ Whose key it is, is decided by what has the focus on the card (`card/card-keys.t
 - A text box keeps Enter and Space as typing.
 - A button, a link or another control is pressed by the browser, and the card adds nothing. A held Enter presses it once.
 - With neither focused, a scrolling region included, Enter accepts and Space does nothing.
+- A card that takes the focus answers a key only after the person has acted in it (`card/card-acted.ts`): a pointer pressed
+  in the card, Tab pressed in it, or the command shortcut. No other key counts. It is forgotten when the card loses the
+  focus and at each new approval. This holds for Enter, for ⌘/Ctrl+K and for a key on a focused answer button.
+- A card does not take the focus from a field the person is typing in (`person-field.ts`, asked by the shell). A field is
+  theirs once a key, a press or typed text of theirs came while it had the focus; a frame, and anything that cannot be told
+  from a field, counts as one. What the worker types or clicks counts neither there nor as acting in the card.
+- The command shortcut (Alt+Space unless rebound) goes to an approval that waits on the card, answers nothing, and opens
+  the command bar only when pressed again or when none waits. The card's header names the shortcut, and a screen
+  reader is told it.
+- The shared hold (`transcript/answer-hold.ts`) covers the card's buttons and every key here, Escape included.
+- A key's hint is drawn on its button only while the key works.
 - Accepting and keeping each take a new press: a key held down from one card does not answer the next.
-- Escape denies and ⌘/Ctrl+K keeps, wherever the focus is. While the note field is open none of these apply.
+- Escape denies and ⌘/Ctrl+K keeps, wherever in the card the focus is. While the note field is open none of these apply.
 
 ## Mermaid diagrams in model text
 
@@ -264,7 +279,8 @@ The Markdown export keeps the source. Code: `src/mermaid/`.
   `sandbox="allow-scripts"` everywhere: an opaque origin with no extension APIs and no access to the page. It answers
   with SVG text (`securityLevel: "strict"`, `htmlLabels: false`, so no `foreignObject`), which the page shows as an
   `<img>`, where nothing in it can run. `mermaid-frame.js` is ~5 MB and loads only with the first diagram.
-- **A cache, not a component** (`mermaid-block.ts`). A reply's HTML is replaced wholesale on every streamed token, so
+- **A cache, not a component** (`mermaid-block.ts`). A streaming reply replaces the blocks whose HTML changed (`drawBlocks`,
+  streaming-md.tsx) and every other surface its whole HTML, so a diagram put into one rendering can be gone at the next:
   `markdown()` asks the cache as it builds: a fence drawn before comes out as its `<img>`, one never drawn comes out
   PENDING, and `installMermaid` (one `MutationObserver` per document) draws pending ones and upgrades them in place.
 - **The states.** A fence still open is code: `closeStreaming` closes it as `mermaid_open`, which `markdown()` treats
@@ -328,7 +344,8 @@ rows `POLICIES` `{ op: "session", hash }` answers (docs/spec/POLICIES.md, "The e
 `services().sessionPolicies(key)`, never `chrome.*`; `null`, and no such service, mean unknown. `src/sidebar/session-policies.ts` is the
 extension pages' side. The worker's empty `POLICIES_CHANGED` arrives in each extension frame over `runtime.onMessage`, the DevTools
 panel's included, so `panel.ts` relays nothing for it. Link to one policy with `openSessionPolicy(key, id)`, never by setting the
-signals. Removing a policy is not built: the row says whether a removal widens, and the worker refuses a widening one without `confirm`.
+signals. A view that names a policy draws `PolicyName` (policy-name.tsx), which asks `services().policyOpener` where the click
+goes on its surface (docs/dev/policies.md, "One policy"). Removing a policy is not built: the row says whether a removal widens, and the worker refuses a widening one without `confirm`.
 
 ## Traps
 
@@ -380,6 +397,19 @@ signals. Removing a policy is not built: the row says whether a removal widens, 
   in a layout effect of the commit that adds the items, never from a timer. On the chat page the window drains
   before the store is asked for older pages (`onWindowDrained`), so two holders never restore the position at once.
   The measurements, and why `content-visibility: auto` is NOT shipped: `docs/dev/chat-page.md`, "A long transcript".
+- **The follow and a press** (`app.tsx`, `press-hold.ts`; the panel and the overlay only). The view follows its bottom
+  while `atBottom`, and holds still while a pointer is down in it, pinning again once the click has been dispatched: a
+  line arriving between press and release moved what was pressed, and the click went to nothing. The chat page's own
+  follow (`pin-glide.ts`) has no such hold.
+- **The toast** (`toast.tsx`, `leaving-note.ts`): `showToast(text)` puts a plain note, the chat page's `.chat-notice`, at the foot of the view,
+  for a click that did not happen (today: a file that cannot be opened, `askFileOpen`, from an edits row and from a
+  reply's link alike). `ToastSlot` is a row of NO HEIGHT just above the composer (`app.tsx`: the panel and the
+  overlay) and the card stands on it, so nothing moves and the composer is never under it. It covers no part of a
+  waiting approval card (`clearOfApprovals`): it is raised above the card (for a card inside a step, above the whole
+  step, its code included), and with no room there it stands at the
+  top edge of the transcript, clear of the buttons. One at a time. It leaves after `TOAST_MS` through
+  `useLeavingNote`, the same clock and collapse as the files panel's saved note. The chat page has no slot: its own
+  files panel answers these clicks, so nothing is refused there.
 - **The prompt pin** (`prompt-pin.tsx`, the panel and the overlay only; `app.tsx` mounts it first in `.view`): the
   message the transcript is answering, as a zero-height sticky row once it has scrolled out. It names the message ABOVE
   where you read, not the newest, and that message may be held back by the window, so the ORDER comes from the

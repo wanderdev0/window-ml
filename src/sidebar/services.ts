@@ -140,6 +140,9 @@ export interface SidebarServices {
      * The panel says yes: its own stream IS the runtime's. Read during render, like `canContinue`.
      */
     stillLive(session: string): boolean;
+    /** Does the runtime report a running background task for this session? A turn ends while a cell it detached goes on, so
+     *  {@link stillLive} says no while that cell's question still waits. ABSENT where `stillLive` is always yes (the panel). */
+    tasksRun?(session: string): boolean;
     /** May this device answer this session's approvals? `{ runtime }`, its name (outside text), where it holds no grant to:
      *  the cards then keep what was asked and say so in place of their answers (answer-scope.tsx). ABSENT on the runtime's
      *  own surfaces (the panel, the overlay, the HUD): the answers are drawn. Read during render, like `stillLive`. */
@@ -184,10 +187,16 @@ export interface SidebarServices {
      *  panel's own view, or on the HUD card the chat page at that view. Null or absent where this surface can open
      *  neither, and then such a link renders as its label. */
     openAddress?: ((route: import("../link-address").PanelRoute) => void) | null;
+    /** How this surface shows ONE policy, for a session's transcript or card that names it (policy-name.tsx): where a
+     *  click leads (the session's Access tab, or Settings), and the click, by the policy's id. Null where this surface
+     *  cannot show that session's policies, and the name is then plain text. Absent is the same. */
+    policyOpener?: ((session: string) => { where: "access" | "settings"; open(id: string): void } | null) | null;
     /** Open the chat page at a file of a session, by the session's hash and the path under `/files/`: the person's
      *  Cmd or Ctrl-click on an edits row's file name, in the DevTools panel or the overlay sidebar. Absent where the
-     *  surface cannot open it, and on the chat page itself, whose own files panel answers (file-goto.ts). */
-    openChatAtFile?: ((hash: string, path: string) => void) | null;
+     *  surface cannot open it, and on the chat page itself, whose own files panel answers (file-goto.ts).
+     *  Answers `ok` false when it did not open, which is said where the click was made; one that answers nothing says
+     *  nothing. */
+    openChatAtFile?: ((hash: string, path: string) => Promise<import("./transcript/file-goto").FileOpenResult> | void) | null;
     /** The background tasks of {@link SidebarServices.tasksRuntime}, every session's, as the worker's task table answers
      *  (docs/spec/CHAT_PAGE.md, "Background tasks"). Absent where nothing reaches a task table: the list then says the
      *  runtime does not report tasks, and nothing polls. */

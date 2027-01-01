@@ -45,7 +45,9 @@ export interface HostReadings {
     tasks?: { runtime: RuntimeId; list: NonNullable<SidebarServices["tasks"]>; cancel: NonNullable<SidebarServices["cancelTask"]>; tail?: NonNullable<SidebarServices["taskTail"]> };
     /** One of THIS browser's sessions' policies by bare hash, and the signal that any changed: the extension's own chat
      *  page only. A session on another runtime, and every other build, has none: the Access tab says it is not known. */
-    policies?: { read: (hash: string) => ReturnType<NonNullable<SidebarServices["sessionPolicies"]>>; onChange: NonNullable<SidebarServices["onPoliciesChanged"]> };
+    policies?: { read: (hash: string) => ReturnType<NonNullable<SidebarServices["sessionPolicies"]>>; onChange: NonNullable<SidebarServices["onPoliciesChanged"]>;
+        /** Open the session's Access tab on one policy (`openSessionPolicy`): what a click on a policy's name does. */
+        open?: (session: SessionKey, id: string) => void };
     /** The crash line's Reload, on the extension's own chat page: `here` says whether a runtime is THIS browser's worker,
      *  the only one holding the tab, and `send` asks it to reload a session's crashed tab (`RELOAD_CRASHED`). Absent where
      *  no tab here can be reloaded (the web build, the phone): the line, no Reload. */
@@ -219,6 +221,7 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
             const st = summaryOf(key as SessionKey)?.status;
             return st === undefined || st === "running" || st === "waiting";
         },
+        tasksRun: (key) => (summaryOf(key as SessionKey)?.background?.running ?? 0) > 0,
         highlight: (ref) => {
             // The shared views outline things on "the session's page" without naming it, because in a panel there is
             // only one. Here that is the session being read.
@@ -250,6 +253,12 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
             return id && readings.policies && store.isLocal?.(id.runtime) ? readings.policies.read(id.hash) : null;
         },
         onPoliciesChanged: readings.policies?.onChange ?? null,
+        policyOpener: (key) => {
+            const id = idOf(key as SessionKey), open = readings.policies?.open;
+            return id && open && store.isLocal?.(id.runtime)
+                ? { where: "access", open: (policy) => open(key as SessionKey, policy) }
+                : null;
+        },
         // Only a runtime that is this page's own browser runs this bundle's limits.
         detachClock: (key) => {
             const id = idOf(key as SessionKey);

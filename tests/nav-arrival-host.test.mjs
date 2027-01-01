@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import vm from "node:vm";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -40,13 +41,13 @@ const onB = (adopts) => adopts.filter((a) => a.includes("b.example"));
  * `ref` is `{ runId, seq, id }`, for a test that answers it later through SET_APPROVAL).
  * `between(go)` runs before the follow-up is sent; `go(url)` moves the tab as the person would. `onCall(n, bg)` runs before
  * the model's n-th call (from 0) is answered; `addPolicy(bg, row)` adds a policy as the policy page does. A page in
- * `redirects` sends the tab on to its value once it has loaded, as a script on it would. `pageInfo(url)` is the page context an
+ * `at` holds the worker's clock at one instant. `redirects` sends the tab on to its value once it has loaded, as a script on it would. `pageInfo(url)` is the page context an
  * adopt on `url` answers with.
  */
-async function hostRun(calls, { local: extraLocal = {}, policies = [], clickTo = {}, precheck = () => undefined, card = () => true, ask = () => true, between, onCall, redirects = {}, pageInfo = (url) => `You are on ${url}`, localFails } = {}) {
+async function hostRun(calls, { local: extraLocal = {}, policies = [], clickTo = {}, precheck = () => undefined, card = () => true, ask = () => true, between, onCall, redirects = {}, pageInfo = (url) => `You are on ${url}`, localFails, at } = {}) {
     const tab = { id: 7, windowId: 3, active: true, url: START, title: "Site" };
     let turns = 0, docN = 1, bg, hash;
-    const seen = [], cards = [], whys = [], asks = [], toPage = [], adopts = [], readies = [], fetched = [];
+    const seen = [], cards = [], whys = [], asks = [], toPage = [], adopts = [], readies = [], fetched = [], grants = new Map();
     const answered = new Set();
     const sender = () => ({ tab: { id: 7, url: tab.url }, url: tab.url, origin: new URL(tab.url).origin, frameId: 0, documentId: `doc-${docN}` });
     // The browser commits the destination; `ready` is the new document's content script saying so, which must not be
@@ -79,6 +80,7 @@ async function hostRun(calls, { local: extraLocal = {}, policies = [], clickTo =
             if (msg.type === "ADOPT_RUN_NOW") { adopts.push(`now ${tab.url}`); return { pageInfo: pageInfo(tab.url) }; }
             if (msg.type === "ML_DEBUG_TO_PAGE") {
                 const e = msg.event;
+                if (e?.reused) grants.set(e.seq, plain({ tool: e.tool, reused: e.reused }));
                 if (e?.awaitingApproval && !answered.has(`${e.id}:${e.seq}`)) {
                     answered.add(`${e.id}:${e.seq}`);
                     cards.push(e.tool);
@@ -113,12 +115,13 @@ async function hostRun(calls, { local: extraLocal = {}, policies = [], clickTo =
             return { result: `ran ${p.name}` };
         },
     });
+    if (at) vm.runInContext(`Date.now = () => ${Date.parse(at)}`, bg.context);
     ({ hash } = await bg.context.__mlStartUserRunForTest(7, { task: "work on the site", surface: "hud" }));
     for (let i = 0; i < 600 && turns <= calls.length; i++) await sleep(1);
     await sleep(40);
     const results = (seen.at(-1) ?? []).filter((m) => m.role === "tool").map((m) => String(m.content));
     const log = async () => (await bg.context.__mlRunLog.all()).filter((r) => r.subsystem === "policy").map((r) => plain(r));
-    return { bg, tab, turns: () => turns, cards, whys, asks, toPage, adopts, readies, fetched, results, log };
+    return { bg, tab, turns: () => turns, cards, whys, asks, toPage, adopts, readies, fetched, results, log, grants: () => [...grants.values()] };
 }
 
 /** Add a global policy the way the policy page does: POLICIES from an extension page. */
@@ -436,6 +439,17 @@ test("against it: on the start page the uncredentialed read is free, and the as-
     assert.equal(asYou.whys[1], null, "the ruling covers the uncredentialed read only");
 });
 
+test("the start-origin line reads `credentials` by the one rule: \"omit\" and null carry it, \"include\" does not", T, async () => {
+    for (const [credentials, line] of [["omit", START_LEFT_LINE], [null, START_LEFT_LINE], ["include", undefined]]) {
+        const r = await hostRun([
+            { name: "click", args: { selector: "#docs" } },
+            { name: "fetch_url", args: { url: "https://site.example/api", credentials } },
+        ], { clickTo: { "#docs": OTHER }, card: (tool) => tool !== "fetch_url" });
+        assert.deepEqual(r.cards, ["click", "fetch_url"], String(credentials));
+        assert.equal(r.whys[1]?.line, line, String(credentials));
+    }
+});
+
 // --- the describe layer: a link a policy denies is refused before the click ---
 
 test("a click on a link a policy denies is refused before any card or click, the policy named; a link no policy denies goes to its card", T, async () => {
@@ -572,8 +586,61 @@ for (const [what, kind, tool, calls, opts] of LABEL_SITES) test(`the run log's $
     assert.ok(!JSON.stringify(await r.bg.context.__mlRunLog.all()).includes(SECRET));
 });
 
+test("the run log's record of an arrival says the instant it was judged at when the policy read the time, and none when it did not", T, async () => {
+    for (const [effect, kind] of [["deny", "arrival-denied"], ["ask", "arrival-asks"]]) for (const timed of [true, false]) {
+        const source = `(c) => c.url.startsWith("https://b.example/")${timed ? ' && c.now > "2001-01-01T00:00:00Z"' : ""}`;
+        const r = await hostRun([{ name: "click", args: { selector: "#go" } }], { policies: [policy("p-timed", effect, source, "Timed")], clickTo: { "#go": OTHER }, ask: () => undefined });
+        const recs = (await r.log()).filter((x) => x.kind === kind);
+        assert.equal(recs.length, 1, `${kind}, timed ${timed}`);
+        if (timed) assert.match(recs[0].detail.now, /^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ$/); else assert.ok(!("now" in recs[0].detail));
+    }
+});
+
 test("the run log's record of an arrival whose saved policies could not be read says unread, with no label", T, async () => {
     const r = await hostRun([{ name: "click", args: { selector: "#go" } }], { clickTo: { "#go": OTHER }, localFails: (key) => Array.isArray(key) && key.includes("ml_policies_global") });
     const recs = (await r.log()).filter((x) => x.kind === "arrival-asks");
     assert.deepEqual(recs.map((x) => [x.reason, "label" in x.detail]), [["unread", false]]);
+});
+
+// --- the instant a verdict was judged at, on the run log's record and on the step's grant ---
+
+/** The second the worker's clock is held at. */
+const AT = "2027-03-04T05:06:07Z";
+/** A condition true at {@link AT} and at no other second, so a policy holding it decides only when judged at that instant. */
+const ONLY_AT = `c.now >= "${AT}" && c.now <= "${AT}"`;
+/** `p` with {@link ONLY_AT} added to its condition. */
+const timedOnly = (p) => ({ ...p, source: `${p.source} && ${ONLY_AT}` });
+/** The `policy` records of `kind` for `tool`, each as the instant it names. */
+const instants = (log, kind, tool) => log.filter((x) => x.kind === kind && x.detail?.tool === tool).map((x) => x.detail.now);
+
+const ALLOWED_AT = [
+    ["click", "a click an act policy allows", [{ name: "click", args: { selector: "#approve" } }], { policies: [timedOnly(ALLOW_CLICK_START)], precheck: elements(BUTTONS) }],
+    ["type", "a type an act policy allows", [{ name: "type", args: { selector: "#field", text: "x" } }], { policies: [timedOnly(actPolicy("a-type", "allow", '(c) => c.action === "type"', "Type here"))], precheck: elements(BUTTONS) }],
+    ["navigate", "a navigate a fetch policy allows", [{ name: "navigate", args: { url: OTHER } }], { policies: [timedOnly(ALLOW_B_NAV)] }],
+    ["fetch_url", "a fetch_url a fetch policy allows", [{ name: "fetch_url", args: { url: OTHER } }], { policies: [timedOnly(ALLOW_B)] }],
+];
+for (const [tool, what, calls, opts] of ALLOWED_AT) test(`${what}, by a rule that reads the time: the record and the step's grant carry the instant it was judged at`, T, async () => {
+    const r = await hostRun(calls, { ...opts, at: AT });
+    assert.deepEqual(r.cards, [], "the policy allowed it");
+    assert.deepEqual(instants(await r.log(), "allow", tool), [AT], "the run log's record");
+    assert.deepEqual(r.grants(), [{ tool, reused: [{ kind: "policy", detail: opts.policies[0].label, now: AT }] }], "the step's grant");
+});
+
+test("a click or a type an act policy denies, by a rule that reads the time: the record carries the instant it was judged at", T, async () => {
+    for (const [tool, selector] of [["click", "#delete"], ["type", "#field"]]) {
+        const deny = timedOnly(actPolicy("a-no", "deny", "(c) => true", "Nothing now"));
+        const r = await hostRun([{ name: tool, args: { selector, text: "x" } }], { policies: [deny], precheck: elements(BUTTONS), at: AT });
+        assert.deepEqual(r.toPage, [], `${tool}: refused`);
+        assert.deepEqual(instants(await r.log(), "deny", tool), [AT], tool);
+    }
+});
+
+test("a click on a link a fetch policy denies, by a rule that reads the time: the click's deny record carries the instant it was judged at", T, async () => {
+    const r = await hostRun([{ name: "click", args: { selector: "#admin-link" } }], {
+        policies: [timedOnly(DENY_ADMIN)], precheck: () => ({ result: "", precheckFailed: false, href: ADMIN }), at: AT,
+    });
+    assert.match(r.results[0], /the click was not made/);
+    const recs = instants(await r.log(), "deny", "click");
+    assert.ok(recs.length > 0, "a record of the refused click");
+    assert.deepEqual([...new Set(recs)], [AT]);
 });

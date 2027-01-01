@@ -51,6 +51,7 @@ import { made, saysMade } from "../made";
 import { mayDecide, whyNotDecide } from "../send-decision";
 import { type Made } from "../../input-made";
 import { EffectChip, RowHead, WarnCard } from "./settings-row";
+import { localInstant, policyNow } from "../../readonly-exec/policy-time";
 import { LOCAL_TITLE, hostLabelOf, localNotice, normDomain } from "../../host-access";
 
 /** The chart-window lengths the picker offers by name. The scrub strip can set others by drag, which is
@@ -136,6 +137,22 @@ const srvToolName = (bundleId: string, fn: string) => {
     const safe = (x: string) => String(x).replace(/[^A-Za-z0-9_]/g, "_").replace(/^(\d)/, "_$1");
     return `${safe(bundleId)}__${safe(fn)}`;
 };
+/** What each electricity contract does, shown under the field for the chosen one: the option itself is only its name. */
+const ELECTRICITY_MODE_WORDS: Record<NonNullable<MlConfig["electricityMode"]>, string> = {
+    auto: "Auto: two-rate when an off-peak price is set, else flat",
+    flat: "Flat: one price per kWh",
+    "two-rate": "Two-rate: a normal and an off-peak price",
+    dynamic: "Dynamic: each hour at its day-ahead spot price",
+};
+
+/** What each label-matching metric compares, shown under the field for the chosen one. */
+const LABEL_MATCH_WORDS: Record<LexicalMetric, string> = {
+    hybrid: "Hybrid: letter groups and shared words together.",
+    tokenset: "Word overlap: how many words the two names share, in any order.",
+    trigram: "Trigram: how many three-letter groups the two names share.",
+    edit: "Edit distance: how many letters must change to turn one name into the other.",
+};
+
 /** Add or remove one entry, without duplicates. */
 const toggled = (list: readonly string[], name: string, present: boolean): string[] =>
     present ? [...new Set([...list, name])] : list.filter((x) => x !== name);
@@ -224,6 +241,7 @@ function ServerToolsSection() {
                 ) : null}
                 {state.status === "done" && state.tools.length ? (
                     <div class="srv-curate">
+                        <div class="set-hint">Always on in Commander: a run started from the Commander bar gets this bundle.</div>
                         {matching.length === 0
                             ? <div class="hint">Nothing matches “{srvQuery}”.</div> : null}
                         {matching.map((b) => (
@@ -232,10 +250,10 @@ function ServerToolsSection() {
                                     <span class="srv-bundle-name"><VisibleText text={b.name || b.id} line /></span>
                                     <span class="sp" />
                                     <label class="set-check tt">
-                                        <input type="checkbox" checked={(c.commanderServerTools || []).includes(b.id)}
+                                        <OnOff checked={(c.commanderServerTools || []).includes(b.id)}
                                             onChange={(e: any) => setField("commanderServerTools",
                                                 toggled(c.commanderServerTools || [], b.id, e.target.checked))} />
-                                        <span>Commander</span>
+                                        <span>Always on in Commander</span>
                                         <span class="tt-pop wrap left" role="tooltip">{SETTING_TEXT.commanderServerTools!.tip}</span>
                                     </label>
                                 </div>
@@ -244,11 +262,13 @@ function ServerToolsSection() {
                                     const on = !(c.serverToolsOff || []).includes(name);
                                     return (
                                         <label class="set-check srv-fn" key={name} {...cursorTipPlain(SETTING_TEXT.serverToolsOff!.tip!)}>
-                                            <input type="checkbox" checked={on}
+                                            <OnOff checked={on}
                                                 onChange={(e: any) => setField("serverToolsOff",
                                                     toggled(c.serverToolsOff || [], name, !e.target.checked))} />
-                                            <code><VisibleText text={f.name} line /></code>
-                                            {f.description ? <span class="hint"><VisibleText text={f.description} /></span> : null}
+                                            <span class="srv-fn-text">
+                                                <code><VisibleText text={f.name} line /></code>
+                                                {f.description ? <span class="hint"><VisibleText text={f.description} /></span> : null}
+                                            </span>
                                         </label>
                                     );
                                 })}
@@ -657,7 +677,7 @@ export function openSettingsAt(tab: SettingsTab, section: string): void {
  * `target`, scroll that element into view once it is drawn: an element id (the chat page's
  * `#/settings/extension/backup`), or a setting's row by its config key, which is also marked (`set-marked`).
  */
-export function showSettingsSection(tab: SettingsTab, section?: string, target?: string | { setting: string } | { policy: string }): void {
+export function showSettingsSection(tab: SettingsTab, section?: string, target?: string | { setting: string }): void {
     settingsQuery.value = "";   // a shortcut lands on its tab, not on a filtered view of every tab
     settingsTab.value = tab;
     if (section) {
@@ -670,7 +690,6 @@ export function showSettingsSection(tab: SettingsTab, section?: string, target?:
     const look = () => {
         const el = typeof target === "string"
             ? document.getElementById(target) ?? panelBody?.querySelector(`#${target}`)
-            : "policy" in target ? panelBody?.querySelector(`[data-policy-id="${CSS.escape(target.policy)}"]`)
             : panelBody?.querySelector(`[data-setting~="${target.setting}"]`);
         if (!el) { if (++tries < 20) setTimeout(look, 50); return; }
         el.scrollIntoView?.({ block: typeof target === "string" ? "start" : "center" });
@@ -679,8 +698,18 @@ export function showSettingsSection(tab: SettingsTab, section?: string, target?:
     setTimeout(look, 0);
 }
 
-/** The policy a broken-policy card asked to edit: its row opens its editor when drawn, then clears this. */
-const policyToEdit = signal<string | undefined>(undefined);   // state: ui
+/** The one policy the Policies section shows, by id, and whether its editor is still to open. Unset: all of them. */
+const shownPolicy = signal<{ id: string; edit: boolean } | undefined>(undefined);   // state: ui
+
+/**
+ * Make the Policies section show one policy, by its id, or all of them again when none is given. It only sets what the
+ * section draws: the caller opens Settings.
+ * @param id the policy's id
+ * @param edit open its editor too
+ */
+export function showPolicy(id?: string, edit?: boolean): void {
+    shownPolicy.value = id ? { id, edit: !!edit } : undefined;
+}
 
 /** A page-tool card's "Make a policy from this", waiting for the Policies section: what its add dialog starts with (the consumer, effect and a source made from the card's three literals), or `plain` where the literals made no source. Taken when the section is drawn, then cleared; nothing is saved by it. */
 const policyDraft = signal<PolicyDraft | "plain" | undefined>(undefined);   // state: ui
@@ -710,10 +739,10 @@ export function fillPolicyDraft(rule: PageRule): void {
  * @param r the resolved view
  */
 export function openPanelRoute(r: PanelRoute): void {
-    if (r.policy) policyToEdit.value = r.policy;
+    showPolicy(r.policy, r.edit);
     // A route with literals opens the add dialog, filled with a source that held up (`draftOf`), else plain.
     if (r.newPolicy) fillPolicyDraft(r.newPolicy);
-    showSettingsSection(r.tab, r.section, r.policy ? { policy: r.policy } : r.setting ? { setting: r.setting } : r.target);
+    showSettingsSection(r.tab, r.section, r.setting ? { setting: r.setting } : r.target);
     markReturn();
     view.value = { name: "settings" };
 }
@@ -992,8 +1021,9 @@ function HostAccess() {
                 ? <div class="set-hint">Access to <b>all sites</b> is granted (browser Site access → “On all sites”), so every fetch is allowed.</div>
                 : <>
                     <div>
+                        <label class="perm-label" for="hostaccess-add">Filter or add a site</label>
                         <div class="perm-add">
-                            <input class="perm-input" type="text" placeholder="Filter sites, or type a hostname to add…" value={query}
+                            <input id="hostaccess-add" class="perm-input" type="text" placeholder="example.com" value={query}
                                 onInput={(e: any) => { setQuery(e.target.value); setAdded(null); }}
                                 onKeyDown={(e: any) => { if (e.key === "Enter" && pat) { e.preventDefault(); add(); } }} />
                             <button class="test-btn" disabled={!pat} onClick={add}>Add</button>
@@ -1111,7 +1141,10 @@ function SelfApprovalList() {
     const shown = q ? entries.filter((d) => d.includes(q)) : entries;
     return (
         <Section id="whitelist" title="Sites that approve their own actions">
-            <div class="set-note">A site here may answer its own approval prompts: its page's <code>approve()</code> stands in for the extension's card. It can run code, click and type for you, run Python with network access, fetch pages with your logins, and reach addresses on your machine and local network, without asking you each time. Only add a site you control or fully trust. Each scheme and port is its own site. A bare host means <code>https://</code> on the default port, including <code>localhost</code> and other loopback hosts; type the full origin for <code>http://</code> or another port. Being here also allows the site to use window.ml and to start agents.</div>
+            <div class="set-note">A site here may answer its own approval prompts: its page's <code>approve()</code> stands in for the extension's card. It can run code, click and type for you, run Python with network access, fetch pages with your logins, and reach addresses on your machine and local network, without asking you each time. Only add a site you control or fully trust. Being here also allows the site to use window.ml and to start agents.</div>
+            <Disclosure label="How a site is matched">
+                <div class="set-note">Each scheme and port is its own site. A bare host means <code>https://</code> on the default port, including <code>localhost</code> and other loopback hosts; type the full origin for <code>http://</code> or another port.</div>
+            </Disclosure>
             {view.upgradeNotice
                 ? <div class="set-warn perm-upgrade">
                     Sites on this list now match one origin each. Each host you had became its <code>https://</code> origin. Add an <code>http://</code> origin or another port yourself if you need one.
@@ -1121,16 +1154,20 @@ function SelfApprovalList() {
                     {" "}<button class="test-btn" onClick={() => { void askSiteAccess({ dismissUpgradeNotice: true }).then((v) => { if (v) setView(v); }); }}>Dismiss</button>
                   </div>
                 : null}
-            <div class="perm-add">
-                <input class={`perm-input${invalid ? " err" : ""}`} type="text" placeholder="https://example.com" value={domainInput.value}
-                    onInput={(e: any) => (domainInput.value = e.target.value)}
-                    onKeyDown={(e: any) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
-                <button class="test-btn" disabled={!parsed} onClick={add}>Add</button>
+            <div>
+                <label class="perm-label" for="selfapprove-add">Add a site</label>
+                <div class="perm-add">
+                    <input id="selfapprove-add" class={`perm-input${invalid ? " err" : ""}`} type="text" placeholder="https://example.com" value={domainInput.value}
+                        onInput={(e: any) => (domainInput.value = e.target.value)}
+                        onKeyDown={(e: any) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
+                    <button class="test-btn" disabled={!parsed} onClick={add}>Add</button>
+                </div>
             </div>
             {invalid ? <div class="set-err">Enter a site, e.g. <code>https://docs.google.com</code>.</div> : null}
             <UncoveredWhitelist lists={lists} onAdd={(o) => set(o, true)} />
             {entries.length > 6
-                ? <input class="perm-search" type="search" placeholder="Filter sites…" value={domainSearch.value} onInput={(e: any) => (domainSearch.value = e.target.value)} />
+                ? <div><label class="perm-label" for="selfapprove-filter">Filter the list</label>
+                    <input id="selfapprove-filter" class="perm-search" type="search" value={domainSearch.value} onInput={(e: any) => (domainSearch.value = e.target.value)} /></div>
                 : null}
             {entries.length
                 ? <div class="perm-list">
@@ -1153,7 +1190,7 @@ function SelfApprovalList() {
 /** A stored policy as the worker's `POLICIES` answer carries it (`StoredPolicy`, src/sw/sw-policies.ts; worker code, so not imported here). */
 interface PolicyRecord { id: string; scope: "global" | "run"; consumer: "fetch" | "sh" | "act" | "setting" | "files" | "page"; effect: "allow" | "deny" | "ask" | "hide" | "show"; source: string; label: string; origin: "person" | "card" | "proposed"; created: number }
 /** What the worker's `POLICIES` answers (`policyView`, src/sw/sw-policies.ts). */
-interface PolicyView { global: PolicyRecord[]; runs: { hash: string; policies: PolicyRecord[] }[]; builtin: { label: string; source: string }; broken: Record<string, string>; notDerived?: string[] }
+interface PolicyView { global: PolicyRecord[]; runs: { hash: string; policies: PolicyRecord[] }[]; builtin: { label: string; source: string }; broken: Record<string, string>; ends?: Record<string, string>; notDerived?: string[] }
 /** The effect a selector's value names; anything else is `allow`, the policy page's default. */
 const policyEffectOf = (v: string): "allow" | "deny" | "ask" => (v === "deny" || v === "ask" ? v : "allow");
 /** The fields an Edit may change. */
@@ -1175,7 +1212,7 @@ function askPolicies(payload: Record<string, unknown>): Promise<{ view?: PolicyV
             chrome.runtime.sendMessage({ type: "POLICIES", payload, ...saysMade() }, (res: { data?: PolicyView & { exposes?: string[] }; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
                 if (res?.error) resolve({ error: res.error, ...(Array.isArray(res.data?.exposes) ? { exposes: res.data.exposes } : {}) });
-                else if (res?.data) resolve({ view: { global: res.data.global ?? [], runs: res.data.runs ?? [], builtin: res.data.builtin, broken: res.data.broken ?? {}, notDerived: res.data.notDerived ?? [] } });
+                else if (res?.data) resolve({ view: { global: res.data.global ?? [], runs: res.data.runs ?? [], builtin: res.data.builtin, broken: res.data.broken ?? {}, ends: res.data.ends ?? {}, notDerived: res.data.notDerived ?? [] } });
                 else resolve(res?.error ? { error: res.error } : null);
             });
         } catch { resolve(null); }
@@ -1199,7 +1236,7 @@ function usePolicies(): [PolicyView | null, (v: PolicyView) => void] {
 }
 
 /**
- * One line of the policy page: a stored policy with its effect, label and source, an Edit that opens the policy dialog, and a remove. A policy the evaluator cannot run shows why, and that it decides nothing until fixed.
+ * One line of the policy page: a stored policy with its effect, label and source, an Edit that opens the policy dialog, and a remove. A policy the evaluator cannot run shows why, and that it decides nothing until fixed; one whose time has passed says when it ended.
  * @group settings
  * @gallery scoped to a repository {"policy": {"id": "p2c3d4e", "scope": "global", "consumer": "sh", "effect": "allow", "source": "(c) => c.credential.provider === \"github\" && c.effects.writes.every((r) => r.kind === \"api\" ? r.family === \"pr.merge\" && r.target === \"me/site\" : r.kind === \"net\")", "label": "merge in me/site", "origin": "person", "created": 1760000000000}}
  * @gallery broken card allow {"policy": {"id": "p1a2b3c", "scope": "run", "consumer": "fetch", "effect": "allow", "source": "(c) => c.kind === \"fetch\" && c.uurl === \"https://example.com/data.json\"", "label": "fetch https://example.com/data.json", "origin": "card", "created": 1760000000000}, "broken": "not allowed in a policy: the call has no field 'uurl'"}
@@ -1207,16 +1244,22 @@ function usePolicies(): [PolicyView | null, (v: PolicyView) => void] {
  * @gallery proposed sh not derived {"policy": {"id": "p9c1d2e", "scope": "run", "consumer": "sh", "effect": "allow", "source": "(c) => c.argv.join(\" \") === \"git status\"", "label": "Run git status", "origin": "proposed", "created": 1760000000000}, "notDerived": true}
  * @gallery proposed sh allow {"policy": {"id": "p3b4c5d", "scope": "run", "consumer": "sh", "effect": "allow", "source": "(c) => c.argv[0] === \"git\" && c.argv[1] === \"commit\"", "label": "Commit with git", "origin": "proposed", "created": 1760000000000}}
  * @gallery person ask {"policy": {"id": "p5e6f7a", "scope": "global", "consumer": "sh", "effect": "ask", "source": "(c) => c.argv[0] === \"rm\"", "label": "ask before any rm", "origin": "person", "created": 1760000000000}}
+ * @gallery ended {"ends": "2026-01-31T18:00:00Z", "policy": {"id": "p6f7a8b", "scope": "global", "consumer": "fetch", "effect": "allow", "source": "(c) => c.host === \"docs.python.org\" && c.now < \"2026-01-31T18:00:00Z\"", "label": "docs.python.org until the end of the month", "origin": "person", "created": 1760000000000}}
  * @gallery person deny {"policy": {"id": "p4d5e6f", "scope": "global", "consumer": "fetch", "effect": "deny", "source": "(c) => c.kind === \"fetch\" && c.host === \"tracker.example\"", "label": "never reach tracker.example", "origin": "person", "created": 1760000000000}}
  */
-export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { policy: PolicyRecord; broken?: string; notDerived?: boolean; onEdit: (patch: PolicyPatch) => Promise<string | undefined> | void; onRemove: () => void }) {
+export function PolicyRow({ policy, broken, ends, notDerived, onEdit, onRemove }: { policy: PolicyRecord; broken?: string; /** the first instant at which it no longer holds, from the worker */ ends?: string; notDerived?: boolean; onEdit: (patch: PolicyPatch) => Promise<string | undefined> | void; onRemove: () => void }) {
     // The open edit dialog and why its last Save was refused. `id` tells it from a dialog a late answer was for.
     const [editing, setEditing] = useState<{ id: number; error?: string } | null>(null);
     const opened = useRef(0);
+    const past = !broken && !!ends && policyNow() >= ends;
     const sending = useRef(false);
     const open = (): void => setEditing({ id: ++opened.current });
     // A broken-policy card's "Edit policy" lands here with the dialog already open.
-    useEffect(() => { if (policyToEdit.value === policy.id) { policyToEdit.value = undefined; open(); } }, [policyToEdit.value, policy.id]);
+    useEffect(() => {
+        if (!shownPolicy.value?.edit || shownPolicy.value.id !== policy.id) return;
+        shownPolicy.value = { id: policy.id, edit: false };
+        open();
+    }, [shownPolicy.value, policy.id]);
     // A `files` row is drawn by FilesRuleRow, so the effect here is always one of the three.
     const save = (v: PolicyValues): void => {
         const patch: PolicyPatch = {};
@@ -1239,7 +1282,7 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
                 <button class="test-btn" onClick={open}>Edit</button>
                 <button class="perm-x" aria-label={visibleControlsLine(`Remove policy ${policy.label}`)} {...cursorTipPlain(visibleControlsLine(`Remove policy ${policy.label}`))} onClick={onRemove}>✕</button>
             </>} chips={[
-                <EffectChip effect={policy.effect} />,
+                <EffectChip effect={policy.effect} ended={past} />,
                 policy.consumer !== "fetch" ? <span class="pol-tag">{policy.consumer}</span> : null,
                 policy.origin === "card" ? <span class="pol-tag">from a card</span> : null,
                 policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null,
@@ -1248,6 +1291,7 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
             {policy.consumer === "sh" && mentionsApi(policy.source) ? <div class="set-hint pol-unenforced"><span {...cursorTipOn("This policy checks which repository (or other target) a call names. Nothing stops the program from reaching another one with the same token. What does bound the call: the hosts its proxy lets it reach, and the folders the sandbox lets it write to.")}>Decided here, not enforced by the sandbox or the credential</span></div> : null}
             {policy.origin === "proposed" && policy.consumer === "sh" && policy.effect === "allow" ? <div class="set-hint">{PROPOSED_SH_REACH}</div> : null}
             {broken ? <WarnCard tone="red" title="Problem: this policy is broken" class="pol-broken">Broken: <VisibleText text={broken} line />. It decides nothing until fixed.</WarnCard> : null}
+            {past && ends ? <div class="set-hint pol-ended">No longer holds (ended {localInstant(ends)}).</div> : null}
             <Code text={policy.source} lang="javascript" visible="prose" noLinks />
             {editing
                 ? <PolicyDialog key={editing.id} title="Edit policy" confirm="Save" errorTitle="Problem: this policy was not changed" error={editing.error} fixedConsumer
@@ -1317,6 +1361,11 @@ function Policies() {
     }, [draft]);
     // The hiding rule whose removal is waiting to be confirmed, and what it would let decide.
     const [confirming, setConfirming] = useState<{ id: string; exposes: string[] } | null>(null);
+    // ONE POLICY, asked for by a name or a card: it is brought into view once it is drawn, and leaving Settings drops it.
+    const focus = shownPolicy.value?.id;
+    const one = useRef<HTMLDivElement>(null);
+    useEffect(() => () => showPolicy(), []);
+    useEffect(() => { if (focus) one.current?.closest("details")?.scrollIntoView?.({ block: "start" }); }, [focus, !view]);
     if (!view) return null;
     const send = (payload: Record<string, unknown>): void => {
         void askPolicies(payload).then((r) => {
@@ -1335,7 +1384,7 @@ function Policies() {
         <FilesRuleRow key={p.id} policy={p} exposes={confirming?.id === p.id ? confirming.exposes : undefined}
             onRemove={(confirm) => removeFiles(p.id, confirm)} onCancel={() => setConfirming(null)} />
     ) : (
-        <PolicyRow key={p.id} policy={p} broken={view.broken[p.id]} notDerived={view.notDerived?.includes(p.id)}
+        <PolicyRow key={p.id} policy={p} broken={view.broken[p.id]} ends={view.ends?.[p.id]} notDerived={view.notDerived?.includes(p.id)}
             onEdit={(patch) => askPolicies({ op: "edit", id: p.id, ...patch }).then((r) => {
                 if (r?.view) { setView(r.view); setErr(""); return undefined; }
                 return r?.error ?? "The extension could not be reached.";
@@ -1356,8 +1405,20 @@ function Policies() {
     const addHide = (v: HideRuleValues): void => addBy({ op: "addFiles", effect: v.effect, source: v.pattern.trim() }, hiding!.id, setHiding);
     const policies = view.global.filter((p) => p.consumer !== "files");
     const hideRules = view.global.filter((p) => p.consumer === "files");
+    const run = focus ? view.runs.find((r) => r.policies.some((p) => p.id === focus)) : undefined;
+    const found = focus ? (run?.policies ?? view.global).find((p) => p.id === focus) : undefined;
     return (
         <Section id="policies" title="Policies">
+            {focus ? <div class="pol-one" ref={one}>
+                <button type="button" class="test-btn pol-open" onClick={() => showPolicy()}>Show all policies</button>
+                {err ? <div class="set-err">{err}</div> : null}
+                {found
+                    ? <>
+                        <div class="set-hint">{run ? <>Run <span class="perm-host">{run.hash}</span></> : "Global: applies to every run."}</div>
+                        <div class="pol-rows">{rows([found])}</div>
+                    </>
+                    : <div class="set-hint">This policy no longer exists.</div>}
+            </div> : <>
             <div class="set-note">A policy is a short script over one call that allows it or refuses it without asking you, or makes sure you are asked. A refusal wins over a policy that asks, which wins over an allowance. A broken policy decides nothing. Run policies come from "remember" on an approval card and go when their session is deleted or archived.</div>
             {err ? <div class="set-err">{err}</div> : null}
             <div class="set-hint">Global: apply to every run.</div>
@@ -1385,6 +1446,7 @@ function Policies() {
                     initial={adding.initial} error={adding.error} onSubmit={add} onClose={() => setAdding(null)} />
                 : null}
             {hiding ? <HideRuleDialog key={hiding.id} error={hiding.error} onSubmit={addHide} onClose={() => setHiding(null)} /> : null}
+            </>}
         </Section>
     );
 }
@@ -1659,6 +1721,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <div class="set-note">A small, cheap model for side tasks and HUD summaries. If set, use it via the shorthand: <code>ml.chat("...", &#123; extend: "utility" &#125;)</code>.</div>
                 <label data-setting="utilityModel" class="set-field"><SettingLbl k="utilityModel" />
                     <ModelPicker fieldKey="utilityModel" options={listed} placeholder="blank = use main model" cls={excl(c.utilityModel) ? "err" : ""} /></label>
+                {utilOn ? null : <div class="set-hint">Choose a utility model to change these.</div>}
                 <label data-setting="utilityNumCtx" class="set-field"><SettingLbl k="utilityNumCtx" />
                     <input type="number" min="512" step="512" value={c.utilityNumCtx} disabled={!utilOn}
                         onChange={(e: any) => setField("utilityNumCtx", parseInt(e.target.value, 10) || DEFAULT_CONFIG.utilityNumCtx)} /></label>
@@ -1798,11 +1861,12 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <label data-setting="electricityMode" class="set-field"><SettingLbl k="electricityMode" />
                     <select value={c.electricityMode || "auto"}
                         onChange={(e: any) => setField("electricityMode", e.target.value as MlConfig["electricityMode"])}>
-                        <option value="auto">Auto: two-rate when an off-peak price is set, else flat</option>
-                        <option value="flat">Flat: one price per kWh</option>
-                        <option value="two-rate">Two-rate: a normal and an off-peak price</option>
-                        <option value="dynamic">Dynamic: each hour at its day-ahead spot price</option>
+                        <option value="auto">Auto</option>
+                        <option value="flat">Flat</option>
+                        <option value="two-rate">Two-rate</option>
+                        <option value="dynamic">Dynamic (spot price)</option>
                     </select>
+                    <div class="set-hint">{ELECTRICITY_MODE_WORDS[c.electricityMode || "auto"]}</div>
                 </label>
                 <label data-setting="electricityPerKwh" class="set-field"><SettingLbl k="electricityPerKwh" />
                     <input type="number" min="0" step="0.01" value={c.electricityPerKwh || ""} placeholder="0.30"
@@ -1879,7 +1943,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                         <option value="top-right">Top right</option>
                         <option value="top-left">Top left</option>
                     </select>
-                    <div class="set-hint">Which corner the off-mode agent card / working pill anchors to. You can also <b>right-click</b> the card to move it.</div>
+                    <div class="set-hint">Which corner the off-mode agent card / working pill anchors to. You can also drag the card to another corner, or <b>right-click</b> it to choose one.</div>
                 </label>
                 <label data-setting="agentHud" class="set-field"><SettingLbl k="agentHud" />
                     <select value={c.agentHud} onChange={(e: any) => setField("agentHud", e.target.value as AgentHud)}>
@@ -1936,7 +2000,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                         onChange={(e: any) => { showStatsTps.value = e.target.checked; chrome.storage.local.set({ [STATS_TPS_KEY]: showStatsTps.value }); }} />
                     <span>Show generation speed (tokens/sec)</span>
                 </label>
-                <div class="set-note">A readout below a run's message box: total input + output tokens billed across the run, and the generation rate. Hover it for the rate's provenance — Ollama's native generation time when available (excludes network), else wall-clock per call (includes network/queue). Both figures are also in the <code>chat_metadata</code> tool and the run exports.</div>
+                <div class="set-note">A readout below a run's message box: total input + output tokens billed across the run, and the generation rate. Its tooltip says where the rate comes from — Ollama's native generation time when available (excludes network), else wall-clock per call (includes network/queue). Both figures are also in the <code>chat_metadata</code> tool and the run exports.</div>
                 </Section>
 
                 <Section id="export" title="Export">
@@ -1973,11 +2037,12 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <div data-setting="labelMatch" class="set-field">
                     <SettingLbl k="labelMatch" />
                     <select value={labelMetric(c.labelMatch)} onChange={(e: any) => setField("labelMatch", e.target.value as LexicalMetric)}>
-                        <option value="hybrid">hybrid — trigram + word overlap (default)</option>
-                        <option value="tokenset">tokenset — word overlap only</option>
-                        <option value="trigram">trigram — character level</option>
-                        <option value="edit">edit — Levenshtein (for comparison)</option>
+                        <option value="hybrid">Hybrid (default)</option>
+                        <option value="tokenset">Word overlap</option>
+                        <option value="trigram">Trigram</option>
+                        <option value="edit">Edit distance</option>
                     </select>
+                    <div class="set-hint">{LABEL_MATCH_WORDS[labelMetric(c.labelMatch)]}</div>
                 </div>
                 <label data-setting="valueStoreBudgetMB" class="set-field"><SettingLbl k="valueStoreBudgetMB" />
                     <input type="number" min="0" step="256" value={c.valueStoreBudgetMB}
@@ -2089,7 +2154,10 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 </Section>
 
                 <Section id="protostream" title="Streaming wire format">
-                <div class="set-note">Ask for the streamed reply as <b>protobuf</b> instead of OpenAI's SSE. The SSE format re-sends the <code>id</code>, <code>model</code>, <code>created</code> and <code>choices[0].delta</code> wrapper <b>for every token</b> — about 224 bytes of envelope around 5 bytes of text; protobuf sends that once and a token costs a tag, a length and its own bytes. Measured here at <b>25x fewer bytes</b> (7343 → 292 on a short reply). It is one <code>Accept</code> header and the <b>reply's</b> content type decides, so a backend that doesn't speak it (anything but a patched Ollama) answers with the SSE it always did and nothing changes. <b>Bytes, not speed</b> — worth it over a slow link, free everywhere else, which is why <b>Auto</b> is the default. Tool calls and reasoning ride it fine. <b>Server-side tools</b> (<code>toolIds</code>) always keep SSE: their <b>citations</b> travel on a different route that protobuf isn't served over, so they'd be lost without a word.</div>
+                <div class="set-note">Ask for the streamed reply as <b>protobuf</b> instead of SSE: about 25 times fewer bytes on a short reply we measured. It saves bytes, not time. A backend that does not speak it answers with SSE as before.</div>
+                <Disclosure label="Details">
+                    <div class="set-note">The SSE format re-sends the <code>id</code>, <code>model</code>, <code>created</code> and <code>choices[0].delta</code> wrapper <b>for every token</b> — about 224 bytes of envelope around 5 bytes of text; protobuf sends that once and a token costs a tag, a length and its own bytes. Measured here at <b>25x fewer bytes</b> (7343 → 292 on a short reply). It is one <code>Accept</code> header and the <b>reply's</b> content type decides, so a backend that doesn't speak it (anything but a patched Ollama) answers with the SSE it always did and nothing changes. <b>Bytes, not speed</b> — worth it over a slow link, free everywhere else, which is why <b>Auto</b> is the default. Tool calls and reasoning ride it fine. <b>Server-side tools</b> (<code>toolIds</code>) always keep SSE: their <b>citations</b> travel on a different route that protobuf isn't served over, so they'd be lost without a word.</div>
+                </Disclosure>
                 {/* THREE STATES, not a checkbox, because "ask" and "insist" send the SAME request and differ
                     only in what a miss MEANS. The answer's content type decides the format, so a backend
                     that never serves it is silent by construction — right when you are merely hoping, wrong

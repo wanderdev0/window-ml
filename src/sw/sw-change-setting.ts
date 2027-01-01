@@ -10,7 +10,7 @@ import { DEFAULT_CONFIG, SETTING_PLACES, modelFilterAllows, publicConfig, type M
 import { configTypeOk, domainAllows, modelWritable, settingDecl, settingTakes, settingWidens, type SettingClass } from "../setting-class";
 import { SETTING_TEXT } from "../setting-text";
 import { defineState } from "../state-registry";
-import { judgeCall, navigateFacts, saidLabel, settingFacts } from "./sw-policies";
+import { judgeCall, judgedNow, navigateFacts, saidLabel, settingFacts } from "./sw-policies";
 import { getConfig, listAvailableModels } from "./sw-llm";
 import { recordRunLog } from "./sw-run-log";
 import { forPerson } from "./sw-scrub";
@@ -224,7 +224,7 @@ export const surveySettings = async (): Promise<Record<string, SettingEntry>> =>
 // --- judging, before a card ---
 
 /** What judging a checked change decided: refused (the model reads why), freed by a policy, or a card. */
-export type SettingVerdict = { refused: string } | { allow: SaidLabel } | null;
+export type SettingVerdict = { refused: string } | { allow: SaidLabel; now?: string } | null;
 
 /**
  * Judge a checked change as the `setting` consumer. A `deny` refuses, whatever the class. An `allow` frees an ordinary
@@ -244,7 +244,7 @@ export async function judgeSettingChange(runId: string, c: SettingChange): Promi
     }
     const j = judgeCall(runId, "setting", settingFacts(c));
     if (j.decision === "deny" && j.by && j.by !== "builtin") return { refused: `Refused by the policy "${saidLabel(j.by.label)}", without asking: ${c.key} was not changed. Do not retry it; the person set this rule.` };
-    if (j.decision === "allow" && j.by && j.by !== "builtin" && c.class === "ordinary") return { allow: saidLabel(j.by.label) };
+    if (j.decision === "allow" && j.by && j.by !== "builtin" && c.class === "ordinary") return { allow: saidLabel(j.by.label), ...judgedNow(j) };
     return null;
 }
 
@@ -267,13 +267,13 @@ export async function settingMeasureDeps(): Promise<{ config: MlConfig; modelIds
  * @param args the model's arguments
  * @returns refused (the model reads why), allowed by the named policy, or undefined for a card
  */
-export async function settingBeforeCard(runId: string, args: Record<string, unknown>): Promise<{ refused: string } | { allow: string } | undefined> {
+export async function settingBeforeCard(runId: string, args: Record<string, unknown>): Promise<{ refused: string } | { allow: string; now?: string } | undefined> {
     const c = await checkSettingChange(args, await settingDeps());
     if ("error" in c) return { refused: c.error };
     const v = await judgeSettingChange(runId, c.change);
     if (v && "allow" in v) {
         holdSettingChange(runId, c.change, "policy");
-        recordRunLog(runId, { subsystem: "policy", kind: "allow", reason: v.allow, detail: { tool: "change_setting", key: c.change.key } });
+        recordRunLog(runId, { subsystem: "policy", kind: "allow", reason: v.allow, detail: { tool: "change_setting", key: c.change.key, ...(v.now ? { now: v.now } : {}) } });
     }
     return v ?? undefined;
 }

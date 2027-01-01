@@ -6,7 +6,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, untilUnheld } = require("./sidebar-helpers");
+const { agentStart, agentStep, untilUnheld, actInCard, fire } = require("./sidebar-helpers");
 
 after(closeSidebarWorlds);
 
@@ -257,7 +257,8 @@ test("HUD card: a waiting ask takes the card, Enter allows it by its id, and Esc
     sameNodeLoose(w.shadow.querySelector(".card-foot-appr"), null, "the step gate's footer is not drawn for an ask");
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
-    w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await actInCard(w.window);
+    fire(w.window.document.body, new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     const msg = posted.find((m) => m.__mlSidebarApp === "approval");
     assert.deepEqual([msg.decision, msg.ask, msg.seq], [true, ID, 1]);
 });
@@ -342,4 +343,39 @@ test("by: a denied ask that carries a `by` keeps the denied word on its line and
     assert.ok(done, "positive control: the answered ask draws its line");
     assert.match(done.textContent, /: denied after 3 s/);
     assert.doesNotMatch(done.textContent, /policy|no fetches/);
+});
+
+// --- the answered line names what the card named ---
+
+test("an answered ask's line names what its card named, for every kind that draws one", async () => {
+    const card = { type: "action", verb: "Send", input: "q=cats", target: "to search on Search" };
+    const cases = [
+        ["fetch", { url: "https://site.example/a?q=1" }, "Asked to fetch https://site.example/a?q=1: allowed after 3 s"],
+        ["sheet", { sheet: "https://docs.google.com/spreadsheets/d/abc/edit", id: "abc" }, "Asked to read the Google Sheet https://docs.google.com/spreadsheets/d/abc/edit: allowed after 3 s"],
+        ["server", { bundle: "search", fn: "find", args: { q: "cats" }, card }, "Asked to make the server call Send q=cats to search on Search: allowed after 3 s"],
+        ["page", { origin: "https://shop.example", tool: "add_to_cart", args: { sku: "K9" } }, "Asked to run the page's tool add_to_cart from https://shop.example: allowed after 3 s"],
+        // Facts without the field, and a kind this build does not know: the kind alone, as before.
+        ["fetch", {}, "Asked to run fetch: allowed after 3 s"],
+        ["sheet", { sheet: 7 }, "Asked to run sheet: allowed after 3 s"],
+        ["later", { url: "https://site.example/a" }, "Asked to run later: allowed after 3 s"],
+    ];
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("asksaid", "read the page"));
+    await w.dispatch(running("asksaid", cases.map(([kind, facts], i) => ask({ id: `a${i}123456789abcdef01234567`, kind, facts, state: "allowed", answeredAt: 4000 }))));
+    await open(w);
+    await openStep(w);
+    assert.deepEqual([...w.shadow.querySelectorAll(".astep-ask-done")].map((e) => e.textContent.trim()), cases.map((c) => c[2]));
+});
+
+test("an answered ask's address is drawn as text, with its line breaks and direction marks shown", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("askctl", "read the page"));
+    await w.dispatch(running("askctl", [ask({ kind: "page", facts: { origin: "https://shop.example", tool: "<img id=tool-img>\u202epay\nnow" }, state: "allowed", answeredAt: 4000 })]));
+    await open(w);
+    await openStep(w);
+    const line = w.shadow.querySelector(".astep-ask-done");
+    assert.ok(line, "positive control: the line is drawn");
+    sameNodeLoose(w.shadow.querySelector("#tool-img"), null, "the name is text, never markup");
+    assert.equal(line.querySelectorAll(".ctl-mark").length, 2, line.textContent);
+    assert.doesNotMatch(line.textContent, /[\u202e\n]/);
 });

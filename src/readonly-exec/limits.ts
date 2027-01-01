@@ -99,7 +99,7 @@ function stopText(kind: StopKind, o: { budget?: number; left?: number; shell?: b
 //   A. HALTS WITHIN THE BUDGET, a property of the language. Every evaluated node and iterated element spends a step
 //      from a counter no script can read or reset, so every run ends within STEP_BUDGET steps, `while` included
 //      (ruling 104). A loop whose test is constant-true and whose body has no exit is refused before it runs
-//      (parser.ts); a collection still cannot change while it is being iterated, and calls nest at most
+//      (read-script.ts); a collection still cannot change while it is being iterated, and calls nest at most
 //      MAX_CALL_DEPTH deep. Running out of steps is a {@link ResourceStop}, an error the model reads.
 //   B. BOUNDED COST, a resource policy. A script that halts can still take very long. The step budget and the size
 //      caps below stop it instead of freezing the page's main thread (each with a {@link ResourceStop}, an error the model reads, not a question to the person), a regex that could
@@ -173,6 +173,9 @@ export const HOST_PRINT_CHARS_PER_STEP = 16_384;
  *  loop around it would not bound. {@link STEP_BUDGET} divided by it is the most one script makes. Its text is bounded, so it needs no charge of its own here. */
 export const TASK_TAIL_STEPS = 30_000;
 
+/** What one `ml.vars` call costs read-only code besides the size of its value: each reads the run's names from the store and
+ *  the session's secrets, whose time no step counts. {@link STEP_BUDGET} divided by it is the most one script makes. */
+export const VARS_CALL_STEPS = 5_000;
 /** What one `ml.view.compile` costs read-only code, charged before it runs: this many steps a character of its template, and
  *  the value it binds at {@link HOST_CHARS_PER_STEP}. A compile's work grows with both, inside one host call no step counts.
  *  Measured (Node 24, M-series laptop): the slowest template of 8,000 characters over the largest values took 91 ms, about
@@ -195,7 +198,7 @@ export const HOST_SCAN_ELEMENTS_PER_STEP = 256;
 
 /** Array elements a host call COPIES or MOVES that cost one step: every new array a host call returns (`slice`,
  *  `concat`, `map`, `split`), `reverse`, `fill`, `shift`/`unshift`/`splice`, a one-level read of an argument
- *  (`Object.keys`, `Array.from`, `new Set(arr)`), a destructured iterable. Measured: `concat` 262 to 390 a step, `slice`
+ *  that copies it (`Array.from`), a destructured iterable. Measured: `concat` 262 to 390 a step, `slice`
  *  528. */
 export const HOST_COPY_ELEMENTS_PER_STEP = 128;
 
@@ -206,9 +209,9 @@ export const HOST_COPY_ELEMENTS_PER_STEP = 128;
 export const HOST_HASH_ELEMENTS_PER_STEP = 32;
 
 /** Elements a host call reads BY NAME, or makes an object for, that cost one step: `Object.keys`, `values` and `entries` of
- *  an object, a `[key, value]` pair each (`entries`), a promise each (`Promise.all`). `Object.assign` reads and writes, so
- *  it pays twice. Measured: `Object.entries` of 100k string keys 0.18 microseconds a key, `Object.assign` 0.52,
- *  `Promise.allSettled` 0.3 an element. */
+ *  any value, a `[key, value]` pair each (`entries`), a promise each (`Promise.all`). `Object.assign`, `values`, `entries`
+ *  and `allSettled` do two such things for each, so they pay twice. Measured: `Object.entries` of 100k string keys 0.18
+ *  microseconds a key, `Object.assign` 0.52, `Promise.allSettled` 0.3 an element. */
 export const HOST_NAMED_ELEMENTS_PER_STEP = 8;
 
 /** Parts (array elements, object members) a value EXPANDS to that cost one step when a host call or a coercion walks

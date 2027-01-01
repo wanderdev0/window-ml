@@ -5,7 +5,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, agentSay, agentSaySeen, streamConfig } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, agentSay, agentSaySeen, streamConfig, actInCard } = require("./sidebar-helpers");
 
 // Close every jsdom window after the file — the VRAM panel's setInterval keeps a
 // window's timers alive, which would otherwise hang the runner after all pass.
@@ -69,6 +69,7 @@ test("card surface: a pending approval shows the action directly + Approve posts
     // The Deny/Approve controls live in the fixed footer (outside the scroll area), with key hints.
     const approve = doc.querySelector(".card-foot .appr-btn.yes");
     assert.ok(approve && approve.textContent.includes("Approve"), "Approve control rendered in the footer");
+    await actInCard(w.window);
     approve.click(); await w.flush();
 
     const decision = posted.find(m => m.__mlSidebarApp === "approval");
@@ -127,7 +128,7 @@ test("card surface: answer element visuals render in the HUD card (user-facing d
     await w.raw({ __mlSidebarSurface: "card" });
 
     const hash = "ansmedia";
-    const media = [{ image: "data:image/png;base64,CATPIC", label: "the best cat", selector: "img.cat" }];
+    const media = [{ image: "data:image/png;base64,iVBORw0KGgoAAAANCATPIC", label: "the best cat", selector: "img.cat" }];
     await w.dispatch(agentStart(hash, "find the best cat", "m"));
     await w.dispatch(agentStep(hash, 1, { seq: 0, tool: "answer", arguments: { selector: "img.cat" }, result: "Answer: 1 element(s)" }));
     await w.dispatch({ ...agentResult(hash, "Here's the best cat.", 1), answerMedia: media });
@@ -151,7 +152,7 @@ test("card surface: answer media renders inline vs highlight-chip, and hover-hig
     await w.raw({ __mlSidebarSurface: "card" });
     const hash = "ansmode";
     const media = [
-        { image: "data:image/png;base64,IMG", label: "the cat", selector: "img.cat", kind: "image", mode: "inline" },
+        { image: "data:image/png;base64,iVBORw0KGgoAAAANIMG", label: "the cat", selector: "img.cat", kind: "image", mode: "inline" },
         { image: "", label: "the buy button", selector: "button.buy", kind: "element", mode: "highlight" },
     ];
     await w.dispatch(agentStart(hash, "find things", "m"));
@@ -347,7 +348,7 @@ test("card surface: a NEW round with no answer CLEARS the prior answer media (re
     const hash = "ansreset";
     await w.dispatch(agentStart(hash, "find the cat", "m"));
     await w.dispatch(agentStep(hash, 1, { seq: 0, tool: "answer", arguments: { selector: "img.cat" }, result: "Answer: 1 element(s)" }));
-    await w.dispatch({ ...agentResult(hash, "here it is", 1), answerMedia: [{ image: "data:image/png;base64,CATPIC", label: "cat" }] });
+    await w.dispatch({ ...agentResult(hash, "here it is", 1), answerMedia: [{ image: "data:image/png;base64,iVBORw0KGgoAAAANCATPIC", label: "cat" }] });
     await w.flush();
     assert.ok(w.window.document.querySelector(".card-answer-media"), "media shows after the answer");
 
@@ -392,6 +393,42 @@ test("card surface: a finished run has an inline reply that continues the SAME s
     const sent = posted.find(m => m.__mlSidebarApp === "sessionSend");
     assert.ok(sent && sent.hash === hash && sent.text === "and now the next thing",
         "the reply posts sessionSend {hash,text} — the same channel the panel composer uses");
+});
+
+test("card surface: the reply box says a picture was left out, and does not send it", async () => {
+    const w = await loadSidebarWorld({ sync: { debugMode: "off" } });
+    const posted = [];
+    w.window.postMessage = (d) => posted.push(d);
+    // jsdom decodes no image: every one fails, as one the browser cannot draw does.
+    w.window.Image = class { set src(_url) { setTimeout(() => this.onerror(), 0); } };
+    await w.raw({ __mlSidebarSurface: "card" });
+    await w.dispatch(agentStart("cardpic1", "do a thing", "m"));
+    await w.dispatch(agentResult("cardpic1", "Done.", 1));
+    await w.flush();
+    const $ = (sel) => w.window.document.querySelector(sel);
+    const attach = async () => {
+        Object.defineProperty($(".card-reply input[type=file]"), "files", { configurable: true, value: [new w.window.File(["<svg/>"], "no.svg", { type: "image/svg+xml" })] });
+        $(".card-reply input[type=file]").dispatchEvent(new w.window.Event("change", { bubbles: true }));
+        for (let i = 0; i < 100 && !$(".card-reply .file-pill.refused"); i++) await new Promise((r) => setTimeout(r, 10));
+    };
+    $(".card-reply-open").click(); await w.flush();
+    await attach();
+    assert.equal($(".card-reply .file-pill.refused .el-pill-txt").textContent, "no.svg was left out: this browser cannot draw it.");
+    // Leaving the empty text box must not fold the sentence away.
+    $(".card-reply-in").dispatchEvent(new w.window.FocusEvent("focus"));
+    $(".card-reply-in").dispatchEvent(new w.window.FocusEvent("blur"));
+    await w.flush();
+    assert.ok($(".card-reply .file-pill.refused"), "the box stays open with the sentence in it");
+    $(".card-reply .file-pill .el-pill-x").click(); await w.flush();
+    sameNodeLoose($(".card-reply .file-pill"), null);
+    await attach();
+    $(".card-reply-in").value = "next";
+    $(".card-reply-in").dispatchEvent(new w.window.Event("input", { bubbles: true }));
+    await w.flush();
+    $(".card-reply-send").click(); await w.flush();
+    const sent = posted.find((m) => m.__mlSidebarApp === "sessionSend");
+    assert.equal(sent.text, "next");
+    assert.equal(sent.images.length, 0);
 });
 
 test("card surface: a between-step thought expands the orb into a live prose CAPTION (Progress)", async () => {

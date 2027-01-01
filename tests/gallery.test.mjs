@@ -11,7 +11,7 @@ import { galleryManifest, parseTags, placeholder, customEntryFiles } from "../sc
 import { parseHash, formatHash, encodeJson, decodeJson, DEFAULT_STATE } from "../src/gallery/gallery-url.ts";
 
 // One manifest for the file: building the checker is the slow part (~2 s).
-const manifest = galleryManifest({ only: /^(ReplyBubble|PointerChip|CopyBtn|FilterChips|Stepper|ComponentTile|SessionList)$/ });
+const manifest = galleryManifest({ only: /^(ReplyBubble|PointerChip|CopyBtn|FilterChips|Stepper|ComponentTile|SessionList|SpendBadge)$/ });
 const byName = (n) => manifest.components.find((c) => c.name === n);
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -22,8 +22,16 @@ const HAVE_BROWSER = existsSync(chromium.executablePath());
 // --- discovery ------------------------------------------------------------------------------------------------------
 
 test("components are found through the code index, and the gallery's own are not listed", () => {
-    for (const n of ["ReplyBubble", "PointerChip", "CopyBtn", "Stepper"]) assert.ok(byName(n), `${n} missing`);
+    for (const n of ["ReplyBubble", "PointerChip", "CopyBtn", "Stepper", "SpendBadge"]) assert.ok(byName(n), `${n} missing`);
     assert.strictEqual(byName("ComponentTile"), undefined);
+});
+
+test("the whole manifest is built within 1.2 GB of heap: the checker is not given the tests", () => {
+    // A process of its own, as a heap that runs out ends the process. With the tests loaded it took over 2 GB.
+    const code = 'import("./scripts/gallery-gen.mjs").then((m) => console.log("components " + m.galleryManifest().components.length))';
+    const r = spawnSync(process.execPath, ["--max-old-space-size=1200", "-e", code], { cwd: ROOT, encoding: "utf8" });
+    assert.equal(r.status, 0, `status ${r.status}, signal ${r.signal}: ${r.stderr.slice(0, 600)}`);
+    assert.ok(Number(/^components (\d+)$/m.exec(r.stdout)?.[1]) > 300, r.stdout);
 });
 
 test("custom entry modules are found by their file name, the gradient's among them", () => {

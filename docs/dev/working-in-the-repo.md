@@ -185,9 +185,11 @@ not a ratchet: the tree was clean when it was added.
 
 ## Comparing page elements in a test
 
-When `assert.equal(a, b)` fails, Node writes out both values to build its message. A page element leads to its document
-and the whole jsdom window, so one failing line can cost the test process gigabytes. A comparison with `null` is the
-same case: it fails exactly when the element is there.
+When `assert.equal(a, b)` fails, Node writes out both values to build its message. A plain jsdom element prints about 120
+characters. An element with a property that leads to the window writes out the window too: 717,204 characters and a peak
+of 1.3 GB, measured on a page of two paragraphs. CodeMirror's content and line elements have such a property
+(`cmTile.view.observer.win`). A test cannot easily tell the two apart, so the rule covers every element. A comparison
+with `null` is included: it fails exactly when the element is there.
 
 Compare elements with the helpers in `tests/same-node.mjs`. A failure names each side in one line (`<p#a.one> is not
 null`) and the error holds neither element.
@@ -420,7 +422,8 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   per-file weights in `tests/test-shard-weights.json`, and a file not listed there takes its `default`, so a new
   file lands in exactly one shard with no edit. Each CI shard uploads `unit-times-<k>` (leaf tests only,
   `{file, name, ms}`, repo-relative) and `node scripts/test-shards.mjs build <unit-times-*.jsonl>` rewrites the
-  weights from those files (`list 1/3` prints a shard's files).
+  weights from those files (`list 1/3` prints a shard's files). Shard 1's job has more steps than the others, so it
+  starts with their time on its total (`SHARD_EXTRA_MS`): measure it again when a step moves in or out of that job.
   Still run the full `npm test` before you commit; CI runs everything regardless.
 - **Test timings: the runner warns, it never fails.** `scripts/test.mjs` runs a second reporter beside the spec one
   (`scripts/test-times-reporter.mjs`; the console output is unchanged) and, once the run is over, prints ONE block at

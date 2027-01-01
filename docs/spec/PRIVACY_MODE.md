@@ -304,10 +304,21 @@ real index"; the latch: `rows-latch.test.mjs`, `privacy-rows-latch-sw.test.mjs`,
   extension's own surfaces, as "What it does not do" says.
 - The debugger is detached from covered tabs. An approval card held on a covered tab stays up, but approving it sends
   nothing to the page.
-- An isolated exec already running on the tab: its RESULT IS DROPPED, and the model reads the fixed text. From the
-  moment the switch covers the tab, the world is served nothing more (no pointer read, no `ml.sh`, no `ml.fs`) and its
+- An isolated exec already running on the tab: its RESULT IS DROPPED, and the model reads the fixed text. An isolated
+  exec whose run is covered at any moment while it runs gives no result, also when the cover has ended first. A
+  cover that begins and ends after the last change the worker was told of before the result was decided is not seen. From
+  the moment the switch covers the tab, the world is served nothing more (no pointer read, no `ml.sh`, no `ml.fs`) and its
   streamed output is dropped. The script is not stopped: a user-scripts world cannot be stopped from outside (the CDP
   world ends when gate 2 lets go of the debugger), but nothing it reads reaches the run.
+  A cover that begins while a Stop's own commands are already under way does not recall them.
+- A screenshot is refused when privacy mode covered its run at any time while it was taken, also when the cover has ended
+  first and also when the capture failed: a run's own (`workerShot`, every capture of `look`, `locate`, `verify`, an
+  answer's images and a python image), and a device's `tab.screenshot`, in front or behind (`uncoveredShot`). A full-page
+  picture counts as one from its first tile to its last. A page's own screenshot (`CAPTURE_TAB`) is judged by its tab,
+  and the page gets the refusal an unapproved site gets. A picture a page composes from several such requests is judged
+  request by request. A capture an extension page asks for with no tab belongs to no run and is checked before and after
+  it (gate 3). A cover that begins and ends after the last change the worker was told of before the picture was decided is
+  not seen.
 - A detached call or a pending wake is not cancelled. Its next page call is refused like any other.
 
 ## The fixed text
