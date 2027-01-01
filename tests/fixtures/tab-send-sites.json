@@ -46,7 +46,7 @@
     {"file":"src/sw/sw-cdp.ts","in":"cdpShadowResolve","send":"checkedSend","kind":"debugger command","count":1},
     {"file":"src/sw/sw-cdp.ts","in":"checkedSend","send":"chrome.debugger.sendCommand","kind":"debugger command","count":1},
     {"file":"src/sw/sw-cdp.ts","in":"dispatchInput","send":"chrome.debugger.sendCommand","kind":"debugger command","count":1},
-    {"file":"src/sw/sw-cdp.ts","in":"ensureDebuggerAttached","send":"chrome.debugger.attach","kind":"debugger attach","count":1},
+    {"file":"src/sw/sw-cdp.ts","in":"attachTab","send":"chrome.debugger.attach","kind":"debugger attach","count":1},
     {"file":"src/sw/sw-cdp.ts","in":"mainWorldContext","send":"chrome.debugger.sendCommand","kind":"debugger command","count":3},
     {"file":"src/sw/sw-cdp.ts","in":"setClickHide","send":"chrome.tabs.sendMessage","kind":"message to the content script","at":"top frame","count":1},
     {"file":"src/sw/sw-crash-rows.ts","in":"clearCrashed","send":"postToFeedPorts","kind":"to the DevTools panel","count":1},

@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const DIST = fileURLToPath(new URL("../../dist", import.meta.url));
 
-/** A Chromium of our own with the built extension: `ev(fn, …args)` runs `fn` in the extension's worker. */
+/** A Chromium of our own with the built extension: `ev(fn, …args)` runs `fn` in the extension's worker, `evAt(url, fn, …args)` in a page. */
 async function rawBrowser() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wml-hidden-"));
     const proc = spawn(chromium.executablePath(), ["--headless=new", "--no-sandbox", "--remote-debugging-port=0", `--user-data-dir=${dir}`, `--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
@@ -45,7 +45,14 @@ async function rawBrowser() {
         if (!sid) await new Promise((r) => setTimeout(r, 250));
     }
     if (!sid) { await close(); throw new Error("the extension's worker did not start"); }
-    return { ev: (fn, ...args) => evIn(sid, fn, ...args), close };
+    /** Run `fn` in the page at `url`, opened in front. */
+    const evAt = async (url, fn, ...args) => {
+        const { targetId } = await send("Target.createTarget", { url });
+        const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+        for (let i = 0; i < 40 && !(await evIn(sessionId, () => document.readyState === "complete" && location.href !== "about:blank").catch(() => false)); i++) await new Promise((r) => setTimeout(r, 100));
+        return evIn(sessionId, fn, ...args);
+    };
+    return { ev: (fn, ...args) => evIn(sid, fn, ...args), evAt, close };
 }
 
 /** One flat page, whose colour the test sets. */
@@ -134,6 +141,49 @@ test("a tab that is not showing is shot through the debugger with none of our pa
 
         await b.ev(() => new Promise((r) => chrome.storage.sync.set({ cdp: false }, r)));
         expect((await shoot(0)).refused, "with the debugger off").toMatch(/isn't the one showing in its window/);
+    } finally {
+        await b.close();
+        await site.close();
+    }
+});
+
+// --- a device's one-off screenshot of it ---
+
+test("tab.screenshot of a tab that is not showing answers with its picture, as a JPEG when a PNG is over maxBytes, and leaves no debugger on it", async () => {
+    test.setTimeout(60_000);
+    const site = await flatSite();
+    const b = await rawBrowser();
+    try {
+        const { tab, page } = await b.ev(async (origin) => {
+            await new Promise((r) => chrome.storage.sync.set({ cdp: true }, r));
+            const run = await chrome.tabs.create({ url: `${origin}/`, active: true });
+            await new Promise((r) => setTimeout(r, 1500));
+            // Noise, so the PNG is many times the JPEG.
+            await chrome.scripting.executeScript({ target: { tabId: run.id }, func: () => {
+                const c = document.body.appendChild(document.createElement("canvas")), g = c.getContext("2d");
+                c.width = innerWidth; c.height = innerHeight;
+                const d = g.createImageData(c.width, c.height);
+                for (let i = 0; i < d.data.length; i++) d.data[i] = i % 4 === 3 ? 255 : Math.random() * 256;
+                g.putImageData(d, 0, 0);
+            } });
+            return { tab: run.id, page: chrome.runtime.getURL("popup.html") };
+        }, site.origin);
+        const [png, jpeg] = await b.evAt(page, async (tabId) => {
+            const port = chrome.runtime.connect({ name: "ml-sessions" });
+            const ask = (id, more) => new Promise((ok) => {
+                port.onMessage.addListener((m) => { if (m.type === "result" && m.id === id) ok(m.result); });
+                port.postMessage({ type: "cmd", id, command: { type: "tab.screenshot", runtime: "local", target: { tabId }, ...more } });
+            });
+            const kept = (r) => (r.ok ? { kind: r.data.image.slice(5, 15), bytes: r.data.image.length * 0.75, width: r.data.width, height: r.data.height } : r);
+            const first = kept(await ask(1));
+            return [first, kept(await ask(2, { maxBytes: Math.round(first.bytes * 0.9) }))];
+        }, tab);
+        expect(png.kind).toBe("image/png;");
+        expect(jpeg.kind).toBe("image/jpeg");
+        expect(jpeg.bytes).toBeLessThan(png.bytes);
+        expect([jpeg.width, jpeg.height]).toEqual([png.width, png.height]);
+        const after = await b.ev(async (tabId) => ({ active: (await chrome.tabs.get(tabId)).active, attached: (await chrome.debugger.getTargets()).find((t) => t.tabId === tabId)?.attached }), tab);
+        expect(after).toEqual({ active: false, attached: false });
     } finally {
         await b.close();
         await site.close();
