@@ -777,6 +777,7 @@ const GENRES = {
         "python-dialect-str-kind.test.mjs",
         "python-dialect-vectors-wasm.test.mjs",
         "python-dialect-vocab.test.mjs",
+        "python-import-folders.test.mjs",
         "python-inside-collector.test.mjs",
         "python-dialect-zone.test.mjs",
         "python-dialect-zone-files.test.mjs",

@@ -40,6 +40,8 @@ def working():
         _state["added"] = True
 `)}, _own)
     _own["_path"][:] = [_p for _p in _own["_path"] if _p]
+    # The wrapper reads the cell's names with it once the working directory is on the path (python-runtime.ts).
+    import symtable
     return _own["library"], _own["working"]
 _make()
 `;
