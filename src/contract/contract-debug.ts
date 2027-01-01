@@ -258,7 +258,16 @@ export interface AskWhy {
     /** `outside-dialect` and `auto-approval-off` only: an earlier cell of the run ran with the JavaScript bridges lifted, so this cell's namespace
      *  can hold what it took (the card shows `JS_BRIDGE_KEPT_LINE`). */
     bridged?: true;
+    /** `outside-dialect` only: where the refused code is, from the refusal itself. Absent when it has no place in the cell or none is known. */
+    at?: RefusedAt;
 }
+
+/** Where a dialect refusal stands in a cell (docs/spec/CELL_FACTS.md, "Where the refusal is"), counted as {@link AskSite}: lines
+ *  from 1, columns from 0 in UTF-16 units, the end exclusive, in the cell's own text as the model wrote it. `col`, `endLine`
+ *  and `endCol` come all three or not at all. Set by the checker or evaluator that refused, never by the cell or a page, and
+ *  checked by the run's loop in the worker (`whyOfCall`, src/refused-at.ts) and again where it is read (`refusedAtOf`).
+ *  No decision reads it. */
+export interface RefusedAt { line: number; col?: number; endLine?: number; endCol?: number }
 
 /** The ask a run raises when its tab arrives on a page an `ask` policy asks about (src/sw/nav-arrival.ts): Approve lets
  *  the run act on the page, Deny takes the tab back. */
@@ -335,6 +344,11 @@ export interface StepAsk {
      *  claim: `facts` is what is approved. Never in anything the model reads. Drawn after the call's last line while the
      *  ask waits; the Markdown export labels them "values the code reported at the call, not shown to the model". */
     values?: { name: string; text: string }[];
+    /** Where the cell is stopped now, while the ask waits: the `await` it waits at, or the call itself when it waits in
+     *  place. The newest position the cell's sandbox reported, held by the worker to the code it recorded
+     *  (`stoppedSiteIn`); null when the cell is running or it could not be told, absent from a sandbox that does not say.
+     *  DISPLAY ONLY, like `site`; gone once the ask is answered, and in neither export nor anything a page or the model reads. */
+    at?: AskSite | null;
 }
 
 /** ONE step of an agent run: a thought, or a tool call together with its result. One event, not three -- the
@@ -578,6 +592,8 @@ export interface DebugSessionResumed extends DebugBase {
     /** What the run's Python namespace kept (TABLESS_RUN.md, "As built, part 6"). Absent when the run does not offer
      *  `python_exec` or never called it, or the event was written by older code: never "nothing kept". */
     python?: SessionResumedPython;
+    /** Resumed with no tab because the tab it ran on, still open, shows another page. That page is never named. */
+    tabMoved?: true;
 }
 
 /**
@@ -589,6 +605,14 @@ export type SessionResumedPython =
     | { kept: { count?: number } }
     | { reset: { at: number; reason: string; names?: string[]; total?: number } }
     | { gone: true };
+
+/**
+ * What the divider and the exports say of a resume with NO tab, and why when it was not that the tab closed.
+ * @param r the resume
+ * @returns the line, naming no page
+ */
+export const noTabResumeText = (r: { tabMoved?: boolean }): string =>
+    r.tabMoved ? "resumed with no tab: its tab is now on another page" : "resumed with no tab";
 
 /** The event stream injected.js emits over window.postMessage for the sidebar.
  *
@@ -626,8 +650,8 @@ export interface DebugAgentTaskSay extends DebugBase {
     /** The picture the model was given with `text`, as it was given: a raster `data:image` URL (`rasterDataUrl`,
      *  raster.ts). Absent when the model was given none, or one that is not a raster data URL. Set by the worker only. */
     image?: string;
-    /** The model was given a picture with `text` that `image` does not carry, and why the check refused it
-     *  (`rasterRefusal`, raster.ts): not a picture format it draws, or too large. Never beside `image`. Set by the worker only. */
+    /** A picture came with the result and is left out, and why the check refused it (`rasterRefusal`, raster.ts): not a
+     *  picture format a transcript draws, or too large. Never beside `image`. Set by the worker only. */
     imageRefused?: "type" | "size";
 }
 

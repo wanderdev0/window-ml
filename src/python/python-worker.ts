@@ -17,7 +17,7 @@
 import { benchVarsScript } from "./bench-vars";
 import { loadInOrder, startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment, type EachLoad } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
-import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
+import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, bytesOut, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
 import { nameRecorder, type NameRecord, type NameRecorder } from "./name-record";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
@@ -32,6 +32,7 @@ import { OTHER_TEXT, repiece } from "./py-traceback";
 import { cutText, shownText } from "./pkg-card";
 import { unpackWheel } from "./pkg-archive";
 import { sharePackages, type SharedPackages } from "./shared-packages";
+import { stoppedNotes } from "./stopped-note";
 import { pythonTable, type PythonTable, type PythonTableCut } from "../table/table-fit";
 
 // Captured BEFORE the lockdown's strip removes `postMessage` from `self` (`STRIPPED_NAMES`). Every reply
@@ -111,10 +112,11 @@ const pendingWire = new Map<number, { resolve: (answerJson: string) => void; bin
  * later `ML_ANSWER` push (LANE_1_PR2_DESIGN.md).
  * @param id the run message id this call rides (so a late answer can be dropped if the run is gone)
  * @param bind binds a stored table's bytes, which an `ml.table` answer carries beside its JSON, into the cell's namespace
+ * @param carried told each request's `site` just before it is posted ({@link stoppedNotes})
  * @returns `send(request_json) -> answer_json`, awaiting through a per-call ask
  */
-function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => void): (requestJson: string) => Promise<string> {
-    return (requestJson: string) => new Promise((resolve) => {
+function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => void, carried: (site: unknown) => void): (requestJson: string, bytes?: any) => Promise<string> {
+    return (requestJson: string, bytes?: any) => new Promise((resolve) => {
         let seq: number;
         try { seq = Number(JSON.parse(requestJson)?.seq); } catch { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request was not readable" } })); return; }
         if (!Number.isFinite(seq)) { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request carried no seq" } })); return; }
@@ -123,7 +125,10 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
         // client and run it is for is stamped outside.
         try {
             const { call, args, site } = JSON.parse(requestJson) as { call: string; args: unknown[]; site?: unknown };
-            post({ id, mlCall: { seq, call, args: args ?? [], ...(site !== undefined ? { site } : {}) } });
+            // An `ml.vars.set` of a DataFrame carries its Arrow bytes beside the request: copied out of the interpreter's memory, then moved.
+            const table = bytes === undefined || bytes === null ? undefined : bytesOut(bytes);
+            carried(site);
+            post({ id, mlCall: { seq, call, args: args ?? [], ...(site !== undefined ? { site } : {}), ...(table ? { table } : {}) } }, { transfer: table ? [table] : [] });
         } catch (e) {
             pendingWire.delete(seq);
             resolve(JSON.stringify({ seq, error: { code: "Failed", message: String((e as Error)?.message || e) } }));
@@ -416,7 +421,12 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // THE `ml` WIRE TRANSPORT: a leading-underscore global the wrapper folds into `_ml_make` and drops.
         // The worker never sees the client handle (the offscreen document stamps it); this only posts
         // `{ seq, call, args }` and resolves when the answer comes back (LANE_1_PR2_DESIGN.md).
-        if (wire) ns.set("_ml_send", makeWireSend(msgId, (buffer, name) => { bindTableBytes(py, ns, buffer, name); tableBufs.push(name); }));
+        if (wire) {
+            // Where the cell is stopped while a call waits: the position alone, stamped outside like a call.
+            const notes = stoppedNotes({ send: (at) => post({ id: msgId, mlStopped: { at } }), waiting: () => pendingWire.size > 0, now: () => performance.now(), setTimer: (fn, ms) => { setTimeout(fn, ms); } });
+            ns.set("_ml_send", makeWireSend(msgId, (buffer, name) => { bindTableBytes(py, ns, buffer, name); tableBufs.push(name); }, notes.carried));
+            ns.set("_ml_stopped", notes.say);
+        }
         // LIVE stdout tee (opt-in streaming): Pyodide's JS-side setStdout wraps the interpreter's real stdout,
         // which the prelude's _MlTee writes through to. No callback object lands in the namespace — a JsProxy
         // of one is a JS `Function` constructor to a hostile cell. Cleared in finally.
@@ -516,7 +526,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         watch?.close();
         if (at !== ns) at.destroy();
         if (!kept) injectInputs(ns, null, harness);
-        if (wire) { try { ns.delete("_ml_send"); } catch { /* the wrapper dropped it */ } }
+        if (wire) for (const name of ["_ml_send", "_ml_stopped"]) { try { ns.delete(name); } catch { /* the wrapper dropped it */ } }
         if (onStdout) { try { py.setStdout({}); } catch { /* ignore */ } }
         for (const name of tableBufs) { try { ns.delete(name); } catch { /* the frame builder already took it */ } }
         try { ns.delete("_ipc_result"); } catch { /* not set */ }
@@ -642,8 +652,10 @@ function onMessage(e: MessageEvent): void {
             // An `ml.table` answer over a STORED table carries its bytes beside the JSON (offscreen.ts `tableAnswerBytes`):
             // copied once into a bytearray named for this call, which the frame builder takes from the namespace.
             const buffer = msg.mlAnswer.buffer;
-            const data = (msg.mlAnswer.answer as { value?: { data?: { kind?: unknown; buf?: unknown } } } | null)?.value?.data;
-            if (buffer instanceof ArrayBuffer && data && data.kind === "value") {
+            const answer = msg.mlAnswer.answer as { value?: { data?: { kind?: unknown; buf?: unknown } }; table?: { buf?: unknown } } | null;
+            // `table`: a stored `ml.vars` table (ml-facade.ts `_Stored`).
+            const data = answer?.table ?? (answer?.value?.data?.kind === "value" ? answer.value.data : undefined);
+            if (buffer instanceof ArrayBuffer && data) {
                 const name = `_ml_wbuf_${msg.mlAnswer.seq}`;
                 try { pending.bind(buffer, name); data.buf = name; }
                 catch { pending.resolve(JSON.stringify({ seq: msg.mlAnswer.seq, error: { code: "Failed", message: "the table's bytes could not be handed to the sandbox" } })); return; }

@@ -5,8 +5,8 @@
 // NESTING at two fixed sites; seeded sample, WANT triples at seed 0x2678e3; dead applymap, one cell per HOLDER; map entry
 // 11 cells (5 controls + 6 refusals); hook rows 15 rows, 16 inside cells and 16 approved-cell controls (one per code);
 // fixed-builtin foreign-object row, 15 builtins x 2 (direct and map) = 30 inside cells and 30 approved-cell controls;
-// wrapper-global and __builtins__ rows 762 inside cells: 139 global names x 2 setups x 2 cells + 47 builtins-mapping names
-// x 2 setups x 2 cells = 744, plus the emptied/replaced __builtins__ rows (8), the restore-on-error/refusal rows (4), 3a (2)
+// wrapper-global and __builtins__ rows 786 inside cells: 143 global names x 2 setups x 2 cells + 49 builtins-mapping names
+// x 2 setups x 2 cells = 768, plus the emptied/replaced __builtins__ rows (8), the restore-on-error/refusal rows (4), 3a (2)
 // and 3b (4); discovery row, public methods of six pandas receivers (at least 540 methods, at least 1253 positional slots)
 // plus three keyword cells (func=, key=, arg=) per method = 2873 cells or more. Each cell runs once; cold and warm are the
 // caller suite's own rows.

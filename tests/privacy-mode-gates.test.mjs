@@ -58,6 +58,7 @@ const setSwitch = async (v) => {
     await flush();
 };
 const on = (tabs) => ({ all: false, tabs, urls: {}, pending: [] });
+const off = on([]);
 const ALL = { all: true, tabs: [], urls: {}, pending: [] };
 const BANK = "https://bank.example/account?id=123";
 const THIS_TAB = "Privacy mode is on for this tab: no run can use it until it is turned off.";
@@ -269,6 +270,67 @@ for (const how of Object.keys(TALKING)) {
             assert.match((await call).result, /FOUND/);
         } finally { release?.(); delete crypto.subtle.digest; bgRuns.delete("r1"); }
         assert.deepEqual(order, ["script ended", "the last line", "settled"]);
+    });
+}
+
+// --- an exec that was covered at any moment stores no variable after it ---
+
+/** One exec that names only `ml.vars`, over a store of its own. `during(send, cover)` is its script. */
+async function varsExec(how, during) {
+    const store = new Map([["earlier", 1]]);
+    const serve = async ({ call, args: [name, value] }) => {
+        if (call === "set") store.set(name, value);
+        if (call === "delete") store.delete(name);
+        return { ok: call === "get" ? store.get(name) : null };
+    };
+    // Covered by the run's recorded page: a cover of the tab itself detaches the debugger, which ends that route's call.
+    L[P.PRIVACY_SALT_KEY] = "a".repeat(64);
+    const PAGE = "https://bank.example/recorded";
+    bgRuns.set("r1", { p: { pageUrl: PAGE } });
+    try {
+        await setSwitch(off);
+        TALKING[how](async (world) => during((call, ...args) => world.call({ op: "vars", call, args }), async (covered) => setSwitch(covered ? await holdingPage(PAGE) : off)));
+        const { result } = await runIsolatedExec(isoCall({ how, reason: "vars", vars: true, serve }));
+        return { store: Object.fromEntries(store), result };
+    } finally { await setSwitch(off); bgRuns.delete("r1"); }
+}
+const REFUSED = { error: P.PRIVACY_REFUSAL };
+
+for (const how of Object.keys(TALKING)) {
+    test(`gate 4: an exec that was covered at any moment stores no variable after it, and its names are not kept (${how})`, async () => {
+        const got = [];
+        const r = await varsExec(how, async (vars, cover) => {
+            await cover(true); await cover(false);   // no call and no line falls in the cover
+            got.push(await vars("set", "later", 2), await vars("delete", "earlier"), await vars("get", "earlier"));
+        });
+        assert.deepEqual(got, [REFUSED, REFUSED, { ok: 1 }], "a set and a delete are refused; a read changes nothing and is judged for itself");
+        assert.deepEqual(r.store, { earlier: 1 }, "nothing new, and the earlier value stays");
+        assert.equal(r.result, P.PRIVACY_REFUSAL);
+    });
+
+    test(`gate 4: a variable set before the cover stays set, and one set under it is refused (${how})`, async () => {
+        const got = [];
+        const r = await varsExec(how, async (vars, cover) => {
+            got.push(await vars("set", "before", 2));
+            await cover(true);
+            got.push(await vars("set", "under", 3), await vars("get", "before"));
+            await cover(false);
+            got.push(await vars("set", "before", 4));
+        });
+        assert.deepEqual(got, [{ ok: null }, REFUSED, REFUSED, REFUSED]);
+        assert.deepEqual(r.store, { earlier: 1, before: 2 }, "the change made before the cover is kept as it was made");
+    });
+
+    test(`gate 4: control, an exec no cover touched sets and deletes, also when the switch covers another page meanwhile (${how})`, async () => {
+        const got = [];
+        const r = await varsExec(how, async (vars) => {
+            got.push(await vars("set", "a", 2));
+            await setSwitch(await holdingPage("https://other.example/"));
+            got.push(await vars("set", "b", 3), await vars("delete", "earlier"));
+        });
+        assert.deepEqual(got, [{ ok: null }, { ok: null }, { ok: null }]);
+        assert.deepEqual(r.store, { a: 2, b: 3 });
+        assert.match(r.result, /FOUND/);
     });
 }
 

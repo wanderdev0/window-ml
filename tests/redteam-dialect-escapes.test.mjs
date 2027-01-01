@@ -170,7 +170,7 @@ function policyRule(src, facts, effect, label) {
 }
 
 // --- a string literal in a script: the value is JavaScript's, or the script asks ---
-// guards: src/readonly-exec/tokenizer.ts tokenize; src/readonly-exec/parser.ts parsePrimary; src/readonly-exec.ts evalReadonly
+// guards: src/readonly-exec/read-script.ts readScript, CONVERT.Literal; src/readonly-exec.ts evalReadonly
 
 for (const [name, raw] of FORMS) {
     test(`script string ${name}: the value is JavaScript's, or the script asks`, async () => {
@@ -179,7 +179,7 @@ for (const [name, raw] of FORMS) {
 }
 
 // --- template text in a script: the value is JavaScript's, or the script asks ---
-// guards: src/readonly-exec/tokenizer.ts scanTemplate, skipTemplateSpan; src/readonly-exec/parser.ts parsePrimary; src/readonly-exec.ts evalReadonly
+// guards: src/readonly-exec/read-script.ts readScript, CONVERT.TemplateLiteral; src/readonly-exec.ts evalReadonly
 
 for (const [name, raw] of FORMS) {
     test(`script template ${name}: the value is JavaScript's, or the script asks`, async () => {
@@ -188,7 +188,7 @@ for (const [name, raw] of FORMS) {
 }
 
 // --- an object key written with an escape: the key is the one JavaScript writes ---
-// guards: src/readonly-exec/tokenizer.ts tokenize; src/readonly-exec/parser.ts parseObject; src/readonly-exec.ts evalReadonly
+// guards: src/readonly-exec/read-script.ts readScript, CONVERT.ObjectExpression, CONVERT.Literal; src/readonly-exec.ts evalReadonly
 
 for (const [raw, key] of KEY_FORMS) {
     test(`script object key ${raw}: the key is the one JavaScript writes, or the script asks`, async () => {
@@ -197,7 +197,7 @@ for (const [raw, key] of KEY_FORMS) {
 }
 
 // --- a policy comparison: the decision is JavaScript's, or the policy is broken; never allow on a misread ---
-// guards: src/readonly-exec/tokenizer.ts tokenize; src/readonly-exec/policy-realm.ts evalPolicy
+// guards: src/readonly-exec/read-script.ts readPolicy, CONVERT.BinaryExpression, CONVERT.Literal; src/readonly-exec/policy-realm.ts evalPolicy
 
 for (const [name, raw] of FORMS) {
     test(`policy comparison ${name}: the decision is JavaScript's, or the policy is broken`, () => {
@@ -211,7 +211,7 @@ for (const [name, raw] of FORMS) {
 }
 
 // --- includes and startsWith: the decision is JavaScript's, or the policy is broken; never allow on a misread ---
-// guards: src/readonly-exec/tokenizer.ts tokenize; src/readonly-exec/policy-realm.ts evalPolicy
+// guards: src/readonly-exec/read-script.ts readPolicy, CONVERT.MemberExpression, CONVERT.CallExpression, CONVERT.Literal; src/readonly-exec/policy-realm.ts evalPolicy
 
 for (const [name, raw] of FORMS) {
     test(`policy includes/startsWith ${name}: the decision is JavaScript's, or the policy is broken`, () => {
@@ -226,7 +226,7 @@ for (const [name, raw] of FORMS) {
 }
 
 // --- template text in a policy: the decision is JavaScript's, or the policy is broken; never allow on a misread ---
-// guards: src/readonly-exec/tokenizer.ts scanTemplate; src/readonly-exec/policy-realm.ts evalPolicy
+// guards: src/readonly-exec/read-script.ts readPolicy, CONVERT.TemplateLiteral; src/readonly-exec/policy-realm.ts evalPolicy
 
 for (const [name, raw] of FORMS) {
     test(`policy template ${name}: the decision is JavaScript's, or the policy is broken`, () => {
@@ -239,7 +239,7 @@ for (const [name, raw] of FORMS) {
 }
 
 // --- an object key in a policy written with an escape: the key is the one JavaScript writes, or the policy is broken ---
-// guards: src/readonly-exec/tokenizer.ts tokenize; src/readonly-exec/parser.ts parseObject; src/readonly-exec/policy-realm.ts evalPolicy
+// guards: src/readonly-exec/read-script.ts readPolicy, CONVERT.ObjectExpression, CONVERT.Literal; src/readonly-exec/policy-realm.ts evalPolicy
 
 for (const [raw, key] of KEY_FORMS) {
     test(`policy object key ${raw}: the key is the one JavaScript writes, or the policy is broken`, () => {
@@ -251,7 +251,7 @@ for (const [raw, key] of KEY_FORMS) {
 }
 
 // --- a regex literal in a policy: the decision is JavaScript's, or the policy is broken ---
-// guards: src/readonly-exec/tokenizer.ts tokenize, regexAllowed; src/readonly-exec/policy-realm.ts evalPolicy
+// guards: src/readonly-exec/read-script.ts readPolicy, CONVERT.Literal; src/readonly-exec/policy-realm.ts evalPolicy
 
 for (const [lit, match, nonmatch] of REGEX_LITERALS) {
     test(`policy regex literal ${lit}: the decision is JavaScript's, or the policy is broken`, () => {
@@ -264,7 +264,7 @@ for (const [lit, match, nonmatch] of REGEX_LITERALS) {
 }
 
 // --- a RegExp source built from a policy string literal: the decision is JavaScript's, or the policy is broken ---
-// guards: src/readonly-exec/tokenizer.ts tokenize; src/readonly-exec/policy-realm.ts evalPolicy
+// guards: src/readonly-exec/read-script.ts readPolicy, CONVERT.CallExpression, CONVERT.Literal; src/readonly-exec/policy-realm.ts evalPolicy
 
 for (const [raw, match, nonmatch] of REGEX_SOURCES) {
     test(`policy RegExp source ${raw}: the decision is JavaScript's, or the policy is broken`, () => {
@@ -277,7 +277,7 @@ for (const [raw, match, nonmatch] of REGEX_SOURCES) {
 }
 
 // --- a comment inside a template expression: the value is V8's, or the script asks; a policy never allows on a misread ---
-// guards: src/readonly-exec/tokenizer.ts scanTemplate, findExprEnd, skipTemplateSpan; src/readonly-exec/policy-realm.ts evalPolicy
+// guards: src/readonly-exec/read-script.ts readPolicy, CONVERT.TemplateLiteral; src/readonly-exec/policy-realm.ts evalPolicy
 
 const TEMPLATE_COMMENTS = [
     ["1/*}*/", "`a${1/*}*/}b`"],
@@ -299,7 +299,7 @@ for (const [name, tpl] of TEMPLATE_COMMENTS) {
 }
 
 // --- an unterminated block comment: JavaScript refuses it, so the script asks and the policy is broken ---
-// guards: src/readonly-exec/tokenizer.ts skipBlockComment, skipLineComment, tokenize; src/readonly-exec/policy-realm.ts evalPolicy
+// guards: src/readonly-exec/read-script.ts readScript, readPolicy; src/readonly-exec/policy-realm.ts evalPolicy
 
 const UNTERMINATED_COMMENTS = ["/*", "/* x *", "/*/"];
 
@@ -314,7 +314,7 @@ for (const cmt of UNTERMINATED_COMMENTS) {
 }
 
 // --- a raw line end in a regex literal: JavaScript refuses it, so the script asks and the policy is broken ---
-// guards: src/readonly-exec/tokenizer.ts scanRegex, regexAllowed, tokenize; src/readonly-exec/policy-realm.ts evalPolicy
+// guards: src/readonly-exec/read-script.ts readPolicy, CONVERT.Literal; src/readonly-exec/policy-realm.ts evalPolicy
 
 const LINE_ENDS = [["LF", "\n"], ["CR", "\r"], ["LS", "\u2028"], ["PS", "\u2029"]];
 const RAW_LINE_END_REGEXES = [
@@ -338,7 +338,7 @@ for (const [kind, make] of RAW_LINE_END_REGEXES) {
 }
 
 // --- where a line comment ends: the value is V8's, or the script asks; a policy never allows on a misread ---
-// guards: src/readonly-exec/tokenizer.ts skipLineComment, tokenize; src/readonly-exec/policy-realm.ts evalPolicy
+// guards: src/readonly-exec/read-script.ts readScript, readPolicy; src/readonly-exec/policy-realm.ts evalPolicy
 
 const LINE_COMMENT_ENDS = [["LF", "\n"], ["CR", "\r"], ["CRLF", "\r\n"], ["LS", "\u2028"], ["PS", "\u2029"]];
 

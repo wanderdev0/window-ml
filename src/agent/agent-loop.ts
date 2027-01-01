@@ -45,6 +45,7 @@ import { withoutModelNotes } from "../sidebar/transcript/model-notes";
 import { REGISTRY_FORM_MAX, shownCounts, type RedactionCut } from "../secret-registry";
 import { CRASH_SUMMARY } from "./crash-summary";
 import { STOPPED_SURVEY } from "./cut-call";
+import { whyOfCall } from "../refused-at";
 import { stepImageLine, withStepImages, type ImageRefusal } from "../step-images";
 
 export type Approval = "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled";
@@ -1313,7 +1314,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     // A gate that THREW decided nothing: the call does not run, and the model reads why.
                     let rawDecision: ApprovalDecision | undefined, gateErr: { e: unknown } | undefined;
                     let askWhy: import("../contract").AskWhy | undefined;
-                    try { askWhy = deps.askWhy?.(call.name, args); } catch (e) { threw(call.name, "auto-approve", e); }
+                    try { askWhy = whyOfCall(call.name, args, deps.askWhy?.(call.name, args)); } catch (e) { threw(call.name, "auto-approve", e); }
                     try { rawDecision = await deps.approve({ tool: call.name, arguments: args, seq: s, step, ...(askWhy ? { askWhy } : {}) }); }
                     catch (e) { threw(call.name, "approve", e); gateErr = { e }; }
                     lastApproveMs = Date.now() - gateT0;

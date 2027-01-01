@@ -34,8 +34,10 @@ export class Project {
     /**
      * @param {string} root the repo root; relative paths everywhere else resolve against it.
      * @param {string} [tsconfig] relative to root.
+     * @param {(file: string) => boolean} [only] which of the config's files (root-relative) to start from, for a reader that
+     *   needs the types of a few: what they import is loaded too. The refactor tools leave it out, as an edit can reach any file.
      */
-    constructor(root, tsconfig = "tsconfig.json") {
+    constructor(root, tsconfig = "tsconfig.json", only = () => true) {
         this.root = path.resolve(root);
         const configPath = path.join(this.root, tsconfig);
         const cfg = ts.getParsedCommandLineOfConfigFile(configPath, {}, {
@@ -45,7 +47,7 @@ export class Project {
         if (!cfg) throw new Error(`cannot read ${configPath}`);
         this.options = cfg.options;
         /** @type {Set<string>} */
-        this.names = new Set(cfg.fileNames.map((f) => path.resolve(f)));
+        this.names = new Set(cfg.fileNames.map((f) => path.resolve(f)).filter((f) => only(this.rel(f))));
         /** In-memory contents, keyed by absolute path. A file absent here reads from disk. @type {Map<string, {text: string, version: number}>} */
         this.edits = new Map();
         const host = {
