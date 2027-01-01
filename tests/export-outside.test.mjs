@@ -517,6 +517,17 @@ test("no run of backticks in a formula ends its block, wherever the run stands",
     }
 });
 
+test("the marker of a masked value stands in a cited formula as it was stored, in both exports", () => {
+    for (const [name, is] of [["PW", true], ["API_KEY", true], ["PLUG_API_KEY", false]]) {
+        const v = `\\frac{[REDACTED:${name}]}{2}`, s = formulaCited(`so ${CITED} ok`, v), doc = new JSDOM(inPrint(s)).window.document;
+        const block = is ? mathBlock(v) : mathBlock(v).replace("math", "");
+        assert.ok(serializeSession(s).md.includes(block), name);
+        // Drawn, an underscore is a subscript; refused, the block holds the value as it is.
+        if (is) assert.ok(doc.querySelector(".katex-display").textContent.replace(/[\s\u200b]/g, "").includes(`[REDACTED:${name.replace("_", "")[0]}`), name);
+        else assert.ok([...doc.querySelectorAll("pre code")].some((c) => c.textContent === v), name);
+    }
+});
+
 test("the formulas one answer cites share a text's limits, and no command of one holds in another", () => {
     const cites = (values) => run({ summary: values.map((_, i) => `![a](@tool:abc123${i + 1}:out)`).join(" and "), steps: values.map((value, i) => ({ step: i + 1, seq: i + 1, tool: "python_exec", token: `abc123${i + 1}`, arguments: {}, result: value, renderOut: { type: "python-out", latex: true, value } })) });
     const long = `x${" ".repeat(8000)}+1`, md = serializeSession(cites([long, long, long])).md;
