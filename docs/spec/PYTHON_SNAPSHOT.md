@@ -186,12 +186,23 @@ forever, and a later front end (a byte-reading command, a backup reader, a host 
 
 - **A MAC over the record and the image**, HMAC-SHA-256 under a key that only the extension's own realms hold, written
   beside them when the image is taken and verified BEFORE a byte is written on restore, before the layout guard.
-- **Where the key lives.** Recommended: a new random 32-byte key in `chrome.storage.local`, the class of
-  `FAKE_KEY_STORAGE` (`src/sw/sw-fake-key.ts`: "never sync, never in a backup, an export or anything the model reads"),
-  under its own name, never derived from the fakes' key. It survives a worker eviction and a browser restart, and the
-  offscreen document can read it (it already uses `chrome.storage`). It never reaches a Python worker: the MAC is
-  computed and checked in the offscreen document over the bytes the worker hands over. Declared with `defineState`,
-  audience `never`. Losing it (a cleared profile) makes every image fail its MAC, which deletes it: safe.
+- **Where the key lives** (decided 2027-01-01). One HMAC-SHA-256 `CryptoKey`, `extractable: false`, usages `sign` and
+  `verify` and no other, stored in the IndexedDB database of the extension's own origin that holds the age mark
+  (Conditions 4). The offscreen document makes it with `crypto.subtle.generateKey` and is the only code that uses it: the
+  MAC is computed and checked there, over the bytes the Python worker hands over, and the key is in no message, to a worker
+  or to anything else. Extension code can ask for the key to be used; nothing can copy it. The pattern is the one
+  `src/sw/secret-vault.ts` and `src/hub/keys.ts` follow. It is never derived from another key, and it survives a worker
+  eviction and a browser restart.
+- **Who cannot reach it.** A page and a content script have another origin, so this database is not among theirs. The run's
+  Python worker has the extension's origin but cannot open the database that holds the key: `indexedDB` is removed from it
+  before any cell runs (`src/python/lockdown.ts`; the browser row is "a READONLY cell reads NONE of the net/IO names, and
+  the same probe finds every one in a FULL worker (route 1)", `tests/e2e/redteam-hard-python-realm.spec.mjs`). A worker
+  started without that lockdown could open it; no product code starts one (`tests/python-hardened-senders.test.mjs`): a
+  message that leaves `hardened` out gets the locked worker. Who may ask the offscreen document to start a worker at all is
+  `docs/dev/site-access.md`, "What the content script sends outside the gate".
+- **A key that is missing or is not this key.** A stored key that is extractable, or has another algorithm or other usages,
+  counts as lost. With no key every image fails its MAC and is deleted, and a new key is made for the next one. The key and
+  the age marks are in one database, so losing the database deletes every image: safe.
 - **What fails it.** Anything altered, replaced, truncated or copied from another session (the session hash is inside
   the MACed record). It is deleted, logged, and the run cold-starts. So the person deleting the file, or anything else
   editing it, is harmless by construction: the worst outcome is a cold start.
@@ -516,13 +527,15 @@ Each is a test or a row a builder writes.
     deletes it (`forgetAgentFiles` extended). A refused restore deletes it.
 17. **State registry.** The image and its record are run state: `defineState` id `python.snapshot`, scope `session`,
     realm `worker`, audience `human`, declared in `src/sw/sw-agent-files.ts` beside `session.files`, reading the record
-    (size, time taken, usable or not), never the bytes. The MAC key: `defineState`, audience `never`, beside its storage.
+    (size, time taken, usable or not), never the bytes. The MAC key: `defineState` id `python.snapshotKey`, realm
+    `offscreen`, audience `never`, beside the age mark.
     The seed, the outside mark and the bridge mark are fields of the record, not stores of their own (`docs/dev/state.md`:
     no fourth copy). The age mark is the one exception, because it changes after the image is written: `defineState` id
     `python.snapshotAge`, scope `session`, realm `offscreen`, audience `human`, beside its database. Its `lostOn` is
     empty: the registry's losses (`StateLoss`, `src/state-registry.ts`) have no value for a backup, and it survives each
-    one they name. The backup inventory classifies the MAC key and the age mark's database as `never`, so a restored
-    backup carries no mark, and an image met without its mark restores with the older wording.
+    one they name. The backup inventory classifies the database that holds the MAC key and the age marks as `never`, so a
+    restored backup carries neither: an image that came with it fails its MAC and is deleted. Only a mark that is missing
+    alone, its key still there, gives the older wording.
 18. **Red team before it ships.** The restore is a new way state enters the sandbox. A red-team session writes, failing
     first: a run cannot read, write, stat or list the image by any path (every row above); a tampered image (one flipped
     byte of `restricted.c`'s allow tables, a wrong layout, a truncation, an image copied from another session) is
@@ -606,6 +619,11 @@ Beside the rows named in Conditions 1 and 18 and in the slices table. Each is a 
   no browser row is swept the same way.
 - **The person's line.** An image not taken because the browser gave no version, system or architecture reads `this
   browser did not give its version or system`, and the model's line is the one every `not-saved` gives.
+- **The MAC key.** `exportKey` rejects, in every format. A stored key that is extractable, and one with another usage or
+  another algorithm, a row each: every image fails and is deleted, and the next image is under a new key. The database
+  lost: every image is deleted, with no older wording. The mark lost alone: the image restores with the older wording.
+  A restored backup: its images are deleted. No message to a Python worker carries the key: a row over every kind in
+  `WORKER_POSTS` (`src/python/py-mark.ts`). The key is made and used in the offscreen document only.
 - **The outside mark.** Missing, and any value but the two written ones: refused. Changed with the MAC not redone:
   refused. A marked worker restored, saved and restored again is still marked.
 - **The lines.** Clean; older with n = 1 ("before your last cell", never "last 1 cells"), with n = 3 and with no count.
@@ -672,15 +690,7 @@ A failure in items 1 to 3 resets that item's count after the repair.
 
 1. The folder's and the file's names (`system/`, `python-state`), and the panel's label for the folder.
 2. Closed 2026-12-26: the files panel's delete is built; it needs `system/python-state` as a third place ("Deleting it").
-3. Where the MAC key lives: `chrome.storage.local` is the fakes' key's class, but `storage.local` is readable by the
-   extension's content scripts by default; whether to restrict its access level, or keep the key in
-   `chrome.storage.session` (lost at a browser restart, which deletes every image by failing the MAC). What main does
-   today: nothing in `src/` calls `chrome.storage.local.setAccessLevel`, so `storage.local` keeps Chrome's default
-   (trusted and untrusted contexts), and `FAKE_KEY_STORAGE` (`src/sw/sw-fake-key.ts`) is readable by the extension's
-   own content scripts. That is an existing condition this feature inherits and must not rely on. `setAccessLevel`
-   sets a whole storage area, not one key. Recommended: restrict `chrome.storage.local` to trusted contexts, which
-   covers both keys, after checking that no content script reads `storage.local` today; if one does, keep this key
-   where no content script reads it and say which.
+3. Closed 2027-01-01: the MAC key is a non-extractable key in the age mark's database ("Where the key lives").
 4. Whether the live-turn reap (`REAP_LIVE_MS`) takes an image too (recommended yes), and whether a release keeps an
    image already taken (recommended yes: a release frees memory, which the image does not hold).
 5. Pending tasks: skip (recommended) or cancel.
