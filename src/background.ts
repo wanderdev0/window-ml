@@ -28,7 +28,7 @@ import { browserInfo, cropDataUrl } from "./util";   // the fork's settings sche
 import { workerRaster } from "./raster";
 import { holdCardFocus } from "./sw/card-focus-hold";   // our card leaves the keyboard alone while a trusted click is sent
 import { ensureDebuggerAttached, releaseDebugger, cdpClick, cdpScreenshot } from "./sw/sw-cdp";   // CDP/debugger layer (strict-CSP exec, trusted click/type, host-grant-free screenshot)
-import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, captureShowingTab, NOT_SHOWING } from "./sw/sw-capture";
+import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, captureShowingTab, NOT_SHOWING, whileTabUncovered } from "./sw/sw-capture";
 import { coveredNow, placementRefusal, placementText, PrivacyRefused, sessionCovered, tabCovered } from "./sw/sw-privacy";
 import { PlacementRefused } from "./privacy-placement";
 import { buildWorkerTools, workerSpend, runChat } from "./sw/worker-tools";
@@ -61,7 +61,7 @@ import { syncPresence, isVisible, presence, injectRunTools, injectPageScripts, S
 import { reloadCrashed } from "./sw/sw-crash-reload";   // the Reload beside a turn a page crash ended
 import { answerGate, answerRefusal, type AnswerGate } from "./sw/sw-answer-gate";
 import { toAsker } from "./sw/top-frame";
-import { isExtensionSender, senderFacts, editSiteAccess, pageRefusal, agentRefusal, readSiteLists, selfApprovalFacts, senderSelfApproves, siteLevels, siteSchemaReady, upgradeNotice, dismissUpgradeNotice } from "./sw/sw-site-access";
+import { isExtensionSender, senderFacts, editSiteAccess, coveredPageRefusal, pageRefusal, agentRefusal, readSiteLists, selfApprovalFacts, senderSelfApproves, siteLevels, siteSchemaReady, upgradeNotice, dismissUpgradeNotice } from "./sw/sw-site-access";
 import { POLICIES_CHANGED } from "./policies-changed";
 import { policiesReady, onPoliciesChanged, forgetRunPolicies, addGlobalPolicy, editPolicy, removePolicy, policyView, sessionPolicies, removeFromSession, savedPoliciesUnread, isFilesRule } from "./sw/sw-policies";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX } from "./sw/policy-valid";
@@ -1741,9 +1741,9 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         const doCapture = () => sender.tab
             ? (sender.tab.id != null ? captureOwnTab(sender.tab.id, undefined, null) : Promise.reject(new Error(NOT_SHOWING)))
             : captureShowingTab();
-        (async () => {
+        const tabId = sender.tab?.id;
+        const take = async (): Promise<{ data: string } | { error: string }> => {
             const cfg = await getConfig();
-            const tabId = sender.tab?.id;
             // PREFER CDP when it's enabled: Page.captureScreenshot captures the SAME viewport at the SAME device
             // pixel ratio as captureVisibleTab (verified: 800x600@2 → 1600x1200), so the coordinate math is
             // identical — but it works on strict / "On click" pages with NO host grant (the debugger is exempt,
@@ -1752,14 +1752,14 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             let cdpErr = "";
             if (cfg.cdp && tabId != null) {
                 const shot = await cdpScreenshot(tabId, false, null);
-                if ("ok" in shot) { sendResponse({ data: shot.dataUrl }); return; }
+                if ("ok" in shot) return { data: shot.dataUrl };
                 cdpErr = shot.error;   // attach conflict (real DevTools open) / no debugger permission → fall back below
             }
             // Fallback (CDP off, or its attach failed): captureVisibleTab. Chrome RATE-LIMITS it (~2/sec —
             // MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND); a burst of look()/locate() trips a TRANSIENT quota error
             // the model can't act on, so wait out the ~1s window and retry a few times before surfacing it.
             for (let attempt = 0; ; attempt++) {
-                try { sendResponse({ data: await doCapture() }); return; }
+                try { return { data: await doCapture() }; }
                 catch (err) {
                     const emsg = (err as Error)?.message || String(err);
                     if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/i.test(emsg) && attempt < CAPTURE_RETRIES) {
@@ -1773,17 +1773,19 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                         const cdpNote = cdpErr
                             ? ` The debugger route (CDP) is enabled but couldn't attach here (${cdpErr}) — close Chrome DevTools on this tab if it's open, then retry.`
                             : " Easiest fix: enable \"Debugger-based actions (CDP)\" in window.ml Settings → Advanced — then look/locate screenshot via the debugger (exempt from site access), exactly how exec works here.";
-                        sendResponse({ error:
+                        return { error:
                             `Can't screenshot this page — captureVisibleTab needs "On all sites" access; a per-site grant like this host does NOT enable it.${cdpNote} ` +
                             "Alternatively set the extension's site access to \"On all sites\" (right-click the toolbar icon → \"This can read and change " +
                             "site data\" → \"On all sites\"). Then ask me to look again."
-                        });
-                        return;
+                        };
                     }
-                    sendResponse({ error: emsg }); return;
+                    return { error: emsg };
                 }
             }
-        })();
+        };
+        // A page's own tab is judged as the router judged it, by its id, for as long as the capture takes.
+        void (tabId == null ? take() : whileTabUncovered(tabId, take)).catch((e) => ({ error: (e as Error)?.message || String(e) }))
+            .then((r) => sendResponse(r ?? { error: coveredPageRefusal(sender) }));
         return true;
 
     } else if (message.type === "SAVE_SESSION") {

@@ -39,6 +39,7 @@ import { TURN_STOPPED } from "./sw-call-dispatch";
 import { EXEC_FS_WRITES } from "./sw-current-mounts";
 import { PAGE_BUNDLE } from "./page-tool-text";
 import { VARS_CHANGES } from "../ml/ml-vars";
+import { watchAddress } from "./tab-address";
 
 /** What the worker binds in the isolated world: the pointer reads the script names, `ml.current` (or why not), and
  *  whether `ml.sh` is there (the script names it and the worker bound it to the step; its calls ride the channel). */
@@ -520,28 +521,6 @@ const WHY: Record<ExecReason, string> = {
     default: "it is the default here",
     plain: "",
 };
-
-type NavEvent = { addListener(fn: (d: { tabId: number; frameId: number; url: string }) => void): void };
-// state: plumbing — who is told of a tab's new address, while an exec runs
-const addressWatchers = new Set<(tabId: number, url: string) => void>();
-// state: plumbing — the browser's events already listened to: one listener each, for every exec
-const heardEvents = new WeakSet<NavEvent>();
-
-/**
- * Tell `onUrl` each address the tab's top frame moves to, a change without a new document included, until the returned
- * function is called.
- */
-function watchAddress(tabId: number, onUrl: (url: string) => void): () => void {
-    const nav = globalThis.chrome?.webNavigation;
-    for (const e of [nav?.onCommitted, nav?.onHistoryStateUpdated, nav?.onReferenceFragmentUpdated] as (NavEvent | undefined)[]) {
-        if (!e || heardEvents.has(e)) continue;
-        heardEvents.add(e);
-        e.addListener((d) => { if (d.frameId === 0) for (const w of [...addressWatchers]) w(d.tabId, d.url); });
-    }
-    const watcher = (id: number, url: string): void => { if (id === tabId) onUrl(url); };
-    addressWatchers.add(watcher);
-    return () => { addressWatchers.delete(watcher); };
-}
 
 /** Does this call, as the script's world sent it, set or delete a variable (`ml.vars`)? */
 const changesVars = (req: unknown): boolean => {
