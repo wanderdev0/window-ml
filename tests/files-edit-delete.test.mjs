@@ -20,8 +20,8 @@ globalThis.indexedDB = new IDBFactory();   // before the worker modules open the
 
 const T = { timeout: 20000 };
 const local = {}, session = { ml_sessions_browser_seen: true, ml_browser_token: "0123456789abcdef0123456789abcdef" };
-/** `journal`: run just before a journal write is asked of storage, in the write's own task. */
-const at = { journal: null, fail: false };
+/** `journal`: run just before a journal write is asked of storage, in the write's own task. `secrets`: a read of the secret settings rejects. */
+const at = { journal: null, fail: false, secrets: false };
 /** The worker's listeners for a storage change, and the privacy switch set as a person's press sets it: stored, then told. */
 const changed = [];
 const privacy = async (v) => {
@@ -34,6 +34,7 @@ const area = (store) => ({
     get: async (keys) => {
         if (keys == null) return structuredClone(store);
         const defaults = typeof keys === "object" && !Array.isArray(keys) ? keys : {};
+        if (at.secrets && "apiKey" in defaults) throw new Error("storage.sync unavailable");
         const list = typeof keys === "string" ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
         return structuredClone({ ...defaults, ...Object.fromEntries(list.filter((k) => k in store).map((k) => [k, store[k]])) });
     },
@@ -189,6 +190,18 @@ test("the times a rule compares are the value row's own, and judging a file does
     assert.equal((await values.rows()).find((x) => x.key === a.data).lastReadAt, row.lastReadAt);
 });
 
+test("a PDF whose page text was read after its data was last read then, so a rule on an old last read does not delete it", T, async () => {
+    const r = await run(2), [a, b] = r.files, later = Date.now() + 3600_000;
+    for (const f of r.files) f.doc = (await values.put(new Blob([`pages of ${f.id}`]), { format: "json", session: r.hash, held: true })).key;
+    const reader = new ValueStore({ budgetBytes: () => Number.POSITIVE_INFINITY, idb: globalThis.indexedDB, now: () => later });
+    await reader.get(a.doc);
+    rule(r.hash, `(c) => c.lastRead < "${policyNow(later - 1800_000)}"`);
+    assert.deepEqual((await manage.filesEditFiles(r.hash)).map((f) => f.facts.lastRead === policyNow(later)), [true, false]);
+    assert.deepEqual(await del(r, a), refusal(r, a));
+    assert.deepEqual(await del(r, b), OK, "the one whose pages nobody read since goes");
+    assert.deepEqual(held(r), [a.id]);
+});
+
 test("only the offscreen document may ask for a run's delete", T, async () => {
     const r = await run(1), [a] = r.files;
     rule(r.hash);
@@ -215,6 +228,13 @@ test("a proposal reads every attached file that is not hidden, with the facts a 
     assert.equal(manage.runHoldsFile(r.hash), false);
     assert.equal(manage.runHoldsFile((await run(0)).hash), false);
     assert.equal(manage.runHoldsFile("nobody"), false);
+});
+
+test("when the names the model is shown cannot be told, a proposal reads no list at all, not a shorter one", T, async () => {
+    const r = await run(2);
+    at.secrets = true;
+    try { assert.equal(await manage.filesEditFiles(r.hash), null); } finally { at.secrets = false; }
+    assert.equal((await manage.filesEditFiles(r.hash)).length, 2);
 });
 
 test("ml.current lists a files-edit rule by its code whatever the time is, as it lists every rule", T, async (t) => {
