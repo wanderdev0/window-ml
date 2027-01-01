@@ -4,6 +4,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { readdirSync, readFileSync } from "node:fs";
 import { sameNode } from "./same-node.mjs";
 
 const require_ = createRequire(import.meta.url);
@@ -316,6 +317,38 @@ for (const [where, script] of CONTEXTS) {
         assert.equal(cells, JS_LINE_ENDS.length * JS_PLACES.length, "cells read");
     });
 }
+
+const EXPANDED = "@tool:ab12";
+const pointerCall = (before, after) => {
+    const text = `${before}ml.dereference("${EXPANDED}")${after}`, start = before.length;
+    const marks = [{ start, end: text.length - after.length, from: EXPANDED }];
+    return { text, call: { tool: "exec", arguments: { js: `${before}${EXPANDED}${after}` }, renderIn: { type: "code", text, lang: "javascript", format: true, marks } } };
+};
+
+test("every surface with an Approve button draws a script that names a pointer as written, with the pointer marked", async () => {
+    // Who draws the code of a call that waits: a new one is a new place in the table below.
+    const files = readdirSync(new URL("../src/", import.meta.url), { recursive: true }).filter((f) => f.endsWith(".tsx") && !f.endsWith(".gallery.tsx"));
+    const callers = files.filter((f) => /<Code(Block)? [^\n]*refused=\{|^\s*notes=.*refused=\{/m.test(readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8")));
+    assert.deepEqual(callers.sort(), ["sidebar/card/card-approval.tsx", "sidebar/transcript/render-panel.tsx"]);
+    let cells = 0;
+    for (const [before, after] of [["a=1; r=", ".length"], [`a=1;${ch(0x2028)}r=`, ""], ["r=", `;${ch(0x2028)}b()`]]) {
+        const { text, call } = pointerCall(before, after);
+        for (const place of JS_PLACES) {
+            const events = place.opts?.card || place.name === "step" ? [gate(call)] : detached(call, { line: 1, col: 0, endLine: 1, endCol: 1 });
+            const w = await opened(events, place.opts);
+            const pre = await place.pre(w), marked = [...pre.querySelectorAll(".expanded")];
+            assert.equal(marked.length, 1, `${place.name}: one mark`);
+            const tip = marked[0].querySelector(".tt-pop");
+            assert.equal(tip?.textContent, `Expanded from ${EXPANDED}`, `${place.name}: its tip`);
+            assert.equal(tip.querySelector("code")?.textContent, EXPANDED, `${place.name}: the pointer is code in it`);
+            tip.remove();
+            assert.equal(marked[0].textContent, `ml.dereference("${EXPANDED}")`, place.name);
+            assert.equal(drawnText(pre), text.replaceAll(ch(0x2028), `${prose(0x2028)}\n`), place.name);
+            cells++;
+        }
+    }
+    assert.equal(cells, 3 * JS_PLACES.length);
+});
 
 test("CRLF is one break, and the gutter numbers its two rows", async () => {
     const got = await drawnAt("a = 1;\r\nb = 2");

@@ -326,10 +326,15 @@ a line at a carriage return, U+2028 and U+2029, except U+2028 and U+2029 inside 
 Python ends one at a carriage return. A shell command has neither: its marks stand in the line.
 
 **The JavaScript drawn for a script has the script's own tokens, or the script is drawn as written** (`sameScript`, src/sidebar/code/js-tokens.ts).
-Both sides are read by the parser `exec` reads a script with (`pointerParser`): a reflow is drawn when its tokens, its
-comments, the places where a statement ends with no semicolon and its marked characters are the script's. A script that
-parser refuses (a syntax error, JSX, TypeScript), and one with a carriage return outside CRLF, a U+2028 or a U+2029, is
-drawn as written. The check is in `beautifyJs`, so the Markdown export's In block follows the same rule.
+Both sides are read in the ways `exec` reads a script (as a script, as the one expression or the body of an async
+function): a reflow is drawn when its tokens, its comments, the places where a statement ends with no semicolon and its
+marked characters are the script's in each way that accepts it. Drawn as written: a script none of them accepts (a syntax
+error, JSX, TypeScript), a script that names a pointer, and one with a carriage return outside CRLF, a U+2028 or a U+2029.
+A script that cannot be read is drawn with a line break at every character that can end a line. The check is in
+`beautifyJs`, so the Markdown export's In block follows the same rule.
+
+**The line a failure is marked on is the line the engine names, counted the way the engine counts lines.** An engine counts
+a line at every line end, one inside a quoted string too; `shownLineMap` (line-ends.ts) gives the drawn line.
 
 **An http(s) address in output is a link (`src/sidebar/output-links.ts`, `LinkedLine`/`PlainOutput` in render-panel.tsx).**
 RENDERING ONLY: the text the model read, the raw text the copy button copies and both exports are the bytes they

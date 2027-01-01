@@ -18,7 +18,8 @@ import { codeDiff, diffStat } from "../../diff";
 import { downloadBlob } from "../export/download";   // a table too large for the clipboard is saved as a file
 import { elementReference } from "../../dom/dom";
 import { pyFormat, lineChanged } from "../../python/py-format";
-import { lineMapBetween, siteInFormatted } from "../../line-map";
+import { siteInFormatted } from "../../line-map";
+import { hasLoneLineEnd, shownLineMap } from "../code/line-ends";
 import { services, type StoredTableRead } from "../services";
 import { splitCuts, strippedInsideOf, type MarkPart } from "./turn-scan";
 import { RedactedMark } from "./user-text";
@@ -1465,7 +1466,7 @@ export function inLineMap(d: RenderDescriptor | undefined): number[] | null {
     if (d.type === "python-in") { const f = pyFormat(d.code); return f.changed ? f.map : null; }
     if (d.type === "code") {
         const shown = displaySource(d.text, d.lang, d.format, d.marks);
-        return shown === d.text ? null : lineMapBetween(d.text, shown);
+        return shownLineMap(d.text, shown, d.lang);
     }
     return null;
 }
@@ -1869,7 +1870,7 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted, 
     // The map from the typed lines to the shown ones, derived HERE (it is what `Code` derives and reports through
     // `onMap`): a revising call can be showing its diff, with no `Code` mounted to report anything, and a stack trace
     // beside it still resolves through this map.
-    const map = useMemo(() => (shown === d.text ? null : lineMapBetween(d.text, shown)), [d.text, shown]);
+    const map = useMemo(() => shownLineMap(d.text, shown, d.lang), [d.text, shown, d.lang]);
     const shownFail = failLine != null ? (map?.[failLine] ?? failLine) : null;
     const refused = refusedOnShown(refusedAt, (args as { js?: unknown; code?: unknown } | undefined)?.js ?? (args as { code?: unknown } | undefined)?.code, d.text, shown);
     // A template with no box has no control to open it from, so its source is drawn under the code instead.
@@ -1920,7 +1921,7 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted, 
                 unconditional caveat is noise that undermines the times it is true. */}
             <Code text={d.text} lang={d.lang} format={d.format} marks={d.marks} templates={d.templates} hash={ctx?.hash} atStep={ctxStep(ctx)}
                 lineIds="line" markLine={shownFail}
-                markTitle={shownFail != null && shownFail !== failLine
+                markTitle={shownFail != null && shownFail !== failLine && !hasLoneLineEnd(d.text, d.lang)
                     ? "This line failed. It is shown reflowed for reading — in the code as written this was one line, so the failure is somewhere in the statement starting here."
                     : "This line failed."}
                 notes={notesForBlock(ctx, rv)} refused={refused} />

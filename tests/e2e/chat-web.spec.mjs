@@ -10276,3 +10276,29 @@ test("at a phone's width a waiting exec paints its marks, and the statement afte
     expect(errors).toEqual([]);
     await page.close();
 });
+
+test("a waiting exec that names a pointer draws it marked in its code as written, in the calm view and out of it", async () => {
+    const hash = "c0deab12", key = `laptop:${hash}`, from = "@tool:ab12", before = "a=1; r=", mid = `ml.dereference("${from}")`;
+    const { page, errors } = await open(DESKTOP);
+    await page.evaluate(([k, h, args, text, marks]) => {
+        const fake = globalThis.__chatFake, base = { id: h, ts: Date.now(), save: true, session: { hash: h, turn: 0 } };
+        fake.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "waiting", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 1, saved: true, task: "Read the row" });
+        fake.emit(k, { ...base, kind: "agent", task: "Read the row", model: "fake", maxSteps: 10 });
+        fake.emit(k, { ...base, kind: "agent-step", step: 1, seq: 1, pending: true, awaitingApproval: true, tool: "exec", arguments: args, renderIn: { type: "code", text, lang: "javascript", format: true, marks } });
+    }, [key, hash, { js: `${before}${from}` }, `${before}${mid}`, [{ start: before.length, end: before.length + mid.length, from }]]);
+    await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+    const block = page.locator('.astep.tool[data-astep-seq="1"] pre.code');
+    const check = async () => {
+        await expect(block.locator(".expanded .tt-pop")).toHaveText([`Expanded from ${from}`]);
+        const drawn = await block.evaluate((pre) => { const own = pre.cloneNode(true); for (const tip of own.querySelectorAll(".tt-pop, .lno")) tip.remove(); return { all: own.textContent, marked: own.querySelector(".expanded").textContent }; });
+        expect(drawn).toEqual({ all: `${before}${mid}`, marked: mid });
+    };
+    await expect(page.locator(".chat")).toHaveClass(/calm/);
+    await check();
+    await reading(page);
+    await calmRow(page).click();
+    await expect(page.locator(".chat")).not.toHaveClass(/calm/);
+    await check();
+    expect(errors).toEqual([]);
+    await page.close();
+});

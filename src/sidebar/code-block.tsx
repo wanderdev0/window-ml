@@ -7,7 +7,6 @@ import type { MarkForm } from "../agent/security";
 import { useContext, useMemo, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { ComponentChildren, RefObject } from "preact";
-import { lineMapBetween } from "../line-map";
 import type { AskSite } from "../contract";
 import type { RefusedAt } from "../contract/contract-debug";
 import { refusalMarkIn } from "../refused-at";
@@ -15,7 +14,7 @@ import type { AskValue } from "../ask-values";
 import { paddingRows, templateSites, templateSources, type Templates } from "./code/code-templates";
 import { TemplatePreview } from "./code/code-template-preview";
 import { highlight, beautifyJs, htmlLines, mdInline } from "./format";
-import { lineEndBreaks, spanWithBreaks, withBreaks } from "./code/line-ends";
+import { lineEndBreaks, shownLineMap, spanWithBreaks, withBreaks } from "./code/line-ends";
 import { useCopy } from "./copy-hash";
 import { IconCopy, IconCheck } from "./icons";
 import { morphInto } from "./transcript/code-morph";
@@ -94,7 +93,7 @@ export function refusedOnShown(at: RefusedAt | undefined, written: unknown, text
     const m = refusalMarkIn(written, at);
     if (!m) return undefined;
     if (m.col !== undefined && shown === written) return m;
-    const map = shown === text ? null : lineMapBetween(text, shown);
+    const map = shownLineMap(text, shown, "javascript");
     if (shown !== text && !map) return undefined;
     if (written !== text && written.split("\n").length !== text.split("\n").length) return undefined;
     return refusedLinesOf(m, map);
@@ -344,7 +343,7 @@ export const CodeBlock = ({ text, lang, format, marks: marksIn, lineIds, markLin
     // BEAUTIFYING MOVES LINE NUMBERS, and js-beautify hands back no map — so one is derived from the two
     // texts (see line-map.ts). Without it a JS stack trace read against this block names a line that has
     // since moved, which is the same silent disagreement the Python side had.
-    const lineMap = useMemo(() => (src === text ? null : lineMapBetween(text, src)), [text, src]);
+    const lineMap = useMemo(() => shownLineMap(text, src, lang), [text, src, lang]);
     useEffect(() => { onMap?.(lineMap); }, [lineMap, onMap]);
     // A reformatted script that replaces a live call's packed text flies into its new layout (code-morph.ts), once, on mount.
     const preRef = useRef<HTMLPreElement>(null);

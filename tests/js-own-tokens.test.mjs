@@ -6,7 +6,8 @@ import { Parser } from "acorn";
 import { beautifyJs } from "../src/sidebar/format.ts";
 import { displaySource } from "../src/sidebar/code-block.tsx";
 import { sameScript } from "../src/sidebar/code/js-tokens.ts";
-import { lineEndBreaks, spanWithBreaks, withBreaks } from "../src/sidebar/code/line-ends.ts";
+import { asyncWrapper, evalWrapper, execErrorLine, execErrorExcerpt, scriptLines } from "../src/tools/exec-trace.ts";
+import { lineEndBreaks, shownLineMap, spanWithBreaks, withBreaks } from "../src/sidebar/code/line-ends.ts";
 import { EXEC_PARSE } from "../src/pointers/pointer-macro.ts";
 
 const shown = (code) => displaySource(code, "javascript", true);
@@ -107,6 +108,52 @@ test("a script still being written has its line ends, and a string's text stays 
     assert.equal(displaySource("f('x\u2028y'); // n\u2028g(", "javascript"), "f('x\u2028y'); // n\u2028\ng(");
 });
 
+/** Forms the run accepts and a parser of a bare script with no options refuses. */
+const RUN_ONLY = ["new.target", "await 1", "return 1", "using r = null", "await using r = null", "() => { new.target }", "{ a: await 1, b: 2 }", "for await (const r of []) r"];
+/** Whether the run takes `code`: as a script, or in the function it falls back to. */
+function runs(code) {
+    try { evalWrapper([])().run(`if (0) {}\nthrow 0;\n${code}`); } catch (e) { if (e === 0) return true; }
+    try { asyncWrapper([], `return (${code})`); return true; } catch { /* the body, then */ }
+    try { asyncWrapper([], code); return true; } catch { return false; }
+}
+test("a form the run accepts is read as the run reads it: its strings are whole and its reflow is used", () => {
+    let seen = 0;
+    for (const form of RUN_ONLY) {
+        assert.throws(() => Parser.parse(form, { ecmaVersion: "latest" }), `${form} is no bare script`);
+        assert.ok(runs(form), `${form} runs`);
+        assert.ok(sameScript(form, `${form}\n`), `${form} is read`);
+        for (const c of ["\u2028", "\u2029"]) for (const code of form.startsWith("{") ? [`{a:await f('x${c}y')}`] : [`${form};s='x${c}y'`, `s='x${c}y';${form}`]) {
+            assert.ok(runs(code), code);
+            assert.equal(shown(code), code, JSON.stringify(code));
+            seen++;
+        }
+    }
+    assert.equal(seen, 30);
+    assert.equal(shown("new.target;a=1;b=2"), "new.target;\na = 1;\nb = 2");
+});
+
+test("`await` is a name in a script and a word in an async function, and a reflow keeps both readings", () => {
+    assert.ok(sameScript("await /x/g", "await /x/g\n"));
+    assert.equal(sameScript("await /x /g", "await /x/g"), false, "a pattern with a blank in it is another pattern");
+});
+
+test("a script the run refuses keeps a quoted string whole where it has tokens, and has a break at every line end where it has none", () => {
+    let seen = 0;
+    for (const c of ["\u2028", "\u2029"]) for (const q of ["'", '"']) {
+        for (const before of ["const = 1; ", "const x: number = 1; ", "f((; ", "`a ${"]) {
+            const code = `${before}s=${q}x${c}y${q}; // n${c}b()`, at = code.lastIndexOf(c) + 1;
+            assert.equal(shown(code), code.slice(0, at) + "\n" + code.slice(at), JSON.stringify(code));
+            seen++;
+        }
+        for (const before of ["# ", "\\ "]) {
+            const code = `${before}s=${q}x${c}y${q}; // n${c}b()`;
+            assert.equal(shown(code), code.replaceAll(c, `${c}\n`), JSON.stringify(code));
+            seen++;
+        }
+    }
+    assert.equal(seen, 24);
+});
+
 test("every one of the marked characters, between two tokens, is drawn", () => {
     let seen = 0;
     const codes = [...Array(32).keys(), 0x7f, 0x85, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2028, 0x2029, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff].filter((n) => n !== 9 && n !== 10);
@@ -131,11 +178,45 @@ test("generated scripts are drawn with their own tokens", () => {
         seen.add(code);
         const drawn = beautifyJs(code);
         let own;
-        try { Parser.parse(code, EXEC_PARSE); own = tokens(code); } catch { assert.equal(drawn, code); continue; }
+        try { Parser.parse(code, EXEC_PARSE); own = tokens(code); } catch {
+            // Read only as the function the run puts it in: its tokens alone are compared.
+            if (runs(code)) assert.deepEqual(tokens(drawn), tokens(code), JSON.stringify(code)); else assert.equal(drawn, code);
+            continue;
+        }
         parsed++;
         if (drawn !== code) { moved++; assert.deepEqual(tokens(drawn), own, JSON.stringify(code)); }
     }
     assert.ok(parsed > 100 && moved > 40, `${seen.size} distinct, ${parsed} parsed, ${moved} reflowed`);
+});
+
+// --- the line an error names ---
+
+/** The engine's own line of a throw in `code`, run as `exec` runs it: the wrapper's line taken off as the tool does. */
+async function thrown(code) {
+    const e = await asyncWrapper(["ml"], code)({}).then(() => null, (x) => x);
+    return [await execErrorLine(e.stack, "async", ["ml"], scriptLines(code).length), await execErrorExcerpt(e.stack, "async", ["ml"], code)];
+}
+test("the drawn line of a failure is the line that threw, at every line end before it, in it and after it", async () => {
+    let seen = 0;
+    for (const [end, c] of Object.entries({ ...ENDS, CRLF: "\r\n", LF: "\n" })) {
+        const inString = c === "\u2028" || c === "\u2029";
+        const before = ["", `const a = 1${c}`, `// n${c}`, `const a = 1${c}const b = 2${c}`, `const t = \`x${c}y\`;${c}`, `let z;${c}\n`, ...(inString ? [`const s = 'x${c}y';${c}`, `const s = 'x${c}y';\n`] : [])];
+        const on = ["throw new Error('boom')", `throw new Error(${c}'boom')`, ...(inString ? [`throw new Error('bo${c}om')`] : [])];
+        const after = ["", `${c}const q = 2`, "\nconst q = 2", `${c}// n${c}`];
+        for (const b of before) for (const o of on) for (const a of after) {
+            const code = b + o + a, drawn = shown(code);
+            const [line] = await thrown(code);
+            assert.ok(line, `${end}: the line is known, ${JSON.stringify(code)}`);
+            const at = shownLineMap(code, drawn, "javascript")?.[line] ?? line;
+            assert.match(drawn.split("\n")[at - 1], /^throw new Error/, `${end}: ${JSON.stringify(code)}`);
+            seen++;
+        }
+    }
+    assert.equal(seen, 3 * 6 * 2 * 4 + 2 * 8 * 3 * 4);
+});
+
+test("an engine's lines: each line end is one, and CRLF is one", () => {
+    assert.deepEqual(scriptLines("a\rb\u2028c\u2029d\r\ne\nf"), ["a", "b", "c", "d", "e", "f"]);
 });
 
 // --- a mark's place ---
