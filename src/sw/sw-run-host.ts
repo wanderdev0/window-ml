@@ -69,7 +69,7 @@ import { lookPreviewArgs, workerLook } from "./worker-look";
 import { workerLocate } from "./worker-locate";
 import { runVision, workerWroteVision, type RunVision } from "./run-vision";
 import { withUserWatches } from "./sw-shared-watches";
-import { cellDetached, cellEnded, closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, sendTaskViewsTo, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
+import { cellDetached, cellEnded, closeTurnTasks, detachedCapMs, endTurnTasks, hydrateTasks, openTasks, sendTaskViewsTo, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
 import { filesLostDrained, filesLostHeld, filesLostKept, openFilesLost } from "./sw-files-lost";
 import { noteDispatch, refuseIfStopped, TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execStopsUnderWay, leaseExec, withExecLease } from "./sw-exec-task";
@@ -121,7 +121,9 @@ import { clearCrashed, markCrashed } from "./sw-crash-rows";
 import { NAV_COMMIT_MS } from "./nav-barrier";
 import { EMPTY_TEXT } from "../tools/tool-answer";
 import { GATED_BUILTINS, pageRealm } from "../tools/tool-registry";
-import { runJsCell, endJsRun } from "./sw-js-run";
+import { runJsCell, endJsRun, JS_LEFT_CANCELLED } from "./sw-js-run";
+import { detachJsLeft } from "./sw-js-left";
+import { jsLeftText } from "../agent/js-left";
 import { formatReadonlyExec } from "../agent/approval";
 import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, missingInSandbox, namesPage, noTabExecMissing, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
@@ -2032,16 +2034,24 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 if (surveyed) return surveyed;
             }
             const named = await namesFor(js), namesNo = namesRefusal(named.script, named.record) ?? noTabNamesRefusal(named.keptName);
+            const capMs = await detachedCapMs();
             // guards: a call that was stopped writes nothing after its stop. No wait stands between this check and the cell's start.
             if (turnStopped()) return { result: `Error: ${TURN_STOPPED}.` };
             noteUsedNames(call?.seq, named);
             if (namesNo) return { result: namesNo, renderIn: execIn(js, byWorker()) };
             noteCell(call?.seq, { realm: "sandbox" });
             jsCellRan = true;
-            const cell = runJsCell({ run: runId, script: js, stopped: turnStopped, ...(call ? { step: { seq: seqBase + call.seq, local: { step: call.step, seq: call.seq } } } : {}) });
+            const sentAt = Date.now();
+            const cell = runJsCell({ run: runId, script: js, stopped: turnStopped, detachedMaxMs: capMs, ...(call ? { step: { seq: seqBase + call.seq, local: { step: call.step, seq: call.seq } } } : {}) });
             // The run's Stop ends the cell where it is (`endJs` on abort); the loop's `orStopped` already ends the step without
             // waiting for this answer, so nothing here races it again.
             const r = await cell;
+            // What the script left running is this cell's task from here, or ends: a stopped turn, and one with no inbox, keeps nothing.
+            let leftNote = "leftCancelled" in r && r.leftCancelled ? JS_LEFT_CANCELLED : "";
+            if (r.left) {
+                if (turnStopped() || !runInboxes.has(runId)) void r.left.cancel();
+                else leftNote = jsLeftText(detachJsLeft(r.left, { runId, code: js, ...(call ? { seq: seqBase + call.seq } : {}), startedMs: sentAt, capMs, onAsk: args.on_ask }));
+            }
             if (!turnStopped()) noteCell(call?.seq, { realm: "sandbox", wire: r.wire });
             // Scrubbed BEFORE the cut, as one text each: a registered value split by the cut would leave its prefix behind.
             // The loop's `forModel` hook then finds nothing left to cut, so what it would carry is owed here: where each
@@ -2074,7 +2084,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // built from parts that crossed `forPerson` whole, before the clip, so a value the clip splits leaves no prefix.
             const key = () => forPerson(shape(raw.logs.map((l) => ({ text: forPerson(l.text) })), { text: forPerson(raw.body.text) }).result);
             const note = redactedNote(counts);
-            return { result: note ? `${shaped.result}${note}` : shaped.result, renderIn: execIn(js, byWorker()), ...(shaped.render ? { renderOut: shaped.render } : {}), ...(shaped.redactions.length ? { redactions: shaped.redactions } : {}), ...(changed ? { scrubbed: { counts, key: key() } } : {}) };
+            return { result: `${shaped.result}${note ?? ""}${leftNote ? `\n\n${leftNote}` : ""}`, renderIn: execIn(js, byWorker()), ...(shaped.render ? { renderOut: shaped.render } : {}), ...(shaped.redactions.length ? { redactions: shaped.redactions } : {}), ...(changed ? { scrubbed: { counts, key: key() } } : {}) };
         };
         // The discarded writes parked while no turn ran (sw-files-lost.ts) are queued beside the parked task results.
         Promise.all([hydrateTasks(runId).catch(() => { /* an unreadable table starts empty */ }), openFilesLost(runId).catch(() => { /* none parked */ })]).then(() => { openTaskTable(); return runBackgroundAgent(
