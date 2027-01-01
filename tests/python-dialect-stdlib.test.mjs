@@ -348,6 +348,14 @@ test("collections: what an operator makes of a deque, a defaultdict or an Ordere
     await same(`${make}c['a'] = 3\nc -= Counter('a')\nv = c`);
     await same(`${make}c = c - c\nv = c`);
     await asks(`${make}c -= c`, "attribute '__delitem__' of super");
+    // The counts lowered before the drop are put back with the rest of a refused cell.
+    for (const minus of ["c -= Counter('aab')", "c.subtract('a')\nc -= Counter('ab')", "def f(x):\n    x -= Counter('ab')\nf(c)", "d = c\nd -= Counter('ab')"]) {
+        const ns = fresh();
+        assert.equal((await cell(`${FROM}c = Counter('aaabz')`, ns)).refused, "");
+        const was = String(py.globals.get("repr")(ns.get("c")));
+        assert.ok((await cell(minus, ns)).refused.includes("attribute '__delitem__' of super"), minus);
+        assert.equal(String(py.globals.get("repr")(ns.get("c"))), was, minus);
+    }
     for (const code of ["v = q.copy()\nv.extend(q)", "v = d.copy()\nv.update(d)\nv['z'] = 1", "v = o.copy()\nv.update(o)\nv['z'] = 1", "v = c + c\nv['z'] = 1", "q += [2]\nq *= 2\no |= {'b': 1}\nd |= {'b': 1}\ndel q[0], o['a'], d['a']\nv = (q, o, d)"]) await same(make + code);
 });
 
