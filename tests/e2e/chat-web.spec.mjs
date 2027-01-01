@@ -4661,6 +4661,41 @@ test("\"show more\" in a JSON tree pressed while text streams stops the follow",
     await page.close();
 });
 
+/** Press `on` and release over the transcript with no click, while four lines stream. Answers the gap to the bottom once they are drawn. */
+const pressWithNoClick = (page, on) => page.evaluate(async (on) => {
+    const el = document.querySelector(".chat-transcript"), target = on ? el.querySelector(on) : el;
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    const from = el.scrollHeight;
+    target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, buttons: 1 }));
+    for (let i = 0; i < 4; i++) globalThis.__more();
+    while (el.scrollHeight < from + 60) await frame();
+    el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 400));
+    return el.scrollHeight - el.scrollTop - el.clientHeight;
+}, on);
+
+test("a press on the transcript's own background leaves the follow on, though a step was opened before it", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, "f011051e");
+    await w.head(1).click();
+    await expect(w.head(1)).toHaveAttribute("aria-expanded", "true");
+    await page.waitForTimeout(600);
+    await page.locator(".chat-transcript").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect.poll(w.gap).toBeLessThan(2);
+    await page.waitForTimeout(200);
+    expect(await pressWithNoClick(page, null)).toBeLessThan(2);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a press on a reply's raw switch that is released off it leaves the follow on", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    await followed(page, "f011051f");
+    expect(await pressWithNoClick(page, ".msg.asst .raw-btn")).toBeLessThan(2);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
 // --- what a remote client is not offered ---
 
 test("the Run state panel is not offered here: it reads this browser's own runs, and a remote client has none", async () => {

@@ -116,6 +116,7 @@ function pressed(html, activate = () => {}) {
     activate(doc, target);
     return ask ? ask() : null;
 }
+const click = (_, t) => t.click();
 const flip = (to) => (doc) => doc.querySelector("[aria-expanded]").setAttribute("aria-expanded", to);
 
 test("a control that says closed before and open after opened something; closing, or not changing, did not", () => {
@@ -131,9 +132,10 @@ test("a summary is asked of its details; a folded control replaced by what it op
     assert.equal(pressed(details(" open"), (d) => { d.querySelector("details").open = false; }), false);
     assert.equal(pressed('<span id="t" aria-expanded="false">@tool</span>', (_, t) => t.remove()), true);
     assert.equal(pressed('<button id="t" aria-expanded="true">fold</button>', (_, t) => t.remove()), false);
-    assert.equal(pressed('<div id="t" data-discloses>a folded reply</div>'), true);
+    assert.equal(pressed('<div id="t" data-discloses>a folded reply</div>', click), true);
+    assert.equal(pressed('<div id="t" data-discloses>a folded reply</div>'), false, "released off it: no click, nothing opened");
     // The two in a JSON tree: "show N more" rows, which says no state, and a long text's "show all N chars", which does.
-    assert.equal(pressed('<button id="t" class="jt-more" data-discloses>show 100 more of 150</button>'), true);
+    assert.equal(pressed('<button id="t" class="jt-more" data-discloses>show 100 more of 150</button>', click), true);
     const all = (was) => `<button id="t" class="jt-more" aria-expanded="${was}">show all 900 chars</button>`;
     assert.equal(pressed(all(false), flip("true")), true);
     assert.equal(pressed(all(true), flip("false")), false);

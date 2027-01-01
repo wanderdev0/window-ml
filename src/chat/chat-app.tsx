@@ -439,7 +439,8 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         // A person moving through the transcript gives up a step address's jump still waiting, so it cannot move them later:
         // a scroll key, or a press on the scroller itself (its scrollbar). `markScroll` is the wheel and the finger.
         if ("key" in e ? SCROLL_KEYS.has(e.key) : e.target === scroller.current) pendingJump.value = null;
-        if (e.target === scroller.current) return;
+        // The transcript's own background, or its scrollbar: nothing is opened there, and the last tap is over.
+        if (e.target === scroller.current) { tapped.current = null; return; }
         if ("key" in e && e.key !== "Enter" && e.key !== " ") return;
         byTap.current = Date.now();
         // Asked now, before the activation changes the control's state.

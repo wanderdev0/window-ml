@@ -70,7 +70,12 @@ export const keepsFollow = (target: Element | null | undefined): boolean => !!ta
 export function watchOpen(target: Element | null | undefined): (() => boolean) | null {
     const control = target?.closest("[aria-expanded], [data-discloses], summary");
     if (!control || control.hasAttribute("aria-haspopup")) return null;
-    if (control.hasAttribute("data-discloses")) return () => true;
+    if (control.hasAttribute("data-discloses")) {
+        // It has no state to read, so its click is what opened something: a press released off it opens nothing.
+        let clicked = false;
+        control.addEventListener("click", () => { clicked = true; }, { once: true });
+        return () => clicked;
+    }
     const details = control.tagName === "SUMMARY" ? control.parentElement as HTMLDetailsElement : null;
     const isOpen = (): boolean => details ? details.open : control.getAttribute("aria-expanded") === "true";
     // A closed control that has left the page was replaced by what it opened (a folded output).
