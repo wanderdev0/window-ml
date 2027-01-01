@@ -225,6 +225,24 @@ test("pointer macro: the underline wraps EXACTLY the expanded call, not the code
     assert.match(pop.textContent, /@tool:a39f599/);
 });
 
+test("an expanded pointer's tip reads the same with line numbers on and off, the pointer in it as code", async () => {
+    const from = "@tool:a39f599", text = `const a = ml.dereference("${from}");\nreturn a`, start = text.indexOf("ml.");
+    const marks = [{ start, end: text.indexOf(";"), from }];
+    for (const numbered of [false, true]) {
+        const w = await loadSidebarWorld({ sync: { ml_debug_codelines: numbered }, local: { ml_debug_codelines: numbered } });
+        await w.dispatch(agentStart("ep2", "expand"));
+        await w.dispatch(agentStep("ep2", 1, { seq: 1, tool: "exec", arguments: { js: text }, result: "1", renderIn: { type: "code", text, lang: "javascript", marks } }));
+        w.shadow.querySelector(".row").click();
+        await w.tick();
+        w.shadow.querySelector('[data-astep-seq="1"] .astep-head').click();
+        await w.tick();
+        const step = w.shadow.querySelector('[data-astep-seq="1"]'), pop = step.querySelector(".expanded .tt-pop");
+        assert.equal(step.querySelectorAll(".lno").length > 0, numbered, "the gutter is drawn when it is on");
+        assert.equal(pop.textContent, `Expanded from ${from}`, `line numbers ${numbered}`);
+        assert.equal(pop.querySelector("code")?.textContent, from, `line numbers ${numbered}`);
+    }
+});
+
 test("fetch_url step: the rendered In shows a clean verb + URL line, NOT a raw JSON dump of the descriptor", async () => {
     const w = await loadSidebarWorld();
     const url = "https://raw.githubusercontent.com/SideStore/anisette-servers/main/servers.json";
