@@ -14,6 +14,9 @@ export interface BringableSession {
     running?: true;
 }
 
+/** What the popup's `LIST_BRINGABLE` answers: the sessions, the site of the tab they would go to, and the token its `MOVE_RUN` carries back. */
+export interface PopupBringList { token: string; site: string; sessions: BringableSession[] }
+
 /** The order the HUD lists sessions in: this tab's site first, then the most recent (Shane, 2026-11-12). */
 export const BRING_HERE_ORDER = (site: string) => (a: BringableSession, b: BringableSession): number => Number(originOf(b.url) === site) - Number(originOf(a.url) === site) || b.lastTs - a.lastTs;
 
