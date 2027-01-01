@@ -49,6 +49,9 @@ export interface ValueRow {
      *  session ends. Charged to the budget when it is stored, so one the store cannot hold is refused then. An unheld
      *  row (absent on every row written before this) is evicted as before. */
     held?: true;
+    /** The value of an `ml.vars` name (vars-store.ts), held by its run. {@link ValueStore.releaseSession} leaves it: a name
+     *  can still be asked for after the run's pointers are let go, so only its own delete, or eviction, takes it. */
+    vars?: true;
     createdAt: number;
     lastReadAt: number;
 }
@@ -189,9 +192,11 @@ export class ValueTooLarge extends Error {
 }
 
 const DB_NAME = "ml-values";
-const ROWS = "rows", BLOBS = "blobs", TOMBS = "tombstones";
-/** Version 2 adds the `blob` index on rows. Version 1 kept a blob per row key and rows without `blob`. */
-const DB_VERSION = 2;
+/** The object stores of the value database. `names` and `runs` are `ml.vars`' (vars-store.ts). */
+export const ROWS = "rows", BLOBS = "blobs", TOMBS = "tombstones", NAMES = "names", RUNS = "runs";
+/** Version 2 adds the `blob` index on rows. Version 1 kept a blob per row key and rows without `blob`. Version 3 adds the
+ *  `names` and `runs` stores, both empty. */
+const DB_VERSION = 3;
 
 /** The SHA-256 of a blob's bytes, hex. */
 export async function sha256Hex(blob: Blob): Promise<string> {
@@ -200,9 +205,9 @@ export async function sha256Hex(blob: Blob): Promise<string> {
 }
 
 /** Settle an IDBRequest as a promise. */
-const done = <T>(req: IDBRequest<T>): Promise<T> => new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
+export const done = <T>(req: IDBRequest<T>): Promise<T> => new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
 /** Settle a transaction as a promise. */
-const committed = (tx: IDBTransaction): Promise<void> => new Promise((res, rej) => { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); });
+export const committed = (tx: IDBTransaction): Promise<void> => new Promise((res, rej) => { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); });
 
 /** A short random key, hex. */
 const mintKey = (): string => {
@@ -233,7 +238,8 @@ export class ValueStore {
         this.onEvict = o.onEvict ?? (() => {});
     }
 
-    private open(): Promise<IDBDatabase> {
+    /** The open database, for this class and for the names kept beside the values (vars-store.ts). */
+    open(): Promise<IDBDatabase> {
         if (!this.db) this.db = new Promise((res, rej) => {
             const req = this.idb.open(this.dbName, DB_VERSION);
             req.onupgradeneeded = (ev) => {
@@ -248,6 +254,10 @@ export class ValueStore {
                     db.createObjectStore(TOMBS, { keyPath: "key" });
                 } else if (ev.oldVersion < 2) {
                     req.transaction!.objectStore(ROWS).createIndex("blob", "blob");
+                }
+                if (ev.oldVersion < 3) {
+                    db.createObjectStore(NAMES, { keyPath: ["run", "name"] }).createIndex("run", "run");
+                    db.createObjectStore(RUNS, { keyPath: "run" });
                 }
             };
             req.onsuccess = () => res(req.result);
@@ -293,7 +303,7 @@ export class ValueStore {
      * values, then least recently read blobs) and refuses a value the budget cannot hold at all, rather than evicting
      * everything for a write that still would not fit.
      */
-    async put(blob: Blob, meta: { format: ValueFormat; source?: string; session?: string; protect?: readonly string[]; held?: true }): Promise<ValueRow> {
+    async put(blob: Blob, meta: { format: ValueFormat; source?: string; session?: string; protect?: readonly string[]; held?: true; vars?: true }): Promise<ValueRow> {
         const hash = await sha256Hex(blob);
         for (let attempt = 0; ; attempt++) {
             const db = await this.open();
@@ -309,7 +319,7 @@ export class ValueStore {
                 await this.apply(plan);
             }
             const now = this.now();
-            const row: ValueRow = { key: mintKey(), sessions: meta.session ? [meta.session] : [], bytes: blob.size, blob: hash, format: meta.format, ...(meta.source ? { source: meta.source } : {}), ...(meta.held ? { held: true as const } : {}), createdAt: now, lastReadAt: now };
+            const row: ValueRow = { key: mintKey(), sessions: meta.session ? [meta.session] : [], bytes: blob.size, blob: hash, format: meta.format, ...(meta.source ? { source: meta.source } : {}), ...(meta.held ? { held: true as const } : {}), ...(meta.vars ? { vars: true as const } : {}), createdAt: now, lastReadAt: now };
             const tx = db.transaction([ROWS, BLOBS], "readwrite");
             const blobs = tx.objectStore(BLOBS);
             const present = await done(blobs.count(hash)) > 0;
@@ -356,10 +366,11 @@ export class ValueStore {
     }
 
     /** A session ended: drop it from every value it held, and evict the values nobody else holds. `keep` names rows
-     *  the session still reaches after all (an attached file whose pointer is put back from the run's payload). */
+     *  the session still reaches after all (an attached file whose pointer is put back from the run's payload). A row of
+     *  an `ml.vars` name stays: its name can still be asked for. */
     async releaseSession(session: string, keep: readonly string[] = []): Promise<Eviction[]> {
         const db = await this.open();
-        const rows = (await done(db.transaction(ROWS).objectStore(ROWS).index("session").getAll(session)) as ValueRow[]).filter((r) => !keep.includes(r.key));
+        const rows = (await done(db.transaction(ROWS).objectStore(ROWS).index("session").getAll(session)) as ValueRow[]).filter((r) => !r.vars && !keep.includes(r.key));
         const shared = rows.filter((r) => r.sessions.length > 1);
         if (shared.length) {
             const tx = db.transaction(ROWS, "readwrite");

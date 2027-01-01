@@ -57,6 +57,7 @@ import { ocrRequest } from "../ml/ml-vision";
 import { planImages } from "../image-gate";
 import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscreen";
 import { forgetAgentFiles } from "./sw-agent-files";
+import { forgetVars, markVarsRestored } from "./sw-vars-life";
 import { readPdfOffscreen } from "./sw-attach";
 import type { PdfMessage } from "../pdf/pdf-wire";
 import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource, setSavedPayloadSource } from "./sw-python";
@@ -534,6 +535,7 @@ export function configureSessionCommands(run: RunDeps): void {
             await sessionStore?.forget([hash]);
             await forgetFileDeletes(hash).then((keys) => releaseFileKeys(hash, keys)).catch(() => { /* an entry that stays is finished at the next worker start */ });
             await forgetAgentFiles(hash);   // the files its runs wrote (sw-agent-files.ts)
+            await forgetVars(hash);         // what its code set with `ml.vars` (sw-vars-life.ts)
             await forgetFilesLost(hash);   // and the line its discarded writes were parked for (sw-files-lost.ts)
             // A session is in the live store OR the archive; deleting it means from both. Only when the archive is on:
             // otherwise nothing was ever moved there, and asking would start SQLite for every delete.
@@ -881,7 +883,7 @@ export const sessionStore = (() => {
             onEvicted: (e) => {
                 // Deleted, or moved to the archive: its run policies go with it (POLICIES.md, "Scopes"). An archived
                 // session that comes back starts with none. `kept` (the move failed) leaves them.
-                if (e.outcome === "deleted" || e.outcome === "archived") { forgetRunPolicies(e.hash, e.outcome); deletePythonRun(e.hash, e.outcome); void endTasks(e.hash, e.outcome); void forgetFilesLost(e.hash); endJsNames(e.hash); }   // and its Python namespace, its JavaScript names, its detached tasks and its discarded writes' line
+                if (e.outcome === "deleted" || e.outcome === "archived") { forgetRunPolicies(e.hash, e.outcome); deletePythonRun(e.hash, e.outcome); void endTasks(e.hash, e.outcome); void forgetFilesLost(e.hash); endJsNames(e.hash); void forgetVars(e.hash); }   // and its Python namespace, its JavaScript names, its detached tasks, its `ml.vars` and its discarded writes' line
                 if (e.outcome === "deleted") void forgetAgentFiles(e.hash);   // the files its runs wrote: an archived session keeps them
                 recordHousekeeping({
                     subsystem: "sessions", kind: e.outcome === "kept" ? "archive-failed" : "evict", reason: e.reason, key: e.hash, bytes: e.bytes,
@@ -1448,6 +1450,7 @@ export async function unarchiveSession(hash: string): Promise<boolean | "live"> 
     // kept under, which is the summary's and not the archive's key: a file could carry two different ones.
     const folder = folderRecordFits(got.summary.id.hash, got.folder) ? got.folder : null;
     await sessionStore.restoreSession(got.summary, got.events, got.history, Date.now(), folder);
+    await markVarsRestored(got.summary.id.hash);   // the archive does not hold what its code set with `ml.vars`
     // A chat resumes from its `ml_session_` record, which the archive does not hold as such: put it back, never over a live one.
     await restoreChatRecord(hash, got.history, {
         get: async (k) => (await chrome.storage.local.get(k))[k],
