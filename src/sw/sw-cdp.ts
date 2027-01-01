@@ -43,6 +43,9 @@ const debuggerHolds = new Map<number, Set<symbol>>();   // state: plumbing
 /** Each tab's count of `ensureDebuggerAttached` calls: a release that waited (`releaseDebuggerAfter`) acts only when the
  *  count has not moved, so it never detaches under a turn that started using the debugger in the meantime. */
 const debuggerUses = new Map<number, number>();   // state: plumbing
+/** Each tab's `ensureDebuggerAttached` calls that have not answered yet, a borrower's left out: a tab with one is held,
+ *  though `attachedDebuggees` does not have it so far. */
+const debuggerAttaching = new Map<number, number>();   // state: plumbing
 /** How long a main-world exec through the debugger (a strict page's fallback) is awaited before the call ends. */
 export const CDP_EXEC_CAP_MS = 120_000;
 /** What the model is told when that cap ends the call: the script was never stopped, only no longer awaited. */
@@ -63,6 +66,25 @@ export async function ensureDebuggerAttached(tabId: number, stop: StopCheck | { 
     if (await tabCovered(tabId)) return { error: privacyRefusal("cdp", { tabId }) };
     const { stopped, counts } = typeof stop === "object" && stop ? stop : { stopped: stop, counts: true };
     if (counts) debuggerUses.set(tabId, (debuggerUses.get(tabId) ?? 0) + 1);
+    debuggerAttaching.set(tabId, (debuggerAttaching.get(tabId) ?? 0) + 1);
+    try { return await attachTab(tabId, stopped); }
+    finally {
+        const left = debuggerAttaching.get(tabId)! - 1;
+        if (left) debuggerAttaching.set(tabId, left); else debuggerAttaching.delete(tabId);
+    }
+}
+/** {@link ensureDebuggerAttached} for a caller that holds a {@link borrowDebugger}: its use is not counted as somebody
+ *  else's. The attach holds a borrow of its own until it answers, so one that answers after its caller gave the debugger
+ *  back is let go of then. */
+async function attachBorrowed(tabId: number, stopped: StopCheck | null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
+    const giveBack = borrowDebugger(tabId);
+    try {
+        if (await tabCovered(tabId)) return { error: privacyRefusal("cdp", { tabId }) };
+        return await attachTab(tabId, stopped);
+    } finally { giveBack(); }
+}
+/** The attach itself, for the two above, which have judged privacy mode. */
+async function attachTab(tabId: number, stopped: StopCheck | null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
     if (!(await hasDebuggerPermission())) {
         noteRunMechanic(tabId, { subsystem: "cdp", kind: "refused", level: "error", reason: "permission", detail: { tab: tabId } });
         return { error: "The `debugger` permission isn't granted — enable \"Debugger-based actions (CDP)\" in window.ml Settings → Advanced.", needsPermission: true };
@@ -131,6 +153,30 @@ export function releaseDebuggerAfter(tabId: number, work: Promise<unknown>, boun
     };
     const bound = setTimeout(go, boundMs);
     void work.then(go, go);
+}
+/** The shots now borrowing each tab's debugger: how many, whether it was attached or being attached before the first, and
+ *  the tab's count of uses then. */
+const debuggerBorrows = new Map<number, { n: number; held: boolean; uses: number }>();   // state: plumbing
+/**
+ * Borrow `tabId`'s debugger for something that belongs to no run (a device's one-off screenshot). The last borrower to
+ * give it back detaches it, unless it was attached, or being attached, before the first one came, or anything else used it
+ * since or holds it now ({@link holdDebugger}): then it is that user's, and is only touched.
+ * @param tabId the tab
+ * @returns gives it back; idempotent
+ */
+export function borrowDebugger(tabId: number): () => void {
+    const b = debuggerBorrows.get(tabId) ?? { n: 0, held: attachedDebuggees.has(tabId) || debuggerAttaching.has(tabId), uses: debuggerUses.get(tabId) ?? 0 };
+    b.n++;
+    debuggerBorrows.set(tabId, b);
+    let back = false;
+    return () => {
+        if (back) return;
+        back = true;
+        if (--b.n) return;
+        debuggerBorrows.delete(tabId);
+        if (b.held || debuggerHolds.get(tabId)?.size || (debuggerUses.get(tabId) ?? 0) !== b.uses) { if (attachedDebuggees.has(tabId)) touchDebugger(tabId); }
+        else releaseDebugger(tabId);
+    };
 }
 /** Reset the idle-detach timer after a CDP op — a run detaches eagerly in its finally, but a standalone
  *  CDP_CLICK (no run) relies on this so the debugger doesn't stay attached forever. */
@@ -477,6 +523,40 @@ ${inner}
     }
 }
 
+/** How long a debugger shot waits for an answer before it asks for the picture again. */
+export const SHOT_ASK_AGAIN_MS = 400;
+/** The most times one shot asks: one for each {@link SHOT_ASK_AGAIN_MS} of a shot's bound (`CDP_SHOT_MS`, worker-vision.ts). */
+export const SHOT_ASKS_MAX = 13;
+
+/**
+ * Ask the browser for the picture, and again every {@link SHOT_ASK_AGAIN_MS} while none of the shot's asks has answered, at
+ * most {@link SHOT_ASKS_MAX} times. The first answer is the shot's. One that comes after that, or after the shot has ended,
+ * settles nothing and is never read, so it cannot become a later shot's picture.
+ * @param tabId the tab, attached to
+ * @param stopped the check of the shot's turn, read before every ask after the first (whose caller has read it)
+ * @returns the browser's answer, or why no further ask was made
+ * @throws the browser's refusal of an ask
+ */
+function askForShot(tabId: number, stopped: StopCheck | null): Promise<{ data?: string } | { error: string }> {
+    return new Promise((resolve, reject) => {
+        let over = false, asks = 0, timer: ReturnType<typeof setTimeout> | undefined;
+        const end = <T>(settle: (v: T) => void) => (v: T): void => { if (over) return; over = true; clearTimeout(timer); settle(v); };
+        const answer = end(resolve), fail = end(reject);
+        const ask = (): void => {
+            asks++;
+            (chrome.debugger.sendCommand({ tabId }, "Page.captureScreenshot", { format: "png", captureBeyondViewport: false }) as Promise<{ data?: string }>).then(answer, fail);
+            if (asks < SHOT_ASKS_MAX) timer = setTimeout(() => void again().catch(fail), SHOT_ASK_AGAIN_MS);
+        };
+        const again = async (): Promise<void> => {
+            if (await tabCovered(tabId)) return answer({ error: privacyRefusal("cdp", { tabId }) });
+            if (over) return;
+            if (stopped?.()) return answer({ error: TURN_STOPPED });
+            ask();
+        };
+        ask();
+    });
+}
+
 /** Screenshot the tab's viewport via CDP `Page.captureScreenshot`. The point of this over
  *  `chrome.tabs.captureVisibleTab`: captureVisibleTab specifically needs the `activeTab` OR `<all_urls>`
  *  permission (Chromium's kActiveTabOrAllUrls) — a per-HOST grant does NOT satisfy it, and "On click" site
@@ -484,19 +564,21 @@ ${inner}
  *  as exec/click), so when CDP is enabled we capture through it instead, no host grant needed. Returns a PNG
  *  data URL matching captureVisibleTab's shape. Reuses the run's live attachment (attach once, see the
  *  lifecycle above). `stopped` is the check of the turn the shot belongs to (null: no turn of this worker's asked for
- *  it), read right before the capture. */
-export async function cdpScreenshot(tabId: number, stopped: StopCheck | null): Promise<{ ok: true; dataUrl: string } | { error: string; needsPermission?: true }> {
-    const at = await ensureDebuggerAttached(tabId, stopped);
-    if ("error" in at) return { error: at.error, ...(at.needsPermission ? { needsPermission: true } : {}) };
+ *  it), read right before the capture. `borrowed`: the caller holds a {@link borrowDebugger}. An error with `attach` is one of
+ *  attaching, before any command. */
+export async function cdpScreenshot(tabId: number, borrowed: boolean, stopped: StopCheck | null): Promise<{ ok: true; dataUrl: string } | { error: string; needsPermission?: true; attach?: true }> {
+    const at = borrowed ? await attachBorrowed(tabId, stopped) : await ensureDebuggerAttached(tabId, stopped);
+    if ("error" in at) return { error: at.error, attach: true, ...(at.needsPermission ? { needsPermission: true } : {}) };
     try {
         if (stopped?.()) return { error: TURN_STOPPED };
-        const r = await chrome.debugger.sendCommand({ tabId }, "Page.captureScreenshot", { format: "png", captureBeyondViewport: false }) as { data?: string };
+        const r = await askForShot(tabId, stopped);
+        if ("error" in r) return r;
         if (!r?.data) return { error: "the CDP screenshot returned no data." };
         return { ok: true, dataUrl: `data:image/png;base64,${r.data}` };
     } catch (e) {
         return { error: `the CDP screenshot failed (${(e as Error)?.message || e}).` };
     } finally {
-        touchDebugger(tabId);
+        if (attachedDebuggees.has(tabId)) touchDebugger(tabId);
     }
 }
 

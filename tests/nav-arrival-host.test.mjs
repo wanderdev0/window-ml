@@ -439,6 +439,17 @@ test("against it: on the start page the uncredentialed read is free, and the as-
     assert.equal(asYou.whys[1], null, "the ruling covers the uncredentialed read only");
 });
 
+test("the start-origin line reads `credentials` by the one rule: \"omit\" and null carry it, \"include\" does not", T, async () => {
+    for (const [credentials, line] of [["omit", START_LEFT_LINE], [null, START_LEFT_LINE], ["include", undefined]]) {
+        const r = await hostRun([
+            { name: "click", args: { selector: "#docs" } },
+            { name: "fetch_url", args: { url: "https://site.example/api", credentials } },
+        ], { clickTo: { "#docs": OTHER }, card: (tool) => tool !== "fetch_url" });
+        assert.deepEqual(r.cards, ["click", "fetch_url"], String(credentials));
+        assert.equal(r.whys[1]?.line, line, String(credentials));
+    }
+});
+
 // --- the describe layer: a link a policy denies is refused before the click ---
 
 test("a click on a link a policy denies is refused before any card or click, the policy named; a link no policy denies goes to its card", T, async () => {

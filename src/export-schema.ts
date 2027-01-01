@@ -237,6 +237,8 @@ export interface ExportResume {
     /** What the run's Python namespace kept, as the divider says it ("Python: kept 12 names", "Python: started fresh at
      *  <ISO>, because …"). Absent when the run has no Python, or the resume was recorded before this was. */
     python?: string;
+    /** True when it resumed with no tab because its tab, still open, shows another page. Absent otherwise. */
+    tabMoved?: true;
 }
 
 /** One line the runtime said about a session, with registered secrets masked. */
@@ -453,8 +455,10 @@ export interface ExportStep {
      *  `view` is the id minted from the run's hash, the step's seq, `n`, the template and the handle. Absent when the step
      *  compiled none, and in exports of steps stored before it was recorded (2026-12-19). `name` is the name the compile
      *  was given, cleaned to a-z, 0-9, `_` and `-`, which an embed may write in place of the id; the id is not minted from
-     *  it. Absent without one, and in steps stored before names existed (2026-12-22). */
-    views?: { view: string; template: string; handle: string; n: number; name?: string }[];
+     *  it. Absent without one, and in steps stored before names existed (2026-12-22). `arrived` is when the record reached
+     *  the step (epoch ms), only on a view a detached call compiled: it came when the call's task ended (2026-12-27).
+     *  Volatile. */
+    views?: { view: string; template: string; handle: string; n: number; name?: string; arrived?: number }[];
     /** Output the tool streamed as it worked, when it streamed. */
     streamOutput?: string;
     /** `[offsetInStreamOutput, epochMs]` per line, stamped by whatever produced the
@@ -512,6 +516,8 @@ export interface ExportStep {
     /** What was fed back into the model's context off the back of this step (a crop
      *  after a `locate`, say), and why. */
     feedback?: ToolFeedback;
+    /** A picture that came with this step is left out, and why: not a format a transcript draws ("type"), or too large ("size"). */
+    imageRefused?: "type" | "size";
 
     /**
      * Token counts for the model call that produced this step. In practice this sits on
@@ -723,6 +729,7 @@ export const VOLATILE_FIELDS: readonly string[] = [
     "session.steps[].streamMarks",
     "session.steps[].names.ns",
     "session.steps[].token",
+    "session.steps[].views[].arrived",
     "session.steps[].usage.genMs",
     "session.steps[].usage.evalMs",
     "session.steps[].usage.loadMs",

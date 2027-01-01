@@ -76,6 +76,7 @@ import { isNoTab } from "./no-tab";
 import { forModelMessages, headCutRead } from "./sw-scrub";
 import { withOnAsk } from "./sw-on-ask";
 import type { PageTableData } from "./worker-page-read";
+import { asPerson, credentialsRefusal } from "../fetch-credentials";
 
 /** The builtin tools a worker-built run executes in the worker rather than the page. `look` and `locate` are built per
  *  call, over a vision host pinned to the call's document (worker-look.ts, worker-locate.ts); naming them here gives a
@@ -293,6 +294,12 @@ export function grantRunOrigin(runId: string, origin: string): boolean {
     return true;
 }
 
+/** The sets a yes grants this run its URLs and origins in, so one whose call never began can be taken back (sw-run-host.ts); empty when this worker holds no state for the run. */
+export function runGrantSets(runId: string): Set<string>[] {
+    const ctx = runs.get(runId);
+    return ctx ? [ctx.consented, ctx.credOnce, ctx.origins] : [];
+}
+
 /** The origins the person approved this run a navigate to ({@link grantRunOrigin}), kept across its turns. */
 export const runOrigins = (runId: string): string[] => [...(runs.get(runId)?.origins ?? [])];
 
@@ -466,10 +473,12 @@ export function runChat(runId: string, payload: FetchLlmPayload, spend?: CallSpe
 function runMl(ctx: RunCtx, spend?: CallSpend, signal?: AbortSignal): MlApi {
     return {
         defineTool,
-        fetch: async (url: string, opts: { credentials?: boolean; rendered?: boolean; format?: string } = {}): Promise<FetchResult> => {
+        fetch: async (url: string, opts: { credentials?: boolean | "include" | "omit"; rendered?: boolean; format?: string } = {}): Promise<FetchResult> => {
+            const refusal = credentialsRefusal(opts.credentials);
+            if (refusal) throw new Error(refusal);
             // Its lease's abort, which a Stop reaches only while the call is attached; else its turn's.
             const turn = signal ?? turnSignal(ctx.runId, ctx.fetchSeq);
-            const credentials = !!opts.credentials, rendered = !!opts.rendered;
+            const credentials = asPerson(opts.credentials), rendered = !!opts.rendered;
             const format = opts.format === "html" ? "html" : "markdown";
             const tabUrl = ctx.tabUrl();
             // A SESSION RENDER OF THE PAGE THE RUN IS ON: what the page's own `ml.fetch` answers from its live DOM, with
@@ -769,8 +778,8 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const attachedEnd = async (r: Promise<Awaited<ReturnType<typeof send>>>) => {
         let res: ReturnType<typeof shape> | undefined;
         try { res = shape(await r); } finally { if (!res && waiter) cellEnded(waiter, false); }
-        // Its views go on the step (`pyCellViews`), unless a Stop ended it. A detached cell never comes here: its step is
-        // already answered, as a detached exec's is.
+        // Its views go on the step (`pyCellViews`), unless a Stop ended it. A detached cell never comes here: its
+        // step is already answered, and its views come with its task's end (`late`, below).
         if (pyCall?.views && !stopped()) pyCall.made = await pyCall.views.end();
         const collectedLine = waiter ? cellEnded(waiter, (res as { ok?: unknown }).ok !== false) : "";
         return collectedLine ? { ...res, collectedLine } : res;
@@ -783,7 +792,9 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         const kept = names !== undefined ? { names } : {};
         let res: Record<string, unknown>;
         try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null, ...kept }; }
-        return { ...await opts.late!(res), ...kept };
+        // Its views go to its step with the task's end (`TaskOutcome.views`): the step itself was answered at the detach.
+        const out = await opts.late!(res), views = pyCall?.views ? await pyCall.views.end() : [];
+        return { ...out, ...kept, ...(views.length ? { views } : {}) };
     };
     const waited = await takeKernel({
         runId: ctx.runId, cell: requestId, code, ...(seq !== undefined ? { seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}),

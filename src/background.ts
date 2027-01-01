@@ -1750,7 +1750,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             // once per run (reused), so a multi-look run shows the infobar steadily rather than per-shot.
             let cdpErr = "";
             if (cfg.cdp && tabId != null) {
-                const shot = await cdpScreenshot(tabId, null);
+                const shot = await cdpScreenshot(tabId, false, null);
                 if ("ok" in shot) { sendResponse({ data: shot.dataUrl }); return; }
                 cdpErr = shot.error;   // attach conflict (real DevTools open) / no debugger permission → fall back below
             }
@@ -1862,6 +1862,8 @@ chrome.runtime.onConnect.addListener((port) => {
 // worker cost latency rather than history.
 chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== "ml-resource") return;
+    // The extension's own pages alone, the sidebar's frame inside a tab included (so by its URL, not by having no tab).
+    if (!isExtensionSender(port.sender)) { port.disconnect(); return; }
     subscribeResourceEvents(port);
 });
 

@@ -772,7 +772,9 @@ promise.
 - **`ml.fetch` is cache-only in both realms, each over its own cache.** In the worker a miss, or any mode the cache does
   not hold, raises `NeedsPage`: the page's cache (an approved exec's inline fetch) or its live document may answer it.
   On the page a miss is a refusal. Both caches hold frozen copies, so a survey that writes to a re-read result gets a
-  `TypeError` and the next re-read is unchanged.
+  `TypeError` and the next re-read is unchanged. `credentials` is read by the rule every fetch uses
+  (`src/fetch-credentials.ts`): `false`, `"omit"`, `null` or absent reads the cache, and any other value counts as the
+  person's own session, which no cache holds.
 - **`NeedsPage` subclasses `NotInDialect`**, so it inherits every refusal guarantee for free: `try/catch` re-raises it,
   the evaluator rolls back on it, and a caller that does not know the class reads it as a refusal and asks the human.
 - **On the page, `ml.current` refuses rather than reading `undefined`.** An absent member has always read as

@@ -5,6 +5,8 @@ import type { DerefValue } from "./contract/contract-pointers";
 import type { MlHistory } from "./contract/contract-chat";
 import type { MlTool, MlAnswer } from "./contract/contract-agent";
 import type { AnswerMedia } from "./contract/contract-render";
+import { rasterDataUrl } from "./raster";
+import { asPerson, credentialsRefusal } from "./fetch-credentials";
 import type { RebuildConfig } from "./contract/contract-messages";
 import { htmlToMarkdown } from "./dom/html-to-md";
 import { mlPipe } from "./pointers/text-pipe";
@@ -346,7 +348,8 @@ import { pageWorld } from "./page-world";
          * `{ credentials: true }` fetches AS THE USER (sends their cookies) — for authenticated data (a private
          * gist, a logged-in dashboard's API). It's a powerful, gated primitive: it ALWAYS prompts (never
          * auto-approved, never remembered), is NEVER cached, and works only via the `fetch_url` tool (an
-         * explicit, human-approved URL) — an inline credentialed `ml.fetch` in `exec` is refused.
+         * explicit, human-approved URL) — an inline credentialed `ml.fetch` in `exec` is refused. As in the web's
+         * `fetch`, `"include"` means `true` and `"omit"` means `false`; any other value is refused.
          *
          * When the body is JSON, `.json` is the parsed value and `.schema` is a compact TS-like SHAPE of it
          * (`{ id: number, items: { name: string }[] }`) — the structure to write code against without holding
@@ -358,12 +361,14 @@ import { pageWorld } from "./page-world";
          * (a real tab load carries the session), always prompts, is never cached, and works only via `fetch_url`.
          *
          * @param {string} url An absolute http(s) URL.
-         * @param {{ fresh?: boolean; credentials?: boolean; rendered?: boolean }} [opts] `fresh` bypasses the read cache; `credentials` fetches with the user's cookies; `rendered` loads it in a background tab and returns the settled DOM (both gated, uncached).
+         * @param {{ fresh?: boolean; credentials?: boolean | "include" | "omit"; rendered?: boolean }} [opts] `fresh` bypasses the read cache; `credentials` fetches with the user's cookies; `rendered` loads it in a background tab and returns the settled DOM (both gated, uncached).
          * @returns {Promise<FetchResult>} { url, status, ok, type, language?, text, json?, schema?, typeBy*, truncated?, rendered?, headers? }. `headers` is a SAFELIST of non-sensitive response headers (link/etag/lastModified/retryAfter/contentLength/contentDisposition/cacheControl/date) — auth headers (Cookie/Authorization/…) are never exposed.
          */
-        fetch: function(url: string, opts?: { fresh?: boolean; credentials?: boolean; rendered?: boolean; format?: import("./contract").FetchFormat }): Promise<import("./contract").FetchResult> {
+        fetch: function(url: string, opts?: { fresh?: boolean; credentials?: boolean | "include" | "omit"; rendered?: boolean; format?: import("./contract").FetchFormat }): Promise<import("./contract").FetchResult> {
             const key = String(url);   // the real method always fetches live; `fresh` only matters for the read-only cache path
-            const credentials = !!opts?.credentials;
+            const refusal = credentialsRefusal(opts?.credentials);
+            if (refusal) return Promise.reject(new Error(refusal));
+            const credentials = asPerson(opts?.credentials);
             const rendered = !!opts?.rendered;
             const format = opts?.format === "html" ? "html" as const : "markdown" as const;
             // A SESSION RENDER OF THE PAGE YOU ARE ON. `rendered + credentials` asks for "this URL, its JS run, in
@@ -511,7 +516,10 @@ import { pageWorld } from "./page-world";
                 const el = els[i];
                 const isImg = kind === "image";
                 let image = "";
-                try { image = isImg ? await ml._imageToDataUrl(el as HTMLImageElement) : await ml.screenshot(el, { noOverlay: true }); }
+                try {
+                    image = isImg ? await ml._imageToDataUrl(el as HTMLImageElement) : await ml.screenshot(el, { noOverlay: true });
+                    if (isImg && !rasterDataUrl(image)) throw new Error("not a picture the card draws");   // an SVG, say: its crop is one
+                }
                 catch { try { image = await ml.screenshot(el, { noOverlay: true }); } catch { /* no visual — keep the chip via selector */ image = ""; } }
                 out.push({ image, label: note, selector, kind, mode });
             }

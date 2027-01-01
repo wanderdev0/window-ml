@@ -415,7 +415,8 @@ export interface MlApi {
      *  instead of navigating there. A relative `url` resolves against the page you are on. Returns a {@link FetchResult}: `.type` classifies the body ({@link ContentKind})
      *  so you can chain (`.json` is pre-parsed; a CSV/TSV comes back parsed as `.table`, with `col`/`records`). Each new URL
      *  requires the user's one-time approval (then it's remembered for the session). GET only — no custom
-     *  headers or body. `credentials: true` fetches AS THE USER (sends cookies; always prompts, never cached).
+     *  headers or body. `credentials: true` fetches AS THE USER (sends cookies; always prompts, never cached);
+     *  `"include"` means `true`, `"omit"` means `false`, and any other value is refused.
      *  `rendered: true` loads the URL in a background tab so its JavaScript runs, then returns the SETTLED DOM
      *  (for SPA / client-rendered pages a raw GET can't see); by default it renders PRIVATELY in incognito (no
      *  session — rememberable like a plain fetch), or in the user's session when combined with `credentials`.
@@ -427,7 +428,7 @@ export interface MlApi {
      *  `.negotiation` records every rung and which one produced the body — the difference between the site's
      *  authored text and our reduction of its markup. `format: "html"` skips all of it for the original markup
      *  in one request. A data body (JSON/CSV/code) never negotiates and costs one request either way. */
-    fetch(url: string, opts?: { fresh?: boolean; credentials?: boolean; rendered?: boolean; format?: FetchFormat }): Promise<FetchResult>;
+    fetch(url: string, opts?: { fresh?: boolean; credentials?: boolean | "include" | "omit"; rendered?: boolean; format?: FetchFormat }): Promise<FetchResult>;
     /** Internal: CACHE-ONLY read of a prior `ml.fetch(url)` result (or undefined on a miss). The read-only
      *  `exec` dialect binds its `ml.fetch` to this, so re-reading an already-fetched URL is free (no egress).
      *  Not part of the stable public API. */

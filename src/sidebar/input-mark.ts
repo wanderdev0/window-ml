@@ -7,7 +7,8 @@
 // answers too.
 
 chrome.runtime.onMessage.addListener((m: { type?: unknown; id?: unknown } | undefined, sender) => {
-    if (m?.type !== "INPUT_MARK" || typeof m.id !== "string" || sender.tab) return;
+    if (sender.id !== chrome.runtime.id || sender.tab) return;   // the service worker's word only
+    if (m?.type !== "INPUT_MARK" || typeof m.id !== "string") return;
     void chrome.runtime.sendMessage({ type: "INPUT_BACK", id: m.id }).catch(() => { /* the worker is gone, and its window with it */ });
 });
 

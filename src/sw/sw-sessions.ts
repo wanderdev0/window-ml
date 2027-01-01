@@ -40,6 +40,7 @@ import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
 import { bindCrashRows } from "./sw-crash-rows";
 import { bindTaskFeed } from "./sw-task-feed";
 import { bindRunRows, runCovered } from "./run-covered";
+import { shotAsJpeg, shotBehind, uncoveredShot } from "./shot-behind";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
 import { holdForSend, putBackRun, endWithheld, beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, letGo, MOVE_OTHER_SITE, moveRun, noteOtherSite, setOnDetached, setOnPlaced } from "./move-run";
@@ -521,7 +522,9 @@ export function configureSessionCommands(run: RunDeps): void {
             const reply = await handOver().catch((e) => { if (e instanceof TurnRefused) takeBack?.(); throw e; }) as { outcome?: PageOutcome } | undefined;
             return reply?.outcome ?? "no-answer";
         },
-        highlight: (tabId, ref) => { chrome.tabs.sendMessage(tabId, { type: "ML_HL_REMOTE", ref, anyMode: true }).catch(() => { /* tab gone */ }); },
+        tabRefusal: (tabId) => placementRefusal(tabId),
+        leaveTab: (hash) => { const row = sessionServer.leftTab(hash); if (row?.saved) sessionStore?.putSummary(row); },
+        highlight: (tabId, ref, documentId) => { (documentId ? chrome.tabs.sendMessage(tabId, { type: "ML_HL_REMOTE", ref, anyMode: true }, { documentId }) : chrome.tabs.sendMessage(tabId, { type: "ML_HL_REMOTE", ref, anyMode: true })).catch(() => { /* tab gone */ }); },
         steer: run.steer,
         setRunModel: run.setRunModel,
         cancelRun: run.cancelRun,
@@ -698,7 +701,7 @@ export function configureSessionCommands(run: RunDeps): void {
         // NO TAB (TABLESS_RUN.md, "Resuming with no page"): held as a closed tab leaves a run, filed under the sentinel, its
         // next message a turn with no page. Nothing is opened or adopted. Its next turn is told the tab is not open and,
         // when the offscreen side holds no namespace for it, that its Python names are gone (`resumedNoTabNote`).
-        resumeDetached: async (hash, history, fromUrl, python) => {
+        resumeDetached: async (hash, history, fromUrl, python, tabMoved) => {
             if (history.kind !== "agent" || !history.payload) return "none";
             const held = bgRuns.get(hash);
             // A run live on a tab when the browser restarted, held with no tab since (sw-runs.ts hydrate): it continues from its
@@ -726,7 +729,7 @@ export function configureSessionCommands(run: RunDeps): void {
             // A page privacy mode covers reads as no page (gate 6): with no tab to key on, by its URL's hash (`urlCovered`).
             const lastUrl = fromUrl ?? p.pageUrl;
             const shownLast = lastUrl && !(await urlCovered(lastUrl)) ? lastUrl : undefined;
-            const note = resumedNoTabNote({ fromUrl: shownLast, nsGone, ...(nsLoss ? { nsLoss } : {}), navigate: offers("navigate"), ...(exec ? { exec } : {}), ...(restart ? { restarted: true } : {}) });
+            const note = resumedNoTabNote({ fromUrl: shownLast, nsGone, ...(nsLoss ? { nsLoss } : {}), navigate: offers("navigate"), ...(exec ? { exec } : {}), ...(restart ? { restarted: true } : {}), ...(tabMoved ? { tabMoved } : {}) });
             // Given once: a run told this already, with no tab since (`noTabTold`, cleared by every way onto a tab), is
             // not told it again after each eviction. A note that reads differently (another page, its names gone since) is.
             if (snap && p.noTabTold !== note) { snap.moved = note; snap.p = { ...snap.p, noTabTold: note, ...(nsLoss ? { nsToldAt: nsLoss.at } : {}) }; }
@@ -832,7 +835,7 @@ export function configureSessionCommands(run: RunDeps): void {
         utilityConfigured: () => utilityModelSet,
         sideCall: utilityCall,
         title: shownTitle,
-        captureTab: async (tabId, opts) => {
+        captureTab: (tabId, opts) => uncoveredShot(tabId, runsOn(tabId), async () => {
             for (let attempt = 0; ; attempt++) {
                 try { return await captureOwnTab(tabId, opts, null); }
                 catch (err) {
@@ -844,10 +847,15 @@ export function configureSessionCommands(run: RunDeps): void {
                     throw err;
                 }
             }
-        },
+        }),
+        captureBehind: (tabId) => shotBehind(tabId, runsOn(tabId)),
+        asJpeg: shotAsJpeg,
         now: () => Date.now(),
     });
 }
+
+/** The sessions bound to `tabId`, by their row or by the index. */
+const runsOn = (tabId: number): string[] => sessionServer.index.list().filter((s) => s.page?.tabId === tabId || sessionServer.index.binding(s.id.hash)?.tabId === tabId).map((s) => s.id.hash);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** `sessionArchive`, as the store reads it: an evicted session moves to the SQLite archive rather than being deleted.

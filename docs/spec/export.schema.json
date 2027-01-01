@@ -1312,7 +1312,7 @@
           "$ref": "#/$defs/StepEdits"
         },
         "views": {
-          "description": "The views this step compiled (`compile_view`, or `ml.view.compile` in its cell), as the worker's run host recorded them: the view id, the template and the handle as compiled, and the call's place within the step (0 for `compile_view`). Only for a template the secret scrub leaves unchanged. A `| view:` embed draws the view only when `view` is the id minted from the run's hash, the step's seq, `n`, the template and the handle. Absent when the step compiled none, and in exports of steps stored before it was recorded (2026-12-19). `name` is the name the compile was given, cleaned to a-z, 0-9, `_` and `-`, which an embed may write in place of the id; the id is not minted from it. Absent without one, and in steps stored before names existed (2026-12-22).",
+          "description": "The views this step compiled (`compile_view`, or `ml.view.compile` in its cell), as the worker's run host recorded them: the view id, the template and the handle as compiled, and the call's place within the step (0 for `compile_view`). Only for a template the secret scrub leaves unchanged. A `| view:` embed draws the view only when `view` is the id minted from the run's hash, the step's seq, `n`, the template and the handle. Absent when the step compiled none, and in exports of steps stored before it was recorded (2026-12-19). `name` is the name the compile was given, cleaned to a-z, 0-9, `_` and `-`, which an embed may write in place of the id; the id is not minted from it. Absent without one, and in steps stored before names existed (2026-12-22). `arrived` is when the record reached the step (epoch ms), only on a view a detached call compiled: it came when the call's task ended (2026-12-27). Volatile.",
           "type": "array",
           "items": {
             "type": "object",
@@ -1331,6 +1331,9 @@
               },
               "name": {
                 "type": "string"
+              },
+              "arrived": {
+                "type": "number"
               }
             },
             "required": [
@@ -1989,7 +1992,6 @@
               },
               "required": [
                 "type",
-                "image",
                 "output"
               ],
               "additionalProperties": true
@@ -2788,7 +2790,6 @@
               },
               "required": [
                 "type",
-                "image",
                 "output"
               ],
               "additionalProperties": true
@@ -3050,6 +3051,14 @@
         "feedback": {
           "description": "What was fed back into the model's context off the back of this step (a crop after a `locate`, say), and why.",
           "$ref": "#/$defs/ToolFeedback"
+        },
+        "imageRefused": {
+          "description": "A picture that came with this step is left out, and why: not a format a transcript draws (\"type\"), or too large (\"size\").",
+          "type": "string",
+          "enum": [
+            "type",
+            "size"
+          ]
         },
         "usage": {
           "description": "Token counts for the model call that produced this step. In practice this sits on the THOUGHT record of a turn, not on the tool call it led to — the tokens were spent deciding, and the tool call is the consequence. Do not expect it per tool. `session.totals.tokensIn` sums these, so it counts the re-sent conversation once per turn. That is what a run COST; it is not the count of distinct tokens.",
@@ -4704,6 +4713,11 @@
         "python": {
           "description": "What the run's Python namespace kept, as the divider says it (\"Python: kept 12 names\", \"Python: started fresh at <ISO>, because …\"). Absent when the run has no Python, or the resume was recorded before this was.",
           "type": "string"
+        },
+        "tabMoved": {
+          "description": "True when it resumed with no tab because its tab, still open, shows another page. Absent otherwise.",
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
