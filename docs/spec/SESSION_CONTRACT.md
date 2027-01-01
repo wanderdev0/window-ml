@@ -303,10 +303,14 @@ cannot be deduplicated by one, and a reducer that appends (a user message) would
 one; a short ring is then not reported `truncated`, since what the HUB kept is not what the RUNTIME still holds, and
 `session.backfill` answers that. No `from`: the client offers no paging.
 
-**A short ring keeps the session's START.** A reducer hangs every step on the session's first event and parks the
-rest until it arrives, so a ring without it shows nothing. The runtime re-publishes the start so the ring holds it
-(it arrives ahead of the tail, at a position below `from`, and a client drops by `pos` what a page repeats). A client
-facing a runtime that does not pages back on its own, a bounded number of times, until the start arrives.
+**A session is drawn from its START.** A reducer hangs every step on the session's first event and parks the rest until
+it arrives, so a stream that brings none shows nothing. A client whose subscription brought no start asks for that one
+event (`session.backfill { before: 1, limit: 1 }`) and puts it before what it holds, so the tail is drawn at once. A
+runtime does not put the start into the ring again; a client still drops by `pos` what a page repeats and keeps a start
+that no page has reached. Where the runtime's history does not reach the start, the client pages back on its own, a
+bounded number of times; when the history ends without one, the page says "This session's start was not recorded, so there
+is nothing to show." With the runtime unreachable and no start in the ring, the page says "Earlier events could not be
+loaded" with the reason and "Try again", which asks for the start as well.
 
 `more` says another page exists below this one. `truncated` says one does not and never will, which is a different
 sentence, and a client given an empty page without being told would wait for a page that is never coming. A kept

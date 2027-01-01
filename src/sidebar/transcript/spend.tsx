@@ -13,6 +13,7 @@ import { shownModel } from "../model";
 import { services } from "../services";
 import { IconWarn } from "../icons";
 import { usageSamples } from "./usage";
+import { useDrawnWithHistory } from "./history-paint";
 
 /** Every model call a session made, to price: its own calls (each step's or turn's usage, served by the session's
  *  model) and the sub-calls its tools made, which the latest step carrying them lists in full (the list is per session,
@@ -89,8 +90,9 @@ export function SpendChip({ s }: { s: Session }) {
     // on every change to a session, so reading it brings each new call through (store.ts).
     void rev.value;
     const calls = sessionCalls(s);
-    if (!calls.length) return null;
-    const costs = costsFor(s, calls);
+    const costs = calls.length ? costsFor(s, calls) : undefined;
+    // Before the returns, as a hook must be. Judged when the figures are first known to be coming, not when they are priced.
+    const drawn = useDrawnWithHistory(!!calls.length);
     if (!costs) return null;
     const sum = summarize(costs);
     const c = config.value;
@@ -109,7 +111,7 @@ export function SpendChip({ s }: { s: Session }) {
     ].filter(Boolean);
     const tip = <span class="tt-pop wrap above" role="tooltip">{lines.map((l) => <span class="spend-line">{l}</span>)}</span>;
     return (
-        <span class="tt usage-spend">
+        <span class={`tt usage-spend${drawn ? " drawn" : ""}`}>
             {money ? fmtMoney(sum.money) : null}
             {noPower ? (find
                 ? <button type="button" class="spend-warn" aria-label="Set an electricity price" onClick={() => find("Electricity price")}><IconWarn /></button>

@@ -1,0 +1,104 @@
+{
+  "commit": "2ce8bb83d34e644d425164921afcbcb523bfee8b",
+  "extracted_at": "2026-12-31T20:29:04+00:00",
+  "rows": [
+    {
+      "asked": 5,
+      "cached": 0,
+      "errors": 0,
+      "faults": [],
+      "model": "dsv4-flash:q4kxl",
+      "ok": 5,
+      "ran": 5
+    },
+    {
+      "asked": 5,
+      "cached": 0,
+      "errors": 0,
+      "faults": [],
+      "model": "gemma4:31b",
+      "ok": 5,
+      "ran": 5
+    },
+    {
+      "asked": 5,
+      "cached": 0,
+      "errors": 0,
+      "faults": [],
+      "model": "qwen3.8-flash-next:vision",
+      "ok": 5,
+      "ran": 5
+    },
+    {
+      "asked": 5,
+      "cached": 0,
+      "errors": 0,
+      "faults": [],
+      "model": "qwen4:latest",
+      "ok": 5,
+      "ran": 5
+    },
+    {
+      "asked": 50,
+      "cached": 5,
+      "errors": 0,
+      "faults": [],
+      "model": "dsv4-flash:q4kxl",
+      "ok": 50,
+      "ran": 45
+    },
+    {
+      "asked": 50,
+      "cached": 5,
+      "errors": 2,
+      "faults": [
+        "\u2716 model=gemma4:31b \u00b7 spa-rendered \u00b7 r7 \u2014 0 steps, 0.0s \u2014 TimeoutError: browserContext.waitForEvent: Timeout 15000ms exceeded while waitin",
+        "\u2716 model=gemma4:31b \u00b7 spa-rendered \u00b7 r9 \u2014 0 steps, 0.0s \u2014 TimeoutError: browserContext.waitForEvent: Timeout 15000ms exceeded while waitin"
+      ],
+      "model": "gemma4:31b",
+      "ok": 48,
+      "ran": 45
+    },
+    {
+      "asked": 50,
+      "cached": 48,
+      "errors": 0,
+      "faults": [],
+      "model": "gemma4:31b",
+      "ok": 50,
+      "ran": 2
+    },
+    {
+      "asked": 50,
+      "cached": 5,
+      "errors": 1,
+      "faults": [
+        "\u2716 model=qwen3.8-flash-next:vision \u00b7 spa-rendered \u00b7 r3 \u2014 0 steps, 0.0s \u2014 TimeoutError: browserContext.waitForEvent: Timeout 15000ms exceeded while waitin"
+      ],
+      "model": "qwen3.8-flash-next:vision",
+      "ok": 49,
+      "ran": 45
+    },
+    {
+      "asked": 50,
+      "cached": 49,
+      "errors": 0,
+      "faults": [],
+      "model": "qwen3.8-flash-next:vision",
+      "ok": 50,
+      "ran": 1
+    },
+    {
+      "asked": 50,
+      "cached": 5,
+      "errors": 0,
+      "faults": [],
+      "model": "qwen4:latest",
+      "ok": 50,
+      "ran": 45
+    }
+  ],
+  "source": {
+    "files": "the runner's printed output for each pass, 2026-12-31"
+  }
+}
