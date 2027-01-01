@@ -144,14 +144,17 @@ incomplete and stay safe. Where a string, a comment, a regex or a statement ends
   environment's or an earlier exec's by the evaluator, when the read is reached. Two arrows may name each other.
 - A `var` is read directly in a function's body or the script's. In a block, a branch or a loop it is refused, and
   `using` is refused everywhere.
+- A function declaration is read directly in a function's body or the script's. It exists before the first statement
+  there, and the last of one name is the one that exists. It can be called before a name it reads from outside has
+  been declared, so such a read is judged when it is reached. In a block, a branch or a loop it is refused: JavaScript
+  also gives its name to the function around the block.
 - `arguments` is refused wherever it is read.
 - `new X` builds the builtin X, so it is refused where the script or an earlier exec declares a name X.
 - Known difference: a member read of `null` or `undefined` (`const a = null; return a.b`) is `undefined` in a survey,
   where JavaScript throws. A policy is strict: it breaks.
 - A refusal of a text that is not JavaScript quotes at most one character of it, and gives the line.
 - `readPolicy` also reads zero or more `const` declarations followed by exactly one function declaration, the last
-  statement, as a policy whose function that is. Any other source, and every script, is read as JavaScript reads it: a
-  function declaration there is refused.
+  statement, as a policy whose function that is. In any other policy a function declaration is refused.
 
 What each statement JavaScript ends at a line break, and each statement keyword the dialect lacks, gets:
 
@@ -175,8 +178,8 @@ What each statement JavaScript ends at a line break, and each statement keyword 
   one operation), `&& || ??`, the ternary, `await`, assignment (`=` and `+= -= *= /= %=`) and `++`/`--`, prefix or
   postfix, whose target is either a member of a container the script built or a bare name the script declared. A compound
   assignment runs in JavaScript's order: the object and the key once, then the old value, then the right side, then the write.
-- Statements: `const`/`let`/`var` with one declarator (or a shorthand array or object destructuring pattern),
-  `if`/`else`, `for (const x of …)` (the loop variable a name or the same shorthand pattern, `for (const [k, v] of
+- Statements: function declarations, `const`/`let`/`var` with one declarator (or a shorthand array or object
+  destructuring pattern), `if`/`else`, `for (const x of …)` (the loop variable a name or the same shorthand pattern, `for (const [k, v] of
   Object.entries(o))`, bound per iteration through `bindPattern` like a `const`), `try`/`catch`/`finally`, `return`, blocks, expression statements. The value of
   a program is its last expression statement or its `return`.
 - `while (test) body` and `do body while (test)` (ruling 104, "Halting"), in the EXEC realm only: a policy that contains one is refused when it is parsed (`policy-realm.ts`), and so will be `break`, `continue` and the classic `for` when they join. Every turn spends steps like any node, so the step budget bounds them; the one refusal made at parse time is a loop that cannot end (`while (true) {}`, below). `return` is the only way out of a loop: a loop that reaches a `break`, `continue` or `throw` asks (`tests/readonly-while.test.mjs` pins it).

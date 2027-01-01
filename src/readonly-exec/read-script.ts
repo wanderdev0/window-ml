@@ -61,7 +61,10 @@ class Reading {
     private fnDepth = 0;
     /** The `var` statements that stand directly in a function's body or the script's: the only ones read. */
     private readonly topVars = new Set<Js>();
-    constructor(readonly src: string) {}
+    /** The declared functions around the current node, outermost first: how deep each stands, and where the statements it stands among begin. */
+    private readonly hoisted: { fn: number; at: number }[] = [];
+    /** @param policy read for a policy, which declares no function but the one it is (`readPolicy`) */
+    constructor(readonly src: string, readonly policy = false) {}
 
     /** The offset of the first `type` token at or after `from`. */
     after(from: number, type: Token["type"]): number {
@@ -108,12 +111,15 @@ class Reading {
 
     /** A name being read or written. One its own block declares only further down is not that name's value in JavaScript,
      *  where the evaluator would find an outer name. A nested function may run later, so there it asks only when the script
-     *  has an outer name of that spelling; otherwise the node is marked `early`, for the evaluator to judge (`reached`). */
+     *  has an outer name of that spelling; otherwise the node is marked `early`, for the evaluator to judge (`reached`).
+     *  A DECLARED function can be called from the first statement beside it on, so what it reads from outside is placed there. */
     name(n: Js): Node {
         // Inside a function JavaScript gives its own `arguments`, which the dialect does not have, whatever the script binds.
         if (n.name === "arguments") throw new NotInDialect("'arguments' is not available: name the parameters", { name: "arguments" });
         const all = this.declared.get(n.name), d = all?.at(-1), node: Node = { type: "Ident", name: n.name, at: n.start };
-        if (!all || !d || n.start >= d.from) return node;
+        if (!all || !d) return node;
+        const from = this.hoisted.find((h) => d.fn <= h.fn)?.at ?? n.start;
+        if (from >= d.from) return node;
         if (d.fn === this.fnDepth || all.length > 1) throw new NotInDialect(`'${n.name}' is used before its declaration`, { name: n.name });
         return { ...node, early: true };
     }
@@ -129,15 +135,31 @@ class Reading {
     }
 
     /** A list of statements, read where the names it declares exist. `params` is given for a function's body and for the
-     *  script's: a `var` may stand there, and one that repeats a parameter exists from the start. */
+     *  script's: a `var` may stand there, and one that repeats a parameter exists from the start. So may a function
+     *  declaration, which exists, called or not, before the first statement: it goes to the front, the last of one name last. */
     statements(list: Js[], params?: readonly string[]): Node[] {
         const names = new Map<string, number>();
+        const declares = (s: Js): boolean => !!params && !this.policy && s.type === "FunctionDeclaration" && !s.generator;
+        for (const s of list) if (declares(s)) names.set(s.id.name, 0);
         for (const s of list) {
             if (s.type !== "VariableDeclaration") continue;
             if (s.kind === "var" && params) this.topVars.add(s);
             for (const d of s.declarations) for (const name of boundNames(d.id)) if (!names.has(name) && !params?.includes(name)) names.set(name, d.end);
         }
-        return this.within([...names], () => list.map((s) => this.statement(s)));
+        const functions: Node[] = [], rest: Node[] = [];
+        this.within([...names], () => {
+            for (const s of list) if (declares(s)) functions.push(this.declaredFn(s, list[0].start)); else rest.push(this.statement(s));
+        });
+        return [...functions, ...rest];
+    }
+
+    /** A function declaration: a name that can be assigned to, holding the function. */
+    declaredFn(n: Js, at: number): Node {
+        const name = this.binding(n.id);
+        this.hoisted.push({ fn: this.fnDepth, at });
+        const init = this.fn(n);
+        this.hoisted.pop();
+        return { type: "VarDecl", kind: "let", name, init, ln: n.loc.start.line };
     }
 
     /** A name the script binds. `undefined` is read as the value everywhere, so it cannot be one. */
@@ -172,7 +194,7 @@ class Reading {
         return { type: "ObjectPattern", keys };
     }
 
-    /** A function expression or an arrow: both are the dialect's `Arrow`. `async` is inert, since the driver awaits. */
+    /** A function expression, a declared function's function or an arrow: all are the dialect's `Arrow`. `async` is inert, since the driver awaits. */
     fn(n: Js): Node {
         if (n.generator) throw new NotInDialect("a generator function is not supported");
         const arrow = n.type === "ArrowFunctionExpression";
@@ -191,8 +213,8 @@ class Reading {
         const body = this.within(own.map((name) => [name, 0] as const), () => n.body.type === "BlockStatement"
             ? { type: "Block", body: this.statements(n.body.body, own) } : { type: "ExprBody", expr: this.node(n.body) });
         this.fnDepth--;
-        // The function's own name is not bound, so a body that reads it would find another binding of that name.
-        if (n.id && names(body, n.id.name)) throw new NotInDialect(`'${n.id.name}' is not available`, { name: n.id.name });
+        // A function expression's own name is not bound, so a body that reads it would find another binding of that name.
+        if (n.type === "FunctionExpression" && n.id && names(body, n.id.name)) throw new NotInDialect(`'${n.id.name}' is not available`, { name: n.id.name });
         return { type: "Arrow", params, body };
     }
 
@@ -277,10 +299,11 @@ export const CONVERT: Readonly<Record<string, (n: Js, r: Reading) => Node>> = { 
         return { type: "Try", block, param, handler, finalizer: n.finalizer ? r.node(n.finalizer) : null };
     },
     LabeledStatement: () => { throw new NotInDialect("a label is not supported"); },
-    // Refused where it is read, so a call to it is never reached. A policy's own declared function is `readPolicy`'s.
-    FunctionDeclaration: (n) => {
+    // One directly in a function's body or the script's is `statements`'. In a block JavaScript also gives the name to the function
+    // around the block, once the block runs, so it is refused where it is read. A policy's own declared function is `readPolicy`'s.
+    FunctionDeclaration: (n, r) => {
         if (n.generator) throw new NotInDialect("a generator function is not supported", { name: "function" });
-        throw new NotInDialect("a function declaration is not supported: write `const f = (…) => …`", { name: "function" });
+        throw new NotInDialect(r.policy ? "a function declaration is not supported: write `const f = (…) => …`" : "a function declaration inside a block is not supported: write `const f = (…) => …`", { name: "function" });
     },
 
     ParenthesizedExpression: (n, r) => r.node(n.expression),
@@ -405,12 +428,12 @@ export function readPolicy(src: string): Node {
         const asValue = { ...last, type: "ExpressionStatement", expression: { ...last, type: "FunctionExpression" } };
         const program = r.node({ ...ast, body: [...ast.body.slice(0, -1), asValue] });
         return onlyConsts(program.body.slice(0, -1)) ? program : r.node(ast);
-    });
+    }, true);
 }
 
 /** Parse `src` and convert its tree, with every way of failing turned into the dialect's own refusal. */
-function read(src: string, convert: (r: Reading, ast: Js) => Node): Node {
-    const r = new Reading(src);
+function read(src: string, convert: (r: Reading, ast: Js) => Node, policy = false): Node {
+    const r = new Reading(src, policy);
     // The engine runs the text inside a function's body, where a hashbang line is a syntax error.
     if (src.startsWith("#!")) throw new NotInDialect("not JavaScript: unexpected '#' (line 1)");
     // Where `<!--` and `-->` open a comment depends on what the text is wrapped in, which the reader does not know.
