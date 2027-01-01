@@ -570,6 +570,35 @@ worst case is failing again. It exists because a failure is usually not about wh
 restarting underneath a run answered "Model not found" for a model that was serving a minute earlier and was
 listed again a minute later, and the only way forward was to retype something.
 
+## An approval card states the call's own arguments
+
+The In of a card for a call that runs on a page is made by the worker from the call (`callCard`, `src/sw/call-card.ts`):
+the selector or point, the typed text, the address, the code. The pending step before the card (`renderFor`) is made the
+same way for a tool that asks. Cards the worker draws from its own facts (`exec`, `propose_policy`, `propose_library`,
+`propose_manifest`, `python_install`, `change_setting`) and those of the tools it runs itself are drawn there as before.
+
+What the page says about a call is asked for once the card is up (`addPageWords`, sw-run-host.ts), and the same step is
+emitted again with it in the render's `page` field, if the gate still waits. `pageWords` reads three strings of an
+`action` reply, each one line of at most 120 characters with no control or direction characters, and nothing else. The
+panel draws them as plain text in one line named as the page's word. A card never waits for the page. A line that
+moves the card's buttons starts their hold again (`docs/spec/ASYNC_CALLS.md`, "The hold").
+
+The sidebar holds the same rule for a step it is handed from elsewhere or read from storage: the sentence, the code and
+the highlight come from the step's `arguments`, and which buttons a card has is decided by its tool.
+
+Who says each warning line of a card:
+
+| Line | Said by | From |
+| --- | --- | --- |
+| "This runs as you" | the worker | `fetch_url`'s `credentials` and the host of its `url` |
+| "This reaches your machine or local network" | the panel | the host of `fetch_url`'s `url` |
+| "These arguments leave this machine" | the worker | the run's tool list: a tool of the configured server |
+| a spreadsheet or host the call would be granted | the worker | the call's code and its `url` |
+| why the call asked | the worker | `askWhy` |
+| the embedded frame a click lands in | the page | its reply, named as the page's word; no line means the page said nothing |
+
+Tests: `tests/call-card.test.mjs`.
+
 ## A call's own title
 
 Every tool is given one reserved parameter, `title`: a few words from the model on what THAT call is for. Optional

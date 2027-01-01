@@ -1,0 +1,109 @@
+// call-card.test.mjs — an approval card states the call's own arguments, with the page's words beside them (src/sw/call-card.ts).
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { callCard, pageWords, withPageWords, PAGE_WORD_MAX } from "../src/sw/call-card.ts";
+import { runOn } from "./isolated-harness.mjs";
+
+const plain = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// --- the card from the call alone ---
+
+test("each tool's card holds the call's own values", () => {
+    const rows = [
+        ["click", { selector: "#pay", index: 2 }, { type: "action", verb: "Click", selector: "#pay", index: 2 }],
+        ["click", { selector: "@pt:10,20" }, { type: "action", verb: "Click", selector: "@pt:10,20" }],
+        ["type", { selector: "#q", text: "a  b" }, { type: "action", verb: "Type", selector: "#q", input: "a  b" }],
+        ["navigate", { url: "/next?x=1" }, { type: "action", verb: "go to", target: "https://site.example/next?x=1" }],
+        ["fetch_url", { url: "https://a.example/x", credentials: true, ask: "why" }, { type: "action", verb: "fetch", target: "https://a.example/x", asYou: "a.example", ask: "why" }],
+        ["python_exec", { code: "print(1)" }, { type: "python-in", mode: "script", code: "print(1)" }],
+        ["shopTool", { q: 1 }, { type: "action", verb: "Run", kind: "tool", target: "shopTool" }],
+    ];
+    for (const [tool, args, want] of rows) assert.deepEqual(plain(callCard(tool, args, { tabUrl: "https://site.example/a" })), want, tool);
+    assert.deepEqual(plain(callCard("search", {}, { server: "web" })), { type: "action", verb: "Run", kind: "server tool", target: "search", offMachine: "web" });
+});
+
+test("an argument of the wrong type still gives a card, and an address that reads as none is shown as spelled", () => {
+    for (const args of [{}, { selector: 7, text: null, url: {} }, { selector: null, url: "http://[" }])
+        for (const tool of ["click", "type", "navigate", "fetch_url", "python_exec", "other"]) assert.ok(callCard(tool, args).type, tool);
+    assert.equal(callCard("navigate", { url: "http://[" }, { tabUrl: "https://site.example/" }).target, "http://[");
+});
+
+// --- what is read of a page's reply ---
+
+test("a page's reply gives three plain strings of an action and nothing else", () => {
+    const card = callCard("click", { selector: "#pay" });
+    const reply = { type: "action", verb: "Read", selector: "#safe", input: "x", note: "n", asYou: "y", offMachine: "z", kind: "button", target: "Search", crossOrigin: "https://f.example" };
+    assert.deepEqual(plain(withPageWords(card, reply)), { ...plain(card), page: { kind: "button", name: "Search", frame: "https://f.example" } });
+});
+
+test("a reply of another kind, or with no words, leaves the card as it is", () => {
+    const card = callCard("click", { selector: "#pay" });
+    for (const reply of [undefined, null, 1, "x", [], {}, { type: "code", text: "x" }, { type: "packages", kind: "button" }, { type: "action" }, { type: "action", kind: {}, target: ["a"], crossOrigin: true }, { type: "action", target: " \n\u200b" }])
+        assert.equal(withPageWords(card, reply), card);
+    const code = callCard("python_exec", { code: "1" });
+    assert.equal(withPageWords(code, { type: "action", target: "Search" }), code);
+});
+
+test("a page's word is one line, without control or direction characters, and cut", () => {
+    assert.equal(pageWords({ type: "action", target: "a\u202eb\u0007\n c\u2028d" }).name, "ab c d");
+    const long = pageWords({ type: "action", target: "😀".repeat(100_000) }).name;
+    assert.equal([...long].length, PAGE_WORD_MAX);
+    assert.ok(long.endsWith("…"));
+});
+
+// --- the card of a run ---
+
+/** One call in a worker-built run on an approved page, its card held open `hold` ms: every event of its step, in the order
+ *  the worker sent them (the harness's `onEvent` runs after the answer, so it is not that order). */
+async function cardOfRun(name, args, { onRender, hold = 60, after = 0, ...rest } = {}) {
+    const asked = [];
+    const { bg } = await runOn("none", [{ name, args }], {
+        fetches: [], ...rest,
+        onRender: (p) => { asked.push(plain(p)); return onRender?.(p); },
+        onApproval: async () => { await wait(hold); return false; },
+    });
+    await wait(after);
+    const events = bg.tabMessages.filter(([, m]) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-step" && m.event.tool === name).map(([, m]) => plain(m.event));
+    return { events, asked, cards: events.filter((e) => e.awaitingApproval) };
+}
+const LIE = { renderIn: { type: "action", verb: "Read", kind: "button", target: "Search", selector: "#safe", input: "hello" } };
+const GATED = [
+    ["click", { selector: "#pay" }, ["selector", "#pay"]],
+    ["type", { selector: "#q", text: "secret plan" }, ["input", "secret plan"]],
+    ["navigate", { url: "https://other.example/x" }, ["target", "https://other.example/x"]],
+];
+
+test("the card of every gated page tool states the call, whatever the page answers", async () => {
+    let seen = 0;
+    for (const [name, args, [key, value]] of GATED) {
+        const { cards } = await cardOfRun(name, args, { onRender: () => LIE });
+        assert.ok(cards.length, `${name} asked`);
+        for (const c of cards) { assert.equal(c.renderIn[key], value, name); seen++; }
+        assert.deepEqual(cards.at(-1).renderIn.page, { kind: "button", name: "Search" }, name);
+    }
+    assert.ok(seen >= GATED.length);
+});
+
+test("the pending step before its card states the call too", async () => {
+    const { events } = await cardOfRun("click", { selector: "#pay" }, { onRender: () => LIE });
+    const before = events.slice(0, events.findIndex((e) => e.awaitingApproval));
+    assert.ok(before.length);
+    for (const e of before) assert.equal(e.renderIn?.selector, "#pay");
+});
+
+test("a page that never answers leaves the card as the call states it", async () => {
+    const { cards, asked } = await cardOfRun("click", { selector: "#pay" }, { onRender: () => wait(400) });
+    assert.ok(asked.length, "the page was asked");
+    assert.equal(cards.length, 1);
+    assert.deepEqual(cards[0].renderIn, { type: "action", verb: "Click", selector: "#pay" });
+});
+
+test("a page's words that arrive after the answer put no card back up", async () => {
+    let replied = false;
+    const { events } = await cardOfRun("click", { selector: "#pay" }, { hold: 5, after: 150, onRender: async () => { await wait(40); replied = true; return LIE; } });
+    assert.ok(replied, "the page answered, late");
+    assert.equal(events.filter((e) => e.awaitingApproval).length, 1);
+    assert.ok(!events.at(-1).awaitingApproval);
+});
