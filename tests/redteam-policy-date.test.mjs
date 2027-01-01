@@ -56,6 +56,7 @@ const PLUS_DATE = "+ with a date makes local-time text; use getTime() or toISOSt
 const TAKES_DATE_OR_NUMBER = (op) => `${op} with a date takes another date or a number`;
 const CONVERSION = (via) => `${via} was given a date; use its getTime() for a number or its toISOString() for text`;
 const LACKS = (key) => `a date in a policy has no '${key}': it answers in UTC (getTime, toISOString, getUTCHours, …) and cannot be changed`;
+const OBJECT_KEY = "an object key must be a name, a string or plain decimal digits; for a computed key write `o[k] = v` after the object is made";
 const ASSIGN_ENV = "can only assign to an object or array you built — never a DOM node, a page object, or the environment";
 const JOIN_OBJECT = "item 0 is an object, which join would turn into text by running its own toString: use strings and numbers";
 
@@ -542,7 +543,7 @@ test("row 14: unary + and Number read a date as its milliseconds; every other co
     // Neither a member read by a computed key nor an object key converts the date to text.
     refusedWith(run("(c) => new Date(0)[0] === undefined"), "new Date(0)[0]", LACKS("0"));
     refusedWith(run("(c) => new Date(0)[c.host] === undefined"), "new Date(0)[c.host]", LACKS("a.com"));
-    for (const src of ["(c) => ({ [new Date(0)]: 1 }) === undefined", "(c) => ({ [new Date(0)]: 1 })[0] === 1"]) refusedWith(run(src), src, "object key");
+    for (const src of ["(c) => ({ [new Date(0)]: 1 }) === undefined", "(c) => ({ [new Date(0)]: 1 })[0] === 1"]) refusedWith(run(src), src, OBJECT_KEY);
     refusedWith(run("(c) => { const o = {}; o[new Date(0)] = 1; return true; }"), "o[new Date(0)] = 1", CONVERSION("a computed key"));
     // Local getters, offset, and the text methods.
     for (const m of [
