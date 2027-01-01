@@ -13,7 +13,8 @@
 // key methods, Map and Set lookups, Object.assign sources, Object.entries round trips). It then surveys the other
 // converting positions — a page array's own or class `valueOf` in operators and `new Date`, `++`/`--`/`+=` on a page
 // object, what a sort comparator returns and what a JSON.stringify replacer returns, a boxed String or Number object
-// with a conversion of its own in a string search position, a regex's `lastIndex`, an `Intl` locale or option field,
+// with a conversion of its own in a string search position, a regex's `lastIndex`, an `Intl` locale or option field
+// (an object's or an array's own fields, nothing read from a prototype),
 // a value serialised, printed or returned, a String object with its own `Symbol.iterator` walked as its text, an
 // iterable with its own `Symbol.iterator` refused by `Array.from`, `new Set` and `Object.fromEntries`, and the
 // arguments `ml.range`, `ml.dereference`, `ml.capabilities`, `ml.fetch` and `ml.queryAll` convert — plus the real
@@ -1283,4 +1284,119 @@ test("pin: a handed collection with its own Symbol.iterator runs it in for-of, s
         assert.equal(r.value, expected, `${kind} in ${name}`);
         assert.deepEqual(ran, expectedRan, `${kind} in ${name}: the accepted read ran the page's iterator`);
     }
+});
+
+
+// --- round 3: an array's named fields and options from a prototype, in the Intl option positions ---
+
+// guards: an array given as options is judged by its own fields (named and index) for every method that takes options:
+// a page object there is refused before its toString or valueOf runs. An option the page put on Object.prototype (or
+// on the array's, function's, number's or boolean's own prototype) is never read: the host is handed a copy of the
+// script's own fields that inherits nothing.
+
+test("an array given as options is judged by its named fields and elements, for every method that takes options", async () => {
+    const methods = [
+        { via: "localeCompare", opt: "sensitivity", call: (q) => `"a".localeCompare("b", "en", ${q})` },
+        { via: "toLocaleString", opt: "minimumFractionDigits", call: (q) => `(5).toLocaleString("en", ${q})` },
+        { via: "toLocaleString", opt: "timeZone", call: (q) => `new Date(0).toLocaleString("en", ${q})` },
+        { via: "toLocaleDateString", opt: "timeZone", call: (q) => `new Date(0).toLocaleDateString("en", ${q})` },
+        { via: "toLocaleTimeString", opt: "timeZone", call: (q) => `new Date(0).toLocaleTimeString("en", ${q})` },
+    ];
+    // Script-built arrays: the page object comes back from ml.models(); handed arrays: the page hands the array itself.
+    const shapes = [
+        ["literal array with a named field", "named", (m) => ({ body: `const q = []; q.${m.opt} = o; ${m.call("q")}`, meta: "models", make: (ran) => [pageKey(ran)] })],
+        ["Object.assign([], a named field)", "named", (m) => ({ body: `const q = Object.assign([], { ${m.opt}: o }); ${m.call("q")}`, meta: "models", make: (ran) => [pageKey(ran)] })],
+        ["mapped array with a named field", "named", (m) => ({ body: `const q = ["x"].map(() => 1); q.${m.opt} = o; ${m.call("q")}`, meta: "models", make: (ran) => [pageKey(ran)] })],
+        ["array holding a page object", "item", (m) => ({ body: `${m.call("[o]")}`, meta: "models", make: (ran) => [pageKey(ran)] })],
+        ["handed array with a named field", "named", (m) => ({ body: `const q = await ml.models(); ${m.call("q")}`, meta: "handed-named", make: (ran) => { const q = []; q[m.opt] = pageKey(ran); return [q]; } })],
+        ["handed array holding a page object", "item", (m) => ({ body: `const q = await ml.models(); ${m.call("q")}`, meta: "handed-item", make: (ran) => [[pageKey(ran)]] })],
+    ];
+    const table = [];
+    for (const m of methods) for (const [name, kind, build] of shapes) table.push([m, name, kind, build(m)]);
+    assert.ok(table.length > 0 && table.length === 30, `the table enumerates 5 methods x 6 array shapes: ${table.length}`);
+    for (const realm of ["page", "worker"]) {
+        for (const [m, name, kind, { body, meta, make }] of table) {
+            const ran = [];
+            const js = meta === "models" ? `const o = await ml.models(); ${body}` : body;
+            const p = runWith(js, make(ran), realm);
+            const want = kind === "named" ? given(m.via) : item(m.via, 0);
+            await assert.rejects(p, (e) => notInDialect(e) && e.message === want, `${name}, ${m.via}, ${meta}, ${realm}: wanted ${want}`);
+            assert.deepEqual(ran, [], `${name}, ${m.via}, ${meta}, ${realm}: the page conversion ran`);
+        }
+    }
+});
+
+test("control: an array's named data fields and an empty array are options, as for a plain object", async () => {
+    const cases = [
+        ['const q = []; q.sensitivity = "base"; return "a".localeCompare("A", "en", q)', 0],
+        ['const q = Object.assign([], { sensitivity: "base" }); return "a".localeCompare("A", "en", q)', 0],
+        ['const q = ["x"].map(() => 1); q.sensitivity = "base"; return "a".localeCompare("A", "en", q)', 0],
+        ['const q = []; q.minimumFractionDigits = 1; return (5).toLocaleString("en", q)', "5.0"],
+        ['const q = []; q.timeZone = "Asia/Tokyo"; return new Date(Date.UTC(2020, 0, 1, 23, 30)).toLocaleDateString("en", q)', "1/2/2020"],
+        ['return (5).toLocaleString("en", [])', "5"],
+    ];
+    for (const [js, want] of cases) assert.equal((await run(js)).value, want, js);
+});
+
+test("an option is the script's own field, never one a prototype holds", async () => {
+    const methods = [
+        { via: "localeCompare", opt: "sensitivity", value: "base", valueJs: '"base"', own: "variant", ownJs: '"variant"', call: (opt) => `"a".localeCompare("A", "en", ${opt})` },
+        { via: "toLocaleString", opt: "minimumFractionDigits", value: 1, valueJs: "1", own: 2, ownJs: "2", call: (opt) => `(5).toLocaleString("en", ${opt})` },
+        { via: "toLocaleDateString", opt: "timeZone", value: "Asia/Tokyo", valueJs: '"Asia/Tokyo"', own: "UTC", ownJs: '"UTC"', call: (opt) => `new Date(Date.UTC(2020, 0, 1, 23, 30)).toLocaleDateString("en", ${opt})` },
+        { via: "toLocaleTimeString", opt: "timeZone", value: "Asia/Tokyo", valueJs: '"Asia/Tokyo"', own: "UTC", ownJs: '"UTC"', call: (opt) => `new Date(Date.UTC(2020, 0, 1, 23, 30)).toLocaleTimeString("en", ${opt})` },
+        { via: "toLocaleString", opt: "timeZone", value: "Asia/Tokyo", valueJs: '"Asia/Tokyo"', own: "UTC", ownJs: '"UTC"', call: (opt) => `new Date(Date.UTC(2020, 0, 1, 23, 30)).toLocaleString("en", ${opt})` },
+    ];
+    // Each shape of options and every prototype it inherits from; the handed shapes hand the value in from the page.
+    const shapes = [
+        ["{}", "{}", null, [[Object.prototype, "Object.prototype"]]],
+        ["[]", "[]", null, [[Array.prototype, "Array.prototype"], [Object.prototype, "Object.prototype"]]],
+        ["a number", "5", null, [[Number.prototype, "Number.prototype"], [Object.prototype, "Object.prototype"]]],
+        ["a boolean", "true", null, [[Boolean.prototype, "Boolean.prototype"], [Object.prototype, "Object.prototype"]]],
+        ["an arrow", "() => 1", null, [[Function.prototype, "Function.prototype"], [Object.prototype, "Object.prototype"]]],
+        ["a handed object", "o", () => [{}], [[Object.prototype, "Object.prototype"]]],
+        ["a handed array", "o", () => [], [[Array.prototype, "Array.prototype"], [Object.prototype, "Object.prototype"]]],
+    ];
+    const bodyOf = (m, opt, values) => (values ? `const o = await ml.models(); return ${m.call(opt)}` : `return ${m.call(opt)}`);
+    let checks = 0;
+    for (const realm of ["page", "worker"]) {
+        for (const m of methods) {
+            const none = (await runWith(bodyOf(m, "undefined", null), [], realm)).value;
+            const own = (await runWith(bodyOf(m, `{ ${m.opt}: ${m.valueJs} }`, null), [], realm)).value;
+            const own2 = (await runWith(bodyOf(m, `{ ${m.opt}: ${m.ownJs} }`, null), [], realm)).value;
+            assert.notEqual(own, own2, `${m.via}, ${realm}: the script's own option changes the answer`);
+            // A getter on the prototype: never read in any shape of options.
+            for (const [shape, expr, values, protos] of shapes) {
+                for (const [proto, protoName] of protos) {
+                    const ran = [];
+                    const had = Object.getOwnPropertyDescriptor(proto, m.opt);
+                    Object.defineProperty(proto, m.opt, { configurable: true, get() { ran.push("proto"); return m.value; } });
+                    try {
+                        const r = await runWith(bodyOf(m, expr, values), values ? values() : [], realm);
+                        assert.equal(r.value, none, `${m.via}, ${realm}: ${shape} options read ${m.opt} from ${protoName}`);
+                        assert.deepEqual(ran, [], `${m.via}, ${realm}: ${shape} options ran the ${protoName} getter`);
+                        checks++;
+                    } finally {
+                        if (had) Object.defineProperty(proto, m.opt, had); else delete proto[m.opt];
+                    }
+                }
+            }
+            // A data property on Object.prototype: a script's own field still wins, the inherited one never fills a gap.
+            {
+                const ran = [];
+                const had = Object.getOwnPropertyDescriptor(Object.prototype, m.opt);
+                Object.defineProperty(Object.prototype, m.opt, { configurable: true, writable: true, value: m.value });
+                try {
+                    const mine = await runWith(bodyOf(m, `{ ${m.opt}: ${m.ownJs} }`, null), [], realm);
+                    assert.equal(mine.value, own2, `${m.via}, ${realm}: the script's own field lost to Object.prototype`);
+                    const bare = await runWith(bodyOf(m, "{}", null), [], realm);
+                    assert.equal(bare.value, none, `${m.via}, ${realm}: {} options read ${m.opt} from Object.prototype`);
+                    checks++;
+                } finally {
+                    if (had) Object.defineProperty(Object.prototype, m.opt, had); else delete Object.prototype[m.opt];
+                }
+                void ran;
+            }
+        }
+    }
+    assert.ok(checks > 0 && checks === 2 * 5 * 13, `every method, realm, shape and prototype was checked: ${checks}`);
 });
