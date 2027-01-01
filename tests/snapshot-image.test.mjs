@@ -8,7 +8,7 @@ import fs from "node:fs";
 import { startPackages, loadInOrder, PY_LAZY_LOADS, pyodideLoadOptions, pinEnvironment } from "../src/python/python-env.ts";
 import { unpackWheel } from "../src/python/pkg-archive.ts";
 import { sharePackages } from "../src/python/shared-packages.ts";
-import { bootState, cannotRestore, describeImage, layoutDiff, loadedLate, lostRef, packMemory, restoreImage } from "../src/python/snapshot-image.ts";
+import { bootState, cannotRestore, describeImage, layoutDiff, loadedLate, lostRef, packMemory, restoreImage, watchProxies } from "../src/python/snapshot-image.ts";
 
 const DIR = path.resolve(import.meta.dirname, "../dist/pyodide"), MIB = 1 << 20;
 const skip = fs.existsSync(path.join(DIR, "pyodide.mjs")) ? false : "no dist/pyodide";
@@ -117,6 +117,31 @@ test("an image naming a function no library here has is refused before the write
     assert.match(cannotRestore(m, maker.boot, { ...image, handles: [...image.handles, [8, "/shared/packages/gone.so"]] }), /not loaded here/);
     assert.match(cannotRestore(m, maker.boot, { ...image, heap: 1 }), /smaller/);
     assert.match(cannotRestore(maker.m, maker.boot, image), /already run something/);
+});
+
+test("every object JS holds from the boot is in the layout, whoever asked for it, and a destroyed one is not", { skip }, async () => {
+    const start = async (extra) => {
+        const { loadPyodide } = await import(path.join(DIR, "pyodide.mjs"));
+        const py = await loadPyodide(pyodideLoadOptions(DIR + "/", SEED)), watch = watchProxies(py._module);
+        const kept = py.runPython("import operator\noperator.is_"), gone = py.runPython("import json\njson.loads");
+        gone.destroy();
+        const more = extra ? py.runPython("json.dumps") : null;
+        return { py, watch, kept, more, at: watch.addresses() };
+    };
+    const a = await start(false), b = await start(false), c = await start(true);
+    const id = (py, what) => Number(py.runPython(`id(${what})`));
+    assert.ok(a.at.includes(id(a.py, "operator.is_")));
+    assert.ok(!a.at.includes(id(a.py, "json.loads")), "destroyed");
+    assert.deepStrictEqual(a.at, b.at, "the same start gives the same addresses");
+    assert.strictEqual(c.at.length, a.at.length + 1);
+    // A module added to the boot is caught with no list to keep.
+    const layout = (x) => bootState(x.py._module, x.at).layout;
+    assert.strictEqual(layoutDiff(layout(a), layout(b)), null);
+    assert.ok(layoutDiff(layout(a), layout(c)));
+    a.watch.stop();
+    const late = a.py.runPython("json.dumps");
+    assert.ok(late);
+    assert.deepStrictEqual(a.watch.addresses(), a.at, "nothing is added once it stops");
 });
 
 // --- a save that is not made ----------------------------------------------------------------------------------------

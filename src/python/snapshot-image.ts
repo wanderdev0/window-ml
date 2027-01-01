@@ -56,6 +56,38 @@ export interface ImageState {
 /** A worker at the end of its boot: kept for its life, and what both a save and a restore are measured from. */
 export interface BootState { layout: Layout; libs: ReadonlySet<object>; handles: ReadonlySet<string>; refs: readonly unknown[]; names: ReadonlyMap<string, unknown> }
 
+/** The Python objects JS holds through a proxy since the watch began ({@link watchProxies}). */
+export interface ProxyWatch {
+    /** The address of each one still held, in the order they were made. */
+    addresses(): number[];
+    /** Stop adding new ones. Those already seen are kept for the worker's life. */
+    stop(): void;
+}
+
+/** What {@link watchProxies} needs of Pyodide's module. */
+export interface ProxyModule { pyproxy_new(ptr: number, ...rest: unknown[]): object; PyProxy_getAttrsQuiet(p: object): { shared: { ptr: number } } }
+
+/**
+ * Note every Python object handed to JS from now on, whoever asks for it. Called right after Pyodide loads, before the
+ * cell gate takes `pyproxy_new` for itself.
+ *
+ * Each proxy is kept, never only its address: Pyodide gives up a proxy's reference when JS collects it, and after a
+ * restore that would be one reference too few in the image's memory, which has its own count.
+ */
+export function watchProxies(m: ProxyModule): ProxyWatch {
+    const make = m.pyproxy_new, seen: object[] = [];
+    let on = true;
+    m.pyproxy_new = function (this: unknown, ptr: number, ...rest: unknown[]) {
+        const p = make.call(this, ptr, ...rest);
+        if (on) seen.push(p);
+        return p;
+    };
+    return {
+        addresses: () => seen.flatMap((p) => { try { const { ptr } = m.PyProxy_getAttrsQuiet(p).shared; return ptr ? [ptr] : []; } catch { return []; } }),   // it throws for a destroyed one
+        stop() { on = false; },
+    };
+}
+
 /** The interned strings Pyodide's own start makes before index 7 are not readable; every later one is. */
 const FIRST_INTERNED = 7;
 
