@@ -853,6 +853,8 @@ test("step address: a row's summary scrolls to its step, Back returns to Tasks, 
         await expect(step.locator(".astep-head")).toBeInViewport();
         await expect.poll(() => new URL(page.url()).hash).toBe(session);
         await expect(step).not.toHaveClass(/astep-pulse/);
+        // Where the jump came to rest, not a moment on its way: the step is taller than this window, and its title is what must show.
+        await expect.poll(() => step.locator(".astep-head").evaluate((el) => { const r = el.getBoundingClientRect(), box = el.closest(".chat-transcript").getBoundingClientRect(); return r.top >= box.top - 1 && r.bottom <= box.bottom + 1; })).toBe(true);
         await page.goBack();
         await expect(page.locator(".chat-tasks")).toBeVisible();
     }

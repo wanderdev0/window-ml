@@ -52,9 +52,9 @@ function geometry(g) {
  * `navigate` call moves the tab to its `url`: the page answers it, then the browser commits the new document and, unless
  * `readopt` is false, the destination re-adopts the run. `page(payload)` plays the page for any other tool call.
  * `hold`: a promise the answer after `calls` waits for, so the turn stays live until it settles or its request is aborted;
- * `then`: a call that answer makes, with "done" after it.
+ * `then`: a call that answer makes, with "done" after it; `refuse`: the model server refuses every request after `calls`, so the turn fails.
  */
-async function run({ calls, then, page = () => undefined, readopt = true, onNavigated = async () => {}, onStart = () => {}, tools = ["navigate", "look", "scroll"], local = { ml_site_always: ["https://builder.example", "https://friend.example"] }, session = {}, config = {}, payload = {}, answer = "done", idb, onPyRun, playTables = false, hold }) {
+async function run({ calls, then, page = () => undefined, readopt = true, onNavigated = async () => {}, onStart = () => {}, tools = ["navigate", "look", "scroll"], local = { ml_site_always: ["https://builder.example", "https://friend.example"] }, session = {}, config = {}, payload = {}, answer = "done", idb, onPyRun, playTables = false, hold, refuse = false }) {
     const tab = { id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-1" };
     const driverBodies = [], subs = [], adopts = [];
     let bg, docN = 1;
@@ -80,6 +80,7 @@ async function run({ calls, then, page = () => undefined, readopt = true, onNavi
             if (!(Array.isArray(call.body?.tools) && call.body.tools.length)) { subs.push(call.body); return jsonResponse({ model: call.body?.model, choices: [{ message: { content: "the reader's words" } }], usage: { prompt_tokens: 5, completion_tokens: 5 } }); }
             driverBodies.push(call.body);
             const at = driverBodies.length - 1, next = at === calls.length ? then : calls[at];
+            if (at >= calls.length && refuse) return jsonResponse({ error: { message: "the model is gone" } }, 400);
             if (at === calls.length && hold) await Promise.race([hold, new Promise((_, reject) => {
                 const s = call.opts.signal, stop = () => reject(new DOMException("aborted", "AbortError"));
                 if (s?.aborted) stop(); else s?.addEventListener("abort", stop);
@@ -780,6 +781,17 @@ test("control: a page-built run never handed over gets its answer back on its ow
     const r = plain(await w.started);
     assert.equal(r?.data?.summary, SUMMARY, "the page that built the run is answered with its result");
     assert.deepEqual(finishes(w), [], "the page-side caller ends its own run");
+});
+
+for (const fails of [false, true]) test(`a page-built run that navigated and stays the page's ends its registration where it landed${fails ? ", also when its turn fails" : ""}: ifLeft, since only that document knows whether its caller still waits`, T, async () => {
+    const w = await run({ answer: SUMMARY, calls: [{ name: "navigate", args: { url: ALSO_APPROVED } }], refuse: fails });
+    await w.started;
+    // Read from the run's own end event: the document that started the turn is gone, so its START_RUN is refused either way.
+    const ends = w.bg.tabMessages.map(([, m]) => plain(m)).filter((m) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === "page-run");
+    assert.ok(ends.length, "the turn ended");
+    assert.deepEqual([...new Set(ends.map((m) => !!m.event.error))], [fails]);
+    assert.deepEqual(finishes(w), [{ runId: "page-run", finish: true, ifLeft: true }], "the finish names the run and nothing else");
+    assert.deepEqual(summaryReached(w), []);
 });
 
 // --- a page's START_RUN or RESUME_RUN that wakes the worker, with the run restore slowed ---

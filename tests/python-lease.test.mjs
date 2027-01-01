@@ -1064,6 +1064,29 @@ test("EVICTION: a stored running row, a new worker and PY_DONE: PY_RESULT is ask
     await done(c);
 });
 
+test("EVICTION: which names the cell set are told once, for the step that started it, and stay out of the stored row; a cancelled cell's are not told", T, async () => {
+    const { onTaskNames } = await import("../src/sw/sw-tasks.ts");
+    const told = [], names = { ns: "11111111-2222-3333-4444-555555555555", order: 1, set: ["zebra_total"], gone: [] };
+    onTaskNames((...a) => { told.push(a); });
+    try {
+        const c = await detached({ seq: 4 });
+        runControllers.delete(c.runId); runInboxes.delete(c.runId);
+        evict();
+        resultAnswer = { result: { ok: true, stdout: "", value: 42, names } };
+        await pythonDone({ type: "PY_DONE", cell: c.id, run: c.runId, ok: true, bytes: 9 }, OFFSCREEN);
+        await until(() => stored(c.runId)?.[0]?.status === "done");
+        await pythonDone({ type: "PY_DONE", cell: c.id, run: c.runId, ok: true, bytes: 9 }, OFFSCREEN);
+        assert.deepEqual(told, [[c.runId, 4, names]]);
+        assert.ok(!JSON.stringify(stored(c.runId)).includes("zebra_total"));
+        await done(c);
+        const k = await detached({ seq: 5 });
+        await taskAction(k.runId, { op: "cancel", id: k.r.id });
+        k.resolve({ out: "late", names });
+        await done(k);
+        assert.equal(told.length, 1);
+    } finally { onTaskNames(() => {}); resultAnswer = { result: null }; }
+});
+
 test("EVICTION: a failed cell's result is a failed task with the Python error; a cut stdout uses the tool's output cap", T, async () => {
     const c = await detached();
     runControllers.delete(c.runId); runInboxes.delete(c.runId);

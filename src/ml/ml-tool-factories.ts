@@ -29,6 +29,7 @@ import { shownCounts } from "../secret-registry";
 import { CALL_TITLE, type NoReservedParams } from "../tools/tool-params";
 import { currentHasTool } from "../tools/tool-exec";
 import { FETCH_SHORT, FETCH_RENDERED_SHORT } from "../tools/tool-details";
+import { asPerson, credentialsRefusal } from "../fetch-credentials";
 
 /**
  * Build one agent tool: a JSON-schema function signature the model sees,
@@ -235,13 +236,15 @@ export const fetchTool = function(this: MlApi): MlTool {
             // site — so it leaves the trailing note (which is dimmed, and carries small things like "schema only")
             // and becomes its own fact on the card, beside crossOrigin and offMachine.
             const host = (() => { try { return new URL(String(a?.url ?? "")).host; } catch { return ""; } })();
-            const asYou = a?.credentials ? (host || "that site") : undefined;
-            const note = a?.rendered ? (a?.credentials ? "rendered (runs the page's JS)" : "rendered privately (incognito — no cookies, runs the page's JS)") : a?.credentials ? undefined : a?.schema ? "schema only" : a?.ask ? undefined : "full page";
+            const asYou = asPerson(a?.credentials) ? (host || "that site") : undefined;
+            const note = a?.rendered ? (asPerson(a?.credentials) ? "rendered (runs the page's JS)" : "rendered privately (incognito — no cookies, runs the page's JS)") : asPerson(a?.credentials) ? undefined : a?.schema ? "schema only" : a?.ask ? undefined : "full page";
             // The ASK gets its OWN line (full text, never truncated), not squeezed into the inline note.
             const ask = (typeof a?.ask === "string" && a.ask.trim()) ? a.ask.trim() : undefined;
             const pipe = (typeof a?.pipe === "string" && a.pipe.trim()) ? a.pipe.trim() : undefined;
             return { type: "action", verb: "fetch", target: String(a?.url ?? ""), ...(note ? { note } : {}), ...(asYou ? { asYou } : {}), ...(ask ? { ask } : {}), ...(pipe ? { pipe } : {}) };
         },
+        // A `credentials` value it does not know is told to the model, with no card for a fetch that could not run.
+        precheck: (args: { credentials?: unknown }) => { const no = credentialsRefusal(args?.credentials); return no && `Error: ${no}`; },
         run: async ({ url, schema = false, credentials = false, rendered = false, ask = null, format = "markdown", pipe = null, header = undefined }: { url?: unknown; schema?: boolean; credentials?: boolean; rendered?: boolean; ask?: unknown; format?: unknown; pipe?: unknown; header?: boolean } = {}, ctx?: import("../contract").ToolContext): Promise<string | ToolResult> => {
             if (typeof url !== "string" || !url.trim()) return "Error: fetch_url needs a `url`.";
             let r: import("../contract").FetchResult;
@@ -284,7 +287,7 @@ export const fetchTool = function(this: MlApi): MlTool {
              *  tree, and the export mirrors it. */
             const inRender = (extra: Record<string, unknown> = {}): RenderDescriptor => ({
                 type: "action", verb: "fetch", target: r.url,
-                ...(credentials ? { note: "as you (sends your cookies)" } : rendered ? { note: "rendered (ran the page's JS)" } : {}),
+                ...(asPerson(credentials) ? { note: "as you (sends your cookies)" } : rendered ? { note: "rendered (ran the page's JS)" } : {}),
                 ...(pipeStr ? { pipe: pipeStr } : {}),
                 ...(r.negotiation ? { attempts: r.negotiation.attempts, resolvedBy: r.negotiation.resolvedBy } : {}),
                 ...extra,
@@ -339,12 +342,14 @@ export const fetchTool = function(this: MlApi): MlTool {
                         { extend: "utility", numCtx: askReaderNumCtx(clipped.length) },
                     ) as string;
                 } catch (e) { return `${head}\n\nError reading the content to answer: ${errText(e)}`; }
-                // Which model answered + how many tokens it spent — the subcallUsage DELTA around the chat
-                // (metered in bus.ts while inAgentRun). Best-effort: 0/unknown just omits that render line.
-                const afterU = subcallUsage();
-                const tokens = (afterU.prompt - beforeU.prompt) + (afterU.completion - beforeU.completion);
-                const prevCalls = new Map((beforeU.byModel || []).map(m => [m.model, m.calls]));
-                const answeredBy = (afterU.byModel || []).find(m => (m.calls - (prevCalls.get(m.model) || 0)) > 0)?.model || null;
+                // Which model answered + how many tokens it spent: the call's own count where the worker runs it, else the
+                // page's meter (bus.ts), which every call of the page shares. That one names the reader only when it counted
+                // exactly one model call meanwhile, which is this one; otherwise the render line is left out.
+                const own = ctx?.spend?.total(), afterU = own ?? subcallUsage(), was = own ? undefined : beforeU;
+                const prevCalls = new Map((was?.byModel || []).map(m => [m.model, m.calls]));
+                const single = !!own || afterU.calls - (was?.calls ?? 0) === 1;
+                const tokens = single ? afterU.prompt + afterU.completion - (was ? was.prompt + was.completion : 0) : 0;
+                const answeredBy = single ? (afterU.byModel || []).find(m => m.calls > (prevCalls.get(m.model) || 0))?.model || null : null;
                 const content = `${head}\n\nAnswer${cut ? " (the content was truncated before reading — it may be incomplete)" : ""}:\n${answer}${mdNote}${pp.footer}`;
                 const renderIn: RenderDescriptor = inRender({
                     ask: question,
