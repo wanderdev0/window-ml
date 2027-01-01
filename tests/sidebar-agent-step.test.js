@@ -630,6 +630,27 @@ test("a refused step's badge says refused, not by you; a stored `denied` one sti
     assert.ok(refused.classList.contains("appr-no"), "the row is marked as a denied one is");
 });
 
+test("a refused step's dot is the error one and does not say it succeeded, as a denied one's is", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("apd", "run"));
+    const policy = 'Refused by the policy "no way", without asking.';
+    await w.dispatch(agentStep("apd", 1, { tool: "exec", arguments: { js: "1" }, result: "Denied by the user.", approval: "denied" }));
+    await w.dispatch(agentStep("apd", 2, { tool: "exec", arguments: { js: "2" }, result: policy, approval: "refused" }));
+    await w.dispatch(agentStep("apd", 3, { tool: "exec", arguments: { js: "3" }, result: policy, approval: "denied" }));
+    await w.dispatch(agentResult("apd", "done", 3));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+
+    const steps = [...w.shadow.querySelectorAll(".astep.tool")];
+    assert.equal(steps.length, 3);
+    for (const [i, who] of ["a card's Deny", "a refusal", "a refusal stored as `denied`"].entries()) {
+        const dot = steps[i].querySelector(".astep-head-row .dot, .dot");
+        assert.ok(dot.classList.contains("err"), `${who}: ${dot.className}`);
+        const tip = dot.closest(".tt, .dot-btn").querySelector(".dot-tip-line").textContent;
+        assert.equal(tip, "Failed — see the error in the turn.", who);
+    }
+});
+
 test("agent content is plain prose (no status dot); a failed tool call shows an err dot", async () => {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("agd", "thing"));

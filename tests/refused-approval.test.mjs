@@ -128,18 +128,22 @@ const policy = (effect) => async (bg) => { await bg.send({ type: "POLICIES", pay
 for (const [who, answer, approval] of [
     ["a card's Approve", click(true), "user"],
     ["a card's Deny", click(false), "denied"],
+    ["the approvals channel's Approve", channel(true), "user"],
     ["the approvals channel's Deny", channel(false), "denied"],
     ["a policy that denies while the card shows", policy("deny"), "refused"],
     ["a policy that allows while the card shows", policy("allow"), "consented"],
 ]) {
     test(`the early emit and the loop agree: ${who} is ${approval}`, { timeout: 20000 }, async () => {
-        assert.deepEqual(await gatedRun(FETCH, answer), { early: approval, done: approval });
+        const got = await gatedRun(FETCH, answer);
+        assert.equal(got.early, got.done, "the two events of the one gate");
+        assert.equal(got.done, approval);
     });
 }
 
 test("the early emit and the loop agree: a card the worker closes is refused", { timeout: 20000 }, async () => {
     const got = await gatedRun({ name: "change_setting", args: { key: "theme", value: "dark" } }, (bg) => { bg.setSync({ theme: "light" }); });
-    assert.deepEqual(got, { early: "refused", done: "refused" });
+    assert.equal(got.early, got.done, "the two events of the one gate");
+    assert.equal(got.done, "refused");
 });
 
 // --- every reader of the value handles both answers that say no ---
@@ -195,4 +199,24 @@ test("a refused step exports as `refused (not by the user)`, with no navigation 
     assert.match(md, /refused \(not by the user\)/);
     assert.doesNotMatch(md, /denied by user|navigated to/);
     assert.equal(JSON.parse(serializeSessionJson(s)).session.steps[0].approval, "refused");
+});
+
+// Four navigates as a panel stored them. None of the results starts with "Error", so only the approval says which ran.
+const NAVIGATES = [
+    ["cancelled", "https://cancelled.example/", "The user cancelled the run. Stop here and wait for their next instructions — do not retry this call."],
+    ["skipped", "https://skipped.example/", "No element matches the target."],
+    ["refused", "https://refused.example/", 'Refused by the policy "no way", without asking.'],
+    ["user", "https://ran.example/", "Navigated."],
+].map(([approval, url, result], i) => ({ step: i + 1, seq: i + 1, ts: i + 1, tool: "navigate", arguments: { url }, approval, result }));
+
+test("UPGRADE: of four stored navigates only the one that ran gets the navigation line, and every call stays in both exports", () => {
+    const s = { ...STORED, steps: NAVIGATES };
+    const { md } = serializeSession(s);
+    assert.deepEqual([...md.matchAll(/navigated to (\S+) · session resumed/g)].map((m) => m[1]), ["https://ran.example/"]);
+    const steps = JSON.parse(serializeSessionJson(s)).session.steps;
+    for (const [i, st] of NAVIGATES.entries()) {
+        assert.ok(md.includes(st.arguments.url), `Markdown: the arguments of the ${st.approval} call`);
+        assert.ok(md.includes(st.result), `Markdown: the result of the ${st.approval} call`);
+        assert.deepEqual([steps[i].arguments, steps[i].result], [st.arguments, st.result], `JSON: the ${st.approval} call`);
+    }
 });

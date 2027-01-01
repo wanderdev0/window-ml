@@ -22,7 +22,7 @@ import { TaskResultLine } from "./task-line";
 import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools, notTaken } from "../store";
 import { noTabResumeText } from "../../contract/contract-debug";
 import type { Session, AgentStep, Status } from "../store";
-import { pretty, truncate, markdown, collapsedPreview, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED, toolFailed } from "../format";
+import { pretty, truncate, markdown, collapsedPreview, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED, callFailed } from "../format";
 import { sessionProfile } from "../model";
 import { cssDurationMs, useCloseAnimation } from "../use-close";
 import { IconChevron, IconWarn, IconCopy, IconCheck, IconIn, IconOut } from "../icons";
@@ -469,7 +469,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // the result text — and the In block needs it to decide whether a retry's diff opens: "what did I
     // change" is the question you are asking about a FAILURE, and pinning a diff open above a step that
     // worked pushes the output you actually came for out of the viewport.
-    const stepFailed = toolFailed(st.result)
+    const stepFailed = callFailed(st)
         || (outRender?.type === "python-out" && !!outRender.error)
         || (outRender?.type === "exec-out" && !!outRender.error);
     // Design A: a background-hosted call blocked on the human gate. Render approve/deny here — the
@@ -638,11 +638,11 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     const tasks = useStepTasks(hash ? sessionMap.get(hash) : undefined, st.seq, !!st.pending);
     // How long this call may run before it moves to the background, beside how long it has (step-limit.ts).
     const limit = inFlight && !unstarted && !onComputer && !askWaiting && hash ? stepLimit(sessionMap.get(hash), st, tasks) : null;
-    const taskDot = stepTaskDot(tasks.rows, { canOpen: !!tasks.open, stepFailed: toolFailed(st.result) });
+    const taskDot = stepTaskDot(tasks.rows, { canOpen: !!tasks.open, stepFailed: callFailed(st) });
     const dotOpens = taskDot ? tasks.open : null;
     const dot = taskDot
         ? <Dot {...taskDot} ts={st.ts} onOpen={dotOpens ?? undefined} onLook={readTasks} />
-        : <Dot status={inFlight ? "pending" : toolFailed(st.result) ? "err" : "ok"} ts={st.ts} ms={st.toolMs}
+        : <Dot status={inFlight ? "pending" : callFailed(st) ? "err" : "ok"} ts={st.ts} ms={st.toolMs}
             tip={inFlight && !cut && (awaiting || askWaiting) ? (awaiting ? "Waiting for your approval to run it." : "Running, and waiting for your answer to the command it started.") : undefined}
             warn={cut ? (awaiting ? "The run ended before anyone answered, so this call never ran." : "The run ended before this call finished.") : st.stoppedMidCall && !inFlight ? `You stopped the run while this call was running.${st.result === STOPPED_SURVEY ? "" : " It may still be running."}` : undefined} />;
     // The rail is drawn on a gate held open too, STILL (it cannot be folded yet): the line is there through the whole approval and
