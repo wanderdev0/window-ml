@@ -204,14 +204,16 @@ test("with no rule each click asks: Deny leaves the page alone and tells the mod
     await typeTask(page, "tidy the drafts");
 
     const first = await frameWith(page, YES);
-    await expect(first.locator("body")).toContainText("click the button “Delete”");
+    await expect(first.locator("body")).toContainText("Agent wants to click #delete.");
+    await expect(first.locator("body")).toContainText("The page calls it: button “Delete”.");
     expect(await clicks()).toEqual({ approve: 0, delete: 0 });
     await press(first, NO);
 
     await expect.poll(() => fake.calls().length - base, { timeout: 30000, message: "the model is asked again after the refusal" }).toBe(2);
     expect(toolResults().at(-1)).toMatch(/denied/i);
     const second = await frameWith(page, YES);
-    await expect(second.locator("body")).toContainText("click the button “Approve This Draft”");
+    await expect(second.locator("body")).toContainText("Agent wants to click #approve.");
+    await expect(second.locator("body")).toContainText("The page calls it: button “Approve This Draft”.");
     expect(await clicks(), "the refused click never reached the page").toEqual({ approve: 0, delete: 0 });
     await press(second, YES);
 
