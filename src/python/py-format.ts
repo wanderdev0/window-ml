@@ -100,7 +100,9 @@ function logicalLines(toks: Tok[]): Logical[] {
             // A newline ENDS a statement; it does not also add a blank one. Emitting both put an empty line
             // between every pair of statements, which is the formatter rewriting the author's paragraphing.
             if (depth === 0) { const had = cur.some((x) => x.kind !== "space"); flush(); if (!had) out.push({ toks: [], indent: "", lines: [] }); continue; }
-            continue;   // inside brackets a newline is not a statement boundary
+            // Inside brackets a newline is not a statement boundary, and it still keeps two tokens apart: it counts as a space.
+            cur.push({ kind: "space", text: " ", line: t.line });
+            continue;
         }
         if (t.kind === "op" && OPEN.includes(t.text)) depth++;
         if (t.kind === "op" && CLOSE.includes(t.text)) depth = Math.max(0, depth - 1);
@@ -137,7 +139,8 @@ function joinToks(toks: Tok[], enclosing: string[] = []): string {
         // pulled apart — this is a reflow, not a restyle.
         const prevReal = toks.slice(0, k).reverse().find((x) => x.kind !== "space");
         const afterSep = prevReal?.kind === "op" && (prevReal.text === "," || (prevReal.text === ":" && out.endsWith(": ")));
-        if (out && prev?.kind === "space" && !afterSep && !readsAttribute(prevReal, t)
+        const afterOpen = prevReal?.kind === "op" && OPEN.includes(prevReal.text);
+        if (out && prev?.kind === "space" && !afterSep && !afterOpen && !readsAttribute(prevReal, t)
             && !(t.kind === "op" && (CLOSE.includes(t.text) || t.text === "," || t.text === ":"))) out += " ";
         out += t.text;
         if (t.kind === "op" && CLOSE.includes(t.text)) stack.pop();
