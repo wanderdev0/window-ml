@@ -6,6 +6,8 @@
 // `ml.current`. None is an input to a decision: the facts are composed after the step's approval and result exist, and
 // nothing reads them back. Absent means unknown: a step with no `cell`, or a `cell` with no field, says nothing either way.
 
+import { didNotRun } from "./approval-outcome";
+
 /** Which evaluator ran the cell. */
 export type CellLang = "js" | "python";
 /** Inside the dialect; outside it (asked, or allowed by a policy); or refused before any of its code ran. */
@@ -101,7 +103,7 @@ const isStoredName = (s: unknown): s is string => typeof s === "string" && isCel
  */
 export function ranOf(approval: string | undefined): CellRan {
     if (approval === "readonly" || approval === "sandbox") return "inside";
-    if (approval === undefined || approval === "denied" || approval === "skipped" || approval === "cancelled") return "not-run";
+    if (approval === undefined || didNotRun(approval)) return "not-run";
     return "outside";
 }
 

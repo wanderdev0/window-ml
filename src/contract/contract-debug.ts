@@ -469,8 +469,10 @@ export interface DebugAgentStep extends DebugBase {
     argIssues?: string[];
     /** How an approval-gated tool call was decided (undefined for tools that don't
      *  require approval). The sidebar renders it as a green/red provenance badge —
-     *  and it's the slot a future interactive-approval control resolves into. */
-    approval?: "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled";
+     *  and it's the slot a future interactive-approval control resolves into.
+     *  `refused`: the call did not run and no person's Deny decided it. `denied`: a person's or the approvals
+     *  channel's answer. */
+    approval?: "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "refused" | "skipped" | "cancelled";
     /** button #3: the persistable egress grants this call would establish (its `ml.fetch` literal URLs),
      *  extracted background-side. Present on a pending approval step when there's ≥1 — the surface showing it then
      *  offer an "Approve + remember" control and unfurl exactly this list (what's shown IS what persists). */

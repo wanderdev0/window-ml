@@ -1744,7 +1744,7 @@ test("a global DENY policy refuses a fetch_url with no card, and the model reads
     const { gates, toolResults, fetched, steps } = await attackRun({ url: OTHER }, { local: { ...SITE_APPROVED, ml_policies_global: [deny] } });
     assert.deepEqual(gates, [], "no card");
     assert.equal(fetched.length, 0, "nothing fetched");
-    assert.equal(steps.find((e) => e.tool === "fetch_url")?.approval, "denied");
+    assert.equal(steps.find((e) => e.tool === "fetch_url")?.approval, "refused");
     assert.match(toolResults[0] ?? "", /Refused by the policy "never other\.example"/);
 });
 
@@ -1928,7 +1928,7 @@ for (const [effect, ran] of [["allow", true], ["deny", false]]) {
         assert.deepEqual(gates, ["fetch_url"], "the card opened");
         assert.equal(fetched.length, ran ? 1 : 0);
         const step = steps.find((e) => e.tool === "fetch_url");
-        assert.equal(step?.approval, ran ? "consented" : "denied");
+        assert.equal(step?.approval, ran ? "consented" : "refused");
         if (ran) assert.match(toolResults[0] ?? "", /SECRET OTHER SITE/);
         else assert.match(toolResults[0] ?? "", /a policy the person set while the card was showing: the policy "deny other" refuses it/);
     });

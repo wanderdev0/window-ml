@@ -57,6 +57,7 @@ export function opsMl(makeTable = asTable, Emb = Embedding) {
 export const NOT_TIMED = {
     "*": "`then` and `toString` are applied by the evaluator or are the receiver kind's own row",
     number: "one number, constant work", date: "one date, constant work", Math: "constant work an argument; `spread call` times the arguments",
+    fsnode: "one lookup of what the listing said the entry is; the listing was charged when it was read",
     NumberCtor: "constant work, but `parseInt` and `parseFloat` of a string, which `Number(string)` and `parseInt` time", DateCtor: "the clock, or one short string",
     element: "a page's object: jsdom's cost is not a browser's; the copy of a list is charged (`domArray`)", document: "as element", collection: "as element", tokenlist: "as element", style: "as element",
     "console.info": "the same recorder as console.log", "console.warn": "the same recorder as console.log", "console.error": "the same recorder as console.log", "console.debug": "the same recorder as console.log",

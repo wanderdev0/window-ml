@@ -1098,13 +1098,13 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         if (!isExtensionSender(sender)) { sendResponse({ error: "refused" }); return; }
         const p = (message.payload || {}) as { op?: unknown; id?: unknown };
         void (async () => {
-            let restarted: number | undefined;
+            let restarted: number | null | undefined;
             if (p.op === "remove") {
                 if (typeof p.id !== "string" || !(await removeLibrary(p.id))) { sendResponse({ error: "no such library" }); return; }
                 restarted = await dropPythonLibraries();
             } else if (p.op !== undefined && p.op !== "list") { sendResponse({ error: "unknown op" }); return; }
             await librariesReady;
-            sendResponse({ data: { libraries: storedLibraries(), ...(restarted !== undefined ? { restarted } : {}) } });
+            sendResponse({ data: { libraries: storedLibraries(), ...(restarted === null ? { restartFailed: true } : restarted !== undefined ? { restarted } : {}) } });
         })().catch((e) => sendResponse({ error: (e as Error)?.message || String(e) }));
         return true;
     }

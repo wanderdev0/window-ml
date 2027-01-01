@@ -219,7 +219,7 @@ bind nothing, so neither consults a policy (`tests/redteam-policy-ask-free-tiers
 `fetch_url` is the consumer. In `autoApprove` (`agent-host.ts`) the policy is consulted FIRST, through `deps.fetchPolicy`,
 which `sw-run-host.ts` builds over `judgeCall`:
 
-- A `deny` refuses the call without a card: the loop sets approval `"denied"` and the model's result names the policy
+- A `deny` refuses the call without a card: the loop sets approval `"refused"` and the model's result names the policy
   and says not to retry. It wins over the free tiers below it (same origin as the run, the current page, self-source).
 - An `allow` covers an UNCREDENTIALED fetch only (the credentialed branch always asks), and only for a run whose
   `fetch_url` the worker itself runs (`byWorker() && runsInWorker(p, "fetch_url")`). The call then goes through as

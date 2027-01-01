@@ -496,7 +496,7 @@ same thing with the tab left open.
 
 - **What runs.** A run with no tab keeps `exec` in its tool list, and its call is answered by the worker's read-only
   survey (`evalReadonlyInWorker`, sw-readonly.ts) and by nothing else: the run's own context (`ml.current`), its
-  pointers, and `ml.sh` for a run offered it, with no `document`. The survey's `ml.fetch` reads the run's fetch cache
+  pointers, its session's files (`ml.fs`'s reads), and `ml.sh` for a run offered it, with no `document`. The survey's `ml.fetch` reads the run's fetch cache
   only; a URL it has not fetched is the `fetch_url` tool until tier 2.
 - **What it never reaches.** No `exec` of a run with no tab reaches a tab or a page. Tier 2 (JS_SANDBOX.md, P3) changed
   where the rest goes: a script outside the dialect, and every `exec` with `autoApproveReadonly` off, goes to the
