@@ -284,6 +284,9 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
      replaces the mode 1 ruling that `PY_DONE` by cell id is not built. `ml.sh` has no such path: the host sends no end
      message after its port closed, so a live call keeps the worker alive through its open native port, and a worker
      that crashes orphans the call (its row says so).
+   - **Which images.** A background task's image is sent to the model only when it is a raster image within the size cap
+     (`rasterRefusal`, `raster.ts`). One left out is not stored either: the row keeps why (`imageRefused`), and its text ends
+     with a sentence that tells the model.
    - **A large image is stored outside the row.** A task's image whose data URL is longer than 65,536 characters goes to
      the value store, held by the run, and the row keeps its key (`imageKey`) in place of `image`; one of 65,536 or
      fewer stays in the row. Memory keeps the image either way, so a wake, an await and the inbox carry it as before,

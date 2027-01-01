@@ -1423,8 +1423,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         // A detached call's result, once the inbox carries it: drawn as the task's, never as the person's words. Opened
         // just before the loop starts, after the run's stored task table is read back (`hydrateTasks`), so a result a worker
         // that died parked is queued into this turn's first step.
-        const openTaskTable = (): void => openTasks(runId, (text, task, end, given) => {
-            const refused = given ? rasterRefusal(given) : null;
+        const openTaskTable = (): void => openTasks(runId, (text, task, end, given, left) => {
+            const refused = given ? rasterRefusal(given) : left;
             fanEvent({ kind: "agent-task-say", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text, task, ...end, ...(refused ? { imageRefused: refused } : given ? { image: given } : {}) });
         });
         // The run's steps may now raise nested asks: a call made from inside a running step that needs the person.

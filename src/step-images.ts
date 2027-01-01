@@ -93,4 +93,11 @@ export const stepImageNote = (why: ImageRefusal): string => `This step came with
  * @param why the refusal
  * @returns the line
  */
-export const stepImageLine = (why: ImageRefusal): string => `[An image came with this result. You were not given it: ${because(why)}.]`;
+export const stepImageLine = (why: ImageRefusal): string => `[${imageLeftOut(why)}]`;
+
+/**
+ * The same words without the brackets: what the model reads at the end of a background task's text (sw-tasks.ts).
+ * @param why the refusal
+ * @returns the sentence
+ */
+export const imageLeftOut = (why: ImageRefusal): string => `An image came with this result. You were not given it: ${because(why)}.`;
