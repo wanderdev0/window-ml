@@ -46,7 +46,7 @@ test("ENUMERATED: HostClient.spawn is called from sw-spawn.ts alone, and the cal
         if (f !== "src/pdf/pdf-host.ts" && f !== "src/shell/host-protocol.ts" && (/\[\s*["'`]spawn["'`]\s*\]/.test(text) || /\.call\(\s*["'`]spawn["'`]/.test(text) || /\.spawn\s*\(/.test(text.replace(/\.client\.spawn\(/g, "")))) otherSpellings.push(f);
     }
     assert.deepEqual(spawnCalls, ["src/sw/sw-spawn.ts"], "a spawn that does not go through spawnBound would reach the host without the hiding rules");
-    assert.deepEqual(boundCallers.sort(), ["src/sw/sw-library-proposal.ts", "src/sw/sw-manifest-proposal.ts", "src/sw/sw-shell-call.ts"], "a new caller of spawnBound is added here on purpose");
+    assert.deepEqual(boundCallers.sort(), ["src/sw/sw-ignored-files.ts", "src/sw/sw-library-proposal.ts", "src/sw/sw-manifest-proposal.ts", "src/sw/sw-shell-call.ts"], "a new caller of spawnBound is added here on purpose");
     assert.deepEqual(otherSpellings, [], "a spawn on a host client in another spelling");
 });
 
