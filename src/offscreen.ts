@@ -1126,6 +1126,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // so we can forward straight through — no need to chain here.
     // THE `ml` WIRE: `msg.wire` is `{ client, run }` from the service worker. It is kept HERE and stamped
     // on each `ML_CALL`; the worker is told only `wire: true` + the run id (LANE_1_PR2_DESIGN.md).
+    // The listener's sender check comes first; these hold if a handler is ever called another way.
     const wireStamp: WireStamp | undefined = msg.wire && typeof msg.wire.client === "string"
         ? { client: String(msg.wire.client), run: msg.wire.run ?? null, ...(!sender.tab ? { worker: true as const } : {}) }
         : undefined;
