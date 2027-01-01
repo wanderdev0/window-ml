@@ -1,8 +1,8 @@
 // same-node.mjs — comparing page elements in a test without writing the page out when the comparison fails.
 //
-// Node builds the message of a failing `assert.equal(a, b)` by writing out both values, and a page element leads to
-// its document and the whole jsdom window: gigabytes, for one failing line. These compare the same way and say each
-// side in one short line. `scripts/check-node-compare.mjs` refuses the plain form.
+// Node builds the message of a failing `assert.equal(a, b)` by writing out both values. An element with a property that
+// leads to the window writes out the window too: over a gigabyte, for one failing line. These compare the same way and
+// say each side in one short line. `scripts/check-node-compare.mjs` refuses the plain form.
 //
 // Two forms, because the two assert modules differ: `sameNode` is `assert.equal` of "node:assert/strict" (and
 // `assert.strictEqual` of either), `sameNodeLoose` is `assert.equal` of plain "node:assert", where `undefined` equals `null`.

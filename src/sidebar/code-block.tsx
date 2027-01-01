@@ -67,6 +67,8 @@ export const PAUSED_AT_LABEL = "Paused here, waiting for your approval";
 
 /** What a screen reader is told of a number on a paused call and on its card, ahead of "n of m": the pair that tie them. */
 export const PAUSE_CALL_WORD = "Waiting call";
+/** The same for a call a detached cell made: its numbers are the deck's, not the step's, and its badge is an outline. */
+export const PAUSE_TASK_CALL_WORD = "Waiting call of an earlier cell";
 
 /** The ask whose card the pointer or focus is on, so the code boxes ITS call (`.site-box.is-hot`) and no other. */
 // state: ui — which waiting ask's card is hovered or focused
@@ -74,11 +76,12 @@ export const hotAsk = signal<string | null>(null);
 
 /** Where one waiting ask's call is in the code: its span, the ask it belongs to, and (only with 2+ asks waiting) its number among them. */
 export interface PauseSite { line: number; col: number; endLine: number; endCol: number; ask?: string; n?: number; of?: number;
+    /** the call is a detached cell's, so its number is the task deck's and its badge is told apart */ task?: boolean;
     /** what the call's variables held, as the cell reported it (`StepAsk.values`, through `askValuesOf`): drawn after the call's last line */ values?: AskValue[];
     /** where this card draws the ask's facts from the code, for the values' tip */ factsAt?: "above" | "below" }
 
 /** One paused call's values, with its number when 2+ asks wait. */
-export interface PausedValues { values: AskValue[]; n?: number; of?: number; factsAt?: "above" | "below" }
+export interface PausedValues { values: AskValue[]; n?: number; of?: number; task?: boolean; factsAt?: "above" | "below" }
 
 /**
  * What a paused call's variables held, after the call's last line, as a debugger shows values beside the code. The cell's
@@ -94,7 +97,7 @@ export function PauseValues({ calls, tip }: { calls: PausedValues[]; /** the pan
     return (
         <span class="pause-values" {...tip?.(says)} aria-description={says}>
             {calls.map((c, i) => [
-                c.n != null && c.of != null && calls.length > 1 ? <PauseBadge key={`n${i}`} n={c.n} of={c.of} /> : null,
+                c.n != null && c.of != null && calls.length > 1 ? <PauseBadge key={`n${i}`} n={c.n} of={c.of} task={c.task} /> : null,
                 ...c.values.map((v, j) => [
                     <span class="pause-value" key={`${i}.${j}`}><bdi><VisibleText text={v.name} line /></bdi>{" = "}<bdi><VisibleText text={v.text} line /></bdi></span>,
                     " ",
@@ -110,16 +113,17 @@ const escAttr = (v: string): string => v.replace(/&/g, "&amp;").replace(/"/g, "&
  * The small number that ties a paused call in the code to its card: drawn on both when 2+ asks of a cell wait, never for one.
  * @param n its place among the waiting asks, from 1
  * @param of how many wait
+ * @param task the call is a detached cell's
  * @returns the badge as markup, for the highlighted HTML a code line is cut from; nothing unless both are whole numbers, 1 <= n <= of, of >= 2
  */
-export function pauseBadgeHtml(n: number, of: number): string {
+export function pauseBadgeHtml(n: number, of: number, task?: boolean): string {
     if (!Number.isSafeInteger(n) || !Number.isSafeInteger(of) || n < 1 || of < 2 || n > of) return "";   // markup from numbers only
-    return `<span class="pause-badge" role="img" aria-label="${PAUSE_CALL_WORD} ${n} of ${of}">${n}</span>`;
+    return `<span class="pause-badge${task ? " task" : ""}" role="img" aria-label="${task ? PAUSE_TASK_CALL_WORD : PAUSE_CALL_WORD} ${n} of ${of}">${n}</span>`;
 }
 
 /** A paused call's number, on its card. The same badge the code carries (`pauseBadgeHtml`). */
-export const PauseBadge = ({ n, of }: { n: number; of: number }) =>
-    <span class="pause-badge" role="img" aria-label={`${PAUSE_CALL_WORD} ${n} of ${of}`}>{n}</span>;
+export const PauseBadge = ({ n, of, task }: { n: number; of: number; task?: boolean }) =>
+    <span class={`pause-badge${task ? " task" : ""}`} role="img" aria-label={`${task ? PAUSE_TASK_CALL_WORD : PAUSE_CALL_WORD} ${n} of ${of}`}>{n}</span>;
 
 /**
  * Box a range of one highlighted line: the text between columns `from` and `to` wrapped in `.site-box`, where the markup
@@ -137,7 +141,7 @@ export const PauseBadge = ({ n, of }: { n: number; of: number }) =>
  *   `cls` is the box's class when it is not a paused call's; `tpl` makes the box the control of that template's preview, named `label`
  * @returns the line with the box in it; unchanged when no text falls in the range
  */
-export function boxLineHtml(html: string, from: number, to: number, startsHere: boolean, endsHere: boolean, who?: { ask?: string; hot?: boolean; n?: number; of?: number; cls?: string; label?: string; tpl?: number }): string {
+export function boxLineHtml(html: string, from: number, to: number, startsHere: boolean, endsHere: boolean, who?: { ask?: string; hot?: boolean; n?: number; of?: number; task?: boolean; cls?: string; label?: string; tpl?: number }): string {
     const cls = who?.cls ?? "site-box";
     // The piece the range starts on is the control; the others only name their template, so a click on any of them is its.
     const control = (first: boolean) => who?.tpl == null ? "" : ` data-tpl="${who.tpl}"${first && startsHere ? ` role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-label="${escAttr(who.label ?? "")}"` : ""}`;
@@ -171,7 +175,7 @@ export function boxLineHtml(html: string, from: number, to: number, startsHere: 
     if (endsHere) parts[pieces[pieces.length - 1]] = tag(pieces.length === 1 && startsHere, true);
     if (endsHere && who?.n != null && who.of != null) {
         const closeAt = parts.indexOf("</span>", pieces[pieces.length - 1]);
-        if (closeAt >= 0) parts.splice(closeAt + 1, 0, pauseBadgeHtml(who.n, who.of));
+        if (closeAt >= 0) parts.splice(closeAt + 1, 0, pauseBadgeHtml(who.n, who.of, who.task));
     }
     return parts.join("");
 }
@@ -291,7 +295,7 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
     const boxRow = (ln: string, i: number): string => {
         const n = i + 1 + off;
         const here = [
-            ...pause.map((p) => ({ ...p, who: { ask: p.ask, hot: p.ask != null && p.ask === lit, n: p.n, of: p.of } })),
+            ...pause.map((p) => ({ ...p, who: { ask: p.ask, hot: p.ask != null && p.ask === lit, n: p.n, of: p.of, task: p.task } })),
             ...tpls.map((t) => ({ ...t, who: { cls: "tpl-box", label: t.label, tpl: t.i } })),
         ].filter((p) => n >= p.line && n <= p.endLine);
         if (!here.length) return ln;

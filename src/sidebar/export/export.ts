@@ -10,6 +10,7 @@
 // Includes a tiny dependency-free store-method ZIP writer (PNGs are already
 // deflated). Extracted from app.tsx.
 import { crc32 } from "../../crc32";
+import { imageRefusedNote } from "../../raster";
 import { previewSize } from "../../table/table-preview";
 import { NOTICE_HEADINGS } from "../transcript/notice-line";
 import { pythonResumeText } from "../../python/ns-reset";
@@ -27,7 +28,7 @@ import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncat
 import { promptLine, type PromptDisplay } from "../../contract/contract-run";
 import { sentAsIsNames } from "../transcript/turn-scan";
 import { fileSummary } from "../../attached-files";
-import { splitAnswer, hasTokens, resolveTokenStep } from "../../pointers/answer-tokens";
+import { splitAnswer, hasTokens, citedCalls } from "../../pointers/answer-tokens";
 import { findViewRecord, ownViews, viewNotInSession } from "../../view/view-embed";
 import { runStats, fmtTokPerSec } from "../../contract/contract-chat";
 import { fmtDur, timedText } from "../timestamps";
@@ -109,7 +110,7 @@ const citedMath = (raw: string): string | null => (READ_FIRST.test(raw) ? null :
 // hallucinated / unresolvable id → a visible note (never dropped). Then, per the raw-view rule, a collapsed
 // disclosure keeps the model's LITERAL answer (links unresolved) recoverable. No tokens → just the prose.
 function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel = "Answer", atStep = s.answers?.at(-1)?.atStep): void {
-    const isAlias = (name: string): boolean => (s.steps || []).some((st: AgentStep) => st.tool === name && !!st.token);
+    const { isAlias, resolve } = citedCalls<AgentStep>(s.steps || [], atStep);
     const runHash = s.hash.slice(s.hash.lastIndexOf(":") + 1), isView = ownViews(s.steps || [], runHash, atStep);
     if (!text || !hasTokens(text, isAlias, isView)) { d.prose(answerWords(text || "(no answer)"), muted, `${rawLabel} · ${RAW_MODEL}`); return; }
     // Accumulate prose + INLINE (short-scalar / latex) citations into a running paragraph; FLUSH it before a
@@ -123,7 +124,7 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
         // named by the step the answer arrived at, as it does live.
         const viewOut = seg.bare ? findViewRecord(s.steps || [], runHash, seg.view ?? "", atStep)?.handle.match(/^@tool:(\S+)$/)?.[1] : undefined;
         if (seg.bare && !viewOut) { buf += ` ⟨${viewNotInSession(seg.view ?? "")}⟩ `; continue; }
-        const step = resolveTokenStep(viewOut ?? seg.id, s.steps || []) as AgentStep | null;
+        const step = resolve(viewOut ?? seg.id);
         if (!step) { buf += ` ⟨unresolved @tool:${viewOut ?? seg.id}⟩ `; continue; }
         // LINK form `[label](@tool:…)` — a jump-to-output in the live UI; a static export can't jump, so it
         // renders the label as plain text (the output itself is in the step trace, recoverable). Only the EMBED
@@ -164,7 +165,7 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
 // The bottom-of-answer RESULT block (the run's designated tool outputs) — mirrors the sidebar/HUD
 // ResultBlock so the export carries the same deliverable. Only when the finalized answer set has a @tool output.
 function writeResult(s: Session, d: Sink): void {
-    const isAlias = (name: string): boolean => (s.steps || []).some((st: AgentStep) => st.tool === name && !!st.token);
+    const { isAlias } = citedCalls<AgentStep>(s.steps || [], s.answers?.at(-1)?.atStep);
     if (!s.answer || !hasTokens(s.answer, isAlias, ownViews(s.steps || [], s.hash.slice(s.hash.lastIndexOf(":") + 1), s.answers?.at(-1)?.atStep))) return;
     d.head("Result");
     writeAnswer(s.answer, s, d, false, "Result");
@@ -438,7 +439,7 @@ function writeAgent(s: Session, d: Sink): void {
     // before the next turn's prompt at the same step). The LAST answer is the final one (Answer/Stopped).
     const answers = s.answers || [];
     const inter = [
-        ...(s.says || []).map((x, j) => ({ pos: x.atStep || 0, ts: x.ts, say: x.text, sayImages: x.images, sayDisplay: x.display, sayIdx: j, sayTask: x.task, sayNotice: x.notice })),
+        ...(s.says || []).map((x, j) => ({ pos: x.atStep || 0, ts: x.ts, say: x.text, sayImages: x.images, sayImageRefused: x.imageRefused, sayDisplay: x.display, sayIdx: j, sayTask: x.task, sayNotice: x.notice })),
         ...answers.map((a, i) => ({ pos: a.atStep || 0, ts: a.ts, answer: a, last: i === answers.length - 1 })),
         // The session picked up again on ANOTHER page, drawn as the same seam the sidebar draws. Positioned at the
         // newest step that had already happened when it did, so the timestamp tie-break puts it after that turn's
@@ -469,6 +470,7 @@ function writeAgent(s: Session, d: Sink): void {
             if (x.sayTask) {
                 d.head(`Task ${x.sayTask} Result`); d.code(x.say || "");
                 (x.sayImages || []).forEach((img) => d.image(img, `say-${x.sayIdx}-task-img`, `image from task ${x.sayTask}`));
+                if (x.sayImageRefused) d.note(imageRefusedNote(x.sayImageRefused));
                 return;
             }
             // A line the worker said to the model: what the model read, under its source's heading; a source this build does

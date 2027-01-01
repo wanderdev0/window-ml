@@ -1,0 +1,278 @@
+{
+  "session": {
+    "hash": "stored-run",
+    "model": "m",
+    "tag": "session",
+    "kind": "agent",
+    "createdTs": 1700000000000,
+    "lastTs": 1700000000080,
+    "status": "ok",
+    "turns": [],
+    "steps": [
+      {
+        "step": 1,
+        "localStep": 1,
+        "seq": 1,
+        "ts": 1700000000010,
+        "tool": "python_exec",
+        "arguments": {},
+        "result": "FIRST",
+        "token": "a1b2c3f",
+        "renderOut": {
+          "type": "python-out",
+          "value": "FIRST"
+        }
+      },
+      {
+        "step": 2,
+        "localStep": 1,
+        "seq": 2,
+        "ts": 1700000000040,
+        "tool": "exec",
+        "arguments": {},
+        "result": "OTHER",
+        "token": "d4e5f6b",
+        "renderOut": {
+          "type": "python-out",
+          "value": "OTHER"
+        }
+      },
+      {
+        "step": 3,
+        "localStep": 1,
+        "seq": 3,
+        "ts": 1700000000070,
+        "tool": "python_exec",
+        "arguments": {},
+        "result": "SECOND",
+        "token": "e5f6a7c",
+        "renderOut": {
+          "type": "python-out",
+          "value": "SECOND"
+        }
+      }
+    ],
+    "task": "tally the rows",
+    "maxSteps": 20,
+    "agentConfig": {
+      "system": "",
+      "customSystem": false,
+      "tools": [],
+      "maxSteps": 20,
+      "think": null,
+      "env": true,
+      "vision": null,
+      "systemAppend": null,
+      "stream": false
+    },
+    "config": {
+      "system": null,
+      "model": "m",
+      "think": null,
+      "schema": false,
+      "toolIds": null,
+      "maxTokens": null,
+      "save": false
+    },
+    "ended": true,
+    "answers": [
+      {
+        "text": "It is ![v](@tool:python_exec:out).",
+        "ts": 1700000000020,
+        "atStep": 1,
+        "status": "ok",
+        "hitCap": false,
+        "cancelled": false
+      },
+      {
+        "text": "It is ![v](@tool:python_exec:out).",
+        "ts": 1700000000050,
+        "atStep": 2,
+        "status": "ok",
+        "hitCap": false,
+        "cancelled": false
+      },
+      {
+        "text": "Recounted.",
+        "ts": 1700000000080,
+        "atStep": 3,
+        "status": "ok",
+        "hitCap": false,
+        "cancelled": false
+      }
+    ],
+    "summary": "Recounted.",
+    "hitCap": false,
+    "cancelled": false,
+    "endedStep": 3,
+    "endedTs": 1700000000080,
+    "says": [
+      {
+        "text": "and again",
+        "ts": 1700000000030,
+        "atStep": 1,
+        "id": "s1",
+        "seen": false
+      },
+      {
+        "text": "recount",
+        "ts": 1700000000060,
+        "atStep": 2,
+        "id": "s2",
+        "seen": false
+      }
+    ],
+    "lastResultKey": "[1,3,false,false,\"\",\"Recounted.\"]"
+  },
+  "export": {
+    "schema": 1,
+    "exportedAt": "2026-12-24T17:38:48.963Z",
+    "generator": {
+      "name": "window.ml"
+    },
+    "session": {
+      "hash": "stored-run",
+      "kind": "agent",
+      "createdAt": "2023-11-14T22:13:20.000Z",
+      "lastAt": "2023-11-14T22:13:20.080Z",
+      "model": "m",
+      "config": {
+        "system": "",
+        "customSystem": false,
+        "tools": [],
+        "maxSteps": 20,
+        "think": null,
+        "env": true,
+        "vision": null,
+        "systemAppend": null,
+        "stream": false
+      },
+      "task": "tally the rows",
+      "outcome": {
+        "status": "ok",
+        "hitCap": false,
+        "cancelled": false,
+        "resumed": false,
+        "error": null,
+        "turnsRun": 3,
+        "maxSteps": 20
+      },
+      "totals": {
+        "steps": 3,
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "subcallTokens": 0,
+        "wallMs": 80,
+        "byModel": []
+      },
+      "messages": [
+        {
+          "role": "assistant",
+          "text": "It is ![v](@tool:python_exec:out).",
+          "at": "2023-11-14T22:13:20.020Z",
+          "atStep": 1,
+          "status": "ok"
+        },
+        {
+          "role": "user",
+          "text": "and again",
+          "at": "2023-11-14T22:13:20.030Z",
+          "atStep": 1
+        },
+        {
+          "role": "assistant",
+          "text": "It is ![v](@tool:python_exec:out).",
+          "at": "2023-11-14T22:13:20.050Z",
+          "atStep": 2,
+          "status": "ok"
+        },
+        {
+          "role": "user",
+          "text": "recount",
+          "at": "2023-11-14T22:13:20.060Z",
+          "atStep": 2
+        },
+        {
+          "role": "assistant",
+          "text": "Recounted.",
+          "at": "2023-11-14T22:13:20.080Z",
+          "atStep": 3,
+          "status": "ok"
+        }
+      ],
+      "steps": [
+        {
+          "step": 1,
+          "localStep": 1,
+          "seq": 1,
+          "at": "2023-11-14T22:13:20.010Z",
+          "tool": "python_exec",
+          "arguments": {},
+          "result": "FIRST",
+          "token": "a1b2c3f",
+          "renderOut": {
+            "type": "python-out",
+            "value": "FIRST"
+          }
+        },
+        {
+          "step": 2,
+          "localStep": 1,
+          "seq": 2,
+          "at": "2023-11-14T22:13:20.040Z",
+          "tool": "exec",
+          "arguments": {},
+          "result": "OTHER",
+          "token": "d4e5f6b",
+          "renderOut": {
+            "type": "python-out",
+            "value": "OTHER"
+          }
+        },
+        {
+          "step": 3,
+          "localStep": 1,
+          "seq": 3,
+          "at": "2023-11-14T22:13:20.070Z",
+          "tool": "python_exec",
+          "arguments": {},
+          "result": "SECOND",
+          "token": "e5f6a7c",
+          "renderOut": {
+            "type": "python-out",
+            "value": "SECOND"
+          }
+        }
+      ],
+      "events": [
+        {
+          "kind": "run",
+          "label": "run 1/3 · m",
+          "at": "2023-11-14T22:13:20.000Z",
+          "endedAt": "2023-11-14T22:13:20.020Z",
+          "durationMs": 20,
+          "model": "m",
+          "id": "run:stored-run:0"
+        },
+        {
+          "kind": "run",
+          "label": "run 2/3 · m",
+          "at": "2023-11-14T22:13:20.020Z",
+          "endedAt": "2023-11-14T22:13:20.050Z",
+          "durationMs": 30,
+          "model": "m",
+          "id": "run:stored-run:1"
+        },
+        {
+          "kind": "run",
+          "label": "run 3/3 · m",
+          "at": "2023-11-14T22:13:20.050Z",
+          "endedAt": "2023-11-14T22:13:20.080Z",
+          "durationMs": 30,
+          "model": "m",
+          "id": "run:stored-run:2"
+        }
+      ]
+    }
+  }
+}

@@ -63,7 +63,7 @@ import { approveManifest, checkManifestProposal, draftCardNote, type CheckedMani
 import { approveFilesRule, checkFilesRuleProposal, filesRuleCardFor } from "./sw-files-proposal";
 import type { FilesProposal } from "./files-rule-proposal";
 import { approveLibrary, checkLibraryProposal, isLibraryDraft, precheckLibrary, type CheckedLibrary } from "./sw-library-proposal";
-import { senderSelfApproves, isExtensionSender } from "./sw-site-access";
+import { agentRefusal, isExtensionSender, pageRefusal, senderSelfApproves } from "./sw-site-access";
 import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { streamAgentTurn, fetchLLM, getConfig, modelCapabilities, residentModels, fetchOllamaInfo } from "./sw-llm";
 import { ensureLocalTools, noteLocalStep, runLocalTool, runsInWorker, workerTexts } from "./sw-local-tools";
@@ -82,7 +82,7 @@ import { routeExec, execNames, namesDynamicTools, surveyMayEnterPage, withoutWor
 import { outputCapPrecheck, resolveOutputCap } from "../contract/contract-pointers";
 import { pageWorldRefusal, withExecWorld, withJsNames } from "../tools/tool-details";
 import { answerFor, answerShapeFor, applyAnswerOps, resetAnswer, setAnswerSelector } from "./worker-answer";
-import { finalizeAnswer, type AnswerShapeItem } from "../pointers/answer-set";
+import { answerCallTexts, earlierRenders, finalizeAnswer, type AnswerShapeItem } from "../pointers/answer-set";
 import { withEnv } from "./sw-current-env";
 import { withRuntime } from "./sw-current-runtime";
 import { EXEC_FS_WRITES, namesMounts, withMounts } from "./sw-current-mounts";
@@ -124,13 +124,13 @@ import { EMPTY_TEXT } from "../tools/tool-answer";
 import { GATED_BUILTINS, pageRealm } from "../tools/tool-registry";
 import { runJsCell, endJsRun } from "./sw-js-run";
 import { formatReadonlyExec } from "../agent/approval";
-import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
+import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, missingInSandbox, namesPage, noTabExecMissing, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { navigateFromNoTab, NO_TAB_RELATIVE, noTabNavRender, noTabNavTarget } from "./no-tab-nav";
 import { checkVerifyRequest, verifyAsked, verifyVerb, withoutPageVision, workerVerify, VERIFY_REFUSED, VERIFY_WITHHELD, type VerifyOutcome, type WorkerVerify } from "./worker-verify";
 import { topDocument } from "./worker-vision";
 import { capPageAnswer, capPageContext } from "./page-answer-caps";
-import { rasterDataUrl } from "../raster";
+import { rasterRefusal } from "../raster";
 import { firstUserTurn } from "../agent/run-assembly";
 import { hostAsks, hostTaskAsks, raiseAsk, sendUnhostedTaskAsksTo, stepAsks, type StepAsk } from "./sw-asks";
 import { ARRIVAL_ASK, ARRIVAL_DENIED } from "../contract";
@@ -402,7 +402,7 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
         // A covered tab reads as no page in the turn's context (gate 6). This must stay after the last wait before the turn is built.
         const given = s.message.payload;
         const message = site && given?.pageContext && coveredNow(tabId) ? { ...s.message, payload: { ...given, pageContext: workerPageContext("", undefined) } } : s.message;
-        hostRun(message, tabId, sendResponse, undefined, s.site, undefined, s.note);
+        hostRun(message, tabId, sendResponse, undefined, s.site, undefined, s.note, () => earlierRendersSite(sender, runId));
     };
     // Bounded, and closed when the bound is hit: judged against maps not yet restored, a run the worker holds would
     // read as nobody's. A restore that never settles answers the page with an error rather than never.
@@ -633,25 +633,39 @@ async function scrubTurnInput(message: any, site?: SiteTurn): Promise<{ message:
  *  document that sent it. */
 export interface SiteTurn { origin: string; person: boolean; first: boolean; docId?: string; /** the page's own text folded ahead of the person's (an idle `say()`), which stays the page's */ pagePrefix?: string }
 
+/**
+ * The site an answered page may be handed an EARLIER turn's cited output for, judged as the answer goes out: approved now, its tab not covered, and the run still its own.
+ * @param sender the browser's facts about the page that started the turn
+ * @param runId the run
+ * @returns the origin, or null for an extension page and a page that may have none
+ */
+async function earlierRendersSite(sender: chrome.runtime.MessageSender, runId: unknown): Promise<string | null> {
+    if (isExtensionSender(sender) || typeof runId !== "string") return null;
+    const g = grantableOrigin({ origin: sender.origin, url: sender.url ?? sender.tab?.url, frameId: sender.frameId });
+    if ("refused" in g || await pageRefusal("RESUME_RUN", sender) || await agentRefusal("RESUME_RUN", sender)) return null;
+    return await pageMayClaim(runId, g.origin) ? g.origin : null;
+}
+
 /** Host a START_RUN / RESUME_RUN on `tabId`: the body of `startBackgroundRun`, callable by the worker itself for a run
  *  it built (sw-run-start.ts), where there is no sender. `sendResponse` fires once the whole run finishes. `turnOrigin`
  *  is where a resumed turn's message was typed, and `turnImages` the images it carries: arguments rather than payload
  *  fields, because a page's RESUME_RUN reaches here unfiltered and must not stamp its message as typed somewhere else.
  *  `inputNote` is the line the model reads after the turn's task when registered secrets were taken out of it (`forTurn`,
- *  ruling 39): the caller scrubbed the task, and the transcript shows it without the line. */
-export function hostRun(message: any, tabId: number, sendResponse: TurnAnswer, turnOrigin?: import("../contract/contract-run").PromptOrigin, site?: SiteTurn, turnImages?: string[], inputNote?: string): void {
+ *  ruling 39): the caller scrubbed the task, and the transcript shows it without the line. `askerSite` is asked when the
+ *  turn ends, for the site that may be handed an earlier turn's cited output; absent, none is. */
+export function hostRun(message: any, tabId: number, sendResponse: TurnAnswer, turnOrigin?: import("../contract/contract-run").PromptOrigin, site?: SiteTurn, turnImages?: string[], inputNote?: string, askerSite?: () => Promise<string | null>): void {
     // Whatever the turn's setup throws is answered, never left unhandled with the page waiting on it. What the setup had
     // registered by then is undone inside `hostTurn`, which alone knows how far it got.
     let answered = false;
     const once: TurnAnswer = (r, onWithheld) => { if (answered) return; answered = true; sendResponse(r, onWithheld); };
-    try { hostTurn(message, tabId, once, turnOrigin, site, turnImages, inputNote); } catch (e) { once({ error: (e as Error)?.message || String(e) }); }
+    try { hostTurn(message, tabId, once, turnOrigin, site, turnImages, inputNote, askerSite); } catch (e) { once({ error: (e as Error)?.message || String(e) }); }
 }
 
 /** Answers a turn's caller. `onWithheld` runs just before a page is given a refusal in the answer's place (sw-answer-gate.ts). */
 type TurnAnswer = (r: any, onWithheld?: (refusal: string) => unknown) => void;
 
 /** The body of `hostRun`: one turn of one run, from its registrations to its answer. */
-function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOrigin?: import("../contract/contract-run").PromptOrigin, site?: SiteTurn, turnImages?: string[], inputNote?: string): void {
+function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOrigin?: import("../contract/contract-run").PromptOrigin, site?: SiteTurn, turnImages?: string[], inputNote?: string, askerSite?: () => Promise<string | null>): void {
     // Design A: run an ml.agent loop HERE (extension origin), delegating each tool back to the page
     // (RUN_TOOL_IN_PAGE) and gating approval through the sidebar. Whoever built the run (the page for a console
     // ml.agent, the worker for a run the user started) registered the live builtin tools in the page under runId;
@@ -1371,8 +1385,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         // just before the loop starts, after the run's stored task table is read back (`hydrateTasks`), so a result a worker
         // that died parked is queued into this turn's first step.
         const openTaskTable = (): void => openTasks(runId, (text, task, end, given) => {
-            const image = rasterDataUrl(given);
-            fanEvent({ kind: "agent-task-say", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text, task, ...end, ...(image ? { image } : {}) });
+            const refused = given ? rasterRefusal(given) : null;
+            fanEvent({ kind: "agent-task-say", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text, task, ...end, ...(refused ? { imageRefused: refused } : given ? { image: given } : {}) });
         });
         // The run's steps may now raise nested asks: a call made from inside a running step that needs the person.
         // The turn's step numbers by offset seq, for a call this turn detaches (sw-tasks.ts stamps its row with them).
@@ -1902,7 +1916,17 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     const said = await withNames(w.result, inWorker?.left);
                     return { result: notes.length ? `${said}\n\n${notes.join("\n")}` : said, renderIn: w.renderIn, renderOut: w.renderOut, ...(made?.views.length && !abortCtl.signal.aborted ? { views: made.views } : {}) };
                 }
-                // Outside the dialect: to the gate, with a tab or without (with none, approved, it runs in the JS sandbox).
+                // With no tab an approved one runs in the JS sandbox: a script that uses the page or a name the sandbox lacks would
+                // fail there, so nobody is asked about it. One that uses an earlier exec's name goes on, and reads that name's own refusal.
+                const alone = isNoTab(tabId) && named?.keptName === undefined ? named?.script ?? null : null;
+                if (namesPage(alone)) return noTabAnswer({ kind: "needs-page" }, args);
+                const missing = missingInSandbox(alone);
+                if (missing.length) {
+                    const text = noTabExecMissing(missing, noTabExecOffer());
+                    recordRunLog(runId, { subsystem: "routing", kind: "no-tab-missing-name", reason: "sandbox-lacks", detail: { tool: name, names: missing.length } });
+                    return { result: text, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: text.replace(/^Error: /, "") } };
+                }
+                // Outside the dialect: to the gate, with a tab or without.
                 return null;
             }
             // Nor a page leg with no tab.
@@ -2009,7 +2033,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         };
         // The discarded writes parked while no turn ran (sw-files-lost.ts) are queued beside the parked task results.
         Promise.all([hydrateTasks(runId).catch(() => { /* an unreadable table starts empty */ }), openFilesLost(runId).catch(() => { /* none parked */ })]).then(() => { openTaskTable(); return runBackgroundAgent(
-            { task: turnTask, systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, callUsages: turnUsages, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
+            { task: turnTask, systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, callUsages: turnUsages, tokenStore: sessionTokens(runId), renderSite: () => originOf(tabPageUrl.get(tabId) ?? site?.origin) ?? undefined, labelMatch: p.labelMatch, resumeMessages, images: p.images,
               // A resumed turn follows a PERSON (a follow-up, Continue, Retry) — except a run resurrected after the
               // worker was evicted, where nobody was waited on.
               ...(resumeMessages && !resurrected ? { after: "human" as const } : {}) },
@@ -3285,7 +3309,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 // turn's adopt goes out behind it on the same channel, so the page still ends the old registration first.
                 if (workerNow && !arrivalHold(runId)) void delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }, undefined, undefined, null).catch(() => null);
                 const own = workerNow ? await answerFor(runId) : undefined;
-                const answer = own ? (finalizeAnswer(own, res.summary, res.tokenRenders) || undefined) : undefined;
+                const answer = own ? (finalizeAnswer(own, res.summary, [...earlierRenders(sessionTokens(runId), [res.summary, own.toMarkdown()], res.tokenRenders ?? [], () => true), ...(res.tokenRenders ?? [])]) || undefined) : undefined;
                 if (own) { const m = own.media(); answerMedia = m.length ? m : undefined; }
                 // No liveness probe: a reload between the crash and here reads as a live tab whose caller is gone. Every latched
                 // crash fans, and a live caller's own copy is the same result by its key, admitted once by each surface.
@@ -3302,7 +3326,14 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 // A turn the page started whose run was handed to the worker meanwhile (a revoke, nav-handover.ts): the page
                 // waiting on this answer is the one that lost the run, so it is told so and given nothing the worker did.
                 if (handedThisTurn()) { sendResponse({ error: HANDED_ANSWER }); return; }
-                sendResponse({ data: { ...res, answerMedia }, messages: messages.map(withoutAuthor), stepCount: runMaxStep, seqCount: runMaxSeq },
+                // An earlier turn's call the answer cites goes back with this turn's, alone, and only to the site it ran for.
+                const cites = [res.summary, ...answerCallTexts(res.transcript)];
+                const wanted = earlierRenders(sessionTokens(runId), cites, res.tokenRenders ?? [], (s) => !!s);
+                const askedBy = wanted.length ? await askerSite?.() ?? null : null;
+                // The wait above is a window for a hand-over: asked again, and nothing awaited after it.
+                if (handedThisTurn()) { sendResponse({ error: HANDED_ANSWER }); return; }
+                const earlier = askedBy ? earlierRenders(sessionTokens(runId), cites, res.tokenRenders ?? [], (s) => s === askedBy) : [];
+                sendResponse({ data: { ...res, ...(earlier.length ? { tokenRenders: [...earlier, ...(res.tokenRenders ?? [])] } : {}), answerMedia }, messages: messages.map(withoutAuthor), stepCount: runMaxStep, seqCount: runMaxSeq },
                     // The page that would tell our surfaces how the turn ended is refused it, so the worker does, and that
                     // page tells no end of the run from now on (`endWithheld`). Told already, it is the same end by its key, and still
                     // says to the page's shell that the page was refused.

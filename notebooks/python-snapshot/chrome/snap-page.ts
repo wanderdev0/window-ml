@@ -92,6 +92,12 @@ async function snap(job: Record<string, any>, keep?: string, image?: string): Pr
     return d.out;
 }
 
+/** The restart item: an image's bytes in IndexedDB, so a second browser launch on the same profile can read them. */
+const idb = () => new Promise<IDBDatabase>((res, rej) => { const r = indexedDB.open("snap-restart", 1); r.onupgradeneeded = () => r.result.createObjectStore("i"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+async function saveImage(k: string) { const img = images.get(k); if (!img) throw new Error(`no image ${k}`); const db = await idb(); await new Promise<void>((res, rej) => { const t = db.transaction("i", "readwrite", { durability: "strict" }); t.objectStore("i").put(img, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); db.close(); return img.length; }
+async function loadImage(k: string) { const db = await idb(); const v = await new Promise<Uint8Array>((res, rej) => { const r = db.transaction("i").objectStore("i").get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); db.close(); if (!v) throw new Error(`no stored image ${k}`); images.set(k, v); return v.length; }
+Object.assign(globalThis, { saveImage, loadImage });
+
 Object.assign(globalThis, {
     snap,
     dropImage: (k: string) => images.delete(k),
