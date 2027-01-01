@@ -339,7 +339,7 @@ export interface SetApprovalPayload {
     /** The NESTED ask inside step `seq` this answers (src/sw/sw-asks.ts); absent for the step's own gate. */
     ask?: string;
     /** On approving a python_install card: the rows it showed (src/python/pkg-card.ts). The worker approves only when
-     *  they equal the rows it froze, field by field; absent or different, the answer is a denial. */
+     *  they equal the rows it froze, field by field; absent or different, the worker refuses the call. */
     files?: import("./contract-render").PkgRow[] | null;
     /** The person's "Deny the rest" for a detached task's ask (ASYNC_CALLS.md, "The contract"); read only on a denial. */
     rest?: true;

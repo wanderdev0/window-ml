@@ -143,7 +143,7 @@ import { HANDED_ANSWER } from "./sw-answer-gate";
 import { approvalFor, cancelReasons, dropRevoked, gatePageTurn, noteRunEnd, noteRunStart, personClaimed } from "./sw-start-approval";
 import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
-import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
+import { checkInstall, installApproved, installRequest, judgeAnswer, MISMATCH_TEXT, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
 import { coveredNow, PRIVACY_REFUSAL, PrivacyRefused, privacyRefusal, tabCovered } from "./sw-privacy";
 import { runCovered, runCoveredNow, shownUrl, warmRunCover } from "./run-covered";
 import { keptAskValues } from "./sw-ask-values";
@@ -3097,16 +3097,16 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 stopWatch?.();
                                 // An answer to a call that was stopped approves nothing, so nothing below is kept for it.
                                 if (turnStopped() && !(typeof decision === "object" && decision?.cancelled)) decision = { approved: false, cancelled: true };
-                                // A package card stands only on the rows it showed: anything else approving it is a denial.
+                                // A package card stands only on the rows it showed: any other approval is refused, by the worker.
                                 if (tool === "python_install" && (decision === true || (typeof decision === "object" && !!decision && decision.approved && !decision.cancelled))) {
                                     const j = pkg && offersInstall() ? judgeAnswer(pkg, typeof decision === "object" ? decision.files : undefined) : { ok: false as const, reason: "no-check" as const, why: "the run does not offer python_install, or its card could not be checked" };
                                     if (j.ok) { const check = pkg; if (check) noteInstallOutcome(runId, args, installApproved(check, runId, abortCtl.signal).catch(() => "Not installed: the install failed before it changed anything.")); }
                                     else {
                                         recordRunLog(runId, { level: "warn", subsystem: "python", kind: "pkg-card-mismatch", reason: j.reason, detail: { tool, seq: gateSeq ?? seqBase, why: j.why } });
-                                        decision = { approved: false, source: "user", feedback: "The approval did not carry the files the card showed, so it counts as a denial." };
+                                        decision = { approved: false, source: "mismatch", feedback: MISMATCH_TEXT[j.reason] };
                                     }
                                 }
-                                const ok = decision === true || (typeof decision === "object" && !!decision && decision.approved && decision.source !== "worker");
+                                const ok = decision === true || (typeof decision === "object" && !!decision && decision.approved && decision.source !== "worker" && decision.source !== "mismatch");
                                 // A setting change not approved is not written; a guarded one the PERSON declined is not asked again this run.
                                 if (setting && ok && typeof decision === "object" && decision.source === "policy") holdSettingChange(runId, setting, "policy");
                                 if (setting && !ok) {
