@@ -22,8 +22,19 @@ pinEnvironment(py);
 const M = py._module;
 const site = py.runPython("import sysconfig; sysconfig.get_path('purelib')");
 
-/** Every library loaded so far, in order, with where its data and its table slots start. */
-const libs = () => Object.entries(M.LDSO.loadedLibsByHandle).map(([h, d]) => ({ name: d.name, memoryBase: M.HEAPU32[(+h + 12) >> 2], tableBase: M.HEAPU32[(+h + 20) >> 2] }));
+/** Every library loaded so far, in the order it was loaded, with where its data and its table slots start. The linker's
+ *  list by handle is no order: its keys are addresses, and JS lists integer keys by size. Its list by name is in order,
+ *  and may name one library twice (`sharePackages` adds the new path), so each is taken once. */
+function libs() {
+    const at = new Map(Object.entries(M.LDSO.loadedLibsByHandle).map(([h, d]) => [d, +h])), seen = new Set(), out = [];
+    for (const d of Object.values(M.LDSO.loadedLibsByName)) {
+        if (seen.has(d) || !at.has(d)) continue;
+        seen.add(d);
+        const h = at.get(d);
+        out.push({ name: d.name, memoryBase: M.HEAPU32[(h + 12) >> 2], tableBase: M.HEAPU32[(h + 20) >> 2] });
+    }
+    return out;
+}
 const layout = () => ({ table: M.wasmTable.length, libs: libs() });
 /** Every compiled module on disk under a folder, as an import name. */
 const onDisk = (dir) => JSON.parse(py.runPython(`import os as _o, json as _j
@@ -55,8 +66,9 @@ if (job.role === "shipped") {
     // Every compiled module of the start-up set (and the lazy one), imported: does any library load at the import?
     await loadInOrder(py, [...PY_PACKAGE_LOADS, ...PY_LAZY_LOADS]);
     const before = layout();
-    // A package's own test modules are left out: no cell imports them, and some exist to misuse the C API.
-    const all = onDisk(site), files = all.filter((f) => !/(^|[/_])tests?([/_.]|$)/.test(f));
+    // Left out: a package's own test modules, which no cell imports, and pillow's Tk bridge, whose import ends the
+    // interpreter (no Tk here; python-worker.ts, "THE KERNEL'S DEATH").
+    const all = onDisk(site), files = all.filter((f) => !/(^|[/_])tests?([/_.]|$)/.test(f) && !/_imagingtk/.test(f));
     const got = importAll(files.map(moduleOf));
     const after = layout();
     out.shipped = { soOnDisk: all.length, asked: files.length, ...got, libsBefore: before.libs.length, libsAfter: after.libs.length, newLibs: after.libs.slice(before.libs.length).map((l) => l.name), tableBefore: before.table, tableAfter: after.table };
@@ -64,13 +76,14 @@ if (job.role === "shipped") {
     await loadInOrder(py, ["numpy"]);
     const shared = sharePackages(py, site, true);
     if (job.cellsBefore) py.runPython("keep = [bytearray(1000 + i) for i in range(5000)]\nbig = list(range(300_000))");
+    const files = [];
     for (const w of job.wheels) {
         const u = await unpackWheel(new Uint8Array(fs.readFileSync(job.core + "/" + w)));
         if (!u.ok) throw new Error(`${w}: ${u.why}`);
         shared.put(u.files);
+        files.push(...u.files.map(([f]) => f).filter((f) => f.endsWith(".so")));
     }
     const start = libs().length;
-    const files = onDisk("/shared/packages");
     out.soOnDisk = files.length;
     if (job.load === "install") for (const f of files) await py._api.loadDynlib("/shared/packages/" + f);
     if (job.load === "install") out.libsAtInstall = libs().length - start;

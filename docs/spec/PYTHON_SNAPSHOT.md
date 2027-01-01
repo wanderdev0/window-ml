@@ -185,7 +185,9 @@ sandbox escape. Storage placement alone is not enough: it rests on every path in
 forever, and a later front end (a byte-reading command, a backup reader, a host sync) could break it once. So:
 
 - **A MAC over the record and the image**, HMAC-SHA-256 under a key that only the extension's own realms hold, written
-  beside them when the image is taken and verified BEFORE a byte is written on restore, before the layout guard.
+  beside them when the image is taken and verified BEFORE a byte is written on restore, before the layout guard. The
+  signed bytes are the file's head, the record, the image's length and the image's SHA-256, so the image is hashed once
+  and no second copy of it is joined to the record.
 - **Where the key lives** (decided 2027-01-01). One HMAC-SHA-256 `CryptoKey`, `extractable: false`, usages `sign` and
   `verify` and no other, stored in the IndexedDB database of the extension's own origin that holds the age mark
   (Conditions 4). The offscreen document makes it with `crypto.subtle.generateKey` and is the only code that uses it: the
@@ -272,7 +274,14 @@ Each is a test or a row a builder writes.
      it. The cost: removing a library, or approving it with other names, loses the saved names of each run that had loaded
      it. What the person reads of the refusal names the module, not its names.
    - **A compiled wheel** is one entry. Its libraries are loaded when they are first imported, and that moment is not in the
-     list (Open point 16).
+     list. So **no image is taken of a worker that loaded a compiled library after its start-up** (fine reason `loads`): the
+     linker puts a library's data where the heap has room, which depends on what the cells had allocated, and a fresh
+     worker has no such cells. Measured 2027-01-01 (Node, the shipped core, contourpy and kiwisolver on numpy, 5
+     repetitions, the same each time): with the libraries loaded after cells had run, a replay put both at other
+     addresses, whether they were loaded at the import or at the install; loaded before any cell, it put both at the same
+     ones. The shipped packages are not affected: of 189 of their compiled modules asked for, 185 imported and 4 refused, and
+     no library was loaded that the start had not. A wheel with no compiled part, and a compiled one no cell has imported, do not stop an image. Recorded
+     addresses in the linker would lift this (Slices, 4).
    - **A load of unknown outcome** (it threw, or its answer could not be read) leaves no entry and sets a mark on the
      record, which stays for the worker's life even when the same load works later. The mark is what stops the take. A
      refused or failed load leaves neither; a wheel refused for a clash counts as refused, since nothing was written.
@@ -345,8 +354,10 @@ Each is a test or a row a builder writes.
    | `browser`, at the sweep | `removed` | `snapshot-sweep` | none |
    | `build` at the restore, `build-changed` at the sweep | `refused`, `removed` | `snapshot-refused`, `snapshot-sweep` | `this version differs`, none |
    | `mac` | `refused` | `snapshot-refused` | `the file could not be verified` |
-   | `layout` | `refused` | `snapshot-refused` | `the layout differs` |
+   | `layout`, at the restore | `refused` | `snapshot-refused` | `the layout differs` |
+   | `layout`, at the take: the function table holds a function that no library exports | `not-saved` | `snapshot-skip` | `it held something that cannot be saved` |
    | `loads`, at the take: a load of unknown outcome | `not-saved` | `snapshot-skip` | `a package may not have loaded completely` |
+   | `loads`, at the take: a compiled library loaded after the start-up | `not-saved` | `snapshot-skip` | `a package installed during the session cannot be saved` |
    | `loads`, at the restore: a library of the list is gone or differs | `refused` | `snapshot-refused` | `its library <module> was removed or changed` |
    | `loads`, at the restore: anything else | `refused` | `snapshot-refused` | `its packages could not be loaded the same way` |
    | `restore-unfinished` | `refused` | `snapshot-refused` | `the restore did not finish` |
@@ -538,7 +549,7 @@ Each is a test or a row a builder writes.
     deletes it (`forgetAgentFiles` extended). A refused restore deletes it.
 17. **State registry.** The image and its record are run state: `defineState` id `python.snapshot`, scope `session`,
     realm `worker`, audience `human`, declared in `src/sw/sw-agent-files.ts` beside `session.files`, reading the record
-    (size, time taken, usable or not), never the bytes. The MAC key: `defineState` id `python.snapshotKey`, realm
+    (size, time taken, usable or not), never the bytes. The MAC key: `defineState` id `python.snapshotKey`, scope `browser`, realm
     `offscreen`, audience `never`, beside the age mark.
     The seed, the outside mark and the bridge mark are fields of the record, not stores of their own (`docs/dev/state.md`:
     no fourth copy). The age mark is the one exception, because it changes after the image is written: `defineState` id
@@ -725,8 +736,8 @@ A failure in items 1 to 3 resets that item's count after the repair.
 15. Whether the browser row (Conditions 2) can be loosened to the layout guard alone. The measurement: the same image
     restored under two Chromium versions, stated with the number of restores, both versions and the date. The version was
     read in one browser only (2026-12-31: headless Chromium 151, arm64 Mac); other browsers and systems are not checked.
-16. Which libraries are loaded on first import rather than at the load, and whether a replay loads them at the same point;
-    measured in slice 2 before the take is written.
+16. Closed 2027-01-01: only an installed wheel's libraries are loaded on first import, a replay does not put them at the
+    same addresses, and no image is taken then (Conditions 2, "A compiled wheel").
 
 ## Not in scope
 

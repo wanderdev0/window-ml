@@ -183,8 +183,13 @@ const ITEMS = {
         const rows = [], child = (role, seed, label, extra = {}) => run({ child: "first-import-child.mjs", role, seed, label, ...extra });
         const wheels = fs.readdirSync(CORES.fork).filter((f) => /^(contourpy|kiwisolver)-.*\.whl$/.test(f)).sort(), imports = ["kiwisolver", "contourpy"];
         const same = (a, b) => {
-            const x = a.layout?.libs ?? [], y = b.layout?.libs ?? [];
-            return { table: a.layout?.table === b.layout?.table, count: [x.length, y.length], names: JSON.stringify(x.map((l) => l.name)) === JSON.stringify(y.map((l) => l.name)), moved: x.filter((l, i) => y[i] && (y[i].memoryBase !== l.memoryBase)).length, tableMoved: x.filter((l, i) => y[i] && (y[i].tableBase !== l.tableBase)).length };
+            const x = a.layout?.libs ?? [], y = b.layout?.libs ?? [], there = new Map(y.map((l) => [l.name, l])), file = (l) => l.name.split("/").pop();
+            return {
+                table: a.layout?.table === b.layout?.table, count: [x.length, y.length], order: JSON.stringify(x.map((l) => l.name)) === JSON.stringify(y.map((l) => l.name)),
+                missing: x.filter((l) => !there.has(l.name)).map(file),
+                moved: x.filter((l) => there.has(l.name) && there.get(l.name).memoryBase !== l.memoryBase).map(file),
+                tableMoved: x.filter((l) => there.has(l.name) && there.get(l.name).tableBase !== l.tableBase).map(file),
+            };
         };
         for (let i = 0; i < REPS; i++) {
             const seed = 1000 + i;
