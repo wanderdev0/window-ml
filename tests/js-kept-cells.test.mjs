@@ -217,7 +217,7 @@ function faked(bounds = { cellMs: 100, killMs: 10, idleMs: 1000 }) {
         setTimer: (fn, ms) => { const h = { fn, at: t + ms }; timers.add(h); return h; }, clearTimer: (h) => timers.delete(h), now: () => t,
     }, bounds);
     const advance = (ms) => { t += ms; for (const h of [...timers]) if (h.at <= t && timers.delete(h)) h.fn(); };
-    const cell = (n) => { const o = { ends: [] }; o.out = host.runCell("A", n, { client: n, run: "A" }, { capMs: 1e6, from: 1, onLeft: (l) => o.ends.push(l) }); return o; };
+    const cell = (n, { run = "A", capMs = 1e6, from = 1 } = {}) => { const o = { ends: [] }; o.out = host.runCell(run, n, { client: n, run }, { capMs, from, onLeft: (l) => o.ends.push(l) }); return o; };
     return { host, workers, advance, cell };
 }
 const plain = (id, extra = {}) => ({ id, ok: true, value: id, logs: [], droppedLogChars: 0, broken: false, ...extra });
@@ -227,6 +227,7 @@ test("a cell posted beside a kept one pays for its own running time only: its ki
     const r = faked();
     const a = r.cell("a"); keep(r.workers[0], 1); await a.out;
     const w = r.workers[0], b = r.cell("b");
+    assert.deepEqual(w.posted.map((m) => m.mark), [undefined, true], "only a cell beside a kept one is asked to say when it starts");
     w.say({ id: 1, engine: "run" });   // the kept cell's stretch holds the thread
     r.advance(90);
     w.say({ id: 1, engine: "wait" });
@@ -235,6 +236,30 @@ test("a cell posted beside a kept one pays for its own running time only: its ki
     assert.equal(w.terminated, false, "b has run 109 ms, not 199");
     w.say(plain(2));
     assert.equal((await b.out).value, 2);
+});
+
+test("a kept cell's cap counts the time the script took before it answered", async () => {
+    const r = faked();
+    const a = r.cell("a", { capMs: 300 }), w = r.workers[0];
+    w.say({ id: 1, engine: "wait" });
+    r.advance(200);
+    w.say(plain(1, { kept: true }));
+    await a.out;
+    r.advance(99);
+    assert.deepEqual(a.ends, [], "299 ms after its start");
+    r.advance(1);
+    assert.deepEqual(a.ends.map((e) => e.stop), ["cancelled"]);
+});
+
+test("a cell that settles after a later service worker's cell came keeps nothing running", async () => {
+    const r = faked();
+    const a = r.cell("a", { from: 1 });
+    r.cell("b", { run: "B", from: 2 });
+    assert.deepEqual(a.ends, [], "it is still attached");
+    keep(r.workers[0], 1);
+    assert.equal((await a.out).value, 1);
+    assert.deepEqual(a.ends.map((e) => e.stop), ["cancelled"]);
+    assert.equal(r.workers[0].terminated, true);
 });
 
 test("a kept cell past its running time ends the worker: it reads the kill, another kept cell that the sandbox went, a queued script runs on a fresh one", async () => {

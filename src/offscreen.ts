@@ -1083,8 +1083,9 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab || /\.html(?:[?#]|$)/.test(sender.url ?? "")) return undefined;
     if (msg?.type === "JS_RUN" && typeof msg.run === "string" && msg.run && typeof msg.script === "string") {
         const wire = msg.wire && typeof msg.wire.client === "string" ? { client: String(msg.wire.client), run: msg.run } : undefined;
-        const may = msg.wire?.keep, from = Number(may?.from), capMs = Number(may?.capMs);
-        if (wire && Number.isFinite(from) && Number.isFinite(capMs)) {
+        const { from, capMs } = (msg.wire?.keep ?? {}) as { from?: unknown; capMs?: unknown };
+        // Anything else there keeps nothing and drops no cell.
+        if (wire && typeof from === "number" && Number.isFinite(from) && typeof capMs === "number" && Number.isFinite(capMs)) {
             for (const [client, l] of [...jsLefts]) if (l.from < from) jsLefts.delete(client);   // nobody is left to read them
             let onLeft!: (left: JsLeft) => void;
             const entry = { from, left: new Promise<JsLeft>((r) => { onLeft = r; }) };

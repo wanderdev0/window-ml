@@ -84,6 +84,7 @@ test("the model's cancel ends the cell once and reads that its calls are not und
     await flush();
     assert.equal(text, `task ${k.id}: the cell and everything it left running have stopped. Calls it had already made are not undone.`);
     assert.deepEqual([k.cancels(), k.row().status], [1, "cancelled"]);
+    assert.equal(await taskAction(k.runId, { op: "await", id: k.id }), `task ${k.id} cancelled: the cell and everything it left running have stopped. Calls it had already made are not undone.`, "asked for again, under the other prefix");
 });
 
 test("the cap counts from the cell's start and ends it with the person's limit named", async () => {

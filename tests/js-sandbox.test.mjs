@@ -238,6 +238,14 @@ test("a cell with nothing open when its script settles is not kept: keep is not 
     assert.deepEqual([r.value, r.leftCancelled, asked, c.ends], [1, undefined, 0, []]);
 });
 
+test("a cell its time bound stopped with an ml call open is not kept: keep is not asked", async () => {
+    let asked = 0, t = 0;
+    const c = wired("ml.sh.run('a'); for (;;) {}", { now: () => (t += 1), cellMs: 5000, keep: () => { asked++; return true; } });
+    const r = await c.out;
+    await turns();
+    assert.deepEqual([r.ok, r.stop, asked, c.calls.length, c.ends], [false, "time", 0, 1, []]);
+});
+
 test("with no room to be kept, what the cell left ends at its return and the outcome says so", async () => {
     const c = wired("ml.sh.run('a').then(() => console.log('ran on')); return 1", { keep: () => false });
     const r = await c.out;

@@ -465,3 +465,19 @@ test("a cell of a later service worker ends what an earlier one's left, and its 
     w.reply(done(w.posts.at(-1).id));
     await j;
 });
+
+test("a keep whose from or capMs is not a finite number keeps nothing and drops no cell; other keys change nothing", async () => {
+    const k = await keptCell("k-num", "mlw-num", { ...keepFrom(250), more: "x" });
+    const bad = [];
+    for (const v of ["300", null, undefined, Number.NaN, Infinity, [300], true]) bad.push({ capMs: 600_000, from: v }, { capMs: v, from: 300 });
+    for (const [i, keep] of bad.entries()) {
+        const j = send({ type: "JS_RUN", run: `k-num-${i}`, script: "return 1", wire: { client: `mlw-num-${i}`, keep } });
+        await tick();
+        const w = jsWorkers().at(-1);
+        w.reply(done(w.posts.at(-1).id, { kept: true }));
+        assert.equal((await j).kept, undefined, `case ${i}: nothing of it is kept`);
+        assert.equal(await send({ type: "JS_LEFT", client: `mlw-num-${i}` }), null);
+        assert.equal(k.w.terminated, false, `case ${i}: the kept cell runs on`);
+    }
+    await send({ type: "JS_CANCEL", client: "mlw-num" });
+});
