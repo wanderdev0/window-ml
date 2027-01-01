@@ -11,7 +11,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { pyFormat, drawnOrSource, tokenizePy, deepestUserLine, lineChanged } from "../src/python/py-format.ts";
 import { askSiteIn } from "../src/ask-site.ts";
-import { valueNamesIn } from "../src/ask-values.ts";
+import { askValuesIn, valueNamesIn } from "../src/ask-values.ts";
 import { tableLiterals } from "../src/python/table-literals.ts";
 
 /** Every token, in order, with all whitespace gone. Two sources with the same signature are the same code. */
@@ -162,6 +162,15 @@ test("a call after such a string keeps its place, its names and its table", () =
         assert.deepEqual(askSiteIn(src, { ...site, call: "ml.fetch" }), site, name);
         assert.deepEqual(valueNamesIn(src, site), ["address", "other"], name);
         assert.deepEqual(tableLiterals(src), [{ src: "https://example.com/a.csv", opts: {} }], name);
+    }
+});
+
+test("a call in a cell whose f-string the formatter cannot close has no place and no names", () => {
+    const call = "ml.fetch(address + 1)", at = { line: 2, col: 0, endLine: 2, endCol: call.length };
+    for (const [lit, place, names] of [["f'{a}'", at, ["address"]], ['f"{d["a,b"]}"', undefined, []]]) {
+        const src = `x = ${lit}\n${call}`;
+        assert.deepEqual(askSiteIn(src, { ...at, call: "ml.fetch" }), place);
+        assert.deepEqual(place ? valueNamesIn(src, place) : askValuesIn(src, place, [{ name: "address", text: "'a'" }]) ?? [], names);
     }
 });
 
