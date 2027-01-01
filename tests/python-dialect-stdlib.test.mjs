@@ -1,9 +1,10 @@
-// python-dialect-stdlib.test.mjs — the standard library's math, json and re flags inside the Python dialect: what runs, what asks and what a call is charged, on the real fork core.
+// python-dialect-stdlib.test.mjs — the standard library's math, json, re flags and collections inside the Python dialect: what runs, what asks and what a call is charged, on the real fork core.
 import { test, before } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
 import { STDLIB_MEMBERS, STDLIB_LEFT_OUT, JSON_MAX_DEPTH } from "../src/python/python-dialect-stdlib.ts";
+import { COLLECTION_MEMBERS, DEFAULT_FACTORIES, MORE_CONSUMERS } from "../src/python/python-dialect-collections.ts";
 import { startPackages } from "../src/python/python-env.ts";
 import { wrapUserSetup, wrapUserScript } from "../src/python/python-runtime.ts";
 import { dialectSetup } from "../src/python/python-dialect-run.ts";
@@ -175,4 +176,182 @@ test("re: every admitted flag, and flags joined, work where re takes them and ca
     const r = await cell("import re\nv = re.findall('^a', 'x\\nA', f)", ns);
     assert.equal(r.refused, "");
     assert.equal(shown(ns, r), "['A']");
+});
+
+test("docs/dev/python-sandbox.md lists exactly the names the tables admit", () => {
+    const wrap = (head, names) => `   - ${head}: ${names.map((n) => `\`${n}\``).join(", ")}.`;
+    const want = [
+        ...Object.entries(STDLIB_MEMBERS).map(([mod, names]) => wrap(`\`${mod}\``, Object.keys(names))),
+        ...Object.entries(COLLECTION_MEMBERS).map(([cls, m]) => wrap(`of ${/^[AEIOU]/.test(cls) ? "an" : "a"} \`${cls}\``, [...m.charged, ...m.fixed].map((n) => n === "[]" ? "x[k]" : n === "[]=" ? "x[k] = v" : n).sort())),
+    ].join("\n");
+    const doc = fs.readFileSync(path.resolve(import.meta.dirname, "../docs/dev/python-sandbox.md"), "utf8");
+    const has = doc.split("<!-- stdlib-members -->\n")[1]?.split("<!-- /stdlib-members -->")[0].trimEnd();
+    assert.equal(has, want);
+});
+
+// --- what the person and the model read where one asks ---
+
+/** Every call that goes through its argument, as the reason names it, with `$` for that argument. */
+const TAKES = {
+    "math.fsum()": "math.fsum($)", "math.prod()": "math.prod($)", "math.dist()": "math.dist($, [1])", "math.sumprod()": "math.sumprod($, [1])",
+    "collections.Counter()": "collections.Counter($)", "collections.deque()": "collections.deque($)", "collections.OrderedDict()": "collections.OrderedDict($)",
+    "collections.defaultdict()": "collections.defaultdict(int, $)", ".update() of a Counter": "collections.Counter().update($)", ".subtract() of a Counter": "collections.Counter().subtract($)",
+    ".extend() of a deque": "collections.deque().extend($)", ".extendleft() of a deque": "collections.deque().extendleft($)", ".update() of an OrderedDict": "collections.OrderedDict().update($)",
+};
+const KIND = "of anything but a built-in, standard-library, numpy or pandas value";
+
+test("the reason names the call and what it takes, word for word", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const head = "import collections, json, math\ndef f():\n    return 1\n";
+    for (const [name, call] of Object.entries(TAKES)) {
+        assert.equal((await cell(`${head}v = ${call.replace("$", "map(abs, [1])")}`)).refused, `not in dialect: ${name} of an iterator: wrap it in list(...) (line 4)`);
+        assert.equal((await cell(`${head}v = ${call.replace("$", "f")}`)).refused, `not in dialect: ${name} ${KIND} (line 4)`);
+    }
+    const takesNumbers = Object.entries(STDLIB_MEMBERS.math).filter(([n, [kind]]) => kind === "reads" && !TAKES[`math.${n}()`]).map(([n]) => n);
+    assert.equal(takesNumbers.length, 53);
+    for (const n of takesNumbers) assert.equal((await cell(`${head}v = math.${n}(f)`)).refused, `not in dialect: math.${n}() ${KIND} (line 4)`);
+    for (const n of ["loads", "dumps"]) assert.equal((await cell(`${head}v = json.${n}(f)`)).refused, `not in dialect: json.${n}() ${KIND} (line 4)`);
+    assert.equal((await cell(`${head}v = json.dumps([1, {'a': f}])`)).refused, `not in dialect: json.dumps() ${KIND} (line 4)`);
+    assert.equal((await cell(`${head}v = collections.defaultdict(f)`)).refused, "not in dialect: collections.defaultdict() of anything but bool, dict, float, int, list, set, str, tuple, Decimal or None (line 4)");
+    for (const m of ["True", "1.0", "'a'"]) assert.equal((await cell(`${head}v = collections.deque([1], ${m})`)).refused, "not in dialect: collections.deque() with a maxlen that is not a whole number or None (line 4)");
+    assert.equal((await cell(`${head}v = collections.deque([1], None)`)).refused, "");
+});
+
+test("a class of the cell's own, and a value of an approved cell's class or of its subclass of a built-in, ask", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const calls = [...Object.values(TAKES), "math.sqrt($)", "json.loads($)", "json.dumps($)"];
+    for (const call of calls) {
+        await asks(`import collections, json, math\nclass A(list):\n    pass\nv = ${call.replace("$", "A()")}`, "ClassDef");
+        for (const base of ["object", "list", "str", "dict", "int"]) {
+            const ns = fresh();
+            assert.ok(!(await cell(`import collections, json, math\nclass A(${base}):\n    pass\na = A()`, ns, false)).error);
+            const r = await cell(`import collections, json, math\nv = ${call.replace("$", "a")}`, ns);
+            assert.ok(r.refused.includes("a value of the class A, which the dialect does not know"), `${call} ${base}: ${r.refused}`);
+        }
+    }
+});
+
+// --- collections ------------------------------------------------------------------------------------------------------------
+
+const FROM = "from collections import Counter, defaultdict, deque, OrderedDict\n";
+/** Cells run one after the other in one namespace, each inside unless it comes as [code, false]; the last one's outcome. */
+async function after(...cells) {
+    const ns = fresh();
+    let r;
+    for (const [i, c] of cells.entries()) {
+        r = await cell(Array.isArray(c) ? c[0] : c, ns, !Array.isArray(c));
+        if (i < cells.length - 1 && !Array.isArray(c)) assert.equal(r.refused + (r.error ?? ""), "", c);
+    }
+    return { ...r, v: r.refused ? "" : shown(ns, r), ns };
+}
+
+test("collections: the listed members give what plain Python gives", T, async (t) => {
+    if (skip) return t.skip(skip);
+    for (const code of [
+        "c = Counter('aab')\nc['a'] += 1\nc['z'] = c['q']\nc.update('zz')\nc.update({'b': 2}, k=1)\nc.subtract(['a'])\nv = (c, str(c), c.most_common(), c.most_common(1), c.total(), c.get('q'), 'q' in c, len(c), list(c.keys()), list(c.values()), c.copy())",
+        "a, b = Counter('aab'), Counter('abc')\nx = a + b\nx['n'] = 1\nx += a\nv = (x, a - b, a & b, a | b, a == b, a <= b, a < a + b, -a)",
+        "v = [Counter(), Counter(a=1), Counter({'a': 2}), Counter([(1, 2), (1, 2)]), Counter(range(3)), Counter(b'aa'), Counter({1: 2}.values())]",
+        "v = Counter([[1]])", "v = Counter(5)", "c = Counter([1, 'a'])\nv = c.most_common()", "c = Counter({'a': 'x', 'b': 1})\nv = c.total()",
+        "d = defaultdict(list)\nfor i in range(4):\n    d[i % 2].append(i)\nd.setdefault(9, []).append(1)\ne = d.copy()\ne[3] = 1\nd.update({5: 6})\nv = (d, e, d.get(8), d.pop(9), list(d.items()), len(d))",
+        "d = defaultdict(int, [('a', 1)], b=2)\nd['c'] += 1\nd.popitem()\nd.clear()\nd['x']\nv = d", "d = defaultdict(None, a=1)\nv = d['q']",
+        "q = deque([1, 2, 3], maxlen=5)\nq.append(4)\nq.appendleft(0)\nq.rotate(1)\nq.extend([9])\nq.remove(9)\nq.extendleft((8,))\nq.reverse()\nq[0] = 7\nv = (q, q.maxlen, q.count(1), q.index(1), q.pop(), q.popleft(), q.copy(), q + q, len(q), list(q))",
+        "q = deque()\nq.insert(0, 1)\nq.clear()\nv = q.pop()", "v = deque([1], 2, 3)", "v = deque('abc', 2)",
+        "o = OrderedDict([('a', 1), ('b', 2)])\no.move_to_end('a')\no['c'] = 3\no.update({'d': 4}, e=5)\nv = (o, list(o.items()), o.get('a'), o.pop('b'), o.popitem(), o.setdefault('z', 1), o == o, o.copy(), list(o.keys()), list(o.values()))\no.clear()",
+        "import json\nv = json.dumps([Counter('a'), defaultdict(int, b=1), OrderedDict(c=1)])",
+    ]) await same(FROM + code);
+    for (const f of [...DEFAULT_FACTORIES, "Decimal"]) await same(`${FROM}from decimal import Decimal\nd = defaultdict(${f})\nv = (d['a'], d)`);
+});
+
+test("collections: every other public member of the four classes asks", T, async (t) => {
+    if (skip) return t.skip(skip);
+    for (const [cls, m] of Object.entries(COLLECTION_MEMBERS)) {
+        const all = [...py.runPython(`import collections\n[n for n in dir(collections.${cls}) if n[0] != "_"]`).toJs()];
+        const listed = [...m.charged, ...m.fixed].filter((n) => !n.startsWith("["));
+        assert.deepEqual(listed.filter((n) => !all.includes(n)), [], cls);
+        const out = all.filter((n) => !listed.includes(n));
+        assert.equal(out.length > 0, cls !== "deque", cls);
+        for (const n of out) await asks(`${FROM}x = ${cls}()\nv = x.${n}`, `attribute '${n}'`);
+    }
+    await asks(`${FROM}c = Counter('a')\ndel c['a']`, "__delitem__");
+});
+
+test("collections: a generator expression is handed on as a list in every spelling, or asks", T, async (t) => {
+    if (skip) return t.skip(skip);
+    let n = 0;
+    for (const [mod, names] of Object.entries(MORE_CONSUMERS)) for (const name of names) {
+        const gen = name === "OrderedDict" ? "(i, i) for i in range(1, 4)" : "i for i in range(1, 4)";
+        for (const [head, f] of [[`from ${mod} import ${name}`, name], [`import ${mod}`, `${mod}.${name}`], [`import ${mod} as m`, `m.${name}`], [`from ${mod} import ${name} as p`, "p"]]) {
+            await same(`${head}\nv = ${f}(${gen})`);
+            await asks(`${head}\ng = map(abs, [1])\nv = ${f}(g)`, `${mod}.${name}() of an iterator: wrap it in list(...)`);
+            await asks(`${head}\nv = (${f})(*(${gen}))`, "a generator expression outside consumer position");
+            n++;
+        }
+        // The module imported in an earlier cell, and a name that is no import of this cell's.
+        assert.equal((await after(`import ${mod}`, `v = ${mod}.${name}(${gen})`)).error ?? "", "");
+        assert.ok((await after(`import ${mod} as far`, `v = far.${name}(${gen})`)).refused.includes("outside consumer position"));
+    }
+    assert.equal(n, 20);
+    await same(`${FROM}v = deque((i for i in range(9)), 3)`);
+    await asks(`${FROM}v = deque([1], (i for i in range(9)))`, "a generator expression outside consumer position");
+    await asks(`${FROM}v = defaultdict(list, ((i, i) for i in range(9)))`, "a generator expression outside consumer position");
+    // A name of the cell's own that is spelled like one gets the list too.
+    assert.equal((await after("def Counter(x):\n    return type(x) is list\nv = Counter(i for i in range(3))")).v, "True");
+});
+
+test("collections: an iterator, a factory or a maxlen of another kind asks", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const its = ["map(str, [1])", "zip([1], [2])", "filter(None, [1])", "enumerate([1])", "reversed([1])"];
+    for (const it of its) {
+        for (const c of ["Counter", "deque", "OrderedDict"]) await asks(`${FROM}v = ${c}(${it})`, `collections.${c}() of an iterator: wrap it in list(...)`);
+        await asks(`${FROM}v = defaultdict(int, ${it})`, "collections.defaultdict() of an iterator: wrap it in list(...)");
+        for (const [c, m] of [["Counter", "update"], ["Counter", "subtract"], ["deque", "extend"], ["deque", "extendleft"], ["OrderedDict", "update"]])
+            await asks(`${FROM}x = ${c}()\nx.${m}(${it})`, `.${m}() of a`);
+    }
+    for (const f of ["lambda: 0", "max", "1", "Counter", "'a'"]) await asks(`${FROM}v = defaultdict(${f})`, "collections.defaultdict() of anything but");
+    for (const m of ["True", "1.0", "'a'"]) await asks(`${FROM}v = deque([1], ${m})`, "a maxlen that is not a whole number");
+});
+
+test("collections: one the cell made is its own, in a later cell too; any other is read and not written", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const make = `${FROM}x = {'c': Counter('ab'), 'd': defaultdict(int, a=1), 'q': deque([1]), 'o': OrderedDict(a=1)}`;
+    const write = "x['c'].update('b')\nx['d']['z'] += 1\nx['q'].append(2)\nx['o']['q'] = 1\nv = x";
+    const own = await after(make, write);
+    assert.equal(own.refused, "");
+    assert.equal(own.v, (await after([make, false], [write, false])).v);
+    let n = 0;
+    const held = { c: ["update('b')", "subtract('b')"], d: ["pop('a')", "popitem()", "setdefault('a', 1)", "clear()", "update({})"],
+        q: ["append(1)", "appendleft(1)", "clear()", "extend([1])", "extendleft([1])", "insert(0, 1)", "pop()", "popleft()", "remove(1)", "reverse()", "rotate(1)"],
+        o: ["clear()", "move_to_end('a')", "pop('a')", "popitem()", "setdefault('a', 1)", "update({})"] };
+    for (const [k, calls] of Object.entries(held)) for (const c of calls) {
+        // Called alone, and beside another read of the same name.
+        for (const beside of ["", `no = 0\nif no:\n    f = x['${k}'].${c.split("(")[0]}\n`, `def g():\n    return x['${k}'].${c.split("(")[0]}\n`]) {
+            const r = await after([make, false], `${beside}x['${k}'].${c}`);
+            assert.ok(r.refused.includes("a method that writes a value the cell does not own"), `${beside}${c}: ${r.refused}`);
+            assert.equal(String(py.globals.get("repr")(r.ns.get("x"))), (await after([`${make}\nv = x`, false])).v, c);
+        }
+        n++;
+    }
+    assert.equal(n, Object.values(COLLECTION_MEMBERS).reduce((a, m) => a + m.writes.length, 0));
+    assert.equal((await after([make, false], "c, q, o = x['c'], x['q'], x['o']\nv = (c['a'], c['none'], c.most_common(1), q[0], list(q), o['a'], len(x['d']), x['d'].get('a'))")).v, "(1, 0, [('a', 1)], 1, [1], 1, 1, 1)");
+    for (const k of ["a", "missing"]) assert.ok((await after([make, false], `v = x['d']['${k}']`)).refused.includes("item access on collections.defaultdict"));
+});
+
+test("collections: a refused cell leaves each as it was, a key read into a defaultdict included", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const make = `${FROM}import os\nx = {'c': Counter('ab'), 'd': defaultdict(list, a=[1]), 'q': deque([1, 2], 3), 'o': OrderedDict([('a', 1), ('b', 2)])}`;
+    const ns = fresh();
+    await cell(make, ns);
+    const was = String(py.globals.get("repr")(ns.get("x")));
+    const r = await cell("x['c'].update('b')\ny = x['d']['new']\nx['d']['a'].append(2)\nx['q'].extend([3, 4])\nx['o'].move_to_end('a')\nx['o'].pop('b')\nos.system('x')", ns);
+    assert.ok(r.refused);
+    assert.equal(String(py.globals.get("repr")(ns.get("x"))), was);
+});
+
+test("collections: a call is charged by the items it goes through", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const big = `${FROM}r = range(900000)\n`;
+    for (const c of ["v = Counter(r)", "v = [deque(r) for i in range(6)]", "v = OrderedDict([(i, i) for i in range(300000)] * 5)", "c = Counter({i: i for i in range(200000)})\nv = len(c.most_common())", "c = Counter({i: i for i in range(200000)})\nv = len(str(c))"]) await asks(big + c, "the step budget");
+    await same(`${FROM}v = len(Counter(range(100000)))`);
+    // The reason is compared, so a check that let one through fails here and does not pass on an empty text.
+    await assert.rejects(asks("v = 1", "the step budget"));
 });

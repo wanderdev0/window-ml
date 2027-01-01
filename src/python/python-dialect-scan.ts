@@ -1,5 +1,7 @@
 // python-dialect-scan.ts — charges a built-in method that reads its whole receiver or argument, by the length it reads, before it runs.
 
+import { COLLECTION_MEMBERS, COLLECTION_STEPS } from "./python-dialect-collections";
+
 /** Items (characters, list items, dict keys) one step of the budget pays for, by what the method does. Set on the strict
  *  basis, as `FILE_BYTES_PER_STEP` is: the cheapest step takes 18.1 ns, and each figure is 18.1 divided by the family's
  *  worst measured time per item, rounded down. Measured on the shipped core c582a1f3 in Node on one laptop: 4,000,000
@@ -252,8 +254,10 @@ def _ml_scans(_restricted, restricted, _kinds):
         _pay(sum(map(_items, args[1:])) // ${SCAN_ITEMS_PER_STEP.item})
     def _dict_update(func, self, args, kwargs):
         _x = _arg(args, None, 1, "")
-        if type(_x) is dict:    # update reads .keys of anything else, which asks
+        if type(_x) is dict:
             _pay(_size(_x) // ${SCAN_ITEMS_PER_STEP.copy})
+        elif type(_x) in _more:     # update reads .keys of anything else, which asks
+            _pay(_size(_x) * ${COLLECTION_STEPS.keyed})
     def _width(func, self, args, kwargs):
         # The result is as long as the width says, and never shorter than the receiver.
         _pay(max(_size(args[0]), _whole(func, _arg(args, None, 1, ""))) // ${SCAN_ITEMS_PER_STEP.width})
@@ -312,6 +316,10 @@ def _ml_scans(_restricted, restricted, _kinds):
     for _t in (str, bytes, list, tuple, dict, set, frozenset, range, int, bool):
         _checks[_t] = {_n: _methods[_t].get(_n) or _own.get(_n) or (_by(_per[_n]) if _n in _per else _both) for _n in _listed[_t.__name__]}
     _fixed = ${JSON.stringify(FIXED_METHODS)}
+    _more, _more_fixed = _ml_collections(_restricted, restricted, _pay, _sized, _index)
+    _fixed.update({_t.__name__: _names for _t, _names in _more_fixed.items()})
+    for _t, _names in _more.items():
+        _checks[_t] = {_n: _f or _checks[dict][_n] for _n, _f in _names.items()}
     for _t in (*_checks, float, complex):
         _names = {*_kinds.get(_t.__name__, ()), *_fixed[_t.__name__], *_checks.get(_t, ())}
         if _t in (bytes, range):
@@ -319,30 +327,41 @@ def _ml_scans(_restricted, restricted, _kinds):
         _kinds[_t.__name__] = sorted(_names)
         _restricted.allow_kind(_t, _kinds[_t.__name__])
     for _t, _names in _checks.items():
-        for _n, _f in _names.items():
+        for _n, _f in {} if _t in _more else _names.items():
             _restricted.allow_call(getattr(_t, _n), False, _f)
+    _written = {**restricted.MUTATORS, **{_t: ${JSON.stringify(Object.fromEntries(Object.entries(COLLECTION_MEMBERS).map(([n, m]) => [n, m.writes])))}[_t.__name__] for _t in _more}}
     _load, _frame = opcode.opmap["LOAD_ATTR"], sys._getframe
-    def _called(_names):
+    def _called(_names, _writes):
         def _rule(obj, name):
             # Whether the cell's own code is at the read a direct call makes: LOAD_ATTR in its method form.
             if name not in _names:
                 return False
             _f = _frame(1)
             _i, _b = _f.f_lasti, _f.f_code.co_code
-            return _b[_i] == _load and bool(_b[_i + 1] & 1)
+            if _b[_i] != _load or not _b[_i + 1] & 1:
+                return False
+            # A method that writes its value asks when the cell does not own the value.
+            if name in _writes:
+                if not _restricted.owned(obj):
+                    raise restricted.NotInDialect("not in dialect: a method that writes a value the cell does not own: " + repr(name) + " of " + type(obj).__name__)
+                _restricted.write_barrier(obj)
+            return True
         return _rule
     for _t, _names in _checks.items():
-        _restricted.allow_dynamic(_t, _called(frozenset(_names)))
+        _restricted.allow_dynamic(_t, _called(frozenset(_names), frozenset(_written.get(_t, ()))))
     _every = frozenset(_n for _names in _checks.values() for _n in _names)
     # The names off the lists now, and those off them for good: a library's function that reads one is called by any cell.
-    _off, _always = [frozenset()], set()
-    def _only(_names):
-        # Set the lists for one cell: a scanning method in _names is off them, every other one on.
+    _off, _always = [(frozenset(), True)], set()
+    _default = _ml_std["collections"].defaultdict
+    def _only(_names, _reads=True):
+        # Set the lists for one cell: a scanning method in _names is off them, every other one on. _reads: whether it may
+        # read a defaultdict's items.
         _names = frozenset(_names) | _always
-        if _names != _off[0]:
+        if (_names, _reads) != _off[0]:
             for _t, _scans in _checks.items():
-                _restricted.allow_kind(_t, [_n for _n in _kinds[_t.__name__] if _n not in _names or _n not in _scans])
-            _off[0] = _names
+                _restricted.allow_kind(_t, [_n for _n in _kinds[_t.__name__] if (_n not in _names or _n not in _scans)
+                                              and (_reads or _t is not _default or _n != "[]")])
+            _off[0] = _names, _reads
     def _values(_co):
         # The scanning names this code reads other than to call them directly, in it and every code it holds.
         _out, _todo = set(), [_co]

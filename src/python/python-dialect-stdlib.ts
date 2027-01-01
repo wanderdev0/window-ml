@@ -1,8 +1,9 @@
 // python-dialect-stdlib.ts — which names of Python's standard library a cell inside the Python dialect may use, by what each does, and the checks that price a call before it runs.
 
 /** What a name does, and so what its registration checks: a `constant` is read and never called; a call that `reads`
- *  its arguments returns a new value and changes nothing. */
-export type StdlibKind = "constant" | "reads";
+ *  its arguments returns a new value and changes nothing; a class that `makes` one has its members listed beside it
+ *  (python-dialect-collections.ts). */
+export type StdlibKind = "constant" | "reads" | "makes";
 
 /** What a call is charged before it runs: nothing beyond its own steps (`fixed`), by the length it reads (`length`), or by
  *  the size of what it makes (`made`). */
@@ -25,6 +26,7 @@ export const STDLIB_MEMBERS: Record<string, Record<string, StdlibMember>> = {
         ...all("dist fsum hypot", "reads", "length"),
         ...all("comb factorial gcd isqrt lcm perm prod sumprod", "reads", "made"),
     },
+    collections: all("Counter OrderedDict defaultdict deque", "makes", "length"),
     json: { loads: ["reads", "length"], dumps: ["reads", "made"] },
     re: all("A ASCII DOTALL I IGNORECASE M MULTILINE NOFLAG S U UNICODE VERBOSE X", "constant", "fixed"),
 };
@@ -32,6 +34,11 @@ export const STDLIB_MEMBERS: Record<string, Record<string, StdlibMember>> = {
 /** The public names of the same modules that ask, each with why. */
 export const STDLIB_LEFT_OUT: Record<string, Record<string, string>> = {
     math: {},
+    collections: {
+        ChainMap: "written in Python, no recorded cell uses it", UserDict: "written in Python, no recorded cell uses it",
+        UserList: "written in Python, no recorded cell uses it", UserString: "written in Python, no recorded cell uses it",
+        namedtuple: "it builds a class", abc: "another module", heapq: "another module",
+    },
     json: {
         load: "it reads a file object", dump: "it writes a file object", JSONEncoder: "it takes hooks and keeps them for later",
         JSONDecoder: "it takes hooks and keeps them for later", JSONDecodeError: "no recorded cell uses it", detect_encoding: "no recorded cell uses it",
@@ -107,7 +114,7 @@ def _ml_members(_restricted, restricted, _admitted):
     def _known(_what, _x):
         # Nothing of an object of a class the dialect does not know as data is read, and the call would run it.
         if id(type(_x)) not in _data:
-            _no(_what + " is handed a value of another kind")
+            _no(_what + " of anything but a built-in, standard-library, numpy or pandas value")
     def _no_keywords(_what, _kw, _names=()):
         for _n in _kw or ():
             if type(_n) is not str or _n not in _names:
@@ -141,6 +148,7 @@ def _ml_members(_restricted, restricted, _admitted):
     _whole_ids, _number_ids = set(map(id, _whole)), set(map(id, (*_plain, *_np_numbers)))
     _iterators = set(map(id, (map, zip, filter, enumerate, reversed, type(_x for _x in ()), type(reversed([])),
                               *(type(iter(_x)) for _x in ([], (), {}, {}.values(), {}.items(), set(), "", b"", range(1), range(1 << 99))))))
+    restricted._ml_iterators = _iterators
     _not_numbers = set(map(id, (*_text, *_holders)))
     def _numbers(_what, _x):
         # The items of an argument the call goes through, charged and checked, or None for numpy's and pandas' own.
@@ -150,7 +158,7 @@ def _ml_members(_restricted, restricted, _admitted):
             if _t is not range:
                 for _k in _kinds_in(_x) - _number_ids:
                     if _k not in _data:
-                        _no(_what + " is handed a value of another kind")
+                        _no(_what + " of anything but a built-in, standard-library, numpy or pandas value")
                     if _k in _not_numbers:
                         _no(_what + " of anything but numbers")
             return _x
@@ -299,7 +307,7 @@ def _ml_members(_restricted, restricted, _admitted):
                                   else max(map(int.bit_length, _vs)) // 3)
             for _k in _ids - _written:
                 if _k not in _data:
-                    _no("json.dumps() is handed a value of another kind")
+                    _no("json.dumps() of anything but a built-in, standard-library, numpy or pandas value")
                 if issubclass(_data[_k], str):
                     _n += sum(str.__len__(_v) * 12 for _v in _vs if id(type(_v)) == _k)
             return _n
@@ -373,6 +381,7 @@ def _ml_members(_restricted, restricted, _admitted):
         _all = sorted(set(_admitted.get(_mod, [])) | {_n for _n, _ in _names})
         _restricted.allow_module(_mod, _all)
         _admitted[_mod] = _all
+    _ml_consumers(restricted)
     # A flag is an enum member, whose | & ^ ~ and text are written in Python.
     _restricted.allow_kind(re.RegexFlag, ["__^"])
     return ""

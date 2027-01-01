@@ -435,6 +435,7 @@ def _ml_names_check(restricted, _refused):
                 return "a function made into a " + _t.__name__
             if issubclass(_t, dict):
                 if issubclass(_t, collections.defaultdict):
+                    restricted._ml_defaults.append(_x)
                     _stack.append(collections.defaultdict.default_factory.__get__(_x))
                 _stack.extend(dict.keys(_x)); _stack.extend(dict.values(_x))
             elif issubclass(_t, (list, tuple, set, frozenset, collections.deque)):
@@ -535,6 +536,7 @@ def _ml_names_check(restricted, _refused):
         except (SyntaxError, ValueError, RecursionError, restricted.NotInDialect):
             return None
         _scans.clear()
+        restricted._ml_defaults.clear()
         _scans.update(restricted._ml_scan_values(_co))
         _ln = _sort_value(_co)
         if _ln:
@@ -550,7 +552,7 @@ def _ml_names_check(restricted, _refused):
                     # What the value itself is says so after a comma; anything it holds is named as held.
                     _is = _why[_n] if _why[_n].startswith(", ") else ", which holds " + _why[_n]
                     return "not in dialect: the name " + _n + _is + " (line " + str(_pos[0]) + ")"
-        restricted._ml_scan_only(_scans)
+        restricted._ml_scan_only(_scans, restricted._ml_defaults_owned())
         return None
     return _check
 `;

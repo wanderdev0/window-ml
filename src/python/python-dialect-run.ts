@@ -3,6 +3,7 @@
 import { CALLERS_SETUP } from "./python-dialect-callers";
 import { SCANS_SETUP } from "./python-dialect-scan";
 import { MEMBERS_SETUP } from "./python-dialect-stdlib";
+import { COLLECTIONS_SETUP } from "./python-dialect-collections";
 
 /**
  * The cell INSIDE the read-only dialect (docs/spec/PYTHON_DIALECT.md, "Membership replaces `mode`"): checked and run by
@@ -96,7 +97,9 @@ def _ml_not_inert(_roots, _cap=2000000):
             elif id(_ty) in _map:
                 _stack.extend(_x.keys()); _stack.extend(_x.values())
             elif _ty is _co.defaultdict:
-                _stack.append(_x.default_factory); _stack.extend(_x.keys()); _stack.extend(_x.values())
+                if id(_x.default_factory) not in _rs._ml_factories:
+                    _stack.append(_x.default_factory)
+                _stack.extend(_x.keys()); _stack.extend(_x.values())
             elif _ty is _t.FunctionType and _ml_restricted_code(_x.__code__):
                 # The cell's own function: the fork enters its code only inside a run (#895), so it crosses back. What it
                 # carries is walked like any other value: a default, a keyword default, a closed-over cell.
@@ -208,7 +211,9 @@ def _ml_inside_run(_src, _g):
     # before that is put back by the next cell's wrapper.
     _cwd, _environ = _os.getcwd(), dict(_os.environ)
     _slot.put_back = (_cwd, _environ)
+    _defaults = _rs._ml_defaults_kept()
     def _put_back():
+        _rs._ml_defaults_back(_defaults)
         try:
             _os.chdir(_cwd)
         except OSError:
@@ -460,7 +465,7 @@ eval(compile(${JSON.stringify(value)}, "<dialect>", "eval"), _ml_own)
  * leaves every cell outside (it asks).
  * @param files the dialect's data files by name (whitelist.json, manifest-*.json)
  */
-export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}${SCANS_SETUP}${MEMBERS_SETUP}
+export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}${SCANS_SETUP}${MEMBERS_SETUP}${COLLECTIONS_SETUP}
 def _ml_dialect_setup(_files):
     import importlib.util, json, os
     if importlib.util.find_spec("_restricted") is None or importlib.util.find_spec("restricted") is None:
