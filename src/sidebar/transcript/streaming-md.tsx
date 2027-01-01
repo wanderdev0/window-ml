@@ -17,7 +17,8 @@ import { fileOpt } from "./file-links";
 import { cssDurationMs } from "../use-close";
 import { closeStreaming } from "./stream-close";
 import { splitAnswer } from "../../pointers/answer-tokens";
-import { escapeHtml } from "../format";
+import { escapeHtml, placeholderBase } from "../format";
+import { useDrawnWithHistory } from "./history-paint";
 
 /** The elements that draw a box of their own around the words in them, which fade with their first word (`b-in`). */
 const BOXES = "pre, code, blockquote, table";
@@ -92,13 +93,14 @@ export function fadeWords(root: Element, starts: number[], now: number, fadeMs: 
  *  Markdown is closed first, and a citation is set aside only if `src` as it stands draws it too: never one the settled reply shows as text. */
 export function setAsideTokens(src: string, isAlias?: (name: string) => boolean, live = false): { md: string; restore: (html: string) => string } {
     const kept: string[] = [];
+    const base = placeholderBase(src);
     const text = splitAnswer(live ? closeStreaming(src) : src, isAlias, live ? src : undefined).map((seg) => {
         if (seg.kind === "prose") return seg.text;
         const label = escapeHtml(seg.label || (seg.bare ? `@view:${seg.view}` : `@tool:${seg.id}`));
         kept.push(`<span class="${seg.embed ? "tok-streaming" : "tok-streaming-link"}">${label}</span>`);
-        return `@@TOK${kept.length - 1}@@`;
+        return `@@TOK${base + kept.length - 1}@@`;
     }).join("");
-    const restore = (html: string): string => html.replace(/@@TOK(\d+)@@/g, (_, i: string) => kept[+i]);
+    const restore = (html: string): string => html.replace(/@@TOK(\d+)@@/g, (m, i: string) => kept[+i - base] ?? m);
     return { md: text, restore };
 }
 
@@ -125,6 +127,9 @@ export function StreamingMd({ content, live, msg }: { content: string; live: boo
     const ref = useRef<HTMLDivElement>(null);
     // state: ui (which word of THIS bubble appeared when; dies with the bubble, and a redraw then shows it at once)
     const starts = useRef<number[]>([]);
+    // What had streamed before the chat was opened was not watched arriving: it stands, and only what comes next fades in.
+    const drawn = useDrawnWithHistory(true);
+    const painted = useRef(false);
     const { md, restore } = setAsideTokens(content, undefined, live);
     const html = restore(markdown(md, { math: true, addr: linkTipFor, msg: msgOpt(msg), file: fileOpt(msg) }));
     useLayoutEffect(() => {
@@ -132,7 +137,8 @@ export function StreamingMd({ content, live, msg }: { content: string; live: boo
         if (!el) return;
         el.innerHTML = html;
         const ms = cssDurationMs(el, "--word-fade-ms");
-        if (ms) fadeWords(el, starts.current, performance.now(), ms, live);
+        if (ms) fadeWords(el, starts.current, performance.now(), ms, live && !(drawn && !painted.current));
+        painted.current = true;
     }, [html, live]);
     // `md-live`: a ```mermaid fence that closes in here closes in front of the reader, so it is drawn with its states
     // (mermaid-client.ts); anywhere else it simply appears drawn.

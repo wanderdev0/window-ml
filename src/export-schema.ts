@@ -41,6 +41,7 @@ import type { PersistGrant, ReusedGrant, ShCallSpan, ShPolicyRefusal } from "./c
 import type { RenderDescriptor, ToolFeedback } from "./contract/contract-render";
 import type { SubcallUsage, DebugAgentConfig, DebugSessionConfig, DebugPageTools, StepAsk, AskWhy, UsedName } from "./contract/contract-debug";
 import type { CellFacts } from "./agent/cell-facts";
+import type { StepNames } from "./session/step-names";
 import type { StepEdits } from "./session/step-edits";
 import type { PromptDisplay } from "./contract/contract-run";
 
@@ -325,6 +326,11 @@ export interface ExportMessage {
      *  messages with {@link ExportSession.steps} in the order they happened. Agent
      *  runs only. */
     atStep?: number;
+    /** Assistant only, agent runs: each tool NAME `text` cites as `@tool:<name>`, once, with the `@tool:` id of the call
+     *  it means: that tool's last call at or before {@link atStep}. `token` is null when there was no such call. A
+     *  citation by id is not listed, as it names its call itself. Absent when no name is cited, and in an export
+     *  written before this field: such an export does not say, which is not the same as a null. */
+    cites?: { name: string; token: string | null }[];
     /** Attached images, as data URLs. On a message with `task`, the picture the model was given with a background task's
      *  result: a raster data URL. */
     images?: string[];
@@ -337,6 +343,9 @@ export interface ExportMessage {
     /** User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run
      *  inbox carried to the model. No person typed it. */
     task?: string;
+    /** On a message with `task`: the model was given a picture with this result that `images` does not hold, because it
+     *  is not a picture format a transcript draws ("type") or is too large ("size"). */
+    imageRefused?: "type" | "size";
     /** User role only: this message is a line the worker said to the model (`agent-notice-say`), and which: "files" for
      *  files the run was writing that were discarded unsaved; a reader may meet a source it does not know. No person typed it. */
     notice?: string;
@@ -444,8 +453,10 @@ export interface ExportStep {
      *  `view` is the id minted from the run's hash, the step's seq, `n`, the template and the handle. Absent when the step
      *  compiled none, and in exports of steps stored before it was recorded (2026-12-19). `name` is the name the compile
      *  was given, cleaned to a-z, 0-9, `_` and `-`, which an embed may write in place of the id; the id is not minted from
-     *  it. Absent without one, and in steps stored before names existed (2026-12-22). */
-    views?: { view: string; template: string; handle: string; n: number; name?: string }[];
+     *  it. Absent without one, and in steps stored before names existed (2026-12-22). `arrived` is when the record reached
+     *  the step (epoch ms), only on a view a detached call compiled: it came when the call's task ended (2026-12-27).
+     *  Volatile. */
+    views?: { view: string; template: string; handle: string; n: number; name?: string; arrived?: number }[];
     /** Output the tool streamed as it worked, when it streamed. */
     streamOutput?: string;
     /** `[offsetInStreamOutput, epochMs]` per line, stamped by whatever produced the
@@ -489,6 +500,10 @@ export interface ExportStep {
      *  the step meter, the functions it called. Never model-facing. Absent means unknown, never inside nor outside
      *  (docs/spec/CELL_FACTS.md). */
     cell?: CellFacts;
+    /** Which names a python_exec cell set or removed, by object identity: `set` and `gone` are names of its source, `ns`
+     *  which kept namespace it ran in, `order` its place among the cells started there. Approved code can falsify it.
+     *  Never model-facing. Absent means unknown (docs/spec/CELL_FACTS.md, "The names a cell set"). */
+    names?: StepNames;
 
     /** A COUNT of matched DOM elements. Never the nodes: they cannot cross the bus. */
     elements?: number;
@@ -708,7 +723,9 @@ export const VOLATILE_FIELDS: readonly string[] = [
     "session.steps[].at",
     "session.steps[].durationMs",
     "session.steps[].streamMarks",
+    "session.steps[].names.ns",
     "session.steps[].token",
+    "session.steps[].views[].arrived",
     "session.steps[].usage.genMs",
     "session.steps[].usage.evalMs",
     "session.steps[].usage.loadMs",

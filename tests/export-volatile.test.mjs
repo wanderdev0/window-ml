@@ -51,9 +51,9 @@ const usage = (p, c, ms) => ({ promptTokens: p, completionTokens: c, totalTokens
 /**
  * The same agent run, twice. Everything that legitimately moves between two runs of one task moves here:
  * the session hash, every timestamp, the minted pointer id (and its copies in the answer and in the
- * `dereference` argument), the per-call latencies, and how long the tool took.
+ * `dereference` argument), the per-call latencies, how long the tool took, and the id of the Python namespace.
  */
-const run = ({ hash, t0, token, ms }) => ({
+const run = ({ hash, t0, token, ms, ns }) => ({
     hash, kind: "agent", model: "gemma4:31b", tag: "session",
     createdTs: t0, lastTs: t0 + 9000, status: "ok", config: {}, turns: [],
     task: "total the amount column", maxSteps: 20,
@@ -62,7 +62,9 @@ const run = ({ hash, t0, token, ms }) => ({
         { step: 1, seq: 1, ts: t0 + 1000, thought: "read the table", usage: usage(100, 20, ms) },
         { step: 1, seq: 2, ts: t0 + 2000, toolMs: ms, tool: "python_exec",
           arguments: { code: "df.sum()" }, result: `1840.55\n@tool:${token}`, token,
-          streamOutput: "loading\n1840.55\n", streamMarks: [[0, t0 + 1500], [8, t0 + 1900]] },
+          names: { ns, order: 0, set: ["df"], gone: [] },
+          streamOutput: "loading\n1840.55\n", streamMarks: [[0, t0 + 1500], [8, t0 + 1900]],
+          views: [{ view: "@view:1234567", template: "({ data }) => <Text>{data}</Text>", handle: `@tool:${token}`, n: 0, arrived: t0 + 2800 }] },
         { step: 2, seq: 3, ts: t0 + 3000, tool: "dereference",
           arguments: { ref: `@tool:${token}` }, result: "1840.55" },
     ],
@@ -71,8 +73,8 @@ const run = ({ hash, t0, token, ms }) => ({
     notes: [{ text: "Not saved: 1 event of this session could not be written to disk (full).", ts: t0 + 2500, atStep: 1 }],
 });
 
-const A = { hash: "abc12345", t0: 1_700_000_000_000, token: "a39f599", ms: 41 };
-const B = { hash: "ff00dd11", t0: 1_800_000_000_000, token: "b7c1e02", ms: 260 };
+const A = { hash: "abc12345", t0: 1_700_000_000_000, token: "a39f599", ms: 41, ns: "0b0f6c1e-6a52-4c7e-9d0a-1f2e3d4c5b6a" };
+const B = { hash: "ff00dd11", t0: 1_800_000_000_000, token: "b7c1e02", ms: 260, ns: "7d9a2b34-18ce-4f60-8b17-c0d1e2f3a4b5" };
 
 test("two runs differing ONLY in volatile ways canonicalize to the same document", () => {
     const a = canonical(sessionToJson(run(A)), A.hash);

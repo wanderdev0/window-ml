@@ -75,13 +75,6 @@ def _ml_timestamps(_restricted, restricted, _admitted):
               np.datetime64, np.timedelta64, type(pd.NaT))
     _dt_zone = datetime.datetime.__dict__["tzinfo"].__get__
     _iso = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}([ T][0-9]{2}(:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)?)?")
-    _zone_text = re.compile(r"(?:UTC|utc|GMT|(?:UTC)?[+-][0-9]{2}:?[0-9]{2})|(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Brazil|Canada|Chile|Etc|Europe|Indian|Mexico|Pacific|US)(?:/[A-Za-z][A-Za-z0-9_+-]*){1,2}", re.ASCII)
-    def _named_zone(_x):
-        # The dialect's one zone rule (restricted._ml_zone); this stands in for it where the setup has not defined it.
-        _rule = getattr(restricted, "_ml_zone", None)
-        if _rule is not None:
-            return _rule(_x)
-        return type(_x) is str and len(_x) <= ${DIALECT_TIME_TEXT_MAX} and _zone_text.fullmatch(_x) is not None
     _units = frozenset(("W", "D", "d", "h", "m", "min", "s", "ms", "us", "ns"))
     def _no(_what):
         raise restricted.NotInDialect("not in dialect: " + _what)
@@ -96,7 +89,7 @@ def _ml_timestamps(_restricted, restricted, _admitted):
         return type(_x) is str and len(_x) <= _most
     def _zone(_x):
         # A zone text the dialect's zone rule reads, None, or an exact stock zone object.
-        return _x is None or any(type(_x) is _z for _z in _zones) or _named_zone(_x)
+        return _x is None or any(type(_x) is _z for _z in _zones) or restricted._ml_zone(_x)
     _rules = {
         "int": lambda _x: type(_x) is int,
         "bool": lambda _x: type(_x) is bool,

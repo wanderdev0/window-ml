@@ -22,7 +22,7 @@ import { toolToken } from "../util";
 import { defineState } from "../state-registry";
 import { binaryKind } from "./body-read";
 import { noteShCall } from "./sh-calls";
-import { judgeCall, type PolicyJudgement, askWhyOf, askedByPolicy, revealsAskWhy, saidLabel, BROKEN_POLICY_CAUSE, UNDESCRIBED_CAUSE } from "./sw-policies";
+import { judgeCall, judgedNow, type PolicyJudgement, askWhyOf, askedByPolicy, revealsAskWhy, saidLabel, BROKEN_POLICY_CAUSE, UNDESCRIBED_CAUSE } from "./sw-policies";
 import { getConfig } from "./sw-llm";
 import { parseShPut, putFacts, putRefusalText, putTooLargeText, type PutFacts } from "../shell/sh-put";
 import { readStoredBytes, storeText } from "./sw-values";
@@ -196,18 +196,19 @@ const refusedByStep = new Map<string, { calls: ShPolicyRefusal[]; more: number }
  * @param ctx the step
  * @param call which call it was
  * @param argv what was judged, for the step's line
- * @param by the policy
+ * @param j the judgement: the policy, and the instant when one read the time
  * @param ask the ask that had allowed the call before; always listed, or that ask would read as a call that ran
  */
-function noteRefusal(ctx: Pick<ShCallContext, "runId" | "seq">, call: ShPolicyRefusal["call"], argv: string[], by: PolicyJudgement["by"], ask?: string): void {
+function noteRefusal(ctx: Pick<ShCallContext, "runId" | "seq">, call: ShPolicyRefusal["call"], argv: string[], j: Pick<PolicyJudgement, "by" | "now">, ask?: string): void {
+    const by = j.by;
     // A deny always comes from a policy; one that named none would still leave its sign.
     const p = typeof by === "object" ? by : { id: "?", label: "?", scope: "global" };
     const label = saidLabel(p.label);
-    recordRunLog(ctx.runId, { subsystem: "policy", kind: "deny", detail: { policy: p.id, label, scope: p.scope, tool: call } });
+    recordRunLog(ctx.runId, { subsystem: "policy", kind: "deny", detail: { policy: p.id, label, scope: p.scope, ...judgedNow(j), tool: call } });
     const k = `${ctx.runId}:${ctx.seq}`;
     const now = refusedByStep.get(k) ?? { calls: [], more: 0 };
     if (ask === undefined && now.calls.filter((c) => c.ask === undefined).length >= SH_REFUSED_PER_STEP) now.more++;
-    else now.calls.push({ call, argv, policy: label, ...(typeof by === "object" ? { id: by.id, scope: by.scope } : {}), at: Date.now(), ...(ask !== undefined ? { ask } : {}) });
+    else now.calls.push({ call, argv, policy: label, ...(typeof by === "object" ? { id: by.id, scope: by.scope } : {}), at: Date.now(), ...judgedNow(j), ...(ask !== undefined ? { ask } : {}) });
     refusedByStep.set(k, now);
     if (refusedByStep.size > SPAN_STEPS_MAX) refusedByStep.delete(refusedByStep.keys().next().value!);
 }
@@ -486,7 +487,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
             const spawn = () => spawnBound(h, ctx.runId, { ...plan.spawn, owner: ownerOf(ctx), ...(credential ? { credential } : {}) });
             let facts = await spawn();
             let f: ShFacts;
-            let verdict: { by: string; policy?: string; waitedMs?: number; askId?: string };
+            let verdict: { by: string; policy?: string; now?: string; waitedMs?: number; askId?: string };
             let done;
             let asked: HostEnvelope | undefined;
             for (let attempt = 0; ; attempt++) {
@@ -517,7 +518,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                 verdict = v;
                 // Judged again where the process starts: a policy saved while the card waited still holds.
                 const again = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
-                if (again.decision === "deny") { await discard(); noteRefusal(ctx, "ml.sh", [...f.argv], again.by, verdict.askId); return refuse("Denied", policyRefusal("ml.sh", again.by)); }
+                if (again.decision === "deny") { await discard(); noteRefusal(ctx, "ml.sh", [...f.argv], again, verdict.askId); return refuse("Denied", policyRefusal("ml.sh", again.by)); }
                 if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh: the run was cancelled"); }
                 // Its task ended or was cancelled while the call was judged: nothing starts.
                 if (taskOver(ctx)) { await discard(); return refuse("Denied", taskEndedRefusal("ml.sh")); }
@@ -585,7 +586,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
             // A call no one was asked about is drawn under its step from this, in the card's words: what ran without
             // asking is never only in the run log.
             const unasked: ShUnasked | undefined = verdict.by === "person" || verdict.askId !== undefined ? undefined
-                : { by: verdict.policy !== undefined ? "policy" : "default", ...(verdict.policy !== undefined ? { policy: verdict.policy } : {}),
+                : { by: verdict.policy !== undefined ? "policy" : "default", ...(verdict.policy !== undefined ? { policy: verdict.policy } : {}), ...judgedNow(verdict),
                     argv: [...f.argv], ...(f.tilde.length ? { tilde: f.tilde } : {}), ...(f.hiddenSecrets.length ? { hiddenSecrets: f.hiddenSecrets } : {}), ...(f.files.length ? { files: f.files } : {}), outcome: shOutcome(result) as unknown as Record<string, unknown> };
             spansByStep.set(k, [...(spansByStep.get(k) ?? []), shSpanOf(f.argv[0] ?? "", result, unasked)]);
             if (spansByStep.size > SPAN_STEPS_MAX) spansByStep.delete(spansByStep.keys().next().value!);
@@ -620,14 +621,14 @@ const refusalText = (call: keyof typeof NOT_DONE, o: AskOutcome): string =>
  * @param ctx the step
  * @param f the call's facts
  */
-export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: string; policy?: string; waitedMs?: number; askId?: string } | { refused: string }> {
+export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: string; policy?: string; now?: string; waitedMs?: number; askId?: string } | { refused: string }> {
     noteShCall(ctx.runId, asPolicyFacts(f));
     const j = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
-    if (j.decision === "deny") { noteRefusal(ctx, "ml.sh", [...f.argv], j.by); return { refused: policyRefusal("ml.sh", j.by) }; }
+    if (j.decision === "deny") { noteRefusal(ctx, "ml.sh", [...f.argv], j); return { refused: policyRefusal("ml.sh", j.by) }; }
     if (j.decision === "allow") {
-        if (j.by === "builtin") return { by: "builtin" };
+        if (j.by === "builtin") return { by: "builtin", ...judgedNow(j) };
         const policy = saidLabel((j.by as { label?: string } | undefined)?.label ?? "?");
-        return { by: `policy "${policy}"`, policy };
+        return { by: `policy "${policy}"`, policy, ...judgedNow(j) };
     }
     // No policy answers, an `ask` policy matched (it beats an allow and the built-in default), or the store is not loaded
     // yet: the person does, on a card inside the running step. The card offers no "remember" (an ask's card never does).
@@ -969,7 +970,7 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
             if (v.askId) await noteAskOutcome(ctx.runId, ctx.seq, v.askId, { put: { path: done.rel, size: done.size, sha256: done.sha256 } });
             if (v.by !== "person" && v.askId === undefined) {
                 const k = `${ctx.runId}:${ctx.seq}`;
-                const unasked: ShUnasked = { by: v.policy !== undefined ? "policy" : "default", ...(v.policy !== undefined ? { policy: v.policy } : {}),
+                const unasked: ShUnasked = { by: v.policy !== undefined ? "policy" : "default", ...(v.policy !== undefined ? { policy: v.policy } : {}), ...judgedNow(v),
                     argv: ["ml.sh.put", req.ref, done.rel], outcome: { put: { path: done.rel, size: done.size, sha256: done.sha256 } } };
                 spansByStep.set(k, [...(spansByStep.get(k) ?? []), shSpanOf("ml.sh.put", { durationMs: Date.now() - startedMs }, unasked)]);
                 if (spansByStep.size > SPAN_STEPS_MAX) spansByStep.delete(spansByStep.keys().next().value!);
@@ -986,22 +987,22 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
  * @param f the put's facts
  * @param ref the file's reference by the id the run's shelf holds it under, for the line a refusal leaves
  */
-export async function decidePut(ctx: ShCallContext, f: PutFacts, ref: string): Promise<{ by: string; policy?: string; askId?: string } | { refused: string }> {
+export async function decidePut(ctx: ShCallContext, f: PutFacts, ref: string): Promise<{ by: string; policy?: string; now?: string; askId?: string } | { refused: string }> {
     const c = f as unknown as Record<string, unknown> & { effects: EffectsData };
     noteShCall(ctx.runId, c);
     const j = judgeCall(ctx.runId, "sh", c, f.placement);
     const line = ["ml.sh.put", ref, f.put.rel];
-    if (j.decision === "deny") { noteRefusal(ctx, "ml.sh.put", line, j.by); return { refused: policyRefusal("ml.sh.put", j.by) }; }
+    if (j.decision === "deny") { noteRefusal(ctx, "ml.sh.put", line, j); return { refused: policyRefusal("ml.sh.put", j.by) }; }
     if (j.decision === "allow" && !f.put.exists) {
-        if (j.by === "builtin") return { by: "builtin" };
+        if (j.by === "builtin") return { by: "builtin", ...judgedNow(j) };
         const policy = saidLabel((j.by as { label?: string } | undefined)?.label ?? "?");
-        return { by: `policy "${policy}"`, policy };
+        return { by: `policy "${policy}"`, policy, ...judgedNow(j) };
     }
     const why = askWhyOf(j);
     const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "put", consumer: "sh", facts: c, placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
     if (!o.allowed) return { refused: refusalText("ml.sh.put", o) };
     // Judged again: a deny saved while the card waited still holds.
     const again = judgeCall(ctx.runId, "sh", c, f.placement);
-    if (again.decision === "deny") { noteRefusal(ctx, "ml.sh.put", line, again.by, o.askId); return { refused: policyRefusal("ml.sh.put", again.by) }; }
+    if (again.decision === "deny") { noteRefusal(ctx, "ml.sh.put", line, again, o.askId); return { refused: policyRefusal("ml.sh.put", again.by) }; }
     return { by: o.answeredBy ?? "person", ...(o.askId ? { askId: o.askId } : {}) };
 }

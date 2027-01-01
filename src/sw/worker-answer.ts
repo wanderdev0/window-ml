@@ -12,6 +12,7 @@ import { AnswerSet, answerCall, answerShape, replayAnswerOps, type AnswerArgs, t
 import { defineState } from "../state-registry";
 import type { RawCut } from "../dom/dom";
 import { cutSnapshot } from "./sw-scrub";
+import type { StopCheck } from "./sw-call-dispatch";
 
 /** A run's set in memory; the stored copy is what survives an eviction. */
 const sets = new Map<string, AnswerSet>();   // see the defineState below
@@ -118,10 +119,12 @@ export async function answerShapeFor(runId: string): Promise<AnswerShapeItem[]> 
 
 /**
  * Replay what a page-side script reported it changed. The report is the page's, so it is checked (answer-set.ts).
- * @returns the reason it was refused, or undefined when it was applied
+ * @param stopped whether the call that reports it was stopped: a call that was stopped writes nothing after its stop
+ * @returns the reason it was refused, or undefined when it was applied or its call was stopped
  */
-export async function applyAnswerOps(runId: string, ops: unknown): Promise<string | undefined> {
+export async function applyAnswerOps(runId: string, ops: unknown, stopped?: StopCheck): Promise<string | undefined> {
     const set = await answerFor(runId);
+    if (stopped?.()) return undefined;
     const r = replayAnswerOps(set, ops);
     if ("refused" in r) return r.refused;
     if (r.applied) await save(runId, set);

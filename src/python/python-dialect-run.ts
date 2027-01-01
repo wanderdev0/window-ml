@@ -224,8 +224,15 @@ def _ml_inside_run(_src, _g):
             del _os.environ[_k]
         _os.environ.update(_environ)
         _slot.put_back = None
+    # The collector does not run during an inside cell: off for the run, then as it was. Its functions are those of the
+    # setup, and the record in the slot (CTX_HEAL) switches it on again when a Stop cuts the put-back short.
+    _gc = _rs._ml_std["gc"]
+    _collects = _gc.isenabled()
+    _slot.collects = _collects
     try:
         try:
+            if _collects:
+                _gc.disable()
             _v = _rs.run_cell(_ml_trailing_return(_src), _ns, frozenset(${JSON.stringify(nodes)}))
         finally:
             for _s, _on in _flags.items():
@@ -233,6 +240,9 @@ def _ml_inside_run(_src, _g):
             for _s, _on in _traps.items():
                 _ctx_traps[_s] = _on
             _slot.saved = None
+            if _collects:
+                _gc.enable()
+            _slot.collects = False
     except (_r.NotInDialect, SystemError) as _e:
         # SystemError: the undo log did not replay cleanly, so nothing about the run is trusted.
         _msg = str(_e) or type(_e).__name__
@@ -290,6 +300,7 @@ def _ml_inside_run(_src, _g):
  * put back stays); a directory that is gone is skipped and the environment still put back.
  * Before that it puts the dunder functions of python-dialect-timestamp.ts on the two pandas classes for an inside cell,
  * and the classes' own back for any other, so a cell outside the dialect pays nothing for them.
+ * Between the two records it switches the collector on again when an inside run left it off (`collects`).
  */
 export const CTX_HEAL = /* python */ `
 def _ml_ctx_heal(_inside):
@@ -321,6 +332,11 @@ def _ml_ctx_heal(_inside):
             except Exception:
                 pass
         _slot.put_back = None
+    if type(_slot) is _module and vars(_slot).get("collects") is True:
+        _rs = _sys.modules.get("restricted")
+        if type(_rs) is _module and "_ml_std" in vars(_rs):
+            vars(_rs)["_ml_std"]["gc"].enable()
+        _slot.collects = False
     _saved = vars(_slot).get("saved") if type(_slot) is _module else False
     if _saved is None:
         return
@@ -482,6 +498,7 @@ def _ml_dialect_setup(_files):
             or _ml_lifted_reads(_restricted, restricted, _done["kinds"], json.loads(_files["manifest-pandas.json"]))
             or _ml_buffer_args(_restricted, restricted)
             or _ml_out_args(_restricted, restricted)
+            or _ml_zone_functions(_restricted, restricted, _done["modules"].get("pandas", []))
             or _ml_read_csv_inside(_restricted, restricted, _done)
             or _ml_timestamps(_restricted, restricted, _done["modules"])
             or _ml_os_reads(_restricted, restricted, _done["modules"])
@@ -636,8 +653,10 @@ def _ml_read_csv_inside(_restricted, restricted, _done):
         raise restricted.NotInDialect("not in dialect: pd.read_csv " + _why)
     def _charge(_n):
         _restricted.charge(max(1, math.ceil(_n / _per)))
+    _zones = restricted._ml_zone_args("pd.read_csv", [], False)
     def _check(func, self, args, kwargs):
         _k = dict(kwargs or {})
+        _zones((), _k)
         if "filepath_or_buffer" in _k:
             if args:
                 _no("with its source given twice")

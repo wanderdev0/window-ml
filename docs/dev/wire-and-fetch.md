@@ -234,6 +234,10 @@ or `cleanup` option anymore; the reply `content` is stored verbatim.
 
 ## The current page and local files
 
+- **`credentials` has one reading, `src/fetch-credentials.ts`.** `true` and `"include"` send the person's cookies;
+  `false`, `"omit"`, `null` and absent do not; any other value is refused before a card or a request. Every place that
+  reads the option (the gates, the card, the grant, the fetch, the survey) calls it, so what a card says is what the
+  fetch does. A place that takes only a yes or no reads a refused value as yes, the stricter side.
 - **The page you are ON is free in every fetch mode; a local file is never read** (`isCurrentPage`, dom.ts). A run with no tab
   is on no page: the page it was on frees nothing (TABLESS_RUN.md, "A run with no tab is on no page").
   - Every `fetch_url` mode aimed at the current page (fragment ignored, query not) auto-approves, AS-YOU

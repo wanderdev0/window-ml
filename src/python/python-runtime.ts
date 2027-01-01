@@ -865,7 +865,7 @@ export function cellParts(code: string, { hardened, keep, nodes, harness }: Cell
  * @returns what the cell's tasks printed while being spent, the refusal to append to the cell's error ("" if none), and
  *   the script's own failure ("" if it ran), which the caller raises once it has the rest
  */
-export async function hostRunScript(harness: any, source: string, ns: any): Promise<{ out: string; refusal: string; error: string }> {
+export async function hostRunScript(harness: any, source: string, ns: any): Promise<{ out: string; refusal: string; error: string; pieces?: string }> {
     // What the last spend cut keeps that cell's contexts where `gc.get_objects()` finds them: released before this cell.
     // The gate holds a reference to each cut callable it revoked until a boundary finds it spent, so one follows the sweep.
     if (await spendSweep()) cellBoundary();
@@ -874,8 +874,8 @@ export async function hostRunScript(harness: any, source: string, ns: any): Prom
         fn = harness.run_script;
         const r = await fn(source, ns);
         try {
-            const [out, refusal, error] = r.toJs();
-            return { out: String(out ?? ""), refusal: String(refusal ?? ""), error: String(error ?? "") };
+            const [out, refusal, error, pieces] = r.toJs();
+            return { out: String(out ?? ""), refusal: String(refusal ?? ""), error: String(error ?? ""), ...(typeof pieces === "string" ? { pieces } : {}) };
         } finally { r.destroy?.(); }
     } catch (e) {
         return { out: "", refusal: `RuntimeError: the cancel of what this cell scheduled failed (${String((e as Error)?.message || e).split("\n").filter(Boolean).pop()}), so the cell's result is refused.\n`, error: "" };

@@ -54,8 +54,9 @@ export const clipOut = (str: string, n: number, cut?: RawCut): string => {
 
 /** Where a clip of `raw` to `n` characters should cut it, given by the scrub that masks what is kept (sw-scrub.ts
  *  `cutSnapshot`): on the `head` side the end of the kept start, on the `tail` side the start of the kept end, never
- *  inside a value the scrub would mask, so a clip at it leaves no fragment of one for that scrub to miss. */
-export type RawCut = (raw: string, n: number, side: "head" | "tail") => number;
+ *  inside a value the scrub would mask, so a clip at it leaves no fragment of one for that scrub to miss. `spans`, when
+ *  the scrub gives it, is what it will mask in a text, each with the length of what replaces it (py-traceback.ts). */
+export type RawCut = ((raw: string, n: number, side: "head" | "tail") => number) & { spans?: (raw: string) => [start: number, end: number, masked: number][] };
 
 /** A tool's returned VALUE, clipped twice: to the MODEL's cap for the result it reads, and to the (larger) UI cap for
  *  the panel. `seen` is where the model's copy ended inside `ui`, absent when the model received all of it; the
