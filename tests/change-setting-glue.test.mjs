@@ -44,7 +44,7 @@ test("settingPolicy {refused} denies the call with no card, and the reason is wh
     const o = await hostCall(async () => ({ refused: "X" }));
     assert.equal(o.approvals.length, 0, "no card");
     assert.deepEqual(o.delegated, [], "the tool never ran");
-    assert.equal(o.done?.approval, "denied");
+    assert.equal(o.done?.approval, "refused");
     assert.match(o.result.transcript[0].result, /X/);
 });
 

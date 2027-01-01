@@ -266,6 +266,7 @@ defineState({
 // The principals whose worker was handed a tier 3 library (an inside run's `libraries`, or a library op): the ones a
 // removal restarts, since nothing unloads a module (READONLY_LIBRARY_MANIFEST.md, ruling D). Cleared with the worker.
 const libraryPrincipals = new Set<string>();   // state: plumbing — which live workers may hold a library module
+let libraryRemovals = 0;   // state: plumbing — counts the removals, so a cell that waited here knows one came meanwhile
 // THE IDLE REAP (py-reap.ts): a principal's worker is shut once it has sat idle long enough, unless its live turn asked
 // to keep it. One timer per idle worker, cleared when the principal posts again.
 const reapTimers = new Map<string, ReturnType<typeof setTimeout>>();   // state: plumbing — one idle clock per worker
@@ -1190,6 +1191,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
         if (l && typeof l.at === "number" && Number.isFinite(l.at) && typeof l.reason === "string" && l.reason.length <= 64 && !nsLoss.has(run) && !runPrincipals.get(run)?.size)
             nsLoss.set(run, { at: l.at, reason: l.reason });
     }
+    const removalsBefore = libraryRemovals;
     Promise.resolve()
         .then(async () => {
             const principal = String(msg.principal ?? (msg.hardened !== false ? "own" : "full"));
@@ -1202,6 +1204,9 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
                 if ("error" in got) return { ok: false, stdout: "", error: got.error };
                 wheels = got;
             }
+            // A library was removed while this cell waited above: it ends as a cell the restart found running ends. No await
+            // stands between here and the post, which lists the worker for the next removal.
+            if (libraryRemovals !== removalsBefore && ((Array.isArray(msg.libraries) && msg.libraries.length) || msg.library)) return { ok: false, stdout: "", error: "Python worker stopped (library-removed)." };
             const sent: WheelRef[] = wheels.map(({ filename, sha256 }) => ({ filename, sha256 }));
             const r = await runInWorker(msg.code, msg.image ?? null, msg.hardened !== false, msg.stream, msg.streamId, msg.env, msg.noTimeout, msg.complete, { persist: msg.persist, reset: msg.benchReset }, [], principal, wireStamp, msg.inside === true, { libraries: msg.libraries, library: msg.library },
                 // Only the service worker may lift a cell's bridge refusal: a content script is an extension context too.
@@ -1443,6 +1448,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type !== "PY_DROP_LIBRARIES") return undefined;
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
+    libraryRemovals++;
     const principals = [...libraryPrincipals];
     for (const principal of principals) killWorker(principal, "library-removed");
     sendResponse({ ok: true, restarted: principals.length });
