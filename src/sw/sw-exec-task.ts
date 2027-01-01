@@ -316,6 +316,8 @@ async function cancelArmed(a: TabArm, task: ExecFrames, over: Promise<unknown>):
     // A pause sent now could be taken by the tab before an earlier window's disable, which would drop it.
     if (a.again) {
         await Promise.race([a.again, sleep(EXEC_TERMINATE_MS, undefined)]);
+        // The script returned meanwhile, the last of this arm: a newer exec of the tab has its own, which this must not turn off.
+        if (!a.users) return "idle";
         if (a.state !== "armed") return "orphaned";
     }
     let landed = (): void => {}, finish = (): void => {};

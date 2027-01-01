@@ -1255,6 +1255,32 @@ test("an arm let go of while its enable is unanswered disables the domain, excep
     }
 });
 
+test("a script that returns while its cancel waits for the enable ends that cancel, and the tab's newer exec stays armed", T, async () => {
+    const at = fresh();
+    const a = leased(at), b = leased(at);
+    const [ra, rb] = await Promise.all([a.p, b.p]);
+    let answer, first = true;
+    const held = new Promise((r) => { answer = r; });
+    await answering(async (m, p, real) => { if (m === "Debugger.enable" && first) { first = false; await held; } return real(); }, async () => {
+        await taskAction(at.runId, { op: "cancel", id: ra.detached.id });
+        assert.equal(first, false, "control: the enable waits");
+        a.settle({ result: "a" });
+        const c = taskAction(at.runId, { op: "cancel", id: rb.detached.id });
+        await wait(20);
+        b.settle({ result: "b" });
+        await wait(20);
+        const d = leased(at);
+        const rd = await d.p;
+        await wait(50);
+        answer();
+        assert.equal(await c, `task ${rb.detached.id}: ${execCancelText("idle")}`);
+        await wait(50);
+        assert.equal(dbg.enabled, true, "the newer exec's domain is still on");
+        dbg.pauseQueue = [`wml-exec-${d.ctl().tag}`];
+        assert.equal(await taskAction(at.runId, { op: "cancel", id: rd.detached.id }), `task ${rd.detached.id}: ${execCancelText("terminated")}`);
+    });
+});
+
 test("places that arrive after the window's end make no breakpoint active while another exec of the tab is armed", T, async () => {
     const f = fresh();
     const y = leased(f);
