@@ -155,7 +155,8 @@ function convertingCalls() {
     return calls;
 }
 const ml = (v) => ({ models: async () => v, range: (a) => [Number(a)], dereference: async (r) => String(r), capabilities: async (m) => String(m) });
-const handedTo = (js, v) => evalReadonly(`const o = await ml.models(); ${js}`, doc(), ml(v), undefined, {});
+const shared = doc();   // one document for the thousands of scripts below: one each takes gigabytes
+const handedTo = (js, v) => evalReadonly(`const o = await ml.models(); ${js}`, shared, ml(v), undefined, {});
 
 test("an array with a conversion of its own is refused before it runs, in every converting position", async () => {
     const own = (k, ran) => Object.defineProperty(["a"], k, { value() { ran.push(String(k)); return "z"; } });
