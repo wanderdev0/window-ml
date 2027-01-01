@@ -48,15 +48,14 @@ const sizeTag = (s: string): string => `(${s.length.toLocaleString()} chars, ~${
 // commit in a log is trustworthy only when it's absent) — the same provenance the agent reads via agent_api_docs.
 const buildLabel = (): string => `${BUILD_INFO.shortCommit}${(BUILD_INFO as { dirty?: boolean }).dirty ? "-dirty (uncommitted changes)" : ""} · built ${fullStamp(Date.parse(BUILD_INFO.buildTime))}`;
 import { annotatedConfig, resolveModel, shownModel } from "../model";
+import { askSaid } from "../../ask-said";
 import { askOutcomeLines, refusalOfAsk, refusedOutright, refusedSaid, unaskedCalls, unaskedLines } from "../../shell/sh-call";
-import { serverCardLines } from "../../tools/server-ask";
 import { cellFactsLine } from "../../agent/cell-facts";
 import { didNotRun } from "../../agent/approval-outcome";
 import { type StepEdits } from "../../session/step-edits";
 import { stepEditNote, stepEditsLabel } from "../../session/step-edits-words";
 import { quotedPath } from "../../python/files-reader";
 import type { DiffRow } from "../../diff";
-import { putSubject } from "../../shell/sh-put";
 import { shownText } from "../../python/pkg-card";
 import { settingValueLines } from "../../setting-text";
 import { templateSources } from "../code/code-templates";
@@ -880,12 +879,12 @@ export function askNote(a: import("../../contract").StepAsk, refused?: import(".
 }
 
 /**
- * What an ask's export line says it would run, the same for a nested ask and a task ask: `(kind: what)`, a put naming its
- * file, any other kind its argv. Reads the facts it is given, which an export has already withheld while the ask waits.
+ * What an ask's export line says it would run, the same for a nested ask and a task ask: `(kind: what)`, `what`
+ * being the panel's own words for it ({@link askSaid}). Reads the facts it is given, which an export has already withheld while the ask waits.
  * @param a the ask, as exported
  */
 function askSubject(a: Pick<import("../../contract").StepAsk, "kind" | "facts">): string {
-    const what = a.kind === "put" ? putSubject(a.facts) : a.kind === "server" ? serverCardLines(a.facts)?.[0]?.value ?? "" : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : "";
+    const { what } = askSaid(a);
     return `(${a.kind}${what ? `: ${what}` : ""})`;
 }
 
