@@ -3,6 +3,7 @@
 // cursors, so these exercise what a local or hub host will send (docs/spec/SESSION_CONTRACT.md).
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { SessionFeed } from "../src/chat/session-feed.ts";
 import { ChatStore } from "../src/chat/chat-store.ts";
 import { CompositeHost } from "../src/chat/composite-host.ts";
@@ -990,6 +991,26 @@ test("view prefs: group-all is ON unless this device turned it off, and it write
     setGroupAll(true);
     assert.equal(groupAllTools.value, true);
     assert.equal(prefs.all.get(GROUP_ALL_KEY), true, "written back, so the next load opens the same way");
+});
+
+// --- a failed command's notice: plain for an ordinary refusal, red for what broke ---
+
+test("a command the runtime answered and did not do is told in the plain note; one that broke, was not reached or is not allowed is red", () => {
+    const src = fs.readFileSync(new URL("../src/session/session-host.ts", import.meta.url), "utf8");
+    const codes = /interface CommandError \{[\s\S]*?\n    code: ([^;]+);/.exec(src)[1].match(/[a-z-]+/g);
+    const store = new ChatStore(new FakeHost({ runtimes: [], sessions: [] }));
+    const said = Object.fromEntries(codes.map((code) => {
+        store.notices.value = [];
+        store.notifyFailure({ code, message: "m" });
+        return [code, store.notices.value[0]?.tone ?? "nothing said"];
+    }));
+    assert.deepEqual(said, {
+        unsupported: "info", "not-found": "info", invalid: "info", conflict: "info",
+        forbidden: "error", unavailable: "error", failed: "error", aborted: "nothing said",
+    });
+    store.notices.value = [];
+    store.notifyFailure({ code: "a-code-of-a-newer-runtime", message: "m" });
+    assert.equal(store.notices.value[0].tone, "error", "a code this page does not know");
 });
 
 // --- the send hint retires once this device has shown it knows the keys ---
