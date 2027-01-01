@@ -5,6 +5,7 @@ import { isTable } from "../table/table-brand";   // a table facade is recognise
 import { isEmbedding } from "../ml/embedding";   // an embedding is recognised by BRAND too; embedding.ts imports nothing
 import { VARS_CALLS, varToWire, type VarsCallName } from "../ml/ml-vars";
 import { ML_FS_ROOTS, resolveFsPath } from "../ml/ml-fs";
+import { encodingOf } from "../ml/ml-fs-node";
 import type { PipeLimits } from "../pointers/text-pipe";
 import { Denied, ResourceStop, riskyRegex, PIPE_CHARS_PER_STEP, MAX_STRING, NotInDialect, NeedsPage, EMBED_SURVEY_CHARS, EMBED_SURVEY_CALLS, EMBED_CALL_INPUTS, HOST_SCAN_CHARS_PER_STEP, TASK_TAIL_STEPS, HOST_CHARS_PER_STEP, VIEW_STEPS_PER_TEMPLATE_CHAR, VIEW_COMPILE_STEPS, VIEW_SURVEY_CALLS, VARS_CALL_STEPS } from "./limits";
 import { viewCallArgs, type ViewCall } from "../view/view-call";
@@ -925,17 +926,17 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
                 const asking = root === "/" ? o.recursive ? ML_FS_ROOTS.find((r) => !FS_READONLY_ROOTS.has(r)) : undefined : root !== null && !FS_READONLY_ROOTS.has(root) ? root : undefined;
                 if (asking !== undefined) throw fsAsks(`${name} under /${asking}`, name);
             }
-            let wide = 0;
             if (name === "readFile") {
                 if (o.flag !== undefined && o.flag !== null && o.flag !== "r") throw fsAsks(`${name} with a flag other than "r"`, name);
                 const enc = typeof opts === "string" ? opts : o.encoding;
                 if (enc === undefined || enc === null || enc === "buffer") throw fsAsks(`${name} without a text encoding, which answers bytes,`, name);
-                wide = enc === "hex" || enc === "base64" ? 1 : 0;
             }
             if (name === "statfs" && o.bigint) throw fsAsks(`${name} with bigint`, name);
             return (host[name] as (...a: unknown[]) => Promise<unknown>)(path, opts).then((r) => {
-                // Text longer than the bytes it was read from, which were charged at the open.
-                if (wide && typeof r === "string") meter?.charge(Math.ceil(r.length / HOST_CHARS_PER_STEP));
+                // Text longer than the bytes it was read from, which were charged at the open. The encoding is the one the read decoded by,
+                // whatever its spelling.
+                const enc = name === "readFile" && typeof r === "string" ? encodingOf(opts) : null;
+                if (enc === "hex" || enc === "base64") meter?.charge(Math.ceil((r as string).length / HOST_CHARS_PER_STEP));
                 if (name === "stat" || name === "lstat") return fsNode(r);
                 return Array.isArray(r) ? r.map((e) => typeof e === "string" ? e : fsNode(e)) : r;
             });

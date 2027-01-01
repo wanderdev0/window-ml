@@ -5,10 +5,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { evalReadonly, NotInDialect, Denied, NeedsPage } from "../src/readonly-exec.ts";
-import { STEP_BUDGET, FS_CALL_STEPS, FS_PAGE_STEPS, FS_BYTES_PER_STEP, ResourceStop } from "../src/readonly-exec/limits.ts";
+import { STEP_BUDGET, FS_CALL_STEPS, FS_PAGE_STEPS, FS_SPACE_STEPS, FS_BYTES_PER_STEP, HOST_CHARS_PER_STEP, MAX_STRING, ResourceStop } from "../src/readonly-exec/limits.ts";
 import { FS_READONLY_METHODS, FS_READONLY_ROOTS } from "../src/readonly-exec/policy.ts";
 import { surveyFs } from "../src/sw/sw-fs-survey.ts";
 import { noTabExecFsReads } from "../src/sw/no-tab.ts";
+import { ML_FS_READFILE_MAX } from "../src/ml/ml-fs.ts";
 import { fsOver } from "./ml-fs-harness.mjs";
 import { runOn, SITE_URL } from "./isolated-harness.mjs";
 import { resolveHidden } from "../src/files-hide.ts";
@@ -133,6 +134,55 @@ test("a file too large for what is left of the budget is stopped before its firs
     await assert.rejects(run(js, h, { stepBudget: FS_CALL_STEPS + size / FS_BYTES_PER_STEP - 10 }), (e) => e instanceof ResourceStop);
     assert.deepEqual(h.ops().filter((o) => o !== "close"), ["open"]);
     assert.equal(await run(js, h), size);
+});
+
+/** A survey's host holding one file of `size` bytes, at BIG. */
+const withBig = (size) => host({ sessions: { s1: [{ handle: "b", name: "big.txt", bytes: "x".repeat(size) }] } });
+const BIG = "/files/attached/b/big.txt";
+/** The least step budget a script finishes on. */
+async function least(js, h) {
+    let no = 0, yes = STEP_BUDGET;
+    while (yes - no > 1) {
+        const mid = (no + yes) >> 1;
+        try { await run(js, h, { stepBudget: mid }); yes = mid; } catch (e) { if (!(e instanceof ResourceStop)) throw e; no = mid; }
+    }
+    return yes;
+}
+
+test("a hex or base64 read is charged for the text it answers, whatever the encoding's spelling", async () => {
+    const size = 1 << 16, h = withBig(size);
+    const read = (enc) => `return (await ml.fs.readFile("${BIG}", ${enc})).length`;
+    const plain = await least(read(`"utf8"`), h);
+    for (const [enc, chars, others] of [["hex", size * 2, ["HEX", "Hex"]], ["base64", Math.ceil(size / 3) * 4, ["Base64", "BASE64"]]]) {
+        const cost = await least(read(`"${enc}"`), h);
+        assert.ok(cost >= plain + chars / HOST_CHARS_PER_STEP, `${enc}: ${cost}, utf8: ${plain}`);
+        await assert.rejects(run(read(`"${enc}"`), h, { stepBudget: plain + 100 }), (e) => e instanceof ResourceStop, enc);
+        for (const o of others) assert.equal(await least(read(`"${o}"`), h), cost, o);
+        assert.equal(await least(read(`{ encoding: "${others[0]}" }`), h), await least(read(`{ encoding: "${enc}" }`), h), `${others[0]} in an options object`);
+        assert.ok(await least(read(`{ encoding: ["${enc}"] }`), h) >= plain + chars / HOST_CHARS_PER_STEP, `${enc} in a list, which the reader takes as its text`);
+    }
+});
+
+test("a hex read whose text is over the string cap ends the script", async () => {
+    const h = withBig(MAX_STRING / 2 + 1);
+    await assert.rejects(run(`try { return (await ml.fs.readFile("${BIG}", "hex")).length } catch (e) { return "caught" }`, h), (e) => e instanceof ResourceStop && e.kind === "string");
+    assert.equal(await run(`return (await ml.fs.readFile("${BIG}", "utf8")).length`, h), MAX_STRING / 2 + 1);
+});
+
+test("a file over what readFile returns whole is refused by that limit, not by the budget its size would cost", async () => {
+    const size = ML_FS_READFILE_MAX + 1, h = withBig(size), stepBudget = FS_CALL_STEPS * 6;
+    assert.ok(stepBudget < size / FS_BYTES_PER_STEP);
+    const [code, message] = await run(`try { await ml.fs.readFile("${BIG}", "utf8") } catch (e) { return [e.code, e.message] }`, h, { stepBudget });
+    assert.equal(code, "ERR_FS_FILE_TOO_LARGE");
+    assert.match(message, /read it by range/);
+    assert.ok(!h.ops().includes("read"), h.ops().join());
+});
+
+test("statfs is paid for at its own price before it is asked for", async () => {
+    const h = host();
+    await assert.rejects(run(`return await ml.fs.statfs("/files")`, h, { stepBudget: FS_CALL_STEPS + FS_SPACE_STEPS - 1 }), (e) => e instanceof ResourceStop);
+    assert.deepEqual(h.ops(), ["stat"]);
+    assert.ok(await run(`return await ml.fs.statfs("/files")`, h, { stepBudget: FS_SPACE_STEPS + 2 * FS_CALL_STEPS }));
 });
 
 test("a loop of reads that catches its own refusal, and a deep tree, end by the budget", async () => {
