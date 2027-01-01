@@ -14,16 +14,16 @@ export type Node = any;
 /** An acorn node, read by kind: `CONVERT` is keyed by `type`. */
 type Js = any;
 
-/** The loops. A `break` inside one of them leaves that one and no loop around it. */
-const LOOP_KINDS: ReadonlySet<string> = new Set(["ForOf", "For", "While", "DoWhile"]);   // state: fixed
+/** The loops and `switch`. A `break` inside one of them leaves that one and nothing around it. */
+const BREAK_KINDS: ReadonlySet<string> = new Set(["ForOf", "For", "While", "DoWhile", "Switch"]);   // state: fixed
 
 /** The compound assignments, mapped to the binary operator each one applies. No `||=`/`&&=`/`??=`: those
  *  short-circuit, so whether the write happens at all depends on the value, and a form whose effect you have to
  *  evaluate the operand to predict is the wrong one to be adding to a dialect that exists to be predictable. */
-const ASSIGN: Readonly<Record<string, string>> = { "=": "=", "+=": "+", "-=": "-", "*=": "*", "/=": "/", "%=": "%" };   // state: fixed
+const ASSIGN: Readonly<Record<string, string>> = { "=": "=", "+=": "+", "-=": "-", "*=": "*", "/=": "/", "%=": "%", "&=": "&", "|=": "|", "^=": "^", "<<=": "<<", ">>=": ">>", ">>>=": ">>>" };   // state: fixed
 
-const BINARY: ReadonlySet<string> = new Set(["===", "!==", "==", "!=", "<", ">", "<=", ">=", "+", "-", "*", "/", "%", "**"]);   // state: fixed
-const UNARY: ReadonlySet<string> = new Set(["!", "-", "+", "typeof"]);   // state: fixed
+const BINARY: ReadonlySet<string> = new Set(["===", "!==", "==", "!=", "<", ">", "<=", ">=", "+", "-", "*", "/", "%", "**", "&", "|", "^", "<<", ">>", ">>>"]);   // state: fixed
+const UNARY: ReadonlySet<string> = new Set(["!", "-", "+", "~", "typeof"]);   // state: fixed
 
 /** Is `test` a constant-true loop test? A truthy literal (`true`, a non-zero number, a non-empty string), or `!` of a
  *  falsy one (`false`, `0`, `""`, `null`, `undefined`). Nothing cleverer: `1 < 2` or `!!1` is not recognised, and the
@@ -36,14 +36,14 @@ function constantTrue(test: Node): boolean {
 
 /** Does `node` hold an exit of the loop whose body it is: a `return`, or a `break` of its own? A `continue` is none. Looks
  *  through every statement and expression but not into a function or arrow: a `return` there leaves THAT function.
- *  @param inner whether `node` stands in a loop inside that body, whose `break` is its own */
+ *  @param inner whether `node` stands in a loop or a `switch` inside that body, whose `break` is its own */
 function hasExit(node: unknown, inner = false): boolean {
     if (node === null || typeof node !== "object") return false;
     if (Array.isArray(node)) return node.some((x) => hasExit(x, inner));
     const n = node as Node;
     if (n.type === "Arrow") return false;
     if (n.type === "Return" || n.type === "Break" && !inner) return true;
-    return Object.values(n).some((x) => hasExit(x, inner || LOOP_KINDS.has(n.type)));
+    return Object.values(n).some((x) => hasExit(x, inner || BREAK_KINDS.has(n.type)));
 }
 
 /** A `while`, `do…while` or `for (;;)` node, or a refusal when its test is constant-true (a `for` with no test has one) and its body has no exit: it could only end
@@ -181,7 +181,7 @@ class Reading {
         return n.name;
     }
 
-    /** `[a, , b, ...rest]` or `{ a, b }`: simple names, holes and a trailing rest; shorthand keys only, so each bound name IS
+    /** `[a, , b, ...rest]` or `{ a, b, ...rest }`: simple names, holes and a trailing rest; shorthand keys only, so each bound name IS
      *  a property key read through the member-read guard. No defaults, renames or nesting. */
     pattern(n: Js): Node {
         if (n.type === "ArrayPattern") {
@@ -198,12 +198,14 @@ class Reading {
             return { type: "ArrayPattern", elems, rest };
         }
         const keys: string[] = [];
+        let rest: string | undefined;
         for (const p of n.properties) {
+            if (p.type === "RestElement") { rest = this.binding(p.argument); continue; }
             if (p.type !== "Property" || p.computed || p.key.type !== "Identifier") throw new NotInDialect("only shorthand `{ a, b }` destructuring is supported");
             if (!p.shorthand || p.value.type !== "Identifier") throw new NotInDialect("only shorthand `{ a, b }` destructuring — no rename/default");
             keys.push(this.binding(p.value));
         }
-        return { type: "ObjectPattern", keys };
+        return { type: "ObjectPattern", keys, rest };
     }
 
     /** A function expression, a declared function's function or an arrow: all are the dialect's `Arrow`. `async` is inert, since the driver awaits. */
@@ -303,8 +305,18 @@ export const CONVERT: Readonly<Record<string, (n: Js, r: Reading) => Node>> = { 
     // `statements` and a `for` read one where it declares something; what is left is the single statement of an `if` or a loop, a `var`.
     VariableDeclaration: (n, r) => { r.kind(n); return r.refuse(n); },
     ReturnStatement: (n, r) => ({ type: "Return", arg: n.argument ? r.node(n.argument) : { type: "Lit", value: undefined } }),
+    // One scope for all its cases, so a name declared directly in a case that is skipped would exist without a value, which
+    // JavaScript refuses to read and the evaluator would look for further out: such a declaration asks, and in braces it is read.
+    SwitchStatement: (n, r) => {
+        if (n.cases.some((c: Js) => c.consequent.some((s: Js) => s.type === "VariableDeclaration" || s.type === "FunctionDeclaration")))
+            throw new NotInDialect("a declaration directly in a `case` is not supported: put the case in braces, `case 1: { const x = …; break; }`", { name: "case" });
+        return {
+            type: "Switch", value: r.node(n.discriminant),
+            cases: n.cases.map((c: Js) => ({ test: c.test ? { ...r.node(c.test), ln: c.test.loc.start.line } : null, body: c.consequent.map((s: Js) => r.statement(s)) })),
+        };
+    },
     ThrowStatement: unreached("throw"),
-    // acorn has already refused one outside a loop; `LabeledStatement` refuses the label a labelled one would name.
+    // acorn has already refused one outside a loop or a `switch`; `LabeledStatement` refuses the label a labelled one would name.
     BreakStatement: (n, r) => n.label ? r.refuse(n) : { type: "Break" },
     ContinueStatement: (n, r) => n.label ? r.refuse(n) : { type: "Continue" },
     // The evaluator never lets a catch swallow a NotInDialect or a Denied, so `try { <denied op> } catch {}` hides nothing.

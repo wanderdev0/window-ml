@@ -109,6 +109,9 @@ test("every operator, a template and a computed key refuse a page object before 
     assert.deepEqual(ran, [], "a conversion ran");
 });
 
+/** The bit operators of two operands. */
+const BITS = ["&", "|", "^", "<<", ">>", ">>>"];
+
 // --- provenance: what the script built ---
 
 test("a script's own objects convert, and its own arrows run mediated", async () => {
@@ -164,7 +167,8 @@ test("an array with a conversion of its own is refused before it runs, in every 
     const ofClass = (k, ran) => { class Page extends Array {} Object.defineProperty(Page.prototype, k, { value() { ran.push(String(k)); return "z"; } }); return Object.setPrototypeOf(["a"], Page.prototype); };
     const getter = (k, ran) => Object.defineProperty(["a"], k, { get() { ran.push(String(k)); return undefined; } });
     const calls = convertingCalls().flatMap(([call, at]) => at.map((i) => `${call}(${[...Array(i).fill("1"), "o"].join(", ")})`));
-    const js = [...calls, "`${o}`", "o + '!'", "'!' + o", "o < 1", "+o", "-o", "({})[o]", "Object.fromEntries([[o, 1]])", "Object.fromEntries([[[o], 1]])", "['z', o].sort()", "[o].join('')", "[[o]].toString()", "[o].map(String)", "[2, 1].sort(() => o)", "'a'.replace('a', () => o)"];
+    const js = [...calls, "`${o}`", "o + '!'", "'!' + o", "o < 1", "+o", "-o", "({})[o]", "Object.fromEntries([[o, 1]])", "Object.fromEntries([[[o], 1]])", "['z', o].sort()", "[o].join('')", "[[o]].toString()", "[o].map(String)", "[2, 1].sort(() => o)", "'a'.replace('a', () => o)",
+        "~o", "[2, 1].toSorted(() => o)", "['z', o].toSorted()", "Object.groupBy([1], () => o)", ...BITS.flatMap((op) => [`o ${op} 1`, `1 ${op} o`])];
     for (const k of ["toString", "join", "valueOf", Symbol.toPrimitive]) for (const make of [own, ofClass, getter]) for (const e of js) {
         const ran = [];
         await assert.rejects(handedTo(`return ${e}`, make(k, ran)), refused, `${String(k)}: ${e}`);
@@ -190,7 +194,7 @@ test("an array that nothing converts is read as before: joined by name, stored, 
 test("what a host call or an operator converts cannot be changed by an arrow the conversion runs", async () => {
     const two = convertingCalls().filter(([, at]) => at.length > 1).map(([call, at]) => `${call}(${[...Array(at[0]).fill("1"), "x", "k"].join(", ")})`);
     const three = ["Math.max(0, x, k)", "Math.min(0, x, k)", "new Date(0, x, k)", "Date.UTC(0, x, k)", "''.concat('a', x, k)"];
-    const other = ["x + k", "x - k", "x < k", "Object.fromEntries([[x, 1], [k, 1]])"];
+    const other = ["x + k", "x - k", "x < k", "Object.fromEntries([[x, 1], [k, 1]])", ...BITS.map((op) => `x ${op} k`)];
     // k an array given the page's object, or a script's object given the page's function.
     const CHANGES = { "k[0] = o": "['a']", "k.push(o)": "['a']", "k[0][0] = o": "[['a']]", "k.toString = o": "{ toString: () => 'k' }", "k.valueOf = o": "{ toString: () => 'k' }" };
     let held = 0;
@@ -202,7 +206,7 @@ test("what a host call or an operator converts cannot be changed by an arrow the
         assert.deepEqual(ran, [], `${change}: ${e}`);
     }
     assert.ok(held >= Object.keys(CHANGES).length * 15, `held ${held}`);
-    for (const e of ["`${k}`", "k + ''", "+k", "({})[k]", "[2, 1].sort(() => k)", "k++"]) {
+    for (const e of ["`${k}`", "k + ''", "+k", "({})[k]", "[2, 1].sort(() => k)", "k++", "~k", "k & 1", "1 >>> k", "[2, 1].toSorted(() => k)", "Object.groupBy([1], () => k)"]) {
         const ran = [];
         await assert.rejects(handedTo(`let k = { toString: () => { k.valueOf = o; return {}; }, valueOf: () => { k.toString = o; return {}; } }; return ${e}`, () => { ran.push("page"); return "z"; }), /while it is being converted/, e);
         assert.deepEqual(ran, [], e);
@@ -215,7 +219,7 @@ test("a value is free to change again once it is converted, also when the conver
 });
 
 test("every kind of conversion lets go of the script's array when it ends", async () => {
-    for (const e of ["`${k}`", "k + ''", "k < 1", "+k", "({})[k]", "String(k)", "Number(k)", "parseInt(k)", "new String(k)", "new Date(k)", "'a'.concat(k)", "Math.max(k)", "ml.range(k)", "[2, 1].sort(() => k)", "Object.fromEntries([[k, 1]])", "(5).toLocaleString(k)"])
+    for (const e of ["`${k}`", "k + ''", "k < 1", "+k", "({})[k]", "String(k)", "Number(k)", "parseInt(k)", "new String(k)", "new Date(k)", "'a'.concat(k)", "Math.max(k)", "ml.range(k)", "[2, 1].sort(() => k)", "~k", "k | 1", "1 << k", "[2, 1].toSorted(() => k)", "Object.groupBy([1], () => k)", "Object.fromEntries([[k, 1]])", "(5).toLocaleString(k)"])
         assert.equal((await evalReadonly(`const k = ['1']; try { ${e}; } catch (x) { } k.push('2'); k[0] = '3'; return k.join('')`, shared, ml(null), undefined, {})).value, "32", e);
 });
 
