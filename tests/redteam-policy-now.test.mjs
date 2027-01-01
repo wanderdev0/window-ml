@@ -109,12 +109,12 @@ test("row 1: a read of `now` that is not the literal compare is answered as the 
         "(c) => { const { now } = c; return now; }",
     ]) for (const effect of EFFECTS) for (const now of [BEFORE, T, AFTER])
         assert.deepEqual(run(src, now, effect), { decision: undefined, broken: "returned string, not true or false", readNow: true }, `${effect} at ${now}: ${src}`);
-    // Forms that never reach the instant: spread loses the field, rest is outside the dialect, `in` is not available.
+    // Forms that never reach the instant: spread and rest lose the field, `in` is not available.
     const dialect = [
         [`(c) => ({ ...c }).now < "${T}"`, "not allowed in a policy: < between a undefined and a string coerces"],
         [`(c) => ({ ...c }).now`, "returned undefined, not true or false"],
-        [`(c) => { const { ...r } = c; return r.now; }`, "not allowed in a policy: only shorthand `{ a, b }` destructuring is supported"],
-        [`(c) => { const { ...r } = c; return r.now < "${T}"; }`, "not allowed in a policy: only shorthand `{ a, b }` destructuring is supported"],
+        [`(c) => { const { ...r } = c; return r.now; }`, "returned undefined, not true or false"],
+        [`(c) => { const { ...r } = c; return r.now < "${T}"; }`, "not allowed in a policy: < between a undefined and a string coerces"],
         [`(c) => "now" in c`, "not allowed in a policy: 'in' is not available; read the field itself, or compare it with `undefined` on an object whose keys you know"],
     ];
     for (const [src, broken] of dialect) for (const effect of EFFECTS)
