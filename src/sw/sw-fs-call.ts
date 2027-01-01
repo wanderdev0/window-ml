@@ -29,12 +29,12 @@ const deletedIdOf = (said: string): string | undefined => /^(?:'\/files\/attache
 
 /**
  * An exec's result with the sentence for a file the person deleted appended, once: `ml.fs` says only Node's ENOENT. Only
- * when the exec failed on an ENOENT whose path holds that file's id; a script that caught it gets its result as it is.
+ * when the exec failed (a read-only one says `Error:`) on an ENOENT whose path holds that file's id; a script that caught it gets its result as it is.
  * @param result the exec's result text
  * @param said the sentences this exec's reads were answered with
  */
 export function withDeletedSaid(result: string, said: readonly string[]): string {
-    const threw = /^The exec threw: [^\n]*\bENOENT\b[^\n]*/.exec(result)?.[0];
+    const threw = /^(?:The exec threw|Error): [^\n]*\bENOENT\b[^\n]*/.exec(result)?.[0];
     if (!threw) return result;
     const hit = said.find((x) => { const id = deletedIdOf(x); return !!id && threw.includes(`attached/${id}`); });
     return !hit || result.includes(hit) ? result : `${result}\n${hit}`;

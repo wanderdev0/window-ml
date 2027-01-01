@@ -37,7 +37,7 @@ import { ComposerCard } from "./card-composer";
 import { hostOf } from "../../agent-start";
 import { StartAskBody, StartAskFoot, StartAskExpired, SiteWaitPrompt, startAskPending, startAskExpired } from "./card-start";
 import { toHost } from "../parent-channel";
-import { imagesRefusal, promptLine } from "../../contract/contract-run";
+import { promptLine } from "../../contract/contract-run";
 import { TaskMark } from "./task-mark";
 import { cardContentHeight, watchCardContent } from "./card-fit";
 import { approvalKey } from "../../approval-key";
@@ -778,12 +778,12 @@ export function CardReply({ hash }: { hash: string }) {
     // materialises once you type. Escape / empty blur collapses back to the ghost.
     const [open, setOpen] = useState(false);
     const [text, setText] = useState("");
-    const att = useImageAttach();
+    const att = useImageAttach(undefined, { box: hash });
     const inputRef = useRef<HTMLInputElement>(null);
     const send = () => {
         const t = text.trim();
         if (!t && !att.imgs.length) return;
-        if (imagesRefusal(att.imgs.length)) return;   // the strip says why
+        if (att.holdsSend) return;   // the strip says why
         notTaken.delete(hash);
         toHost(withMade({ __mlSidebarApp: "sessionSend", hash, sent: cardMessageSent(hash, { text: t, imgs: att.imgs, files: [], element: null }), text: t, images: att.imgs }));
         // Optimistic: flip the session to WORKING now so the card morphs to the orb the instant you hit

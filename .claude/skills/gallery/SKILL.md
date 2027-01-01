@@ -19,6 +19,7 @@ node scripts/gallery.mjs list --props Stepper              # each prop's type, e
 node scripts/gallery.mjs shot Stepper                      # → test-results/gallery-Stepper.png; Read it
 node scripts/gallery.mjs shot Stepper Hash SheetChip       # several, one browser
 node scripts/gallery.mjs shot ReplyBubble --variant 'status: err' --theme light --view calm --width phone
+node scripts/gallery.mjs shot DiffLines --theme system --color-scheme dark    # the "system" theme when the OS is dark
 node scripts/gallery.mjs shot Stepper --props '{"value":"13 px","label":"Text size","atMost":true}'
 node scripts/gallery.mjs shot Card --tokens '{"--bg":"#fdf6e3","--fg":"#073642"}'    # a custom theme
 node scripts/gallery.mjs shot gradient-fills --variant 'stress: 256 points' --wait 3000 --log   # timings
@@ -47,8 +48,10 @@ export default async ({ page, tile, shot }) => {
 ```
 
 `page` is the whole Playwright page: a tooltip, a menu or a dialog is often drawn outside the tile. `flow` takes every
-`shot` flag (`--variant`, `--props`, `--theme`, `--view`, `--width`, `--tokens`). `tmp/` is gitignored: a flow is a
-working file, and what should outlive it is the `@gallery` example.
+`shot` flag (`--variant`, `--props`, `--theme`, `--color-scheme`, `--view`, `--width`, `--tokens`). `--color-scheme
+light|dark` sets the browser's `prefers-color-scheme` (light when left out), which `--theme system` follows; it is not
+part of the page's URL. `tmp/` is gitignored: a flow is a working file, and what should outlive it is the `@gallery`
+example.
 
 For a one-off, `--do` steps on `shot` (repeatable, run in order, selectors inside the tile; `page <sel>` for the whole
 page): `click:<sel>`, `dblclick:`, `hover:`, `focus:`, `type:<sel>=<text>`, `fill:<sel>=<text>`, `press:<key>`,

@@ -51,6 +51,7 @@ import { annotatedConfig, resolveModel, shownModel } from "../model";
 import { askSaid } from "../../ask-said";
 import { askOutcomeLines, refusalOfAsk, refusedOutright, refusedSaid, unaskedCalls, unaskedLines } from "../../shell/sh-call";
 import { cellFactsLine } from "../../agent/cell-facts";
+import { didNotRun } from "../../agent/approval-outcome";
 import { type StepEdits } from "../../session/step-edits";
 import { stepEditNote, stepEditsLabel } from "../../session/step-edits-words";
 import { quotedPath } from "../../python/files-reader";
@@ -760,8 +761,8 @@ function writeAgent(s: Session, d: Sink): void {
         }
         if (st.imageRefused) d.note(stepImageNote(st.imageRefused));
         // A page-transition marker after a SUCCESSFUL navigate step — the same run-log divider the sidebar
-        // draws, so a run spanning pages reads the same in the export (skip a denied/errored nav — no change).
-        if (st.tool === "navigate" && st.approval !== "denied" && st.result && !st.result.startsWith("Error")) {
+        // draws, so a run spanning pages reads the same in the export (skip one that did not run or errored — no change).
+        if (st.tool === "navigate" && !didNotRun(st.approval) && st.result && !st.result.startsWith("Error")) {
             const url = typeof st.arguments?.url === "string" ? statedAddress("navigate", st.arguments, st.renderIn) : "";
             if (url) d.divider(`navigated to ${url} · session resumed`);
         }
@@ -862,6 +863,7 @@ export const APPROVAL_NOTE: Record<NonNullable<AgentStep["approval"]>, string> =
     "self-source": "auto-approved (the agent's own source)",
     user: "approved by user",
     denied: "denied by user",
+    refused: "refused (not by the user)",
     skipped: "skipped (target didn't resolve — would only fail)",
     cancelled: "cancelled while awaiting approval (never ran)",
 };
