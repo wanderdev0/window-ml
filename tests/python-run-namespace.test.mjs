@@ -58,6 +58,7 @@ async function runCell(msg, result) {
     return { answer: await answer, w, post, spawned: workers.length - before };
 }
 import { readState } from "../src/state-registry.ts";
+import { assertUnanswered } from "./offscreen-unanswered.mjs";
 const bench = (names) => ({ bench: { id: "run-x", vars: names.map((name) => ({ name, type: "int" })) } });
 
 // --- deleting a run's namespace ---
@@ -302,8 +303,10 @@ test("bridges: the service worker's PY_RUN for a hardened cell reaches the worke
 });
 
 test("bridges: a PY_RUN from a tab's context (sender.tab set) never forwards the lift", async () => {
-    const post = await postedFor({ hardened: true, bridges: true, principal: "own" }, { id: "test", tab: { id: 7 } });
-    assert.equal("bridges" in post, false, "a content script is an extension context too, and may not lift the refusal");
+    const msg = { type: "PY_RUN", code: "import js", tables: null, hardened: true, bridges: true, principal: "own" };
+    await assertUnanswered({ send, workers, msg, sender: { id: "test", tab: { id: 7 } }, what: "a content script is an extension context too, and may not lift the refusal" });
+    // pin: the refused cell reaches no worker, so the lift is read from the next cell on the same principal
+    assert.equal("bridges" in await postedFor({ hardened: true, principal: "own" }, { id: "test" }), false, "and nothing of it is left for the next cell");
 });
 
 test("bridges: only a literal true counts, and a full worker or an inside run is never sent it", async () => {

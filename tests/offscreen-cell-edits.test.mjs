@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { assertUnanswered } from "./offscreen-unanswered.mjs";
 
 const listeners = [];
 const workers = [];
@@ -68,11 +69,13 @@ const send = (msg, sender) => new Promise((resolve) => {
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
 let n = 0;
+/** The message of a run's own cell. */
+const ownCell = (run, extra) => ({ type: "PY_RUN", code: "pass", hardened: true, tables: null, principal: `run:${run}`, wire: { client: `mlw-${run}`, run }, ...extra });
 /** One cell of a run on its own worker; `started` plays the worker's "the user's code is starting". */
 async function cell(extra, sender = SW, { started = true } = {}) {
     const run = `r${++n}`;
     const before = workers.length;
-    const answer = send({ type: "PY_RUN", code: "pass", hardened: true, tables: null, principal: `run:${run}`, wire: { client: `mlw-${run}`, run }, ...extra }, sender);
+    const answer = send(ownCell(run, extra), sender);
     await settle();
     const w = workers.slice(before).find((x) => x.posts.some((p) => p.code !== undefined)) ?? workers.at(-1);
     const id = w.posts.findLast((p) => p.id !== undefined).id;
@@ -119,17 +122,18 @@ test("a PY_RUN with edits:'true' (not the boolean) opens no scope", async () => 
 
 test("a tab-sent PY_RUN with edits:true opens no scope and its result has no edits", async () => {
     reset();
-    const r = await cell({ edits: true }, TAB);
+    await assertUnanswered({ send, workers, msg: ownCell(`r${++n}`, { edits: true }), sender: TAB, what: "a tab's cell" });
+    // pin: there is no result for the edits to be missing from; that no scope opened or closed is what can be read
     assert.equal(calls.open, 0);
     assert.deepEqual(calls.close, []);
-    assert.equal(r.edits, undefined);
 });
 
 test("a PY_RUN with edits:true from another extension opens no scope", async () => {
     reset();
-    const r = await cell({ edits: true }, OTHER);
+    await assertUnanswered({ send, workers, msg: ownCell(`r${++n}`, { edits: true }), sender: OTHER, what: "another extension's cell" });
+    // pin: there is no result for the edits to be missing from; that no scope opened or closed is what can be read
     assert.equal(calls.open, 0);
-    assert.equal(r.edits, undefined);
+    assert.deepEqual(calls.close, []);
 });
 
 test("edits:true on a cell that is not its run's own (a principal that is not run:<its run>) opens no scope", async () => {
@@ -208,7 +212,9 @@ test("a place the sandbox wrote is overwritten, and its other fields are left fo
 });
 
 test("the names a cell set are handed to no tab, and to no cell of no run", async () => {
-    assert.equal("names" in await namedCell("names4", { sender: TAB }), false, "a content script's cell");
+    await assertUnanswered({ send, workers, msg: ownCell("names4"), sender: TAB, what: "a content script's cell" });
+    // pin: there is no result for the names to be missing from; the run's own next cell is its first, so the refused one took no place
+    assert.equal((await namedCell("names4")).names.order, 0);
     assert.equal("names" in await namedCell("names5", { principal: "own", wire: null }), false, "a bench cell");
 });
 
