@@ -3311,7 +3311,7 @@
     },
     "RefusedAt": {
       "type": "object",
-      "description": "Where a dialect refusal stands in a cell (docs/spec/CELL_FACTS.md, \"Where the refusal is\"), counted as AskSite: lines from 1, columns from 0 in UTF-16 units, the end exclusive, in the cell's own text as the model wrote it. `col`, `endLine` and `endCol` come all three or not at all. Set by the checker or evaluator that refused, never by the cell or a page, and checked in the worker (`refusedAtIn`, src/refused-at.ts) and again where it is read (`refusedAtOf`). No decision reads it.",
+      "description": "Where a dialect refusal stands in a cell (docs/spec/CELL_FACTS.md, \"Where the refusal is\"), counted as AskSite: lines from 1, columns from 0 in UTF-16 units, the end exclusive, in the cell's own text as the model wrote it. `col`, `endLine` and `endCol` come all three or not at all. Set by the checker or evaluator that refused, never by the cell or a page, and checked by the run's loop in the worker (`whyOfCall`, src/refused-at.ts) and again where it is read (`refusedAtOf`). No decision reads it.",
       "properties": {
         "line": {
           "type": "number"
