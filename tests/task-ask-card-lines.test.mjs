@@ -8,7 +8,7 @@ const {
     taskSeqOf, taskCardLook, taskClock, taskAskSubline, taskAskExpiryLine, taskRefusedLines, armTaskExpiry,
     MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS, TASK_ASK_HEADER, TASK_ASK_TIPS, TASK_ASK_LOST, TASK_ASK_ELSEWHERE,
 } = await import("../src/task-asks.ts");
-const { TaskAskStepLines } = await import("../src/sidebar/transcript/task-ask-card.tsx");
+const { TaskAskStepLines, taskAskStepCount } = await import("../src/sidebar/transcript/task-ask-card.tsx");
 const { ChatStore } = await import("../src/chat/chat-store.ts");
 const { FakeHost } = await import("../src/chat/fake-host.ts");
 const { hostServices } = await import("../src/chat/host-services.ts");
@@ -77,6 +77,20 @@ test("the question is gone: no task of the run is running, or its time has passe
 
 test("a live run draws no line for a waiting question, whatever its tasks do", () => {
     for (const tasksRun of [true, false, undefined]) assert.equal(drawn({}, { live: true, tasksRun }), "");
+});
+
+test("only a question the cell still waits on is drawn outside the step's fold, and the fold does not count it", () => {
+    const at = { expiresAt: Date.now() + 300_000 };
+    const asks = [ask({ ...at }), ask({ ...at, id: "a1123456789abcdef01234567", state: "allowed" }),
+        ask({ ...at, id: "a2123456789abcdef01234567", state: "denied", refused: "limit", note: "refused" })];
+    const draw = (only, tasksRun = true) => textOf(TaskAskStepLines({ asks, live: false, tasksRun, only }));
+    const counted = taskRefusedLines(asks).join("");
+    assert.equal(draw("waiting"), TASK_ASK_ELSEWHERE);
+    assert.equal(draw("ended"), `Approved.${counted}`);
+    assert.equal(taskAskStepCount(asks, false, true), 2);
+    assert.equal(draw("waiting", false), "", "no task runs: nothing waits");
+    assert.equal(draw("ended", false), `${TASK_ASK_LOST}Approved.${counted}`);
+    assert.equal(taskAskStepCount(asks, false, false), 3);
 });
 
 test("the chat page reads whether a task runs from the runtime's summary, not from the session's status", async () => {
