@@ -13,7 +13,8 @@ import type { PageToolEnvelope, RenderDescriptor, SubcallUsage, ToolContext, Too
 import { captureVerify, captureVerifyElement } from "../tools/builtin-tools";
 import { GEO_MAX, TEXT_CAPS } from "./geometry-check";
 import { onWorkerHost, workerVisionHost, type WorkerVisionHostOpts } from "./worker-vision-host";
-import { ensureRunState, spendDelta, workerSpend } from "./worker-tools";
+import { callSpend } from "./subcall-tally";
+import { ensureRunState } from "./worker-tools";
 import { maskThenCut } from "./sw-secret-registry";
 
 /** The note for a request the worker would not read. Never says what was wrong: that is the page's to learn. */
@@ -108,8 +109,8 @@ export async function workerVerify(runId: string, tabId: number, documentId: str
     vision: { driverSees: boolean; visionModel: string | null; hasTool?: (name: string) => boolean }, tabUrl: () => string, opts: WorkerVisionHostOpts = {}): Promise<VerifyOutcome> {
     if (!documentId) return { content: NO_DOCUMENT };
     ensureRunState(runId, tabId, tabUrl);
-    const before = workerSpend(runId);
-    const host = workerVisionHost(runId, tabId, documentId, opts);
+    const spend = callSpend(opts.late);
+    const host = workerVisionHost(runId, tabId, documentId, { ...opts, spend });
     // The capture's own failure, which the bodies swallow: the worker's sentence (sw-capture.ts, worker-vision.ts) or the
     // browser's, never the page's (a page's text reaches an error only through geometry, which is not recorded here).
     let captureError: string | null = null;
@@ -129,7 +130,7 @@ export async function workerVerify(runId: string, tabId: number, documentId: str
         if (v.content || v.image || v.feedback) return v;
         return req.center ? captureVerify(host, ctx, req.center, verb, true) : { content: spaced(SURVEY_HINTS.resee("the result", offerOf(ctx))) };
     }).catch((): Partial<ToolResult> => ({}));
-    const subUsage = spendDelta(before, workerSpend(runId));
+    const subUsage = spend.report();
     if (typeof r === "string") return { content: `\n\n(No verify: ${r})`, ...(subUsage ? { subUsage } : {}) };
     // A verify that produced nothing says so, with the capture's reason when there was one.
     if (!r.content && !r.image && !r.feedback) return { content: `\n\n(No verify: ${captureError ?? VERIFY_EMPTY})`, ...(subUsage ? { subUsage } : {}) };

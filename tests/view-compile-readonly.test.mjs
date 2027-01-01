@@ -65,6 +65,12 @@ test("one nobody awaited prints that it was not awaited, as in an approved exec"
     assert.equal(JSON.stringify((await run(`const v = ml.view.compile("t", "${H}"); return { v }`)).value), JSON.stringify({ v: ISO_REFUSED.viewAwait }));
 });
 
+test("one nobody awaited is written inside the script too, and only its own answer is let through", async () => {
+    const got = await run(`const v = ml.view.compile("t", "${H}"); return [JSON.stringify(v), JSON.stringify([v])]`);
+    assert.equal(JSON.stringify(got.value), JSON.stringify([JSON.stringify(ISO_REFUSED.viewAwait), JSON.stringify([ISO_REFUSED.viewAwait])]));
+    await assert.rejects(run(`const v = ml.view.compile("t", "${H}"); return { v, toJSON: () => 1 }`), /its own toJSON/);
+});
+
 // --- one reader of the calling forms for both routes ---
 
 test("the reader of the calling forms uses nothing outside itself: its source runs alone in a bare world and answers the same", () => {
@@ -274,5 +280,36 @@ test("HOST: a run privacy mode covers compiles nothing, on either route", HT, as
         const r = await over(path, [js], { between: async (_i, { bg }) => { await bg.setLocal({ privacyModeSalt: salt, privacyMode }); } });
         assert.equal(r.steps[0].views?.length ?? 0, compiles ? 1 : 0, `${path}, ${held}: ${r.results[0]}`);
         if (!compiles) assert.match(r.results[0], /Privacy mode is on: the person has paused your access/, path);
+    }
+});
+
+/** Runs `body` with every whole read of a stored value noted by its size, `onRead` called as each has been read. */
+async function noting(body, onRead) {
+    const sizes = [], text = Blob.prototype.text;
+    Blob.prototype.text = async function () { sizes.push(this.size); const t = await text.call(this); onRead?.(); return t; };
+    try { return { r: await body(sizes), sizes }; } finally { Blob.prototype.text = text; }
+}
+
+test("HOST: a stored whole past three bytes a character is refused unread, on either route, and a shorter one is read", HT, async () => {
+    const js = (h) => `try { return (await ml.view.compile(${q(TPL)}, "${h}")).errors[0].text; } catch (e) { return e.message; }`;
+    for (const path of ["readonly", "userScripts"]) for (const chars of [2 * UI_OUT_CAP, 4 * UI_OUT_CAP]) {
+        const { r, sizes } = await noting((seen) => over(path, [js], { bodies: { [DATA]: q({ a: "x".repeat(chars) }) }, between: async () => { seen.length = 0; } }));
+        assert.match(r.results[0], /is longer than a view draws/, path);
+        assert.equal(sizes.filter((n) => n > chars).length, chars > 3 * UI_OUT_CAP ? 0 : 1, `${path}, ${chars}: ${sizes}`);
+    }
+});
+
+test("HOST: a survey that answers in the moment a Stop lands leaves no view", HT, async () => {
+    const js = (h) => `ml.view.compile(${q(TPL)}, "${h}"); return 1;`;
+    for (const stop of [true, false]) {
+        let bg, armed = false, stopped = false;
+        const events = [];
+        await noting(() => over("readonly", [js], {
+            bodies: { [DATA]: q({ a: "x".repeat(UI_OUT_CAP - 100) }) }, ticks: 400, between: async () => { armed = true; }, onEvent: (e) => events.push(e),
+            // The loop gives up a stopped call one timer late: held back here, so the survey always answers first.
+            onBg: (b) => { bg = b; const later = b.context.setTimeout; b.context.setTimeout = (f, ms, ...a) => later(f, stopped && !ms ? 100 : ms, ...a); },
+        }), () => { if (armed && stop && !stopped) { stopped = true; void bg.context.__mlCancelAllRunsForTest(); } });
+        const [end] = events.filter((e) => e.tool === "exec" && !e.pending);
+        assert.deepEqual([stopped, end.result, end.stoppedMidCall, end.views?.length], [stop, "1", undefined, stop ? undefined : 1]);
     }
 });

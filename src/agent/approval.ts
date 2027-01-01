@@ -9,6 +9,7 @@ import { UI_OUT_CAP } from "../contract/contract-chat";
 import { clipHeadTail, panelHead, ceilingNote } from "./output-clip";
 import { OUTPUT_CAP, resolveOutputCap } from "../contract/contract-pointers";
 import { NotInDialect, Denied, describeSwaps, type PrintSwap } from "../readonly-exec";
+import { jsonText } from "../readonly-exec/print";
 import { clipOut, clipValue, elPath, type RawCut } from "../dom/dom";
 import { suspiciousArgsWarning, visibleControls, visibleControlsLine, visibleEscapes } from "./security";
 import type { RedactionCut } from "../secret-registry";
@@ -194,7 +195,7 @@ export function formatReadonlyExec(result: unknown, logs: string[],
     }
     let full: string;
     if (result === undefined) full = "(undefined)";
-    else if (typeof result === "object") { try { full = JSON.stringify(result); } catch { full = String(result); } }
+    else if (typeof result === "object") { try { full = jsonText(result) as string; } catch { full = String(result); } }
     else full = String(result);
     const v = clipValue(full, MODEL_CAP, UI_OUT_CAP, cut);
     return { result: withLogs(v.model + after(notesWithin(full, prints?.value, MODEL_CAP))), render: render({ ...v, notes: notesWithin(full, prints?.value, UI_OUT_CAP) }), ...marks({ length: full.length, cuts: typeof result === "string" ? cuts?.value : undefined }) };

@@ -958,6 +958,7 @@ function loadPageWorld({ onRuntimeMessage, onStream, config, caps, dialectInside
         Date,
         Intl,
         structuredClone,
+        atob, btoa,   // every page has both: a tool answer's picture is judged by its first bytes
         DOMParser: domParser,   // real HTML parsing for turndown (fetch_url HTML→Markdown); see win.DOMParser above
         AbortController,   // a standard web global injected.js uses (e.g. ml.createAgent's cancel())
         TextEncoder,   // a standard web global: the content script measures an offer's bytes (`offerToolsError`)
@@ -1120,6 +1121,7 @@ function loadDomWorld(html = "", { url, beforeInjected, isolated = false } = {})
         Date,
         Intl,
         structuredClone,
+        atob, btoa,   // every page has both: a tool answer's picture is judged by its first bytes
         window: win,
         document: win.document,
         location: win.location,

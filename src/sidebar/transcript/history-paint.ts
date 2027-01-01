@@ -5,7 +5,7 @@
 // it as if it had landed in view. A page that knows when it drew the history says so here, and everything mounted in
 // that paint is history whatever its stamp. The default is false, so the DevTools panel is unchanged.
 import { createContext } from "preact";
-import { useContext, useState } from "preact/hooks";
+import { useContext, useRef, useState } from "preact/hooks";
 import { justArrived } from "./just-arrived";
 
 /** True while a transcript is drawing its history for the first time: nothing mounted under it has just arrived. */
@@ -20,4 +20,15 @@ export const useJustArrived = (ts: number | undefined | null): boolean => {
     const history = useHistoryPaint();
     const [fresh] = useState(() => !history && justArrived(ts));
     return fresh;
+};
+
+/** Was this drawn WITH the transcript: did `shown` turn true during the first paint? For what a component draws only now and
+ *  then (a gate card, an open step's body, a footer figure): the caller marks it `drawn` and the stylesheet plays it no
+ *  entrance. Latched as it appears and dropped when it goes, so one that comes back later is judged again. */
+export const useDrawnWithHistory = (shown: boolean): boolean => {
+    const history = useHistoryPaint();
+    const drawn = useRef<boolean | null>(null);
+    if (!shown) drawn.current = null;
+    else drawn.current ??= history;
+    return drawn.current === true;
 };

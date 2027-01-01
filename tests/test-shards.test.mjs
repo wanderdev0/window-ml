@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL, GENRES } from "../scripts/test-genres.mjs";
 import {
-    DEFAULT_MS, SHARD_COUNT, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, fileSums, loadWeights, parseShard, partition, slimTimings, slowestFirst, weightOf,
+    DEFAULT_MS, SHARD_COUNT, SHARD_EXTRA_MS, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, fileSums, loadWeights, parseShard, partition, shardStart, slimTimings, slowestFirst, weightOf,
 } from "../scripts/test-shards.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -83,6 +83,27 @@ test("heaviest first: a shard's total is within one heaviest file of the lightes
     const sums = bins.map((b) => b.reduce((s, f) => s + weightOf(f, w), 0));
     const heaviest = Math.max(...ALL.map((f) => weightOf(f, w)));
     assert.ok(Math.max(...sums) - Math.min(...sums) <= heaviest, `shard sums ${sums.join(", ")} differ by more than ${heaviest} ms`);
+});
+
+test("the shards of ALL are even once shard 1's other steps are counted", () => {
+    const w = loadWeights();
+    const sums = partition(ALL, SHARD_COUNT, w).map((b, i) => b.reduce((s, f) => s + weightOf(f, w), SHARD_EXTRA_MS[i]));
+    assert.ok(Math.max(...sums) <= Math.min(...sums) * 1.02, `shard totals ${sums.join(", ")} differ by more than 2%`);
+});
+
+test("only CI's split of a long list counts the extra steps: a short list or another shard count starts even", () => {
+    const most = Math.max(...SHARD_EXTRA_MS);
+    assert.deepEqual(shardStart(most * SHARD_COUNT + SHARD_COUNT, SHARD_COUNT), [...SHARD_EXTRA_MS]);
+    assert.deepEqual(shardStart(most * SHARD_COUNT, SHARD_COUNT), [0, 0, 0], "an even share no larger than the extra");
+    assert.deepEqual(shardStart(most * 100, SHARD_COUNT + 1), [0, 0, 0, 0]);
+    const few = partition(["a.test.mjs", "b.test.mjs", "c.test.mjs"], SHARD_COUNT, { default: 2000, files: {} });
+    assert.deepEqual(few, [["a.test.mjs"], ["b.test.mjs"], ["c.test.mjs"]], "no shard of a short list is left empty");
+});
+
+test("the shard with extra time is the one whose job has steps of its own", () => {
+    const own = [...jobBlock("unit-shard").matchAll(/if: .*matrix\.shard == (\d+)/g)].map((m) => Number(m[1]));
+    assert.deepEqual([...new Set(own)], SHARD_EXTRA_MS.flatMap((ms, i) => (ms > 0 ? [i + 1] : [])));
+    assert.equal(SHARD_EXTRA_MS.length, SHARD_COUNT);
 });
 
 test("slowestFirst: by measured weight, a file without one by the default, equal weights by name", () => {

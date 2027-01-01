@@ -13,6 +13,7 @@ import { storeFetchedBody, claimValue } from "./sw-values";
 import { hopIsOwn, RedirectRefused, type HopJudge } from "./sw-redirects";
 import { privacyRefusal, sessionCovered } from "./sw-privacy";
 import { canonicalFetchUrl, fetchKey } from "../fetch-canon";
+import { asPerson, credentialsRefusal } from "../fetch-credentials";
 
 /** Who an `ml.fetch` is for: a page through the relay, or a run's tool answered in the worker. */
 export interface FetchCaller {
@@ -86,12 +87,14 @@ export async function pageFetchCaller(sender: chrome.runtime.MessageSender): Pro
 export async function fetchUrlFor(payload: unknown, caller: FetchCaller): Promise<{ data?: FetchResult; error?: string; refusedHop?: string }> {
     const message = { payload };
     {
+        const given = (message.payload as { credentials?: unknown; })?.credentials, refusal = credentialsRefusal(given);
+        if (refusal) return { error: refusal };
         const asked = String((message.payload as { url?: unknown; })?.url || "");
         const target = fetchTarget(asked, caller.frameUrl ?? caller.tabUrl);
         if ("error" in target) return target;
         const url = target.url;
         const spelled = "spelled" in target ? target.spelled : undefined;
-        const credentials = !!(message.payload as { credentials?: unknown; })?.credentials;
+        const credentials = asPerson(given);
         const rendered = !!(message.payload as { rendered?: unknown; })?.rendered;
         // Privacy mode, "all tabs" (PRIVACY_MODE.md, gate 8): nothing uses the person's session, so a rendered fetch (it
         // opens a tab) and a credentialed one are refused. A plain fetch still runs.

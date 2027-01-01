@@ -166,3 +166,48 @@ test("a restarted tally that is higher at its first record and lists no calls is
     const higher = { prompt: 900, completion: 40, calls: 2 };
     assert.equal(exported([step(1, 1000, spent(700, 30)), step(2, 2000, higher)]).subcallTokens, 940);
 });
+
+// --- what tells one tally that grew from one that started again ---
+
+const row = (seq, ts, subUsage) => ({ kind: "agent-step", id: "r1", ts, save: false, session: { hash: "r1", turn: 1 }, step: seq, seq, tool: "look", arguments: {}, result: "seen", subUsage });
+/** The tally of these calls, `[prompt, completion, ts]` each, listed one by one as a run records them. */
+const listed = (...calls) => {
+    const sum = (i) => calls.reduce((n, c) => n + c[i], 0), all = { prompt: sum(0), completion: sum(1), calls: calls.length };
+    return { ...all, byModel: [{ model: "v", ...all }], calls_: calls.map(([prompt, completion, ts]) => ({ model: "v", ts, ms: 5, prompt, completion })) };
+};
+
+test("a tally that lists its calls and grows is one tally: each listed call counts once", () => {
+    const A = [700, 30, 900], B = [500, 20, 1900];
+    const t = exported([row(1, 1000, listed(A)), row(2, 2000, listed(A, B)), row(3, 3000, listed(A, B))]);
+    assert.equal(t.subcallTokens, 1250);
+    assert.deepEqual(v(t), [1200, 50, 2]);
+});
+
+test("of two records of the same moment the higher tally is the later one, whichever row holds it", () => {
+    const A = [700, 30, 900], B = [500, 20, 1900];
+    const t = exported([row(1, 2000, listed(A, B)), row(2, 2000, listed(A))]);
+    assert.equal(t.subcallTokens, 1250);
+    assert.deepEqual(v(t), [1200, 50, 2]);
+});
+
+for (const [what, second, total, counts] of [
+    ["prompt", { prompt: 600, completion: 60, calls: 2 }, 1390, [1300, 90, 4]],
+    ["completion", { prompt: 900, completion: 20, calls: 2 }, 1650, [1600, 50, 4]],
+    ["call count", { prompt: 900, completion: 60, calls: 1 }, 1690, [1600, 90, 3]],
+]) test(`a tally of which only the ${what} fell has started again: both are added`, () => {
+    const first = { prompt: 700, completion: 30, calls: 2 };
+    const t = exported([first, second].map((u, i) => row(i + 1, 1000 * (i + 1), { ...u, byModel: [{ model: "v", ...u }] })));
+    assert.equal(t.subcallTokens, total);
+    assert.deepEqual(v(t), counts);
+});
+
+// --- a spend that was announced after its step ---
+
+test("a run whose second call was on its step and one where it was announced later export the same total", () => {
+    const A = [700, 30, 900], B = [500, 20, 1900], both = listed(A, B);
+    const onStep = exported([row(1, 1000, listed(A)), row(2, 2000, both), row(3, 3000, both)]);
+    const later = exported([row(1, 1000, listed(A)), row(2, 2000, listed(A)), row(3, 3000, listed(A)),
+                            { kind: "agent-spend", id: "r1", ts: 4000, save: false, session: { hash: "r1", turn: 1 }, subUsage: both }]);
+    assert.equal(onStep.subcallTokens, 1250);
+    assert.deepEqual([later.subcallTokens, v(later)], [onStep.subcallTokens, v(onStep)]);
+});

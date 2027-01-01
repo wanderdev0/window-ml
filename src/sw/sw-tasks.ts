@@ -11,12 +11,13 @@
 // the table from it, and the executor's end, told by its own message (`PY_DONE`), settles the rebuilt row.
 
 import { askSiteOf } from "../ask-site";
+import { ASK_VALUES_MAX, askValuesOf } from "../ask-values";
 import { defineState } from "../state-registry";
 import { DEFAULT_CONFIG } from "../contract/contract-config";
 import { tableOf } from "../table/table-data";
 import type { TableLike } from "../table/table-data";
 import type { CurrentSnapshot } from "../agent/current-context";
-import type { StepAsk, TaskStopAnswer } from "../contract";
+import type { StepAsk, TaskStopAnswer, ViewRecord } from "../contract";
 import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers, stepsByRun, type ReleaseReason } from "./sw-runs";
 import { dispatchClock, dispatchedAfter, dropAllDispatches, dropDispatches } from "./sw-call-dispatch";
 import { recordRunLog } from "./sw-run-log";
@@ -32,6 +33,7 @@ import { capMinutes, clampDetachedMs, PY_LEASE_MAX_MS } from "../python/py-lease
 import { MAX_TIMER_MS } from "../python/py-reap";
 import { tabNow } from "./top-frame";
 import { isNoTab } from "./no-tab";
+import { runCovered } from "./run-covered";
 import { CANCELS_ITSELF, TaskCallError, claimKey, collectedLines, waitRefusal, type CodeCell, type CodeWait } from "./task-waits";
 
 /** Where a task is. A detached call is `running`; `detached` is how it got here, not a status. */
@@ -64,6 +66,11 @@ export interface TaskOutcome {
     /** Where the executor's own scrub already cut in `text` (an `ml.sh` task's streams, `taskOutcomeOf`); after the end
      *  is recorded, where every scrub cut in the text the model reads. */
     cuts?: RedactionCut[];
+    /** The views the call compiled, for its own step, which was answered when the call detached ({@link sendTaskViewsTo}).
+     *  Kept only for a call that ended by itself (`done`, `failed`), and never part of what the model or a waiter reads. */
+    views?: ViewRecord[];
+    /** A python_exec cell's record of the names it set, unread: told to {@link onTaskNames} and kept on no row. */
+    names?: unknown;
 }
 
 /** How a finished task is announced to the run's surfaces beside its text, so a short line never parses the text. */
@@ -317,6 +324,25 @@ defineState({
     describe: "The run's calls that outran their lease and were detached: each one's tool, status, how long it has run, and its result once it finished. Kept in session storage (`ml_tasks:<runId>`), so a worker eviction does not lose it; a browser restart does.",
     read: ({ runId }) => (runId && tasks.get(runId)?.size ? rowsOf(runId, Date.now()) : undefined),
 });
+
+let viewSink: ((runId: string, seq: number, views: ViewRecord[]) => void) | null = null;   // state: plumbing — one slot, filled once at load by the run host
+
+/**
+ * Register who puts a finished task's views on the step its call was made in. One slot: the run host fills it at load.
+ * @param sink takes the run, the step's stored seq and the records
+ */
+export function sendTaskViewsTo(sink: (runId: string, seq: number, views: ViewRecord[]) => void): void { viewSink = sink; }
+
+/** The records a finished task may still put on its step: those of a call that ended by itself, each checked against the
+ *  scrub as it is NOW, since a value may have been registered while the task ran. None for a run privacy mode covers, which
+ *  is asked last, so nothing is awaited between that answer and the step. */
+async function viewsToKeep(runId: string, status: TaskOutcome["status"], views: readonly ViewRecord[]): Promise<ViewRecord[]> {
+    if (status !== "done" && status !== "failed") return [];
+    const changed = await Promise.all(views.map(async (v) => (await Promise.all([v.template, v.handle, v.name ?? ""].map((x) => forModel(x)))).some((r) => r.changed)));
+    const tab = runInboxes.get(runId)?.tabId ?? bgRuns.get(runId)?.tabId;
+    if (!isNoTab(tab) && await runCovered(runId, tab)) return [];
+    return views.filter((_v, i) => !changed[i]);
+}
 
 /** Forget every run's table, sink and read in memory: what a worker eviction does (the eviction test hook). The stored copy stays. */
 export function dropAllTaskMemory(): void { tasks.clear(); sinks.clear(); levelLost.clear(); dropAllDispatches(); hydrating.clear(); chains.clear(); persists.clear(); }
@@ -599,14 +625,17 @@ export function cellEnded(cell: CodeCell, done: boolean): string {
  * @returns the task's id
  */
 export function detachTask(runId: string, spec: TaskSpec): string {
-    const id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`;
+    let mine = tasks.get(runId);
+    if (!mine) tasks.set(runId, (mine = new Map()));
+    // Six hex digits can repeat, and a taken id would put this task in the other's place. Only the rows in memory are
+    // checked: a stored row not read back yet can hold the same id, and `mergeStored` then keeps this task and drops that row.
+    let id: string;
+    do id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`; while (mine.has(id));
     const { what, onAsk, cell, ...rest } = spec;
     // The step it was detached from, by the numbers the turn's step event carries, while that step is this turn's.
     const at = rest.step !== undefined ? stepsByRun.get(runId)?.(rest.step) : undefined;
     const t: Task = { ...rest, ...(cellOf(cell) !== undefined ? { cell: cellOf(cell) } : {}), ...(onAsk === "refuse" ? { onAsk: "refuse" as const } : {}), ...(at ? { stepNo: at.step, localStep: at.localStep } : {}),
         id, status: "running", result: null, text: null, delivered: false, code: null };
-    let mine = tasks.get(runId);
-    if (!mine) tasks.set(runId, (mine = new Map()));
     mine.set(id, t);
     watch(runId, t);
     persist(runId);
@@ -781,6 +810,14 @@ const endListeners: ((runId: string, id: string, end: TaskEndKind) => void)[] = 
  */
 export function onTaskEnd(f: (runId: string, id: string, end: TaskEndKind) => void): void { endListeners.push(f); }
 
+let namesListener: ((runId: string, step: number, names: unknown) => void) | undefined;   // state: plumbing — one slot, filled once at load
+
+/**
+ * Hear the names record of each detached python_exec cell that ended on its own, done or failed: a cancelled one has none.
+ * @param f called with the run, the stored seq of the step that started the cell, and the record as it came
+ */
+export function onTaskNames(f: (runId: string, step: number, names: unknown) => void): void { namesListener = f; }
+
 /**
  * Tell each listener a task's end was decided.
  * @param runId the run
@@ -887,10 +924,11 @@ function storedAsk(x: unknown, taskId: string): StepAsk | null {
     if (typeof a.id !== "string" || !/^a[0-9a-f]{24}$/.test(a.id) || typeof a.kind !== "string" || a.state !== "pending") return null;
     if (!a.facts || typeof a.facts !== "object" || typeof a.raisedAt !== "number" || typeof a.expiresAt !== "number") return null;
     if (!a.task || typeof a.task !== "object" || a.task.id !== taskId) return null;
-    // Its site is display only and checked against no code here: only its shape is held, so a forged value shows nothing.
-    const { site: raw, ...rest } = a as StepAsk;
-    const site = askSiteOf(raw);
-    return (site ? { ...rest, site } : rest) as StepAsk;
+    // Its site and values are display only and checked against no code here: only their shape is held, so a forged one
+    // shows nothing.
+    const { site: raw, values: said, ...rest } = a as StepAsk;
+    const site = askSiteOf(raw), values = site && askValuesOf(said)?.slice(0, ASK_VALUES_MAX);
+    return { ...rest, ...(site ? { site } : {}), ...(values?.length ? { values } : {}) } as StepAsk;
 }
 
 async function readBack(runId: string): Promise<void> {
@@ -1092,7 +1130,9 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     // A large image goes beside the row. This result's own text and every other row's are named, held by the run or not.
     const named = [value, o.value, ...[...tasks.get(runId)?.values() ?? []].flatMap((x) => [x.value, x.imageKey])].filter((k): k is string => !!k);
     const imageKey = o.image && o.image.length > IMAGE_IN_ROW_MAX ? await storeTaskImage(o.image, t.id, runId, named) : undefined;
-    // Its run or its task ended while it was stored: nothing will name it.
+    // After every other wait: whether the run is covered is asked last.
+    const views = o.views?.length ? await viewsToKeep(runId, o.status, o.views) : [];
+    // Its run or its task ended in the meantime: nothing will name it.
     if (imageKey && (t.status !== "running" || tasks.get(runId)?.get(t.id) !== t)) void releaseFileKeys(runId, [imageKey]).catch(() => { /* the store's own sweep takes it */ });
     // Ended in the meantime (a cancel or the session's end): its status is that end's.
     if (t.status !== "running") { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "late-result", detail: { id: t.id, tool: t.tool } }); return; }
@@ -1114,7 +1154,11 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     else recordRunLog(runId, { ...(o.status === "done" ? {} : { level: "warn" as const }), subsystem: "task", kind: "ended", reason: o.status, ms: Date.now() - t.startedMs, detail: { id: t.id, tool: t.tool } });
     // The run ended first (release, archive, delete): no task is left to finish, and nothing starts.
     if (tasks.get(runId)?.get(t.id) !== t) { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "run-ended", detail: { id: t.id, tool: t.tool } }); return; }
-    if (release(runId, t, { ...o, text: t.text, cuts: t.cuts })) return;
+    // On its step before anyone is handed the result, so a view exists before the model can name it.
+    if (views.length && t.step !== undefined) viewSink?.(runId, t.step, views);
+    if (o.names !== undefined && t.tool === "python_exec" && t.step !== undefined && (o.status === "done" || o.status === "failed")) namesListener?.(runId, t.step, o.names);
+    const { views: _views, names: _names, ...answer } = o;
+    if (release(runId, t, { ...answer, text: t.text, cuts: t.cuts })) return;
     persist(runId);
     if (t.delivered) return;
     // No turn is live: the result stays in the table, undelivered, and the next turn's `openTasks` queues it. By default that
