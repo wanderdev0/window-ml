@@ -907,7 +907,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .chat-row-pin { display: inline-flex; color: var(--fg-faint); }
 .chat-row-pin svg { width: 12px; height: 12px; }
 /* A field's label, in a settings field or over a dialog's box (`.chat-dialog-label`). */
-.set-field > span, .chat-dialog-label { color: var(--fg-dim); font-size: 0.92em; }
+.set-field > span, .chat-dialog-label, .perm-label { color: var(--fg-dim); font-size: 0.92em; }
 /* `.pol-source-input`: the multi-line source box of a policy or a program manifest. It takes the text field skin below. */
 /* THE TEXT FIELD SKIN, one rule for the panel and the chat page's Extension tab (chat.css only sets the two size
    variables on `.chat-settings-body`, bigger for a thumb): a filled rounded box with no visible border until focus,
@@ -2796,6 +2796,14 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 /* Display math wider than the column scrolls inside its own box. KaTeX lays an equation out as one unbreakable line, so
    a narrow panel or a phone otherwise cuts it off at the edge with no way to read the rest. */
 .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+/* One unbreakable piece of a formula inside a sentence: wider than the text, it scrolls inside its own box. An
+   inline-block that scrolls loses its baseline unless `baseline-source` names it; a browser without that gets a flex
+   box, which keeps the baseline and puts line breaks around the piece in copied text. KaTeX draws up to 2px past a
+   piece's side and 5px below it: the padding holds that, so a piece that fits has nothing to scroll, and the margin
+   takes the padding back. */
+.tex-piece { display: inline-flex; max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 6px 3px; margin: -6px -3px; }
+.tex-piece > .katex-base { flex: none; }
+@supports (baseline-source: first) { .tex-piece { display: inline-block; baseline-source: first; } }
 /* The reply's own markdown body gets breathing room (the header sits tight to the
    edge; the prose shouldn't). Scoped to the direct child so thinking / agent-thought
    / tool-output markdown elsewhere is unaffected. */
@@ -3528,6 +3536,9 @@ html[data-focus] .action-verb { font-weight: 500; }
 
 /* Permissions tab: the self-approval domain whitelist + the Sheets grant. */
 .perm-add { display: flex; gap: 6px; margin-top: 8px; }
+/* The visible label of a permission list's add or filter box, close above the field it names. */
+.perm-label { display: block; margin-top: 8px; }
+.perm-label + .perm-add, .perm-label + .perm-search { margin-top: 3px; }
 .perm-add .test-btn { align-self: center; }
 /* The panel's TEXT BOXES outside a `.set-field`: the Permissions tab's add-a-domain input and its filter, and the
    Settings search above the tabs, so all three read as the same kind of box. */
@@ -3623,8 +3634,9 @@ html[data-focus] .action-verb { font-weight: 500; }
     .secrets-bad .row-name { flex: 0 1 auto; }
     .secrets-bad .row-actions { order: 1; flex: 0 0 100%; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 }
-/* The line saying what a stored policy does not enforce: a limit to read before trusting it, so brighter than the grey facts. */
-.pol-row > .pol-unenforced { color: var(--fg-dim); }
+/* The lines saying what a stored policy does not enforce, and when it ended: to read before trusting it, so brighter than the
+   grey facts. */
+.pol-row > :is(.pol-unenforced, .pol-ended) { color: var(--fg-dim); }
 /* A stored entry's chips, together under its name. */
 .row-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
 /* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
@@ -3685,6 +3697,8 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-deny { color: var(--err); }
 /* A small tag on a policy row: its consumer, or where it came from ("from a card", "proposed by the model"). */
 .pol-tag { color: var(--fg-dim); }
+/* `.pol-past`: what a policy did while it held, on one whose time has passed. */
+.pol-past { color: var(--fg-dim); }
 /* An amber chip: the entry cannot be read. */
 .row-chip-warn { color: color-mix(in srgb, var(--warn) 75%, var(--fg)); border-color: currentColor; font-weight: 600; }
 /* A built-in policy's source, shown as code. */
@@ -4440,7 +4454,8 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
    rather than decorative. */
 .srv-bundle { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; background: var(--panel); }
 /* The bundle's own row — its name and id, above the functions it holds. */
-.srv-bundle-head { display: flex; align-items: center; gap: 8px; }
+/* A bundle's name and its Commander switch or box, which takes a line of its own where the two do not fit on one. */
+.srv-bundle-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 /* The bundle's id, which is what `ml.agent({serverTools})` is given. */
 .srv-bundle-name { font-weight: 600; }
 /* ONE FUNCTION inside a bundle — indented under it, because this is the entry a run would actually be
@@ -5736,10 +5751,42 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-fields .time { font-size: inherit; color: inherit; }
 /* The "Output" heading of a task's detail. */
 .task-detail-h { margin: 2px 0 0; font-size: .85em; font-weight: 600; color: var(--fg-dim); }
+/* A task's output: the "Output" heading with the box's two controls, the find bar when open, then the framed box. */
+.task-outwrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.task-out-head { display: flex; align-items: center; gap: 6px; }
+.task-out-head .task-detail-h { flex: 1 1 auto; margin: 0; }
+/* The icon buttons of the output's head: line times, find, and on a phone the one that opens the pane. */
+.task-out-btn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--fg-dim); cursor: pointer; }
+.task-out-btn svg { width: 15px; height: 15px; }
+.task-out-btn[aria-expanded="true"], .task-out-btn:focus-visible { background: var(--panel-2); color: var(--fg); }
+/* The find bar takes a line of its own here, so it never stands over the output or the two controls. */
+.task-outwrap > .r-find { position: static; flex-wrap: wrap; justify-content: flex-end; }
+.task-outwrap > .r-find .r-find-q { flex: 1 1 90px; min-width: 0; }
+/* The frame of a task's output box: the sentence about missing earlier output, then the scrolling text. */
+.task-outbox { background: var(--panel-2); border-radius: 6px; overflow: hidden; }
+/* Our own words above an output that does not reach back to its start: not part of the output, so not selected with it. */
+.task-out-earlier { margin: 0; padding: 5px 8px; font-size: .85em; color: var(--fg-dim); user-select: none; -webkit-user-select: none; }
+.task-out-earlier:not(:last-child) { border-bottom: 1px solid var(--border); }
+.task-out-earlier + .task-out:empty { display: none; }
 /* A task's output as typed: preformatted monospace in a scrollable box with a height cap. */
-.task-out { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; background: var(--panel-2); border-radius: 6px; font-family: var(--mono); font-size: .85em; white-space: pre; }
+.task-out { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; font-family: var(--mono); font-size: .85em; white-space: pre; }
+.task-out:focus-visible { outline: 1px solid var(--fg-faint); outline-offset: -1px; }
+/* The code block the transcript's output is drawn with, inside the box: the box is its frame and its one scroller. */
+.task-out .code, .task-out .code > code.hljs { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; overflow: visible; font-size: inherit; }
+.task-out .code, .task-out .r-ts-line, :root[data-codewrap] .task-out .code { white-space: pre; word-break: normal; }
+.task-out .code > code.hljs { display: block; min-width: max-content; }
+/* A phone's row shows the output's last lines only, whole lines clipped at the right; the rest is in the pane. */
+.task-out-peek { max-height: none; overflow: hidden; }
 /* The output box when it holds a sentence (reading, absent, could not read) instead of the task's text: wraps, dimmed. */
-.task-out-note { white-space: normal; font-family: inherit; color: var(--fg-dim); max-height: none; }
+.task-out-note { white-space: normal; font-family: inherit; color: var(--fg-dim); max-height: none; background: var(--panel-2); border-radius: 6px; }
+/* A finger: every control of the output is 44px. */
+@media (pointer: coarse) {
+    .task-out-btn { width: 44px; height: 44px; }
+    .task-outwrap > .r-find button { min-width: 44px; min-height: 44px; }
+    /* Two rows: the query across the first, the controls under it. Beside five 44px buttons it has no width. */
+    .task-outwrap > .r-find .r-find-q { min-height: 44px; flex-basis: 100%; }
+    .task-outwrap > .r-find .r-find-n { flex: 1 1 auto; }
+}
 /* The tasks pill in the composer's tools row: the shared pill's look, restated so a surface without chat.css still draws it. */
 .tasks-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: none; border-radius: 999px; background: var(--panel-2); color: var(--fg-dim); font: inherit; font-size: .88em; cursor: pointer; }
 .tasks-pill:hover { color: var(--fg); }

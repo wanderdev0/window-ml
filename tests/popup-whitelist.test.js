@@ -134,10 +134,10 @@ test("popup: a site asking for access is a row above the start asks; its reason 
     sameNodeLoose(row.querySelector(".site-says b"), null, "the site's words never become markup");
     const box = row.querySelector(".req-check input");
     assert.equal(box.checked, false);
-    assert.deepEqual([...row.querySelectorAll(".req-buttons button")].map((b) => b.textContent), ["Allow this session", "Always allow", "Deny"]);
+    assert.deepEqual([...row.querySelectorAll(".req-buttons button")].map((b) => b.textContent), ["Allow until browser restarts", "Always allow", "Deny"]);
 });
 
-test("popup: Allow this session, Always allow (with the agents box) and Deny each send that decision for the request's origin", async () => {
+test("popup: Allow until browser restarts, Always allow (with the agents box) and Deny each send that decision for the request's origin", async () => {
     const r = req({ origin: "https://asker.example", kind: "access", agents: true });
     const click = async (text, tick = false) => {
         const p = await loadPopup({ accessRequests: (pl) => ({ requests: pl.decision ? [] : [r] }) });
@@ -147,7 +147,7 @@ test("popup: Allow this session, Always allow (with the agents box) and Deny eac
         assert.equal(p.doc.getElementById("waiting").hidden, true, `${text}: answered, the block empties`);
         return decisions(p);
     };
-    assert.deepEqual(await click("Allow this session"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "session", agents: false } }]);
+    assert.deepEqual(await click("Allow until browser restarts"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "session", agents: false } }]);
     assert.deepEqual(await click("Always allow", true), [{ origin: "https://asker.example", decision: { kind: "access", answer: "always", agents: true } }]);
     assert.deepEqual(await click("Deny"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "deny" } }]);
 });

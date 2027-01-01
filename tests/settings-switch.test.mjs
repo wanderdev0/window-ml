@@ -186,15 +186,23 @@ test("with no utility model, only the two rows gated on one are disabled, and a 
     }
 });
 
-test("the server tool lists: a function is a switch row, and the Commander bundle's box stays a plain checkbox", async () => {
+test("the server tool lists: a function is a switch row, and so is the Commander bundle's, which turns on and off", async () => {
     const root = await show("extension");
     [...root.querySelectorAll("button")].find((b) => b.textContent.includes("server tools")).click();
     await until("the list's boxes", () => root.querySelector(".srv-curate input"));
     const boxes = [...root.querySelectorAll(".srv-curate input")];
     assert.equal(boxes.length, 2, "Commander and the one function");
     const drawn = (box) => [box.type, box.getAttribute("role"), box.classList.contains("switch")];
-    assert.deepEqual(drawn(root.querySelector(".srv-bundle-head input")), ["checkbox", null, false], "Commander");
+    assert.deepEqual(drawn(root.querySelector(".srv-bundle-head input")), ["checkbox", "switch", true], "Commander");
     assert.deepEqual(drawn(root.querySelector(".srv-fn input")), ["checkbox", "switch", true], "the function");
+    const head = () => root.querySelector(".srv-bundle-head input");
+    for (const [on, stored] of [[true, ["weather"]], [false, []]]) {
+        writes.length = 0;
+        head().click();
+        await tick();
+        assert.deepEqual(writes, [["sync", { commanderServerTools: stored }]], `stored when turned ${on ? "on" : "off"}`);
+        assert.equal(head().checked, on, "and drawn so");
+    }
 });
 
 // --- the DevTools panel keeps its checkboxes ---

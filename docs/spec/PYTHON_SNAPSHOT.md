@@ -134,7 +134,7 @@ together, so one delete removes all of it and one MAC covers all of it.
 | Files row, stale | the row's kind column reads `no longer usable with this version, will be removed` |
 | Delete confirmation | `Delete the saved Python state (55 MB)? The session's variables are gone the next time it starts Python. Your files are not affected. It may be saved again while the setting is on.` |
 | After an eviction for space | `Python state: removed on 3 Jan to free space` |
-| Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `too large`, `not enough memory`, `turned off in Settings` |
+| Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `too large`, `not enough memory`, `turned off in Settings`, `this browser did not give its version or system` |
 | Summary line, not saved, a hub client | `Python state: not saved (<reason>)`, with the same reasons |
 | Summary line, refused | `Python state: could not be restored (<reason>)`: `the file was changed`, `this version differs`, `the layout differs` |
 
@@ -209,6 +209,7 @@ Each is a test or a row a builder writes.
    | --- | --- |
    | session hash, time taken, record version | the offscreen document |
    | core: `BUILD_ID` (`pyodide.mjs`), the wasm's sha256, the pin's tag | the shipped core |
+   | the browser and the machine: Chromium's full version, the operating system, the processor architecture | the browser, read by the offscreen document |
    | packages in load order, one per call, dependencies first, each wheel's sha256: `PY_PACKAGE_LOADS`, `PY_LAZY_LOADS`, then the run's installed wheels (`installWheels`) and tier 3 libraries, in the order loaded | `pyodide-lock.json`, the install record |
    | the hash seed | the boot |
    | the layout: function-table length; each library's name, memory base and table base, in order; the address of `__main__.__dict__` | the dynamic linker (`LDSO`) |
@@ -219,6 +220,22 @@ Each is a test or a row a builder writes.
    Any difference: refuse, delete the image, log it, and the run cold-starts with the loss told. Never restore without
    the guard: the README's section 6 measured a crash, or `SystemError: Type does not define the tp_name field` (a
    live, corrupt interpreter), for every mismatch with the guard off.
+
+   **The browser row.** The core is the same file in every browser, but what fills the heap at boot is not only the
+   core: the browser's own JavaScript and WebAssembly engine runs it. Nothing measured says an image taken under one
+   Chromium version or on one machine restores under another, so any difference is refused, with fine reason `browser`.
+   A value the browser does not give is no image at the take (`not-saved`, fine reason `browser`) and a refusal at the
+   restore: never a match of unknown with unknown. The cost is that a browser update drops every saved state once. The
+   version is the `version` of the entry whose `brand` is `Chromium` in `fullVersionList`
+   (`navigator.userAgentData.getHighEntropyValues`), not the single `uaFullVersion` and not the vendor's own entry
+   (Chrome, Edge, Brave); it was read in a real extension's offscreen document on 2026-12-31. A list with no `Chromium`
+   entry is an absent value. A measurement across versions may loosen this row, in its own change (Open point 15).
+   Jupyter keeps no kernel state across a kernel restart, so neither this row nor "The last good image outlives the
+   worker" (Conditions 5) has a counterpart there.
+
+   **The outside mark is never guessed.** An image whose outside mark is missing or unreadable is refused; it never
+   restores as unmarked. A refused image leaves a fresh namespace and the existing names-lost line, and nothing new for
+   the model.
 3. **The marks ride with the image.** A worker restored from an image of a worker that ran a cell outside the dialect
    gets the outside mark before any post (PYTHON_DIALECT.md, "What an inside run may leave behind is data, never
    code": an inside cell must never run in a namespace an outside cell shaped). The bridge mark is restored the same
@@ -241,11 +258,62 @@ Each is a test or a row a builder writes.
    facts the line carries: `restored` with the time the image was taken, or `lost` with one reason from a CLOSED,
    coarse set: `not-saved` (no image was taken), `refused` (an image existed and failed a check), `removed` (evicted,
    deleted by the person, or archived), with no finer reason. The fine reasons (`pending-task`, `memory`,
-   `size`, `setting-off`, `mac`, `build`, `layout`, `loads`, `evicted`, `deleted`, `archived`) go only to the housekeeping log
+   `size`, `setting-off`, `mac`, `build`, `browser`, `layout`, `loads`, `evicted`, `deleted`, `archived`) go only to the housekeeping log
    and the person's summary line, never to the model, a page or a tool result. They plug into what exists: `nsLoss` and `dropNamespace`
-   (`src/offscreen.ts`), `nsResetWords` (`src/python/ns-reset.ts`), `PY_HAS_RUN` for the resume divider. The wording is
-   model-facing and goes to the coordinator with a bench check (`docs/spec/PROMPT_BUDGET.md`); this spec proposes no
-   wording.
+   (`src/offscreen.ts`), `nsResetWords` (`src/python/ns-reset.ts`), `PY_HAS_RUN` for the resume divider.
+
+   **A clean restore and a restore from an older image read differently.** A restore is CLEAN only when no cell of the
+   run was posted to a worker after the image was taken. That is an age mark on disk beside the image, not a count in
+   memory, because a browser restart loses every count in memory and would otherwise turn an old image into a clean one.
+   `clean` is written only after the new image is whole, and names that image by its MAC tag. It is changed to
+   `cells-after` before the first cell after the image is posted: the post waits for the write, and if the write fails the
+   image is deleted and the cell still runs. A mark that is missing, unreadable, any other value, or that names another
+   image reads as `cells-after`, so doubt always gives the older wording.
+
+   The age mark is outside the MAC, since it changes after the image is written; it chooses the wording and nothing else.
+   It is stored in an IndexedDB database of the extension's own origin, not in the session's file tree, which runs share:
+   no run, cell or page can write there. Whoever can write that store can make an older image read as clean, and nothing
+   else.
+
+   The number of cells posted since the image is kept in the offscreen document's memory only, and is left out when that
+   document closed in between. It counts this run's cells only, and includes a cell whose worker died before it started.
+
+   The words, model-read, on the first cell after the restore and on no later one (accepted 2026-12-31):
+
+   | Restore | Line | Characters |
+   | --- | --- | --- |
+   | clean | `Python names restored as of <ISO>. Files outside /files and open file handles are not restored.` | 114 |
+   | older, count known | `Python names restored as of <ISO>, before your last <n> cells: names they bound or changed are missing or have their old values. Files outside /files and open file handles are not restored.` | 206 at n = 3 |
+   | older, one cell | the same with `before your last cell: names it bound or changed` | |
+   | older, count unknown | the same with `before your latest cells: names they bound or changed` | 206 |
+
+   The mark is written with strict durability to IndexedDB, straight from the offscreen document. Measured 2026-12-31 in a
+   real extension (headless Chromium 151, arm64 Mac, a busy laptop, n = 200 each, ms):
+
+   | Route | Durability | Median | 95th | Worst |
+   | --- | --- | --- | --- | --- |
+   | IndexedDB, straight from the offscreen document (chosen) | strict | 0.8 | 1.5 | 10 |
+   | the same | relaxed | 0.3 | 1.5 | 6 |
+   | IndexedDB, through the service worker | strict | 1.2 | 7.5 | 31.8 |
+   | the same | relaxed | 0.7 | 2 | 21 |
+   | `chrome.storage.local`, through the service worker | none to choose | 0.5 | 0.8 | 11.2 |
+
+   It is paid once per image, by the first cell after it. Relaxed is not chosen: a write lost in a power cut leaves
+   `clean` on an older image, which the mark exists to prevent. The service worker routes are not chosen: a second hop
+   with a worse worst case, through a worker that may be asleep, whose waking was not measured.
+
+   **The lifetimes list follows the setting** (`lifetimesClause`, `src/agent/prompts.ts`; accepted 2026-12-31). Today's
+   sentence says Python variables are gone if the sandbox dies or after the idle time, which is untrue once images are
+   on. The minutes come from `pythonIdleMinutes`, and stay in this sentence because the JavaScript one after it says "or
+   the same idle time". `LIFETIMES_RE` matches every form, so a prompt stored by an older build is still recognised.
+
+   | Setting | Sentence | Added to every call |
+   | --- | --- | --- |
+   | off, or a run whose Python is not kept | today's, unchanged | 0 |
+   | on | `Python variables: this run; after 10 min idle between turns or if the sandbox dies, restored from the last save if any, else gone (the next cell says which).` | 68 characters |
+   | on, `pythonIdleMinutes` 0 | `Python variables: this run; if the sandbox dies, restored from the last save if any, else gone (the next cell says which).` | 69 characters |
+
+   None of these words was measured on a bench.
 5. **When.** The image is taken in `reapWorker` (`src/offscreen.ts`), after the `takeDropped` answer and the re-check
    that no cell was posted meanwhile, and before `entry.w.terminate()`, only when the worker holds a run's namespace
    (`heldRun(principal) !== null`). Recommended: on both reaps of a held namespace, the between-turns one
@@ -254,6 +322,13 @@ Each is a test or a row a builder writes.
    against 11.7 MiB for the whole numpy image (README, section 3). A cell posted while the image is taken cancels the
    take, as a post cancels the reap today. No image on a kill (timeout, crash, kernel death: the heap may be corrupt), on
    a release, or when the offscreen document closes (no event to take it at).
+
+   **The last good image outlives the worker.** A kill, or a reap that skips its image, deletes nothing: the run's next
+   worker restores the image taken before it. Names bound or changed since that image are lost, and the line says so by
+   the time the image was taken and by its own words (Conditions 4). A new image replaces the old one only once it is
+   written whole. Beside what already deletes an image (Conditions 14 to 16, the person's delete, a refused restore) and a
+   failed write of the age mark, one more thing does: a restore that does not finish, where the worker dies or times out
+   before its first cell is posted, so that a bad image cannot end every later worker.
 6. **Only with an idle loop.** Taken only between cells, and only when the event loop holds no pending task, the spend
    queue (`spend-queue.ts`) holds nothing, and no webloop callback is scheduled: a pending task never wakes after a
    restore, silently (README, section 5). Recommended: SKIP the image and record the reason (`pending-task`, Conditions 4),
@@ -268,15 +343,21 @@ Each is a test or a row a builder writes.
    descriptors are reserved by dead streams, so a dead file object raises `EBADF` and never aliases a file opened later.
    The layout guard (2). A hiwire slot rebound by a path from the JS globals is rebound only to what the restoring
    worker's locked-down realm still holds; anything else is a dead marker.
-9. **Loading order, for EVERY run.** Today's single `py.loadPackage(PY_PACKAGE_LOADS)` (`getPyodide`) installs packages
-   concurrently and gives a different layout each boot (README, section 6: 5 of 5 distinct). Every worker-hosted run's
-   worker changes to one package per call, dependencies first, with `PYTHONHASHSEED` passed to `loadPyodide`, whether or
-   not an image will ever be taken, since the maker's layout is fixed at its boot. Measured in Node: 1.9 s against 2.4 s
-   for the start-up set, faster; Chrome is unmeasured (slice 1).
-10. **The hash seed.** Drawn at random at each fresh boot and recorded in the image; a restoring boot reuses the image's.
-    That is per session in effect (one lineage of images per run) and never a constant across sessions: a seed known in
-    advance lets anyone who can shape a cell's input (a page's table, a fetched file) precompute colliding keys and
-    degrade every dict and set to quadratic time, which is what hash randomisation exists to prevent.
+9. **Loading order, for EVERY run.** One `py.loadPackage` call for the whole start-up set installs the packages
+   concurrently and gives a different layout each boot (README, section 6: 5 of 5 distinct). So `startPackages` loads
+   one package per call, dependencies first (`loadOrder`, `loadInOrder`, python-env.ts), with `PYTHONHASHSEED` passed to
+   `loadPyodide` (`pyodideLoadOptions`), whether or not an image will ever be taken, since the maker's layout is fixed at
+   its boot. Both are needed: with either one missing, every Chrome boot had its own layout; with both, six boots under
+   each of three random seeds had one layout per seed. The start is not slower for it: 4.0 s against 4.5 s (medians,
+   README, section 7).
+10. **The hash seed is random, never a constant.** Drawn from `crypto.getRandomValues` at each fresh boot, 1 to 2^32-1
+    (0 turns CPython's hash randomisation off), and recorded in the image under the MAC; a restoring boot reuses the
+    image's. That is per session in effect (one lineage of images per run). A seed known in advance lets anyone who can
+    shape a cell's input (a page's table, a fetched file) precompute colliding keys and degrade every dict and set to
+    quadratic time, which is what hash randomisation exists to prevent. Per boot and not per install, because a seed kept
+    for an install would be shared by every session on it: what one session's output shows of its hash order would then
+    serve against the next. The seed is taken out of `os.environ` before any cell runs (`pinEnvironment`); that is
+    hygiene and not a boundary, since a cell can call `hash()` and print the order of a set.
 11. **Privacy and secrets.** The image holds everything the cells read; it has the session's retention and is deleted
     with it.
     - Privacy mode needs no rule here (decided 2026-12-15; an image is taken whatever the switch says). Privacy mode
@@ -368,13 +449,15 @@ Each is a test or a row a builder writes.
 ## Compatibility, the sweep and the flag
 
 **1. The cheap check, with no boot.** The record's core build id and wasm hash, and each wheel's sha256, compared with
-what the installed extension ships. What main has to read them from:
+what the installed extension ships, and the browser row (Conditions 2) compared with the browser running now, so the
+sweep and the flag below cover a browser update as well. What main has to read them from:
 
 | Value | Where it can be read without starting Python |
 | --- | --- |
 | each wheel's sha256 | `pyodide/pyodide-lock.json` in the built extension (`PYODIDE_CORE` in `build.mjs` copies it), whose `packages[*].sha256` names every wheel; the service worker already fetches this file (`src/sw/sw-python.ts`, the start-up files) |
 | the core's identity | `tools/pyodide-dist.json` pins the artefact's tag and sha256 at build time, but it is not shipped; `pyodide/pyodide.mjs` carries `BUILD_ID`, minified; `pyodide/pyodide.asm.wasm` can be hashed |
 | the run's installed wheels | the run's install record (sha256 per wheel), which `installWheels` already checks |
+| the browser and the machine | `navigator.userAgentData.getHighEntropyValues` |
 
 Recommended: `build.mjs` writes the core's tag, `BUILD_ID`, the wasm's sha256 and a hash of the lock into one generated
 constant, so the check is a comparison of strings in the service worker and the offscreen document. Until then, the lock
@@ -383,9 +466,9 @@ and a hash of the shipped wasm, computed once per extension version.
 **2. The sweep.** On `runtime.onInstalled` with reason `update`, and once per service-worker start, every image whose
 record fails the cheap check is deleted. Each deletion is one housekeeping record (`docs/spec/HOUSEKEEPING_LOG.md`: an
 eviction or sweep the system made on its own is logged; `docs/dev/housekeeping.md`): subsystem `pyodide`, kind
-`snapshot-sweep`, reason `build-changed`, `key` the session hash, `bytes` freed. Nothing is deleted without a record.
+`snapshot-sweep`, reason `build-changed` or `browser`, `key` the session hash, `bytes` freed. Nothing is deleted without a record.
 The other automatic deletions log the same way: kind `snapshot-evict` (reason `budget`), `snapshot-refused` (reason
-`mac`, `build`, `layout` or `loads`, found at restore), `snapshot-skip` (reason the fine reason the image was skipped for). A person's delete and a
+`mac`, `build`, `browser`, `layout` or `loads`, found at restore), `snapshot-skip` (reason the fine reason the image was skipped for). A person's delete and a
 session's delete or archive are asked for, so they are not logged, as `session.delete` is not.
 
 **3. The flag.** A sweep can lag: a profile with many sessions, a worker that has not started since the update. So the
@@ -395,7 +478,35 @@ nothing more: only a real restore makes the model's "restored" true (Conditions 
 
 **The upgrade row.** A fixture of an image record written by an older build (another `BUILD_ID`, another lock),
 met by the new code: the files row and the summary line show it as no longer usable; the sweep deletes it with one
-housekeeping record; and no restore is attempted, even if the session runs Python before the sweep.
+housekeeping record; and no restore is attempted, even if the session runs Python before the sweep. A second fixture is a
+record with no browser row: refused with `browser`, never read as a match. It is made by hand, since slice 1 writes no
+image.
+
+## Test rows for slice 2
+
+Beside the rows named in Conditions 1 and 18 and in the slices table. Each is a row of its own.
+
+- **The browser row.** An image under one version met by another is refused before a byte is written, deleted, reason
+  `browser`; the same for the operating system and for the architecture. A value absent at the take gives no image; absent
+  at the restore, a refusal. In a `fullVersionList` of several brands the `Chromium` entry is the one compared.
+- **The last good image.** An image holds `x`; the next worker binds `y`, changes `x` and dies: the worker after it has
+  the old `x`, no `y`, and the line gives the image's time. The same when that worker's reap skips its image for a
+  pending task. A second image cut off while being written: the first restores. A worker that dies during the restore: the
+  image is deleted and the worker after it starts fresh.
+- **The age mark.** Missing, unreadable and an unknown value, a row each: the older wording, never the clean one. Its
+  write fails: no image is left and the cell runs. A browser restart between an image and its restore, with cells after
+  the image: the unknown-count line. A mark that names another image: the older wording. A second image cut off while
+  being written: the first restores with the older wording.
+- **The sweep.** After a browser change it deletes the image and writes a record with reason `browser`; the record with
+  no browser row is swept the same way.
+- **The person's line.** An image not taken because the browser gave no version, system or architecture reads `this
+  browser did not give its version or system`, and the model's line is the one every `not-saved` gives.
+- **The outside mark.** Missing, and any value but the two written ones: refused. Changed with the MAC not redone:
+  refused. A marked worker restored, saved and restored again is still marked.
+- **The lines.** Clean; older with n = 1 ("before your last cell", never "last 1 cells"), with n = 3 and with no count.
+  Each is on the first cell after the restore and not on the second.
+- **The lifetimes list.** Setting on, off, and on with 0 idle minutes; the figure follows `pythonIdleMinutes`;
+  `LIFETIMES_RE` matches every form and a prompt stored by an older build; no run of two spaces in any form.
 
 ## When it goes on
 
@@ -469,7 +580,7 @@ A failure in items 1 to 3 resets that item's count after the repair.
 6. Compression: gzip through `CompressionStream`, or a wasm zstd as a new dependency (coordinator first).
 7. The quota figures (256 MiB per image, 1 GiB per profile) and the eviction order.
 8. Decided 2026-12-19: no secret scan. What an image may hold is a stated limit (Conditions 11, "No scan").
-9. Whether `PYTHONHASHSEED` is removed from `os.environ` after the boot, so a cell cannot print it.
+9. Settled in slice 1: `PYTHONHASHSEED` is removed from `os.environ` after the boot (Conditions 10).
 10. The core's identity for the cheap check: a generated constant from `build.mjs` (recommended), or the lock plus a
     hashed wasm.
 11. The storage overview's file-tree line, which this feature needs but which belongs to the tree: who builds it.
@@ -478,6 +589,9 @@ A failure in items 1 to 3 resets that item's count after the repair.
 13. Images are taken only by a reap. A browser closed before `pythonIdleMinutes` passes, or a setting of 0 (never
     reap), takes none: accepted, or a second trigger.
 14. Everything slice 0 measures: the internals under the lockdown, the boot-captured addresses, timings, peak memory.
+15. Whether the browser row (Conditions 2) can be loosened to the layout guard alone. The measurement: the same image
+    restored under two Chromium versions, stated with the number of restores, both versions and the date. The version was
+    read in one browser only (2026-12-31: headless Chromium 151, arm64 Mac); other browsers and systems are not checked.
 
 ## Not in scope
 

@@ -223,8 +223,10 @@ namespace is recreated, which is how a loss is noticed (`benchLost`).
 - **The names comparison** (`last` in `name-record.ts`, in the Python worker): each kept namespace's names and object ids as its last
   cell left them, for `unsure`. Lifetime = the namespace; **lost** with it and with the worker, after which the next
   cell simply compares nothing. It holds numbers, so it keeps no value alive.
-- **A cell's name record** (`names` on the worker's result): made per cell and dropped in the offscreen document
-  (CELL_FACTS.md, "The names a cell set"). Nothing keeps it yet.
+- **A cell's name record** (CELL_FACTS.md, "The names a cell set"): kept with the session, on the step's DONE event or, for a
+  detached cell, in its own `agent-step-names` event; lifetime = the session's history. The place it carries comes from
+  `cellPlaces` (offscreen, per worker and run), **lost** with the worker or the run's namespace, after which the next cell
+  starts a new `ns`. A detached cell's record waits in no table: one whose service worker died comes with the held result.
 
 The questions for persisting per run are in the spec's "Python state persists per run".
 
