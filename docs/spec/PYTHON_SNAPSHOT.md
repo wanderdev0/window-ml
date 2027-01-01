@@ -139,7 +139,7 @@ together, so one delete removes all of it and one MAC covers all of it.
 | After an eviction for space | `Python state: removed on 3 Jan to free space` |
 | Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `too large`, `not enough memory`, `turned off in Settings`, `this browser did not give its version or system`, `a package may not have loaded completely` |
 | Summary line, not saved, a hub client | `Python state: not saved (<reason>)`, with the same reasons |
-| Summary line, refused | `Python state: could not be restored (<reason>)`: `the file was changed`, `this version differs`, `the layout differs`, `its packages could not be loaded the same way`, `the restore did not finish`, `turned off in Settings` |
+| Summary line, refused | `Python state: could not be restored (<reason>)`: `the file could not be verified`, `this version differs`, `the layout differs`, `its library <module> was removed or changed`, `its packages could not be loaded the same way`, `the restore did not finish`, `turned off in Settings` |
 
 The person may see the fine reason; the model never does (Conditions 4). No reason names a secret (there is no scan,
 Conditions 11), so a hub client's line reads as this browser's. A skip leaves no
@@ -344,10 +344,11 @@ Each is a test or a row a builder writes.
    | `browser`, at the restore | `refused` | `snapshot-refused` | `this version differs` |
    | `browser`, at the sweep | `removed` | `snapshot-sweep` | none |
    | `build` at the restore, `build-changed` at the sweep | `refused`, `removed` | `snapshot-refused`, `snapshot-sweep` | `this version differs`, none |
-   | `mac` | `refused` | `snapshot-refused` | `the file was changed` |
+   | `mac` | `refused` | `snapshot-refused` | `the file could not be verified` |
    | `layout` | `refused` | `snapshot-refused` | `the layout differs` |
    | `loads`, at the take: a load of unknown outcome | `not-saved` | `snapshot-skip` | `a package may not have loaded completely` |
-   | `loads`, at the restore | `refused` | `snapshot-refused` | `its packages could not be loaded the same way` |
+   | `loads`, at the restore: a library of the list is gone or differs | `refused` | `snapshot-refused` | `its library <module> was removed or changed` |
+   | `loads`, at the restore: anything else | `refused` | `snapshot-refused` | `its packages could not be loaded the same way` |
    | `restore-unfinished` | `refused` | `snapshot-refused` | `the restore did not finish` |
    | `unreadable`: a record the sweep cannot read | `removed` | `snapshot-sweep` | none |
    | `evicted` | `removed` | `snapshot-evict`, reason `budget` | `removed on <date> to free space` |
