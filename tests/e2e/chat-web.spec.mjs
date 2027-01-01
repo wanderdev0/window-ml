@@ -4094,6 +4094,202 @@ test("wheeling back to the bottom keeps the page following output streamed strai
     expect(errors, "no page errors").toEqual([]);
 });
 
+// --- a press holds the follow ---
+
+/** A session that scrolls, with a settled answer holding a link, a finished step, and (with `running`) a step still
+ *  running. `stream(ms)` then grows it by a line every `ms` and `hush()` stops that. */
+async function followed(page, hash, { running = false } = {}) {
+    const key = `laptop:${hash}`;
+    await page.evaluate(([k, h, running]) => {
+        const f = globalThis.__chatFake;
+        const emit = (turn, ev) => f.emit(k, { id: h, ts: Date.now(), save: ev.kind !== "agent-stream", session: { hash: h, turn }, ...ev });
+        f.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "running", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Compare fares" });
+        emit(0, { kind: "agent", task: "Compare fares", model: "fake", maxSteps: 30 });
+        const filler = Array.from({ length: 40 }, (_, i) => `- fare ${i}`).join("\n");
+        emit(0, { kind: "agent-result", steps: 0, hitCap: false, summary: `${filler}\n\nThe [fare table](https://example.com/fares) has them all, as listed above for both legs.` });
+        emit(1, { kind: "agent", task: "And the return leg?", model: "fake", maxSteps: 30 });
+        emit(1, { kind: "agent-step", step: 1, seq: 1, tool: "exec", arguments: { js: "1" }, result: "1", toolMs: 90 });
+        if (running) emit(1, { kind: "agent-step", step: 2, seq: 2, pending: true, tool: "python_exec", arguments: { code: "1" }, renderIn: { type: "python-in", mode: "script", code: "1" } });
+        let n = 0, text = "";
+        globalThis.__more = () => {
+            text += `- return ${n++}\n`;
+            if (running) emit(1, { kind: "agent-step", step: 2, seq: 2, streamOutput: text });
+            else emit(1, { kind: "agent-stream", step: 2, localStep: 2, content: text, tokens: n });
+        };
+        globalThis.__clicked = [];
+        window.addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (a) { globalThis.__clicked.push(a.textContent); e.preventDefault(); } }, true);
+    }, [key, hash, running]);
+    await page.goto(`${server.url}#/s/${encodeURIComponent(key)}`);
+    await page.locator(`main[data-session="${key}"] .astep.tool`).first().waitFor();
+    const scroller = page.locator(".chat-transcript");
+    const top = () => scroller.evaluate((el) => el.scrollTop);
+    const height = () => scroller.evaluate((el) => el.scrollHeight);
+    const gap = () => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+    // The streamed answer's first draw, before any press: positions read after it hold still until `stream()`.
+    await page.evaluate(() => globalThis.__more());
+    await page.waitForTimeout(400);
+    await expect.poll(gap).toBeLessThan(2);
+    return {
+        top, height, gap,
+        stream: () => page.evaluate(() => { globalThis.__iv = setInterval(globalThis.__more, 100); }),
+        hush: () => page.evaluate(() => clearInterval(globalThis.__iv)),
+        clicked: () => page.evaluate(() => globalThis.__clicked),
+        /** Wait until the transcript is `px` taller than `from`. */
+        grew: (from, px = 60) => expect.poll(height).toBeGreaterThan(from + px),
+        link: page.locator('.chat-transcript a[href="https://example.com/fares"]'),
+        head: (seq) => page.locator(`.chat-transcript .astep.tool[data-astep-seq="${seq}"] > .astep-head`),
+    };
+}
+/** The middle of the first line box of `locator`. */
+const lineMiddle = (locator) => locator.evaluate((e) => { const r = e.getClientRects()[0]; return { x: r.left + Math.min(r.width / 2, 60), y: r.top + r.height / 2 }; });
+
+for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
+    test(`${name}: a press on a settled link while an answer streams holds the transcript, reaches the link, and then catches up`, async () => {
+        const { page, errors } = await open(viewport, "", ORDINARY_FOLD);
+        const w = await followed(page, "f0110501");
+        const p = await lineMiddle(w.link);
+        await page.mouse.move(p.x, p.y);
+        await page.mouse.down();
+        const held = await w.top();
+        await w.stream();
+        await w.grew(await w.height());
+        expect(await w.top(), "nothing scrolls while the pointer is down").toBe(held);
+        await w.hush();
+        await page.mouse.up();
+        expect(await w.clicked(), "the click reaches what was pressed").toEqual(["fare table"]);
+        await expect.poll(w.gap).toBeLessThan(2);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+}
+
+test("a press that lands mid-glide stops the glide, and the release brings the bottom back", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, "f0110502");
+    const seen = await page.evaluate(async () => {
+        const el = document.querySelector(".chat-transcript"), link = el.querySelector('a[href="https://example.com/fares"]');
+        const gap = () => el.scrollHeight - el.scrollTop - el.clientHeight;
+        const frame = () => new Promise((r) => requestAnimationFrame(r));
+        const from = el.scrollHeight;
+        globalThis.__more();
+        // The first frame on which the glide has begun and has not arrived.
+        for (let i = 0; i < 60 && !(el.scrollHeight > from && gap() > 1 && gap() < el.scrollHeight - from - 1); i++) await frame();
+        const mid = gap();
+        link.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, buttons: 1 }));
+        const at = el.scrollTop;
+        for (let i = 0; i < 20; i++) await frame();
+        const after = el.scrollTop;
+        link.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+        return { mid, at, after };
+    });
+    expect(seen.mid, "the press began with the glide under way").toBeGreaterThan(1);
+    expect(seen.after).toBe(seen.at);
+    await expect.poll(w.gap).toBeLessThan(2);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a press during which nothing arrives scrolls nothing on release", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, "f0110503");
+    // A few px off the bottom: near enough that the follow stays on.
+    await page.locator(".chat-transcript").evaluate((el) => { el.scrollTop -= 20; });
+    await page.waitForTimeout(200);
+    const at = await w.top(), p = await lineMiddle(w.link);
+    await page.mouse.click(p.x, p.y, { delay: 100 });
+    await page.waitForTimeout(300);
+    expect(await w.top()).toBe(at);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a press that opens a finished step while an answer streams leaves its head where it was pressed", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, "f0110504");
+    const head = w.head(1), p = await lineMiddle(head);
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down();
+    const at = (await head.boundingBox()).y;
+    await w.stream();
+    await w.grew(await w.height());
+    await w.hush();
+    await page.mouse.up();
+    await expect(head.locator("..")).toHaveClass(/\bopen\b/);
+    await page.waitForTimeout(400);
+    expect(Math.abs((await head.boundingBox()).y - at)).toBeLessThan(2);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a press on the running step's head leaves the follow going", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, "f0110505", { running: true });
+    await w.head(2).click();   // open, so its output grows the page
+    await page.waitForTimeout(400);
+    const p = await lineMiddle(w.head(2));
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down();
+    const held = await w.top();
+    await w.stream();
+    await expect.poll(w.top, "the follow goes on under this press").toBeGreaterThan(held + 20);
+    await w.hush();
+    await page.mouse.up();
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("dragging a selection while an answer streams selects text, and the follow goes on after the release", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, "f0110506");
+    const box = await w.link.boundingBox();
+    // From the plain words after the link: a drag that begins on a link drags the link.
+    await page.mouse.move(box.x + box.width + 6, box.y + box.height / 2);
+    await page.mouse.down();
+    const held = await w.top();
+    await w.stream();
+    await page.mouse.move(box.x + box.width + 200, box.y + box.height / 2, { steps: 5 });
+    await page.waitForTimeout(1300);   // longer than a tap's window (USER_SCROLL_MS)
+    expect(await w.top()).toBe(held);
+    await page.mouse.up();
+    expect(await page.evaluate(() => String(getSelection()))).toContain("them all");
+    await w.grew(await w.height());
+    await w.hush();
+    await expect.poll(w.gap).toBeLessThan(2);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("touch: a finger held on a link while an answer streams reaches it, and a finger that scrolls still scrolls @mobile", async () => {
+    const { page, errors } = await open(PHONE, "", ORDINARY_FOLD, true);
+    const w = await followed(page, "f0110507");
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+    const p = await lineMiddle(w.link);
+    await touch("touchStart", [p]);
+    const held = await w.top();
+    await w.stream();
+    await w.grew(await w.height());
+    expect(await w.top(), "nothing scrolls while the finger is down").toBe(held);
+    await w.hush();
+    await touch("touchEnd", []);
+    await expect.poll(w.clicked).toEqual(["fare table"]);
+    await expect.poll(w.gap).toBeLessThan(2);
+    await w.stream();
+    // Past a tap's window, so the drag below starts on a transcript that scrolls nothing of its own accord.
+    // A finger moving down the screen scrolls up the transcript, and the reader is left there.
+    await touch("touchStart", [{ x: 200, y: 300 }]);
+    for (let i = 1; i <= 12; i++) { await touch("touchMove", [{ x: 200, y: 300 + i * 30 }]); await page.waitForTimeout(16); }
+    await touch("touchEnd", []);
+    await page.waitForTimeout(600);
+    expect(await w.gap()).toBeGreaterThan(100);
+    const there = await w.top();
+    await w.grew(await w.height());
+    expect(Math.abs(await w.top() - there)).toBeLessThan(2);
+    await w.hush();
+    expect(errors, "no page errors").toEqual([]);
+    await page.context().close();
+});
+
 // --- what a remote client is not offered ---
 
 test("the Run state panel is not offered here: it reads this browser's own runs, and a remote client has none", async () => {

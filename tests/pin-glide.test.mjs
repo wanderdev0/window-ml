@@ -59,6 +59,14 @@ test("stop() leaves the scroller where the reader took it", () => {
     assert.equal(w.el.scrollTop, at);
 });
 
+test("stop() says whether a glide was in flight, which is what a press then owes the follow", () => {
+    const w = world();
+    assert.equal(w.pin.stop(), false);
+    w.el.grow(26); w.pin.follow(); w.frame();
+    assert.equal(w.pin.stop(), true);
+    assert.equal(w.pin.stop(), false);
+});
+
 test("the easing starts fast and lands exactly", () => {
     assert.equal(easeOut(0), 0);
     assert.equal(easeOut(1), 1);
