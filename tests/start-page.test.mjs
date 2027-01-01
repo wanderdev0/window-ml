@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
 
-let attachablePicture, h, render, StartPage, uploadsForDocs, ChatStore, FakeHost, saveDraft, saveDraftImages, loadDraftImages, loadDraftFiles, saveDraftFiles, doc, win;
+let attachablePicture, PICTURE_DRAW_MAX_MS, h, render, StartPage, uploadsForDocs, ChatStore, FakeHost, saveDraft, saveDraftImages, loadDraftImages, loadDraftFiles, saveDraftFiles, doc, win;
 const IMG = "data:image/png;base64,iVBORw0KGgo=";
 const IMG2 = "data:image/png;base64,iVBORw0KGgoAAAAB";
 const flush = async (ms = 120) => { await new Promise((r) => setTimeout(r, ms)); };
@@ -21,7 +21,7 @@ before(async () => {
     doc = win.document;
     ({ h, render } = require_("preact"));
     ({ StartPage, uploadsForDocs } = await import("../src/chat/start-page.tsx"));
-    ({ attachablePicture } = await import("../src/sidebar/transcript/picture-attach.ts"));
+    ({ attachablePicture, PICTURE_DRAW_MAX_MS } = await import("../src/sidebar/transcript/picture-attach.ts"));
     ({ ChatStore } = await import("../src/chat/chat-store.ts"));
     ({ FakeHost } = await import("../src/chat/fake-host.ts"));
     ({ saveDraft, saveDraftImages, loadDraftImages, loadDraftFiles, saveDraftFiles } = await import("../src/sidebar/drafts.ts"));
@@ -663,7 +663,7 @@ test("UPGRADE: a stored SVG between two PNGs is shown, sent and kept as a PNG, i
     } finally { undo(); }
 });
 
-test("UPGRADE: while a stored SVG is drawn it is counted and not sent, and the draft keeps all three", async () => {
+test("UPGRADE: while a stored SVG is drawn it is counted and nothing starts, and the draft keeps all three", async () => {
     const undo = fakeDrawing();
     try {
         const svg = storedSvg("slow");
@@ -685,19 +685,22 @@ test("UPGRADE: while a stored SVG is drawn it is counted and not sent, and the d
         undo.release();
         await flush(60);
         assert.deepEqual(loadDraftImages("start"), [IMG, svg, IMG2]);
-        // Back again, one of the shown pictures is removed and the rest sent while the SVG is still being drawn.
+        // Back again, one of the shown pictures is removed while the SVG is still being drawn: nothing starts until it is.
         render(h(StartPage, { store, narrow: true, initialKind: "chat", onStarted: (k) => started.push(k) }), host);
         await until(() => spinners(host) === 1);
         host.querySelectorAll(".cthumb-x")[1].click();
         await until(() => loadDraftImages("start").length === 2);
         assert.deepEqual(loadDraftImages("start"), [IMG, svg]);
         send(host).click();
-        await until(() => startCommands().length && thumbs(host).length === 0);
-        assert.deepEqual(startCommands()[0].images, [IMG]);
+        await flush();
+        assert.deepEqual(startCommands(), []);
         undo.release();
-        await until(() => loadDraftImages("start")[0] === DRAWN);
-        assert.deepEqual(thumbs(host), [DRAWN], "what was not sent stays, drawn");
-        assert.deepEqual(loadDraftImages("start"), [DRAWN]);
+        await until(() => loadDraftImages("start")[1] === DRAWN);
+        assert.deepEqual(thumbs(host), [IMG, DRAWN]);
+        send(host).click();
+        await until(() => startCommands().length && thumbs(host).length === 0);
+        assert.deepEqual(startCommands()[0].images, [IMG, DRAWN]);
+        assert.deepEqual(loadDraftImages("start"), []);
     } finally { undo(); }
 });
 
@@ -736,3 +739,62 @@ test("UPGRADE: a draft of only PNGs is drawn at once and decodes nothing", async
         assert.equal(decoded, 0);
     } finally { globalThis.Image = Real; }
 });
+
+// --- a start waits for what is still being read or drawn ---
+
+const PREPARING = "Still preparing what you attached.";
+const preparing = (host) => [...host.querySelectorAll('[role="status"]')].map((e) => e.textContent).filter((t) => t === PREPARING);
+const enter = async (host) => { box(host).dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await flush(); };
+
+for (const what of ["picture", "text file"]) {
+    test(`while a ${what} is still being read, Enter and the button start nothing and keep the text; then they start it`, async () => {
+        const undo = fakeDrawing();
+        try {
+            const host = await mount("chat", { attachFiles: true });
+            await type(host, "look at this");
+            let read;
+            const slowFile = () => {
+                const f = new win.File(["a\n"], "slow.txt", { type: "text/plain" });
+                Object.defineProperty(f, "arrayBuffer", { value: () => new Promise((res) => { read = () => res(new TextEncoder().encode("a\n").buffer); }) });
+                return f;
+            };
+            await paste(host, [pasted(what === "picture" ? svgFile("s.svg", "slow") : slowFile())]);
+            assert.deepEqual(preparing(host), [PREPARING]);
+            assert.equal(send(host).disabled, true);
+            send(host).click();
+            await enter(host);
+            assert.deepEqual(startCommands(), [], "nothing went");
+            assert.equal(box(host).value, "look at this");
+            if (what === "picture") undo.release(); else read();
+            await until(() => !send(host).disabled);
+            assert.deepEqual(preparing(host), []);
+            assert.deepEqual(startCommands(), [], "and nothing started by itself");
+            await enter(host);
+            const [c] = startCommands();
+            assert.equal(c.text, "look at this");
+            assert.equal((c.images ?? c.files).length, 1);
+        } finally { undo(); }
+    });
+}
+
+for (const stuck of ["decode", "encode"]) {
+    test(`a picture whose ${stuck} never ends is left out after the limit, and not before`, async (t) => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        const never = new Promise(() => {});
+        const raster = {
+            decode: () => (stuck === "decode" ? never : Promise.resolve({ source: {}, width: 1, height: 1, close() {} })),
+            canvas: () => ({ getContext: () => ({ drawImage() {} }) }),
+            encode: () => never,
+        };
+        let got;
+        void attachablePicture("data:image/svg+xml;base64,PHN2Zy8+", "a.svg", raster).then((a) => { got = a; });
+        const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+        await settle();
+        t.mock.timers.tick(PICTURE_DRAW_MAX_MS - 1);
+        await settle();
+        assert.equal(got, undefined);
+        t.mock.timers.tick(1);
+        await settle();
+        assert.deepEqual(got, { why: "a.svg was left out: this browser cannot draw it." });
+    });
+}

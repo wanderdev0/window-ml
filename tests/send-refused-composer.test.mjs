@@ -235,3 +235,112 @@ for (const [sentence, hash] of [["Your message was not sent: you stopped all run
         store.close();
     });
 }
+
+// --- a send waits for what is still being read or drawn, and it stays with its session ---
+
+const PREPARING = "Still preparing what you attached.";
+const SLOW_SVG = `<svg>slow</svg>`, DRAWN_LATE = "data:image/png;base64,iVBORw0KGgoLATE";
+
+/** A Composer over a services table that records its sends, with a picture that draws only at `drawn()` and a text file
+ *  that reads only at `read()`. `show` turns the same box to a session; `done` undoes the stand-ins. */
+function slowBox(multiline) {
+    const proto = win.HTMLCanvasElement.prototype, { getContext, toDataURL } = proto, Real = globalThis.Image;
+    proto.getContext = () => ({ drawImage() {} });
+    proto.toDataURL = () => DRAWN_LATE;
+    const drawings = [], reads = [], sends = [];
+    globalThis.Image = class { naturalWidth = 4; naturalHeight = 3; set src(_url) { drawings.push(() => this.onload()); } };
+    services.installServices({ ...ext, acceptsFiles: () => true, acceptsPdf: () => false, stillLive: () => false, sendToSession: async (key, text, images, files) => { sends.push(structuredClone({ key, text, images, files: files.map((f) => f.name) })); return { ok: true }; } });
+    const root = document.getElementById("root");
+    const $ = (sel) => root.querySelector(sel);
+    const field = () => $(multiline ? "textarea.cinput" : "input.cinput");
+    const give = async (...files) => {
+        Object.defineProperty($('input[type="file"]'), "files", { configurable: true, value: files });
+        $('input[type="file"]').dispatchEvent(new win.Event("change", { bubbles: true }));
+        await settle();
+    };
+    return {
+        root, sends, drawings, give,
+        show: async (key) => { render(h(Composer, { multiline, s: { hash: key, kind: "agent", status: "done", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {}, turns: [] } }), root); await settle(); },
+        picture: () => new win.File([SLOW_SVG], "slow.svg", { type: "image/svg+xml" }),
+        textFile: () => {
+            const f = new win.File(["a\n"], "slow.txt", { type: "text/plain" });
+            Object.defineProperty(f, "arrayBuffer", { value: () => new Promise((res) => reads.push(() => res(new TextEncoder().encode("a\n").buffer))) });
+            return f;
+        },
+        drawn: async () => { drawings.splice(0).forEach((f) => f()); await settle(); await settle(); },
+        read: async () => { reads.splice(0).forEach((f) => f()); await settle(); await settle(); },
+        type: async (v) => { field().value = v; field().dispatchEvent(new win.Event("input", { bubbles: true })); await settle(); },
+        value: () => field().value,
+        enter: async () => { field().dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await settle(); },
+        click: async () => { $('button[aria-label="Send"]').click(); await settle(); },
+        line: () => [...root.querySelectorAll('[role="status"]')].map((e) => e.textContent).filter((t) => t === PREPARING),
+        thumbs: () => [...root.querySelectorAll(".cthumb img")].map((i) => i.getAttribute("src")),
+        spinners: () => root.querySelectorAll(".cthumb-load").length,
+        pills: () => root.querySelectorAll(".file-pill").length,
+        done: () => { render(null, root); Object.assign(proto, { getContext, toDataURL }); globalThis.Image = Real; },
+    };
+}
+
+for (const [surface, multiline, hash] of [["the panel's one-line box", false, "bbbb0001"], ["the chat page's box", true, "bbbb0002"]]) {
+    for (const [what, kind, release] of [["picture", "picture", "drawn"], ["text file", "textFile", "read"]]) {
+        test(`${surface}: while a ${what} is still being read, Enter and Send send nothing and keep the text; then they send it`, async () => {
+            const b = slowBox(multiline);
+            try {
+                await b.show(`local:${hash}${kind}`);
+                await b.type("look at this");
+                await b.give(b[kind]());
+                assert.deepEqual(b.line(), [PREPARING]);
+                await b.enter();
+                await b.click();
+                assert.deepEqual(b.sends, [], "nothing went");
+                assert.equal(b.value(), "look at this");
+                await b[release]();
+                assert.deepEqual(b.line(), [], "the line is gone");
+                assert.deepEqual(b.sends, [], "and nothing went by itself");
+                await b.enter();
+                assert.equal(b.sends.length, 1);
+                assert.equal(b.sends[0].text, "look at this");
+                assert.equal(b.sends[0].images.length + b.sends[0].files.length, 1, "with what was attached");
+            } finally { b.done(); }
+        });
+    }
+}
+
+for (const [what, kind, release] of [["picture", "picture", "drawn"], ["text file", "textFile", "read"]]) {
+    test(`a ${what} still being read when the box turns to another session is not put there, and holds nothing up`, async () => {
+        const b = slowBox(false);
+        try {
+            const [a, c] = [`local:bbbb0011${kind}`, `local:bbbb0012${kind}`];
+            await b.show(a);
+            await b.give(b[kind]());
+            await b.show(c);
+            assert.equal(b.spinners(), 0, "no spinner in the other box");
+            assert.deepEqual(b.line(), []);
+            await b.give(new win.File([Buffer.from(PIXEL.split(",")[1], "base64")], "own.png", { type: "image/png" }));
+            assert.deepEqual(b.thumbs(), [PIXEL], "its own picture is not queued behind the other session's");
+            await b[release]();
+            assert.deepEqual(b.thumbs(), [PIXEL]);
+            assert.equal(b.pills(), 0);
+            assert.equal(b.spinners(), 0);
+            await b.type("mine");
+            await b.click();
+            assert.deepEqual(b.sends, [{ key: c, text: "mine", images: [PIXEL], files: [] }]);
+            assert.deepEqual(drafts.loadDraftImages(c), []);
+            assert.deepEqual(drafts.loadDraftFiles(c), []);
+        } finally { b.done(); }
+    });
+}
+
+test("control: a refused send put back into the box while a picture is still being drawn does not drop that picture", async () => {
+    const b = slowBox(false);
+    try {
+        const key = "local:bbbb0021";
+        await b.show(key);
+        await b.give(b.picture());
+        drafts.putBackDraft(key, "back", [PIXEL], []);
+        await settle();
+        await b.drawn();
+        assert.deepEqual(b.thumbs(), [PIXEL, DRAWN_LATE]);
+        assert.equal(b.spinners(), 0);
+    } finally { b.done(); }
+});

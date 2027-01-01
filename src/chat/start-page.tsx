@@ -21,7 +21,7 @@ import { setVisionChoice, visionChoices } from "./view-mode";
 import { visionFor } from "../vision-choice";
 import { TurnChips, useTurnScan } from "../sidebar/transcript/turn-scan-ui";
 import { FileStrip, ThumbStrip, sentFile, useImageAttach, type PendingFile } from "../sidebar/transcript/composer";
-import { imagesRefusal, type SentFile } from "../contract/contract-run";
+import type { SentFile } from "../contract/contract-run";
 import { cursorTipOn } from "../sidebar/ui-kit";
 import type { ChatStore } from "./chat-store";
 import type { ChatExtras } from "./extras";
@@ -196,7 +196,7 @@ export function StartPage({ store, onStarted, initialKind, initialRuntime, extra
     // a chat the worker hosts always streams (`chat-stream`, sw-chat.ts), so `chat.start` has no option to send.
     const streaming = kind === "agent";
     // Text, or an image or a file alone: the start commands accept any of them (session-commands.ts).
-    const ready = (!!text.trim() || att.imgs.length > 0 || att.sendable.length > 0) && !imagesRefusal(att.imgs.length) && !busy && rt.online && (kind === "chat" || (pick.ready && blocked.kind === "ok"));
+    const ready = (!!text.trim() || att.imgs.length > 0 || att.sendable.length > 0) && !att.holdsSend && !busy && rt.online && (kind === "chat" || (pick.ready && blocked.kind === "ok"));
     const uploadsByDoc = uploadsForDocs(att.docs, att.reasons, uploads);
     const start = async (): Promise<void> => {
         if (!ready) return;
