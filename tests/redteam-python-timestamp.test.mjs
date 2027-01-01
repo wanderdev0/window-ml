@@ -853,7 +853,7 @@ test("D5: the spec's timestamp section states the invariant, the zone rule, the 
     assert.ok(doc.includes("`tz=` takes a fixed offset, an `Area/Name` text or an exact stock zone object; any other asks."));
     assert.ok(doc.includes("A constructor reads ISO date texts only, so `pd.Timestamp(\"Dec 24 2026\")` asks, and `now`, `today` and `utcnow` ask."));
     assert.ok(doc.includes("| any cell after an approved cell replaced one of the functions the setup covers |"));
-    assert.ok(doc.includes("| any cell after an approved cell changed `zoneinfo.TZPATH` | a zone text would be looked up in other folders |"));
+    assert.ok(doc.includes("| any cell after an approved cell called `zoneinfo.reset_tzpath` | a zone text would be looked up in other folders |"));
     assert.ok(doc.includes("In a worker no approved cell ran in, a zone text opens no file outside the library folder."));
     assert.ok(doc.includes("src/python/python-dialect-timestamp.ts"));
     assert.ok(!/pytz|dateutil|tzdata/.test(doc), "the spec names no refused zone library");
