@@ -193,7 +193,7 @@ before(async () => {
     for (const e of [...ATTRIBUTE_ROWS, ...Object.values(CALLS).flatMap((m) => Object.values(m).flat()), ...OPERATOR_ROWS, ...TEXT_ROWS]) {
         PLAIN[e] = py.runPython(`plain_of(${JSON.stringify(e)})`, { globals: host });
     }
-    for (const pt of ["UTC"]) PLAIN[GOAL(pt)] = py.runPython(`import io, contextlib\nout = io.StringIO()\nwith contextlib.redirect_stdout(out):\n    exec(${JSON.stringify(GOAL(pt))}, {})\nout.getvalue()`, { globals: host });
+    for (const pt of ["UTC", "US/Pacific"]) PLAIN[GOAL(pt)] = py.runPython(`import io, contextlib\nout = io.StringIO()\nwith contextlib.redirect_stdout(out):\n    exec(${JSON.stringify(GOAL(pt))}, {})\nout.getvalue()`, { globals: host });
     assert.strictEqual(String(await py.runPythonAsync(dialectSetup(FILES))), "");
 }, { timeout: 240000 });
 
@@ -246,7 +246,12 @@ test("the goal cell runs inside and prints what plain Python prints", { timeout:
     const r = await cell(await fresh(""), GOAL("UTC"));
     assert.deepStrictEqual([r.refused, r.error, r.out], ["", "", PLAIN[GOAL("UTC")]]);
 });
-test("the goal cell with US/Pacific", { skip: "waiting: tzdata is not shipped (#3039)" }, () => {});
+test("the goal cell with US/Pacific runs inside and prints what plain Python prints", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const r = await cell(await fresh(""), GOAL("US/Pacific"));
+    assert.deepStrictEqual([r.refused, r.error, r.out], ["", "", PLAIN[GOAL("US/Pacific")]]);
+    assert.match(r.out, /^now PT: 2026-12-27 02:09:53-08:00$/m);
+});
 test("in a worker no approved cell ran in, no zone text makes an inside cell open a file outside the library folder, or reach the network; a cell that raised opens only what formatting its error opens", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     const opened = [], fetched = [];

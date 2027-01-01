@@ -486,7 +486,7 @@ test("every Area/Name zone this Node knows, under a listed area, is accepted", T
 test("ZONE_AREAS and ZONE_FOLDERS are the zone data's directories", T, (t) => {
     if (skip) return t.skip(skip);
     const wheel = fs.existsSync(WHEEL_DIR) ? fs.readdirSync(WHEEL_DIR).find((f) => /^tzdata-.*\.whl$/.test(f)) : null;
-    if (!wheel) return t.skip("no tzdata wheel in pyodide-wheels: the zone data is not shipped here yet");
+    assert.ok(wheel, "no tzdata wheel in pyodide-wheels: run `npm run fetch-pyodide`");
     py.FS.writeFile("/tmp/tzdata.whl", fs.readFileSync(path.join(WHEEL_DIR, wheel)));
     const dirs = py.runPython(`
 import json, zipfile
