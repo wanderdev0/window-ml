@@ -10,7 +10,8 @@
 // growth is not the person's, and a press begun inside a hold or before a move begins nothing.
 // pin: in the sidebar app: the deck's first card, a step card on appearing and after moving, every shared-row answer
 // (Keep, Always, Always allow, Dismiss, End run, Go back, the Deny-with-message chevron, Deny the rest), an ask card
-// on appearing, a second ask arriving, the page ask, touch presses, the same-press guard, and a press that began on
+// on appearing, a second ask arriving, the page ask, a files-edit ask card (a model's delete of an attached file) on
+// appearing, moving and with a window closed over it, touch presses, the same-press guard, and a press that began on
 // another card.
 
 const { test, after } = require("node:test");
@@ -36,6 +37,9 @@ const ask = (n, over = {}) => ({ id: aid(n), kind: "sh", facts: FACTS, state: "p
 const taskAsk = (hash, a) => ({ kind: "agent-task-ask", id: hash, ts: Date.now(), save: true, session: { hash, turn: 0 }, ask: a });
 const stepAsk = (over = {}) => ({ id: ID, kind: "sh", facts: FACTS, state: "pending", raisedAt: 1000, ...over });
 const pageAsk = (over = {}) => ({ id: ID, kind: "page", state: "pending", raisedAt: 1000, facts: { origin: "https://shop.example", tool: "add_item", builtinName: false, args: { sku: "A-100", nested: { a: 1 } }, secrets: [] }, ...over });
+const FILES_FACTS = { op: "delete", path: "attached/f1/2026-12-quarterly-report.xlsx", exists: true, size: 2483200, attachedAt: "2026-12-14T09:12:00Z", referenced: true };
+const filesAsk = (over = {}) => ({ id: ID, kind: "files-edit", facts: FILES_FACTS, state: "pending", raisedAt: 1000, ...over });
+const filesCard = (w) => askCards(w).find((c) => /2026-12-quarterly-report\.xlsx/.test(c.textContent));
 
 const settle = async (w) => { await w.tick(); await w.tick(); };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -725,6 +729,139 @@ test("guards: a page ask card is held on appearing, and a press begun before the
     await untilLive(w, card);
     await press(w, approve());
     assert.deepEqual(sent().map((m) => [m.hash, m.ask, m.decision]), [[hash, ID, true]]);
+});
+
+// --- a files-edit ask card (a model's delete of an attached file; src/session/files-edit-ask.ts) (sidebar app) ---
+
+// guards: a files-edit ask card inside a running step is held on appearing: Approve, Deny and the Deny-with-a-message chevron answer nothing inside the hold, and one press after it answers once with its ask id.
+test("guards: a files-edit ask card inside a running step ignores Approve, Deny and the Deny-with-a-message chevron inside the hold from appearing, and answers once after it", async () => {
+    for (const which of ["yes", "no", "more"]) {
+        const hash = `rcfe1${which}`;
+        const w = await stepWorld(hash, runningStep(hash, [filesAsk()]));
+        const sent = posts(w);
+        const sel = which === "yes" ? ".appr-btn.yes" : which === "no" ? ".appr-btn.no:not(.appr-deny-more)" : ".appr-btn.no.appr-deny-more";
+        const c = filesCard(w);
+        assert.ok(c, `${which}: the files-edit ask card drew`);
+        assert.ok(/delete/.test(c.textContent), `${which}: the card says what the step wants to do`);
+        const b = c.querySelector(sel);
+        assert.ok(b, `${which}: the answer is drawn`);
+        assert.ok(isHeld(b), `${which}: held on appearing`);
+        await press(w, b);
+        assert.equal(sent().length, 0, `${which}: a press inside the hold posts nothing`);
+        if (which === "more") sameNodeLoose(w.shadow.querySelector(".chat-dialog .appr-say"), null, "the deny-with-message dialog did not open inside the hold");
+        await untilLive(w, filesCard);
+        await press(w, filesCard(w).querySelector(sel));
+        if (which === "more") {
+            assert.ok(w.shadow.querySelector(".chat-dialog .appr-say"), "the dialog opens after the hold");
+            assert.equal(sent().length, 0, "opening the note posts no approval");
+        } else {
+            const all = sent();
+            assert.equal(all.length, 1, `${which}: one press after the hold posts once`);
+            assert.deepEqual([all[0].hash, all[0].seq, all[0].decision, all[0].ask], [hash, 1, which === "yes", ID]);
+        }
+    }
+});
+
+// guards: a keyboard press on a files-edit ask card inside the hold answers nothing; after the hold it answers once.
+test("guards: a keyboard press on a files-edit ask card inside the hold answers nothing; after the hold it answers once", async () => {
+    const hash = "rcfe2";
+    const w = await stepWorld(hash, runningStep(hash, [filesAsk()]));
+    const sent = posts(w);
+    assert.ok(filesCard(w), "control: the files-edit ask card drew");
+    await keyClick(w, filesCard(w).querySelector(".appr-btn.yes"));
+    assert.equal(sent().length, 0, "a key inside the hold posts nothing");
+    await untilLive(w, filesCard);
+    await keyClick(w, filesCard(w).querySelector(".appr-btn.yes"));
+    assert.deepEqual(sent().map((m) => [m.hash, m.seq, m.decision, m.ask]), [[hash, 1, true, ID]]);
+});
+
+// guards: a press begun on a files-edit ask card's answer inside the hold begins nothing though its click lands after the hold ends.
+test("guards: a files-edit ask card's press begun inside the hold answers nothing, though its click lands after the hold ends", async () => {
+    const hash = "rcfe3";
+    const w = await stepWorld(hash, runningStep(hash, [filesAsk()]));
+    const sent = posts(w);
+    const yes = filesCard(w)?.querySelector(".appr-btn.yes");
+    assert.ok(yes, "control: the files-edit ask card's Approve is drawn");
+    yes.dispatchEvent(ev(w, "pointerdown", { detail: 1 }));
+    await untilLive(w, filesCard);
+    await clickOnly(w, yes);
+    assert.equal(sent().length, 0, "the press began inside the hold");
+    await press(w, filesCard(w).querySelector(".appr-btn.yes"));
+    assert.equal(sent().length, 1, "a fresh press after the hold answers");
+});
+
+// guards: a files-edit ask card older than the hold that moves without the person's scroll restarts its hold from the move; Approve and Deny inside it answer nothing and one press after answers once.
+test("guards: a files-edit ask card older than the hold that moves without the person's scroll restarts its hold from the move; Approve and Deny inside it answer nothing and one press after answers once", async () => {
+    for (const which of ["yes", "no"]) {
+        const hash = `rcfe4${which}`;
+        const w = await stepWorld(hash, runningStep(hash, [filesAsk()]));
+        const r = rects(w);
+        const sent = posts(w);
+        assert.ok(filesCard(w), `${which}: the files-edit ask card drew`);
+        await untilLive(w, filesCard);
+        r.move(filesCard(w).querySelector(".appr-row"), 40);
+        await untilRestarted(w, filesCard, `${which}: the hold to restart after the move`);
+        const pick = () => filesCard(w).querySelector(which === "yes" ? ".appr-btn.yes" : ".appr-btn.no:not(.appr-deny-more)");
+        await press(w, pick());
+        assert.equal(sent().length, 0, `${which}: a press inside the hold counted from the move posts nothing`);
+        await untilLive(w, filesCard);
+        await press(w, pick());
+        assert.deepEqual(sent().map((m) => [m.hash, m.seq, m.decision, m.ask]), [[hash, 1, which === "yes", ID]], `${which}: one press after the hold answers once`);
+    }
+});
+
+// guards: a window lying over a files-edit ask card's answers takes no press while it is up, and its close starts the hold: a press right after answers nothing and one press after the hold answers once.
+test("guards: the dialog over a files-edit ask card takes no press while it is up, and its close starts the hold: a press right after answers nothing and one press after the hold answers once", async () => {
+    const hash = "rcfe5";
+    const w = await stepWorld(hash, runningStep(hash, [filesAsk()]));
+    const boxOf = (x, y, wd, h) => ({ x, y, left: x, top: y, right: x + wd, bottom: y + h, width: wd, height: h, toJSON() { return this; } });
+    w.window.HTMLElement.prototype.getBoundingClientRect = function () {
+        if (this.classList && this.classList.contains("chat-dialog-back")) return boxOf(0, 0, 800, 900);
+        if (this.classList && this.classList.contains("appr-btn")) return boxOf(100, 500, 80, 32);
+        return boxOf(0, 0, 0, 0);
+    };
+    const sent = posts(w);
+    assert.ok(filesCard(w), "control: the files-edit ask card drew");
+    await untilLive(w, filesCard);
+    filesCard(w).querySelector(".appr-info").click();
+    await settle(w);
+    const back = w.shadow.querySelector(".chat-dialog-back");
+    assert.ok(back, "control: the window opened");
+    await press(w, filesCard(w).querySelector(".appr-btn.yes"));
+    assert.equal(sent().length, 0, "a press while the window lies over the card's answers posted an approval");
+    [...back.querySelectorAll("button")].at(-1).click();
+    await settle(w);
+    sameNodeLoose(w.shadow.querySelector(".chat-dialog-back"), null, "control: the window closed");
+    await press(w, filesCard(w).querySelector(".appr-btn.yes"));
+    assert.equal(sent().length, 0, "a press right after the window closed was answered: the hold did not start");
+    await untilLive(w, filesCard);
+    await press(w, filesCard(w).querySelector(".appr-btn.yes"));
+    assert.deepEqual(sent().map((m) => [m.hash, m.seq, m.decision, m.ask]), [[hash, 1, true, ID]], "one press after the hold answers once");
+});
+
+// guards: a touch press inside the hold and a touch press begun inside it and lifted after are refused on a files-edit ask card.
+test("guards: a touch press inside the hold and a touch press begun inside it and lifted after are refused on a files-edit ask card", async () => {
+    for (const lifted of [false, true]) {
+        const hash = `rcht2files${lifted ? "b" : "a"}`;
+        const w = await stepWorld(hash, runningStep(hash, [filesAsk()]));
+        const sent = posts(w);
+        const b = filesCard(w)?.querySelector(".appr-btn.yes");
+        assert.ok(b, "control: the files-edit ask card's Approve is drawn");
+        assert.ok(isHeld(b), "held on appearing");
+        touch(w, b);
+        if (!lifted) {
+            b.dispatchEvent(ev(w, "click", { detail: 1 }));
+            await settle(w);
+            assert.equal(sent().length, 0, "a touch press inside the hold posts nothing");
+        } else {
+            await untilLive(w, filesCard);
+            await clickOnly(w, b);
+            assert.equal(sent().length, 0, "the touch began inside the hold and posts nothing lifted after it");
+        }
+        await untilLive(w, filesCard);
+        await press(w, filesCard(w).querySelector(".appr-btn.yes"));
+        assert.deepEqual(sent().map((m) => [m.hash, m.seq, m.decision, m.ask]), [[hash, 1, true, ID]], "a press after the hold answers once");
+    }
 });
 
 // --- touch presses (pointerType "touch") ---
