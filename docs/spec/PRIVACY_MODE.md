@@ -66,7 +66,8 @@ own code, and a worker-driven loop is woken by things the person does not see.
 - `tabs.onReplaced` moves an entry from `removedTabId` to `addedTabId`. Chrome swaps a tab's id when it puts in a
   prerendered page or one restored from a discard; without this the cover would end at that swap, though the tab is
   the same tab to the person.
-- Only extension surfaces write it (`sender.tab` null, our own origin). No page-started type reads or writes it.
+- Only the worker writes it. An extension surface (`sender.tab` null, our own origin) sends the person's choice to the
+  worker, and the worker makes each change whole, one after another. No page-started type reads or writes it.
 
 ### Lifetime
 
@@ -98,13 +99,18 @@ own code, and a worker-driven loop is woken by things the person does not see.
   5. An entry whose tab id is still open at that query is kept on its id, not made pending: an extension reload or
      update also empties `chrome.storage.session` while every tab keeps its id. An entry kept on its id takes no part
      in the match of point 3, so a reload covers exactly what was covered before it: another tab on the same URL that
-     was not covered stays uncovered. It rests on tab ids not recurring across a restart (measured above). If one
-     did recur, this is the rule's one fail-open case: the entry would stay on that id and cover whatever tab now
+     was not covered stays uncovered. A kept tab that shows no address yet stays covered, and so does a tab listed in
+     this browser session that the query does not name. It rests on tab ids not recurring across a restart: each
+     browser session's ids start from a new base (measured above; 14 restarts with none recurring would by count alone
+     only bound the rate near 20 % a restart). If one did recur, this is the rule's one fail-open case: the entry would stay on that id and cover whatever tab now
      holds it, and the restored page it was set for would be uncovered. Re-matching an entry whose id is open but
      whose URL hash differs was not taken: the cover follows its tab through navigations, and one made while the
      worker was down (during the reload) leaves the stored hash stale, so a differing hash does not mean a different
      tab, and re-matching would move the cover off the tab the person chose.
-  6. The cold-start gate waits for this query and match as it waits for the first read.
+  6. The cold-start gate waits for this query and match as it waits for the first read. A change of the switch that
+     arrives before they have ended does not stand in for them, also when it is what woke the worker: the match is made
+     from the changed value, and is stored only over the value it was made from. A match that the switch keeps changing
+     under is given up after a few tries; until the next one, every tab reads as covered.
   7. A LOST SALT (`privacyModeSalt` absent, shorter than 32 characters, not a string, or its read failing) while the
      switch holds a hash, bound or pending, covers every tab until the switch is reset, as a value that cannot be read
      does; nothing is rewritten. A new salt would match none of the hashes made with the lost one, so a salt is made
@@ -404,7 +410,8 @@ None of these reaches a page or names a URL.
 
 1. This spec, docs only.
 2. The state and gates 1 to 9, with NO control that sets the switch. The two unclassified paths are read and closed.
-3. LAST: the popup and DevTools Settings control and the badge. A switch that covers five of nine paths is not
+3. LAST: the popup and DevTools Settings control and the badge. The control sends the choice to the worker; it writes
+   nothing itself. A switch that covers five of nine paths is not
    shipped.
 
 The red-team rows are written on the build branch by a red-team session the coordinator assigns when the first build
