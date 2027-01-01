@@ -5,6 +5,7 @@ import type { DerefValue } from "./contract/contract-pointers";
 import type { MlHistory } from "./contract/contract-chat";
 import type { MlTool, MlAnswer } from "./contract/contract-agent";
 import type { AnswerMedia } from "./contract/contract-render";
+import { rasterDataUrl } from "./raster";
 import { asPerson, credentialsRefusal } from "./fetch-credentials";
 import type { RebuildConfig } from "./contract/contract-messages";
 import { htmlToMarkdown } from "./dom/html-to-md";
@@ -515,7 +516,10 @@ import { pageWorld } from "./page-world";
                 const el = els[i];
                 const isImg = kind === "image";
                 let image = "";
-                try { image = isImg ? await ml._imageToDataUrl(el as HTMLImageElement) : await ml.screenshot(el, { noOverlay: true }); }
+                try {
+                    image = isImg ? await ml._imageToDataUrl(el as HTMLImageElement) : await ml.screenshot(el, { noOverlay: true });
+                    if (isImg && !rasterDataUrl(image)) throw new Error("not a picture the card draws");   // an SVG, say: its crop is one
+                }
                 catch { try { image = await ml.screenshot(el, { noOverlay: true }); } catch { /* no visual — keep the chip via selector */ image = ""; } }
                 out.push({ image, label: note, selector, kind, mode });
             }

@@ -275,14 +275,15 @@ for (const [shape, value] of Object.entries(REFUSED)) {
     });
 }
 
-test("in the JSON export a step keeps a refused shape as the data it held, and a task's message leaves it out", () => {
+test("in the JSON export neither a step nor a task's message holds a refused shape", () => {
     const h = "taskpicstep";
     const url = REFUSED["an https URL"];
     onDebug(agentStart(h, "build it", "m"));
     onDebug(agentStep(h, 1, { seq: 1, tool: "python_exec", arguments: { code: "1" }, result: "Returned an image.", renderOut: { type: "python-out", image: url } }));
     onDebug(taskSay(h, { text: SAID, image: url }));
     const json = sessionToJson(sessionMap.get(h)).session;
-    assert.equal(json.steps[0].renderOut.image, url, "control: a step's image is written as the session holds it");
+    assert.equal(json.steps[0].renderOut.image, undefined);
+    assert.equal(json.steps[0].imageRefused, "type");
     assert.equal(json.messages.find((m) => m.task).images, undefined);
 });
 
