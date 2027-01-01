@@ -3,7 +3,7 @@
 // wrong: nested bullets, ordered lists, and `---` thematic breaks. Escapes untrusted model output first.
 import { test } from "node:test";
 import assert from "node:assert";
-import { markdown } from "../src/sidebar/format.ts";
+import { markdown, stepHasFailed } from "../src/sidebar/format.ts";
 
 test("nested bullets build nested <ul> (2-space / tab indent)", () => {
     const html = markdown("- A\n  - A1\n  - A2\n- B");
@@ -225,4 +225,13 @@ test("an unclosed fence at the end of a finished reply runs to the end instead o
 test("a block opened in the middle of a line still pairs with its closing fence line, which is not an opener", () => {
     const html = markdown("You said: ```mermaid\ngraph TD\n  A-->B\n```");
     assert.match(html, /class="mmd"/);
+});
+
+// --- whether a step failed ---
+
+test("a python_exec step with no Out block failed when its result opens on a Python error; another tool's step with that text did not", () => {
+    const result = "Python error: Traceback (most recent call last)";
+    assert.equal(stepHasFailed({ tool: "python_exec", result }), true);
+    assert.equal(stepHasFailed({ tool: "fetch_url", result }), false);
+    assert.equal(stepHasFailed({ tool: "python_exec", result: `1\n${result}` }), false, "only at the start");
 });

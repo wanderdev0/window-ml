@@ -384,6 +384,17 @@ test("a closed step draws no settled line; the opened one holds them in one fold
     assert.equal(section.querySelector(".disc-body").getAttribute("aria-hidden"), "false");
 });
 
+test("a policy's name in a line of the fold is a button, as the line carries the run it opens the policy for", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("where7", "add it"));
+    const why = { line: 'The policy "no logins" asks about this page.', policy: "no logins", policyId: "p1" };
+    await w.dispatch(settled("where7", [ask({ kind: "arrival", facts: { url: "https://site.example/a" }, state: "allowed", answeredAt: 4000, why })]));
+    await open(w);
+    await toggleStep(w);
+    const names = toolStep(w).querySelectorAll(".astep-asked button.policy-name");
+    assert.deepEqual([...names].map((b) => b.textContent), ["no logins"]);
+});
+
 test("a step whose only asks are calls has no fold: each is a row of the footer of calls", async () => {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("where6", "add it"));

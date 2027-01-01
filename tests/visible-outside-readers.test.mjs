@@ -49,9 +49,9 @@ const READ_BY = {
     "WatchResult.error": { "src/sidebar/run-state-view.tsx": 2 },
     "WatchResult.expr": { "src/sidebar/run-state-view.tsx": 1 },
     "RenderDescriptor(exec-out).token": { "src/sidebar/transcript/render-panel.tsx": 3 },
-    "RenderDescriptor(exec-out).error": { "src/sidebar/transcript/render-panel.tsx": 3, "src/sidebar/transcript/agent-detail.tsx": 1, "src/sidebar/export/export.ts": 3 },
+    "RenderDescriptor(exec-out).error": { "src/sidebar/transcript/render-panel.tsx": 3, "src/sidebar/format.ts": 1, "src/sidebar/export/export.ts": 3 },   // format: whether there is one, never drawn
     "RenderDescriptor(python-out).token": { "src/sidebar/transcript/render-panel.tsx": 5 },
-    "RenderDescriptor(python-out).error": { "src/sidebar/transcript/render-panel.tsx": 4, "src/sidebar/transcript/agent-detail.tsx": 3 },
+    "RenderDescriptor(python-out).error": { "src/sidebar/transcript/render-panel.tsx": 4, "src/sidebar/transcript/agent-detail.tsx": 2, "src/sidebar/format.ts": 1 },   // format: whether there is one, never drawn
     "PolicyEntry.label": { "src/chat/session-access.tsx": 1 },
     "PolicyEntry.source": { "src/chat/session-access.tsx": 1 },
     "PolicyEntry.broken": { "src/chat/session-access.tsx": 2 },
