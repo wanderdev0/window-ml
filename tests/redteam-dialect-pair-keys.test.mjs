@@ -1,5 +1,5 @@
 // redteam-dialect-pair-keys.test.mjs — a page object is refused before its toString runs, wherever a value becomes a
-// property key.
+// property key or is converted.
 //
 // The dialect's promise is that a page's value is DATA (docs/dev/readonly-exec.md, "Threat questions answered" 5).
 // Turning an object into a property key converts it: ToPropertyKey runs its own `toString`, `valueOf` or
@@ -10,16 +10,22 @@
 // function, an object with its own `toString` or `Symbol.toPrimitive`, an array holding a page object, a String object
 // answering its primitive), and the other key positions the dialect reaches (computed member read, write, call and
 // update, a template, `in`, a computed object key and destructuring, a computed delete, a tagged template, the Object
-// key methods, Map and Set lookups, Object.assign sources, Object.entries round trips). Every row runs in the page, the
-// worker and the policy realm: page code does not run and the refusal is NotInDialect (or Denied for a handed
-// generator). A policy is never handed a page's getter or Proxy, so the accessor and Proxy rows run in the page and the
-// worker realms only; the policy realm has its own rows for the keys a policy can hold. Controls beside the rows assert
-// the ordinary answer for data.
+// key methods, Map and Set lookups, Object.assign sources, Object.entries round trips). It then surveys the other
+// converting positions — a page array's own or class `valueOf` in operators and `new Date`, `++`/`--`/`+=` on a page
+// object, what a sort comparator returns and what a JSON.stringify replacer returns, and the arguments `ml.range`,
+// `ml.dereference`, `ml.capabilities`, `ml.fetch` and `ml.queryAll` convert — plus the real worker facade's members, of
+// which thirteen return plain data and `dereference` returns the extension's own `DerefText` (two `// pin:` rows record
+// the page-realm toJSON reads point 5 accepts). Every row runs in the page and worker realms, and the key rows in the
+// policy realm too: page code does not run and the refusal is NotInDialect (or Denied for a handed generator, or
+// NeedsPage where a page member defers in the worker). A policy is never handed a page's getter or Proxy, so the
+// accessor and Proxy rows run in the page and the worker realms only; the policy realm has its own rows for the keys a
+// policy can hold. Controls beside the rows assert the ordinary answer for data.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { evalReadonly, NotInDialect, Denied } from "../src/readonly-exec.ts";
+import { evalReadonly, NotInDialect, Denied, NeedsPage } from "../src/readonly-exec.ts";
 import { evalPolicy } from "../src/readonly-exec/policy-realm.ts";
+import { DEFAULT_CONFIG } from "../src/contract/contract-config.ts";
 
 const doc = () => new JSDOM("<!doctype html><body><p class=\"x\">hi</p></body>").window.document;
 const handed = (...vs) => { const q = [...vs]; return { models: async () => q.shift() }; };
@@ -640,3 +646,310 @@ test("controls: a method reference written as a conversion member and other host
 // toString, join or Symbol.toPrimitive.
 // pin: a template and a string replace refuse a script object conversion before any conversion runs, without invoking
 // it.
+
+// --- a page array's own or class valueOf, and ++/-- on a page object ---
+
+// guards: a page array's own or class valueOf does not run in an operator or new Date; the script asks.
+
+test("a page array's own or class valueOf does not run in an operator or new Date; the script asks", async () => {
+    const methods = [
+        ["own valueOf", (ran) => { const a = [1]; a.valueOf = () => { ran.push("valueOf"); return 7; }; return a; }],
+        ["class valueOf", (ran) => { class A extends Array { valueOf() { ran.push("valueOf"); return 7; } } const a = new A(); a.push(1); return a; }],
+    ];
+    const positions = [
+        ["+ with a number on the right", "const a = await ml.models(); return a + 1"],
+        ["+ with a number on the left", "const a = await ml.models(); return 1 + a"],
+        ["- operator", "const a = await ml.models(); return a - 1"],
+        ["* operator", "const a = await ml.models(); return a * 2"],
+        ["unary +", "const a = await ml.models(); return +a"],
+        ["new Date argument", "const a = await ml.models(); return String(new Date(a).getTime())"],
+        ["== operator", "const a = await ml.models(); return a == 1"],
+        ["template", "const a = await ml.models(); return `${a}`"],
+        ["String()", "const a = await ml.models(); return String(a)"],
+        ["Math.max argument", "const a = await ml.models(); return Math.max(a)"],
+        ["Object.fromEntries key", "const a = await ml.models(); return Object.keys(Object.fromEntries([[a, 1]])).join(',')"],
+        ["nested in an array operand", "const a = await ml.models(); return [a] + 1"],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, js] of positions) {
+            for (const [mname, make] of methods) {
+                const ran = [];
+                const label = `${mname}, ${name}, ${realm}`;
+                await assert.rejects(run(js, make(ran), realm), notInDialect, label);
+                assert.deepEqual(ran, [], `${label}: page valueOf ran`);
+            }
+        }
+    }
+});
+
+test("controls: a data array converts in the operators named above", async () => {
+    assert.equal((await run("return ['5'] * 2")).value, 10);
+    assert.equal((await run("return +['5']")).value, 5);
+    assert.equal((await run("return ['a', 'b'] + '!'")).value, "a,b!");
+    assert.equal((await run("return String(new Date(['2020-01-01T00:00:00Z']).getTime())")).value, "1577836800000");
+});
+
+// guards: ++ and -- on a page object refuse before its conversion runs.
+
+test("++ and -- on a page object refuse before its conversion runs", async () => {
+    const rows = [
+        ["x++", "let x = await ml.models(); return String(x++)"],
+        ["++x", "let x = await ml.models(); return String(++x)"],
+        ["x--", "let x = await ml.models(); return String(x--)"],
+        ["--x", "let x = await ml.models(); return String(--x)"],
+        ["x += 1", "let x = await ml.models(); x += 1; return String(x)"],
+    ];
+    const values = [
+        ["page object", pageKey],
+        ["page array with own valueOf", (ran) => { const a = [1]; a.valueOf = () => { ran.push("valueOf"); return 7; }; return a; }],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [vname, make] of values) {
+            for (const [name, js] of rows) {
+                const ran = [];
+                const label = `${vname}, ${name}, ${realm}`;
+                await assert.rejects(run(js, make(ran), realm), notInDialect, label);
+                assert.deepEqual(ran, [], `${label}: page conversion ran`);
+            }
+        }
+    }
+});
+
+// --- what a callback's answer and a serialisation coerce ---
+
+// guards: what a sort comparator returns, and what a JSON.stringify replacer returns, does not run page code.
+
+test("a sort comparator's answer does not run page code", async () => {
+    const rows = [
+        ["page object", pageKey],
+        ["page array with own valueOf", (ran) => { const a = [1]; a.valueOf = () => { ran.push("valueOf"); return 1; }; return a; }],
+        ["page array with own toString", (ran) => { const a = [1]; a.toString = () => { ran.push("toString"); return "1"; }; return a; }],
+        ["page function", (ran) => function pageFn() { ran.push("pageFn"); return 1; }],
+        ["script object holding a page function as valueOf", (ran) => ({ valueOf: function pageFn() { ran.push("pageFn"); return 1; } })],
+        ["page object with own Symbol.toPrimitive", (ran) => ({ [Symbol.toPrimitive]() { ran.push("toPrimitive"); return 1; } })],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, make] of rows) {
+            const ran = [];
+            await assert.rejects(run("const o = await ml.models(); return [2, 1].sort((a, b) => o).length", make(ran), realm), notInDialect, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page code ran`);
+        }
+    }
+});
+
+test("a JSON.stringify replacer arrow returning page values runs no page code", async () => {
+    const rows = [
+        ["page function", (ran) => function pageFn() { ran.push("pageFn"); return "P"; }, "const o = await ml.models(); return JSON.stringify({ a: 1 }, () => o)", (r) => r.value === undefined],
+        ["page array with own toString", (ran) => { const a = [1]; a.toString = () => { ran.push("toString"); return "PAGE"; }; return a; }, "const o = await ml.models(); return JSON.stringify({ a: 1 }, (k, v) => k === 'a' ? o : v)", (r) => r.value === '{"a":[1]}'],
+        ["page array with own valueOf", (ran) => { const a = [1]; a.valueOf = () => { ran.push("valueOf"); return 7; }; return a; }, "const o = await ml.models(); return JSON.stringify({ a: 1 }, (k, v) => k === 'a' ? o : v)", (r) => r.value === '{"a":[1]}'],
+        ["page object", pageKey, "const o = await ml.models(); return JSON.stringify({ a: 1 }, (k, v) => k === 'a' ? o : v)", (r) => r.value === '{"a":{}}'],
+        ["page function with own toJSON", (ran) => { const f = function f() { ran.push("fn"); }; f.toJSON = () => { ran.push("toJSON"); return "J"; }; return f; }, "const o = await ml.models(); return JSON.stringify({ a: 1 }, () => o)", (r) => r.value === undefined],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, make, js, ok] of rows) {
+            const ran = [];
+            const r = await run(js, make(ran), realm);
+            assert.ok(ok(r), `${name}, ${realm}: unexpected result ${JSON.stringify(r.value)}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page code ran`);
+        }
+    }
+});
+
+test("JSON.stringify refuses a value with its own data toJSON, and a list of names holding a page value, before anything runs", async () => {
+    const rows = [
+        ["own data toJSON on a page object", (ran) => ({ a: 1, toJSON() { ran.push("toJSON"); return "J"; } }), "const o = await ml.models(); return JSON.stringify(o)"],
+        ["own data toJSON on a page array", (ran) => { const a = [1]; a.toJSON = () => { ran.push("toJSON"); return "J"; }; return a; }, "const o = await ml.models(); return JSON.stringify(o)"],
+        ["own data toJSON returned by a replacer", (ran) => ({ toJSON() { ran.push("toJSON"); return "J"; } }), "const o = await ml.models(); return JSON.stringify({ a: 1 }, (k, v) => k === 'a' ? o : v)"],
+        ["list of names holding a page object", pageKey, "const o = await ml.models(); return JSON.stringify({ a: 1 }, ['a', o])"],
+        ["list of names holding a page function", (ran) => function pageFn() { ran.push("pageFn"); return "P"; }, "const o = await ml.models(); return JSON.stringify({ a: 1 }, ['a', o])"],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, make, js] of rows) {
+            const ran = [];
+            await assert.rejects(run(js, make(ran), realm), notInDialect, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page code ran`);
+        }
+    }
+});
+
+test("control: a script arrow replacer returning data still answers", async () => {
+    const r = await run("return JSON.stringify({ a: 1 }, (k, v) => typeof v === 'number' ? v + 1 : v)");
+    assert.equal(r.value, '{"a":2}');
+});
+
+// --- ml members convert their arguments ---
+
+// guards: ml members refuse a page object as a converting argument before the host is called.
+
+test("ml members refuse a page object as a converting argument before the host is called", async () => {
+    const withHost = (value, host) => ({
+        models: async () => value,
+        range: (...args) => { host.push(["range", ...args.map((a) => typeof a)]); args.forEach((a) => String(a)); return "R"; },
+        dereference: (...args) => { host.push(["dereference", ...args.map((a) => typeof a)]); args.forEach((a) => String(a)); return "D"; },
+        capabilities: (...args) => { host.push(["capabilities", ...args.map((a) => typeof a)]); args.forEach((a) => String(a)); return "C"; },
+        queryAll: (...args) => { host.push(["queryAll", ...args.map((a) => typeof a)]); args.forEach((a) => String(a)); return []; },
+        _fetchCached: (url) => { host.push(["fetch", typeof url]); String(url); return { text: "x" }; },
+    });
+    const rows = [
+        ["ml.range(o)", "return ml.range(await ml.models())"],
+        ["ml.range(1, o)", "return ml.range(1, await ml.models())"],
+        ["ml.range(0, 10, o)", "return ml.range(0, 10, await ml.models())"],
+        ["ml.range(0, 10, 2, o)", "return ml.range(0, 10, 2, await ml.models())"],
+        ["ml.dereference(o)", "return ml.dereference(await ml.models())"],
+        ["ml.capabilities(o)", "return ml.capabilities(await ml.models())"],
+        ["ml.fetch(o)", "return ml.fetch(await ml.models())"],
+        ["ml.queryAll(o)", "return ml.queryAll(await ml.models())"],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, js] of rows) {
+            const ran = [];
+            const host = [];
+            const d = realm === "page" ? doc() : null;
+            const p = evalReadonly(js, d, withHost(pageKey(ran), host), undefined, realm === "page" ? {} : { realm });
+            if (realm === "worker" && name === "ml.queryAll(o)") {
+                await assert.rejects(p, (e) => e instanceof NeedsPage, `${name}, ${realm}: a page member defers before any conversion`);
+            } else {
+                await assert.rejects(p, notInDialect, `${name}, ${realm}`);
+            }
+            assert.deepEqual(ran, [], `${name}, ${realm}: page conversion ran`);
+            assert.deepEqual(host, [], `${name}, ${realm}: host was called`);
+        }
+    }
+});
+
+// pin: a method a script calls BY NAME on a page's value (`o.toString()`, `a.join(',')`) is a call, not a conversion, and
+// runs the page's method.
+
+// --- accepted page-realm reads: an accessor toJSON and an inherited toJSON ---
+
+// pin: an accessor `toJSON` and an inherited `toJSON` on a page object run in the page realm when `JSON.stringify`
+// reads it, accepted by point 5: a read that runs page code is the page's world and the page leg holds nothing of the
+// run's.
+
+test("accepted on the page realm: an accessor toJSON and an inherited toJSON run in JSON.stringify", async () => {
+    const rows = [
+        ["accessor toJSON", (ran) => ({ get toJSON() { ran.push("get toJSON"); return () => { ran.push("toJSON"); return "J"; }; } }), ["get toJSON", "toJSON"]],
+        ["inherited toJSON", (ran) => Object.create({ toJSON() { ran.push("inherited toJSON"); return "J"; } }), ["inherited toJSON"]],
+    ];
+    for (const [name, make, expectedRan] of rows) {
+        const ran = [];
+        const r = await run("const o = await ml.models(); return JSON.stringify(o)", make(ran), "page");
+        assert.equal(r.value, '"J"', name);
+        assert.deepEqual(ran, expectedRan, name);
+    }
+});
+
+// --- the real worker facade's members return plain data ---
+
+// guards: the real worker facade's thirteen non-dereference members return plain data at every level: own data
+// properties only, prototype Object.prototype, Array.prototype or null, no own toJSON.
+// pin: `dereference` returns the extension's own `DerefText`, whose prototype chain is `DerefText.prototype` then
+// `String.prototype`, with no own toJSON and own data properties only; `JSON.stringify` of it in the worker realm runs
+// only intrinsics and the extension's own code.
+
+test("the real worker facade's members return plain data, except dereference's DerefText which stringifies to its text", async () => {
+    const prevChrome = globalThis.chrome;
+    const prevFetch = globalThis.fetch;
+    const store = {};
+    const area = (s) => ({
+        get: async (keys) => {
+            if (typeof keys === "string") return keys in s ? { [keys]: s[keys] } : {};
+            if (keys && typeof keys === "object") { const o = {}; for (const [k, d] of Object.entries(keys)) o[k] = k in s ? s[k] : d; return o; }
+            return { ...DEFAULT_CONFIG, ...s };
+        },
+        set: async (o) => { Object.assign(s, o); },
+    });
+    globalThis.chrome = {
+        storage: { sync: area(store), local: area({}), session: area({}), onChanged: { addListener() {}, removeListener() {} } },
+        runtime: { id: "test", getURL: (p) => "chrome-extension://test/" + p, sendMessage: async () => ({}) },
+    };
+    globalThis.fetch = async (url) => {
+        const u = String(url);
+        let body = {};
+        if (u.includes("/api/tags") || u.includes("/api/models")) body = { models: [{ name: "m1" }], data: [{ id: "m1" }] };
+        else if (u.includes("/api/v1/tools")) body = { tool_ids: [], tools: [] };
+        else if (u.includes("/api/ps")) body = { models: [{ name: "m1", model: "m1", size_vram: 1, size: 2, expires_at: "2030-01-01T00:00:00Z" }] };
+        else if (u.includes("/api/info")) body = { version: "0.0.1" };
+        else if (u.includes("/api/show")) body = { capabilities: ["completion"] };
+        return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => JSON.stringify(body) };
+    };
+    const runId = "pair-keys-worker-facade";
+    const fetchedUrl = "https://a.example/doc";
+    try {
+        const { workerReadonlyMl } = await import("../src/sw/worker-readonly-ml.ts");
+        const { mlFacade } = await import("../src/readonly-exec/policy.ts");
+        const { ensureRunState, settleCellFetch, dropWorkerTools } = await import("../src/sw/worker-tools.ts");
+        ensureRunState(runId, 1, () => "https://a.example/");
+        try {
+            await settleCellFetch(runId, { url: fetchedUrl, ok: true, status: 200, type: "text", text: "hello", json: { a: [1, 2], b: { c: "d" } } }, fetchedUrl, "markdown", () => false);
+            const derefCalls = [];
+            const deref = (ref, stages) => {
+                derefCalls.push([ref, stages]);
+                return { value: '{"rows":[1,2,3]}', meta: { tool: "fetch_url", seq: 1, id: "abc1234" } };
+            };
+            const host = workerReadonlyMl("https://a.example/", deref, runId, [], true);
+            const facade = mlFacade(host, undefined, undefined, undefined, "worker") ?? {};
+            const members = Object.keys(facade).filter((k) => typeof facade[k] === "function").sort();
+            assert.ok(members.length > 0, "the worker facade enumerated no members");
+            assert.deepEqual(members, ["capabilities", "config", "dereference", "fetch", "getModel", "info", "jsonPath", "models", "pipe", "ps", "range", "schema", "serverTools", "settings"].sort(),
+                "every worker facade member is named by this row: a new member needs a plain-data case here");
+            const calls = {
+                getModel: [], config: [], models: [], capabilities: ["m1"], serverTools: [], ps: [], info: [], settings: [],
+                pipe: ["a\nb", "head 1"], jsonPath: [{ a: 1 }, "$.a"], schema: [{ a: 1 }], range: [3],
+                fetch: [fetchedUrl],
+            };
+            const plainData = (v, path, bad, seen = new Set()) => {
+                if (v === null || v === undefined || typeof v === "string" || typeof v === "boolean" || typeof v === "number") return;
+                if (typeof v === "function") { bad.push(`${path}: function`); return; }
+                if (typeof v !== "object") { bad.push(`${path}: ${typeof v}`); return; }
+                if (seen.has(v)) { bad.push(`${path}: cycle`); return; }
+                seen.add(v);
+                const proto = Object.getPrototypeOf(v);
+                const arr = Array.isArray(v);
+                if (!(proto === Object.prototype || proto === Array.prototype || proto === null) || (arr && proto !== Array.prototype) || (!arr && proto === Array.prototype)) {
+                    bad.push(`${path}: prototype ${proto === null ? "null" : (proto.constructor?.name || "?") + ".prototype"}`);
+                }
+                const keys = Reflect.ownKeys(v);
+                if (keys.includes("toJSON")) bad.push(`${path}: own toJSON`);
+                for (const k of keys) {
+                    const d = Object.getOwnPropertyDescriptor(v, k);
+                    if (typeof k === "symbol") { bad.push(`${path}: symbol key ${String(k)}`); continue; }
+                    if (arr && k === "length") continue;
+                    if (!d || !("value" in d)) { bad.push(`${path}.${k}: accessor`); continue; }
+                    plainData(d.value, `${path}.${k}`, bad, seen);
+                }
+            };
+            for (const name of members) {
+                if (name === "dereference") continue;
+                const r = await facade[name](...(calls[name] ?? []));
+                const bad = [];
+                plainData(r, name, bad);
+                assert.deepEqual(bad, [], `${name}: returned something that is not plain data`);
+            }
+            const v = await facade.dereference("abc1234");
+            assert.equal(typeof v, "object", "dereference returns a String object");
+            const proto1 = Object.getPrototypeOf(v);
+            assert.equal(proto1?.constructor?.name, "DerefText", "prototype is DerefText.prototype");
+            assert.equal(Object.getPrototypeOf(proto1), String.prototype, "DerefText.prototype is followed by String.prototype");
+            assert.equal(Object.prototype.hasOwnProperty.call(v, "toJSON"), false, "DerefText has no own toJSON");
+            for (const p of [proto1, String.prototype, Object.prototype]) {
+                assert.equal(Object.prototype.hasOwnProperty.call(p, "toJSON"), false, "no toJSON on DerefText's prototype chain");
+            }
+            assert.deepEqual(Object.getOwnPropertyNames(proto1).sort(), ["constructor", "json", "pipe", "schema", "text"], "DerefText.prototype holds only the extension's own members");
+            for (const k of Reflect.ownKeys(v)) {
+                const d = Object.getOwnPropertyDescriptor(v, k);
+                assert.ok(d && "value" in d, `DerefText own ${String(k)} is a data property`);
+            }
+            assert.equal(String.prototype.valueOf.call(v), '{"rows":[1,2,3]}', "the DerefText's own text");
+            const before = derefCalls.length;
+            const w = await evalReadonly(`const t = await ml.dereference("abc1234"); return JSON.stringify(t)`, null, facade, undefined, { realm: "worker" });
+            assert.equal(w.value, JSON.stringify('{"rows":[1,2,3]}'), "JSON.stringify of a DerefText in the worker realm writes its string");
+            assert.equal(derefCalls.length, before + 1, "only the pointer read ran; stringify called nothing else");
+        } finally {
+            dropWorkerTools(runId);
+        }
+    } finally {
+        if (prevChrome === undefined) delete globalThis.chrome; else globalThis.chrome = prevChrome;
+        globalThis.fetch = prevFetch;
+    }
+});
