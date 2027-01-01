@@ -183,6 +183,7 @@ test("the removal and the restart it owes are saved in one write; a removal that
     badArea.set = async (o) => { if ("ml_libraries_global" in o) throw new Error("quota"); return badSet.call(badArea, o); };
     assert.equal((await send(bad, { op: "remove", id: "lib-1" })).error, "the removal could not be saved");
     assert.deepEqual((await send(bad, {})).data.libraries.map((l) => l.id), ["lib-1"]);
+    await bad.send(CELL, POPUP);
     assert.equal(bad.pyDrops.length, 0);
 });
 
