@@ -24,7 +24,7 @@ const wrong = (name) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? "not an identif
 
 /** Every name under the shared members, by path: `(x)` is an argument's own key, `()` a field of what a call answers. */
 function names() {
-    const program = new Project(ROOT).program(), checker = program.getTypeChecker();
+    const program = new Project(ROOT, "tsconfig.json", (f) => f.startsWith("src/")).program(), checker = program.getTypeChecker();
     const sf = program.getSourceFile(path.join(ROOT, "src/contract.ts"));
     const api = checker.getDeclaredTypeOfSymbol(checker.getExportsOfModule(checker.getSymbolAtLocation(sf)).find((s) => s.name === "MlApi"));
     const out = new Map(), seen = new Set();

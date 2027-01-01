@@ -87,7 +87,8 @@ test("an uncaught error's whole text is the same with the driver: at the cell's 
         "import sys\nsys.exit(3)", "raise StopIteration(4)", "raise KeyboardInterrupt()", "raise GeneratorExit()",
         "import asyncio\nraise asyncio.CancelledError('own')",
         "import asyncio\nasync def f(n):\n    await asyncio.sleep(0)\n    raise ValueError(n)\nasync with asyncio.TaskGroup() as g:\n    g.create_task(f(1))\n    g.create_task(f(2))",
-        "import asyncio\nawait asyncio.wait_for(asyncio.sleep(1), .001)",
+        // Not shorter: a limit that is over before its timer is set ends in another error, in one run of the two.
+        "import asyncio\nawait asyncio.wait_for(asyncio.sleep(1), .1)",
     ]) assert.ok((await same(code)).err, code);
 });
 
