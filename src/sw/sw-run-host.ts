@@ -105,6 +105,7 @@ import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
 import { surveyVars, varsForExec } from "./sw-vars-door";
+import { surveyFs } from "./sw-fs-survey";
 import { forgetVars } from "./sw-vars-life";
 import { surveyTail, tasksCall, type TasksCall } from "./sw-ml-tasks";
 import { TaskCallError, type CodeCell } from "./task-waits";
@@ -127,7 +128,7 @@ import { runJsCell, endJsRun, JS_LEFT_CANCELLED } from "./sw-js-run";
 import { detachJsLeft } from "./sw-js-left";
 import { jsLeftText } from "../agent/js-left";
 import { formatReadonlyExec } from "../agent/approval";
-import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, missingInSandbox, namesPage, noTabExecMissing, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
+import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, missingInSandbox, namesPage, noTabExecFsReads, noTabExecMissing, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { navigateFromNoTab, NO_TAB_RELATIVE, noTabNavRender, noTabNavTarget } from "./no-tab-nav";
 import { checkVerifyRequest, verifyAsked, verifyVerb, withoutPageVision, workerVerify, VERIFY_REFUSED, VERIFY_WITHHELD, type VerifyOutcome, type WorkerVerify } from "./worker-verify";
@@ -1926,6 +1927,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // ml.view.compile, for a script that names ml.view: this run's own outputs, minted at this step as an approved exec's are. What it
             // makes is kept only for an answered survey (below). A run covered meanwhile compiles nothing, as in the isolated route's channel.
             const views = typeof args.js === "string" && call && byWorker() && execNames(args.js).view ? stepViews(call.seq) : undefined;
+            // ml.fs, for a script that names it: the reads of THIS run's files, on a channel of this script's own, closed when it ends.
+            const files = typeof args.js === "string" && call && byWorker() && execNames(args.js).fs ? surveyFs(runId, viewGate) : undefined;
             // The prompt's own condition for naming `ml.sh` (a run the worker built, offered it at its start): a budget trip then names it.
             const shellOffered = byWorker() && !!p.shell;
             // What the survey's members serve reaches it faked (ruling 133), with this run's session's fakes.
@@ -1936,7 +1939,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const w = await guardSurvey(sh, () => evalReadonlyInWorker(args, {
                 ...(snap ? { current: () => current ?? snap({ model: modelNow(), log }) } : {}),
                 // ml.settings: a free read, only in a run the worker built (decided from its record, never the script).
-                ml: { ...workerReadonlyMl(shownUrl(tabId, tabPageUrl.get(tabId) ?? ""), derefByRun.get(runId), runId, surveyForms, byWorker()), ...(sh ? { sh: sh.host } : {}), ...(tail ? { tasks: { tail: fakedMember("tasks.tail", tail, surveyForms) } } : {}), ...(vars ? { vars: vars.host } : {}), ...(views ? { view: views.survey(viewGate) } : {}) },
+                ml: { ...workerReadonlyMl(shownUrl(tabId, tabPageUrl.get(tabId) ?? ""), derefByRun.get(runId), runId, surveyForms, byWorker()), ...(sh ? { sh: sh.host } : {}), ...(tail ? { tasks: { tail: fakedMember("tasks.tail", tail, surveyForms) } } : {}), ...(vars ? { vars: vars.host } : {}), ...(files ? { fs: files.host } : {}), ...(views ? { view: views.survey(viewGate) } : {}) },
                 // With no tab no approved exec is given the member either, so nothing is put to the person for it.
                 ...(dynamic && !isNoTab(tabId) ? { asking: new Set(["dynamicTools"]) } : {}),
                 ...(readsCurrent(p) ? {} : { hidden: new Map([["current", noCurrentText(holdsTool)]]) }),
@@ -1946,7 +1949,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 ...(byWorker() ? { byWorker: true } : {}),
                 ...(cut ? { cut } : {}),
                 ...(inWorker ? { names: inWorker } : {}),
-            })).catch(async (e: unknown) => { await vars?.drop(); throw e; });
+            })).catch(async (e: unknown) => { await vars?.drop(); throw e; }).finally(() => files?.end());
             // A stopped turn keeps nothing, whatever the script answered, nor does a script that goes on from here.
             const ended = (w.kind === "answered" || w.kind === "stopped") && !turnStopped();
             const varsSaid = ended ? await vars?.keep(w.kind === "stopped", turnStopped) : (await vars?.drop(), "");
@@ -1967,7 +1970,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // As an approved exec's step carries them, and none for a script a budget or a Stop ended.
                     const made = views && !w.cell?.stopped ? await views.end(w.result) : undefined;
                     const notes = made ? [...(execSource(args.js as string, true).templates.length ? [TEMPLATE_AS_STRING_NOTE] : []), ...(made.unread ? [made.unread] : [])] : [];
-                    const said = await withNames(w.result, inWorker?.left);
+                    const said = await withNames(files ? files.said(w.result) : w.result, inWorker?.left);
                     return { result: withVars(notes.length ? `${said}\n\n${notes.join("\n")}` : said), renderIn: w.renderIn, renderOut: w.renderOut, ...(made?.views.length && !abortCtl.signal.aborted ? { views: made.views } : {}) };
                 }
                 // With no tab an approved one runs in the JS sandbox: a script that uses the page or a name the sandbox lacks would
@@ -1978,6 +1981,12 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 if (missing.length) {
                     const text = noTabExecMissing(missing, noTabExecOffer());
                     if (!turnStopped()) recordRunLog(runId, { subsystem: "routing", kind: "no-tab-missing-name", reason: "sandbox-lacks", detail: { tool: name, names: missing.length } });
+                    return { result: text, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: text.replace(/^Error: /, "") } };
+                }
+                // That sandbox has no `ml.fs` either, so nobody is asked about a script that names it.
+                if (files && isNoTab(tabId)) {
+                    const text = noTabExecFsReads(noTabExecOffer());
+                    if (!turnStopped()) recordRunLog(runId, { subsystem: "routing", kind: "no-tab-fs", reason: "sandbox-lacks", detail: { tool: name } });
                     return { result: text, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: text.replace(/^Error: /, "") } };
                 }
                 // Outside the dialect: to the gate, with a tab or without.

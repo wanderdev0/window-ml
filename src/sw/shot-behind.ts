@@ -4,7 +4,7 @@ import { borrowDebugger, hasDebuggerPermission } from "./sw-cdp";
 import { getConfig } from "./sw-llm";
 import { placementText, PrivacyRefused } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
-import { runCovered } from "./run-covered";
+import { whileUncovered } from "./run-covered";
 import { NOT_SHOWING } from "./sw-capture";
 import { ShotNotAttached, workerShot } from "./worker-vision";
 import { workerRaster, withDecoded } from "../raster";
@@ -18,24 +18,19 @@ export const SHOT_CDP_NOT_HELD = `${BEHIND}window.ml does not hold the debugger 
 export const SHOT_CDP_NOT_ATTACHED = `${BEHIND}the debugger could not attach to it, so it cannot be captured`;
 
 /**
- * Take a device's shot of a tab with privacy mode judged before it and again on what came back, a failure too: by the
- * tab, and by the pages the tab's runs are recorded at.
+ * Take a device's shot of a tab with privacy mode judged before it and for as long as it takes, a failure too: by the tab,
+ * and by the pages the tab's runs are recorded at.
  * @param tabId the tab
  * @param runs the sessions bound to the tab
  * @param take takes the shot
  * @returns what `take` gave
- * @throws {@link PlacementRefused} with the person's sentence when privacy mode covers the tab or a run's page; `take`'s own error otherwise
+ * @throws {@link PlacementRefused} with the person's sentence when privacy mode covers the tab or a run's page, at any time while it is taken; `take`'s own error otherwise
  */
 export async function uncoveredShot<T>(tabId: number, runs: readonly string[], take: () => Promise<T>): Promise<T> {
-    const refuseIfCovered = async (): Promise<void> => {
-        for (const run of [null, ...runs]) if (await runCovered(run, tabId)) throw new PlacementRefused(await placementText(tabId));
-    };
-    await refuseIfCovered();
-    const taken = await take().then((ok) => ({ ok }), (failed: unknown) => ({ failed }));
-    await refuseIfCovered();
+    const taken = await whileUncovered([null, ...runs], tabId, take);
     if ("ok" in taken) return taken.ok;
-    // Covered while it was taken, and uncovered since: still refused, and said as the person's sentence.
-    if (taken.failed instanceof PrivacyRefused) throw new PlacementRefused(await placementText(tabId));
+    // A gate inside `take` can refuse by what this does not judge; it is said as the person's sentence too.
+    if ("covered" in taken || taken.failed instanceof PrivacyRefused) throw new PlacementRefused(await placementText(tabId));
     throw taken.failed;
 }
 

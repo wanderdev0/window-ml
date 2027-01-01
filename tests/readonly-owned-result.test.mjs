@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
 import { evalReadonly, NotInDialect, Denied, ResourceStop } from "../src/readonly-exec.ts";
-import { METHODS_BY_KIND, SAFE_CONSTRUCTORS, CALLABLE_ROOTS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VARS_READONLY_METHODS, VIEW_READONLY_METHODS, mlFacade } from "../src/readonly-exec/policy.ts";
+import { METHODS_BY_KIND, SAFE_CONSTRUCTORS, CALLABLE_ROOTS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, VIEW_READONLY_METHODS, mlFacade } from "../src/readonly-exec/policy.ts";
 import { AnswerSet, makeAnswerFacade } from "../src/pointers/answer-set.ts";
 import { BUILDS, KEEPS_MARK, buildsResult } from "../src/readonly-exec/result-marks.ts";
 
@@ -26,7 +26,7 @@ function mlMembers() {
 
 /** Every callable the dialect admits, by the row it is decided under. */
 const ADMITTED = {
-    ...METHODS_BY_KIND, ml: mlMembers(), answer: [...ANSWER_METHODS], sh: [...SH_READONLY_METHODS], tasks: [...TASKS_READONLY_METHODS], vars: [...VARS_READONLY_METHODS], view: [...VIEW_READONLY_METHODS], effects: ["has", "uses"],
+    ...METHODS_BY_KIND, ml: mlMembers(), answer: [...ANSWER_METHODS], sh: [...SH_READONLY_METHODS], tasks: [...TASKS_READONLY_METHODS], vars: [...VARS_READONLY_METHODS], fs: [...FS_READONLY_METHODS], view: [...VIEW_READONLY_METHODS], effects: ["has", "uses"],
     new: Object.keys(SAFE_CONSTRUCTORS), call: [...CALLABLE_ROOTS],
 };
 
@@ -296,8 +296,8 @@ test("walk: no admitted method changes a page's object, as its receiver or as an
     const RECEIVER = { "*": "'baa'", array: "[1, 'a']", string: "'baa'", number: "(5)", date: "new Date(5)", regexp: "/a/g", set: "new Set([1])", map: "new Map([['k', 1]])",
         element: "document.querySelector('p')", document: "document", collection: "document.querySelector('p').attributes", tokenlist: "document.querySelector('p').classList",
         style: "getComputedStyle(document.querySelector('p'))", console: "console", Math: "Math", JSON: "JSON", ObjectCtor: "Object", ArrayCtor: "Array", PromiseCtor: "Promise", DateCtor: "Date", NumberCtor: "Number" };
-    // Ours alone: a page cannot hold a table or an embedding, and a promise has no method of its own.
-    assert.deepEqual(Object.keys(METHODS_BY_KIND).filter((k) => !(k in RECEIVER)).sort(), ["embedding", "promise", "table"], "a new kind needs a receiver here");
+    // Ours alone: a page cannot hold a table, an embedding or an `ml.fs` entry, and a promise has no method of its own.
+    assert.deepEqual(Object.keys(METHODS_BY_KIND).filter((k) => !(k in RECEIVER)).sort(), ["embedding", "fsnode", "promise", "table"], "a new kind needs a receiver here");
     const ON_PAGE = { array: "arr", regexp: "re", set: "set", map: "map", date: "date" };
     const before = PAGE_HELD().seen(), outcomes = { ran: 0, asked: 0, threw: 0 };
     const html = () => new JSDOM("<!doctype html><body><p id=a class='x y'>hi</p></body>").window.document;

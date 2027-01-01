@@ -1077,3 +1077,16 @@ Characters, counted from the strings, with a 7-character task id and single-digi
 | "It has printed nothing since its script returned." | 49 | a tail before any line |
 
 Not measured against a bench.
+
+## The file-links sentence in an unattended run with `exec` (`FILE_LINKS_CLAUSE`, `src/agent/run-assembly.ts`)
+
+The read-only dialect has `ml.fs`'s reads, so an unattended run whose only code tool is `exec` can name a `/files/` path and
+is told how to link one: its default prompt goes from 4,425 characters to 4,522 (`composeSystemPrompt`), 97 more. Every other
+run's prompt is unchanged. `agent_api_docs`' entry for `ml.fs` says which members need no approval, paid only when it is
+asked for. Not measured against a bench.
+
+## What a no-tab script reads names files (`noTabExecClause`, `src/sw/no-tab.ts`)
+
+The clause every run with no tab and `exec` carries now says a read-only script also reads files (`ml.fs`): 17 more
+characters. An `exec` that names `ml.fs` and is not read-only is refused with a text of its own, paid once by the call it
+answers: 95 characters, 131 with the `python_exec` sentence. Not measured against a bench.

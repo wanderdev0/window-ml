@@ -16,8 +16,7 @@ below, so nothing outside the folder imports `readonly-exec/` directly. The piec
 | `readonly-exec/limits.ts` | the refusals (`NotInDialect`, `Denied`, `NeedsPage`) and the resource stop (`ResourceStop`, an error the model reads, not a refusal), the halting rationale and bounds (`STEP_BUDGET`, `MAX_COLLECTION`, `MAX_STORED_CELLS`, `MAX_STRING`, `MAX_CALL_DEPTH`, `PIPE_CHARS_PER_STEP`), `riskyRegex` |
 | `readonly-exec/regex-cost.ts` | `regexWork`/`regexSteps`: the bound on one regex search's backtracking over its input, and `REGEX_UNITS_PER_STEP` (the Halting row) |
 | `readonly-exec/replace-size.ts` | `replaceWorstCase`/`replaceSize`: how many characters a String `replace` will build, counted before the host builds it; the evaluator's `replaceCharge` and the pipe's `sed` both use it (the `replaceCharge` row) |
-| `readonly-exec/tokenizer.ts` | `tokenize`, regex-vs-division, template literals, the punctuators and `COMPOUND` |
-| `readonly-exec/parser.ts` | the `Parser` (Pratt, the `BP` table) and the AST `Node` type |
+| `readonly-exec/read-script.ts` | `readScript` and `readPolicy`: acorn reads the source, `CONVERT` turns its tree into the dialect's nodes and refuses every kind it does not list |
 | `readonly-exec/policy.ts` | what may be read, called, built and written: `DENIED_PROPS`, the method gate (`BY_KIND`, `kindOf`, `methodAllowed`, the Set/Map brand checks), `CALLABLE_ROOTS`, `isWritableTarget`, `SAFE_CONSTRUCTORS`, `MUTATING_METHODS`, `ANSWER_METHODS`, `ML_READONLY_METHODS`, and `mlFacade`, the `ml` object the dialect sees |
 | `readonly-exec/print.ts` | the print boundary's helpers: `abridgeRow` (`ABRIDGE_OVER`), `PrintSwap`, `describeSwaps` and the JSONPath that names a substitution |
 | `readonly-exec/evaluator.ts` | the `Evaluator` (scope, reads, calls, writes, ownership, iteration guard, `printable`) and its two drivers, `runAsync` and `runSync` |
@@ -56,6 +55,8 @@ Good for:
 - Reading a detached task's output so far: `ml.tasks.tail(id, { lines? })`, in the WORKER's survey only ("ml.tasks.tail in a survey", below).
 - Reading and changing the run's kept values: `ml.vars.get`, `keys`, `set` and `delete`, in the WORKER's survey only, with every change held
   back until the script has ended for good ("ml.vars in a survey", below).
+- Reading the run's own files: `ml.fs.readFile` with a text encoding, `readdir`, `stat`, `lstat`, `access`, `realpath` and `statfs`, in the
+  WORKER's survey only ("ml.fs in a survey", below).
 - Walking a nested structure recursively, to a bounded depth.
 
 Not for, and falls back to approval: anything with an effect (a click, typing, a fetch of a new URL, changing the
@@ -89,8 +90,8 @@ A script goes through three passes, each of which can refuse it.
 
 Models write `@tool:abc1234` inline as though it were JavaScript, because that is how a captured output is named
 everywhere else they see it. It is not JavaScript, so the macro reads the script with acorn given one addition (a
-pointer in code is one name) and rewrites each before anything else reads the text. The dialect's own tokenizer,
-parser and whitelist do not know pointers: one the macro leaves as written is refused there ("not in the dialect").
+pointer in code is one name) and rewrites each before anything else reads the text. The dialect's own reader does not
+know pointers: one the macro leaves as written is not JavaScript there, so the script asks.
 How the script is parsed, and what happens to one acorn refuses: [pointers.md](pointers.md), "The pointer macro's
 parser".
 
@@ -101,7 +102,7 @@ parser".
 - The expansion is a fixed template naming one method. Nothing in a payload chooses what gets called.
 
 `dereference` is in the dialect's read-only `ml`, so a pointer read is free. That is the reason the macro runs
-before the dialect: without it, `@tool:abc` is a tokenizer error and the survey falls to approval, while the same read
+before the dialect: without it, `@tool:abc` is a syntax error and the survey falls to approval, while the same read
 spelled `ml.dereference("@tool:abc")` is free. The macro would be teaching the model the expensive spelling.
 
 In a run the worker built, `execSource` (`src/sw/exec-source.ts`) runs the macro and then reads an unquoted JSX template
@@ -118,21 +119,53 @@ runs before any tool call, so both call sites bind it themselves with `withRunDe
 read in a survey threw and went to the approval gate, on both paths, while the dialect's own tests (which stub `ml`)
 passed.
 
-### 2. Tokenizer and parser
+### 2. The reader (`readonly-exec/read-script.ts`)
 
-`tokenize` (`readonly-exec/tokenizer.ts`) and the `Parser` class (`readonly-exec/parser.ts`). The grammar is the
-first whitelist: a shape the parser does not know throws `NotInDialect`, so the parser can be deliberately incomplete
-and stay safe.
+**A script the dialect cannot read as JavaScript reads it asks first.** acorn reads the source as JavaScript, and
+`CONVERT`, a table keyed by acorn's node kinds, turns its tree into the nodes the evaluator walks. The table is the first
+whitelist: a kind it does not list throws `NotInDialect`, and so does a text acorn refuses, so the table can be
+incomplete and stay safe. Where a string, a comment, a regex or a statement ends is acorn's answer, never ours.
 
+- acorn runs with the pointer macro's options (`EXEC_PARSE`), no loose mode, at one exact version.
+  `tests/readonly-reader.test.mjs` lists every node kind the installed acorn can make as converted, a part of one that is,
+  or refused, so a version that brings a new kind fails there until someone decides.
+- V8 is the judge, not acorn: the same file runs hand-written shapes and generated scripts, respaced at their token
+  borders with line breaks and comments, in both, and a different answer without a refusal fails. A change here, and a
+  new acorn version, reruns it.
+- The parser is `ScriptParser` (`pointer-macro.ts`), the one the macro reads the same script with: acorn with two places
+  corrected where it takes a dividing `/` for a regex ([pointers.md](pointers.md), "The pointer macro's parser"). They
+  share it so that one script has one reading: the text the macro took for code is the text the dialect runs. It adds no
+  syntax. Only the macro's own extension of it reads a pointer as a name, so one left as written is refused here.
+- An HTML-like comment (`<!--`, `-->`) is refused.
+- Literals have the value JavaScript gives them. Legacy octal (`"\1"`, `010`) and a BigInt are refused.
 - **A string in a script or a policy is read as JavaScript reads it, or the script asks and the policy is broken.**
-  `readEscape` reads every escape of a string and of a template; a legacy octal (`\1`, `\8`), an incomplete `\x` or `\u`
-  and a raw line break in quotes are refused. A number is read in plain decimal form only: an exponent, a hex, octal or
-  binary prefix, a separator, a leading zero (`010`; `00` is 0), or a name character right after the digits is refused
-  (`tests/readonly-literals.test.mjs`, judged by V8).
-- Tokens: numbers, strings, template literals (each `${…}` is re-tokenized and parsed as an
-  expression and must consume fully), regex literals (told from division by the previous token), identifiers,
-  punctuators. Comments are skipped.
-- Expressions, by precedence climbing (the `BP` table): literals, identifiers, member access (`.x`, `?.x`, `[e]`,
+- A name read in the block that declares it further down (`let v = 0; { const w = v; let v = 2 }`) is refused. In a
+  nested function it is refused when an outer name of that spelling exists: the script's by the reader, the
+  environment's or an earlier exec's by the evaluator, when the read is reached. Two arrows may name each other.
+- A `var` is read directly in a function's body or the script's. In a block, a branch or a loop it is refused, and
+  `using` is refused everywhere.
+- `arguments` is refused wherever it is read.
+- `new X` builds the builtin X, so it is refused where the script or an earlier exec declares a name X.
+- Known difference: a member read of `null` or `undefined` (`const a = null; return a.b`) is `undefined` in a survey,
+  where JavaScript throws. A policy is strict: it breaks.
+- A refusal of a text that is not JavaScript quotes at most one character of it, and gives the line.
+- `readPolicy` also reads zero or more `const` declarations followed by exactly one function declaration, the last
+  statement, as a policy whose function that is. Any other source, and every script, is read as JavaScript reads it: a
+  function declaration there is refused.
+
+What each statement JavaScript ends at a line break, and each statement keyword the dialect lacks, gets:
+
+| Written | Read as |
+| --- | --- |
+| `return` and a line break | `return` of `undefined`, as in JavaScript |
+| `a` and a line break, then `++b` or `--b` | two statements, as in JavaScript |
+| `break`, `continue`, with or without a line break after | one statement that asks when it is reached |
+| `throw <expression>` | one statement that asks when it is reached; its expression is never evaluated |
+| `throw` and a line break | refused, a syntax error in JavaScript |
+| `do … while (…)` without a `;` | as in JavaScript |
+| `switch`, `with`, `debugger`, `class`, `function*`, `yield`, a label (`break` with one too) | refused before anything runs |
+
+- Expressions: literals, identifiers, member access (`.x`, `?.x`, `[e]`,
   `?.[e]`), calls (`f(a)`, `?.(a)`, spread arguments), arrows and function expressions, array and object literals
   (with spread and shorthand; a key is a name, a string or a decimal number, which becomes the string JS makes of it,
   `{ 1.50: x }` is `{ "1.5": x }`; a `__proto__` key is refused in every spelling, since it would set the new object's
@@ -140,16 +173,17 @@ and stay safe.
   `**` (tighter than `*`, right-associative; an unparenthesised unary operand on its left — `-2 ** 2`, `await x ** 2`
   — is refused, as JavaScript refuses it; a BigInt operand is refused because its cost grows with the exponent inside
   one operation), `&& || ??`, the ternary, `await`, assignment (`=` and `+= -= *= /= %=`) and `++`/`--`, prefix or
-  postfix, whose target is either a member of a container the script built or a bare name the script declared.
+  postfix, whose target is either a member of a container the script built or a bare name the script declared. A compound
+  assignment runs in JavaScript's order: the object and the key once, then the old value, then the right side, then the write.
 - Statements: `const`/`let`/`var` with one declarator (or a shorthand array or object destructuring pattern),
   `if`/`else`, `for (const x of …)` (the loop variable a name or the same shorthand pattern, `for (const [k, v] of
   Object.entries(o))`, bound per iteration through `bindPattern` like a `const`), `try`/`catch`/`finally`, `return`, blocks, expression statements. The value of
   a program is its last expression statement or its `return`.
-- `while (test) body` and `do body while (test)` (ruling 104, "Halting"), in the EXEC realm only: a policy that contains one is refused when it is parsed (`policy-realm.ts`), and so will be `break`, `continue` and the classic `for` when they join. Every turn spends steps like any node, so the step budget bounds them; the one refusal made at parse time is a loop that cannot end (`while (true) {}`, below). `return` is the only way out of a loop: `break`, `continue`, labels, `throw` and `switch` are not in the dialect, so a loop using one is refused as it always was (`tests/readonly-while.test.mjs` pins it).
+- `while (test) body` and `do body while (test)` (ruling 104, "Halting"), in the EXEC realm only: a policy that contains one is refused when it is parsed (`policy-realm.ts`), and so will be `break`, `continue` and the classic `for` when they join. Every turn spends steps like any node, so the step budget bounds them; the one refusal made at parse time is a loop that cannot end (`while (true) {}`, below). `return` is the only way out of a loop: a loop that reaches a `break`, `continue` or `throw` asks (`tests/readonly-while.test.mjs` pins it).
 - Deliberately absent: C-style `for(;;)`, `for…in` (a prototype-chain read), the short-circuiting
   compound forms `||= &&= ??=` (whether the write happens at all depends on the value, and a form whose effect you
   have to evaluate the operand to predict is the wrong one for a dialect that exists to be predictable), classes,
-  generators, getters, labels, `break`, `continue`, `throw`, `switch`, `this`, `delete`.
+  generators, getters, labels, `break`, `continue`, `throw`, `switch`, `this`, `delete` of anything but a name an earlier exec left.
 
 #### Assignment to a bare name
 
@@ -388,7 +422,7 @@ reset it, and the run ends when it is spent (ruling 104). It needs no restrictio
   mutator or a property write on a held collection is `Denied`, so a `while` inside such a loop cannot grow it either.
 - Calls nest at most `MAX_CALL_DEPTH` (256) deep. Recursion with two self-calls is a tree of 2^256 calls, so depth is no
   bound on cost: the step budget is.
-- **A loop that cannot end is stopped before it runs** (`loopWithoutExit`, `parser.ts`), as a `ResourceStop` of kind
+- **A loop that cannot end is stopped before it runs** (`loopWithoutExit`, `read-script.ts`), as a `ResourceStop` of kind
   `loop` with one line of reason, an error and not a card, so nothing has to be rolled back (its text starts "Not run", the one stop that did not run anything). A loop is that when its test is CONSTANT-TRUE and its body has no
   exit. Constant-true is the whole definition: a literal that is truthy (`true`, a non-zero number, a non-empty string)
   or `!` of a falsy literal (`false`, `0`, `""`, `null`, `undefined`). Nothing cleverer is recognised (`-1`, `!!1`,
@@ -871,6 +905,31 @@ the script never goes to the page's leg. The survey and the route read the name 
 Tests: `tests/ml-tasks-readonly.test.mjs`, `tests/ml-tasks-readonly-python.test.mjs`, and the read-only rows of `tests/ml-tasks-wire.test.mjs` and
 `tests/ml-tasks-isolated.test.mjs`.
 
+### ml.fs in a survey
+
+A script that only reads its session's files runs without asking. The members are an allow list (`FS_READONLY_METHODS`, policy.ts), so every
+write, every live handle (`open`, `opendir`, `createReadStream`) and any member added later puts the script to the person, and so does a form
+of a read that is not one: `readFile` without a text encoding, or with a `flag` other than `r`. Tests: `tests/ml-fs-readonly.test.mjs`.
+
+- **One reader.** The survey holds the client an approved exec's world holds (ml-fs.ts), over a channel of its own to the same reader
+  (`src/sw/sw-fs-survey.ts`), so masks, hidden files, a deleted file's sentence and Node's errors are the same in both. The channel sends the
+  reader's READ ops only, whatever the facade let through, and closes when the script ends, however it ends.
+- **Whose files.** The session is the worker's record of the run. A folder at the top of the disk is free only when `FS_READONLY_ROOTS` names it
+  (`files`): one that `ml.fs` serves later asks until it is added there. While the run is covered by privacy mode nothing is read, and an
+  answer that arrives under a cover is not handed over, as in an approved exec. A run with no tab reads its session's files, also when a
+  page recorded for it is covered (TABLESS_RUN.md: such a run keeps working).
+- **What comes back.** Text, names, and `Stats` and `Dirent` rebuilt as frozen data. Their questions (`isFile()`, `isDirectory()`) are a kind of
+  their own, `fsnode`, which only the facade can make an object.
+- **Halting.** Every request is charged before it is sent: `FS_CALL_STEPS` (5,000), a page of names `FS_PAGE_STEPS` (50,000 for 500 entries,
+  settled by what the page held), `statfs` `FS_SPACE_STEPS` (30,000). A file is charged whole at its open, one step for 64 bytes, before its first
+  byte is asked for. One script reads at most about 104 MiB, 13 files of the 8 MiB `readFile` allows, or lists about 30,000 names. On one
+  laptop, in one run (2026-12-27), over a store in JavaScript, which is slower than the browser's, and 1,000 files, a whole budget took at
+  most 5.5 s of CPU, scaled up from one call of each kind. A hex or base64 read measured 10.8 s before its output was charged; with the
+  charge it is worked out at about 4.9 s, not measured.
+- **Unattended runs** are held to this dialect, so an `exec` there reads its own session's files.
+- **With no tab** the reads are answered too. A script outside the dialect that names `ml.fs` is refused there with no card, in its own words
+  (`noTabExecFsReads`, `src/sw/no-tab.ts`; run log kind `no-tab-fs`): the JS sandbox an approved script would run in has no `ml.fs`.
+
 ### ml.vars in a survey
 
 A `set` is an effect, and a script that leaves the dialect is run again from the top once the person approves it, or never. So a survey's
@@ -1019,7 +1078,7 @@ of the dialect, asked six questions and described the design in four claims. The
 
 **The design, corrected.**
 
-- *"A Pratt parser and a custom evaluator; no `eval` on the read-only path."* Right: no string is ever compiled.
+- *"A parser and a custom evaluator; no `eval` on the read-only path."* Right: no string is ever compiled.
 - *"The evaluator runs in an isolated world."* Wrong. It runs in the service worker (`realm: "worker"`, tried first for a
   run the worker hosts) or in the page's MAIN world: a page-hosted run's loop lives there, and a worker-hosted survey that
   reads the page is posted there (`PAGE_TOOL_RUN`, `run-delegation.ts`). No survey runs in an isolated world. Isolated
@@ -1175,7 +1234,7 @@ A survey takes part in the names that last across a run's execs (`docs/spec/ONE_
   survey that reads `u` asks. Data taken out of it (`{ ...ml.current.run }`, a mapped list) has a copy (`tests/current-kept-names.test.mjs`).
 - **A copy may be the page's word.** `checkCopy` rebuilds one field by field: only its eight node shapes, byte arrays by a fixed list of
   constructors, references inside the table, and no index or `length` as an extra field.
-- **`delete name`** parses with a bare name only; `delete o.k` and `delete rows[0]` are refused by the parser, whatever they are on. The
+- **`delete name`** parses with a bare name only; `delete o.k` and `delete rows[0]` are refused by the reader, whatever they are on. The
   evaluator accepts it only for a name the caller listed and nothing nearer declares. It removes a binding and touches no object, so a
   loop over the value goes on over the same elements.
 - **Failure.** What a survey leaves is read when it was ANSWERED: with a value, with the script's own error, or out of steps. A refused,
