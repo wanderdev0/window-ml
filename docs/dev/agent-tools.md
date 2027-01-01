@@ -577,7 +577,7 @@ listed again a minute later, and the only way forward was to retype something.
 The In of a card for a call that runs on a page is made by the worker from the call (`callCard`, `src/sw/call-card.ts`):
 the selector or point, the typed text, the address, the code. The pending step before the card (`renderFor`) is made the
 same way for a tool that asks. Cards the worker draws from its own facts (`exec`, `propose_policy`, `propose_manifest`,
-`propose_files_rule`, `python_install`, `change_setting`) and those of the tools it runs itself are drawn there as before.
+`propose_files_rule`, `python_install`, `change_setting`) and those of the tools it runs itself are drawn there too.
 
 What the page says about a call is asked for once the card is up (`addPageWords`, sw-run-host.ts), and the same step is
 emitted again with it in the render's `page` field, if the gate still waits. The page is asked only
