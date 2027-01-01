@@ -130,7 +130,7 @@ const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     // plain data, never the realm. The `owned` gate below is what keeps them off the page's arrays.
     array: ["map", "filter", "forEach", "reduce", "reduceRight", "find", "findIndex", "findLast", "findLastIndex",
         "some", "every", "includes", "indexOf", "lastIndexOf", "slice", "concat", "join",
-        "flat", "flatMap", "sort", "reverse", "at", "fill", "push", "pop", "shift", "unshift", "splice",
+        "flat", "flatMap", "sort", "toSorted", "reverse", "at", "fill", "push", "pop", "shift", "unshift", "splice",
         "keys", "values", "entries"],
     // String, plus the string side of RegExp matching. All side-effect-free; `match`/`matchAll` return match
     // arrays, not the realm.
@@ -183,7 +183,7 @@ const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     fsnode: [...FS_NODE_METHODS],
     Math: ["max", "min", "floor", "ceil", "round", "abs", "pow", "sqrt", "sign", "trunc"],
     JSON: ["stringify", "parse"],
-    ObjectCtor: ["keys", "values", "entries", "fromEntries", "assign"],
+    ObjectCtor: ["keys", "values", "entries", "fromEntries", "assign", "groupBy"],
     ArrayCtor: ["from", "isArray", "of"],
     // Promise combinators. `Promise` itself is never callable (not a CALLABLE_ROOT, and `new` isn't in the
     // dialect), so this cannot mint a promise around anything the gates did not already allow.
@@ -253,7 +253,7 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
     "*": { then: "takes a callback, judged by onlyOurFunctions", toString: NONE + " (a number's radix is under `number`)" },
     array: { map: "callback", filter: "callback", forEach: "callback", reduce: "callback", reduceRight: "callback", find: "callback",
         findIndex: "callback", findLast: "callback", findLastIndex: "callback", some: "callback", every: "callback", flatMap: "callback",
-        sort: "callback or none", join: "its separator is judged by joinsData and the string-separator check",
+        sort: "callback or none", toSorted: "as sort", join: "its separator is judged by joinsData and the string-separator check",
         concat: DATA, reverse: NONE, push: DATA, pop: NONE, shift: NONE, unshift: DATA, keys: NONE, values: NONE, entries: NONE },
     string: { toLowerCase: NONE, toUpperCase: NONE, trim: NONE, trimStart: NONE, trimEnd: NONE },
     date: { getTime: NONE, getTimezoneOffset: NONE, valueOf: NONE, toISOString: NONE, toJSON: NONE, toString: NONE, toDateString: NONE,
@@ -271,7 +271,8 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
     embedding: { dot: "arguments are validated as embeddings by preflight", rank: "as dot" },
     fsnode: { isFile: NONE, isDirectory: NONE, isSymbolicLink: NONE, isBlockDevice: NONE, isCharacterDevice: NONE, isFIFO: NONE, isSocket: NONE },
     table: { copy: NONE },
-    ObjectCtor: { keys: "property reads, not conversion", values: "as keys", entries: "as keys", fromEntries: "each pair's key is converted, judged by the evaluator's `pairs`", assign: "as keys" },
+    ObjectCtor: { keys: "property reads, not conversion", values: "as keys", entries: "as keys", fromEntries: "each pair's key is converted, judged by the evaluator's `pairs`", assign: "as keys",
+        groupBy: "its items are an iterable judged by `iterates`; what its callback answers is a key, judged by `converts`" },
     ArrayCtor: { from: "its first argument is an iterable judged by `iterates` (an array-like included), its mapper by onlyOurFunctions", isArray: DATA, of: DATA },
     PromiseCtor: { all: DATA, allSettled: DATA },
     DateCtor: { now: NONE },

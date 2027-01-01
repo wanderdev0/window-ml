@@ -408,6 +408,7 @@ const GENRES = {
             "readonly-sh.test.mjs",
             "readonly-soundness.test.mjs",
             "readonly-stream.test.mjs",
+            "readonly-switch.test.mjs",
             "readonly-tokenlist.test.mjs",
             "readonly-while.test.mjs",
             "sw-survey-sh.test.mjs",

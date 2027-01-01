@@ -1,0 +1,188 @@
+// readonly-switch.test.mjs — `switch`, the bit operators, a rest in an object pattern, `Object.groupBy` and `toSorted` in the
+// read-only dialect: each answers as V8 does or the script asks, nothing of a page's is converted, and every loop still halts.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { dialectAnswer, disagreement } from "./dialect-scripts.mjs";
+
+const { readPolicy, readScript } = await import("../src/readonly-exec/read-script.ts");
+const { Denied, evalPolicy, evalReadonly, NotInDialect, ResourceStop } = await import("../src/readonly-exec.ts");
+
+/** Every script runs and answers as V8 does. */
+async function same(scripts) {
+    assert.ok(scripts.length > 0);
+    for (const src of scripts) {
+        assert.equal(await disagreement(src), null);
+        assert.equal((await dialectAnswer(src)).asks, undefined, src);
+    }
+}
+/** A page's object whose every conversion counts itself. */
+const pageObject = () => ({ ran: 0, toString() { this.ran++; return "1"; }, valueOf() { this.ran++; return 1; } });
+const REALMS = ["page", "worker"];
+/** The value of `src` with `p`, which the script did not build, in scope. */
+async function withPage(src, p, realm = "page") {
+    const ask = (js) => realm === "page" ? evalReadonly(`const p = document.p; ${js}`, { p }) : evalReadonly(`const p = await ml.models(); ${js}`, null, { models: async () => p }, undefined, { realm: "worker" });
+    return (await ask(src)).value;
+}
+const asked = (e) => e instanceof NotInDialect || e instanceof Denied;
+/** In both realms the script asks, by a guard that met `p` and not for want of it, and nothing of `p` ran. */
+async function asksUntouched(src, make = pageObject, seen = (p) => p.ran) {
+    for (const realm of REALMS) {
+        const p = make();
+        assert.equal(typeof await withPage("return typeof p", p, realm), "string");
+        await assert.rejects(withPage(src, p, realm), (e) => asked(e) && !/is not available/.test(e.message), `${realm}: ${src}`);
+        assert.equal(seen(p), 0, `${realm}: ${src}`);
+    }
+}
+
+// --- `switch` ---
+
+test("a `switch` answers as V8 does", () => same([
+    "switch (2) { case 1: return 'a'; case 2: return 'b'; } return 'c'",
+    "const out = []; switch (1) { case 1: out.push(1); case 2: out.push(2); break; case 3: out.push(3); } return out",
+    "const out = []; switch (9) { case 1: out.push(1); default: out.push('d'); case 2: out.push(2); } return out",
+    "const out = []; switch (2) { case 1: out.push(1); default: out.push('d'); case 2: out.push(2); } return out",
+    "switch (9) { case 1: return 1; } return 'none'", "switch (1) { } return 5", "switch ('1') { case 1: return 'n'; case '1': return 's'; }",
+    "switch (NaN) { case NaN: return 1; default: return 2; }", "const a = []; switch (a) { case []: return 1; case a: return 2; }",
+    "const out = []; const t = (x) => { out.push(x); return x; }; switch (t(2)) { case t(1): case t(2): case t(3): out.push('in'); } return out",
+    "const out = []; for (const x of [1, 2, 3, 4]) { switch (x) { case 2: continue; case 3: break; default: out.push(x); } out.push('end' + x); } return out",
+    "for (const x of [1, 2, 3]) { switch (x) { case 2: return x; } } return 0",
+    "const out = []; let i = 0; while (i < 4) { i++; switch (i % 2) { case 0: continue; } out.push(i); } return out",
+    "switch (1) { case 1: { const x = 5; return x; } case 2: { const x = 6; return x; } }",
+    "const x = 1; switch (2) { case 2: switch (x) { case 1: break; } return 'after'; }",
+    "const kind = (v) => { switch (typeof v) { case 'string': return 's'; case 'number': return 'n'; default: return '?'; } }; return [kind('a'), kind(1), kind(null)]",
+]));
+
+const IN_CASE = "a declaration directly in a `case` is not supported: put the case in braces, `case 1: { const x = …; break; }`";
+test("a declaration directly in a `case` asks, whatever its word, skipped or not", () => {
+    for (const d of ["const x = 1;", "let x = 1;", "let x;", "var x = 1;", "function x() { return 1 }"])
+        for (const at of [1, 2]) assert.throws(() => readScript(`switch (${at}) { case 1: ${d} break; case 2: return typeof x; }`), (e) => e instanceof NotInDialect && e.message === IN_CASE, d);
+    assert.throws(() => readScript("switch (1) { default: const x = 1; }"), (e) => e.message === IN_CASE);
+});
+
+test("a `break` in a `switch` is no exit of the loop around it, a `return` is, a `continue` is not", () => {
+    for (const body of ["switch (x) { case 1: break; }", "switch (x) { case 1: continue; }", "switch (x) { default: for (const y of [1]) { break; } }"])
+        for (const loop of [`while (true) { ${body} }`, `for (;;) { ${body} }`, `do { ${body} } while (true)`])
+            assert.throws(() => readScript(`const x = 1; ${loop}`), (e) => e instanceof ResourceStop && e.kind === "loop", loop);
+    assert.doesNotThrow(() => readScript("const x = 1; while (true) { switch (x) { case 1: return 1; } }"));
+    assert.doesNotThrow(() => readScript("const x = 1; while (true) { switch (x) { case 1: break; } break; }"));
+});
+
+test("a `switch` that leaves its loop by nothing but the budget is stopped", async () => {
+    await assert.rejects(evalReadonly("let t = true; while (t) { switch (1) { case 1: break; } }", {}), (e) => e instanceof ResourceStop);
+});
+
+test("a case compares as `===` does: no page object is converted, as the value or as a test", async () => {
+    for (const src of ["switch (p) { case 1: return 'one'; case '1': return 'text'; default: return 'no' }", "switch (1) { case p: return 'one'; default: return 'no' }"]) {
+        const p = pageObject();
+        assert.equal(await withPage(src, p), "no");
+        assert.equal(p.ran, 0);
+    }
+    const p = pageObject();
+    assert.equal(await withPage("switch (p) { case p: return 'same' }", p), "same");
+});
+
+test("a refusal in a `switch` is not lost to its `break`", async () => {
+    await assert.rejects(evalReadonly("switch (1) { case 1: try { document.title = 'x' } finally { break } } return 1", { title: "t" }), (e) => e instanceof Denied || e instanceof NotInDialect);
+});
+
+// --- the bit operators ---
+
+const BITS = ["&", "|", "^", "<<", ">>", ">>>"];
+const VALUES = ["0", "1", "-1", "5.9", "-5.9", "31", "32", "33", "2147483648", "4294967295", "-4294967297", "NaN", "Infinity", "'12'", "'x'", "''", "true", "null", "undefined", "[7]", "[]", "({})"];
+test("a bit operator and its assignment answer as V8 does over every pair of values", async () => {
+    for (const op of BITS) await same([
+        `const v = [${VALUES}]; return v.map((a) => v.map((b) => a ${op} b))`,
+        `const v = [${VALUES}]; return v.map((a) => v.map((b) => { let n = a; n ${op}= b; return n; }))`,
+        `const o = { n: 13 }; o.n ${op}= 2; return o.n`,
+    ]);
+    await same([`return [${VALUES}].map((a) => ~a)`, "return ~~5.7", "return 1 + 2 << 3 & 255 | 1 ^ 6", "return -1 >>> 0 >> 1", "return 7 >> 1 > 2"]);
+});
+
+test("a page object is refused before a bit operator converts it, in either place", async () => {
+    for (const op of BITS) for (const src of [`return p ${op} 1`, `return 1 ${op} p`, `let n = 1; n ${op}= p; return n`, `return [p] ${op} 1`]) await asksUntouched(src);
+    await asksUntouched("return ~p");
+});
+
+test("a BigInt operand asks, and `>>>` on one is JavaScript's TypeError", async () => {
+    const text = "a BigInt operand of a bit operator is not supported";
+    for (const op of BITS) for (const src of [`return b ${op} b`, `return b ${op} 1`, `return 1 ${op} b`]) {
+        if (op === ">>>") await assert.rejects(withPage(src.replaceAll("b", "p"), 5n), (e) => e instanceof TypeError, src);
+        else await assert.rejects(withPage(src.replaceAll("b", "p"), 5n), (e) => e instanceof NotInDialect && e.message === text, src);
+    }
+    await assert.rejects(withPage("return ~p", 5n), (e) => e instanceof NotInDialect && e.message === text);
+    assert.equal(await withPage("try { return p >>> 1 } catch (e) { return e.name }", 5n), "TypeError");
+});
+
+// --- a rest in an object pattern ---
+
+test("an object pattern's rest answers as V8 does", () => same([
+    "const { a, ...rest } = { a: 1, b: 2, c: 3 }; return [a, rest]", "const { ...all } = { a: 1 }; return all", "const { a, b, ...rest } = { a: 1 }; return [a, b, rest]",
+    "const { length, ...rest } = [7, 8]; return [length, rest]", "const { ...r } = 'ab'; return r", "const { ...r } = 5; return r",
+    "return [{ id: 1, n: 2 }, { id: 2, n: 3 }].map(({ id, ...rest }) => rest)", "for (const { a, ...r } of [{ a: 1, b: 2 }]) return r",
+    "const o = { a: 1, b: { c: 1 } }; const { a, ...r } = o; r.d = 4; return [o, r, r.b === o.b]", "let { a, ...r } = { a: 1, b: 2 }; r = 5; return r",
+    "try { const { ...r } = null; return r } catch (e) { return e.name }", "try { const { a, ...r } = undefined; return r } catch (e) { return e.name }",
+]));
+
+test("a rest reads a source as a spread does: own enumerable names, each by the member-read guard", async () => {
+    const make = () => {
+        const p = Object.create({ inherited: 1 }, { hidden: { value: 2, enumerable: false }, got: { get() { return 3; }, enumerable: true } });
+        p.f = () => "page code"; p[Symbol("s")] = 4; p.a = 5;
+        return p;
+    };
+    for (const src of ["const { a, ...r } = p; return [Object.keys(r), r.got]", "const { a, ...r } = { ...p }; return [Object.keys(r), r.got]"]) assert.deepEqual(await withPage(src, make()), [["got", "f"], 3], src);
+    await assert.rejects(withPage("const { a, ...r } = p; return r.f()", make()), (e) => e instanceof NotInDialect || e instanceof Denied);
+    for (const src of ["const { ...r } = p; return r", "return { ...p }"]) for (const key of ["__proto__", "constructor"])
+        await assert.rejects(withPage(src, Object.defineProperty({}, key, { value: { x: 1 }, enumerable: true })), (e) => e instanceof NotInDialect || e instanceof Denied, `${src} ${key}`);
+});
+
+test("a rest is charged a step for each property, the ones left out too", async () => {
+    const big = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`k${i}`, i]));
+    await assert.rejects(withPage("let n = 0; while (n >= 0) { const { k1, ...r } = p; n++; }", big), (e) => e instanceof ResourceStop && e.kind === "steps");
+});
+
+// --- `Object.groupBy` and `toSorted` ---
+
+test("`Object.groupBy` answers as V8 does, and its groups are the script's own", () => same([
+    "return Object.groupBy([1, 2, 3, 4], (x) => x % 2 ? 'odd' : 'even')", "return Object.groupBy('abca', (c) => c)", "return Object.groupBy([5, 6], (x, i) => i)", "return Object.groupBy([], (x) => x)",
+    "return Object.groupBy(new Set([1, 1, 2]), (x) => x > 1)", "return Object.entries(Object.groupBy(new Map([['a', 1]]), ([k]) => k))", "return Object.groupBy([1, 2], () => [1, 2])",
+    "const g = Object.groupBy([3, 1, 2], () => 'k'); g.k.sort(); g.k.push(9); g.n = [0]; return g", "return Object.keys(Object.groupBy([{ r: 'n' }, {}], (x) => x.r))",
+    "try { return Object.groupBy(null, (x) => x) } catch (e) { return e.name }", "try { return Object.groupBy([1]) } catch (e) { return e.name }",
+]));
+
+test("`Object.groupBy` converts no page object and walks no page iterable; `__proto__` makes a group and sets no prototype", async () => {
+    await asksUntouched("return Object.groupBy([1], () => p)");
+    await asksUntouched("return Object.groupBy([p], (x) => x)");
+    await asksUntouched("return Object.groupBy([1], () => [p])");
+    await asksUntouched("return Object.groupBy(p, (x) => x)", () => ({ ran: 0, [Symbol.iterator]() { this.ran++; return [1][Symbol.iterator](); } }));
+    await assert.rejects(withPage("return Object.groupBy([1], p.f)", { f: () => "page" }), (e) => e instanceof NotInDialect || e instanceof Denied);
+    const g = await withPage("return Object.groupBy([{ polluted: 1 }], () => '__proto__')", null);
+    assert.equal(Object.getPrototypeOf(g), null);
+    assert.deepEqual(Object.keys(g), ["__proto__"]);
+    assert.equal({}.polluted, undefined);
+    await assert.rejects(evalReadonly("const a = [1]; return Object.groupBy(a, (x) => { a.push(x); return x; })", {}), Denied);
+});
+
+test("`toSorted` answers as V8 does and leaves its array alone, a page's too", async () => {
+    await same([
+        "const a = [3, 1, 2]; return [a.toSorted(), a]", "return [10, 9, 1].toSorted()", "return [10, 9, 1].toSorted((a, b) => a - b)", "return ['b', undefined, 'a'].toSorted()", "return [].toSorted()",
+        "const a = [2, 1].toSorted(); a.push(3); return a", "return [3, 1].toSorted(undefined)", "try { return [1].toSorted(5) } catch (e) { return e.name }",
+    ]);
+    const p = [3, 1, 2];
+    assert.deepEqual(await withPage("return p.toSorted((a, b) => a - b)", p), [1, 2, 3]);
+    assert.deepEqual(p, [3, 1, 2]);
+});
+
+test("a sort with no comparator converts no page object, in place or as a copy", async () => {
+    for (const src of ["return [p, 1].toSorted()", "return [p, 1].toSorted(undefined)", "return [[p], 1].toSorted()", "const a = [p, 1]; a.sort(); return a"]) await asksUntouched(src);
+    await asksUntouched("return p.toSorted()", () => Object.assign([pageObject(), 2]), (p) => p[0].ran);
+    await assert.rejects(evalReadonly("const a = [2, 1]; return a.toSorted((x, y) => { a.push(1); return x - y; })", {}), Denied);
+});
+
+// --- in a policy ---
+
+const SWITCH = "not allowed in a policy: `switch` is for scripts, not policies; write `if` and `else`, and answer with `return`";
+test("a policy holding a `switch` is broken when parsed, and is told of the `switch` before its `break`", () => {
+    for (const src of ["(c) => { switch (c.tool) { case 'exec': return 'allow'; } }", "(c) => { if (false) { switch (1) { case 1: break; } } return 'allow'; }"])
+        assert.equal(evalPolicy(src, { tool: "exec" }, "allow").broken, SWITCH, src);
+    assert.doesNotThrow(() => readPolicy("(c) => { switch (c.tool) { case 'exec': return 'allow'; } }"));
+});
