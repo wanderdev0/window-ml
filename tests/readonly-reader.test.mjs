@@ -250,6 +250,8 @@ test("a nested function that reads a name before its block declares it asks when
     // The reader does not know when the function is called, so a call after the declaration asks too.
     await asksFor("let v = 0; { const g = () => v; let v = 2; return g() }", EARLY);
     breaks("(c) => { const ok = true; { const f = () => ok; const v = f(); const ok = false; return v } }", EARLY);
+    await asksFor("const f = () => x; try { f() } catch (e) { return e.message } const x = 1", EARLY);
+    breaks("(c) => { const f = () => x; try { f() } catch (e) { return true } const x = 1; return false }", EARLY);
     await agree(["const f = () => g(); const g = () => 1; return f()", "{ const f = () => g(); const g = () => 1; return f() }", "const fact = (n) => n < 2 ? 1 : n * fact(n - 1); return fact(5)", "const a = (n) => n ? b(n - 1) : 0; const b = (n) => n ? a(n - 1) : 1; return a(3)",
         "let v = 0; { let v = 2; const g = () => v; return g() }", "const f = () => { n++ }; let n = 1; f(); return n"], 6);
 });
@@ -300,6 +302,12 @@ test("a function expression whose body reads, deletes or constructs its own name
     await assert.rejects(evalReadonly("const f = function g() { delete g; return 1 }; return f()", null, {}, undefined, { realm: "worker", names }), (e) => e instanceof NotInDialect && e.message === "'g' is not available");
     assert.equal(names.left, undefined, "refused where it is read, so nothing is deleted");
     await agree(["const f = function g(n) { return n + 1 }; return f(1)"], 1);
+});
+
+test("a nested `delete` of a name the script declares later asks, and deletes no earlier exec's name", async () => {
+    const names = { given: new Map([["g", { copy: takeCopy(1, 1000).copy, home: false, isConst: false }]]), declared: [], deletes: ["g"] };
+    await assert.rejects(evalReadonly("const f = () => delete g; const r = f(); const g = 1; return r", null, {}, undefined, { realm: "worker", names }), (e) => e instanceof NotInDialect && e.message === "delete drops only a name an earlier exec left");
+    assert.equal(names.left, undefined);
 });
 
 test("`for await` asks", () => asksFor("for await (const x of [1]) return x", /^`for await` is not supported$/));
