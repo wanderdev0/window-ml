@@ -133,6 +133,22 @@ test("a page's first turn under an id starts with no names, and its next turn ke
     assert.deepEqual(await names(vars, "handle1"), ["mine"]);
 });
 
+test("a run one of our own surfaces starts under an id used before begins with no names, and its next turn keeps what it set", T, async () => {
+    const idb = new IDBFactory(), vars = over(idb);
+    const bg = loadBackground({ config, indexedDB: idb, siteGate: true, local: { ml_site_always: ["https://site.example"] }, openTabs: [{ id: 7, url: SITE_URL, title: "Site" }],
+        onFetch: (c) => (c.url.includes("/chat/completions") ? jsonResponse({ choices: [{ message: { content: "done" } }] }) : jsonResponse({})) });
+    const ours = { tab: { id: 7, url: SITE_URL }, url: "chrome-extension://test/sidebar.html" };
+    await flush(20);
+    await put(vars, "handle1", "earlier");
+    const first = await bg.send(start(), ours);
+    assert.ok(first.data, JSON.stringify(first));
+    assert.deepEqual(await names(vars, "handle1"), []);
+    await put(vars, "handle1", "mine");
+    const second = await bg.send(start({ task: "next", resumeMessages: first.data.messages, stepBase: first.data.stepCount, seqBase: first.data.seqCount }), ours);
+    assert.ok(second.data, JSON.stringify(second));
+    assert.deepEqual(await names(vars, "handle1"), ["mine"]);
+});
+
 test("a run the person starts begins with no names, should its new id be one used before", T, async () => {
     const idb = new IDBFactory(), vars = over(idb);
     const bg = loadBackground({ config, indexedDB: idb, openTabs: [{ id: 7, url: SITE_URL, title: "Site" }],

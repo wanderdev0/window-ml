@@ -3,10 +3,12 @@
 // (sessionMap + the rev signal): agent runs, chat turns, cross-page replay ordering (the orphan
 // queue), mid-run steers, live streaming. It also owns the lazy utility-model TITLE + per-task BLOCK
 // summaries and the run-block segmentation (buildRunBlocks). Pure logic, no JSX — extracted from app.tsx.
+import { foldSpend } from "../session/spend-fold";
 import { sessionMap, rev, config, sidebarOpen, backendError, unreachableIfNothingSaysOtherwise, noteAside } from "./store";
 import type { Session, Status, Turn, AgentStep } from "./store";
 import { backgroundOf, type MlDebugEvent, type SiteRunEvent } from "../contract/contract-debug";
 import { WORKER_ONLY_KINDS } from "../event-admission";
+import { stepNames } from "../session/step-names";
 import { foldTaskAsk } from "../task-asks";
 import { isBackendUnreachable } from "../contract/contract-server";
 import { services } from "./services";
@@ -176,6 +178,29 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         return;
     }
     if (!s) { queueOrphan(key, ev as unknown as MlDebugEvent); return; }
+    if (ev.kind === "agent-step-names") {
+        // Set once, on a finished python_exec step without one, and checked against the source that step holds. A step not
+        // here yet is in an older page of the history, which is replayed whole with this event after it (chat-store.ts).
+        const steps = s.steps || [];
+        const i = batching ? batchStepAt(s, ev.step) : steps.findIndex((x) => x.seq === ev.step);
+        const st = steps[i];
+        if (!st || st.tool !== "python_exec" || st.pending || st.names) return;
+        const names = stepNames(ev.names, st.arguments?.code);
+        if (!names) return;
+        if (batching) batchSteps(s)[i] = { ...st, names };
+        else s.steps = steps.map((x, k) => (k === i ? { ...x, names } : x));
+        rev.value++;
+        return;   // no activity: the run's times are its steps'
+    }
+    if (ev.kind === "agent-spend") {
+        // The run's whole sub-call total, counted outside a step. It is a count and no activity: not the run's state, nor its
+        // time in the list.
+        const steps = foldSpend(batching ? batchSteps(s) : s.steps ?? [], ev.subUsage);
+        if (!steps) return;
+        if (batching) batchOwn.set(s, steps);   // the list the batch's later steps are added to
+        s.steps = steps; rev.value++;
+        return;
+    }
     if (ev.kind === "agent-site") s.site = ev.site;
     else if (ev.kind === "agent-person") s.person = true;
     else if (ev.kind === "agent-site-say") {
@@ -187,7 +212,8 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         // task's. It starts nothing: the run was already running when the inbox carried it.
         // Its picture is checked here, once, for every surface that reads a say: the transcript, the card and both exports.
         const image = rasterDataUrl(ev.image);
-        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, task: ev.task, taskEnd: { status: ev.status, ms: ev.ms, code: ev.code ?? null }, ...(image ? { images: [image] } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}) }];
+        const refused = !image && (ev.imageRefused === "type" || ev.imageRefused === "size") ? ev.imageRefused : undefined;
+        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, task: ev.task, taskEnd: { status: ev.status, ms: ev.ms, code: ev.code ?? null }, ...(image ? { images: [image] } : {}), ...(refused ? { imageRefused: refused } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}) }];
     } else if (ev.kind === "agent-notice-say") {
         // A line the worker said to the model, as the model read it: drawn in order with the says, as the worker's. Its replay
         // (a cross-page run's buffer) is the same line, drawn once.
@@ -276,7 +302,9 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         }
         // `ts` is kept because a step is a point on the machine's TIMELINE as well as a row in a transcript: the
         // resource panel's event lane places it against what memory was doing at that moment.
-        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, ...(ev.shRefused ? { shRefused: ev.shRefused } : {}), ...(ev.shRefusedMore ? { shRefusedMore: ev.shRefusedMore } : {}), redactions: ev.redactions, strippedInside: ev.strippedInside, ...(ev.edits ? { edits: ev.edits } : {}), cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, usesNames: ev.usesNames, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.stoppedMidCall ? { stoppedMidCall: true as const, streamOutput: ev.streamOutput } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}), ...(Array.isArray(ev.views) && ev.views.length ? { views: ev.views } : {}), ...(typeof ev.viewCopy === "string" ? { viewCopy: ev.viewCopy } : {}), ...(typeof ev.viewCopyChars === "number" ? { viewCopyChars: ev.viewCopyChars } : {}) };
+        // Read as untrusted wherever the step came from (a hub, a stored session, an import): a bad record is no record.
+        const names = ev.names !== undefined && ev.tool === "python_exec" && !ev.pending ? stepNames(ev.names, ev.arguments?.code) : undefined;
+        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, ...(ev.shRefused ? { shRefused: ev.shRefused } : {}), ...(ev.shRefusedMore ? { shRefusedMore: ev.shRefusedMore } : {}), redactions: ev.redactions, strippedInside: ev.strippedInside, ...(ev.edits ? { edits: ev.edits } : {}), cell: ev.cell, ...(names ? { names } : {}), ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, usesNames: ev.usesNames, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.stoppedMidCall ? { stoppedMidCall: true as const, streamOutput: ev.streamOutput } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}), ...(Array.isArray(ev.views) && ev.views.length ? { views: ev.views } : {}), ...(typeof ev.viewCopy === "string" ? { viewCopy: ev.viewCopy } : {}), ...(typeof ev.viewCopyChars === "number" ? { viewCopyChars: ev.viewCopyChars } : {}) };
         const steps = s.steps || [];
         // A step with no `seq` (a thought) cannot be patched, so the same one delivered twice (a replay into an app that
         // already has it, which a page can trigger at will) would show twice. It is the same row if it is the same step at
@@ -302,6 +330,8 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
                 // Why the call asked is said once, on the pending START; the DONE keeps it.
                 askWhy: step.askWhy ?? steps[i].askWhy,
                 usesNames: step.usesNames ?? steps[i].usesNames,
+                // A detached cell's names came by their own event: a replay of its step carries none and keeps them.
+                ...(steps[i].names && !names ? { names: steps[i].names } : {}),
                 // The resume's result for a cut call carries no call of its own: the row keeps the START's.
                 ...(ev.resumeResult ? { arguments: step.arguments ?? steps[i].arguments, thought: step.thought ?? steps[i].thought, reasoning: step.reasoning ?? steps[i].reasoning } : {}) }
             : step;

@@ -310,6 +310,7 @@ real index"; the latch: `rows-latch.test.mjs`, `privacy-rows-latch-sw.test.mjs`,
   the moment the switch covers the tab, the world is served nothing more (no pointer read, no `ml.sh`, no `ml.fs`) and its
   streamed output is dropped. The script is not stopped: a user-scripts world cannot be stopped from outside (the CDP
   world ends when gate 2 lets go of the debugger), but nothing it reads reaches the run.
+  A cover that begins while a Stop's own commands are already under way does not recall them.
 - A detached call or a pending wake is not cancelled. Its next page call is refused like any other.
 
 ## The fixed text

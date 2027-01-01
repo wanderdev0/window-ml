@@ -52,11 +52,13 @@ const formsNow = (run: string): Promise<Awaited<ReturnType<typeof sessionFakeFor
  * @param c the store and the run
  * @param buffer its buffer, empty afterwards
  * @param said say what was kept too, for a result that is not the code's own
+ * @param stopped whether the turn was stopped, asked right before the write: then nothing is kept
  * @returns a sentence for the model, or "" when there is nothing to say
  */
-export async function keepVars(c: { store: VarsStore; run: string }, buffer: VarsBuffer, said = false): Promise<string> {
+export async function keepVars(c: { store: VarsStore; run: string }, buffer: VarsBuffer, said = false, stopped?: () => boolean): Promise<string> {
     if (!buffer.changes.size) return "";
     const what = changesSaid(buffer, await formsNow(c.run));
+    if (stopped?.()) { await dropVars(c, buffer); return ""; }
     try { await commitVars(c, buffer); }
     catch (e) { return `These changes to ml.vars were not kept: ${what}. ${(await forModel(e instanceof Error ? e.message : String(e))).text}`; }
     return said ? `These changes to ml.vars were kept: ${what}.` : "";
@@ -69,9 +71,10 @@ export interface SurveyVars {
     /**
      * The script ended for good: keep its changes, all of them or none.
      * @param said say what was kept too, for a result that is not the script's own
+     * @param stopped whether the turn was stopped, asked again right before the changes are written: then nothing is kept
      * @returns a sentence for the model, or "" when there is nothing to say
      */
-    keep(said?: boolean): Promise<string>;
+    keep(said?: boolean, stopped?: () => boolean): Promise<string>;
     /** The script goes to the person or to the page, or its turn was stopped: forget its changes. */
     drop(): Promise<void>;
 }
@@ -107,10 +110,10 @@ export function surveyVars(run: string): SurveyVars | undefined {
             last = answer.catch(() => {});
             return answer;
         },
-        async keep(said = false) {
+        async keep(said = false, stopped) {
             await last;
             over = true;
-            return keepVars({ store, run }, buffer, said);
+            return keepVars({ store, run }, buffer, said, stopped);
         },
         async drop() {
             over = true;

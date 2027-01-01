@@ -138,12 +138,32 @@ function takeHeld(): void {
 // the handshake on `hello`, so it no longer matters who loaded first.
 try { if (typeof window !== "undefined") toIsolated({ __mlSidebar: "hello" }); } catch { /* pre-DOM / cross-origin — ignore */ }
 
-// >0 while inside an ml.agent run, so chat calls the agent makes internally (e.g.
+// >0 while inside an ml.agent run, so chat calls the agent starts internally (e.g.
 // the auto-wired `look` vision tool) don't spawn their own orphan sessions — their
 // result already shows as the agent's tool step.
 let inAgentRun = 0;
 export const enterAgentRun = (): void => { inAgentRun++; };
 export const exitAgentRun = (): void => { inAgentRun = Math.max(0, inAgentRun - 1); };
+let pageHosted = 0;      // state: plumbing — turns whose loop runs in this page, now
+const delegatedOut = new Set<() => boolean>();   // state: plumbing — calls the worker delegated to this page and that have not answered; each says whether its run's turn is still live
+/** A turn whose loop runs in this page begins: its sub-calls are counted in its own steps, so no delegated call reports them. */
+export const enterHostedTurn = (): void => { enterAgentRun(); pageHosted++; };
+/** That turn has ended. */
+export const exitHostedTurn = (): void => { pageHosted = Math.max(0, pageHosted - 1); exitAgentRun(); };
+/** A delegated call begins: what the page counts until it answers is that call's to report. `live` says whether its run
+ *  is still registered here, which is all that a document the run moved to knows of the turn. Returns the call's end. */
+export const enterDelegatedCall = (live: () => boolean): (() => void) => {
+    const call = (): boolean => live();
+    delegatedOut.add(call);
+    return () => { delegatedOut.delete(call); };
+};
+/** Whether a delegated call of a live turn is out. */
+const delegatedLive = (): boolean => [...delegatedOut].some((live) => live());
+/** The chats that started while a turn was live in this page and have no result yet, by {@link chatKey}: sub-calls,
+ *  whenever their result comes. The value says whether a delegated call reports the spend. */
+const subChats = new Map<string, boolean>();   // state: plumbing — each entry goes with its chat's result
+/** What names one chat request on all its events. An embed's id is its page's, and its turn tells one from another. */
+const chatKey = (event: MlDebugEvent): string => `${event.id}#${(event as { session?: { turn?: number } }).session?.turn ?? ""}`;
 
 // The DELEGATED-sub-call token meter. The auto-wired `look`/`locate`/`verify` tools make their OWN
 // ml.chat() vision calls; those emit chat-result events we SUPPRESS below (they're not real sessions).
@@ -158,7 +178,23 @@ const subByModel = new Map<string, { prompt: number; completion: number; calls: 
 // did the reader cost"; this answers "when, and inside which step" — which is what lets a sub-call be drawn
 // nested under the step that spawned it instead of summed into a number with no place on a timeline.
 let subCalls: import("./contract").SubcallRecord[] = [];
-export const resetSubcallUsage = (): void => { subUsage = { prompt: 0, completion: 0, calls: 0 }; subByModel.clear(); subCalls = []; };
+/** What the meter has counted for delegated calls since {@link takeSubcallUsage} last read it, per model. A chat
+ *  that a turn hosted in this page started adds to it only if a delegated call was out then, when the two cannot be told apart. */
+const unreported = new Map<string, { prompt: number; completion: number; calls: number }>();   // state: plumbing — cleared as each report takes it
+/** Start the page's sub-call meter at nothing: a new session's first turn (ml-agent-run.ts). A delegated call still out keeps what it has yet to report. */
+export const resetSubcallUsage = (): void => { subUsage = { prompt: 0, completion: 0, calls: 0 }; subByModel.clear(); subCalls = []; if (!delegatedOut.size) unreported.clear(); };
+/**
+ * What the meter has counted since the last time this was read: a delegated call's report to the worker. The page cannot
+ * tell which call a sub-call belongs to, so each is reported once, by the call that answers next.
+ * @returns the counts, or undefined when there were none
+ */
+export function takeSubcallUsage(): import("./contract").SubcallUsage | undefined {
+    if (!unreported.size) return undefined;
+    const byModel = [...unreported.entries()].map(([model, u]) => ({ model, ...u }));
+    unreported.clear();
+    const sum = (k: "prompt" | "completion" | "calls"): number => byModel.reduce((n, m) => n + m[k], 0);
+    return { prompt: sum("prompt"), completion: sum("completion"), calls: sum("calls"), byModel };
+}
 export const subcallUsage = (): import("./contract").SubcallUsage => ({
     ...subUsage,
     ...(subByModel.size ? { byModel: [...subByModel.entries()].map(([model, u]) => ({ model, ...u })) } : {}),
@@ -168,7 +204,14 @@ export const subcallUsage = (): import("./contract").SubcallUsage => ({
 /** Emit a debug event to the sidebar over the page channel. No-op when there's no
  *  sidebar; buffered (not live) until the app handshakes; catches non-cloneable. */
 export const emitDebug = (event: MlDebugEvent): void => {
-    if (inAgentRun && event.kind.startsWith("chat")) {
+    const key = event.kind.startsWith("chat") ? chatKey(event) : null;
+    if (key !== null && event.kind === "chat") {
+        const called = delegatedLive();
+        if (inAgentRun || called) subChats.set(key, called || !pageHosted);
+    }
+    const reported = key === null ? undefined : subChats.get(key);
+    if (key !== null && reported !== undefined) {
+        if (event.kind === "chat-result" || event.kind === "chat-error") subChats.delete(key);
         // An internal sub-call (delegated look/locate/verify) during an agent run. We DON'T surface it as
         // its own session — but meter its token spend first (the loop never sees these, so this is the only
         // place they can be counted). `chat-result` carries the resolved usage; a `chat`/`chat-error` doesn't.
@@ -179,6 +222,10 @@ export const emitDebug = (event: MlDebugEvent): void => {
             const model = (event as { model?: string | null }).model || "(unknown)";
             const m = subByModel.get(model) || { prompt: 0, completion: 0, calls: 0 };
             m.prompt += p; m.completion += c; m.calls += 1; subByModel.set(model, m);
+            if (reported) {
+                const n = unreported.get(model) || { prompt: 0, completion: 0, calls: 0 };
+                n.prompt += p; n.completion += c; n.calls += 1; unreported.set(model, n);
+            }
             // Keep the individual call too: a span needs a start and a duration, and a sum has neither. `ts`
             // is when the call FINISHED (the result event), so the span runs back over its own generation.
             const ev = event as { ts?: number; usage?: import("./contract").TokenUsage | null };

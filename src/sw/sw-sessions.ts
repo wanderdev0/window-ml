@@ -87,6 +87,7 @@ import { coveredBy, coveredNow, onPrivacyChange, placementRefusal, privacyState,
 import { PlacementRefused } from "../privacy-placement";
 import { type WorkerClaim, eventSession, pageMayWrite } from "../event-admission";
 import { approvalFor } from "./sw-start-approval";
+import { sumSpent } from "./subcall-tally";
 
 /**
  * Ask a tab's page something, PUTTING THE CONTENT SCRIPT BACK if it is not there.
@@ -1514,6 +1515,11 @@ export async function saveChatSession(hash: string, session: StoredSession): Pro
  */
 export function saveRunHistory(hash: string, history: Omit<Extract<SessionHistory, { kind: "agent" }>, "kind">): void {
     sessionStore?.putHistory(hash, { kind: "agent", ...history });
+}
+
+/** Add a spend to the sub-call total a saved run would be continued from; nothing for a run the store does not hold. */
+export async function addSavedSpend(hash: string, spent: import("../contract").SubcallUsage): Promise<void> {
+    await sessionStore?.rewriteSpend(hash, (sub) => sumSpent(sub, spent));
 }
 
 /** Every history and event the session store holds, written to storage: what must wait until a saved history is stored. */

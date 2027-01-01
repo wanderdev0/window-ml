@@ -94,8 +94,9 @@ export interface MlWireRequest {
     seq: number;
     call: string;
     args: unknown[];
-    /** Where in the cell's code the call was made (`AskSite`), when the cell's runtime could tell: DISPLAY ONLY, checked by
-     *  `askSiteOf` where it is read, and a bad one is ignored, never refused. Python cells only. */
+    /** Where in the cell's code the call was made (`AskSite`), when the cell's runtime could tell, and inside it `values`,
+     *  the texts of the call's variables: DISPLAY ONLY, checked by `sentSiteOf` where it is read, and a bad one is ignored,
+     *  never refused. Python cells only. */
     site?: unknown;
     /** An `ml.vars.set` of a DataFrame: the row its Arrow bytes were stored under, written by the offscreen document, which
      *  stored them for the run it is executing the cell for. Nothing a cell sends becomes this field. */

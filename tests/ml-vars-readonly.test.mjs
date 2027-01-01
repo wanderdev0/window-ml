@@ -178,10 +178,19 @@ test("a run the turn was stopped in keeps nothing of the script that was running
     let store;
     const r = await runs([`await ml.vars.set("kept", 1); return 1;`, `await ml.vars.set("a", 1); await ml.sh.run(["python3", "x.py"]); return 1;`],
         { onNative: native.onNative, configExtra: { shellEnabled: true, shellRoots: ["/w/proj"] },
-            onStep: async (bg, ev) => { if ((ev.asks ?? []).some((a) => a.state === "pending")) { store = bg; await bg.context.__mlUserRunActionForTest(ev.id, "stop", { surface: "hud" }); } } });
+            onStep: async (bg, ev) => { if ((ev.asks ?? []).some((a) => a.state === "pending")) { store = bg; void bg.send({ type: "CANCEL_RUN", payload: { runId: ev.id } }, { url: "chrome-extension://test/popup.html" }); } } });
     assert.ok(store, "the script was waiting on the person when the turn was stopped");
     const { varsNames } = await namesIn(r.idb);
     assert.deepEqual(varsNames, ["kept"]);
+});
+
+test("a script the turn is stopped in while a program it started runs keeps nothing either", HT, async () => {
+    let bg, id, stopped = 0;
+    const native = fakeNativeHost({ done: () => { stopped++; void bg.send({ type: "CANCEL_RUN", payload: { runId: id } }, { url: "chrome-extension://test/popup.html" }); return { out: "", err: "", code: 0 }; }, doneDelayMs: 300 });
+    const r = await runs([`await ml.vars.set("kept", 1); return 1;`, `await ml.vars.set("a", 1); await ml.sh.run(["ls"]); return 1;`],
+        { onNative: native.onNative, configExtra: { shellEnabled: true, shellRoots: ["/w/proj"] }, onStep: (b, ev) => { bg = b; id = ev.id; } });
+    assert.equal(stopped, 1, "the turn was stopped while the program ran");
+    assert.deepEqual((await namesIn(r.idb)).varsNames, ["kept"]);
 });
 
 /** The names a run's store holds, read from the database itself. */

@@ -1046,6 +1046,19 @@ Nothing is added to a request. A `task` tail or `ml.tasks.tail` of a queued `pyt
 and has not started there says "It has not started yet." (23 characters), paid only by the call it answers. Nothing
 standing. Not measured against a bench.
 
+## 2026-12-27: a proposed rule may read the time (`src/sw/policy-proposal.ts`, POLICIES.md)
+
+Nothing is added to a request: `propose_policy`'s description and parameters do not change, and no answer is new for
+`fetch`, `act` and `setting`. An `sh` rule that reads the time outside the fragment gets the refusal every such rule gets,
+with one of two reasons in it, paid once by the call it answers. Characters, counted from the strings.
+
+| Reason | Characters |
+| --- | --- |
+| "reads now in a form other than a compare (<, <=, >, >=) with a UTC time written in the code" | 91 |
+| "compares now inside .some or .every" | 35 |
+
+Not measured against a bench.
+
 ## The file-links sentence in an unattended run with `exec` (`FILE_LINKS_CLAUSE`, `src/agent/run-assembly.ts`)
 
 The read-only dialect has `ml.fs`'s reads, so an unattended run whose only code tool is `exec` can name a `/files/` path and

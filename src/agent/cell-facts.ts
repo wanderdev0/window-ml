@@ -57,6 +57,8 @@ export interface CellNote {
     wire?: readonly CellWire[];
     /** Python: the worker carried the outside mark when the cell's inside try reached it. */
     markedWorker?: boolean;
+    /** Python: which names the cell set, as they came; the step's own `names`, never one of the facts below. */
+    names?: unknown;
     /** Python: an inside try reached the worker and was answered, so the worker's mark is known. */
     workerKnown?: boolean;
     /** Python: the cell set the outside mark. */

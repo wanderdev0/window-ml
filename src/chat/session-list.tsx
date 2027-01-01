@@ -15,7 +15,7 @@ import type { Status } from "../sidebar/store";
 import { Stamp, Dot, PinMark, cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import type { ChatStore } from "./chat-store";
 import { useFadeEdges } from "./fade-edges";
-import { mayCommand, speaksOurContract } from "./grants";
+import { approvalsToAnswer, mayCommand, speaksOurContract } from "./grants";
 import { openSession, mainView, openSearch, TasksButton } from "./nav";
 import { startableOn, type StartKind, StartMenu } from "./new-session";
 import { isPinned, RowMenu } from "./row-menu";
@@ -260,8 +260,9 @@ export function SessionList({ store, activeKey, narrow, onStart, gear, gearWide 
     // WHAT IS WAITING ON YOU, ABOVE EVERYTHING (the phone's `needsYou`). A run holding a gate is the only thing in
     // this list that stops until you come back to it, and finding it meant knowing which machine it was on and
     // scrolling to that group. Newest first, and it LEAVES its own group while it is up here: the same row twice
-    // within one screen reads as a bug, and a row up here names its machine, so nothing is lost by moving it.
-    const needsYou = sessions.filter((s) => s.pendingApprovals > 0 && rtOf.has(s.id.runtime)).sort((a, b) => b.lastTs - a.lastTs);
+    // within one screen reads as a bug, and a row up here names its machine, so nothing is lost by moving it. A gate
+    // this device may only WATCH is not waiting on you: its row stays where it otherwise would be.
+    const needsYou = sessions.filter((s) => approvalsToAnswer(rtOf.get(s.id.runtime), keyOf(s), s, store.host.self) > 0).sort((a, b) => b.lastTs - a.lastTs);
     const upTop = new Set(needsYou.map(keyOf));
     const pinnedRows = pinnedInOrder(sessions.filter((s) => isPinned(s) && !upTop.has(keyOf(s)) && rtOf.has(s.id.runtime)), keyOf, pins);
     // WHERE EACH SESSION IS DRAWN is one rule (`homeOf`): needs you, then pinned, then its group, then its runtime.

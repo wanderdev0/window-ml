@@ -6,8 +6,9 @@
 // derivation, and the rule is refused, never shown with a wrong card.
 
 import { type PolicyTree, type TreeField } from "../readonly-exec/policy-lift";
-import { UNJUDGED, evalTree, treeVerdict, type TreeFacts } from "../readonly-exec/policy-tree";
+import { UNJUDGED, evalTree, treeAt, treeClocks, treeVerdict, type TreeFacts } from "../readonly-exec/policy-tree";
 import { evalPolicy, type PolicyEffect } from "../readonly-exec";
+import { policyNow, timesFor } from "../readonly-exec/policy-time";
 import { effectSet, type EffectsData } from "../effects";
 import type { HostFacts, HostPathFact } from "../shell/host-protocol";
 import { describeCall, type CommandSpec, type FlagSpec, type PrimarySpec, type ProgramManifest } from "../shell/program-manifest";
@@ -534,17 +535,37 @@ export function deniedByBreadth(b: Breadth, facts: TreeFacts, flag?: ProbeFlag):
  * @param effect the rule's effect
  * @param breadth what was derived of it
  * @param manifests the manifests it was derived over (default: the shipped ones)
+ * @param now the card's time: a rule that reads the time is judged at each time it is measured at (policy-time.ts)
  * @returns nothing when every probe agrees and every flag the card leaves out is proved absent; else that the probes passed
  *  the cap or a flag has no such proof, or the kind of the first probe that does not agree
  */
-export function judgeProbes(tree: PolicyTree, source: string, effect: PolicyEffect, breadth: Breadth, manifests: Manifests = SHIPPED_MANIFESTS): { overCap: true } | { disagree: ShProbeKind } | undefined {
+export function judgeProbes(tree: PolicyTree, source: string, effect: PolicyEffect, breadth: Breadth, manifests: Manifests = SHIPPED_MANIFESTS, now: string = policyNow()): { overCap: true } | { disagree: ShProbeKind } | undefined {
+    for (const [at, t] of momentsOf(tree, now)) {
+        const r = judgeProbesAt(t, source, effect, breadth, manifests, at);
+        if (r) return r;
+    }
+    return undefined;
+}
+
+/** The tree at each time its rule is measured at, by that time; a time at which it stands as at an earlier one is left out. */
+function momentsOf(tree: PolicyTree, now: string): Map<string, PolicyTree> {
+    const out = new Map<string, PolicyTree>(), seen = new Set<string>();
+    for (const at of timesFor(treeClocks(tree), now, "sh").times) {
+        const t = treeAt(tree, at), k = JSON.stringify(t);
+        if (!seen.has(k)) { seen.add(k); out.set(at, t); }
+    }
+    return out;
+}
+
+/** {@link judgeProbes} at one instant, over a tree that reads no time. */
+function judgeProbesAt(tree: PolicyTree, source: string, effect: PolicyEffect, breadth: Breadth, manifests: Manifests, now: string): { overCap: true } | { disagree: ShProbeKind } | undefined {
     let n = 0;
     const held: ShProbe[] = [];
     // Counted before any is judged in the realm: a rule past the cap is refused, never judged on the first 2,048.
     for (const p of shProbes(tree, breadth, manifests)) { if (++n > SH_PROBE_CAP) return { overCap: true }; held.push(p); }
     for (const { kind, facts, flag } of held) {
         if (admits(tree, facts) && deniedByBreadth(breadth, facts, flag)) return { disagree: kind };
-        const r = evalPolicy(source, facts as Record<string, unknown>, effect);
+        const r = evalPolicy(source, facts as Record<string, unknown>, effect, { now });
         // The realm breaks on a call exactly where the tree cannot be judged on it, and gives the tree's verdict on every other.
         const broken = evalTree(tree, viewOf(facts), ROOT) === UNJUDGED;
         if (!!r.broken !== broken || (!broken && (r.decision === effect) !== treeVerdict(tree, viewOf(facts), ROOT, effect))) return { disagree: kind };
@@ -555,10 +576,11 @@ export function judgeProbes(tree: PolicyTree, source: string, effect: PolicyEffe
 
 /**
  * Whether a call the run made is one the tree admits and the derivation says it cannot: the probes' first question,
- * asked of real calls.
+ * asked of real calls, at each time the rule is measured at.
  * @param tree the lifted rule
  * @param breadth what was derived of it
  * @param calls the facts of the run's judged calls
+ * @param now the card's time
  */
-export const recordedDisagree = (tree: PolicyTree, breadth: Breadth, calls: readonly TreeFacts[]): boolean =>
-    calls.some((facts) => admits(tree, facts) && deniedByBreadth(breadth, facts));
+export const recordedDisagree = (tree: PolicyTree, breadth: Breadth, calls: readonly TreeFacts[], now: string = policyNow()): boolean =>
+    [...momentsOf(tree, now).values()].some((t) => calls.some((facts) => admits(t, facts) && deniedByBreadth(breadth, facts)));
