@@ -22,6 +22,7 @@ const GENRES = {
         files: [
             "bench-vars-reach.test.mjs",
             "chart-gestures.test.mjs",
+            "page-message-senders.test.mjs",
             "code-diff.test.mjs",
             "code-tools.test.mjs",
             "context-container.test.mjs",

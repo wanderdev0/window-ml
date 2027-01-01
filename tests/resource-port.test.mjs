@@ -1,10 +1,8 @@
-// resource-port.test.mjs — the resource panel's live feed reaches each of the extension's own pages, an approved page reads
-// recent frames through `ml.__events()`, and what the extension's pages hear from the worker still arrives.
+// resource-port.test.mjs — the resource panel's live feed reaches each of the extension's own pages, and an approved page
+// reads recent frames through `ml.__events()`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { onPoliciesChanged } from "../src/sidebar/session-policies.ts";
-import { POLICIES_CHANGED } from "../src/policies-changed.ts";
 
 const { loadBackground } = createRequire(import.meta.url)("./helpers.js");
 const T = { timeout: 30_000 };
@@ -63,21 +61,4 @@ for (const approved of [true, false]) test(`ml.__events(): ${approved ? "an appr
     if (approved) assert.deepEqual(Array.from(answer.data.frames, (f) => f.frame.kind), ["hello", "sample"]);
     else { assert.match(answer.error, /not approved|not allowed/i); assert.equal(answer.data, undefined); }
     panel.disconnect();
-});
-
-// --- what the pages hear from the worker ---
-
-test("policies changed: a page reads again on the worker's signal", () => {
-    const heard = [], was = globalThis.chrome;
-    globalThis.chrome = { runtime: { id: "test", onMessage: { addListener: (f) => heard.push(f), removeListener: (f) => heard.splice(heard.indexOf(f), 1) } } };
-    try {
-        let n = 0;
-        const off = onPoliciesChanged(() => { n++; });
-        heard[0]({ type: POLICIES_CHANGED }, { id: "test", url: OURS("background.js") });
-        assert.equal(n, 1);
-        heard[0]({ type: "SOMETHING_ELSE" }, { id: "test" });
-        assert.equal(n, 1);
-        off();
-        assert.equal(heard.length, 0);
-    } finally { globalThis.chrome = was; }
 });
