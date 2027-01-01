@@ -870,8 +870,22 @@ test("a reader who scrolls on while an older page loads is not put back where th
     const transcript = page.locator(".chat-transcript");
     await transcript.hover();
     const place = () => transcript.evaluate((el) => el.scrollTop);
-    // Up to where the page is asked for, and a little further.
-    while (await place() > 700) await page.mouse.wheel(0, -400);
+    // Up to where the page is asked for, and a little further. A wheel lands some frames after it is sent, and the
+    // transcript grows on the way up: each one comes to rest before the place is read, or `asked` is read too early.
+    const rest = (from) => transcript.evaluate((el, from) => new Promise((done) => {
+        let last = el.scrollTop, moved = last !== from, still = 0;
+        const look = () => {
+            still = el.scrollTop === last ? still + 1 : 0;
+            moved ||= el.scrollTop !== last;
+            last = el.scrollTop;
+            if (moved && still >= 10) done(); else requestAnimationFrame(look);
+        };
+        look();
+    }), from);
+    for (let at = await place(); at > 700; at = await place()) {
+        await page.mouse.wheel(0, -400);
+        await rest(at);
+    }
     await expect(page.locator(".chat-earlier")).toContainText("Loading earlier events");
     const asked = await place();
     await page.mouse.wheel(0, -300);
