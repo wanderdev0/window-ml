@@ -60,10 +60,19 @@ async function typeTask(page, task) {
     const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, page.url());
     await ext.sw.evaluate((id) => chrome.tabs.sendMessage(id, { type: "ML_OPEN_COMPOSER" }), tabId);
     const card = await frameWith(page, ".card-cmp-input");
+    // The card's frame slides into its place, and a press meant for the box lands on the page while it does.
+    let was = "";
+    await expect.poll(async () => {
+        const box = JSON.stringify(await card.locator(".card-cmp-input").boundingBox()), same = box !== "null" && box === was;
+        was = box;
+        return same;
+    }, { intervals: [100], message: "the card has stopped moving" }).toBe(true);
     await card.locator(".card-cmp-input").click();
     await page.keyboard.type(task);
     await expect(card.locator(".card-cmp-input"), "the task as typed is in the box").toHaveValue(task);
     await card.locator(".card-foot").getByRole("button", { name: "Send" }).click();
+    // Its Send looks like a card's approve button to YES below, so the next card is looked for once the box is gone.
+    await expect(card.locator(".card-cmp-input"), "the task was sent").toHaveCount(0);
 }
 
 /** Press a card's answer with the mouse, once nothing holds it. */
