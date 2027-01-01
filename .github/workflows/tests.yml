@@ -331,7 +331,7 @@ jobs:
           path: test-results/
           retention-days: 7
 
-  # THE UNIT SUITE, AS THREE TIME-BALANCED SHARDS. The split is by TIME, not by genre (scripts/test-shards.mjs):
+  # THE UNIT SUITE, AS FOUR TIME-BALANCED SHARDS. The split is by TIME, not by genre (scripts/test-shards.mjs):
   # per-file weights live in tests/test-shard-weights.json, every file not listed takes that file's `default`, and
   # each shard uploads its own timing file so the weights can be refreshed (`node scripts/test-shards.mjs build`).
   # Their work is skipped only when `changes` PROVED nothing but prose changed: no test reads a markdown file from

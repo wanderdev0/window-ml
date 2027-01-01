@@ -1,5 +1,5 @@
 // tests/test-shards.test.mjs — the CI unit-shard split (scripts/test-shards.mjs): the partition covers every test
-// file once, weights and artifacts carry only what they need, and tests.yml runs three shards behind a gate that
+// file once, weights and artifacts carry only what they need, and tests.yml runs four shards behind a gate that
 // still reports the required `test (node 26)` check.
 
 import test from "node:test";
