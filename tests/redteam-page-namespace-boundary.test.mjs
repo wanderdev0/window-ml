@@ -40,6 +40,8 @@ const lists = { ml_site_schema: 2, ml_site_always: [A, B], ml_site_agents: { [A]
 const TOOLS = [{ name: "pageInfo", description: "read", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] }];
 /** The one answer a page gets for a run it may not drive (src/sw/page-session-map.ts), byte-identical for every case. */
 const WORKER_RUN_REFUSED = "Refused: this run was started from the extension, and only the extension can drive it.";
+/** The one answer to a page's START_RUN under an id that is not 32 lowercase hex (src/sw/page-session-map.ts). */
+const RUN_ID_SHAPE_REFUSED = "Refused: a run id must be the one window.ml makes (32 lowercase hexadecimal characters).";
 
 const pageOf = (id, origin) => ({ tab: { id, url: `${origin}/` }, url: `${origin}/`, origin, frameId: 0 });
 const pageA = (id = 7) => pageOf(id, A);
@@ -185,9 +187,12 @@ test("a page cannot name another origin's key as a run id, and the row it names 
     const key = pageKey(A, runIdOf("nsk1"));
     const before = w.rows().get(key);
     assert.ok(before, "setup: origin A's own page session did not open");
-    for (const [type, payload] of [["START_RUN", startReq(key).payload], ["RESUME_RUN", { runId: key, task: "again" }]]) {
+    for (const [type, payload, expected] of [
+        ["START_RUN", startReq(key).payload, RUN_ID_SHAPE_REFUSED],
+        ["RESUME_RUN", { runId: key, task: "again" }, WORKER_RUN_REFUSED],
+    ]) {
         const got = await w.bg.send({ type, payload }, pageB(8));
-        assert.equal(got?.error, WORKER_RUN_REFUSED, `${type} under another origin's key was answered with ${JSON.stringify(got)}`);
+        assert.equal(got?.error, expected, `${type} under another origin's key was answered with ${JSON.stringify(got)}`);
     }
     await flush();
     assert.deepEqual(JSON.parse(JSON.stringify(w.rows().get(key))), JSON.parse(JSON.stringify(before)), "the row a page named by its key was changed");
