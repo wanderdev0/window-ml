@@ -406,6 +406,41 @@ test("a declared function puts nothing over the environment's own values", async
     assert.deepEqual(page, { title: "T" });
 });
 
+test("each other form with a declaration in it is refused by its own text, or read as JavaScript reads it", async () => {
+    const twice = /^not JavaScript: a name is declared twice \(line 1\)$/;
+    for (const [src, text] of [["const f = 1; function f() { }", twice], ["function f() { } let f = 1", twice], ["const g = () => { let f = 1; function f() { } return f }; return g()", twice],
+        ["function* f() { }", /^a generator function is not supported$/], ["async function* f() { }", /^a generator function is not supported$/], ["l: function f() { }", /^a label is not supported$/],
+        ["export default function f() { }", /^not JavaScript: /], ["export function f() { }", /^not JavaScript: /], ["class A { f() { } }", /^`class` is not supported$/]]) await asksFor(src, text);
+    const read = ["async function f(x) { return x * 2 } return await f(2)", "function g(f) { function f() { return 2 } return f() } return g(() => 1)", "function g(f) { return f(); function f() { return 2 } } return g(1)", "function g(f, f2) { function h() { return f } return h() } return g(3)"];
+    await agree(read, read.length);
+});
+
+test("a declared function named like one of the environment's or an earlier exec's names is the script's own, and changes nothing outside it", async () => {
+    const ml = { getModel: () => "m" }, doc = { title: "T" }, before = [Object.keys(ml), ml.getModel, { ...doc }];
+    for (const name of ["ml", "document", "eval", "console", "JSON", "fetch", "constructor", "toString"]) {
+        const src = `const r = ${name}(); function ${name}() { return 41 } return r + 1`;
+        assert.equal((await evalReadonly(src, doc, ml, undefined, { realm: "page" })).value, 42, name);
+    }
+    assert.deepEqual([Object.keys(ml), ml.getModel, { ...doc }], before);
+    await asksFor("function undefined() { return 1 } return 1", /^'undefined' cannot be declared$/);
+    await asksFor("function arguments() { return 1 } return arguments()", /^'arguments' is not available/);
+});
+
+test("a declared function leaves a later exec what the same arrow does: the name without a copy, and the earlier value as it was", async () => {
+    const leaves = async (src, declared, given = []) => {
+        const names = { given: new Map(given.map(([name, v]) => [name, { copy: takeCopy(v, 1000).copy, home: false, isConst: false }])), declared, deletes: [] };
+        await evalReadonly(src, null, {}, undefined, { realm: "worker", names });
+        return JSON.parse(JSON.stringify(names.left));
+    };
+    for (const given of [[], [["rows", [1, 2]]]]) {
+        const declared = await leaves("function rows() { return 1 } return rows()", ["rows"], given);
+        assert.deepEqual(declared, await leaves("const rows = () => 1; return rows()", ["rows"], given));
+        assert.deepEqual([Object.keys(declared.put), Object.keys(declared.not), declared.deleted], [[], ["rows"], []]);
+    }
+    // One inside a function is no name of the script's.
+    assert.deepEqual(await leaves("const g = () => { function rows() { return 1 } return rows() }; return g()", []), { put: {}, not: {}, deleted: [] });
+});
+
 test("recursion ends, as an arrow's does, and no catch keeps it going", async () => {
     // By the depth limit, the step budget, or V8's own stack, which on its default size ends about 250 calls deep, whichever is first.
     for (const src of ["function f() { return f() } return f()", "function f() { try { return f() } catch (e) { return f() } } return f()", "function a() { return b() } function b() { return a() } return a()", "function f(n) { f(n + 1); f(n + 1) } f(0)",
@@ -429,7 +464,8 @@ test("a policy is const declarations and one declared function, last; no other s
         assert.equal(on(src).decision, undefined, src);
         assert.match(on(src).broken, /^not allowed in a policy: /, src);
     }
-    assert.throws(() => readPolicy(`let a = 1; ${fn}`), (e) => e instanceof NotInDialect && /^a function declaration is not supported: write /.test(e.message));
+    for (const src of [`let a = 1; ${fn}`, `${fn} ${fn}`, `${fn} (c) => true`, `{ ${fn} }`, `if (true) { ${fn} }`, `(c) => { ${fn} return true }`, `const a = 1; { ${fn} }`])
+        assert.throws(() => readPolicy(src), (e) => e instanceof NotInDialect && e.message === "a function declaration is not supported: write `const f = (…) => …`", src);
     // As a script it declares the function and answers nothing.
     assert.deepEqual(await dialectAnswer(`const a = 1; ${fn}`), await dialectAnswer("const a = 1"));
 });

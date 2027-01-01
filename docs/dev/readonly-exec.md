@@ -145,9 +145,10 @@ incomplete and stay safe. Where a string, a comment, a regex or a statement ends
 - A `var` is read directly in a function's body or the script's. In a block, a branch or a loop it is refused, and
   `using` is refused everywhere.
 - A function declaration is read directly in a function's body or the script's. It exists before the first statement
-  there, and the last of one name is the one that exists. It can be called before a name it reads from outside has
-  been declared, so such a read is judged when it is reached. In a block, a branch or a loop it is refused: JavaScript
-  also gives its name to the function around the block.
+  there, and the last of one name is the one that exists. In a block, a branch or a loop it is refused: JavaScript
+  also gives its name to the function around the block. Known difference, in the asking direction: a declared function
+  can be called before a name it reads from outside has been declared; JavaScript may answer, the dialect asks when
+  that read is reached, and it never reads the environment's or an earlier exec's name of that spelling.
 - `arguments` is refused wherever it is read.
 - `new X` builds the builtin X, so it is refused where the script or an earlier exec declares a name X.
 - Known difference: a member read of `null` or `undefined` (`const a = null; return a.b`) is `undefined` in a survey,
