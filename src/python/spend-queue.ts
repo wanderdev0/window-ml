@@ -18,6 +18,10 @@
 // keeps, so nothing Python says is asked. With stack switching the Python behind an entry starts a few microtasks after
 // the entry returned, so the number is not taken back at the return: it is cleared `CLEAR_TURNS` microtasks later, by
 // when that Python has run to its next wait. Code that runs later than that with nobody saying whose it is has no number.
+//
+// WHAT A CELL LEFT (the same item): a cell whose Tasks outlive it is KEPT (`keep`), and a later cell's cancel cuts
+// everything but what kept cells queued. A kept cell is over when nothing it queued is left and its code has stopped
+// running (`quiet`); `drop` cuts what it queued, after which no code runs under its number again.
 
 /** A webloop callback: a once-callable PyProxy wrapper, destroyed after it runs or when it is swept. */
 type Callback = ((...a: unknown[]) => unknown) & { destroy?: () => void };
@@ -49,6 +53,14 @@ export type SpendQueue = {
     enter(n: number): void;
     /** The cell whose code runs now; 0 when nobody said whose it is. */
     cell(): number;
+    /** Hear whose code runs now, each time it changes (0: nobody's). */
+    telling(tell: (n: number) => void): void;
+    /** How many entries cell `n` has queued and not yet run, its timers included. */
+    open(n: number): number;
+    /** Cell `n` goes on after its return: no cancel but its own cuts what it queued. `quiet` is called each time its code stopped with nothing queued. */
+    keep(n: number, quiet: () => void): void;
+    /** Cell `n` is over: cut what it still has queued, and say how many entries that was. */
+    drop(n: number): number;
 };
 
 /** How many microtasks after an entry its cell's number is cleared. Pyodide takes up to 4 to start the Python behind one
@@ -72,9 +84,8 @@ export function makeSpendQueue(raw: (cb: () => void, ms?: number) => void, decRe
     const doomed: Map<number, Entry>[] = [];   // state: plumbing — what each cut took, waiting for the sweep
     let doomedN = 0;                           // how many entries `doomed` holds
     // Each webloop callback's sequence while it is queued, written when it is queued (on the cell's time, not the
-    // spend's), so the cut stays one swap and the gate's revoke can still tell a cut callback by `cutSeq`.
+    // spend's), so the cut stays one swap and the gate's revoke can still tell a cut callback: it has a sequence nothing holds.
     const queuedAt = new WeakMap<object, number>();   // state: plumbing — keyed by the callback, gone when it runs
-    let cutSeq = 0;               // every entry at or below this sequence was cut
     let deadline = 0;             // the running spend's deadline (ms on `now`); 0 when none is running
     let lateCut = -1;             // how many entries the running spend's deadline cut; -1 until it has
     let turning = false;          // while the cancel's one-shot runs and has queued nothing yet: what it queues next is the cancel's wakeup
@@ -83,24 +94,47 @@ export function makeSpendQueue(raw: (cb: () => void, ms?: number) => void, decRe
     let sweeping: Promise<void> | null = null;
     let owner = 0;                // the cell whose code runs now; 0 when nobody said
     let entered = 0;              // counts the entries, so an earlier one's clearing never takes a later one's number
+    let tell: (n: number) => void = () => {};
+    const kept = new Map<number, () => void>();   // state: plumbing — the cells that go on after their return, with who hears one fall quiet
+    const counts = new Map<number, number>();     // state: plumbing — how many of `pending` are each cell's
+
+    const count = (n: number, by: number): void => {
+        const c = (counts.get(n) ?? 0) + by;
+        if (c > 0) counts.set(n, c); else counts.delete(n);
+    };
+    // Cell `n`'s code has run to its next wait: a kept cell with nothing queued is said to be quiet.
+    const left = (n: number): void => { if (n && n !== owner && !counts.has(n)) kept.get(n)?.(); };
 
     const enter = (n: number): void => {
+        const before = owner;
         owner = n;
+        if (n !== before) tell(n);
         const mine = ++entered;
+        left(before);
         if (!n) return;
-        let left = CLEAR_TURNS;
+        let turns = CLEAR_TURNS;
         const turn = (): void => {
             if (mine !== entered) return;
-            if (--left > 0) soon(turn); else owner = 0;
+            if (--turns > 0) { soon(turn); return; }
+            owner = 0;
+            tell(0);
+            left(n);
         };
         soon(turn);
     };
 
-    // Move every queued entry to the sweep in one swap, whatever the flood; they never run.
+    // Move to the sweep every queued entry `goes` names; they never run.
+    const cutWhere = (goes: (cell: number) => boolean): number => {
+        const taken = new Map<number, Entry>();
+        for (const [s, e] of pending) if (goes(e.cell)) { taken.set(s, e); pending.delete(s); count(e.cell, -1); }
+        if (taken.size) { doomed.push(taken); doomedN += taken.size; }
+        return taken.size;
+    };
+    // The running cell's cancel: everything but what kept cells queued. With none kept it is one swap, whatever the flood.
     const cut = (): number => {
+        if (kept.size) return cutWhere((c) => !kept.has(c));
         const n = pending.size;
-        if (n) { doomed.push(pending); doomedN += n; pending = new Map(); }
-        cutSeq = seq;
+        if (n) { doomed.push(pending); doomedN += n; pending = new Map(); counts.clear(); }
         return n;
     };
     const cutIfLate = () => {
@@ -119,12 +153,14 @@ export function makeSpendQueue(raw: (cb: () => void, ms?: number) => void, decRe
         cutIfLate();   // the cut takes what was queued before the deadline, never this entry
         const s = ++seq;
         pending.set(s, e);
+        count(e.cell, 1);
         if (e.cb) queuedAt.set(e.cb, s);
         raw(() => {
             cutIfLate();
             const it = pending.get(s);
             if (it === undefined) return;
             pending.delete(s);
+            count(it.cell, -1);
             if (it.cb) queuedAt.delete(it.cb);
             enter(it.cell);
             it.run();
@@ -186,9 +222,16 @@ export function makeSpendQueue(raw: (cb: () => void, ms?: number) => void, decRe
             return sweeping;
         },
         doomed: () => doomedN,
-        isDoomed: (fn) => { const s = queuedAt.get(fn); return s !== undefined && s <= cutSeq; },
+        isDoomed: (fn) => { const s = queuedAt.get(fn); return s !== undefined && !pending.has(s); },
         enter,
         cell: () => owner,
+        telling(f) { tell = f; },
+        open: (n) => counts.get(n) ?? 0,
+        keep(n, quiet) { kept.set(n, quiet); },
+        drop(n) {
+            kept.delete(n);
+            return cutWhere((c) => c === n);
+        },
     };
 }
 
@@ -245,4 +288,12 @@ export function enterCell(n: number): void {
  */
 export function cellNow(): number | null {
     return current ? current.cell() : null;
+}
+
+/**
+ * Hear whose code runs, each time it changes. A no-op without the queue.
+ * @param tell is given the cell's number, 0 when it is nobody's
+ */
+export function tellCell(tell: (n: number) => void): void {
+    current?.telling(tell);
 }

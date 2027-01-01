@@ -23,6 +23,10 @@
 // The window: the wrapper calls `begin()` as the script starts (idempotent) and `revoke()` in its cancel and again
 // at its end; `revoke()` covers everything made since `begin()`, so a cell that calls either itself only revokes
 // its own work early. Only the JS side (`cellBoundary`, between cells) closes the window: Python cannot.
+//
+// A cell that goes on after its return (docs/spec/ASYNC_CALLS.md "(b)", item 3) takes what its window recorded with it
+// (`keep`), and what its code hands over later is recorded under its number, whatever window is open. Only `drop`
+// revokes those, so a later cell's cancel never ends them.
 
 /** The gate's two Python-facing calls, and the JS side's boundary. */
 export type CellGate = {
@@ -38,6 +42,12 @@ export type CellGate = {
     spending(): void;
     /** Leave out of `revoke` the once-callables `skip` names: the spend queue's cut ones, which never run (spend-queue.ts). */
     skipping(skip: (fn: object) => boolean): void;
+    /** Who says which cell's code runs now (spend-queue.ts); without it every record is the open window's. */
+    numbered(cell: () => number): void;
+    /** The window's cell goes on as `n` after its return: its records leave the window, which closes. */
+    keep(n: number): void;
+    /** Cell `n` is over: revoke everything recorded under it. */
+    drop(n: number): void;
 };
 
 /** The Pyodide internals the gate hooks; the gate refuses to install without every one (a Pyodide upgrade must say so). */
@@ -77,10 +87,13 @@ export function cellDropped(): number {
 }
 
 /** A record of one thing the open window saw cross to JavaScript. */
-type Item =
+type Item = (
     | { kind: "proxy"; ref: WeakRef<object>; done?: boolean }
     | { kind: "once"; ref: WeakRef<object>; ptr: number; done?: boolean }
-    | { kind: "handle"; f: any; revoked: boolean; done?: boolean };
+    | { kind: "handle"; f: any; revoked: boolean; of: { fired: boolean }; done?: boolean });
+
+/** How many records a kept cell may gather before the ones JavaScript can no longer call are forgotten. */
+const KEPT_PRUNE = 1000;
 
 /**
  * Hook Pyodide's three doors on `py` and return the gate. Must run BEFORE `lockdown()`: it wraps
@@ -98,6 +111,18 @@ export function installCellGate(py: any): CellGate {
     if (Object.isFrozen(Promise.prototype)) throw new Error("cell gate: Promise.prototype is already frozen (install before lockdown())");
 
     const items: Item[] = [];
+    const kept = new Map<number, { items: Item[]; prune: number }>();   // state: plumbing — what each cell that goes on has with JavaScript
+    let cell: () => number = () => 0;
+    /** Record under the kept cell whose code runs, else in the open window; false when neither is there. */
+    const recording = () => open || kept.has(cell());
+    const record = (it: Item): void => {
+        const k = kept.get(cell());
+        if (!k) { items.push(it); return; }
+        k.items.push(it);
+        if (k.items.length < k.prune) return;
+        k.items = k.items.filter((x) => x.kind === "handle" ? !x.of.fired : x.ref.deref() !== undefined && !(x.kind === "once" && consumed.has(x.ref.deref()!)));
+        k.prune = 2 * k.items.length + KEPT_PRUNE;
+    };
     let open = false;
     let dropped = 0;
     // A revoked once-callable's object pointer → the revoked wrappers of it still alive. The gate holds one
@@ -127,21 +152,22 @@ export function installCellGate(py: any): CellGate {
     // Door 1: every PyProxy.
     const pyproxyNew = M.pyproxy_new;
     fix(M, "pyproxy_new", function (this: unknown, ptr: number, ...rest: unknown[]) {
-        if (open && isBlocked(ptr)) throw new Error(REFUSED_RESCHEDULE);
+        const rec = recording();
+        if (rec && isBlocked(ptr)) throw new Error(REFUSED_RESCHEDULE);
         const p = pyproxyNew.call(this, ptr, ...rest);
-        if (open) items.push({ kind: "proxy", ref: new WeakRef(p) });
+        if (rec) record({ kind: "proxy", ref: new WeakRef(p) });
         return p;
     });
     // Door 2: every once-callable registers its wrapper here, with the object's pointer as the held value.
     const registry = M.finalizationRegistry;
     const register = registry.register.bind(registry);
     fix(registry, "register", (target: any, held: any, token?: unknown) => {
-        if (open && typeof target === "function" && typeof target.destroy === "function" && typeof held?.ptr === "number") {
+        if (recording() && typeof target === "function" && typeof target.destroy === "function" && typeof held?.ptr === "number") {
             if (isBlocked(held.ptr)) throw new Error(REFUSED_RESCHEDULE);
             // The wrapper calls its own `destroy` once it has run: that is how a revoked one is known to be spent.
             const destroy = target.destroy;
             target.destroy = function (this: unknown, ...a: unknown[]) { consumed.add(target); return destroy.apply(this, a); };
-            items.push({ kind: "once", ref: new WeakRef(target), ptr: held.ptr });
+            record({ kind: "once", ref: new WeakRef(target), ptr: held.ptr });
         }
         return register(target, held, token);
     });
@@ -155,19 +181,50 @@ export function installCellGate(py: any): CellGate {
         });
     }
     // Door 3: a promise handle (or any Python-backed function: they all carry `destroy`) given to a promise.
-    const guard = (f: any) => {
-        if (!open || typeof f !== "function" || typeof f.destroy !== "function") return f;
-        const item: Item = { kind: "handle", f, revoked: false };
-        items.push(item);
+    const guard = (f: any, of: { fired: boolean }) => {
+        if (!recording() || typeof f !== "function" || typeof f.destroy !== "function") return f;
+        const item: Item = { kind: "handle", f, revoked: false, of };
+        record(item);
         return function (this: unknown, ...a: unknown[]) {
             if (item.revoked) { dropped++; return undefined; }
+            item.of.fired = true;
             return f.apply(this, a);
         };
     };
     const then = Promise.prototype.then;
     const fin = Promise.prototype.finally;
-    fix(Promise.prototype, "then", function then_(this: Promise<unknown>, a?: any, b?: any) { return then.call(this, guard(a), guard(b)); });
-    fix(Promise.prototype, "finally", function finally_(this: Promise<unknown>, f?: any) { return fin.call(this, guard(f)); });
+    fix(Promise.prototype, "then", function then_(this: Promise<unknown>, a?: any, b?: any) { const of = { fired: false }; return then.call(this, guard(a, of), guard(b, of)); });
+    fix(Promise.prototype, "finally", function finally_(this: Promise<unknown>, f?: any) { return fin.call(this, guard(f, { fired: false })); });
+
+    const revokeAll = (list: Item[]): void => {
+        for (const it of list) {
+            if (it.done) continue;
+            it.done = true;
+            if (it.kind === "proxy") {
+                const p = it.ref.deref();
+                if (!p) continue;
+                const shared = M.PyProxy_getAttrsQuiet(p).shared;
+                if (!shared.ptr || shared.ptr === inertPtr) continue;   // destroyed (a borrowed proxy), or done
+                // Point it at the inert callable. Its finalizer would release the OLD pointer, so release that
+                // here and unregister; a later destroy() releases the inert one, so take a reference for it.
+                if (shared.gcRegistered) { registry.unregister(shared); shared.gcRegistered = false; }
+                const old = shared.ptr;
+                shared.ptr = inertPtr;
+                M._Py_IncRef(inertPtr);
+                M._Py_DecRef(old);
+            } else if (it.kind === "once") {
+                const w = it.ref.deref();
+                if (!w || consumed.has(w) || skip(w)) continue;
+                if (!blocked.has(it.ptr)) { blocked.set(it.ptr, []); M._Py_IncRef(it.ptr); }
+                blocked.get(it.ptr)!.push(new WeakRef(w));
+            } else {
+                it.revoked = true;
+                // A promise handle holds its Python callables until it is called; release them now. A
+                // PyProxy's own destroy would throw at its other holders: door 1 swapped it already.
+                if (!isPyProxy(it.f)) { try { it.f.destroy(); } catch { /* spent, or a once-callable: door 2 */ } }
+            }
+        }
+    };
 
     const gate: CellGate = {
         begin() {
@@ -177,33 +234,7 @@ export function installCellGate(py: any): CellGate {
         },
         revoke() {
             if (!open) return;
-            for (const it of items) {
-                if (it.done) continue;
-                it.done = true;
-                if (it.kind === "proxy") {
-                    const p = it.ref.deref();
-                    if (!p) continue;
-                    const shared = M.PyProxy_getAttrsQuiet(p).shared;
-                    if (!shared.ptr || shared.ptr === inertPtr) continue;   // destroyed (a borrowed proxy), or done
-                    // Point it at the inert callable. Its finalizer would release the OLD pointer, so release that
-                    // here and unregister; a later destroy() releases the inert one, so take a reference for it.
-                    if (shared.gcRegistered) { registry.unregister(shared); shared.gcRegistered = false; }
-                    const old = shared.ptr;
-                    shared.ptr = inertPtr;
-                    M._Py_IncRef(inertPtr);
-                    M._Py_DecRef(old);
-                } else if (it.kind === "once") {
-                    const w = it.ref.deref();
-                    if (!w || consumed.has(w) || skip(w)) continue;
-                    if (!blocked.has(it.ptr)) { blocked.set(it.ptr, []); M._Py_IncRef(it.ptr); }
-                    blocked.get(it.ptr)!.push(new WeakRef(w));
-                } else {
-                    it.revoked = true;
-                    // A promise handle holds its Python callables until it is called; release them now. A
-                    // PyProxy's own destroy would throw at its other holders: door 1 swapped it already.
-                    if (!isPyProxy(it.f)) { try { it.f.destroy(); } catch { /* spent, or a once-callable: door 2 */ } }
-                }
-            }
+            revokeAll(items);
         },
         boundary() {
             open = false;
@@ -220,6 +251,18 @@ export function installCellGate(py: any): CellGate {
         },
         skipping(f) {
             skip = f;
+        },
+        numbered(f) {
+            cell = f;
+        },
+        keep(n) {
+            kept.set(n, { items: items.splice(0), prune: 2 * KEPT_PRUNE });
+            open = false;
+        },
+        drop(n) {
+            const k = kept.get(n);
+            kept.delete(n);
+            if (k) revokeAll(k.items);
         },
     };
     current = gate;

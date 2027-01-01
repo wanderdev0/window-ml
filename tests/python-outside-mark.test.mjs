@@ -140,6 +140,7 @@ test("each kind of post the document sends is classified as the worker dispatche
         [{ id: 1, mlAnswer: { seq: 1, answer: {} } }, "mlAnswer", false],
         [{ interruptBuffer: new Int32Array(1) }, "interruptBuffer", false],
         [{ filesShared: {}, filesHome: "/files/agent" }, "filesShared", false],
+        [{ cancelLeft: 3 }, "cancelLeft", false],
         [{ id: 1, takeDropped: true }, "takeDropped", false],
         [{ id: 1, deleteRun: "r" }, "deleteRun", false],
         [{ id: 1, prewarm: true }, "prewarm", false],
@@ -148,7 +149,7 @@ test("each kind of post the document sends is classified as the worker dispatche
         [{ id: 1, code: "", image: null, hardened: true, library: { op: "shape", lib: {} } }, "library", false],
         [{ id: 1, code: "", image: null, hardened: true, benchReset: true }, "benchReset", false],
         [{ id: 1, code: "x = 1", image: null, hardened: true, stream: false, inside: true, libraries: [] }, "inside", false],
-        [{ id: 1, code: "import os", image: null, hardened: true, stream: false, wire: true, run: "r", persist: true, bridges: true, wheels: [] }, "run", true],
+        [{ id: 1, code: "import os", image: null, hardened: true, stream: false, wire: true, run: "r", persist: true, bridges: true, left: true, wheels: [] }, "run", true],
     ];
     for (const [msg, kind, marks] of rows) {
         assert.equal(workerPostKind(msg), kind, JSON.stringify(Object.keys(msg)));

@@ -10,6 +10,7 @@ import { OUTPUT_CEILING } from "../agent/output-clip";
 import { insideDefs, INSIDE_CELL, CTX_HEAL } from "./python-dialect-run";
 import { cellBoundary } from "./cell-gate";
 import { enterCell, spendSweep } from "./spend-queue";
+import { leftCells } from "./cell-left";
 import { PY_TABLE_ROWS } from "../table/table-fit";
 
 /** Pyodide's stdout handler for a STREAMED run: hands `onStdout` the exact text written, newlines included. The
@@ -272,6 +273,7 @@ if _ml_h is not None and getattr(_ml_h, "ast_parse", None) is not None:
     _ml_redir_out = _ml_h.redirect_stdout
     _ml_redir_err = _ml_h.redirect_stderr
     _ml_real_out = _ml_h.sys_stdout
+    _ml_route = getattr(_ml_h, "route", None)
 else:
     import ast as _ml_a2, json as _ml_j2, base64 as _ml_b2, textwrap as _ml_tw2, traceback as _ml_tb2, io as _ml_io2, contextlib as _ml_c2, sys as _ml_s2
     _ml_parse, _ml_loads, _ml_dumps = _ml_a2.parse, _ml_j2.loads, _ml_j2.dumps
@@ -284,6 +286,7 @@ else:
     _ml_stringio, _ml_fmt_exc = _ml_io2.StringIO, _ml_tb2.format_exc
     _ml_redir_out, _ml_redir_err = _ml_c2.redirect_stdout, _ml_c2.redirect_stderr
     _ml_real_out = _ml_s2.stdout
+    _ml_route = None
 # ASYNC CELL DRIVERS (the harness captures them; the fallback imports them). A cell's \`_user\` is a
 # coroutine function so \`await ml.*\` is legal — the runner is \`runPythonAsync\`, which allows top-level
 # await. When no loop is running (a sync \`exec()\` of this wrapper, compiled with
@@ -655,6 +658,8 @@ class _MlTee(_ml_stringio):
     _ml_kept = 0
     _ml_dropped = 0
     def write(self, _s):
+        # A print of an earlier cell's work that runs on is that cell's (lockdown.ts \`_ml_make_left\`).
+        if _ml_route is not None and _ml_route(_s): return len(_s)
         if self._ml_dropped or self._ml_kept + len(_s) > ${OUTPUT_CEILING}:
             self._ml_dropped += len(_s)
             return len(_s)
@@ -930,6 +935,9 @@ export function cellParts(code: string, { hardened, keep, nodes, harness }: Cell
     return { setup: wrapUserSetup(hardened, keep), script: wrapUserScript(code, keep, nodes ? { nodes } : null, path), path };
 }
 
+/** What `hostRunScript` answers; `left` when the cell's Tasks run on (cell-left.ts) and nothing was cancelled. */
+export interface HostRun { out: string; refusal: string; error: string; pieces?: string; left?: true }
+
 /**
  * Run a cell's script and THE CANCEL as one coroutine, through the closure the lockdown built at boot (lockdown.ts
  * `run_script`; PYTHON_CANCEL_GAPS.md pin 7). Nothing the cancel reads is a name the cell could rebind, and nothing the
@@ -942,7 +950,7 @@ export function cellParts(code: string, { hardened, keep, nodes, harness }: Cell
  * @returns what the cell's tasks printed while being spent, the refusal to append to the cell's error ("" if none), and
  *   the script's own failure ("" if it ran), which the caller raises once it has the rest
  */
-export async function hostRunScript(harness: any, source: string, ns: any, cell = 0): Promise<{ out: string; refusal: string; error: string; pieces?: string }> {
+export async function hostRunScript(harness: any, source: string, ns: any, cell = 0): Promise<HostRun> {
     // What the last spend cut keeps that cell's contexts where `gc.get_objects()` finds them: released before this cell.
     // The gate holds a reference to each cut callable it revoked until a boundary finds it spent, so one follows the sweep.
     if (await spendSweep()) cellBoundary();
@@ -953,12 +961,15 @@ export async function hostRunScript(harness: any, source: string, ns: any, cell 
         enterCell(cell);
         const r = await fn(source, ns);
         try {
-            const [out, refusal, error, pieces] = r.toJs();
-            return { out: String(out ?? ""), refusal: String(refusal ?? ""), error: String(error ?? ""), ...(typeof pieces === "string" ? { pieces } : {}) };
+            const [out, refusal, error, pieces, close, stop] = r.toJs();
+            if (close && stop) leftCells()!.hold(cell, close, stop);
+            return { out: String(out ?? ""), refusal: String(refusal ?? ""), error: String(error ?? ""), ...(typeof pieces === "string" ? { pieces } : {}), ...(close ? { left: true as const } : {}) };
         } finally { r.destroy?.(); }
     } catch (e) {
         return { out: "", refusal: `RuntimeError: the cancel of what this cell scheduled failed (${String((e as Error)?.message || e).split("\n").filter(Boolean).pop()}), so the cell's result is refused.\n`, error: "" };
     } finally {
+        // What the worker does from here (reading the result, putting names back) is no cell's.
+        enterCell(0);
         fn?.destroy?.();
         // Start releasing what the spend cut, off the spend's path; the next cell waits for it (above).
         void spendSweep();

@@ -495,6 +495,69 @@ test("the number is cleared CLEAR_TURNS microtasks after the entry, and an earli
     assert.equal(soon.length, 0, "the clearing ends");
 });
 
+// --- what a cell left running ---
+
+test("a later cell's cancel cuts its own entries and nobody's, and never a kept cell's", () => {
+    const { q, pump, cb, at } = fakeQueue();
+    const ran = [];
+    q.enter(7); q.schedule(cb("7", ran)); q.keep(7, () => {});
+    q.enter(8); q.schedule(cb("8 before", ran));
+    q.enter(0); q.schedule(cb("nobody", ran));
+    q.enter(8); q.mark(1);
+    at(1001);
+    q.schedule(cb("8 after", ran));
+    assert.equal(q.done(), 2, "the deadline's count: 8's first and nobody's");
+    assert.equal(q.open(7), 1);
+    assert.equal(q.open(8), 0);
+    pump();
+    assert.deepEqual(ran, ["7"]);
+});
+
+test("a dropped cell's entries never run, whoever is running, and another kept cell's do", async () => {
+    const { q, pump, cb, released } = fakeQueue();
+    const ran = [];
+    for (const n of [7, 8]) { q.enter(n); q.schedule(cb(String(n), ran)); q.keep(n, () => {}); }
+    assert.equal(q.drop(7), 1);
+    const swept = q.sweep();
+    pump();
+    await swept;
+    assert.deepEqual(ran, ["8"]);
+    assert.deepEqual(released, ["destroy 7"]);
+    q.enter(9);
+    assert.equal(q.done(), 0);
+});
+
+test("a cut callback is told apart from one a kept cell still has queued", () => {
+    const { q, cb } = fakeQueue();
+    const mine = cb("7", []), its = cb("8", []);
+    q.enter(7); q.schedule(mine); q.keep(7, () => {});
+    q.enter(8); q.schedule(its);
+    q.done();
+    assert.deepEqual([q.isDoomed(mine), q.isDoomed(its)], [false, true]);
+});
+
+test("a kept cell is quiet once its code stopped with nothing queued: not while an entry waits, not while its code may still queue one", () => {
+    const soon = [], fifo = [];
+    const q = makeSpendQueue((f) => fifo.push(f), () => {}, () => 0, (f) => soon.push(f));
+    const settle = () => { while (soon.length) soon.shift()(); };
+    let quiet = 0;
+    q.enter(7);
+    q.schedule(Object.assign(() => q.schedule(Object.assign(() => {}, { destroy() {} })), { destroy() {} }));
+    q.keep(7, () => { quiet++; });
+    settle();
+    assert.equal(quiet, 0, "its first entry waits");
+    fifo.shift()();
+    settle();
+    assert.equal(quiet, 0, "the entry queued another");
+    fifo.shift()();
+    assert.equal(quiet, 0, "the Python behind an entry starts microtasks later and may queue");
+    settle();
+    assert.equal(quiet, 1);
+    // Another cell's turn taking over is the end of its code too: each loop entry's microtasks are over before the next.
+    q.enter(7); q.enter(8);
+    assert.equal(quiet, 2);
+});
+
 test("no object of a cell's Python leads to the number: neither what sets it nor what reads it", { skip, timeout: 120000 }, async () => {
     const q = installSpendQueue(py);   // the realm's own, installed at boot
     const secret = new Set([q, q.enter, q.cell, enterCell, cellNow]);

@@ -12,6 +12,7 @@
 // `docs/plan/repl/PYODIDE_LOCKDOWN.md` is the spec; `docs/dev/python-sandbox.md` is the implementation note.
 import "ses";
 import { installCellGate, type CellGate } from "./cell-gate";
+import { installLeftCells } from "./cell-left";
 import { REFUSED_BRIDGES } from "./bridge-names";
 import { installSpendQueue, type SpendQueue } from "./spend-queue";
 import { SHARED_PACKAGES } from "./shared-packages";
@@ -115,8 +116,125 @@ def _ml_gate_calls(g):
         g.turn(fn)
     def done():
         return g.done()
-    return begin, revoke, spending, (mark, turn, done)
-_ml_cell_begin, _ml_cell_revoke, _ml_cell_spending, _ml_spend_queue = _ml_gate_calls(globals().pop("_ml_gate_js"))
+    # What a cell leaves running: whether this one may, that its last task ended, and what it prints.
+    def keeping(tasks):
+        return g.keeping(tasks)
+    def last():
+        g.last()
+    def said(s):
+        return g.said(s)
+    # Whether the interrupt now pending is meant for the code that runs.
+    def aimed():
+        return g.aimed()
+    return begin, revoke, spending, (mark, turn, done), (keeping, last, said, aimed)
+_ml_cell_begin, _ml_cell_revoke, _ml_cell_spending, _ml_spend_queue, _ml_left_js = _ml_gate_calls(globals().pop("_ml_gate_js"))
+
+# WHAT A CELL LEFT (docs/spec/ASYNC_CALLS.md "(b)", item 3): the Tasks of an approved cell that outlive it. Each cell runs
+# under a token in a ContextVar, which every Task it starts copies, so Python can tell whose a Task is. Approved code can
+# change all of it, so it decides which Tasks a cancel asks to stop and what the row says, never whose grant a call has,
+# whose output a print is or what may still run: those follow the queue's number, in JavaScript.
+def _ml_make_left(js, VAR, all_tasks, current_task, WeakSet, default_handler, isinstance_, str_, type_, len_, getattr_, setattr_, BaseException_, KeyboardInterrupt_, CancelledError_, sys_, HELD):
+    keeping, last, said, aimed = js
+    kept = {}
+    def of(t):
+        try:
+            return t.get_context().get(VAR)
+        except BaseException_:
+            return None
+    def unfinished(tok, me=None):
+        return [t for t in all_tasks() if t is not me and not t.done() and of(t) is tok]
+    # A print of a kept cell's code goes to its row, whichever cell's capture stands in sys.stdout.
+    def route(s):
+        return True if kept and said(s) else False
+    # Code of another cell that goes on: a spend's hook lets it pass.
+    def others(tok):
+        now = VAR.get(None)
+        return now is not None and now is not tok and now in kept
+    def text(e):
+        try:
+            m = str_(e)
+        except BaseException_:
+            m = ""
+        n = type_(e).__name__
+        return n + ": " + m if m else n
+    class Left:
+        def __init__(self, tok):
+            self.tok = tok
+            self.seen = WeakSet()
+            self.failed = []
+            self.error = ""
+        # Hear the end of every Task of the cell, those its Tasks started included: with none left the row is over.
+        def watch(self):
+            live = unfinished(self.tok)
+            if not live:
+                last()
+            for t in live:
+                if t not in self.seen:
+                    self.seen.add(t)
+                    t.add_done_callback(self.ended)
+        def ended(self, t):
+            if kept.get(self.tok) is not self:
+                return
+            # Whether somebody awaits it is known only later: looked at again when the row ends.
+            if not t.cancelled() and getattr_(t, "_log_traceback", False) and len_(self.failed) < HELD:
+                self.failed.append(t)
+            self.watch()
+        # Ask every Task of the cell to stop, and say how many there still are. The host calls it as the cell's own code.
+        def stop(self):
+            live = unfinished(self.tok)
+            for t in live:
+                t.cancel()
+            return len_(live)
+        # The row is over: how many of the cell's Tasks still wait, and the first error nobody awaited.
+        def close(self):
+            kept.pop(self.tok, None)
+            for t in self.failed:
+                if getattr_(t, "_log_traceback", False):
+                    t._log_traceback = False
+                    self.error = self.error or text(t._exception)
+            self.failed = []
+            return (len_(unfinished(self.tok)), self.error)
+    def handler(loop, ctx):
+        left = kept.get(of(ctx.get("task"))) if ctx.get("task") is not None else None
+        e = ctx.get("exception")
+        if left is None or e is None:
+            default_handler(ctx)
+        else:
+            left.error = left.error or text(e)
+    # Whether the cell that just ended leaves something and may: Tasks of its own, or one of an ended cell's that it woke
+    # (then it has something queued, which the host asks the queue).
+    def leave(tok):
+        me = current_task()
+        mine = unfinished(tok, me)
+        if not mine and not [t for t in all_tasks() if t is not me and not t.done() and of(t) not in kept]:
+            return None
+        if not keeping(len_(mine)):
+            return None
+        left = kept[tok] = Left(tok)
+        left.watch() if mine else None
+        return left
+    # The interrupt's handler: one aimed at a cell raises in that cell's code only, one aimed at nobody in any. In work that
+    # runs on it is the cancel arriving where no await lets it in, so the Task ends cancelled and the loop reports nothing.
+    def interrupt(signum, frame):
+        how = aimed()
+        if how == 2:
+            raise CancelledError_()
+        if how:
+            raise KeyboardInterrupt_()
+    # What sys.stdout is while cells are kept and none runs, and what each cell's capture is laid over.
+    class Routed:
+        def __init__(self, real):
+            self.real = real
+        def write(self, s):
+            return len_(s) if route(s) else self.real.write(s)
+        def __getattr__(self, k):
+            return getattr_(self.real, k)
+    def outputs():
+        for k in ("stdout", "stderr"):
+            o = getattr_(sys_, k)
+            if type_(o) is not Routed:
+                setattr_(sys_, k, Routed(o))
+    return leave, others, route, of, handler, kept, outputs, interrupt
 
 # THE CANCEL (python-runtime.ts, "the cancel"; PYTHON_CANCEL_GAPS.md pins 7 to 12): everything a cell scheduled is
 # spent, revoked or cancelled before its result is returned. Built HERE, at boot, as a closure over CALLABLES and plain
@@ -128,13 +246,14 @@ class _MlSpendLate(BaseException):
 
 def _ml_make_cancel(revoke, spending, queue, proxy, loop_globals, schedule, loop, set_running_loop, all_tasks, current_task, Future,
                     sealing, get_objects, Handle, traces, th_hooks, monitoring, monotonic, StringIO, redirect_stdout, redirect_stderr, guarded,
-                    skip_files, SpendLate, BaseException_, isinstance_, id_, len_, range_, sorted_, str_, getattr_, ref_, ROUNDS, BUDGET, CAP):
+                    skip_files, SpendLate, BaseException_, isinstance_, id_, len_, range_, sorted_, str_, getattr_, ref_, ROUNDS, BUDGET, CAP, left):
     # The spend's hook is a sys.monitoring tool (pins 18 to 20): a settrace hook that raises is taken down by CPython
     # itself, so every handler after the first SpendLate ran untraced; a monitoring callback that raises stays on.
     use_tool_id, free_tool_id, clear_tool_id, register_callback, set_events, get_tool, get_events, DISABLE, TOOL, EVENTS = monitoring
     PY_START, LINE, JUMP, CALL = EVENTS
     MASK = PY_START | LINE | JUMP | CALL
     NAME = "window.ml spend"
+    leave, others, route, of, handler, kept, outputs, _interrupt = left
     # The tasks' own output during the spend: kept up to CAP characters, then counted.
     class Out:
         def __init__(self):
@@ -142,6 +261,8 @@ def _ml_make_cancel(revoke, spending, queue, proxy, loop_globals, schedule, loop
             self.n = 0
         def write(self, s):
             s = str_(s)
+            if route(s):
+                return len_(s)
             if self.n < CAP:
                 self.buf.write(s[:CAP - self.n])
             self.n += len_(s)
@@ -201,7 +322,44 @@ def _ml_make_cancel(revoke, spending, queue, proxy, loop_globals, schedule, loop
     def is_dead(t):
         r = dead.get(id_(t))
         return r is not None and r() is t
-    async def cancel():
+    # The running loop: a cell's new_event_loop() replaced it, and a handle on the orphan crashes the next pump. And the
+    # loop's queue: a cell that rebound webloop's scheduleCallback would hold the cancel's wakeup, and one that rebound
+    # the loop's methods would queue its own code from every call the loop makes.
+    def own_loop():
+        try:
+            set_running_loop(loop)
+        except BaseException_:
+            pass
+        loop_globals["scheduleCallback"] = schedule
+        try:
+            restore_loop()
+            loop.set_exception_handler(handler)
+        except BaseException_:
+            pass
+    def tools():
+        found = []
+        for i in range_(6):
+            try:
+                if get_tool(i) is not None:
+                    found.append(i)
+            except BaseException_:
+                pass
+        return found
+    # The end of a cell that leaves work running: no Task is cancelled and nothing it queued is cut, but the loop is put
+    # back, and no trace or profile function of its goes into the next cell. A cell that left a monitoring tool keeps nothing.
+    def part(tok):
+        if tools():
+            return None
+        own_loop()
+        for _get, set_ in traces:
+            set_(None)
+        for k in ("_trace_hook", "_profile_hook"):
+            th_hooks[k] = None
+        left = leave(tok)
+        if left is not None:
+            outputs()
+        return left
+    async def cancel(tok=None):
         me = current_task()
         out = Out()
         unspent = []
@@ -216,11 +374,15 @@ def _ml_make_cancel(revoke, spending, queue, proxy, loop_globals, schedule, loop
         def late(c, *_):
             if skip(c):
                 return DISABLE
+            if kept and others(tok):
+                return
             if monotonic() > deadline:
                 raise SpendLate()
         def call(c, offset, fn, arg0):
             if skip(c):
                 return DISABLE
+            if kept and others(tok):
+                return
             if id_(fn) in guarded:
                 raise SpendLate()
         HOOKS = ((PY_START, late), (LINE, late), (JUMP, late), (CALL, call))
@@ -285,25 +447,15 @@ def _ml_make_cancel(revoke, spending, queue, proxy, loop_globals, schedule, loop
         untraced()
         hooked = False
         with redirect_stdout(out), redirect_stderr(out):
-            # 1. The running loop: a cell's new_event_loop() replaced it, and a handle on the orphan crashes the next pump.
-            #    And the loop's queue: a cell that rebound webloop's scheduleCallback would hold the cancel's wakeup, and
-            #    one that rebound the loop's methods would queue its own code from every call the loop makes.
-            try:
-                set_running_loop(loop)
-            except BaseException_:
-                pass
-            loop_globals["scheduleCallback"] = schedule
-            try:
-                restore_loop()
-            except BaseException_:
-                pass
-            # 2. SPEND every task: cancel it and let the loop turn, so it takes the CancelledError and finishes. A task
+            # 1. The running loop and its queue, as boot found them.
+            own_loop()
+            # 2. SPEND every task of this cell, and every one that is no cell's: cancel it and let the loop turn, so it takes the CancelledError and finishes. A task
             #    that catches the cancel and awaits again is cancelled again, ROUNDS times. The rounds share ONE budget,
             #    enforced on every line, jump and start a task runs and on every call that would take the hook down (one
             #    sys.monitoring tool); a cell's own trace and profile hooks are cleared for the spend and left as None.
             try:
                 for rnd in range_(ROUNDS + 1):
-                    unspent = [t for t in all_tasks() if t is not me and not t.done() and not is_dead(t)]
+                    unspent = [t for t in all_tasks() if t is not me and not t.done() and not is_dead(t) and of(t) in (tok, None)]
                     if not unspent or rnd == ROUNDS:
                         break
                     for t in unspent:
@@ -378,12 +530,13 @@ def _ml_make_cancel(revoke, spending, queue, proxy, loop_globals, schedule, loop
                 pass
             # 4. REVOKE what the cell handed to JavaScript (cell-gate.ts), leaving out the callbacks the cut dropped (the
             #    sweep destroys them), then cancel every asyncio.Handle left. Every Handle a loop queued was in the cut,
-            #    so after a deadline cut the walk is skipped: over a flood it cost seconds, on objects already inert.
+            #    so after a deadline cut the walk is skipped: over a flood it cost seconds, on objects already inert. It is
+            #    skipped too while another cell's work goes on: a Handle does not say whose it is.
             try:
                 revoke()
             except BaseException_:
                 pass
-            if not cut:
+            if not cut and not [k for k in kept if k is not tok]:
                 try:
                     for obj in get_objects():
                         if isinstance_(obj, Handle) and not obj.cancelled():
@@ -450,22 +603,29 @@ def _ml_make_cancel(revoke, spending, queue, proxy, loop_globals, schedule, loop
         if out.n > CAP:
             text += "\\n[the cancel cut " + str_(out.n - CAP) + " more characters the cell's tasks printed]"
         return (text, refusal)
-    return cancel
+    return cancel, part
 
 # The cell's script and its cancel as ONE coroutine: the host awaits this instead of runPythonAsync, so nothing the
 # cell queued on the JavaScript side (a microtask, a promise's then, a call_soon) runs between the two.
-def _ml_make_run(eval_code_async, cancel, format_exception, BaseException_, take, dumps):
+def _ml_make_run(eval_code_async, cancel, part, VAR, object_, unframed, format_exception, BaseException_, take, dumps):
     async def run(source, ns):
         err = ""
+        tok = object_()
+        VAR.set(tok)
         take()
         try:
             await eval_code_async(source, ns, return_mode="none")
         except BaseException_ as e:
+            unframed()
             err = "".join(format_exception(e))
         # The pieces of the cell's own traceback, kept by the formatter the script called (py-traceback.ts).
         pieces = take()
-        out, refusal = await cancel()
-        return (out, refusal, err, None if pieces is None else dumps(pieces))
+        pieces = None if pieces is None else dumps(pieces)
+        left = part(tok)
+        if left is not None:
+            return ("", "", err, pieces, left.close, left.stop)
+        out, refusal = await cancel(tok)
+        return (out, refusal, err, pieces, None, None)
     return run
 
 # The calls that would take the spend's hook down, and the files whose frames the hook never stops: asyncio's and
@@ -480,7 +640,29 @@ _ml_spend_guarded = frozenset(id(f) for f in (_ml_s.settrace, _ml_s.setprofile, 
 _ml_spend_skip = (_ml_os.path.dirname(_ml_aio.__file__), _ml_os.path.dirname(_ml_pyo.__file__), _ml_c.__file__, _ml_s._getframe().f_code.co_filename)
 from pyodide.ffi import create_proxy as _ml_proxy, create_once_callable as _ml_once, run_sync as _ml_run_sync
 import pyodide.webloop as _ml_wl
-_ml_cancel = _ml_make_cancel(_ml_cell_revoke, _ml_cell_spending, _ml_spend_queue, _ml_proxy, _ml_wl.__dict__, _ml_wl.scheduleCallback,
+import contextvars as _ml_cv, sys as _ml_cvsys
+_ml_var = _ml_cv.ContextVar("window.ml cell")
+_ml_left = _ml_make_left(_ml_left_js, _ml_var, _ml_aio.all_tasks, _ml_aio.current_task, _ml_wr.WeakSet,
+    _ml_aio.get_event_loop().default_exception_handler, isinstance, str, type, len, getattr, setattr, BaseException, KeyboardInterrupt, _ml_aio.CancelledError, _ml_cvsys, 16)
+import signal as _ml_signal
+_ml_signal.signal(_ml_signal.SIGINT, _ml_left[7])
+# An interrupted cell's traceback ends where the cell was, as with CPython's own handler, which has no frame: ours is taken off.
+def _ml_make_unframed(exception, BaseException_, CODE):
+    def unframed():
+        e = exception()
+        try:
+            t = e.__traceback__ if e is not None else None
+            while t is not None:
+                n = t.tb_next
+                if n is not None and n.tb_frame.f_code is CODE:
+                    t.tb_next = n = None
+                t = n
+        except BaseException_:
+            pass
+        return e
+    return unframed
+_ml_unframed = _ml_make_unframed(_ml_s.exception, BaseException, _ml_left[7].__code__)
+_ml_cancel, _ml_part = _ml_make_cancel(_ml_cell_revoke, _ml_cell_spending, _ml_spend_queue, _ml_proxy, _ml_wl.__dict__, _ml_wl.scheduleCallback,
     _ml_aio.get_event_loop(), _ml_aio._set_running_loop, _ml_aio.all_tasks, _ml_aio.current_task, _ml_aio.Future,
     (object.__dict__["__class__"].__set__, type, property, object, object.__getattribute__, _ml_once), _ml_gc.get_objects, _ml_aio.Handle,
     ((_ml_s.gettrace, _ml_s.settrace), (_ml_s.getprofile, _ml_s.setprofile)), _ml_th.__dict__,
@@ -488,13 +670,13 @@ _ml_cancel = _ml_make_cancel(_ml_cell_revoke, _ml_cell_spending, _ml_spend_queue
     _ml_mon.set_events, _ml_mon.get_tool, _ml_mon.get_events, _ml_mon.DISABLE, 4, (_ml_mon.events.PY_START, _ml_mon.events.LINE, _ml_mon.events.JUMP, _ml_mon.events.CALL)),
     _ml_tm.monotonic, _ml_io.StringIO, _ml_c.redirect_stdout, _ml_c.redirect_stderr,
     _ml_spend_guarded, _ml_spend_skip, _MlSpendLate, BaseException, isinstance, id, len, range, sorted, str, getattr, _ml_wr.ref,
-    8, 1.0, 20000)
+    8, 1.0, 20000, _ml_left)
 from _pyodide._base import eval_code_async as _ml_eval_async
 ${PY_TRACEBACK}
-_ml_fmt_tb, _ml_tb_take = _ml_make_traceback(_ml_s.exception, _ml_tb.format_exc, _ml_tb.TracebackException,
+_ml_fmt_tb, _ml_tb_take = _ml_make_traceback(_ml_unframed, _ml_tb.format_exc, _ml_tb.TracebackException,
     _ml_tb.TracebackException.format, _ml_tb.StackSummary.format, _ml_tb.StackSummary.format_frame_summary, type, id, len,
     str.encode, BaseException)
-_ml_run = _ml_make_run(_ml_eval_async, _ml_cancel, _ml_tb.format_exception, BaseException, _ml_tb_take, _ml_j.dumps)
+_ml_run = _ml_make_run(_ml_eval_async, _ml_cancel, _ml_part, _ml_var, object, _ml_unframed, _ml_tb.format_exception, BaseException, _ml_tb_take, _ml_j.dumps)
 
 
 _h = _MlHarnessMod("_ml_harness")
@@ -536,13 +718,15 @@ object.__setattr__(_h, "_MlHarnessMod__ml_refs", {
     "asyncio": _ml_aio,
     "cell_begin": _ml_cell_begin,
     "cell_revoke": _ml_cell_revoke,
+    # A print of a cell that goes on after its return goes to that cell's row (the wrapper's capture asks it first).
+    "route": _ml_left[2],
     # The worker runs every cell's script through this (python-worker.ts \`hostRunScript\`): the script, then the cancel.
     "run_script": _ml_run,
     # A synchronous \`ml\` member (\`ml.table\`) waits on its wire answer in place, over JSPI. \`pyodide.ffi\` is a
     # refused bridge, so a cell cannot import it; the facade is handed this one (ML_TABLE.md, ruling 77).
     "run_sync": _ml_run_sync,
 })
-del _ml_run_sync, _ml_gate_calls, _ml_cell_begin, _ml_cell_revoke, _ml_cell_spending, _ml_spend_queue, _ml_proxy, _ml_once, _ml_wl, _MlSpendLate, _ml_spend_guarded, _ml_spend_skip, _ml_make_cancel, _ml_cancel, _ml_make_run, _ml_run, _ml_eval_async, _ml_make_traceback, _ml_fmt_tb, _ml_tb_take
+del _ml_run_sync, _ml_gate_calls, _ml_cell_begin, _ml_cell_revoke, _ml_cell_spending, _ml_spend_queue, _ml_proxy, _ml_once, _ml_wl, _MlSpendLate, _ml_spend_guarded, _ml_spend_skip, _ml_make_left, _ml_left, _ml_left_js, _ml_make_unframed, _ml_unframed, _ml_var, _ml_cv, _ml_cvsys, _ml_signal, _ml_make_cancel, _ml_cancel, _ml_part, _ml_make_run, _ml_run, _ml_eval_async, _ml_make_traceback, _ml_fmt_tb, _ml_tb_take
 _h
 `;
 
@@ -700,6 +884,7 @@ export async function lockdownReadonly(py: any, scope: any = globalThis): Promis
         queue ??= installSpendQueue(py);
         gate ??= installCellGate(py);
         gate.skipping(queue.isDoomed);
+        gate.numbered(queue.cell);
         try {
             (globalThis as any).lockdown({ errorTaming: "unsafe", overrideTaming: "severe" });
         } catch (e) {
@@ -709,7 +894,7 @@ export async function lockdownReadonly(py: any, scope: any = globalThis): Promis
         locked = true;
     }
     if (!gate || !queue) throw new Error("lockdownReadonly: this realm is already locked down, so the cell gate cannot be installed");
-    const q = queue;
+    const q = queue, left = installLeftCells(q, gate);
 
     // 1b. `pyodide_js` out of a cell's reach: `import pyodide_js` reached `_api` (`runPythonInternal`, `rawRun`) and
     //     `_module` (`ccall`, `HEAP`, `PyProxy_getAttrsQuiet`). Two imports in `webloop` run at CALL time
@@ -785,6 +970,7 @@ export async function lockdownReadonly(py: any, scope: any = globalThis): Promis
         py.globals.set("_ml_gate_js", {
             begin: () => gate!.begin(), revoke: () => gate!.revoke(), spending: () => gate!.spending(),
             mark: (budget: number) => q.mark(budget), turn: (fn: () => void) => q.turn(fn), done: () => q.done(),
+            keeping: (tasks: number) => left.keeping(tasks), last: () => left.last(), said: (text: string) => left.said(text), aimed: () => left.aimed(),
         });
         harness = py.runPython(HARNESS_BOOT);
     } catch { /* the wrapper falls back */ }

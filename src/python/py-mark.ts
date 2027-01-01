@@ -39,6 +39,8 @@ export const WORKER_POSTS = {
     interruptBuffer: false,
     /** the `/files` mount's shared buffers, once, before the runtime starts */
     filesShared: false,
+    /** end what a cell left running; runs the cancel of work a cell already approved queued */
+    cancelLeft: false,
     /** the idle reap's hand-over of what fired since the last cell */
     takeDropped: false,
     /** drop a run's kept namespace */
@@ -65,7 +67,7 @@ export type WorkerPostKind = keyof typeof WORKER_POSTS | "unknown";
 /** Every field a worker message may carry: one outside this set makes the message "unknown", which marks. */
 export const KNOWN_FIELDS: ReadonlySet<string> = new Set([
     "id", "mlAnswer", "interruptBuffer", "filesShared", "filesHome", "takeDropped", "deleteRun", "prewarm", "env", "complete", "library",
-    "libraries", "benchReset", "inside", "code", "image", "hardened", "stream", "wire", "run", "persist", "bridges", "wheels",
+    "libraries", "benchReset", "inside", "code", "image", "hardened", "stream", "wire", "run", "persist", "bridges", "wheels", "left", "cancelLeft",
 ]);
 
 /**
@@ -82,6 +84,7 @@ export function workerPostKind(msg: Record<string, unknown>): WorkerPostKind {
     const noId = typeof msg.id !== "number";
     if (msg.interruptBuffer && noId) return "interruptBuffer";
     if (msg.filesShared && noId) return "filesShared";
+    if (typeof msg.cancelLeft === "number" && noId) return "cancelLeft";
     if (noId) return "unknown";
     if (msg.takeDropped === true) return "takeDropped";
     if (typeof msg.deleteRun === "string" && msg.deleteRun) return "deleteRun";

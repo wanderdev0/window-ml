@@ -17,7 +17,7 @@
 import { benchVarsScript } from "./bench-vars";
 import { loadInOrder, startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment, type EachLoad } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
-import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, bytesOut, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
+import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, bytesOut, takeIpc, releaseNamespace, hostRunScript, type HostRun, type PyCompletion } from "./python-runtime";
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
 import { nameRecorder, type NameRecord, type NameRecorder } from "./name-record";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
@@ -34,7 +34,9 @@ import { unpackWheel } from "./pkg-archive";
 import { sharePackages, type SharedPackages } from "./shared-packages";
 import { stoppedNotes } from "./stopped-note";
 import { makeCellWire } from "./cell-wire";
-import { cellNow, enterCell } from "./spend-queue";
+import { cellNow, enterCell, tellCell } from "./spend-queue";
+import { leftCells, INT_AIM, INT_ENDED, INT_RUNNING, INT_SIGNAL, INT_SLOTS } from "./cell-left";
+import { OUTPUT_CEILING } from "../agent/output-clip";
 import { pythonTable, type PythonTable, type PythonTableCut } from "../table/table-fit";
 
 // Captured BEFORE the lockdown's strip removes `postMessage` from `self` (`STRIPPED_NAMES`). Every reply
@@ -75,21 +77,31 @@ let filesHome: string | undefined;   // state: plumbing — where the run writes
 let filesMount: ReturnType<typeof makeFilesMount> | null = null;   // state: plumbing — built at boot, before the lockdown
 let filesWords: ((on: boolean) => void) | null = null;   // state: plumbing — the open wrappers' switch (FILES_OPEN_WORDS)
 
+/** Whether the pending stop is meant for another cell than `id`, one whose work still runs on (cell-left.ts). */
+const aimedElsewhere = (id: number): boolean => {
+    const at = interruptFlag && interruptFlag.length >= INT_SLOTS ? Atomics.load(interruptFlag, INT_AIM) : 0;
+    return at !== 0 && at !== id && (leftCells()?.running().includes(at) ?? false);
+};
+
 /** Drop a stop that did not land: no run may be interrupted by a Stop meant for the one before it. */
-function clearInterrupt(): void {
-    if (interruptFlag) Atomics.store(interruptFlag, 0, 0);
+function clearInterrupt(id: number): void {
+    if (!interruptFlag || aimedElsewhere(id)) return;
+    Atomics.store(interruptFlag, INT_SIGNAL, 0);
+    if (interruptFlag.length >= INT_SLOTS) Atomics.store(interruptFlag, INT_AIM, 0);
 }
 
 /** The run is over: a stop still pending in the SIGINT slot was never taken by the interpreter. Say so in the channel's
  *  second slot (the offscreen's kill timer reads it: the cell ended by itself, so there is nothing to kill), then
- *  clear the first, so it cannot fire on the next Python entry. The slot is reset when an interrupt is written. */
-function endInterrupt(): void {
-    if (!interruptFlag) return;
-    if (interruptFlag.length > 1 && Atomics.load(interruptFlag, 0) === 2) Atomics.store(interruptFlag, 1, 1);
-    Atomics.store(interruptFlag, 0, 0);
+ *  clear the first, so it cannot fire on the next Python entry. The slot is reset when an interrupt is written. A stop
+ *  that another cell's code met and passed on is still this cell's: the aim says so. */
+function endInterrupt(id: number): void {
+    if (!interruptFlag || aimedElsewhere(id)) return;
+    const aimed = interruptFlag.length >= INT_SLOTS && Atomics.load(interruptFlag, INT_AIM) === id && id !== 0;
+    if (interruptFlag.length > INT_ENDED && (aimed || Atomics.load(interruptFlag, INT_SIGNAL) === 2)) Atomics.store(interruptFlag, INT_ENDED, 1);
+    clearInterrupt(id);
 }
 
-type RunMsg = { id: number; code: string; image: string | null; hardened: boolean; stream?: boolean; env?: boolean; complete?: { line: number; column: number; bench?: "readonly" | "full" }; persist?: boolean; benchReset?: boolean; wire?: boolean; inside?: boolean; bridges?: boolean; run?: string | null; deleteRun?: string; takeDropped?: boolean; libraries?: DialectLibrary[]; library?: { op: "shape" | "load"; lib: DialectLibrary }; wheels?: WheelBytes[] };
+type RunMsg = { id: number; code: string; image: string | null; hardened: boolean; stream?: boolean; env?: boolean; complete?: { line: number; column: number; bench?: "readonly" | "full" }; persist?: boolean; benchReset?: boolean; wire?: boolean; inside?: boolean; bridges?: boolean; run?: string | null; deleteRun?: string; takeDropped?: boolean; left?: boolean; libraries?: DialectLibrary[]; library?: { op: "shape" | "load"; lib: DialectLibrary }; wheels?: WheelBytes[] };
 /** A wheel the run installed (python_install, slice 4), as the offscreen document hands it over: already checked against its
  *  sha256 and its archive checked (`pkg-archive.ts`); unpacked into site-packages before the cell when this worker lacks it. */
 type WheelBytes = { filename: string; sha256: string; bytes: ArrayBuffer };
@@ -97,13 +109,46 @@ type WheelBytes = { filename: string; sha256: string; bytes: ArrayBuffer };
 // two never have to be inferred from one another.
 // `prewarm` is on the first run after a pre-warm started the runtime: whether that run found it `warm` or still
 // `starting`.
-type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; errorPieces?: [number, number][]; ipc?: ArrayBuffer; table?: PythonTable; tableCuts?: PythonTableCut[]; render?: "latex" | "img" | "figure"; points?: unknown; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean; names?: NameRecord };
+type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; errorPieces?: [number, number][]; ipc?: ArrayBuffer; table?: PythonTable; tableCuts?: PythonTableCut[]; render?: "latex" | "img" | "figure"; points?: unknown; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean; names?: NameRecord; left?: boolean; leftMany?: boolean };
 /** A kept-state bench namespace after a run: which one it is (`id`, new whenever it is created afresh — a
  *  reset, or the worker restarting under it) and the variables the USER has in it, prelude names excluded. */
 type BenchSession = { id: string; vars: { name: string; type: string; repr?: string }[] };
 
 // THE `ml` WIRE (ML_WIRE.md, cell-wire.ts). In the full worker, which has no queue to say whose code runs, a call is the running cell's.
 const wireCalls = makeCellWire({ cellNow: () => cellNow() ?? runningId, enter: enterCell, post: (m, opts) => post(m, opts), bytesOut });   // state: plumbing — the cells' open ml calls
+
+/** What each cell whose work runs on still has bound in the run's namespace, dropped when it is over. */
+const leftBufs = new Map<number, () => void>();   // state: plumbing — gone with the cell, or the worker
+/** How much each of them printed after its return: past the ceiling a print is counted, not sent. */
+const leftSaid = new Map<number, { sent: number; dropped: number }>();   // state: plumbing — gone with the cell, or the worker
+
+/** Answer for the cells whose work runs on: their calls, their prints, their end and the interrupt (cell-left.ts). */
+function serveLeft(): void {
+    const slots = interruptFlag && interruptFlag.length >= INT_SLOTS ? interruptFlag : null;
+    if (slots) tellCell((n) => Atomics.store(slots, INT_RUNNING, n));
+    leftCells()?.serve({
+        waiting: (n) => wireCalls.waiting(n),
+        shut: (n) => wireCalls.close(n),
+        said: (n, text) => {
+            const c = leftSaid.get(n) ?? leftSaid.set(n, { sent: 0, dropped: 0 }).get(n)!;
+            if (c.dropped || c.sent + text.length > OUTPUT_CEILING) { c.dropped += text.length; return; }
+            c.sent += text.length;
+            post({ leftSaid: n, chunk: text, ts: Date.now() });
+        },
+        over: (n, end) => {
+            leftBufs.get(n)?.();
+            leftBufs.delete(n);
+            const dropped = leftSaid.get(n)?.dropped ?? 0;
+            leftSaid.delete(n);
+            if (slots && Atomics.load(slots, INT_AIM) === n) { Atomics.store(slots, INT_SIGNAL, 0); Atomics.store(slots, INT_AIM, 0); }
+            post({ leftOver: n, end: { ...end, ...(dropped ? { dropped } : {}) } });
+        },
+        aim: () => slots ? Atomics.load(slots, INT_AIM) : 0,
+        now: () => runningId,
+        taken: () => { if (slots) Atomics.store(slots, INT_AIM, 0); },
+        again: (n) => { if (slots && Atomics.load(slots, INT_AIM) === n) Atomics.store(slots, INT_SIGNAL, 2); },
+    });
+}
 
 let pyodideReady: Promise<any> | null = null;
 let names: CellNames | null = null;   // state: plumbing — takes our names out of a namespace for an inside cell; built at boot
@@ -184,6 +229,7 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
             const held = await lockdownReadonly(py, self);
             harness = held.harness;
             bridgeLift = held.bridges;
+            serveLeft();
         }
         pyodideLive = true;
         interpreter = py;
@@ -320,11 +366,11 @@ async function library(op: "shape" | "load", lib: DialectLibrary): Promise<{ why
     return JSON.parse(String(await ownRun(py, libraryShape(lib.name, lib.source, DIALECT_NODES, libraryReserved(py)))));
 }
 
-async function run(code: string, image: string | null, hardened: boolean, onStdout?: (chunk: string) => void, persist = false, onStarted?: () => void, wire = false, runId: string | null = null, msgId = 0, inside = false, libraries: DialectLibrary[] = [], bridges = false): Promise<RunResult> {
+async function run(code: string, image: string | null, hardened: boolean, onStdout?: (chunk: string) => void, persist = false, onStarted?: () => void, wire = false, runId: string | null = null, msgId = 0, inside = false, libraries: DialectLibrary[] = [], bridges = false, left = false): Promise<RunResult> {
     const wasLive = pyodideLive;
     const w0 = Date.now();
     const py = await getPyodide();
-    clearInterrupt();
+    clearInterrupt(msgId);
     // Each cell sees `/files` as it is now: what the last cell's mount knew of it (stats, cached chunks) is dropped.
     filesMount?.remount();
     filesWords?.(!inside);
@@ -345,7 +391,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     // the queue ahead of it, or the imports in front of it (see runInWorker in offscreen.ts and the
     // "queued behind another" e2e). A setup that hangs is still the START bound's to clear.
     let t0 = Date.now();
-    let cancelled: { out: string; refusal: string; error: string; pieces?: string } | null = null;   // the host's script-and-cancel answer
+    let cancelled: HostRun | null = null;   // the host's script-and-cancel answer
     // Callables an earlier cell handed to JavaScript that fired after its result, revoked and so running nothing
     // (cell-gate.ts). They fire between cells, so this cell reports them, against the cell before it: every cell of
     // this worker is the same principal's. The bench path sets no inputs, so the boundary is closed here too.
@@ -353,7 +399,8 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     const late = cellDropped();
     const dropped = late ? { count: late, afterCell: cellSeq } : null;
     cellSeq++;
-    const timed = (r: RunResult): RunResult => ({ ...r, runMs: Date.now() - t0, ...(boot != null ? { bootMs: boot } : {}), ...(prewarm ? { prewarm } : {}), ...(dropped ? { dropped } : {}) });
+    let many = false;   // it left work running and the run keeps enough already, so that was cancelled
+    const timed = (r: RunResult): RunResult => ({ ...r, runMs: Date.now() - t0, ...(cancelled?.left ? { left: true } : {}), ...(many ? { leftMany: true } : {}), ...(boot != null ? { bootMs: boot } : {}), ...(prewarm ? { prewarm } : {}), ...(dropped ? { dropped } : {}) });
     // Where this run executes: a kept namespace (the bench's per-mode one, or ROOT C's per-run dict), or
     // the main one a one-off `python_exec` resets. A run's dict is the ROOT C namespace (PYTHON_DIALECT.md):
     // cells of the same run share it, RESET never wipes it, and injected names are assigned into it.
@@ -372,7 +419,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     // An inside cell's setup and script read none of our names as an earlier cell left them: taken out here, before the host
     // binds its own, and put back right after the script, or in the `finally` when it never ran.
     let was: any = inside ? names!.aside(ns) : null;
-    if (inside && !was) { endInterrupt(); watch?.close(); return timed({ ok: false, stdout: "", notInDialect: ODD_KEY }); }
+    if (inside && !was) { endInterrupt(msgId); watch?.close(); return timed({ ok: false, stdout: "", notInDialect: ODD_KEY }); }
     let at = ns;   // where the script's results are read
     const putBack = () => { if (!was) return; const w = was; was = null; at = names!.back(ns, w); w.destroy(); };
     try {
@@ -427,7 +474,9 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         lift?.(true);
         try {
             if (path === "host") {
-                cancelled = await hostRunScript(harness, script, ns, msgId);
+                // What it may leave running (cell-left.ts): an approved cell of a session's, with the wire its later calls go out on.
+                if (left && wire && keptRun && !inside) leftCells()?.allow(msgId);
+                try { cancelled = await hostRunScript(harness, script, ns, msgId); } finally { many = leftCells()?.settled(msgId) ?? false; }
                 if (cancelled.error) throw new Error(cancelled.error);
             } else await py.runPythonAsync(script, { globals: ns });
         } finally { lift?.(false); spendingFor = 0; putBack(); }
@@ -491,15 +540,16 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         if (kept) { try { keptCatch = { bench: { id: kept.id, vars: benchVars(py, ns, !!bench) } }; } catch { /* the namespace is unreadable */ } }
         return timed({ ok: false, stdout: cancelled?.out ?? "", error: String((e && e.message) || e) + (cancelled?.refusal ? `\n${cancelled.refusal}` : ""), ...keptCatch });
     } finally {
-        endInterrupt();
+        endInterrupt(msgId);
         putBack();
         watch?.close();
         if (at !== ns) at.destroy();
         if (!kept) injectInputs(ns, null, harness);
-        wireCalls.close(msgId);
+        const dropBufs = () => { for (const name of tableBufs) { try { ns.delete(name); } catch { /* the frame builder already took it */ } } };
+        // Work that runs on goes on calling, and a table it asked for is still bound under its name until it is over.
+        if (cancelled?.left && leftCells()!.running().includes(msgId)) leftBufs.set(msgId, dropBufs); else { wireCalls.close(msgId); dropBufs(); }
         if (wire) for (const name of ["_ml_send", "_ml_stopped"]) { try { ns.delete(name); } catch { /* the wrapper dropped it */ } }
         if (onStdout) { try { py.setStdout({}); } catch { /* ignore */ } }
-        for (const name of tableBufs) { try { ns.delete(name); } catch { /* the frame builder already took it */ } }
         try { ns.delete("_ipc_result"); } catch { /* not set */ }
         // The loaders' namespace pointer is per cell: a stale one must not keep a released run's dict reachable.
         try { py.globals.set("_ml_load_ns", undefined); } catch { /* the interpreter is gone */ }
@@ -602,6 +652,7 @@ function onUncaught(reason: unknown): void {
     if (fatal !== null || !interpreterDead()) return;
     fatal = fatalCause ?? String((reason as Error)?.message ?? reason ?? "Pyodide fatal error").trim().split("\n")[0].slice(0, 300);
     if (runningId) post({ id: runningId, ok: false, stdout: "", error: fatal, fatal: true });
+    else if (leftCells()?.running().length) post({ leftDied: fatal });
 }
 self.addEventListener("unhandledrejection", ((e: PromiseRejectionEvent) => onUncaught(e.reason)) as EventListener);
 self.addEventListener("error", ((e: ErrorEvent) => onUncaught(e.error ?? e.message)) as EventListener);
@@ -626,6 +677,9 @@ function onMessage(e: MessageEvent): void {
         if (typeof home === "string" && (home === "/files/agent" || home.startsWith("/files/agent/"))) filesHome = home;
         return;
     }
+    // End what a cell left running: off the chain, since a later cell may hold it.
+    const ending = (e.data as { cancelLeft?: unknown })?.cancelLeft;
+    if (typeof ending === "number" && typeof msg.id !== "number") { void leftCells()?.cancel(ending); return; }
     if (!msg || typeof msg.id !== "number") return;
     // A dead kernel answers everything with its death: its chain may never settle again (the cell that killed it did not).
     if (fatal !== null) { post({ id: msg.id, ok: false, stdout: "", error: fatal, fatal: true }); return; }
@@ -641,7 +695,9 @@ function onMessage(e: MessageEvent): void {
         return;
     }
     if (typeof msg.deleteRun === "string" && msg.deleteRun) {
-        runChain = runChain.then(() => {
+        runChain = runChain.then(async () => {
+            // One worker serves one run: whatever still runs on is that run's, and its names go now.
+            await Promise.all((leftCells()?.running() ?? []).map((n) => leftCells()!.cancel(n)));
             deleteRunNamespace(msg.deleteRun!);
             const late = cellDropped();
             post({ id: msg.id, ok: true, stdout: "", ...(late ? { dropped: { count: late, afterCell: cellSeq } } : {}) });
@@ -714,7 +770,7 @@ function onMessage(e: MessageEvent): void {
         .then(() => { runningId = msg.id; return installWheels(wheels); })
         .then((failed) => failed !== null
             ? { ok: false, stdout: "", error: `Not run: a package this run installed could not be put in place: ${failed.text}. Nothing of the cell ran; ${failed.clash ? "this wheel clashes with a package already installed in this run, so trying again fails the same way" : "the next cell tries again"}.`, installFailed: true } as RunResult
-            : run(msg.code, msg.image ?? null, msg.hardened !== false, onStdout, msg.persist === true, onStarted, msg.wire === true, msg.run ?? null, msg.id, msg.inside === true, Array.isArray(msg.libraries) ? msg.libraries : [], msg.bridges === true))
+            : run(msg.code, msg.image ?? null, msg.hardened !== false, onStdout, msg.persist === true, onStarted, msg.wire === true, msg.run ?? null, msg.id, msg.inside === true, Array.isArray(msg.libraries) ? msg.libraries : [], msg.bridges === true, msg.left === true))
         .then(
             (result: RunResult) => {
                 runningId = 0;

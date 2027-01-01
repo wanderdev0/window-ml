@@ -798,6 +798,7 @@ const GENRES = {
         "python-inside-drawn.test.mjs",
         "python-inside-posts.test.mjs",
         "python-kernel-death.test.mjs",
+        "python-left-cells.test.mjs",
         "python-lockdown.test.mjs",
         "python-matplotlib.test.mjs",
         "python-ml-points.test.mjs",
