@@ -2865,7 +2865,7 @@ span.md-link:hover { text-decoration-style: solid; }
 /* An output cell holding a returned JSON value (ValueOut): its text and its tree start at one left edge. */
 .r-valcell pre.code > code.hljs { padding-left: 16px; }
 .md .r-valcell pre.code { padding-left: 16px; }
-.md .r-valcell pre.code > code.hljs { padding-left: 0; }
+.md .r-valcell pre > code.hljs { padding-left: 0; }
 /* A `.jt-row` is smaller and looser than its box anywhere else. */
 .jt-value .jt-row { font: inherit; }
 
