@@ -1,0 +1,137 @@
+// snapshot-image.test.mjs — a Python worker's memory saved as bytes and put into a fresh interpreter (src/python/snapshot-image.ts), on the real core.
+
+// The rows on the core skip themselves without `dist/pyodide`.
+import { test, before } from "node:test";
+import assert from "node:assert";
+import path from "node:path";
+import fs from "node:fs";
+import { startPackages, pyodideLoadOptions, pinEnvironment } from "../src/python/python-env.ts";
+import { bootState, cannotRestore, describeImage, layoutDiff, loadedLate, lostRef, packMemory, restoreImage } from "../src/python/snapshot-image.ts";
+
+const DIR = path.resolve(import.meta.dirname, "../dist/pyodide"), MIB = 1 << 20;
+const skip = fs.existsSync(path.join(DIR, "pyodide.mjs")) ? false : "no dist/pyodide";
+const SEED = 1234567;
+
+/** A fresh interpreter started as the worker starts one, with its boot noted. */
+async function fresh(seed = SEED, names) {
+    const { loadPyodide } = await import(path.join(DIR, "pyodide.mjs"));
+    const py = await loadPyodide(pyodideLoadOptions(DIR + "/", seed));
+    pinEnvironment(py);
+    await startPackages(py);
+    const mainDict = Number(py.runPython("import __main__; id(__main__.__dict__)"));
+    return { py, m: py._module, boot: bootState(py._module, [mainDict], names) };
+}
+
+let maker, image, packed;
+before(async () => {
+    if (skip) return;
+    maker = await fresh(SEED, new Map([["given", globalThis.JSON]]));
+    maker.py.registerJsModule("held", { lost: { a: 1 }, given: globalThis.JSON, one: (i) => ({ i }) });
+    maker.py.runPython(`
+import numpy as np, pandas as pd, ctypes, held, random
+frame = pd.DataFrame({"a": range(1000), "b": np.arange(1000) * 0.5})
+class Point:
+    def __init__(self, x): self.x = x
+    def twice(self): return self.x * 2
+point = Point(21)
+def count():
+    n = 0
+    while True: n += 1; yield n
+numbers = count(); next(numbers)
+big = np.ones(6_000_000)
+order = list({"alpha", "beta", "gamma", "delta", "epsilon"})
+lost, given = held.lost, held.given
+many = [held.one(i) for i in range(5000)]
+open("/tmp/old.txt", "w").write("old")
+old = open("/tmp/old.txt")
+random.seed(5); random.random()
+`);
+    image = describeImage(maker.m, maker.boot);
+    packed = await packMemory(maker.m, 256 * MIB, () => false);
+});
+const blob = () => new Blob(packed);
+
+// --- a restore ------------------------------------------------------------------------------------------------------
+
+test("a fresh interpreter becomes the saved one: names, objects, generators, arrays and hash order", { skip }, async () => {
+    const b = await fresh(SEED, new Map([["given", globalThis.JSON]]));
+    // The record travels as JSON.
+    const state = JSON.parse(JSON.stringify(image));
+    assert.strictEqual(cannotRestore(b.m, b.boot, state), null);
+    await restoreImage(b.m, b.boot, state, blob());
+    const ask = (code) => b.py.runPython(code);
+    const PROBE = `repr((float(frame.b.sum()), frame.groupby(frame.a % 3).b.mean().tolist(), point.twice(), next(numbers), float(big.sum()), order, list(set(order)), random.random(), float(np.linalg.det(np.eye(3)))))`;
+    assert.strictEqual(ask(PROBE), maker.py.runPython(PROBE));
+
+    // A JS object the boot did not hand over is an ordinary error; one it did is that object again.
+    assert.match(ask("try:\n    lost.a\n    r = 'no error'\nexcept Exception as e: r = type(e).__name__ + ': ' + str(e)\nr"), /^JsException: .*was not restored/);
+    assert.strictEqual(ask("given.stringify(5)"), "5");
+
+    assert.strictEqual(ask("def dead(o):\n    try: o.i; return False\n    except Exception: return True\nall(dead(o) for o in many)"), true, "more of them than a fresh start has room for");
+    ask("del many");
+
+    // An old descriptor is dead, and a file opened now does not answer through it.
+    ask("open('/tmp/new.txt', 'w').write('new')\nnow = open('/tmp/new.txt')");
+    assert.match(ask("import os\ntry:\n    os.read(old.fileno(), 3); r = 'read'\nexcept OSError as e: r = str(e.errno)\nr"), /^8$/);
+    assert.strictEqual(ask("now.read()"), "new");
+
+    // It goes on working: new classes, an import not made before, and another save of it.
+    assert.strictEqual(ask("import fractions\nclass P2(Point): pass\nstr(fractions.Fraction(1, 3) + P2(1).twice())"), "7/3");
+    assert.ok(describeImage(b.m, b.boot), "a restored worker can be saved again");
+});
+
+// --- what is refused before a byte is written -----------------------------------------------------------------------
+
+test("another hash seed gives another layout, and is refused with the memory untouched", { skip }, async () => {
+    const other = await fresh(SEED + 1);
+    other.py.runPython("mine = 7");
+    assert.ok(layoutDiff(image.layout, other.boot.layout));
+    assert.ok(cannotRestore(other.m, other.boot, image));
+    assert.strictEqual(other.py.runPython("mine"), 7);
+});
+
+test("each part of the layout that differs is refused", { skip }, () => {
+    const here = image.layout, [lib, ...rest] = here.libs;
+    for (const [what, l] of Object.entries({
+        table: { ...here, table: here.table + 1 }, refs: { ...here, refs: here.refs + 1 }, interned: { ...here, interned: here.interned - 1 },
+        handed: { ...here, handed: [here.handed[0] + 8] }, "a handed object more": { ...here, handed: [...here.handed, 8] },
+        "a library gone": { ...here, libs: rest }, "its name": { ...here, libs: [["x.so", lib[1], lib[2]], ...rest] },
+        "its memory": { ...here, libs: [[lib[0], lib[1] + 16, lib[2]], ...rest] }, "its table slots": { ...here, libs: [[lib[0], lib[1], lib[2] + 1], ...rest] },
+    })) assert.ok(layoutDiff(here, l), what);
+    assert.strictEqual(layoutDiff(here, structuredClone(here)), null);
+});
+
+test("an image naming a function no library here has is refused before the write", { skip }, async () => {
+    const m = { ...maker.m, wasmTable: { length: maker.boot.layout.table }, __hiwire_get: (i) => { if (i >= maker.boot.refs.length) throw new Error("end"); return maker.boot.refs[i]; } };
+    assert.strictEqual(cannotRestore(m, maker.boot, image), null, "control: this worker would be accepted");
+    for (const slot of [["gone.so", "PyInit_x"], [image.layout.libs[0][0], "no_such_export"]]) assert.match(cannotRestore(m, maker.boot, { ...image, table: [slot] }), /no library here/);
+    assert.match(cannotRestore(m, maker.boot, { ...image, heap: 1 }), /smaller/);
+    assert.match(cannotRestore(maker.m, maker.boot, image), /already run something/);
+});
+
+// --- a save that is not made ----------------------------------------------------------------------------------------
+
+test("a save over the limit, or given up, hands back no bytes", { skip }, async () => {
+    assert.strictEqual(await packMemory(maker.m, MIB, () => false), "size");
+    let asked = 0;
+    assert.strictEqual(await packMemory(maker.m, 256 * MIB, () => ++asked > 2), "stopped");
+    assert.strictEqual(maker.py.runPython("point.twice()"), 42, "the worker goes on");
+});
+
+test("a library loaded after the boot is noticed", { skip }, () => {
+    assert.strictEqual(loadedLate(maker.m, maker.boot), false);
+    const { loadedLibsByHandle } = maker.m.LDSO;
+    assert.strictEqual(loadedLate({ ...maker.m, LDSO: { loadedLibsByHandle: { ...loadedLibsByHandle, 8: { name: "late.so" } } } }, maker.boot), true);
+});
+
+test("a function no library exports leaves the worker unsaved", { skip }, () => {
+    const t = maker.m.wasmTable, real = (i) => t.get(i);
+    const m = { ...maker.m, wasmTable: { length: t.length + 1, get: (i) => (i === t.length ? () => 1 : real(i)) } };
+    assert.strictEqual(describeImage(m, maker.boot), null);
+});
+
+test("every use of a lost object throws, and the reads Pyodide makes first do not", () => {
+    const o = lostRef();
+    for (const use of [() => o.x, () => { o.x = 1; }, () => o(), () => new o(), () => "x" in o, () => Object.keys(o), () => { delete o.x; }]) assert.throws(use, /was not restored/);
+    assert.strictEqual(o.then, undefined);
+});
