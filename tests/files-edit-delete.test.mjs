@@ -1,7 +1,7 @@
 // files-edit-delete.test.mjs — a run's own delete of an attached file: the worker's judged delete (sw-files-manage.ts `deleteAttachedForRun`), the ask on the step of the code that wants it, and its way through the reader, `ml.fs` and the exec's result.
 // Spec: docs/spec/FILE_MANAGE.md, "The `files-edit` consumer". The judge alone is tests/files-edit-judge.test.mjs.
 
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { MANAGE_SENTENCE as S } from "../src/session/files-manage.ts";
@@ -44,9 +44,16 @@ const area = (store) => ({
     },
     remove: async (keys) => { for (const k of [keys].flat()) delete store[k]; },
 });
+/** Every Python cell the worker sent to the sandbox, in order. */
+const cells = [];
 globalThis.chrome = {
     storage: { local: area(local), session: area(session), sync: area({}), onChanged: { addListener: (fn) => { changed.push(fn); } } },
-    runtime: { getManifest: () => ({ version: "1" }), getURL: (p) => `chrome-extension://x/${p}` },
+    runtime: {
+        id: "x", getManifest: () => ({ version: "1" }), getURL: (p) => `chrome-extension://x/${p}`, onMessage: { addListener() {} },
+        // A Python cell stays in flight until the test ends it by its code.
+        sendMessage: async (m) => (m.type === "PY_RUN" ? new Promise((end) => { cells.push({ code: m.code, cell: m.cell, client: m.wire?.client, end: () => end({ ok: true, stdout: "" }) }); }) : m.type === "PY_HAS_RUN" ? { held: true } : { ok: true }),
+    },
+    offscreen: { hasDocument: async () => true }, tabs: {},
 };
 
 const runs = await import("../src/sw/sw-runs.ts");
@@ -54,11 +61,15 @@ const policies = await import("../src/sw/sw-policies.ts");
 const manage = await import("../src/sw/sw-files-manage.ts");
 const { fsCallFor, withRefusalSaid } = await import("../src/sw/sw-fs-call.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
-const { hostAsks, stepAsks } = await import("../src/sw/sw-asks.ts");
+const { hostAsks, hostTaskAsks, stepAsks } = await import("../src/sw/sw-asks.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 const { holdDeleteCaller } = await import("../src/sw/run-delete-caller.ts");
 const { openWireClient } = await import("../src/sw/ml-wire-serve.ts");
 const { PRIVACY_REFUSAL } = await import("../src/sw/sw-privacy.ts");
+const { buildWorkerTools, grantRunPython } = await import("../src/sw/worker-tools.ts");
+const { pythonStarted } = await import("../src/sw/sw-python.ts");
+const { openTasks, endTasks } = await import("../src/sw/sw-tasks.ts");
+const { PY_LEASE_MS } = await import("../src/python/py-lease.ts");
 await policies.policiesReady;
 const values = new ValueStore({ budgetBytes: () => Number.POSITIVE_INFINITY, idb: globalThis.indexedDB });
 
@@ -84,7 +95,7 @@ const held = (r) => runs.bgRuns.get(r.hash).p.files.map((f) => f.id);
 const stored = async (f) => (await values.rows()).some((r) => r.key === f.data);
 const said = async (hash) => (await runLog.forRun(hash)).filter((e) => e.subsystem === "policy").map((e) => [e.kind, e.detail.moment, e.reason]);
 /** The browser's facts for a message from the offscreen document. */
-const OFFSCREEN = { url: "chrome-extension://x/offscreen.html" };
+const OFFSCREEN = { id: "x", url: "chrome-extension://x/offscreen.html" };
 const OK = { ok: { files: 1, folders: 0, hidden: 0 } };
 
 // --- the judged delete ---
@@ -472,6 +483,49 @@ test("ask: an id nobody holds, one let go of, and one of another run have no ste
     assert.deepEqual(await w.ask(a), refusal(w, a));
     assert.equal(cards(w.hash).length + cards(other.hash).length, 0);
     cell.close(); w.end(); other.end();
+});
+
+test("ask: a cell that waited in the queue is judged when it asks: a rule removed while it waited allows nothing, one still there does", T, async () => {
+    for (const gone of [true, false]) {
+        const w = await asking(1), [a] = w.files, ctl = new AbortController(), p = rule(w.hash);
+        const sent = (code) => cells.find((c) => c.code === `${code} # ${w.hash}`);
+        const sentOne = async (code) => { for (let i = 0; i < 500 && !sent(code); i++) await new Promise((x) => setTimeout(x, 2)); assert.ok(sent(code), `${code} was not sent`); return sent(code); };
+        runs.workerRunsStarting.add(w.hash); runs.runControllers.set(w.hash, ctl); runs.runInboxes.set(w.hash, { tabId: 7, queue: [] });
+        openTasks(w.hash, () => {});
+        const asked = [], unhost = hostTaskAsks({ runId: w.hash, routing: "ui", emit: (ev) => asked.push(ev.ask.status) });
+        const python = buildWorkerTools(w.hash, 7, () => "https://x.example/", ["python_exec"]).find((t) => t.name === "python_exec");
+        const call = (code, args = {}) => {
+            grantRunPython(w.hash, { sheets: [], code: `${code} # ${w.hash}`, turn: ctl.signal, approved: true, step: { seq: 3, local: {} } });
+            return Promise.resolve(python.run({ code: `${code} # ${w.hash}`, ...args })).then((x) => (typeof x === "string" ? x : x.content));
+        };
+        try {
+            const first = call("hold()", { expect_ms: 20 }), holder = await sentOne("hold()");
+            pythonStarted({ type: "PY_STARTED", cell: holder.cell }, OFFSCREEN);
+            assert.match(await first, /^Detached: /);
+            mock.timers.enable({ apis: ["setTimeout"] });
+            let second;
+            try { second = call("remove()"); for (let i = 0; i < 30; i++) await new Promise((x) => setImmediate(x)); mock.timers.tick(PY_LEASE_MS); } finally { mock.timers.reset(); }
+            assert.match(await second, /^Queued: /);
+            assert.equal(sent("remove()"), undefined, "it waits");
+            if (gone) policies.removePolicy(p.id);
+            holder.end();
+            const cell = await sentOne("remove()"), d = w.ask(a, 0, cell.client);
+            if (gone) {
+                await card(w.hash);
+                assert.deepEqual(held(w), [a.id], "nothing went before the answer");
+                await answer(w.hash, true);
+            }
+            assert.deepEqual(await d, OK);
+            assert.deepEqual(held(w), []);
+            assert.deepEqual((await said(w.hash)).map((e) => e.slice(0, 2))[0], [gone ? "ask" : "allow", "call"]);
+            assert.equal(asked.length > 0, gone, "the card is the detached cell's own");
+            cell.end();
+        } finally {
+            for (const c of cells) c.end();
+            await endTasks(w.hash); grantRunPython(w.hash, null);
+            runs.runControllers.delete(w.hash); runs.runInboxes.delete(w.hash); runs.workerRunsStarting.delete(w.hash); unhost(); w.end();
+        }
+    }
 });
 
 test("ask: a Python cell's open handle asks on the cell's step, and none once it is closed", T, async () => {
