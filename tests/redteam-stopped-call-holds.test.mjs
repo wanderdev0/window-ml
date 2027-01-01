@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { wireRun, DATA_URL, SITE } from "./ml-wire-harness.mjs";
 
-const { loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
+const { loadBackground, jsonResponse, runIdOf } = createRequire(import.meta.url)("./helpers");
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 const { ValueStore } = await import("../src/pointers/value-store.ts");
 
@@ -144,7 +144,7 @@ test("RED TEAM: the URL grant an exec call was given is dropped from the tab it 
     const w = siteWorld({ one: fetchExec(URL1) }, async (p) => { if (p.name === "exec") { held = true; return await heldPage.wait; } return { result: "ok" }; });
     const probe = (tab) => w.bg.send({ type: "FETCH_URL", payload: { url: URL1 } }, { ...page(), tab: { id: tab, url: SITE_URL } });
     try {
-        w.start("r1", "one", [tool("exec", { requiresApproval: true })]);
+        w.start(runIdOf("r1"), "one", [tool("exec", { requiresApproval: true })]);
         await until(() => held, "the exec is running on the page");
         const during = await probe(7);
         assert.ok(!refused(during) && during.data, `control: the live call's grant answers the page: ${JSON.stringify(during)}`);
@@ -152,8 +152,8 @@ test("RED TEAM: the URL grant an exec call was given is dropped from the tab it 
         await sleep(20);
         const other = await probe(70);
         assert.ok(refused(other), `control: the grant answers only on the tab it was given on: ${JSON.stringify(other)}`);
-        w.stop("r1");
-        await until(() => !w.live("r1"), "the turn ended");
+        w.stop(runIdOf("r1"));
+        await until(() => !w.live(runIdOf("r1")), "the turn ended");
         const after = await probe(7), afterNew = await probe(70);
         assert.ok(refused(after), `the stopped call's grant still answers on the tab it was given on: ${JSON.stringify(after)}`);
         assert.ok(refused(afterNew), JSON.stringify(afterNew));
@@ -170,19 +170,19 @@ test("RED TEAM: a stopped call's URL grant is dropped without dropping another r
     });
     const probe = (u) => w.bg.send({ type: "FETCH_URL", payload: { url: u } }, page());
     try {
-        w.start("r1", "one", [tool("exec", { requiresApproval: true })]);
-        w.start("r2", "two", [tool("exec", { requiresApproval: true })]);
+        w.start(runIdOf("r1"), "one", [tool("exec", { requiresApproval: true })]);
+        w.start(runIdOf("r2"), "two", [tool("exec", { requiresApproval: true })]);
         await until(() => inPage.size === 2, "both runs' calls are in the page");
         const [a1, a2] = [await probe(URL1), await probe(URL2)];
         assert.ok(!refused(a1) && a1.data, `control: the first live call's grant answers: ${JSON.stringify(a1)}`);
         assert.ok(!refused(a2) && a2.data, `control: the second live call's grant answers: ${JSON.stringify(a2)}`);
-        w.stop("r1");
-        await until(() => !w.live("r1"), "the first turn ended");
+        w.stop(runIdOf("r1"));
+        await until(() => !w.live(runIdOf("r1")), "the first turn ended");
         const after1 = await probe(URL1), kept = await probe(URL2);
         assert.ok(refused(after1), `the stopped call's grant still answers: ${JSON.stringify(after1)}`);
         assert.ok(!refused(kept) && kept.data, `the other run's grant was dropped with the stopped call's: ${JSON.stringify(kept)}`);
-        w.stop("r2");
-        await until(() => !w.live("r2"), "the second turn ended");
+        w.stop(runIdOf("r2"));
+        await until(() => !w.live(runIdOf("r2")), "the second turn ended");
         const after2 = await probe(URL2);
         assert.ok(refused(after2), `the second stopped call's grant still answers: ${JSON.stringify(after2)}`);
     } finally { held1.open(); held2.open(); await w.end(); }

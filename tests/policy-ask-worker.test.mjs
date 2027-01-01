@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pa1");
 
 const T = { timeout: 30000 };
 const BUILDER = "https://builder.example/start";
@@ -282,7 +283,7 @@ async function pageRun({ ask, after }) {
     });
     if (ask) await addAsk(bg);
     const res = await bg.send({ type: "START_RUN", payload: {
-        runId: "pa1", task: "read it", systemPrompt: "S",
+        runId: PAGE_RUN, task: "read it", systemPrompt: "S",
         tools: [{ name: "fetch_url", requiresApproval: true, description: "", parameters: {}, capabilities: [] }],
         model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
     } }, page);

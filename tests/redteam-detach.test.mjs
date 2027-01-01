@@ -24,7 +24,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
+const { jsonResponse, loadBackground, loadPageWorld, runIdOf } = require("./helpers");
 const { IDBFactory } = await import("fake-indexeddb");
 
 const T = { timeout: 30000 };
@@ -107,7 +107,7 @@ function world({ script = [], holdAt = null } = {}) {
         return hash;
     };
     /** A run the PAGE started on tab 7 (surface "off"), as injected.ts does; the answer resolves when the run ends. */
-    const pageRun = (extra = {}, id = "pagerun1") => bg.send({ type: "START_RUN", payload: {
+    const pageRun = (extra = {}, id = runIdOf("pagerun1")) => bg.send({ type: "START_RUN", payload: {
         runId: id, task: "do it", systemPrompt: "sys", tools: [], model: "m", think: null, maxSteps: 4,
         autoApprovePython: false, autoApproveReadonly: false, surface: "off",
         rebuild: { toolNames: [], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true },
@@ -195,10 +195,10 @@ test("a run a page started is never detached from its tab's extension surface, a
     const tools = [{ name: "findByText", description: "find", parameters: { type: "object", properties: { text: { type: "string" } } }, requiresApproval: false, capabilities: [] }];
     const w = world({ script: [{ name: "findByText", args: { text: "x" } }], holdAt: 0 });
     const sent = w.pageRun({ tools, rebuild: { toolNames: ["findByText"], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } });
-    assert.ok(await until(() => w.state().inboxes.includes("pagerun1") || w.state().controllers.includes("pagerun1")), "the page's run is live");
-    const r = plain(await w.detach("pagerun1", extOn(7)));
+    assert.ok(await until(() => w.state().inboxes.includes(runIdOf("pagerun1")) || w.state().controllers.includes(runIdOf("pagerun1"))), "the page's run is live");
+    const r = plain(await w.detach(runIdOf("pagerun1"), extOn(7)));
     assert.ok(r?.error, `the extension surface detached a page's run: ${JSON.stringify(r)}`);
-    assert.equal(w.noTab("pagerun1"), false, "the page's run was marked with no tab");
+    assert.equal(w.noTab(runIdOf("pagerun1")), false, "the page's run was marked with no tab");
     w.gates.splice(0).forEach((g) => g());
     const done = plain(await sent);
     assert.equal(done?.data?.summary, "done", `the page's run did not finish as before: ${JSON.stringify(done)}`);

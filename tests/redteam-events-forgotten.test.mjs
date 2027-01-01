@@ -37,7 +37,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { eventSession, WORKER_ONLY_KINDS } = await import("../src/event-admission.ts");
 
 const T = { timeout: 30000 };
@@ -200,7 +200,7 @@ test("a worker session the archive took on eviction is absent from the page's ml
 test("a worker-built run the restarted worker dropped (unlisted restart) is absent from the page's ml.__events() dump", T, async () => {
     // A fresh browser session (browser-storage empty): a stored mid-run snapshot is held with no tab and marked restarted;
     // no saved session row lists it, so the new worker's start drops it.
-    const runId = "0ld00001";
+    const runId = runIdOf("0ld00001");
     const snap = { p: { runId, builtBy: "worker", task: "probe", model: "m", maxSteps: 4 }, tabId: 7, messages: [{ role: "user", content: `probe ${MARK}` }], version: "9.9.9", ts: Date.now() };
     const { IDBFactory } = require("fake-indexeddb");
     const w = await world({ local: { [`ml_bgrun_${runId}`]: snap }, session: {}, indexedDB: new IDBFactory() });
@@ -421,18 +421,18 @@ test("(forged origin) a page-written event that claims another origin is read ba
 test("(tab replace) after a tab replace, a different tab — including one that reuses the old tab id — reads nothing of the run", T, async () => {
     const w = await world({ local: { ml_site_agents: { [ORIGIN]: "always", [ORIGIN_B]: "always" } } });
     const res = await w.bg.send({ type: "START_RUN", payload: {
-        runId: "run00001", task: "look it up", systemPrompt: "sys", tools: [], model: "m", think: null,
+        runId: runIdOf("run00001"), task: "look it up", systemPrompt: "sys", tools: [], model: "m", think: null,
         maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
     } }, page());
     assert.ok(res?.data, `the page's run starts: ${JSON.stringify(res).slice(0, 200)}`);
-    assert.ok(await until(() => w.rows().get("run00001")?.status === "done"), "the page's run settles");
+    assert.ok(await until(() => w.rows().get(runIdOf("run00001"))?.status === "done"), "the page's run settles");
     w.bg.replaceTab(7, 9);
     await flush(8);
     assert.ok(JSON.stringify(await ringOf(w, 9)).includes(MARK), "fixture: the tab's ring moved to the new tab id");
     // A different tab at the same approved origin.
     const g8 = await ownThenDump(w, page({ tab: 8, documentId: "doc-8" }), { task: "TAB 8 OWN", hash: "page8001" });
-    assert.ok(!sessionEvents(g8, "run00001").length && !JSON.stringify(g8.data.debug).includes(MARK), "a different tab reads the run's events");
+    assert.ok(!sessionEvents(g8, runIdOf("run00001")).length && !JSON.stringify(g8.data.debug).includes(MARK), "a different tab reads the run's events");
     // A new page on the old tab id, reused.
     const g7 = await ownThenDump(w, page({ tab: 7, documentId: "doc-7new" }), { task: "TAB 7 OWN", hash: "page7001" });
-    assert.ok(!sessionEvents(g7, "run00001").length && !JSON.stringify(g7.data.debug).includes(MARK), "a tab reusing the old tab id reads the run's events");
+    assert.ok(!sessionEvents(g7, runIdOf("run00001")).length && !JSON.stringify(g7.data.debug).includes(MARK), "a tab reusing the old tab id reads the run's events");
 });

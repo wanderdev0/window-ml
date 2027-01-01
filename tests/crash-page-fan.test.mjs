@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { CRASH_SUMMARY, SITE_URL, OTHER_URL, until } from "./crash-run-harness.mjs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 const T = { timeout: 30_000 };
 const GONE = "A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received";
@@ -91,32 +91,32 @@ const idle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) =>
 
 test("a devtools run a page started whose tab crashes under its tool call gets exactly one agent-result on the panel, with the crash summary, and its index row is not running", T, async () => {
     const r = setup({ script: [[find]], onTool: (t, n, ctl) => { ctl.crash(t); throw new Error(GONE); } });
-    const p = panel(r.bg, 7, "pr1"), row = sessions(r.bg);
-    const res = await startPage(r, "pr1", 7, "devtools");
-    assert.ok(await until(settled(r.bg, "pr1")), "the turn ends");
+    const p = panel(r.bg, 7, runIdOf("pr1")), row = sessions(r.bg);
+    const res = await startPage(r, runIdOf("pr1"), 7, "devtools");
+    assert.ok(await until(settled(r.bg, runIdOf("pr1"))), "the turn ends");
     assert.ok(JSON.stringify(res).includes(CRASH_SUMMARY), "the turn ends as a crash");
     await idle();
     assert.equal(p.results().length, 1);
     assert.equal(p.results()[0].summary, CRASH_SUMMARY);
-    assert.ok(await until(() => row("pr1") && row("pr1").status !== "running"), "the row leaves running");
+    assert.ok(await until(() => row(runIdOf("pr1")) && row(runIdOf("pr1")).status !== "running"), "the row leaves running");
 });
 
 test("a devtools run whose page call does not crash is fanned no agent-result by the worker", T, async () => {
     const r = setup({ script: [[find]] });
-    const p = panel(r.bg, 7, "pr2");
-    await startPage(r, "pr2", 7, "devtools");
-    assert.ok(await until(settled(r.bg, "pr2")), "the turn ends");
+    const p = panel(r.bg, 7, runIdOf("pr2"));
+    await startPage(r, runIdOf("pr2"), 7, "devtools");
+    assert.ok(await until(settled(r.bg, runIdOf("pr2"))), "the turn ends");
     await idle();
     assert.equal(p.results().length, 0, "the page-side caller emits it, which this harness does not play");
 });
 
 test("an overlay run whose tab crashes gets exactly one agent-result in the messages to its tab", T, async () => {
     const r = setup({ script: [[find]], onTool: (t, n, ctl) => { ctl.crash(t); throw new Error(GONE); } });
-    const res = await startPage(r, "pr3", 7, "overlay");
-    assert.ok(await until(settled(r.bg, "pr3")), "the turn ends");
+    const res = await startPage(r, runIdOf("pr3"), 7, "overlay");
+    assert.ok(await until(settled(r.bg, runIdOf("pr3"))), "the turn ends");
     assert.ok(JSON.stringify(res).includes(CRASH_SUMMARY), "the turn ends as a crash");
     await idle();
-    const got = pageResults(r.bg, 7, "pr3");
+    const got = pageResults(r.bg, 7, runIdOf("pr3"));
     assert.equal(got.length, 1);
     assert.equal(got[0].summary, CRASH_SUMMARY);
 });
@@ -125,9 +125,9 @@ test("an overlay run whose tab crashes gets exactly one agent-result in the mess
 
 test("a tab that read unloaded at the send but reads complete again at the turn's end still gets the worker's one agent-result: no liveness probe decides it", T, async () => {
     const r = setup({ script: [[find]], onTool: (t, n, ctl) => { ctl.crash(t); ctl.flipAfter(t, 1); throw new Error(GONE); } });
-    const p = panel(r.bg, 7, "pr4");
-    const res = await startPage(r, "pr4", 7, "devtools");
-    assert.ok(await until(settled(r.bg, "pr4")), "the turn ends");
+    const p = panel(r.bg, 7, runIdOf("pr4"));
+    const res = await startPage(r, runIdOf("pr4"), 7, "devtools");
+    assert.ok(await until(settled(r.bg, runIdOf("pr4"))), "the turn ends");
     assert.ok(JSON.stringify(res).includes(CRASH_SUMMARY), "the turn still ends as a crash");
     await idle();
     // A caller alive after all sends its own copy too; each surface admits one of the two (result-key.ts).
@@ -147,13 +147,13 @@ test("a tab replaced during the turn and then crashed under its next call gets e
             ctl.crash(t); throw new Error(GONE);
         },
     });
-    const p9 = panel(r.bg, 9, "pr5");
-    const res = startPage(r, "pr5", 7, "devtools");
+    const p9 = panel(r.bg, 9, runIdOf("pr5"));
+    const res = startPage(r, runIdOf("pr5"), 7, "devtools");
     assert.ok(await until(() => !first), "the first page call is out");
     r.bg.replaceTab(7, 9);
     release();
     const answer = await res;
-    assert.ok(await until(settled(r.bg, "pr5")), "the turn ends");
+    assert.ok(await until(settled(r.bg, runIdOf("pr5"))), "the turn ends");
     assert.ok(JSON.stringify(answer).includes(CRASH_SUMMARY), "the turn ends as a crash");
     await idle();
     assert.equal(p9.results().length, 1);
@@ -169,14 +169,14 @@ test("a crash of one tab's run fans nothing to another tab's run: tab 8's panel 
             ctl.crash(t); throw new Error(GONE);
         },
     });
-    const p7 = panel(r.bg, 7, "pr6a"), p8 = panel(r.bg, 8, "pr6b");
-    const a = startPage(r, "pr6a", 7, "devtools");
+    const p7 = panel(r.bg, 7, runIdOf("pr6a")), p8 = panel(r.bg, 8, runIdOf("pr6b"));
+    const a = startPage(r, runIdOf("pr6a"), 7, "devtools");
     await a;
-    assert.ok(await until(settled(r.bg, "pr6a")), "tab 7's turn ends");
-    const b = startPage(r, "pr6b", 8, "devtools");
+    assert.ok(await until(settled(r.bg, runIdOf("pr6a"))), "tab 7's turn ends");
+    const b = startPage(r, runIdOf("pr6b"), 8, "devtools");
     held8();
     await b;
-    assert.ok(await until(settled(r.bg, "pr6b")), "tab 8's turn ends");
+    assert.ok(await until(settled(r.bg, runIdOf("pr6b"))), "tab 8's turn ends");
     await idle();
     assert.equal(p7.results().length, 1);
     assert.equal(p8.results().length, 0);
@@ -186,9 +186,9 @@ test("a crash of one tab's run fans nothing to another tab's run: tab 8's panel 
 
 test("a tab closed when the send fails does not end the turn as a crash: the run takes the navigation path and the worker fans its ordinary result (today's behaviour)", T, async () => {
     const r = setup({ script: [[find]], onTool: (t, n, ctl) => { ctl.gone(t); throw new Error(GONE); } });
-    const p = panel(r.bg, 7, "pr7");
-    const res = await startPage(r, "pr7", 7, "devtools");
-    assert.ok(await until(settled(r.bg, "pr7")), "the turn ends");
+    const p = panel(r.bg, 7, runIdOf("pr7"));
+    const res = await startPage(r, runIdOf("pr7"), 7, "devtools");
+    assert.ok(await until(settled(r.bg, runIdOf("pr7"))), "the turn ends");
     assert.ok(!JSON.stringify(res).includes(CRASH_SUMMARY), "not a crash");
     await idle();
     assert.deepEqual(p.results().map((e) => e.summary), ["done"]);
@@ -206,13 +206,13 @@ test("a page run handed to the worker by a navigation onto a site that may not u
             ctl.crash(t); throw new Error(GONE);
         },
     });
-    const p = panel(r.bg, 7, "pr8");
-    const res = startPage(r, "pr8", 7, "devtools");
+    const p = panel(r.bg, 7, runIdOf("pr8"));
+    const res = startPage(r, runIdOf("pr8"), 7, "devtools");
     assert.ok(await until(() => !first), "the first page call is out");
     r.bg.commit(7, { documentId: "doc-7b", url: "https://elsewhere.example/landing" });
     release();
     const answer = await res;
-    assert.ok(await until(settled(r.bg, "pr8")), "the turn ends");
+    assert.ok(await until(settled(r.bg, runIdOf("pr8"))), "the turn ends");
     assert.match(JSON.stringify(answer), /handed to the extension/, "the page that lost the run is told so");
     await idle();
     const got = p.results();
@@ -225,11 +225,11 @@ test("a page run handed to the worker by a navigation onto a site that may not u
 
 test("an overlay run whose tab reads complete again after the crash (a reload) still gets exactly one agent-result in its tab's messages", T, async () => {
     const r = setup({ script: [[find]], onTool: (t, n, ctl) => { ctl.crash(t); ctl.flipAfter(t, 1); throw new Error(GONE); } });
-    const res = await startPage(r, "pr9", 7, "overlay");
-    assert.ok(await until(settled(r.bg, "pr9")), "the turn ends");
+    const res = await startPage(r, runIdOf("pr9"), 7, "overlay");
+    assert.ok(await until(settled(r.bg, runIdOf("pr9"))), "the turn ends");
     assert.ok(JSON.stringify(res).includes(CRASH_SUMMARY), "the turn still ends as a crash");
     await idle();
-    const got = pageResults(r.bg, 7, "pr9");
+    const got = pageResults(r.bg, 7, runIdOf("pr9"));
     assert.equal(got.length, 1);
     assert.equal(got[0].summary, CRASH_SUMMARY);
 });
@@ -247,9 +247,9 @@ test("a turn that throws after a latched crash, with the server address in its e
         if (armed && msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-result") { armed = false; throw new Error(`fetch to ${SERVER} failed`); }
         return send(tab, msg, opts);
     };
-    const p = panel(r.bg, 7, "pr-throw");
-    const res = await startPage(r, "pr-throw", 7, "devtools");
-    assert.ok(await until(settled(r.bg, "pr-throw")), "the turn ends");
+    const p = panel(r.bg, 7, runIdOf("pr-throw"));
+    const res = await startPage(r, runIdOf("pr-throw"), 7, "devtools");
+    assert.ok(await until(settled(r.bg, runIdOf("pr-throw"))), "the turn ends");
     assert.equal(armed, false, "the double fired");
     assert.ok(res.error, "the turn failed");
     await idle();
@@ -261,9 +261,9 @@ test("a turn that throws after a latched crash, with the server address in its e
     const { onDebug } = await import("../src/sidebar/debug-reducer.ts");
     const { sessionMap } = await import("../src/sidebar/store.ts");
     sessionMap.clear();
-    const own = { kind: "agent-result", id: "pr-throw", ts: failed[0].ts + 5, save: false, session: { hash: "pr-throw", turn: 0 }, summary: "", steps: 0, hitCap: false, error: res.error };
-    onDebug({ kind: "agent", id: "pr-throw", ts: 1, save: false, session: { hash: "pr-throw", turn: 0 }, task: "probe", model: "m", maxSteps: 4, config: null });
+    const own = { kind: "agent-result", id: runIdOf("pr-throw"), ts: failed[0].ts + 5, save: false, session: { hash: runIdOf("pr-throw"), turn: 0 }, summary: "", steps: 0, hitCap: false, error: res.error };
+    onDebug({ kind: "agent", id: runIdOf("pr-throw"), ts: 1, save: false, session: { hash: runIdOf("pr-throw"), turn: 0 }, task: "probe", model: "m", maxSteps: 4, config: null });
     onDebug(failed[0]);
     onDebug(own);
-    assert.equal(sessionMap.get("pr-throw")?.answers?.length, 1, "one of the two copies is shown");
+    assert.equal(sessionMap.get(runIdOf("pr-throw"))?.answers?.length, 1, "one of the two copies is shown");
 });

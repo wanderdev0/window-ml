@@ -4,10 +4,11 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { PRIVACY_REFUSAL } from "../src/sw/sw-privacy.ts";
 
-const { digestHold, jsonResponse, loadBackground, pageKey } = createRequire(import.meta.url)("./helpers");
+const { digestHold, jsonResponse, loadBackground, pageKey, runIdOf } = createRequire(import.meta.url)("./helpers");
+const INTRUDER = runIdOf("intruder");
 
 const T = { timeout: 20000 };
-const ORIGIN = "https://site.example", SITE = `${ORIGIN}/page`, OTHER = `${ORIGIN}/other`, OWN = "page0001", PARENT = "page0002", KEY = pageKey(ORIGIN, OWN);
+const ORIGIN = "https://site.example", SITE = `${ORIGIN}/page`, OTHER = `${ORIGIN}/other`, OWN = runIdOf("page0001"), PARENT = runIdOf("page0002"), KEY = pageKey(ORIGIN, OWN);
 const coverOf = (tab) => ({ all: false, tabs: [tab], urls: {}, pending: [] });
 const page = { tab: { id: 7, url: SITE, title: "Site title" }, url: SITE, origin: ORIGIN, frameId: 0 };
 const start = (hash, session = {}) => ({ kind: "agent", id: hash, ts: 1, save: false, session: { hash, turn: 0, ...session }, task: "the page's own", model: "m", maxSteps: 5, config: null });
@@ -192,7 +193,7 @@ test("a run's first turn, its tab covered at any step before the start, gives th
     assert.ok(covered, "no run started under the cover");
 });
 
-for (const [type, payload, gesture] of [["START_RUN", { ...startRun().payload, runId: "intruder" }], ["REQUEST_ACCESS", { level: "self-approve" }, true]]) {
+for (const [type, payload, gesture] of [["START_RUN", { ...startRun().payload, runId: INTRUDER }], ["REQUEST_ACCESS", { level: "self-approve" }, true]]) {
     test(`${type}: a note about a covered tab names no site`, T, async () => {
         // guards: src/sw/sw-start-approval.ts recordNotStarted
         // One site a step: the note is said once a minute for each.
