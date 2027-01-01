@@ -6,12 +6,10 @@
 // address carries `?long=<n>`; the measurement spec (tests/e2e/chat-scroll.spec.mjs) drives them the same way.
 import type { MlDebugEvent } from "../contract/contract-debug";
 import type { SessionSummary } from "../session/session-host";
+import { FARES_PLOT } from "./fake-png";
 
 /** The keys the long sessions live under, for specs that open one by name. */
 export const LONG = { chat: "laptop:10a9c4a7", agent: "laptop:10a9a9e1" } as const;
-
-const PLOT = "data:image/svg+xml;utf8," + encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="220" viewBox="0 0 420 220"><rect width="420" height="220" fill="#ffffff"/><rect x="60" y="80" width="56" height="100" fill="#60a5fa"/><rect x="160" y="50" width="56" height="130" fill="#818cf8"/><rect x="260" y="110" width="56" height="70" fill="#f472b6"/></svg>`);
 
 const ANSWERS = [
     "Short answer: yes. The longer one depends on the context length you actually use.",
@@ -55,7 +53,7 @@ export function longAgent(n: number, now = Date.now(), gapMs = 30_000): { summar
         const code = `import pandas as pd\ndf = pd.DataFrame({'a': [${i}, ${i + 1}, ${i + 2}], 'b': ['x', 'y', 'z']})\nreturn df`;
         const common = { ...base(ts, i), kind: "agent-step", step: i, seq: i, toolMs: 20 + (i % 90), ...(i % 5 === 0 ? { thought: `Step ${i}: check the next block before moving on.` } : {}) };
         if (i % 7 === 0) {
-            events.push({ ...common, tool: "python_exec", approval: "sandbox", arguments: { code }, result: "<figure>", renderIn: { type: "python-in", mode: "script", code }, renderOut: { type: "python-out", image: PLOT } } as MlDebugEvent);
+            events.push({ ...common, tool: "python_exec", approval: "sandbox", arguments: { code }, result: "<figure>", renderIn: { type: "python-in", mode: "script", code }, renderOut: { type: "python-out", image: FARES_PLOT } } as MlDebugEvent);
         } else if (i % 3 === 0) {
             events.push({ ...common, tool: "python_exec", approval: "sandbox", arguments: { code }, result: "table", renderIn: { type: "python-in", mode: "script", code }, renderOut: { type: "python-out", df: { columns: ["a", "b"], rows: [[i, "x"], [i + 1, "y"], [i + 2, "z"]] } } } as MlDebugEvent);
         } else {
