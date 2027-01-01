@@ -318,6 +318,8 @@ test("a search converts its argument as data: a String object is its text, and a
             assert.deepEqual(ran, [], e);
         }
     }
+    const at = new RegExp("a"); at.lastIndex = page([]);
+    await assert.rejects(handedTo("return o.test('a')", at), (x) => x.message === "test was given a regex whose lastIndex is an object, which would run its own toString or valueOf");
 });
 
 test("a replacer's answer that is a String object is its text", async () => {

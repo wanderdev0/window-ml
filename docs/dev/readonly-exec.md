@@ -1161,8 +1161,8 @@ row). Open: DOM query cost on the page realm (Known gaps).
 
 **5. Reads that run page code, or make the browser fetch.** On the page realm, yes for a read: a getter, a `Proxy` trap, `toJSON` in `JSON.stringify` (a `toJSON` is also something a SCRIPT
 can write, in either realm, on an object or array it built: the expansion walk refuses an array or a plain object
-carrying one, whoever wrote it, since what it returns would be serialised unwalked), `Symbol.iterator` in a spread or
-`for…of` over a page iterable, and a redefined prototype method, which is every built-in call. Accepted, as above: it is the page's
+carrying one, whoever wrote it, since what it returns would be serialised unwalked), `Symbol.iterator` in a spread, `for…of`, destructuring, `Promise.all` or
+`Promise.allSettled` over a page iterable, and a redefined prototype method, which is every built-in call. Accepted, as above: it is the page's
 world and the page leg holds nothing of the run's. A conversion is not among them: what a host call or an operator would
 convert is judged first, so a page object's `valueOf`, `toString` and `Symbol.toPrimitive` do not run (`converts`, below). The same judging covers a String or Number object written as JSON, each field of an options object, and a String object that is walked. A method the script calls by name on a page's value
 (`o.toString()`, `o.join(',')`) is a call, not a conversion, and is the page's if the page redefined it. So is what a search calls on a page's regex: its `exec`, its `Symbol.match` and the like.
