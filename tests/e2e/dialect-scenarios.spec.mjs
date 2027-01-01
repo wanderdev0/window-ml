@@ -75,8 +75,8 @@ const SCENARIOS = [
     js("js-pointer", false, "const prev = @tool:exec;\nreturn String(prev).length;", "ran", { setup: [{ tool: "exec", args: { js: "return [1, 2, 3].map(x => x * x);" } }] }),
 
     // --- exec, one construct each, so a row above that asks can be laid to a cause ---
-    // Asks: a `function` declaration (a `const` arrow runs).
-    js("js-function-decl", false, "function double(x) { return x * 2; }\nreturn [1, 2].map(double);", "asked"),
+    // A `function` declaration, and the same as a `const` arrow.
+    js("js-function-decl", false, "function double(x) { return x * 2; }\nreturn [1, 2].map(double);", "ran"),
     js("js-arrow-const", false, "const double = (x) => x * 2;\nreturn [1, 2].map(double);"),
     // Asks: two declarators in one `const`.
     js("js-two-declarators", false, "const a = 1, b = 2;\nreturn a + b;", "asked"),
