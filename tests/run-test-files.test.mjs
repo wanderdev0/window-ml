@@ -104,25 +104,48 @@ test("SIGTERM and SIGINT end the test files still running, and the run fails", {
     }
 });
 
-test("a file still running after --open-after is named once on stderr with the test it is in, and a file that has ended is not", (t) => {
-    const s = sample(t), run = (ms, names) => s.go([RUNNER, "--jobs=2", `--open-after=${ms}`], names).err.split("\n").filter((l) => l.startsWith("still running"));
-    fs.writeFileSync(s.paths(["slow"])[0], 'import test from "node:test"; test("done", () => {}); test("outer", async (t) => { await t.test("first", () => {}); await t.test("second", () => new Promise((r) => setTimeout(r, 3000))); });');
-    const said = run(1500, ["a", "slow"]);
+/** The lines on stderr that name a running file. */
+const named = (err) => err.split("\n").filter((l) => l.startsWith("still running"));
+
+test("a file still running after --open-after is named on stderr, once; before that time nothing is said", (t) => {
+    const s = sample(t), [slow] = s.paths(["slow"]);
+    fs.writeFileSync(slow, 'import test from "node:test"; test("waits", () => new Promise((r) => setTimeout(r, 1500)));');
+    const said = named(s.go([RUNNER, "--jobs=1", "--open-after=500"], ["slow"]).err);
     assert.equal(said.length, 1, said.join("\n"));
-    assert.match(said[0], /^still running after \d+ s: \S*slow\.test\.mjs, in "second"$/);
-    assert.deepEqual(run(60_000, ["a", "slow"]), [], "nothing is said before the time");
+    assert.match(said[0], /^still running after \d+ s: \S*slow\.test\.mjs, /);
+    assert.deepEqual(named(s.go([RUNNER, "--jobs=1", "--open-after=60000"], ["a", "slow"]).err), []);
 });
 
-test("at a signal every file still running is named with the test it is in", { timeout: 60_000 }, async (t) => {
-    const s = sample(t), child = spawn(process.execPath, [RUNNER, "--jobs=1", ...s.paths(["a", "hangs"])], { env: s.env, stdio: ["ignore", "ignore", "pipe"] });
-    let err = "", pid = 0;
-    child.stderr.on("data", (d) => { err += d; });
-    const ended = new Promise((r) => child.on("close", r));
-    t.after(() => { child.kill("SIGKILL"); if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* it has ended */ } });
-    while (!(pid = Number(/^pid (\d+)$/m.exec(s.started().join("\n"))?.[1] ?? 0))) { t.signal.throwIfAborted(); await new Promise((r) => setTimeout(r, 20)); }
-    child.kill("SIGTERM");
-    await ended;
-    assert.deepEqual(err.split("\n").filter((l) => l.startsWith("still running")).map((l) => l.replace(/^.* s: \S*?(\w+)\.test\.mjs, in .*$/, "$1")), ["hangs"]);
+test("at a signal each running file is named with the last test it reported open, and a file that has ended is not", { timeout: 60_000 }, async (t) => {
+    // Each sample prints "here" once it is where it stays, after the events of its tests so far have been sent.
+    const here = 'await new Promise((r) => setTimeout(r, 100)); console.log("here");', stay = "await new Promise(() => setInterval(() => {}, 1000));";
+    const bodies = {
+        "a test of the file": [`test("ended", () => {}); test("stays", async () => { ${here} ${stay} });`, /, last test reported open: "stays"$/],
+        "a subtest": [`test("outer", async (t) => { await t.test("inner", async () => { ${here} ${stay} }); });`, /, last test reported open: "inner"$/],
+        "a test whose subtest has ended": [`test("outer", async (t) => { await t.test("inner", () => {}); ${here} ${stay} });`, /, last test reported open: "outer"$/],
+        "no test": [`${here} ${stay}`, /, no open test reported$/],
+        // Its own start never arrives, so it must not be named, and the line must not claim that another one runs.
+        "a test that never yields": [`test("before", async () => { ${here} }); test("loops", () => { for (;;); });`, /, (last test reported open: "before"|no open test reported)$/],
+    };
+    for (const [what, [body, line]] of Object.entries(bodies)) {
+        t.signal.throwIfAborted();
+        const s = sample(t), [file] = s.paths(["stays"]);
+        fs.writeFileSync(file, `import test from "node:test"; import fs from "node:fs"; fs.writeFileSync(process.env.ORDER_LOG, \`pid ${"$"}{process.pid}\`); ${body}`);
+        const child = spawn(process.execPath, [RUNNER, "--jobs=1", ...s.paths(["a"]), file], { env: s.env, stdio: ["ignore", "pipe", "pipe"] });
+        let out = "", err = "", pid = 0;
+        child.stdout.on("data", (d) => { out += d; });
+        child.stderr.on("data", (d) => { err += d; });
+        const ended = new Promise((r) => child.on("close", r));
+        t.after(() => { child.kill("SIGKILL"); if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* it has ended */ } });
+        while (!out.includes("here")) { t.signal.throwIfAborted(); await new Promise((r) => setTimeout(r, 20)); }
+        pid = Number(/^pid (\d+)$/m.exec(s.started().join("\n"))?.[1] ?? 0);
+        child.kill("SIGTERM");
+        await ended;
+        const said = named(err);
+        assert.equal(said.length, 1, `${what}: ${err}`);
+        assert.match(said[0], /^still running after \d+ s: \S*stays\.test\.mjs, /, what);
+        assert.match(said[0], line, what);
+    }
 });
 
 test("the documented process search finds a running suite, a typed node --test and an older clone's suite, and not itself", () => {

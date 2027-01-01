@@ -8,7 +8,9 @@
 // every test file still running. The `--import` flags of this process reach each file's process.
 //
 // The spec reporter prints a file's tests only once they have ended, so a run that hangs or is cut names nothing. A file still
-// running after `--open-after` (10 min) is named once on stderr with the test it is in, and so is every one at a signal.
+// running after `--open-after` (10 min) is named once on stderr with the last test it reported open, and so is every one at a
+// signal. That is what this process has heard, which can be less than what runs: a test that never yields keeps its own start
+// from being sent, and a test declared in another module than the file is not reported.
 
 import { createWriteStream } from "node:fs";
 import path from "node:path";
@@ -24,10 +26,10 @@ if (!files.length || !Number.isInteger(concurrency) || concurrency < 1) {
     process.exit(2);
 }
 const stop = new AbortController();
-/** The files running now: when each started, and its tests that have started and not ended, innermost last. */
+/** The files running now: when each started, and its tests reported started and not ended, innermost last. */
 const open = new Map();
-/** Name a running file on stderr, with the test it is in. */
-const name = (file, { since, tests }) => console.error(`still running after ${Math.round((Date.now() - since) / 1000)} s: ${path.relative(process.cwd(), file)}, ${tests.length ? `in "${tests.at(-1).name}"` : "in no test"}`);
+/** Name a running file on stderr, with the last test it reported open. */
+const name = (file, { since, tests }) => console.error(`still running after ${Math.round((Date.now() - since) / 1000)} s: ${path.relative(process.cwd(), file)}, ${tests.length ? `last test reported open: "${tests.at(-1).name}"` : "no open test reported"}`);
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { process.exitCode = 1; for (const [file, at] of open) name(file, at); stop.abort(); });
 
 const events = run({ files, concurrency, signal: stop.signal });
