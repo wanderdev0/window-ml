@@ -197,9 +197,9 @@ forever, and a later front end (a byte-reading command, a backup reader, a host 
   Python worker has the extension's origin but cannot open the database that holds the key: `indexedDB` is removed from it
   before any cell runs (`src/python/lockdown.ts`; the browser row is "a READONLY cell reads NONE of the net/IO names, and
   the same probe finds every one in a FULL worker (route 1)", `tests/e2e/redteam-hard-python-realm.spec.mjs`). A worker
-  started without that lockdown could open it; no product code starts one (`tests/python-hardened-senders.test.mjs`): a
-  message that leaves `hardened` out gets the locked worker. Who may ask the offscreen document to start a worker at all is
-  `docs/dev/site-access.md`, "What the content script sends outside the gate".
+  started without that lockdown could open it; no product code starts one, and a message that leaves `hardened` out gets
+  the locked worker (both in `tests/python-hardened-senders.test.mjs`). Who may ask the offscreen document to start a
+  worker at all is `docs/dev/site-access.md`, "What the content script sends outside the gate".
 - **A key that is missing or is not this key.** A stored key that is extractable, or has another algorithm or other usages,
   counts as lost. With no key every image fails its MAC and is deleted, and a new key is made for the next one. The key and
   the age marks are in one database, so losing the database deletes every image: safe.
@@ -261,6 +261,16 @@ Each is a test or a row a builder writes.
      then name a library that was refused, never a name or a hash of the cell's choosing. A replay loads it under the same
      check, and the image carries the outside mark. A recorded library that is refused when replayed refuses the restore:
      it is never skipped, and the image is never restored without it.
+   - **A library's names** (decided 2027-01-01; built in slice 2). A library's entry also holds the names a cell may read
+     from it, taken from our own message and never from the interpreter's answer. The entry holds the names given at the
+     load that took effect, the first of that module in the worker: a repeat at the same pin changes nothing in the
+     interpreter, so it changes nothing in the entry.
+   - **A replay takes a library from the person's store**, its source and its names, never from the image. The stored
+     library must have the entry's module, its sha256 and the same set of names. If it is gone or differs in any of them,
+     the restore is refused before a byte is written, reason `loads`, and the image is deleted: a restore never brings back
+     an import the person has withdrawn. A library approved since the image does not refuse it; the next inside cell loads
+     it. The cost: removing a library, or approving it with other names, loses the saved names of each run that had loaded
+     it. What the person reads of the refusal names the module, not its names.
    - **A compiled wheel** is one entry. Its libraries are loaded when they are first imported, and that moment is not in the
      list (Open point 16).
    - **A load of unknown outcome** (it threw, or its answer could not be read) leaves no entry and sets a mark on the
@@ -630,6 +640,11 @@ Beside the rows named in Conditions 1 and 18 and in the slices table. Each is a 
   Each is on the first cell after the restore and not on the second.
 - **The load list.** No image is taken of a full worker. A worker whose record carries the mark of an unknown outcome takes
   none. A recorded library that is refused when replayed refuses the restore.
+- **A library's names.** A row each, the image made with a library and the store then changed: the library removed; the
+  same source with fewer names; the same source with more; the same module at another pin: each refused, reason `loads`,
+  and the image deleted. Another library approved since: restores. A second load at the same pin with other names, fewer
+  and more, leaves the entry as it was, and the restore against the changed store is refused. A cell that falsifies the
+  interpreter's answer changes no name in the entry.
 - **The lifetimes list.** Setting on, off, and on with 0 idle minutes; the figure follows `pythonIdleMinutes`;
   `LIFETIMES_RE` matches every form and a prompt stored by an older build; no run of two spaces in any form.
 
