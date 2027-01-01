@@ -1086,8 +1086,8 @@ user". Characters, counted from the strings.
 
 | The approval | Characters |
 | --- | --- |
-| carried other files than the card's, or files that do not check out | 137 |
-| came from where the files cannot be shown | 177 |
-| was of a package this run cannot install, or whose card could not be checked | 145 |
+| carried other files than the card's, or files that do not check out | 138 |
+| came from where the files cannot be shown | 188 |
+| was of a package this run cannot install, or whose card could not be checked | 147 |
 
 Not measured against a bench.

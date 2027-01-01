@@ -28,9 +28,9 @@ const LOCK_FILE = [path.join(ROOT, "pyodide-core/pyodide-lock.json"), path.join(
 const LOCK_TEXT = LOCK_FILE ? fs.readFileSync(LOCK_FILE, "utf8") : "";
 const SKIP = LOCK_FILE ? false : "neither pyodide-core/pyodide-lock.json nor dist/pyodide/pyodide-lock.json exists";
 // What the model reads when an approval does not stand, whole: no "Denied by", no line about retrying.
-const DIFFER = "Refused by the extension after the person answered: what they approved was not what would be installed. Nothing was installed. Ask again.";
-const ABSENT = "Refused by the extension after the person answered: they answered where the package's files cannot be shown. Nothing was installed. The person has to answer this in the browser.";
-const CANNOT = "Refused by the extension after the person answered: this package cannot be installed in this run. Nothing was installed. Do not ask again for it.";
+const DIFFER = "Refused by the extension after the call was approved: what was approved was not what would be installed. Nothing was installed. Ask again.";
+const ABSENT = "Refused by the extension after the call was approved: the approval came from where the package's files cannot be shown. Nothing was installed. The person has to answer this in the browser.";
+const CANNOT = "Refused by the extension after the call was approved: this package cannot be installed in this run. Nothing was installed. Do not ask again for it.";
 
 // The built worker reads OFFER_PYTHON_INSTALL = true; `offer` sets it per test.
 const realRead = fs.readFileSync;
@@ -73,7 +73,7 @@ const call = (args, name = "python_install") => ({ name, args });
  * A worker-built run on tab 7 whose model makes `calls` in turn. `answer(card, send, bg)` is the person: it gets the
  * emitted step (its renderIn) and a `send(decision, files)` that posts SET_APPROVAL, and `bg` to act as the run's other surfaces do (Stop); it defaults to denying.
  */
-async function installRun(calls, { answer = (_ev, send) => send(false), offered = true, index = new Map(), files = new Map(), onPyInstallTest, settled, lockText = LOCK_TEXT } = {}) {
+async function installRun(calls, { answer = (_ev, send) => send(false), offered = true, index = new Map(), files = new Map(), onPyInstallTest, settled, lockText = LOCK_TEXT, routing } = {}) {
     offer = offered;
     pypi = index;
     wheels = files;
@@ -110,7 +110,7 @@ async function installRun(calls, { answer = (_ev, send) => send(false), offered 
     });
     serveLock(bg, lockText);
     bg.commit?.(7, { documentId: "doc-1", url: SITE_URL });
-    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 20 });
+    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 20 }, routing && { approvalRouting: routing });
     // `settled`: a run that will not call the model again (Stop) is done when the row says so, not at the loop's cap.
     for (let i = 0; i < 4000 && n <= calls.length && !settled?.(); i++) await new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 60; i++) await new Promise((r) => setTimeout(r, 0));
@@ -193,6 +193,12 @@ function refusedWith(r, text) {
     assert.deepEqual(r.candidates, []);
     assert.deepEqual(r.installs, []);
 }
+
+test("an approval from the approvals channel, which carries no files, is refused with the same text", { ...T, skip: SHIPS }, async () => {
+    const r = await installRun([JEDI], { answer: (_c, _send, bg) => { for (const g of bg.context.__mlApprovals.list()) bg.context.__mlApprovals.resolve(g.key, true); }, routing: "both" });
+    refusedWith(r, ABSENT);
+    assert.deepEqual(r.mismatches.map((m) => m.reason), ["files-absent"]);
+});
 
 /** What `judgeAnswer` says of `files` against the card this run showed: the reason the worker logs for that answer. */
 const judgeOf = (r, files) => judgeAnswer({ request: r.cards[0].renderIn.request, card: r.cards[0].renderIn.verdict }, files);

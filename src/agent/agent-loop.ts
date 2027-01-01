@@ -1349,7 +1349,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                                 // Attribute the denial accurately: a human in a browser surface, or an external
                                 // approver (the __mlApprovals IPC channel — an orchestrator / policy driver).
                                 const who = d.source === "external" ? "an external approver" : d.source === "policy" ? "a policy the person set while the card was showing" : d.source === "worker" ? "the extension, before the person answered" : "the user";
-                                result = d.source === "mismatch" ? d.feedback ?? "Refused by the extension after the person answered. It did not run."
+                                result = d.source === "mismatch" ? d.feedback ?? "Refused by the extension after the call was approved. It did not run."
                                     : d.feedback ? `Denied by ${who}: ${d.feedback}\nDo not retry this exact call unchanged; address the feedback or try another approach.`
                                     : `Denied by ${who}. Do not retry this exact call; try another approach.`;
                                 // NB: runTool is NOT called — the security invariant.
