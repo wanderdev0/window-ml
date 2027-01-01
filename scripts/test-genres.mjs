@@ -799,6 +799,7 @@ const GENRES = {
         "python-sleep.test.mjs",
         "python-spend-queue.test.mjs",
         "python-table-charge.test.mjs",
+        "python-tzdata.test.mjs",
         "python-traceback-cut.test.mjs",
         "python-worker-bridges.test.mjs",
         "python.test.mjs",
@@ -854,7 +855,7 @@ const GENRES = {
         "tool-protocol.test.mjs",
     ] },
     stopped: { about: "a call whose turn was stopped: it does not start, writes nothing after its stop, and gives up what it was given", files: [
-        "late-subcall-spend.test.mjs", "subcall-overlap.test.mjs", "stopped-call-fetch.test.mjs", "stopped-call-local-tools.test.mjs", "stopped-call-mark.test.mjs", "stopped-call-survey.test.mjs", "stopped-call-names.test.mjs", "stopped-call-turn.test.mjs", "stopped-call-order.test.mjs", "stopped-call-runs.test.mjs", "stopped-call-sheet.test.mjs", "stopped-call-slots.test.mjs", "stopped-call-writes.test.mjs", "stopped-turn-routes.test.mjs",
+        "late-subcall-spend.test.mjs", "subcall-overlap.test.mjs", "stopped-call-card.test.mjs", "stopped-call-gates.test.mjs", "stopped-call-fetch.test.mjs", "stopped-call-local-tools.test.mjs", "stopped-call-mark.test.mjs", "stopped-call-survey.test.mjs", "stopped-call-names.test.mjs", "stopped-call-turn.test.mjs", "stopped-call-order.test.mjs", "stopped-call-runs.test.mjs", "stopped-call-sheet.test.mjs", "stopped-call-slots.test.mjs", "stopped-call-writes.test.mjs", "stopped-turn-routes.test.mjs",
         "redteam-stopped-call-state.test.mjs",
     ] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: [

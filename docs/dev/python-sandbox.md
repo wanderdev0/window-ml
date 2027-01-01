@@ -472,7 +472,8 @@ retries PY_RUN once if the offscreen doc was torn down (SW slept → "Receiving 
 exist"). The sandbox's third-party packages are a **single source of truth** in
 `python-env.ts` (`PY_PACKAGES`) — the offscreen `loadPackage`, the prelude imports, and the
 tool description's "in scope" list all derive from it, so adding a package (e.g. pandas) is
-one edit. When `python_exec` is in an `ml.agent` toolset, `PYTHON_CLAUSE` is appended to the
+one edit. `tzdata` is loaded at start and not named to the model: the sandbox has no system zone
+files, so a zone by name (`ZoneInfo("US/Pacific")`, pandas' `tz=`) reads it or fails. When `python_exec` is in an `ml.agent` toolset, `PYTHON_CLAUSE` is appended to the
 system prompt telling the model to **delegate** arithmetic/matrix/probability/precise
 computation to it (it predicts tokens, it doesn't calculate) instead of guessing; when
 `python_exec` is absent but `exec` is present, `EXEC_COMPUTE_CLAUSE` is the fallback
@@ -1087,8 +1088,8 @@ alone.
   `mode`: a cell outside the dialect asks, whatever it does.
 - **After a cell runs outside the dialect in a worker, no later cell there is tried inside** (the outside mark): each
   asks until the worker is replaced. A new message to a Python worker marks unless `WORKER_POSTS` says it runs no cell code.
-- **The lock is not what ships.** `pyodide-lock.json` names 354 packages; the extension ships the 25 of the start-up
-  set's closure (`pkg-shipped.gen.ts`). Anything that treats a lock entry as present on disk is wrong for the other 329.
+- **The lock is not what ships.** `pyodide-lock.json` names 354 packages; the extension ships the 26 of the start-up
+  set's closure (`pkg-shipped.gen.ts`). Anything that treats a lock entry as present on disk is wrong for the other 328.
 - **A Python callable a cell gave JavaScript is REVOKED at the cell's cancel, never destroyed** (`cell-gate.ts`): a
   destroyed proxy throws when a timer fires it, and the throw kills the worker. Revoke after the spend, never before.
 - **The wheels (`pyodide-wheels/`) are gitignored, and a missing set fails only at run time**, as

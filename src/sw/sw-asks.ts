@@ -354,7 +354,7 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
             try { moved = raiseTaskKept(runId, seq, ask, { id: taskId, arrivedAt: raisedAt }, facts, entry.facts, entry.why, entry.values, { id, raisedAt, out }); } catch { moved = null; }
             out.sync = false;
             if (!moved || out.failed) {
-                if (pendingApprovals.get(key) !== mine) pendingApprovals.set(key, mine);
+                if (!done && pendingApprovals.get(key) !== mine) pendingApprovals.set(key, mine);
                 return false;
             }
             done = true;
