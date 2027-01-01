@@ -104,6 +104,27 @@ test("SIGTERM and SIGINT end the test files still running, and the run fails", {
     }
 });
 
+test("a file still running after --open-after is named once on stderr with the test it is in, and a file that has ended is not", (t) => {
+    const s = sample(t), run = (ms, names) => s.go([RUNNER, "--jobs=2", `--open-after=${ms}`], names).err.split("\n").filter((l) => l.startsWith("still running"));
+    fs.writeFileSync(s.paths(["slow"])[0], 'import test from "node:test"; test("done", () => {}); test("outer", async (t) => { await t.test("first", () => {}); await t.test("second", () => new Promise((r) => setTimeout(r, 3000))); });');
+    const said = run(1500, ["a", "slow"]);
+    assert.equal(said.length, 1, said.join("\n"));
+    assert.match(said[0], /^still running after \d+ s: \S*slow\.test\.mjs, in "second"$/);
+    assert.deepEqual(run(60_000, ["a", "slow"]), [], "nothing is said before the time");
+});
+
+test("at a signal every file still running is named with the test it is in", { timeout: 60_000 }, async (t) => {
+    const s = sample(t), child = spawn(process.execPath, [RUNNER, "--jobs=1", ...s.paths(["a", "hangs"])], { env: s.env, stdio: ["ignore", "ignore", "pipe"] });
+    let err = "", pid = 0;
+    child.stderr.on("data", (d) => { err += d; });
+    const ended = new Promise((r) => child.on("close", r));
+    t.after(() => { child.kill("SIGKILL"); if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* it has ended */ } });
+    while (!(pid = Number(/^pid (\d+)$/m.exec(s.started().join("\n"))?.[1] ?? 0))) { t.signal.throwIfAborted(); await new Promise((r) => setTimeout(r, 20)); }
+    child.kill("SIGTERM");
+    await ended;
+    assert.deepEqual(err.split("\n").filter((l) => l.startsWith("still running")).map((l) => l.replace(/^.* s: \S*?(\w+)\.test\.mjs, in .*$/, "$1")), ["hangs"]);
+});
+
 test("the documented process search finds a running suite, a typed node --test and an older clone's suite, and not itself", () => {
     const root = path.resolve(path.dirname(RUNNER), ".."), texts = ["AGENTS.md", ".claude/skills/test-slot/SKILL.md", "docs/dev/working-in-the-repo.md"].map((f) => SEARCH.exec(fs.readFileSync(path.join(root, f), "utf8"))?.[1]);
     assert.equal(new Set(texts).size, 1, "the three texts agree");
