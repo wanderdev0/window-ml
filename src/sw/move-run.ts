@@ -18,7 +18,8 @@ import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { defineState } from "../state-registry";
 import { isNoTab, NO_TAB, NO_TAB_NAV_CLAUSE, noteUrl, offNoTab } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
-import { coveredNow, placementRefusal, shownUrl, storedUrlCheck, storedUrlShown } from "./sw-privacy";
+import { coveredNow, placementRefusal } from "./sw-privacy";
+import { shownUrl, warmRunCover } from "./run-covered";
 import { tabNow, topFrame } from "./top-frame";
 import { OTHER_SITE } from "../session/session-commands";
 
@@ -225,9 +226,9 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
         if (!opts.again) { queuedMoves.delete(runId); replaceMaking(runId); }
         return { moved: true };
     }
-    // The page it leaves, as the model may read it (gate 6): from a tab, that tab's cover; from no tab, privacy's answer
-    // for the stored URL, filled here with the tab read so no new await opens a window below.
-    const [tab, frame, , placed] = await Promise.all([tabNow(toTabId), topFrame(toTabId), isNoTab(from) ? storedUrlCheck(snap.p.pageUrl ?? "") : undefined, opts.documentId === undefined ? "here" : placedDocument(toTabId, opts.documentId, opts.site)]);
+    // The page it leaves, as the model may read it (gate 6): privacy's answer for the run, filled here with the tab read so
+    // no new await opens a window below.
+    const [tab, frame, , placed] = await Promise.all([tabNow(toTabId), topFrame(toTabId), warmRunCover(runId, from, [snap.p.pageUrl]), opts.documentId === undefined ? "here" : placedDocument(toTabId, opts.documentId, opts.site)]);
     // The URL is the browser's; the title is the page's own words, kept for the person's surfaces and never put in the model's note.
     const url = tab?.url || "";
     if (!tab || !/^https?:/i.test(url)) return { refused: "A session can only move to an ordinary web page (http or https)." };
@@ -250,7 +251,7 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     if (!opts.again) { queuedMoves.delete(runId); replaceMaking(runId); }
     // A page-built run is the worker's from here on, as at a navigation onto a site that may not use window.ml.
     if (!isWorkerRun(runId)) makeWorkerRun(runId);
-    const left = { url: isNoTab(from) ? storedUrlShown(snap.p.pageUrl ?? "") : shownUrl(from, snap.p.pageUrl ?? "") };
+    const left = { url: shownUrl(runId, from, snap.p.pageUrl ?? "") };
     const origin = new URL(url).origin;
     placeOnTab(runId, snap, toTabId, { origin, url, title: tab.title || undefined });
     // The person choosing the tab is the consent the cross-domain gate asks for (agent-tools.md, "Variant B"). A tab the
@@ -349,6 +350,9 @@ async function queueLiveMove(runId: string, toTabId: number, site?: string): Pro
  * @returns detached (or already with no tab), queued, or why not
  */
 export async function detachRun(runId: string, again = false): Promise<MoveOutcome> {
+    // Before every check, so that none of them is older than a wait.
+    const held = bgRuns.get(runId), warm = held && warmRunCover(runId, held.tabId, [held.p.pageUrl]);
+    if (warm) await warm;
     if (startingControllers.has(runId)) return { refused: RUNNING };
     // A page script's run answers to that page, which waits on its result: it stays there.
     if (!isWorkerRun(runId)) return { refused: PAGE_BUILT_STAYS };
@@ -374,8 +378,8 @@ export async function detachRun(runId: string, again = false): Promise<MoveOutco
     if (isNoTab(from)) return { moved: true };
     snap.tabId = NO_TAB;
     // The page it was on stays its page (the row and the resume divider say so); the model is told it has none.
-    // Named as the model may read it (gate 6): a covered tab's page reads as none.
-    snap.moved = detachedNote(shownUrl(from, snap.p.pageUrl ?? "") || undefined, (snap.p.tools ?? []).some((t) => t.name === "navigate"));
+    // Named as the model may read it (gate 6): a covered run's page reads as none.
+    snap.moved = detachedNote(shownUrl(runId, from, snap.p.pageUrl ?? "") || undefined, (snap.p.tools ?? []).some((t) => t.name === "navigate"));
     snap.leftTabs = [...(snap.leftTabs ?? []).filter((t) => t !== from), from];
     takeTabRing(runId, from);
     releaseRunTab(from, runId);

@@ -144,8 +144,8 @@ import { approvalFor, cancelReasons, dropRevoked, gatePageTurn, noteRunEnd, note
 import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
-import { coveredNow, PRIVACY_REFUSAL, PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
-import { runCovered } from "./run-covered";
+import { coveredNow, PRIVACY_REFUSAL, PrivacyRefused, privacyRefusal, tabCovered } from "./sw-privacy";
+import { runCovered, runCoveredNow, shownUrl, warmRunCover } from "./run-covered";
 import { keptAskValues } from "./sw-ask-values";
 import { changeJsNames, jsNameCopies, jsNamesKey, jsNames } from "./sw-js-names";
 import { touchJsNames, usingJsNames } from "./sw-js-idle";
@@ -417,7 +417,8 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
      *  again after that wait, and a turn refused then gives back what it spent. A store that cannot be read refuses it. */
     const hostScrubbed = async (msg: any, site?: SiteTurn, refund?: () => Promise<void>): Promise<void> => {
         let s: Awaited<ReturnType<typeof scrubTurnInput>>;
-        try { s = await scrubTurnInput(msg, site); } catch (e) { await refund?.(); answer({ error: (e as Error)?.message || String(e) }); return; }
+        // With the run's page judged meanwhile, so that the turn's synchronous reads of it find the answer (gate 6).
+        try { [s] = await Promise.all([scrubTurnInput(msg, site), warmRunCover(typeof runId === "string" ? runId : undefined, tabId, [msg?.payload?.pageUrl])]); } catch (e) { await refund?.(); answer({ error: (e as Error)?.message || String(e) }); return; }
         if (startCancelled()) { await refund?.(); answer(cancelledStart()); return; }
         if (workerHeld()) { await refund?.(); answer({ error: WORKER_RUN_REFUSED }); return; }
         if (running()) { await refund?.(); answer({ error: RUNNING }); return; }
@@ -891,7 +892,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         void checkpointRun({ ...lastSnap, p: { ...kept, ...(p.files ? { files: p.files } : {}), ...(p.deletedFiles ? { deletedFiles: p.deletedFiles } : {}), ...(dropped ? { pageToolsDropped: dropped } : {}) } });
     };
     // Privacy mode (gate 6): a covered tab has no URL here, so nothing resolved against it reaches a result or a fetch.
-    const tabUrlNow = (): string => pageUrlShown(tabId, p.pageUrl);
+    const tabUrlNow = (): string => pageUrlShown(runId, tabId, p.pageUrl);
     /** `url` as the browser resolves it on the page the run's tab is on now: the one rule the navigate and fetch_url gates
      *  judge an origin by. A scheme-relative URL takes the page's scheme, and https only when there is no page. Throws on
      *  one that cannot be read. */
@@ -1317,7 +1318,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
          *  (TABLESS_RUN.md): the page it was on is shown, never free. */
         const fetchOnPageOrigin = (url: string): boolean => {
             if (isNoTab(tabId)) return false;
-            const here = pageUrlShown(tabId, p.pageUrl) || undefined;
+            const here = pageUrlShown(runId, tabId, p.pageUrl) || undefined;
             try { return !!here && new URL(url, here).origin === new URL(here).origin; } catch { return false; }
         };
         /** Whether a read of the start origin still counts as consented: the tab is on that origin, or the person granted it. */
@@ -1667,9 +1668,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             task: resurrected ? (resumeOriginalTask ?? p.task) : firstUserTurn(turnTask, resumeMessages ? undefined : p.pageContext), model: p.model, maxSteps: p.maxSteps,
             ...(p.display && !resurrected && p.builtBy === "worker" ? { display: p.display }
                 : !resurrected && !resumeMessages && (p.pageContext || modelTask !== p.task) ? { display: { typed: p.task, context: [] } } : {}),
-            // Built and sent in one go, so every surface, ring and replay gets the start as the switch stands now: a covered tab's
+            // Built and sent in one go, so every surface, ring and replay gets the start as the switch stands now: a covered run's
             // names no page (PRIVACY_MODE.md, "Session rows").
-            ...(coveredNow(tabId) ? {} : { pageUrl: p.pageUrl, pageTitle: p.pageTitle }),
+            ...(runCoveredNow(runId, tabId, [p.pageUrl]) ? {} : { pageUrl: p.pageUrl, pageTitle: p.pageTitle }),
             resumed: resurrected || undefined,   // the sidebar can mark it "resumed after interruption"
             // Named field by field, never a spread: the offer's id stays in the worker. Beside `config`, which an `agent-config` replaces.
             ...(p.pageTools && p.pageToolsShown ? { pageTools: { origin: p.pageToolsShown.origin, tools: p.pageToolsShown.tools } } : {}),
@@ -1938,7 +1939,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const w = await guardSurvey(sh, () => evalReadonlyInWorker(args, {
                 ...(snap ? { current: () => current ?? snap({ model: modelNow(), log }) } : {}),
                 // ml.settings: a free read, only in a run the worker built (decided from its record, never the script).
-                ml: { ...workerReadonlyMl(shownUrl(tabId, tabPageUrl.get(tabId) ?? ""), derefByRun.get(runId), runId, surveyForms, byWorker()), ...(sh ? { sh: sh.host } : {}), ...(tail ? { tasks: { tail: fakedMember("tasks.tail", tail, surveyForms) } } : {}), ...(vars ? { vars: vars.host } : {}), ...(files ? { fs: files.host } : {}), ...(views ? { view: views.survey(viewGate) } : {}) },
+                ml: { ...workerReadonlyMl(shownUrl(runId, tabId, tabPageUrl.get(tabId) ?? ""), derefByRun.get(runId), runId, surveyForms, byWorker()), ...(sh ? { sh: sh.host } : {}), ...(tail ? { tasks: { tail: fakedMember("tasks.tail", tail, surveyForms) } } : {}), ...(vars ? { vars: vars.host } : {}), ...(files ? { fs: files.host } : {}), ...(views ? { view: views.survey(viewGate) } : {}) },
                 // With no tab no approved exec is given the member either, so nothing is put to the person for it.
                 ...(dynamic && !isNoTab(tabId) ? { asking: new Set(["dynamicTools"]) } : {}),
                 ...(readsCurrent(p) ? {} : { hidden: new Map([["current", noCurrentText(holdsTool)]]) }),
@@ -2111,9 +2112,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // First of all, before the resumed history's own scrub below withholds results it cannot check: a held step
                     // leaves the history as it was, for the Retry after the repair. The send checks again.
                     checkHistory(messages);
-                    // A run with no tab reads its stored page URL through privacy's answer for it (gate 6): filled here,
-                    // before each request, so the step's synchronous reads find it.
-                    if (isNoTab(tabId)) await storedUrlCheck(p.pageUrl ?? "");
+                    // The run's page URL is read through privacy's answer for it (gate 6): filled here, before each request,
+                    // so the step's synchronous reads find it.
+                    const warm = warmRunCover(runId, tabId, [p.pageUrl]);
+                    if (warm) await warm;
                     // A resumed history was written before this run, perhaps before the scrub or under another config: its
                     // tool results reach the model again here, so they cross `forModel` too, once, in place (and are stored so).
                     if (!historyScrubbed) {
@@ -3296,7 +3298,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 fetchIsCurrentPage: (url: string): boolean => {
                     // A run with no tab is on no page: the page it was on is judged as any other.
                     if (isNoTab(tabId)) return false;
-                    const here = pageUrlShown(tabId, p.pageUrl) || undefined;
+                    const here = pageUrlShown(runId, tabId, p.pageUrl) || undefined;
                     return !!here && isCurrentPage(url, here);
                 },
                 fetchOnPageOrigin,
