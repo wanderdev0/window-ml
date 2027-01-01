@@ -795,7 +795,10 @@ export class Evaluator {
     private regexIsOurs(kind: ReturnType<typeof kindOf>, obj: unknown, key: string, args: unknown[]): void {
         // A search reads `lastIndex` as a number, whatever the flags: an object there would be converted.
         for (const v of [kind === "regexp" ? obj : null, kind === "string" && REGEX_STRING.has(key) ? args[0] : null])
-            if (v !== null && typeof v === "object" && isRegExpObject(v)) this.converts(key, Object.getOwnPropertyDescriptor(v, "lastIndex")?.value);
+            if (v !== null && typeof v === "object" && isRegExpObject(v)) {
+                const at = Object.getOwnPropertyDescriptor(v, "lastIndex")?.value as unknown;
+                if (at !== null && (typeof at === "object" || typeof at === "function")) throw new NotInDialect(`${key} was given a regex whose lastIndex is an object, which would run its own toString or valueOf`);
+            }
         const re = kind === "regexp" && key !== "toString" ? obj : kind === "string" && MOVES_PATTERN.has(key) ? args[0] : null;
         if (!isRegExp(re) || !regexKeepsPlace(re) || this.owned.has(re) || this.made.has(re)) return;
         throw new Denied(`'${key}' would change the lastIndex of a regex the script did not build (it has the g or y flag): use a copy, new RegExp(re)`, { name: key });

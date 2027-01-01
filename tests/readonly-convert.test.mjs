@@ -311,10 +311,12 @@ test("a search converts its argument as data: a String object is its text, and a
         assert.deepEqual([value, error?.message, ran], [want, undefined, []], e);
     }
     for (const e of ["o.test('a')", "o.exec('a')", "'a'.match(o)", "'a'.replace(o, 'b')", "[...'a'.matchAll(o)]", "'a'.replaceAll(o, 'b')", "'a'.split(o)", "'a'.search(o)"]) for (const flags of ["", "g"]) {
-        const ran = [], re = new RegExp("a", flags);
-        re.lastIndex = page(ran);
-        await assert.rejects(handedTo(`return ${e}`, re), (x) => refused(x) || x.name === "Denied", e);
-        assert.deepEqual(ran, [], e);
+        for (const make of [page, (r) => armed(r).s, (r) => armed(r).n, (r) => armed(r).a, (r) => armed(r).f]) {
+            const ran = [], re = new RegExp("a", flags);
+            re.lastIndex = make(ran);
+            await assert.rejects(handedTo(`return ${e}`, re), (x) => /whose lastIndex is an object/.test(x.message), e);
+            assert.deepEqual(ran, [], e);
+        }
     }
 });
 
