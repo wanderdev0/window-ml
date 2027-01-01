@@ -197,7 +197,7 @@ test("`toSorted` answers as V8 does and leaves its array alone, a page's too", a
 });
 
 test("a sort with no comparator converts no page object, in place or as a copy", async () => {
-    for (const src of ["return [p, 1].toSorted()", "return [p, 1].toSorted(undefined)", "return [[p], 1].toSorted()", "const a = [p, 1]; a.sort(); return a"]) await asksUntouched(src);
+    for (const src of ["return [p, 1].toSorted()", "return [p, 1].toSorted(undefined)", "return [[p], 1].toSorted()", "const a = [p, 1]; a.sort(); return a", "return [2, 1].toSorted(() => p)"]) await asksUntouched(src);
     await asksUntouched("return p.toSorted()", () => Object.assign([pageObject(), 2]), (p) => p[0].ran);
     await assert.rejects(evalReadonly("const a = [2, 1]; return a.toSorted((x, y) => { a.push(1); return x - y; })", {}), Denied);
 });
