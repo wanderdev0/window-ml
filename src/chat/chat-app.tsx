@@ -383,21 +383,25 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         // (keep-place.ts, the earlier pages, a jump) are not. Not under a press on what `keepsFollow` covers.
         // `owed`: something arrived during the hold. A release owing nothing scrolls nothing, so a person who moved the
         // scrollbar is left there. The release JUMPS: a glide's first frames are short of the bottom just after a gesture,
-        // which `onScroll` reads as the reader leaving. `disclosed` is the height at a click on a disclosure (a step's
-        // head, a folded output): what it opens grows over several frames, so that release scrolls nothing and the
-        // observer judges the growth since the click, by the tap rule below.
-        let owed = false, disclosed: number | null = null;
+        // which `onScroll` reads as the reader leaving. `clicked` is the height at the press's click: a click that OPENED
+        // something scrolls nothing at release, and the observer judges the growth since the click by the tap rule
+        // below. It opened something when the page is taller by now, whatever control it was, or when it was on a
+        // disclosure (a step's head, a folded output), whose content grows over several frames.
+        let owed = false, clicked: number | null = null, unfolds = false;
         const hold = holdWhilePressed(el, () => {
-            const catchUp = owed && stuck.current && disclosed === null;
-            owed = false;
-            lastH = disclosed ?? inner.offsetHeight;
-            disclosed = null;
+            const h = inner.offsetHeight, opened = clicked !== null && (unfolds || h > clicked);
+            const catchUp = owed && stuck.current && !opened;
+            lastH = opened ? clicked! : h;
+            owed = unfolds = false;
+            clicked = null;
             if (catchUp) el.scrollTop = el.scrollHeight;
         }, (t) => t instanceof Element && keepsFollow(t));
         // Registered after the hold's own listeners, so `at()` already answers for this press.
-        const pressed = (): void => { disclosed = null; if (hold.at() !== null && pin.stop()) owed = true; };
+        const pressed = (): void => { clicked = null; unfolds = false; if (hold.at() !== null && pin.stop()) owed = true; };
         const click = (e: Event): void => {
-            if (hold.at() !== null && e.target instanceof Element && e.target.closest(".astep-head, [aria-expanded], summary")) disclosed = inner.offsetHeight;
+            if (hold.at() === null) return;
+            clicked = inner.offsetHeight;
+            unfolds = e.target instanceof Element && !!e.target.closest(".astep-head, [aria-expanded], summary");
         };
         el.addEventListener("pointerdown", pressed, true);
         el.addEventListener("click", click, true);

@@ -4096,11 +4096,11 @@ test("wheeling back to the bottom keeps the page following output streamed strai
 
 // --- a press holds the follow ---
 
-/** A session that scrolls, with a settled answer holding a link, a finished step, and (with `running`) a step still
- *  running. `stream(ms)` then grows it by a line every `ms` and `hush()` stops that. */
-async function followed(page, hash, { running = false } = {}) {
+/** A session that scrolls, with a settled answer holding a link, a finished step (with `tree`, one whose
+ *  value is a JSON tree), and (with `running`) a step still running. `stream(ms)` then grows it by a line every `ms` and `hush()` stops that. */
+async function followed(page, hash, { running = false, tree = false } = {}) {
     const key = `laptop:${hash}`;
-    await page.evaluate(([k, h, running]) => {
+    await page.evaluate(([k, h, running, tree]) => {
         const f = globalThis.__chatFake;
         const emit = (turn, ev) => f.emit(k, { id: h, ts: Date.now(), save: ev.kind !== "agent-stream", session: { hash: h, turn }, ...ev });
         f.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "running", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Compare fares" });
@@ -4108,7 +4108,10 @@ async function followed(page, hash, { running = false } = {}) {
         const filler = Array.from({ length: 40 }, (_, i) => `- fare ${i}`).join("\n");
         emit(0, { kind: "agent-result", steps: 0, hitCap: false, summary: `${filler}\n\nThe [fare table](https://example.com/fares) has them all, as listed above for both legs.` });
         emit(1, { kind: "agent", task: "And the return leg?", model: "fake", maxSteps: 30 });
-        emit(1, { kind: "agent-step", step: 1, seq: 1, tool: "exec", arguments: { js: "1" }, result: "1", toolMs: 90 });
+        if (tree) {
+            const value = JSON.stringify({ stops: [1, 2, 3, 4, 5, 6] });
+            emit(1, { kind: "agent-step", step: 1, seq: 1, tool: "python_exec", arguments: { code: "1" }, result: value, renderOut: { type: "python-out", value }, toolMs: 90 });
+        } else emit(1, { kind: "agent-step", step: 1, seq: 1, tool: "exec", arguments: { js: "1" }, result: "1", toolMs: 90 });
         if (running) emit(1, { kind: "agent-step", step: 2, seq: 2, pending: true, tool: "python_exec", arguments: { code: "1" }, renderIn: { type: "python-in", mode: "script", code: "1" } });
         let n = 0, text = "";
         globalThis.__more = () => {
@@ -4118,7 +4121,7 @@ async function followed(page, hash, { running = false } = {}) {
         };
         globalThis.__clicked = [];
         window.addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (a) { globalThis.__clicked.push(a.textContent); e.preventDefault(); } }, true);
-    }, [key, hash, running]);
+    }, [key, hash, running, tree]);
     await page.goto(`${server.url}#/s/${encodeURIComponent(key)}`);
     await page.locator(`main[data-session="${key}"] .astep.tool`).first().waitFor();
     const scroller = page.locator(".chat-transcript");
@@ -4217,6 +4220,93 @@ test("a press that opens a finished step while an answer streams leaves its head
     await expect(head.locator("..")).toHaveClass(/\bopen\b/);
     await page.waitForTimeout(400);
     expect(Math.abs((await head.boundingBox()).y - at)).toBeLessThan(2);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+for (const streams of [false, true]) {
+    test(`a press that opens a branch of a JSON tree leaves it where it was pressed, ${streams ? "while an answer streams" : "with nothing streaming"}`, async () => {
+        const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+        const w = await followed(page, streams ? "f0110509" : "f0110508", { tree: true });
+        await w.head(1).click();
+        // A branch still closed: its control carries no `aria-expanded`, so only the page's height says it opened.
+        const branch = page.locator(".chat-transcript .jt-clickable", { hasText: "stops" }).last();
+        await branch.waitFor();
+        await page.waitForTimeout(1300);   // past the tap's window (USER_SCROLL_MS) of the click that opened the step
+        await page.locator(".chat-transcript").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+        await expect.poll(w.gap).toBeLessThan(2);
+        await page.waitForTimeout(300);
+        expect(await branch.getAttribute("aria-expanded")).toBe(null);
+        const p = await lineMiddle(branch), rows = await page.locator(".chat-transcript .jt-row").count();
+        await page.mouse.move(p.x, p.y);
+        await page.mouse.down();
+        const at = (await branch.boundingBox()).y;
+        if (streams) { await w.stream(); await w.grew(await w.height()); await w.hush(); }
+        else await page.waitForTimeout(100);
+        await page.mouse.up();
+        await expect.poll(() => page.locator(".chat-transcript .jt-row").count()).toBeGreaterThan(rows + 3);
+        await page.waitForTimeout(400);
+        expect(Math.abs((await branch.boundingBox()).y - at)).toBeLessThan(2);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+}
+
+test("a press that opens a branch in the same frame as its release leaves it where it was pressed", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, "f011050b", { tree: true });
+    await w.head(1).click();
+    await page.locator(".chat-transcript .jt-clickable", { hasText: "stops" }).last().waitFor();
+    await page.waitForTimeout(1300);   // past the tap's window (USER_SCROLL_MS) of the click that opened the step
+    await page.locator(".chat-transcript").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect.poll(w.gap).toBeLessThan(2);
+    await page.waitForTimeout(300);
+    const seen = await page.evaluate(async () => {
+        const branch = [...document.querySelectorAll(".chat-transcript .jt-clickable")].filter((e) => e.textContent.includes("stops")).pop();
+        const inner = document.querySelector(".chat-transcript").firstElementChild;
+        const frame = () => new Promise((r) => requestAnimationFrame(r)), y = () => branch.getBoundingClientRect().y;
+        const from = y(), tall = inner.offsetHeight;
+        branch.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, buttons: 1 }));
+        await frame();
+        await frame();
+        // A task right after a frame: the release's own task runs before the next one, so the page's resize is reported
+        // only once the hold is over.
+        await new Promise((r) => setTimeout(r));
+        let frames = 0;
+        const count = () => { frames++; requestAnimationFrame(count); };
+        requestAnimationFrame(count);
+        branch.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+        branch.click();
+        await new Promise((r) => setTimeout(r));
+        await new Promise((r) => setTimeout(r));
+        const before = frames;
+        await new Promise((r) => setTimeout(r, 400));
+        return { before, grew: inner.offsetHeight - tall, moved: Math.abs(y() - from) };
+    });
+    expect(seen.before, "the release ran before the next frame").toBe(0);
+    expect(seen.grew, "the branch opened").toBeGreaterThan(50);
+    expect(seen.moved).toBeLessThan(2);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a press by a reader who has scrolled up leaves them there, though lines arrived during it", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, "f011050a");
+    await w.link.hover();
+    for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, -50); await page.waitForTimeout(50); }
+    await page.waitForTimeout(1300);   // the wheel's own window (USER_SCROLL_MS) is over
+    expect(await w.gap(), "well off the bottom").toBeGreaterThan(100);
+    const at = await w.top(), p = await lineMiddle(w.link);
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down();
+    await w.stream();
+    await w.grew(await w.height());
+    await w.hush();
+    await page.mouse.up();
+    expect(await w.clicked()).toEqual(["fare table"]);
+    await page.waitForTimeout(400);
+    expect(await w.top()).toBe(at);
     expect(errors, "no page errors").toEqual([]);
     await page.close();
 });
