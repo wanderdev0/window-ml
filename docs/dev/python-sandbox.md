@@ -381,7 +381,7 @@ worker drives with `autoApprovePython` on:
      function of the cell's own asks. Reading a missing key writes it, so a cell that can reach a defaultdict it does not
      own asks at an item read of any, and a refused cell's added keys are taken out again.
    - **Counter** compares, adds and subtracts as Python code under the gate, so the result is the cell's own.
-     `Counter.elements()` and `del c[k]` ask.
+     `Counter.elements()` and `del c[k]` ask, and so does `c -= d` where it would drop a key; `c = c - d` runs.
    - **What `+`, `*` and `|` make of a `deque`, a `defaultdict` or an `OrderedDict` is read and not written**: a write to the
      result asks, and `|` with an `OrderedDict` asks at once. `copy()`, then `extend` or `update`, gives one the cell may write.
    - **Not charged:** reading an item in the middle of a long deque, hashing a key whose hash is not kept (a long whole

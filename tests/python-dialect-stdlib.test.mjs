@@ -344,6 +344,10 @@ test("collections: what an operator makes of a deque, a defaultdict or an Ordere
         await asks(`${make}v = ${op}\n${op.startsWith("q") ? "v.append(1)" : "v['z'] = 1"}`, "the cell does not own");
     }
     for (const op of ["o | o", "o | {'b': 1}", "{'b': 1} | o"]) await asks(`${make}v = ${op}`, "item assignment to a value the cell does not own");
+    // `-=` takes out each key whose count falls to zero, with a del.
+    await same(`${make}c['a'] = 3\nc -= Counter('a')\nv = c`);
+    await same(`${make}c = c - c\nv = c`);
+    await asks(`${make}c -= c`, "attribute '__delitem__' of super");
     for (const code of ["v = q.copy()\nv.extend(q)", "v = d.copy()\nv.update(d)\nv['z'] = 1", "v = o.copy()\nv.update(o)\nv['z'] = 1", "v = c + c\nv['z'] = 1", "q += [2]\nq *= 2\no |= {'b': 1}\nd |= {'b': 1}\ndel q[0], o['a'], d['a']\nv = (q, o, d)"]) await same(make + code);
 });
 
