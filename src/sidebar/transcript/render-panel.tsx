@@ -17,7 +17,7 @@ import type { RefusedAt } from "../../contract/contract-debug";
 import { codeDiff, diffStat } from "../../diff";
 import { downloadBlob } from "../export/download";   // a table too large for the clipboard is saved as a file
 import { elementReference } from "../../dom/dom";
-import { pyFormat, lineChanged } from "../../python/py-format";
+import { pyFormat, pyLines, lineChanged } from "../../python/py-format";
 import { siteInFormatted } from "../../line-map";
 import { hasLoneLineEnd, shownLineMap } from "../code/line-ends";
 import { services, type StoredTableRead } from "../services";
@@ -876,23 +876,24 @@ export function CodeDiff({ revision, after, lang, hash, seq, failed, view: initi
 
 function PythonInRender({ d, live, failLine, ctx, failed, pause, toolsHosted, refusedAt }: { d: Extract<RenderDescriptor, { type: "python-in" }>; live?: boolean; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; pause?: PauseSite | PauseSite[]; toolsHosted?: boolean; refusedAt?: RefusedAt }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
-    const fmt = useMemo(() => pyFormat(d.code), [d.code]);
+    const code = useMemo(() => pyLines(d.code), [d.code]);   // every line number below is Python's
+    const fmt = useMemo(() => pyFormat(code), [code]);
     // WHERE IT BROKE, marked on the code rather than only in the traceback — the traceback tells you a
     // number, and the number is only useful once you have found the line it names. Mapped through the
     // formatter, so it survives the reflow.
     const failAt = failLine != null ? (fmt.map[failLine] ?? failLine) : null;
-    const failNote = failLine != null && lineChanged(d.code, fmt, failLine)
+    const failNote = failLine != null && lineChanged(code, fmt, failLine)
         ? `This line failed. It is shown reflowed for reading — in the code as written it was one longer line.`
         : "This line failed.";
     // WHERE THE CELL PAUSED, while its approval waits: the span the runtime reported, in the code as the model wrote it,
     // carried onto the reflowed text by its tokens. Nothing when it does not fit the code.
     const paused = useMemo(() => {
         const sites = pause ? (Array.isArray(pause) ? pause : [pause]) : [];
-        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...p, ...at, ...(p.at ? { at: siteInFormatted(d.code, fmt.text, p.at) ?? null } : {}) }] : []; });
-    }, [d.code, fmt.text, pause]);
+        return sites.flatMap((p) => { const at = siteInFormatted(code, fmt.text, p); return at ? [{ ...p, ...at, ...(p.at ? { at: siteInFormatted(code, fmt.text, p.at) ?? null } : {}) }] : []; });
+    }, [code, fmt.text, pause]);
     // WHERE THE DIALECT REFUSED IT, carried onto the reflowed text as the pause is; where the span cannot be, its lines.
-    const mark = refusedAt ? refusalMarkIn(d.code, refusedAt) : undefined;
-    const refused = mark && ((mark.col !== undefined && siteInFormatted(d.code, fmt.text, mark as Required<typeof mark>)) || refusedLinesOf(mark, fmt.changed ? fmt.map : null));
+    const mark = refusedAt ? refusalMarkIn(code, refusedAt) : undefined;
+    const refused = mark && ((mark.col !== undefined && siteInFormatted(code, fmt.text, mark as Required<typeof mark>)) || refusedLinesOf(mark, fmt.changed ? fmt.map : null));
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
     const cast = PY_CAST[d.mode];
