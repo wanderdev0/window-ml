@@ -20,6 +20,8 @@ export interface Palette {
     accentFg: string;
     userBg: string;
     ok: string;
+    /** `ok` for WORDS: darker on the light palette, where `ok` is near 3:1 as small text. */
+    okText: string;
     err: string;
     warn: string;
     /** Something waiting on the person — a count, an approval. THE ACCENT, because this app draws the page's calm
@@ -33,14 +35,14 @@ export interface Palette {
 export const LIGHT: Palette = {
     scheme: "light", bg: "#ffffff", panel: "#f4f4f5", panel2: "#e4e4e7", border: "#e4e4e7", fg: "#18181b",
     fgDim: "#52525b", fgFaint: "#a1a1aa", accent: "#6366f1", accentFg: "#ffffff", userBg: "#eceef1",
-    ok: "#16a34a", err: "#dc2626", warn: "#ca8a04", notice: "#6366f1", noticeFg: "#ffffff",
+    ok: "#16a34a", okText: "#0f6c31", err: "#dc2626", warn: "#ca8a04", notice: "#6366f1", noticeFg: "#ffffff",
 };
 
 /** The dark palette: calm view's (chat.css `.chat.calm`), over the panel's dark text colours. */
 export const DARK: Palette = {
     scheme: "dark", bg: "#121316", panel: "#1c1d21", panel2: "#2a2b31", border: "#2a2b31", fg: "#e4e4e7",
     fgDim: "#a1a1aa", fgFaint: "#71717a", accent: "#6366f1", accentFg: "#ffffff", userBg: "#2a2b31",
-    ok: "#4ade80", err: "#f87171", warn: "#eab308", notice: "#6366f1", noticeFg: "#ffffff",
+    ok: "#4ade80", okText: "#4ade80", err: "#f87171", warn: "#eab308", notice: "#6366f1", noticeFg: "#ffffff",
 };
 
 /** Sizes shared by every screen: the page's calm type scale at a phone's reading size, and a 44pt touch target. */
