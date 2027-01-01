@@ -7,8 +7,10 @@
 // sweep runs when the worker starts and on an alarm, because nothing else is awake to run it.
 
 import { ValueStore, ValueTooLarge, ValueMissing, type ValueFormat, type ValueRow } from "../pointers/value-store";
+import { VarsStore } from "../pointers/vars-store";
 import type { StoredReadPlan } from "../table/table-plan";
 import { cachedStoredColumns } from "../table/table-decode-cache";
+import { tableFromArrow, type TableLike } from "../table/table-data";
 import { fakeValue, type FakedForm } from "../secret-fake";
 import type { FetchedBody } from "./sw-fetch";
 import { recordHousekeeping } from "./sw-housekeeping";
@@ -31,7 +33,8 @@ defineState({
 
 /** At most this share of the browser's quota for this origin, whatever the setting says. */
 const QUOTA_SHARE = 0.5;
-const SWEEP_ALARM = "value-store-sweep";
+/** The alarm of the hourly sweep, which the sweep of `ml.vars` names (sw-vars-life.ts) runs on too. */
+export const VALUE_SWEEP_ALARM = "value-store-sweep";
 const SWEEP_EVERY_MIN = 60;
 
 /** The budget in bytes: the setting, lowered to half the origin's quota when the browser reports a smaller one. Also sent
@@ -51,6 +54,13 @@ function values(): ValueStore | null {
         onEvict: (e) => recordHousekeeping({ subsystem: "value-store", kind: "evict", reason: e.reason, key: e.key, bytes: e.shared ? 0 : e.bytes, ...(e.source || e.shared ? { detail: { ...(e.source ? { source: e.source } : {}), ...(e.shared ? { shared: true } : {}) } } : {}) }),
     });
     return store;
+}
+
+let names: VarsStore | null = null;
+/** The names of `ml.vars` over the worker's store, or null where there is no IndexedDB. */
+export function varsStore(): VarsStore | null {
+    const s = values();
+    return s ? names ??= new VarsStore(s) : null;
 }
 
 /**
@@ -215,6 +225,23 @@ export async function readStoredColumns(key: string, names: string[], opts: { de
     return { rowCount: read.rowCount, columns };
 }
 
+/** How many of a stored `ml.vars` table's rows a script gets with it: as many as a frame a Python cell returns shows. */
+export const VARS_FIRST_ROWS = 200;
+
+/**
+ * A stored Arrow table's columns, row count and first rows, as code reads them (faked, ruling 133).
+ * @param key its row
+ * @param forms the reading run's session's forms with their fakes
+ * @returns the preview, or null when the bytes are not a readable Arrow table
+ * @throws ValueMissing when the row is gone
+ */
+export async function previewStoredArrow(key: string, forms: readonly FakedForm[]): Promise<TableLike | null> {
+    const bytes = await (await values()!.get(key)).blob.arrayBuffer();
+    let t: TableLike;
+    try { t = await tableFromArrow(bytes, { maxRows: VARS_FIRST_ROWS }); } catch { return null; }
+    return { ...t, columns: fakeValue(t.columns, forms), rows: fakeValue(t.rows, forms) };
+}
+
 /** The person deleted an attached file: release its rows, this session's hold alone. Rejects when the store did, so it is done again. */
 export async function releaseFileKeys(session: string, keys: readonly string[]): Promise<void> {
     if (keys.length) await values()?.releaseKeys(session, keys);
@@ -291,17 +318,17 @@ export function startValueSweeps(liveSessions?: () => Promise<(session: string) 
         id: "value-store.sweep",
         title: "Stored-value sweep",
         trigger: "when the worker starts and every hour",
-        log: { subsystem: "value-store", done: ["evict"] },
+        log: { subsystem: "value-store", done: ["evict"], also: ["vars-dropped"], failed: ["vars-failed"] },
         live: async () => {
-            const a = await chrome.alarms?.get(SWEEP_ALARM).catch(() => undefined);
+            const a = await chrome.alarms?.get(VALUE_SWEEP_ALARM).catch(() => undefined);
             return a ? { nextDue: a.scheduledTime } : {};
         },
     });
     const sweep = () => { void values()?.sweep().catch(() => {}); };
     void firstValuePass(liveSessions, sweep);
     if (!chrome.alarms) return;
-    chrome.alarms.onAlarm.addListener((a) => { if (a.name === SWEEP_ALARM) sweep(); });
-    void chrome.alarms.get(SWEEP_ALARM).then((a) => { if (!a) void chrome.alarms.create(SWEEP_ALARM, { periodInMinutes: SWEEP_EVERY_MIN }); }).catch(() => {});
+    chrome.alarms.onAlarm.addListener((a) => { if (a.name === VALUE_SWEEP_ALARM) sweep(); });
+    void chrome.alarms.get(VALUE_SWEEP_ALARM).then((a) => { if (!a) void chrome.alarms.create(VALUE_SWEEP_ALARM, { periodInMinutes: SWEEP_EVERY_MIN }); }).catch(() => {});
 }
 
 // TEST-ONLY (reachable only from the service worker's realm via serviceWorker.evaluate, like __mlEvictForTest; no page can

@@ -52,15 +52,17 @@ const CAPPED = Symbol("cdp exec cap");   // state: fixed
 /** Attach the debugger to `tabId` if we don't already hold it (idempotent), reusing a live attachment across
  *  calls. Returns ok, or an actionable error (missing permission / another debugger already attached). `stopped` is the
  *  check of the turn the attach is for (null: no turn's), read in the synchronous step of the attach: the person sees
- *  the browser's debugging notice, so none appears for a call whose turn is stopped. */
-export async function ensureDebuggerAttached(tabId: number, stopped: StopCheck | null = null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
+ *  the browser's debugging notice, so none appears for a call whose turn is stopped. Given with `counts: false` by the attach
+ *  that ends a stopped turn's own script: a release waiting on it (`releaseDebuggerAfter`) must not take it for a new turn's. */
+export async function ensureDebuggerAttached(tabId: number, stop: StopCheck | { stopped: StopCheck; counts: boolean } | null = null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
     // Every outcome here goes in the run's log (sw-run-log.ts). A model that reached for CDP and was refused
     // explains a step that otherwise reads as an inexplicable failure, and "the debugger is not granted" is a
     // thing only the person can fix — so it must be somewhere they can see it, not only in the tool's error.
     // Privacy mode (PRIVACY_MODE.md, gate 2): first, so a covered tab is told apart from nothing else (a permission, a
     // DevTools client already on it). Every CDP click, type, eval, screenshot and the CDP world attach here.
     if (await tabCovered(tabId)) return { error: privacyRefusal("cdp", { tabId }) };
-    debuggerUses.set(tabId, (debuggerUses.get(tabId) ?? 0) + 1);
+    const { stopped, counts } = typeof stop === "object" && stop ? stop : { stopped: stop, counts: true };
+    if (counts) debuggerUses.set(tabId, (debuggerUses.get(tabId) ?? 0) + 1);
     if (!(await hasDebuggerPermission())) {
         noteRunMechanic(tabId, { subsystem: "cdp", kind: "refused", level: "error", reason: "permission", detail: { tab: tabId } });
         return { error: "The `debugger` permission isn't granted — enable \"Debugger-based actions (CDP)\" in window.ml Settings → Advanced.", needsPermission: true };
@@ -475,6 +477,40 @@ ${inner}
     }
 }
 
+/** How long a debugger shot waits for an answer before it asks for the picture again. */
+export const SHOT_ASK_AGAIN_MS = 400;
+/** The most times one shot asks: one for each {@link SHOT_ASK_AGAIN_MS} of a shot's bound (`CDP_SHOT_MS`, worker-vision.ts). */
+export const SHOT_ASKS_MAX = 13;
+
+/**
+ * Ask the browser for the picture, and again every {@link SHOT_ASK_AGAIN_MS} while none of the shot's asks has answered, at
+ * most {@link SHOT_ASKS_MAX} times. The first answer is the shot's. One that comes after that, or after the shot has ended,
+ * settles nothing and is never read, so it cannot become a later shot's picture.
+ * @param tabId the tab, attached to
+ * @param stopped the check of the shot's turn, read before every ask after the first (whose caller has read it)
+ * @returns the browser's answer, or why no further ask was made
+ * @throws the browser's refusal of an ask
+ */
+function askForShot(tabId: number, stopped: StopCheck | null): Promise<{ data?: string } | { error: string }> {
+    return new Promise((resolve, reject) => {
+        let over = false, asks = 0, timer: ReturnType<typeof setTimeout> | undefined;
+        const end = <T>(settle: (v: T) => void) => (v: T): void => { if (over) return; over = true; clearTimeout(timer); settle(v); };
+        const answer = end(resolve), fail = end(reject);
+        const ask = (): void => {
+            asks++;
+            (chrome.debugger.sendCommand({ tabId }, "Page.captureScreenshot", { format: "png", captureBeyondViewport: false }) as Promise<{ data?: string }>).then(answer, fail);
+            if (asks < SHOT_ASKS_MAX) timer = setTimeout(() => void again().catch(fail), SHOT_ASK_AGAIN_MS);
+        };
+        const again = async (): Promise<void> => {
+            if (await tabCovered(tabId)) return answer({ error: privacyRefusal("cdp", { tabId }) });
+            if (over) return;
+            if (stopped?.()) return answer({ error: TURN_STOPPED });
+            ask();
+        };
+        ask();
+    });
+}
+
 /** Screenshot the tab's viewport via CDP `Page.captureScreenshot`. The point of this over
  *  `chrome.tabs.captureVisibleTab`: captureVisibleTab specifically needs the `activeTab` OR `<all_urls>`
  *  permission (Chromium's kActiveTabOrAllUrls) — a per-HOST grant does NOT satisfy it, and "On click" site
@@ -488,7 +524,8 @@ export async function cdpScreenshot(tabId: number, stopped: StopCheck | null): P
     if ("error" in at) return { error: at.error, ...(at.needsPermission ? { needsPermission: true } : {}) };
     try {
         if (stopped?.()) return { error: TURN_STOPPED };
-        const r = await chrome.debugger.sendCommand({ tabId }, "Page.captureScreenshot", { format: "png", captureBeyondViewport: false }) as { data?: string };
+        const r = await askForShot(tabId, stopped);
+        if ("error" in r) return r;
         if (!r?.data) return { error: "the CDP screenshot returned no data." };
         return { ok: true, dataUrl: `data:image/png;base64,${r.data}` };
     } catch (e) {

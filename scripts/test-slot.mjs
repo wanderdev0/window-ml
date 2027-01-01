@@ -121,9 +121,9 @@ import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
 import { uncommittedChange } from "./box-patch.mjs";
-import { NEVER_LEAVES, NEVER_SENT, PART_COST, PART_MARGIN_MS, boxMark, partNames, partOnBox, partPlan, setBoxMark, sharedNever, trackedClean } from "./test-slot-part.mjs";
+import { NEVER_LEAVES, NEVER_SENT, PART_COST, PART_MARGIN_MS, boxMark, lastPlace, partNames, partOnBox, partPlan, setBoxMark, sharedNever, trackedClean } from "./test-slot-part.mjs";
 import { autoPartsEnabled, autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxNoResultLine, endsWithoutLaptop, browserShardFits, partOnly, boxJobFor, boxLogDir, boxRefusal, browserSpecs, defaultHeadSha, defaultRemoteHeads, readBoxQueue } from "./test-slot-box.mjs";
-import { HANDLERS, choose, durationOn, finishOn, remaining, slotWait } from "./test-slot-place.mjs";
+import { HANDLERS, MOVE_MARGIN_MS, choose, durationOn, finishOn, remaining, slotWait } from "./test-slot-place.mjs";
 import { alive, availableMemory, fmtBytes, footprintTable, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treeFootprint, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -1835,15 +1835,17 @@ export function beforeLeaving({ job, plan = null, cwd, deps = {} }) {
 }
 
 /** Why a run that could have gone to the box started here, from the box as last read (null: silent) and the estimates.
- *  `asked` is whether an answer from the box was waited for at all. */
-export function stayedWhy({ on, asked, back = null, box, est }) {
+ *  `asked` is whether an answer from the box was waited for at all, `margin` how much
+ *  earlier the box had to finish. */
+export function stayedWhy({ on, asked, back = null, box, est, margin = PART_MARGIN_MS }) {
     if (!on) return "automatic placing is off for this run";
     // Not read since the box was last offered this run: what came of that offer is the reason.
     if (!asked && back) return `offered to the box first: ${back}`;
     if (!asked) return "it started before the box was read";
     if (!box) return "the box did not answer";
+    if (est?.box == null && lastPlace(box)) return "it is long, and the box's last free place is kept for short runs";
     if (est?.box == null) return box.free ? "it is too long for a part on the box" : "no free slot on the box";
-    return box.free ? "the box would not finish it enough earlier" : "a slot came free here first";
+    return box.free && !(est.laptop - est.box > margin) ? "the box would not finish it enough earlier" : "a slot came free here first";
 }
 
 /** Append one record to a file of the queue folder; a record that cannot be written is dropped. */
@@ -2003,7 +2005,7 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
                 try { if (sup.child.connected) sup.child.send({ type: "go", ticket, dir, cmd, cwd, jobs: q.job.jobs, grantedAt: q.job.grantedAt, memoryCap: memoryCapOf(q.job) }); } catch { /* supervisor gone */ }
                 log(grantLine(q.job));
                 if (q.job.part && !partDone) decided("part", "laptop", stayedWhy({ on: partsOn(), asked, ...partSeen }), { ticket, est: partSeen?.est, free: partSeen?.box?.free });
-                else if (q.job.full && !refusedByBox) decided("suite", "laptop", stayedWhy({ on: routed(), asked, back, box, est: place?.est }), { ticket, est: place?.est, free: box?.free });
+                else if (q.job.full && !refusedByBox) decided("suite", "laptop", stayedWhy({ on: routed(), asked, back, box, est: place?.est, margin: MOVE_MARGIN_MS }), { ticket, est: place?.est, free: box?.free });
                 const end = await sup.exited;
                 if (q.job.full && place && !forwardedSig) appendLine(dir, "placements.jsonl", { ticket, at: q.job.grantedAt, chosen: "laptop", est: place.est, tookMs: Date.now() - Date.parse(q.job.grantedAt) });
                 const code = forwardedSig ? { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[forwardedSig] : end.code != null ? end.code : 128 + (os.constants?.signals?.[end.signal] ?? 0);

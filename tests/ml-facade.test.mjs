@@ -287,3 +287,45 @@ test("the names the facade defines are the ones it says it defines", () => {
     assert.deepEqual([...ML_FACADE_NAMES], ["ml", "MlError"]);
     assert.match(ML_FACADE, /return _Ml\(\), MlError\n/);
 });
+
+// --- ml.vars: the run's kept values, copied strictly (docs/spec/ONE_EXECUTOR.md, section 4) ---
+
+test("ml.vars sends its four members by their dotted names, each answered in place, and a value in wire form", { skip }, async () => {
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": {"$": {"$bytes": "x"}} if req["call"] == "vars.get" else None}`,
+        `ml.vars.set("a", {"n": [1, 2.5, None, True, ("t",)], "$secret": "x"})\nml.vars.set("tag", {"$bytes": "x"})\nml.vars.set("b", b"\\x01\\xff")\nout["got"] = ml.vars.get("tag")\nml.vars.get("a", pipe=[".n", "head 1"])\nml.vars.keys()\nml.vars.delete("a")\nout["names"] = [n for n in dir(ml.vars) if not n.startswith("_")]`, { sync: true });
+    assert.deepEqual(out, { got: { $bytes: "x" }, names: ["delete", "get", "keys", "set"] });
+    assert.deepEqual(sent.map((r) => [r.call, ...r.args]), [["vars.set", "a", { n: [1, 2.5, null, true, ["t"]], $secret: "x" }], ["vars.set", "tag", { $: { $bytes: "x" } }], ["vars.set", "b", { $bytes: "Af8=" }],
+        ["vars.get", "tag"], ["vars.get", "a", { pipe: [".n", "head 1"] }], ["vars.keys"], ["vars.delete", "a"]]);
+});
+
+test("ml.vars.set refuses by name what JSON would change, runs none of the value's code, and sends nothing", { skip }, async () => {
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": None}`, `
+ran = []
+class D(dict):
+    def items(self): ran.append("items"); return []
+class S(str):
+    def __len__(self): ran.append("len"); return 0
+class M(type):
+    __name__ = property(lambda c: ran.append("name") or "x")
+class O(metaclass=M):
+    def __str__(self): ran.append("str"); return ""
+loop = []; loop.append(loop)
+deep = 1
+for _ in range(100): deep = [deep]
+wide = ["x" * 10000]
+for _ in range(40): wide = [wide, wide]
+said = []
+for v in (float("nan"), float("-inf"), 2**60, {1: 2}, {"a": {3}}, D(a=1), S("x"), O(), {"k": O()}, loop, deep, wide, lambda: 1, b"x" * 800000, [b"x"]):
+    try: ml.vars.set("a", v); said.append("SET")
+    except (TypeError, ValueError) as e: said.append(str(e))
+for n in (S("a"), 1, None):
+    for f in (lambda: ml.vars.get(n), lambda: ml.vars.set(n, 1), lambda: ml.vars.delete(n), lambda: ml.vars.get("a", pipe=n if n is not None else 1), lambda: ml.vars.get("a", pipe=[n])):
+        try: f(); said.append("SENT")
+        except TypeError as e: pass
+out["said"], out["ran"] = said, ran`, { sync: true });
+    assert.deepEqual(out.ran, []);
+    assert.equal(sent.length, 0);
+    assert.equal(out.said.length, 15);
+    for (const s of out.said) assert.match(s, /^ml\.vars\.set: .*Nothing was set\./s);
+    assert.match(out.said[4], /has a set at \.a, which cannot be kept/);
+});

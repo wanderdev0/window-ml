@@ -11,6 +11,7 @@
 // deflated). Extracted from app.tsx.
 import { crc32 } from "../../crc32";
 import { imageRefusedNote } from "../../raster";
+import { stepImageNote } from "../../step-images";
 import { previewSize } from "../../table/table-preview";
 import { NOTICE_HEADINGS } from "../transcript/notice-line";
 import { pythonResumeText } from "../../python/ns-reset";
@@ -23,6 +24,7 @@ import { renderMermaid } from "../../mermaid/mermaid-client";
 import { exportedAsks, offeredToolsOf, serializeSessionJson } from "./export-json";
 import { answeredByPolicy, taskAskLine, taskAskLook } from "../../task-asks";
 import type { HeldTaskAsk } from "../../task-asks";
+import { noTabResumeText } from "../../contract/contract-debug";
 import type { Session, AgentStep } from "../store";
 import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED } from "../format";
 import { promptLine, type PromptDisplay } from "../../contract/contract-run";
@@ -108,9 +110,9 @@ const citedMath = (raw: string): string | null => (READ_FIRST.test(raw) ? null :
 // inlined via the sink's own verbs (a real table/image/code), like the live card does with RenderPanel. A
 // hallucinated / unresolvable id → a visible note (never dropped). Then, per the raw-view rule, a collapsed
 // disclosure keeps the model's LITERAL answer (links unresolved) recoverable. No tokens → just the prose.
-function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel = "Answer", atStep = s.answers?.at(-1)?.atStep): void {
+function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel = "Answer", atStep = s.answers?.at(-1)?.atStep, atTs = s.answers?.at(-1)?.ts): void {
     const { isAlias, resolve } = citedCalls<AgentStep>(s.steps || [], atStep);
-    const runHash = s.hash.slice(s.hash.lastIndexOf(":") + 1), isView = ownViews(s.steps || [], runHash, atStep);
+    const runHash = s.hash.slice(s.hash.lastIndexOf(":") + 1), isView = ownViews(s.steps || [], runHash, atStep, atTs);
     if (!text || !hasTokens(text, isAlias, isView)) { d.prose(answerWords(text || "(no answer)"), muted, `${rawLabel} · ${RAW_MODEL}`); return; }
     // Accumulate prose + INLINE (short-scalar / latex) citations into a running paragraph; FLUSH it before a
     // BLOCK citation (a table/image/code) so blocks stand alone while inline values flow in the sentence.
@@ -121,7 +123,7 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
         // A bare `@view:` embed exports as the output its record names, as a `| view:` embed does (a view is not drawn
         // here); an id no step of this run minted is said so. A name means the latest view so
         // named by the step the answer arrived at, as it does live.
-        const viewOut = seg.bare ? findViewRecord(s.steps || [], runHash, seg.view ?? "", atStep)?.handle.match(/^@tool:(\S+)$/)?.[1] : undefined;
+        const viewOut = seg.bare ? findViewRecord(s.steps || [], runHash, seg.view ?? "", atStep, atTs)?.handle.match(/^@tool:(\S+)$/)?.[1] : undefined;
         if (seg.bare && !viewOut) { buf += ` ⟨${viewNotInSession(seg.view ?? "")}⟩ `; continue; }
         const step = resolve(viewOut ?? seg.id);
         if (!step) { buf += ` ⟨unresolved @tool:${viewOut ?? seg.id}⟩ `; continue; }
@@ -165,7 +167,7 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
 // ResultBlock so the export carries the same deliverable. Only when the finalized answer set has a @tool output.
 function writeResult(s: Session, d: Sink): void {
     const { isAlias } = citedCalls<AgentStep>(s.steps || [], s.answers?.at(-1)?.atStep);
-    if (!s.answer || !hasTokens(s.answer, isAlias, ownViews(s.steps || [], s.hash.slice(s.hash.lastIndexOf(":") + 1), s.answers?.at(-1)?.atStep))) return;
+    if (!s.answer || !hasTokens(s.answer, isAlias, ownViews(s.steps || [], s.hash.slice(s.hash.lastIndexOf(":") + 1), s.answers?.at(-1)?.atStep, s.answers?.at(-1)?.ts))) return;
     d.head("Result");
     writeAnswer(s.answer, s, d, false, "Result");
 }
@@ -200,7 +202,7 @@ function emitTokenBlock(step: AgentStep, slot: "in" | "out", d: Sink): void {
     const desc = slot === "in" ? step.renderIn : step.renderOut;
     const base = `tok-${step.step}`;
     if (desc?.type === "image") { d.image(desc.src, base, desc.label || `step ${step.step}`); return; }
-    if (desc?.type === "look") { d.image(desc.image, base, desc.label || "look"); return; }
+    if (desc?.type === "look" && desc.image) { d.image(desc.image, base, desc.label || "look"); return; }
     if (desc?.type === "table") { prefixTable(d, desc.columns, desc.rows, desc.rowCount, desc.truncated === true); return; }
     if (desc?.type === "code") { d.code(desc.format ? beautifyJs(desc.text) : desc.text, desc.lang || "javascript"); emitTemplates(desc, d); return; }
     if (desc?.type === "python-in") { d.code(desc.code, "python"); return; }   // just the code, not the input table
@@ -490,7 +492,7 @@ function writeAgent(s: Session, d: Sink): void {
         // what the panel puts in a tooltip is written out here.
         if ("resume" in x) {
             const r = x.resume;
-            d.divider(`${r.url ? `resumed on ${r.url}` : "resumed with no tab"}${r.fromUrl ? ` (was ${r.fromUrl})` : ""} · after ${fmtDur(r.afterMs)}`);
+            d.divider(`${r.url ? `resumed on ${r.url}` : noTabResumeText(r)}${r.fromUrl ? ` (was ${r.fromUrl})` : ""} · after ${fmtDur(r.afterMs)}`);
             d.note(`did not survive the resume: ${r.dropped.join("; ")}`);
             if (r.kept?.length) d.note(`kept across the resume: ${r.kept.join("; ")}`);
             if (r.python) d.note(pythonResumeText(r.python));
@@ -499,7 +501,7 @@ function writeAgent(s: Session, d: Sink): void {
         const a = x.answer;
         d.head(x.last ? (a.hitCap ? "Stopped (step cap)" : a.cancelled ? "Cancelled" : a.error ? "Error" : "Answer") : "Answered");
         if (a.error) d.code(a.error);
-        else writeAnswer(a.text || "(no answer)", s, d, !a.text, undefined, a.atStep);
+        else writeAnswer(a.text || "(no answer)", s, d, !a.text, undefined, a.atStep, a.ts);
         if (x.last && !a.error) writeResult(s, d);   // the bottom-of-answer tool outputs, after the latest answer
     };
     const flush = (before: number) => { while (ii < inter.length && inter[ii].pos < before) emitInter(inter[ii++]); };
@@ -699,7 +701,7 @@ function writeAgent(s: Session, d: Sink): void {
         } else if (st.renderOut && st.renderOut.type === "look") {
             // A delegated look: the image the reader saw + which model + its output.
             const lk = st.renderOut;   // local: TS widens st.renderOut back to the union inside the closure
-            d.image(lk.image, `step-${st.step}`, `step ${st.step} — ${lk.label || "look"} · viewed by ${lk.model || "default"}`);
+            if (lk.image) d.image(lk.image, `step-${st.step}`, `step ${st.step} — ${lk.label || "look"} · viewed by ${lk.model || "default"}`);
             if (lk.prompt) d.details("prompt sent", () => d.code(lk.prompt as string));
             if (lk.output) d.code(lk.output);
         }
@@ -733,6 +735,7 @@ function writeAgent(s: Session, d: Sink): void {
             if (st.feedback.via === "text" && st.feedback.prompt) d.details("prompt sent", () => d.code(st.feedback!.prompt as string));
             if (st.feedback.via === "text" && st.feedback.text) d.block("Description sent to the model", st.feedback.text);
         }
+        if (st.imageRefused) d.note(stepImageNote(st.imageRefused));
         // A page-transition marker after a SUCCESSFUL navigate step — the same run-log divider the sidebar
         // draws, so a run spanning pages reads the same in the export (skip a denied/errored nav — no change).
         if (st.tool === "navigate" && st.approval !== "denied" && st.result && !st.result.startsWith("Error")) {

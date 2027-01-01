@@ -309,6 +309,8 @@ worker drives with `autoApprovePython` on:
    argument that can write is not listed at all (`UNLISTED` in make-corpus-count.py): `ndarray.any`, `max`, `sum` and
    `mean` are out of the listed kinds, as `round` is, because a checker on a C method does not survive a `*` or `**`
    call, which reaches the gate as the bound builtin rather than the descriptor its tables key on. These calls ask. `tests/python-dialect-out-args.test.mjs` enumerates both.
+   A dtype text may name a zone as a fixed offset or an `Area/Name` text, with a further `/Name` only where the zone data has one; any other asks (`python-dialect-zone.ts`).
+   `EST` and `Japan` ask; write `America/New_York` or `+09:00`.
    **A builtin that calls its argument takes only the cell's own functions and a fixed list; a refused builtin asks at
    the name** (`python-dialect-callers.ts`). It covers `map`, `filter`, `sorted`, `min`, `max`
    and `list.sort` (`DIALECT_CALLERS`), the pandas methods that call an argument (`DIALECT_PANDAS_CALLERS`, classes
@@ -408,6 +410,10 @@ worker drives with `autoApprovePython` on:
    function under a new name), at any depth, makes the try a refusal: `it leaves 'f' holding …`. Nothing passes by
    identity: a value the namespace already held, under a NEW name (`a = ml`, `h = helper`), would hide from the card
    what it is (#896). The try writes nothing to the live stdout stream; its print reaches the call only when it finished.
+   The collector does not run during an inside cell: it is off for the run, then as it was, so a cell's own reference
+   cycles are freed after the cell and count toward its memory cap until then. An inside cell is not refused for the
+   clean-up of an earlier cell's leftovers. Jupyter leaves the collector on during a cell; ours differs because an
+   inside cell runs under a gate and a cap. `tests/python-inside-collector.test.mjs`
 5. If it is refused (`NotInDialect`, including the step budget and the memory cap, or a `SystemError` from an undo
    log that did not replay), the namespace is left as it was and the output and value are discarded. The worker
    answers `notInDialect`, with the fork's own line for a check-time refusal and the cell's frame's for a run-time one
@@ -448,7 +454,8 @@ retries PY_RUN once if the offscreen doc was torn down (SW slept → "Receiving 
 exist"). The sandbox's third-party packages are a **single source of truth** in
 `python-env.ts` (`PY_PACKAGES`) — the offscreen `loadPackage`, the prelude imports, and the
 tool description's "in scope" list all derive from it, so adding a package (e.g. pandas) is
-one edit. When `python_exec` is in an `ml.agent` toolset, `PYTHON_CLAUSE` is appended to the
+one edit. `tzdata` is loaded at start and not named to the model: the sandbox has no system zone
+files, so a zone by name (`ZoneInfo("US/Pacific")`, pandas' `tz=`) reads it or fails. When `python_exec` is in an `ml.agent` toolset, `PYTHON_CLAUSE` is appended to the
 system prompt telling the model to **delegate** arithmetic/matrix/probability/precise
 computation to it (it predicts tokens, it doesn't calculate) instead of guessing; when
 `python_exec` is absent but `exec` is present, `EXEC_COMPUTE_CLAUSE` is the fallback
@@ -787,6 +794,12 @@ library lands in memory then differs from start to start; a saved image needs th
 wheel that fails is reported by Pyodide and the rest still load, as before; a missing dependency is tried again by each
 package that needs it.
 
+The worker keeps the list of what it loaded, in order (`loadRecord`, load-record.ts): the start-up and lazy packages, each
+installed wheel and each approved tier 3 library, with their hashes. A saved image will be bound to it
+(docs/spec/PYTHON_SNAPSHOT.md, Conditions 2). A load added anywhere goes through it: `loadInOrder(py, names, recorded)` for a
+package, `loads.track` or `loadLibraries` for the rest. A name or a hash in it comes from the lock file or from what the
+worker was handed, never from the interpreter's answer, which an approved cell can choose.
+
 `PyPackage.prepare` runs once, before the lockdown, right after the start-up packages load (`PY_STARTUP_PREPARE`, in
 `getPyodide`, then `lockdownReadonly`). pyarrow needs it: its `unix_timezones` dependency does `import js` at import time, and a locked-down
 run has no `js` — while its prelude's `import pandas` imports pyarrow. Importing it first, where `js` exists, puts
@@ -1057,8 +1070,8 @@ alone.
   `mode`: a cell outside the dialect asks, whatever it does.
 - **After a cell runs outside the dialect in a worker, no later cell there is tried inside** (the outside mark): each
   asks until the worker is replaced. A new message to a Python worker marks unless `WORKER_POSTS` says it runs no cell code.
-- **The lock is not what ships.** `pyodide-lock.json` names 354 packages; the extension ships the 25 of the start-up
-  set's closure (`pkg-shipped.gen.ts`). Anything that treats a lock entry as present on disk is wrong for the other 329.
+- **The lock is not what ships.** `pyodide-lock.json` names 354 packages; the extension ships the 26 of the start-up
+  set's closure (`pkg-shipped.gen.ts`). Anything that treats a lock entry as present on disk is wrong for the other 328.
 - **A Python callable a cell gave JavaScript is REVOKED at the cell's cancel, never destroyed** (`cell-gate.ts`): a
   destroyed proxy throws when a timer fires it, and the throw kills the worker. Revoke after the spend, never before.
 - **The wheels (`pyodide-wheels/`) are gitignored, and a missing set fails only at run time**, as

@@ -324,6 +324,61 @@ test("a reload keeps the open session", async () => {
     await page.close();
 });
 
+// --- a formula wider than the text ---
+
+/** Send a sentence that holds a wide formula and a narrow one, and give back the paragraph of the reply that repeats it. */
+async function saidFormula(page) {
+    await row(page, CHAT).click();
+    const box = page.locator(".chat-main textarea").last();
+    await box.fill(String.raw`Sum over the groups: $\text{bytes per token} = 2 \cdot b \left(n_1 h_1 d_1 + n_2 h_2 d_2 + n_3 h_3 d_3 + n_4 h_4 d_4 + n_5 h_5 d_5 + n_6 h_6 d_6\right)$ with $b$ bytes per element.`);
+    await box.press("Enter");
+    const said = page.locator(".chat-transcript p", { hasText: "You said:" }).last();
+    await expect(said).toContainText("bytes per element.");
+    await expect(said.locator(".tex-piece").last()).toBeVisible();
+    return said;
+}
+
+test("phone: a formula in a sentence that is wider than it scrolls to its end by touch and by wheel, and one that fits has nothing to scroll", async () => {
+    const { page } = await open(PHONE, "", null, true);
+    const pieces = (await saidFormula(page)).locator(".tex-piece"), wide = pieces.filter({ hasText: "n6" });
+    // The transcript glides to its newest line first, and a finger put down during that glide holds the transcript.
+    await page.locator(".chat-transcript").evaluate((el) => new Promise((done) => {
+        let last = -1, still = 0;
+        const look = () => { still = el.scrollTop === last ? still + 1 : 0; last = el.scrollTop; if (still >= 20) done(); else requestAnimationFrame(look); };
+        look();
+    }));
+    await wide.scrollIntoViewIfNeeded();
+    const at = () => wide.evaluate((el) => ({ left: el.scrollLeft, end: el.scrollWidth - el.clientWidth }));
+    const { end } = await at();
+    expect(end).toBeGreaterThan(20);
+    const box = await wide.boundingBox(), cdp = await page.context().newCDPSession(page);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(PHONE.width);
+    const y = box.y + box.height / 2, from = box.x + box.width - 10;
+    // The press lands on the formula, not on something drawn over it.
+    expect(await page.evaluate(([px, py]) => !!document.elementFromPoint(px, py)?.closest(".tex-piece"), [from, y])).toBe(true);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from, y }] });
+    for (let x = from - 20; x > box.x + 10; x -= 20) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(async () => (await at()).left, { message: "touch" }).toBeGreaterThanOrEqual(end - 1);
+    await wide.evaluate((el) => { el.scrollLeft = 0; });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: from, y, deltaX: end + 40, deltaY: 0 });
+    await expect.poll(async () => (await at()).left, { message: "wheel" }).toBeGreaterThanOrEqual(end - 1);
+    expect(await pieces.evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight).length)).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.close();
+});
+
+test("a sentence with a formula that fits is copied as one line", async () => {
+    const { page } = await open(PHONE);
+    const said = await saidFormula(page);
+    const copied = await said.evaluate((el) => { getSelection().selectAllChildren(el); return getSelection().toString(); });
+    expect(copied).toContain(" with b bytes per element.");
+    await page.close();
+});
+
+// --- the start page ---
+
 test("phone: starting a chat from the list, and the start page asks only what it must @mobile", async () => {
     const { page, errors } = await open(PHONE);
     // The compose button opens the start page, on Agent: a run on a page is what this page is for.
@@ -793,6 +848,86 @@ test("a transcript that arrives from a short ring pages back to its start as you
     await failing.page.getByRole("button", { name: "Try again" }).click();
     await expect(failing.page.locator(".chat-earlier")).toHaveCount(0);
     await failing.page.close();
+});
+
+/** The demo session `RUN` with 600 messages an hour old, of which a subscription brings the newest 60. */
+async function openLongRun(latencyMs, dropsStart) {
+    const { page, errors } = await open(DESKTOP);
+    await page.evaluate(({ latencyMs, dropsStart }) => {
+        const fake = globalThis.__chatFake, key = "laptop:c0ffee12", hash = "c0ffee12", base = Date.now() - 3600e3;
+        for (let i = 1; i <= 600; i++) fake.emit(key, { id: hash, ts: base + i, save: true, session: { hash, turn: 0 }, kind: "agent-say", text: `message number ${i} of the long run` });
+        fake.ringLimit = 60;
+        fake.ringDropsStart = dropsStart;
+        fake.latencyMs = latencyMs;
+        location.hash = `#/s/${encodeURIComponent(key)}`;
+    }, { latencyMs, dropsStart });
+    await expect(page.getByText("message number 600 of")).toBeVisible();
+    return { page, errors };
+}
+
+test("a reader who scrolls on while an older page loads is not put back where they asked for it", async () => {
+    const { page, errors } = await openLongRun(1500, false);
+    const transcript = page.locator(".chat-transcript");
+    await transcript.hover();
+    const place = () => transcript.evaluate((el) => el.scrollTop);
+    // Up to where the page is asked for, and a little further. A wheel lands some frames after it is sent, and the
+    // transcript grows on the way up: each one comes to rest before the place is read, or `asked` is read too early.
+    const rest = (from) => transcript.evaluate((el, from) => new Promise((done) => {
+        let last = el.scrollTop, moved = last !== from, still = 0;
+        const look = () => {
+            still = el.scrollTop === last ? still + 1 : 0;
+            moved ||= el.scrollTop !== last;
+            last = el.scrollTop;
+            if (moved && still >= 10) done(); else requestAnimationFrame(look);
+        };
+        look();
+    }), from);
+    for (let at = await place(); at > 700; at = await place()) {
+        await page.mouse.wheel(0, -400);
+        await rest(at);
+    }
+    await expect(page.locator(".chat-earlier")).toContainText("Loading earlier events");
+    const asked = await place();
+    await page.mouse.wheel(0, -300);
+    await expect.poll(place).toBeLessThan(asked - 250);
+    await transcript.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    // What the reader is on now, and where; the page has not landed yet.
+    const drawn = await page.locator(".chat-transcript .utext").count();
+    const top = (text) => transcript.evaluate((el, text) => [...el.querySelectorAll(".utext")].find((e) => e.textContent === text).getBoundingClientRect().top, text);
+    const read = await transcript.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return [...el.querySelectorAll(".utext")].find((e) => e.getBoundingClientRect().bottom > (box.top + box.bottom) / 2).textContent;
+    });
+    const before = await top(read);
+    await expect(page.locator(".chat-earlier")).toContainText("Loading earlier events");
+    await expect.poll(() => page.locator(".chat-transcript .utext").count()).toBeGreaterThan(drawn);
+    expect(Math.abs(await top(read) - before)).toBeLessThanOrEqual(2);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a long session whose first event did not arrive is drawn from its newest events, and stays drawn as older ones load", async () => {
+    const { page, errors } = await openLongRun(100, true);
+    const transcript = page.locator(".chat-transcript");
+    // Every frame from here on: how many messages are drawn. Messages in between are not lost sight of for one.
+    await transcript.evaluate((el) => {
+        globalThis.__fewest = Infinity;
+        const look = () => { globalThis.__fewest = Math.min(globalThis.__fewest, el.querySelectorAll(".utext").length); requestAnimationFrame(look); };
+        look();
+    });
+    const drawn = await page.locator(".chat-transcript .utext").count();
+    await transcript.hover();
+    // The window draws what is held first, then pages are asked for: keep scrolling until several have landed.
+    await page.waitForFunction((n) => {
+        const el = document.querySelector(".chat-transcript");
+        el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -100 }));
+        el.scrollTop -= 100;
+        return el.querySelectorAll(".utext").length > n;
+    }, drawn + 60, { polling: "raf" });
+    expect(await page.evaluate(() => globalThis.__fewest)).toBeGreaterThanOrEqual(drawn);
+    expect(errors).toEqual([]);
+    await page.close();
 });
 
 test("the tab list ends inside the window however short it is, and scrolls instead", async () => {
@@ -4453,6 +4588,163 @@ test("an open chat session's footer usage figure follows a new usage sample with
     await page.close();
 });
 
+// --- a task's output box: a new read leaves the reader where they are ---
+
+/** `line 000 …` to `line 0nn …`, as a cell prints them, one of them per `[from, to)`. */
+const printed = (from, to, extra = {}) => Array.from({ length: to - from }, (_, i) => `line ${String(from + i).padStart(3, "0")} ${extra[from + i] ?? "value"}`).join("\n");
+
+/** The tasks page with the running Python task's detail open, showing `text` under its heading, with line times when `timed`. */
+async function openTaskOutput(viewport, timed, text, touch = false) {
+    const { page, errors } = await open(viewport, "#/tasks", null, touch);
+    let rev = 0;
+    /** Answer the next read with `next`, and wait until it is drawn. */
+    const print = async (next) => {
+        const full = `stdout (so far, read ${++rev}):\n${next}`;
+        await page.evaluate(([t, r, m]) => {
+            // A time of its own for every line, so every row prints one in its gutter.
+            let off = 0;
+            const marks = t.split("\n").map((line, i) => { const at = off; off += line.length + 1; return [at, Date.now() + i * 1000]; });
+            globalThis.__chatTasks.outputs.t2 = { text: t, rev: r, ...(m ? { marks } : {}) };
+        }, [full, `r${rev}`, timed]);
+        await expect(page.locator(".task-out")).toContainText(`read ${rev}):`);
+    };
+    await page.evaluate(() => { globalThis.__chatTasks.outputs.t2 = { text: "starting", rev: "r0" }; });
+    await page.locator('.task-row[data-task="t2"] .task-disc').click();
+    await expect(page.locator(".task-out")).toContainText("starting");
+    await print(text);
+    return { page, errors, print };
+}
+
+/** How far below the output box's top the text `needle` stands, in px. */
+const heightOf = (page, needle) => page.evaluate((n) => {
+    const box = document.querySelector(".task-out");
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.data.indexOf(n);
+        if (at < 0) continue;
+        const r = document.createRange();
+        r.setStart(node, at); r.setEnd(node, at + n.length);
+        return r.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    }
+    return null;
+}, needle);
+const scrollOutput = (page, top) => page.evaluate((t) => new Promise((done) => {
+    const box = document.querySelector(".task-out");
+    box.scrollTop = t;
+    requestAnimationFrame(() => requestAnimationFrame(done));   // after the box heard its own scroll
+}), top);
+const fromEnd = (page) => page.evaluate(() => { const b = document.querySelector(".task-out"); return b.scrollHeight - b.scrollTop - b.clientHeight; });
+
+for (const timed of [false, true]) {
+    const how = timed ? "with line times" : "without times";
+    test(`task output ${how}: scrolled up, the same line stays at the same height as lines drop off the start; at the end it follows`, async () => {
+        const { page, errors, print } = await openTaskOutput(DESKTOP, timed, printed(0, 60));
+        expect(await fromEnd(page)).toBeLessThanOrEqual(4);
+        await print(printed(10, 70));
+        await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(4);
+        await scrollOutput(page, 300);
+        const needle = await page.evaluate(() => {
+            const b = document.querySelector(".task-out"), top = b.getBoundingClientRect().top;
+            const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                for (const m of node.data.matchAll(/line \d{3}/g)) {
+                    const r = document.createRange();
+                    r.setStart(node, m.index); r.setEnd(node, m.index + m[0].length);
+                    if (r.getBoundingClientRect().top >= top + 20) return m[0];
+                }
+            }
+        });
+        const was = await heightOf(page, needle);
+        await print(printed(18, 85));
+        expect(Math.abs(await heightOf(page, needle) - was)).toBeLessThan(2);
+        expect(await fromEnd(page)).toBeGreaterThan(50);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+
+    test(`task output ${how}: a selection the next read still holds stays selected`, async () => {
+        const { page, errors, print } = await openTaskOutput(DESKTOP, timed, printed(0, 60));
+        await scrollOutput(page, 200);
+        await page.evaluate(() => {
+            const walker = document.createTreeWalker(document.querySelector(".task-out"), NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                const at = node.data.indexOf("line 030 value");
+                if (at >= 0) { document.getSelection().setBaseAndExtent(node, at, node, at + "line 030 value".length); return; }
+            }
+        });
+        const selected = () => page.evaluate(() => document.getSelection().toString());
+        expect(await selected()).toBe("line 030 value");
+        await print(printed(12, 80));
+        expect(await selected()).toBe("line 030 value");
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+
+    test(`task output ${how}: the current find match stays the current one and the box is not scrolled back to it`, async () => {
+        const marks = { 5: "needle", 30: "needle", 55: "needle" };
+        const { page, errors, print } = await openTaskOutput(DESKTOP, timed, printed(0, 90, marks));
+        await page.getByRole("button", { name: "Find in output" }).click();
+        // A match at the start of a line paints that line's text only, never the time gutter beside it.
+        await page.locator(".r-find-q").fill("line");
+        await expect.poll(() => page.evaluate(() => [...new Set([...CSS.highlights.values()].flatMap((h) => [...h].map(String)))])).toEqual(["line"]);
+        await page.locator(".r-find-q").fill("needle");
+        await expect(page.locator(".r-find-n")).toHaveText("1 of 3");
+        await page.getByRole("button", { name: "Next match" }).click();
+        await expect(page.locator(".r-find-n")).toHaveText("2 of 3");
+        await expect.poll(async () => Math.abs(await heightOf(page, "line 030") - 80)).toBeLessThan(40);
+        // The reader goes elsewhere; the match stays the current one.
+        await scrollOutput(page, 1200);
+        const was = await heightOf(page, "line 066");
+        await print(printed(12, 100, marks));
+        await expect(page.locator(".r-find-n")).toHaveText("1 of 2");
+        expect(Math.abs(await heightOf(page, "line 066") - was)).toBeLessThan(2);
+        // It drops out, with the lines above the view: the find moves on to the next, and the reader is not moved to it.
+        await print(printed(40, 110, marks));
+        await expect(page.locator(".r-find-n")).toHaveText("1 of 1");
+        expect(Math.abs(await heightOf(page, "line 066") - was)).toBeLessThan(2);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("task output on a phone: the row has the last lines, the pane has the find; Escape and Back close it and nothing under it", async () => {
+    const { page, errors } = await open(PHONE, `#s=${encodeURIComponent(WAITING)}`, null, true);
+    await setBackground(page, WAITING, { running: 2, waiting: 0 });
+    await page.locator(".tasks-pill").click();
+    await page.locator('.sum-tasks .task-row[data-task="t2"] .task-disc').click();
+    await expect(page.locator(".task-out")).toContainText("fold 2/5");
+    await expect(page.locator(".task-out-find, .task-out-times")).toHaveCount(0);
+    const opener = page.getByRole("button", { name: "Open output" });
+    expect((await opener.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await opener.click();
+    const pane = page.getByRole("dialog", { name: "Task output" });
+    await expect(pane.getByRole("button", { name: "Close", exact: true })).toBeFocused();
+    for (const control of [page.locator(".task-out-find"), page.locator(".task-out-times")]) {
+        const r = await control.boundingBox();
+        expect(r.height).toBeGreaterThanOrEqual(44);
+        expect(r.width).toBeGreaterThanOrEqual(44);
+    }
+    await page.locator(".task-out-find").click();
+    await expect(page.locator(".r-find-q")).toBeFocused();
+    for (const b of await page.locator(".task-outwrap .r-find button").all()) expect((await b.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".r-find")).toHaveCount(0);
+    await expect(pane).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(pane).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    await expect(page.locator(".sum-tasks .task-out")).toBeVisible();
+    await opener.click();
+    await expect(pane).toBeVisible();
+    await page.goBack();
+    await expect(pane).toHaveCount(0);
+    await expect(page.locator(".sum-tasks .task-out")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".sum-tasks")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- background tasks on a row, and the banner for a run with no tab ---
 
 const setBackground = (page, key, background) => page.evaluate(([k, b]) => globalThis.__chatFake.updateSummary(k, { background: b }), [key, background]);
@@ -6832,6 +7124,20 @@ test("a long detached cell: the whole code opens at the line it is stopped on, f
     await page.close();
 });
 
+test("a detached cell's question after its turn ended: the step says it still waits while its task runs, and that it is gone once no task does", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await raiseDeckAsk(page, 1);
+    await expect(page.locator(".task-ask-deck .task-ask-card")).toHaveCount(1);
+    const line = page.locator(".task-ask-line");
+    await expect(line, "its card is up: no line").toHaveCount(0);
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "done", pendingApprovals: 0, background: { running: 1, waiting: 0 } }), WAITING);
+    await expect(line).toHaveText("Still waiting for approval. Answer it in the browser that runs this session.");
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { background: { running: 0, waiting: 1 } }), WAITING);
+    await expect(line).toHaveText("This question can no longer be answered.");
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
 // The deck's count and arrows exist only at two or more cards, drawn in each card's top-right corner out of its flow
 // (CardDeck's DeckHead, ui-kit.tsx, drawn INSIDE each card; sidebar.css `.task-ask-deck-head`): the second card's arrival moves nothing under the pointer.
 
@@ -9190,6 +9496,41 @@ test("a call the approval card opened, and the person only answered, still folds
     expect(errors).toEqual([]);
     await page.close();
 });
+
+// --- a scrolling box inside a transcript: a thin bar of our own, its room kept whether or not there is anything to scroll ---
+
+test("an embedded output's scrollbar is thin, takes its room before there is anything to scroll, and the pane scrolls", async () => {
+    const { page, errors } = await openWithScrollbars(DESKTOP);
+    await page.goto(server.url + `#s=${encodeURIComponent(WATCHED)}`);
+    await page.evaluate((k) => {
+        const hash = k.split(":").pop();
+        const emit = (e) => globalThis.__chatFake.emit(k, { id: `${hash}-bar`, ts: Date.now(), session: { hash, turn: 9 }, ...e });
+        const long = Array.from({ length: 80 }, (_, i) => `line ${i} of a fetched page`).join("\n");
+        emit({ kind: "agent-step", id: `${hash}-bar1`, save: false, step: 1, seq: 901, tool: "fetch_url", token: "aaaa111", arguments: {}, result: long, toolMs: 5 });
+        emit({ kind: "agent-step", id: `${hash}-bar2`, save: false, step: 2, seq: 902, tool: "fetch_url", token: "bbbb222", arguments: {}, result: "one short line\nand a second", toolMs: 5 });
+        emit({ kind: "agent-result", save: true, steps: 9, hitCap: false, summary: "![long](@tool:aaaa111:out)\n\n![short](@tool:bbbb222:out)" });
+    }, WATCHED);
+    const panes = page.locator(".msg.asst").last().locator(".tok-block .r-outscroll");
+    await expect(panes).toHaveCount(2);
+    const measure = (pane) => pane.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return {
+            bar: el.offsetWidth - el.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth),
+            content: el.clientWidth, over: el.scrollHeight > el.clientHeight,
+        };
+    });
+    const long = await measure(panes.nth(0)), short = await measure(panes.nth(1));
+    expect(long.over, "the long output overflows its pane").toBe(true);
+    expect(short.over, "the short one does not").toBe(false);
+    expect(long.bar, "a classic bar is drawn here").toBeGreaterThan(0);
+    expect(long.bar, "and it is the thin one, not the browser's").toBeLessThanOrEqual(10);
+    expect(short.content, "the content is as wide with nothing to scroll").toBe(long.content);
+    await panes.nth(0).evaluate((el) => { el.scrollTop = 100; });
+    expect(await panes.nth(0).evaluate((el) => el.scrollTop)).toBe(100);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- what the paused call's variables held, drawn after its line ---
 test("pause marks: the values wrap inside a narrow code block, widen no scroll, move no code and are in no selection", async () => {
     for (const width of [246, 360]) {

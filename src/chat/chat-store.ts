@@ -131,7 +131,7 @@ export class ChatStore {
      * reset or a re-subscribe in between makes it a different one, and replaying these over it would append every
      * answer and user message a second time.
      */
-    private readonly deferred = new Map<SessionKey, { feed: SessionFeed; epoch: string; from: number; pages: { pos?: number; event: MlDebugEvent }[][] }>();
+    private readonly deferred = new Map<SessionKey, { feed: SessionFeed; epoch: string; from: number; oldest: number; pages: { pos?: number; event: MlDebugEvent }[][] }>();
     /** How many files each session holds, as the root `files.list` last said (`count`); absent until asked, and after a
      *  runtime that answered `unsupported`: the session menu offers Files only for a session with an entry. */
     private readonly _filesCount = signal<ReadonlyMap<SessionKey, NonNullable<FilesListing["count"]>>>(new Map());
@@ -417,6 +417,13 @@ export class ChatStore {
      * shows the tail it had before the pull, with the rest fetched and invisible.
      */
     async loadEarlier(key: SessionKey, opts?: { defer?: boolean }): Promise<void> {
+        await this.page(key, opts);
+        // Asked again by a reader whose runtime could not be reached when the session was opened.
+        if (!opts?.defer && awaitingStart(key)) await this.askStart(key);
+    }
+
+    /** One page, for {@link loadEarlier} and for {@link untilStart}, which has asked for the start already. */
+    private async page(key: SessionKey, opts?: { defer?: boolean }): Promise<void> {
         const at = this._earlier.value.get(key);
         const feed = this.feeds.get(key);
         const id = parseSessionKey(key);
@@ -446,10 +453,10 @@ export class ChatStore {
         // reducer.
         if (opts?.defer) {
             const d = this.deferred.get(key);
-            if (d) d.pages.push(page);
-            else this.deferred.set(key, { feed, epoch, from: at.from, pages: [page] });
+            if (d) { d.pages.push(page); d.oldest = r.data.from; }
+            else this.deferred.set(key, { feed, epoch, from: at.from, oldest: r.data.from, pages: [page] });
         } else {
-            const all = [...page, ...this.heldFrom(key, at.from)];
+            const all = this.spliced(key, page, r.data.from, at.from);
             forgetSessionReduced(key);
             batchReduce(() => { for (const e of all) this.reduce(id.runtime, e.event); });
             rev.value++;
@@ -476,7 +483,7 @@ export class ChatStore {
         if (!id || this.feeds.get(key) !== d.feed || d.feed.currentEpoch !== d.epoch) return;
         // The pages were fetched newest-first, so history order is the reverse of them, then what was already held
         // when the deferral began — plus anything the live stream has appended since, which sorts after all of it.
-        const all = [...d.pages.reverse().flat(), ...this.heldFrom(key, d.from)];
+        const all = this.spliced(key, d.pages.reverse().flat(), d.oldest, d.from);
         forgetSessionReduced(key);
         batchReduce(() => { for (const e of all) this.reduce(id.runtime, e.event); });
         rev.value++;
@@ -485,24 +492,72 @@ export class ChatStore {
         else this.applied.delete(key);
     }
 
-    /** What is held for a session from history position `from` on. A held event BEFORE it is one the stream sent
-     *  ahead of the tail (the session's start, kept in a short ring), which the page being applied already has in
-     *  its proper place. An event with no position cannot be placed and is kept where it was. */
-    private heldFrom(key: SessionKey, from: number): { pos?: number; event: MlDebugEvent }[] {
-        return (this.applied.get(key) ?? []).filter((e) => e.pos == null || e.pos >= from);
+    /**
+     * Fetched pages (in history order, the oldest at `oldest`) put into what is held, which began at `from`.
+     *
+     * A held event before `from` is one the stream sent ahead of the tail (the session's start, kept in a short ring).
+     * One the pages cover is dropped, since they have it in its proper place; one older than every page stays first,
+     * or a page that does not reach the start would leave the reducer with no session at all until one did. An event
+     * with no position cannot be placed and is kept where it was.
+     */
+    private spliced(key: SessionKey, pages: { pos?: number; event: MlDebugEvent }[], oldest: number, from: number): { pos?: number; event: MlDebugEvent }[] {
+        const held = this.applied.get(key) ?? [];
+        return [...held.filter((e) => e.pos != null && e.pos < oldest), ...pages, ...held.filter((e) => e.pos == null || e.pos >= from)];
     }
 
     /**
-     * A ring that no longer holds the session's START shows nothing: the reducer parks every step until the start
-     * arrives, rather than inventing a session around them. Page back until it does, a bounded number of times. The
-     * runtime is meant to keep the start in the ring, so this is the fallback, not the path.
+     * A subscription that did not bring the session's START shows nothing: the reducer parks every step until it
+     * arrives, rather than inventing a session around them. So ask for that one event, and leave the rest to the reader's
+     * scrolling. A runtime whose history does not reach the start cannot give it: then page back, a bounded number of times.
      */
     private async untilStart(key: SessionKey): Promise<void> {
+        if (sessionMap.has(key)) return;
+        this.setEmpty(key, false);   // not known until the runtime has answered
+        const feed = this.feeds.get(key);
+        await this.askStart(key);
         for (let i = 0; i < AUTO_PAGES && awaitingStart(key) && this._earlier.value.get(key)?.more; i++) {
             const before = this._earlier.value.get(key)?.from;
-            await this.loadEarlier(key);
-            if (this._earlier.value.get(key)?.from === before) return;   // failed, or discarded: stop, and say so above
+            await this.page(key);
+            if (this._earlier.value.get(key)?.from === before) break;   // failed, or discarded: stop, and say so above
         }
+        if (this.feeds.get(key) === feed && !this.holding.has(key)) this.setEmpty(key, !sessionMap.has(key));
+    }
+
+    /** The request for a session's first event, while one is out, and the history (epoch) it asks about. */
+    private readonly asking = new Map<SessionKey, { epoch: string | null | undefined; out: Promise<void> }>();   // state: plumbing — one request, gone when it answers
+
+    /** Ask the runtime for a session's first event and put it before what is held: once when a history has arrived without
+     *  it, once more with each page a reader asks for while nothing is drawn, and never two at a time for one
+     *  history. A history that replaced another asks for its own: the answer to the old request is not its start. */
+    private askStart(key: SessionKey): Promise<void> {
+        const epoch = this.feeds.get(key)?.currentEpoch, now = this.asking.get(key);
+        if (now && now.epoch === epoch) return now.out;
+        const out = this.fetchStart(key).finally(() => { if (this.asking.get(key)?.out === out) this.asking.delete(key); });
+        this.asking.set(key, { epoch, out });
+        return out;
+    }
+
+    /** {@link askStart}'s request. Nothing changes where it is not the first event of this session's history that comes back, or
+     *  where a page brought it meanwhile. */
+    private async fetchStart(key: SessionKey): Promise<void> {
+        const feed = this.feeds.get(key), id = parseSessionKey(key);
+        if (!feed || !id) return;
+        const epoch = feed.currentEpoch;
+        const r = await this.send({ type: "session.backfill", session: id, before: 1, limit: 1 }, { quiet: true });
+        if (!r.ok || r.data.session?.hash !== id.hash || r.data.epoch !== epoch || r.data.from !== 0) return;
+        const event = r.data.events[0];
+        if (event?.session?.hash !== id.hash || this.feeds.get(key) !== feed || feed.currentEpoch !== epoch || this.holding.has(key)) return;
+        const held = this.applied.get(key);
+        if (!held || held.some((e) => e.pos === 0)) return;
+        const start = { pos: 0, event };
+        held.unshift(start);
+        forgetSessionReduced(key);
+        batchReduce(() => { for (const e of held) this.reduce(id.runtime, e.event); });
+        this.setEmpty(key, !sessionMap.has(key));
+        rev.value++;
+        // The phone's copy draws from its own events, with no runtime to ask.
+        const seen = this.seen.get(key);
+        if (seen && !seen.events.some((e) => e.pos === 0)) { seen.events.unshift(start); this.saveSoon(key); }
     }
 
     /** One event into the shared reducer, its timestamp on this client's clock, so a remote run's durations and the

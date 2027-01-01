@@ -46,6 +46,7 @@ import { energyRequest, cutOpenStretches, watchPower, watchSpot } from "./sw/sw-
 import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, sessionsLoaded, localRuntimeId, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, pageMayAdd, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
 import { backupAction, backupFailure } from "./sw/sw-backup";   // backup and restore, for Settings
 import { archiveCall, folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
+import { startVarsSweep } from "./sw/sw-vars-life";   // the names `ml.vars` kept for a session nothing holds
 import { startFilesSweep } from "./sw/sw-agent-files";   // the sweep of run-made files no session holds
 import { ensureHubRuntime, hubDevices, hubLog, hubState, revokeHubDevice, stopHubRuntime } from "./sw/sw-hub";   // this browser as a runtime on a hub
 import { housekeeping, handleHousekeepingReport, handleHousekeepingDump, handleJobsDump, senderOrigin } from "./sw/sw-housekeeping";
@@ -102,6 +103,8 @@ import { focusLineFor } from "./sw/sw-focus";
 import { chatFileHashFor, chatFileOf, chatHashFor, dropChatFile, holdChatFile, openChatPage } from "./sw/sw-open-chat";
 import { eventSession, withoutAskValues, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
 import { withoutStepEdits } from "./session/step-edits";   // a page's dump carries no step's `edits`
+import { withoutStepNames } from "./session/step-names";   // nor a cell's `names`
+import "./sw/sw-step-names";   // registers for a detached cell's names
 import { fetchUrlFor, pageFetchCaller } from "./sw/sw-fetch-url";
 import { watchRedirects } from "./sw/sw-redirects";
 import { fetchImageDataUrl } from "./sw/sw-image-fetch";
@@ -156,6 +159,13 @@ void hydrationDone.then(() => restoreReleases());
 // The value store's idle sweep: now, and on an alarm, since a worker evicted mid-run never releases what its session held.
 void finishOpenFileDeletes();   // the attached files whose delete the last worker did not finish
 startValueSweeps(liveHeldSessions);   // its first pass releases held rows no session can end any more
+// The sweep of `ml.vars`: what holds a session is asked as for its files, and a source that cannot answer drops nothing.
+startVarsSweep(async () => {
+    const [live, tasks, loaded] = await Promise.all([liveHeldSessions(), taskRunIdsStrict(), sessionsLoaded]);
+    if (!loaded) throw new Error("the session index is not loaded");
+    const withTask = new Set(tasks);
+    return (s) => live(s) || withTask.has(s) || !!sessionServer.index.get(s);
+});
 // The sweep of unheld run-made files: a backstop for the deletes a stopped worker never finished (FILE_ATTACHMENTS.md).
 startFilesSweep({
     live: liveHeldSessions,
@@ -1585,8 +1595,9 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                 tabId: tabId ?? null,
                 // Nor a start card's notice: it names the ask a decision is keyed by, which is the person's to answer.
                 // Nor a step's `edits`, the person's diff rows of their files (step-edits.ts): a page gets nothing of them.
+                // Nor which names a cell set (step-names.ts): the panel's alone.
                 // Nor what a cell's variables held at a call that asked.
-                debug: tabId != null ? (await pageDebugDump(tabId, sender.origin)).map((e) => withoutAskValues(withoutStepEdits(e))) : [],
+                debug: tabId != null ? (await pageDebugDump(tabId, sender.origin)).map((e) => withoutStepNames(withoutAskValues(withoutStepEdits(e)))).filter((e) => e !== null) : [],
                 frames: recentFrames(),
                 stream: resourceStreamStatus(),
                 ps: await listLoadedModels().catch(() => null),

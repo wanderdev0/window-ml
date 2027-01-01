@@ -20,6 +20,8 @@ const CLOSED = "the tab this session ran on is closed";
 
 /** One worker: its bundle, its session port, the rows it lists and a way to send it a command. */
 function worker({ idb, local, session, openTabs, config = {} }) {
+    const toTabs = [];   // every message sent to a tab
+    const silent = new Set();   // tabs that answer nothing
     const script = [];   // tool calls the model makes, one a request; empty, it answers "done"
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", taskNotifyOnly: true, ...config },
@@ -30,7 +32,7 @@ function worker({ idb, local, session, openTabs, config = {} }) {
             const next = script.shift();
             return jsonResponse({ choices: [{ message: next ? { content: "", tool_calls: [{ id: `call-${call.url.length}-${script.length}`, type: "function", function: { name: next.name, arguments: JSON.stringify(next.args) } }] } : { content: "done" } }] });
         },
-        onTabMessage: async (t, msg) => (msg.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : undefined),
+        onTabMessage: async (t, msg) => { toTabs.push({ tabId: t, msg }); return msg.type === "ADOPT_RUN_NOW" && !silent.has(t) ? { pageInfo: "" } : undefined; },
     });
     const port = bg.connect("ml-sessions", CHAT);
     port.send({ type: "sessions" });
@@ -55,7 +57,7 @@ function worker({ idb, local, session, openTabs, config = {} }) {
     };
     const turns = () => bg.calls.filter((c) => c.url.includes("/chat/completions"));
     const idle = (hash) => () => { const s = bg.context.__mlRunStateForTest(); return !s.controllers.includes(hash) && !s.starting.includes(hash); };
-    return { bg, rows, command, turns, idle, script };
+    return { bg, rows, command, turns, idle, script, toTabs, silent };
 }
 
 const sessionOf = (hash) => ({ runtime: "local", hash });
@@ -194,6 +196,152 @@ test("after an update: a stored row today's code left saying noTab, with no task
     assert.ok(await until(() => w.rows().get(hash) && !w.rows().get(hash).background), JSON.stringify(w.rows().get(hash)));
     assert.deepEqual(await sendAsClient(w, hash, w.rows().get(hash)), { ok: true, data: { mode: "turn" } });
     assert.ok(await until(() => w.turns().length === 1 && w.idle(hash)()), "the message started a turn");
+});
+
+// --- a message to a run whose tab is still OPEN, after the worker that held it was evicted ---
+
+const OTHER = "https://other.example/elsewhere";
+const NO_TAB_NOTE = "[this session was resumed with no tab";
+const say = async (w, hash, text = "what came back?") => structuredClone(await sendAsClient(w, hash, w.rows().get(hash), text));
+/** Did this worker hand any tab something that names the run? */
+const reachedTab = (w, hash) => w.toTabs.some((m) => JSON.stringify(m.msg).includes(hash));
+
+for (const task of [false, true]) {
+    test(`evicted, its tab open on the same site${task ? ", a waiting result" : ""}: the message starts the next turn on that tab`, T, async () => {
+        const r = await ran({ start: "tab", task });
+        const w = await r.evict();
+        assert.equal(w.rows().get(r.hash).page?.tabId, 7, "the row names the open tab");
+        assert.deepEqual(await say(w, r.hash), { ok: true, data: { mode: "turn" } });
+        if (task) await assertNextTurn(w, r.hash, 0);
+        else assert.ok(await until(() => w.turns().length === 1 && w.idle(r.hash)()), "the message started a turn");
+        assert.ok(!JSON.stringify(w.turns()[0].body).includes(NO_TAB_NOTE), "it is on its tab, so it is not told it has none");
+        assert.equal(w.rows().get(r.hash).page?.tabId, 7, "and stays there");
+        assert.equal(w.bg.tabsCreated.length, 0, "no tab was opened");
+    });
+}
+
+test("evicted, stopped at its step limit, its tab open on the same site: Continue goes on there", T, async () => {
+    const r = await ran({ start: "tab", capped: true, task: false });
+    const w = await r.evict();
+    assert.deepEqual(structuredClone(await w.command({ type: "session.continue", session: sessionOf(r.hash) })), { ok: true, data: {} });
+    assert.ok(await until(() => w.turns().length > 0 && w.idle(r.hash)()), "the run goes on");
+    assert.equal(w.rows().get(r.hash).page?.tabId, 7);
+});
+
+for (const [name, url] of [["another site", OTHER], ["a page the extension cannot run on", "chrome://settings/"]]) {
+    test(`evicted, its tab now on ${name}: the message is a turn with no tab, and nothing of the run reaches that page`, T, async () => {
+        const r = await ran({ start: "tab", task: false });
+        r.openTabs[0].url = url;
+        const w = await r.evict();
+        assert.deepEqual(await say(w, r.hash), { ok: true, data: { mode: "turn" } });
+        assert.ok(await until(() => w.turns().length === 1 && w.idle(r.hash)()), "the message started a turn");
+        assert.ok(JSON.stringify(w.turns()[0].body).includes(NO_TAB_NOTE), "the run is told it has no tab");
+        assert.equal(reachedTab(w, r.hash), false, "nothing that names the run went to a tab");
+        const note = /\[this session was resumed with no tab[^\]]*\]/.exec(JSON.stringify(w.turns()[0].body))[0];
+        assert.ok(note.includes(`the tab it ran on (${SITE_URL}) is now on another page.`), note);
+        assert.ok(!JSON.stringify(w.turns()[0].body).includes(url), "the model is never told which page the tab shows");
+        assert.equal(w.rows().get(r.hash).page?.tabId, undefined, "the row stops naming that tab");
+    });
+}
+
+test("evicted, its open tab covered by privacy mode: the message is refused, never a turn with no tab, and taken once the mode is off", T, async () => {
+    const r = await ran({ start: "tab", task: false });
+    const w = await r.evict();
+    w.bg.setLocal({ privacyMode: { all: true, tabs: [] } });
+    const refused = await say(w, r.hash);
+    assert.equal(refused.error?.code, "forbidden", JSON.stringify(refused));
+    await new Promise((res) => setTimeout(res, 200));
+    assert.equal(w.turns().length, 0, "no turn ran");
+    w.bg.setLocal({ privacyMode: { all: false, tabs: [] } });
+    assert.deepEqual(await say(w, r.hash), { ok: true, data: { mode: "turn" } });
+});
+
+test("evicted, its open tab does not answer: refused as a page that did not answer, never as closed, and taken once it answers", T, async () => {
+    const r = await ran({ start: "tab", task: false });
+    const w = await r.evict();
+    w.silent.add(7);
+    const refused = await say(w, r.hash);
+    assert.equal(refused.error?.code, "unavailable", JSON.stringify(refused));
+    assert.match(refused.error.message, /did not answer/);
+    assert.equal(w.turns().length, 0, "no turn ran");
+    w.silent.delete(7);
+    assert.deepEqual(await say(w, r.hash), { ok: true, data: { mode: "turn" } });
+});
+
+test("evicted, its tab navigates to another site while it is being put back: nothing is placed there, and the message is a turn with no tab", T, async () => {
+    const r = await ran({ start: "tab", task: false });
+    const w = await r.evict();
+    // The tab is read as still on the run's site, and is on the other one from the next read on.
+    const real = w.bg.context.chrome.tabs.get;
+    let reads = 0;
+    w.bg.context.chrome.tabs.get = async (...a) => { const tab = await real(...a); if (++reads === 1) { r.openTabs[0].url = OTHER; w.bg.commit?.(7, { documentId: "doc-other", url: OTHER }); } return tab; };
+    const sent = await say(w, r.hash);
+    assert.ok(reads > 1, "the tab was read again after it was checked");
+    assert.equal(reachedTab(w, r.hash), false, "nothing that names the run went to the new page");
+    assert.deepEqual(sent, { ok: true, data: { mode: "turn" } });
+    assert.ok(await until(() => w.turns().length === 1 && w.idle(r.hash)()));
+    assert.ok(JSON.stringify(w.turns()[0].body).includes(NO_TAB_NOTE));
+    assert.equal(w.rows().get(r.hash).page?.tabId, undefined);
+});
+
+test("evicted, two messages at once on an open tab: the run is put back once and neither message is lost", T, async () => {
+    const r = await ran({ start: "tab", task: false });
+    const w = await r.evict();
+    const sent = await Promise.all([say(w, r.hash, "FIRST-WORDS"), say(w, r.hash, "SECOND-WORDS")]);
+    assert.deepEqual(sent.map((x) => x.ok), [true, true], JSON.stringify(sent));
+    assert.ok(await until(() => w.turns().length > 0 && w.idle(r.hash)()));
+    const last = JSON.stringify(w.turns().at(-1).body);
+    assert.ok(last.includes("FIRST-WORDS") && last.includes("SECOND-WORDS"), "both reached the model");
+    assert.equal(w.toTabs.filter((m) => m.msg.type === "ADOPT_RUN_NOW" && !m.msg.payload.injected).length <= 2, true, "one placement, and the turn's own at most");
+});
+
+test("a row stored by an earlier browser session: its tab id is not used, though a tab has that number now", T, async () => {
+    const r = await ran({ start: "tab", task: false });
+    await new Promise((res) => setTimeout(res, 100));
+    // The browser restarted: storage.session is empty, and tab 7 is some other tab on the very same site.
+    const w = worker({ idb: r.idb, openTabs: r.openTabs, local: r.w.bg.localStore });
+    assert.ok(await until(() => w.rows().get(r.hash)));
+    assert.equal(w.rows().get(r.hash).page?.tabId, undefined, "the row names no tab");
+    const look = await w.command({ type: "page.highlight", session: sessionOf(r.hash), ref: { selector: "h1" } });
+    assert.equal(look.error?.message, CLOSED, JSON.stringify(look));
+    assert.deepEqual(await say(w, r.hash), { ok: true, data: { mode: "turn" } });
+    assert.ok(await until(() => w.turns().length === 1 && w.idle(r.hash)()));
+    assert.equal(reachedTab(w, r.hash), false, "nothing of the run went to that tab");
+});
+
+// --- a look at the page of a run the worker no longer holds ---
+
+const MOVED = "the tab this session ran on is now on another page";
+const looks = (hash) => [{ type: "page.highlight", session: sessionOf(hash), ref: { selector: "h1" } }, { type: "tab.screenshot", runtime: "local", target: { session: sessionOf(hash) } }];
+
+test("evicted, its tab open on the same site: a highlight goes to that tab's document", T, async () => {
+    const r = await ran({ start: "tab", task: false });
+    const w = await r.evict();
+    assert.deepEqual(structuredClone(await w.command(looks(r.hash)[0])), { ok: true, data: {} });
+    assert.ok(w.toTabs.some((m) => m.tabId === 7 && m.msg.type === "ML_HL_REMOTE"));
+});
+
+test("evicted, its tab now on another site: a highlight and a screenshot are refused, naming no page, and nothing is sent or captured", T, async () => {
+    const r = await ran({ start: "tab", task: false });
+    r.openTabs[0].url = OTHER;
+    const w = await r.evict();
+    for (const c of looks(r.hash)) {
+        const got = await w.command(c);
+        assert.deepEqual(structuredClone(got.error), { code: "unavailable", message: MOVED }, c.type);
+    }
+    assert.ok(!w.toTabs.some((m) => m.msg.type === "ML_HL_REMOTE"));
+});
+
+test("evicted, its open tab covered by privacy mode, on another site by now: every command gets privacy mode's refusal, never that the tab moved", T, async () => {
+    const r = await ran({ start: "tab", task: false });
+    r.openTabs[0].url = OTHER;
+    const w = await r.evict();
+    w.bg.setLocal({ privacyMode: { all: true, tabs: [] } });
+    for (const c of [...looks(r.hash), { type: "session.send", session: sessionOf(r.hash), text: "hello" }]) {
+        const got = await w.command(c);
+        assert.equal(got.error?.code, "forbidden", `${c.type}: ${JSON.stringify(got)}`);
+    }
+    assert.equal(w.turns().length, 0);
 });
 
 // --- what stays refused ---

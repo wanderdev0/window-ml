@@ -54,6 +54,8 @@ Good for:
   dialect BEFORE any call goes to the approval gate and then runs isolated (`script-isolated`), never to the page's world; one that does
   so AFTER a call has started is stopped with a final result and not run again ("ml.sh in the worker's survey", below). Tests: `tests/readonly-sh.test.mjs`, `tests/ml-sh-survey.test.mjs`.
 - Reading a detached task's output so far: `ml.tasks.tail(id, { lines? })`, in the WORKER's survey only ("ml.tasks.tail in a survey", below).
+- Reading and changing the run's kept values: `ml.vars.get`, `keys`, `set` and `delete`, in the WORKER's survey only, with every change held
+  back until the script has ended for good ("ml.vars in a survey", below).
 - Walking a nested structure recursively, to a bounded depth.
 
 Not for, and falls back to approval: anything with an effect (a click, typing, a fetch of a new URL, changing the
@@ -451,7 +453,7 @@ rates were set (2026-12-27): `notebooks/readonly/op-cost.ipynb`.
 | Limit | Value | What it stops |
 | --- | --- | --- |
 | `STEP_BUDGET` | 3,000,000 steps | Every node evaluated and every element iterated costs one. About a second of main thread when a script's own code exhausts it (measured at 3.2M steps/s), and under ten for host calls (above); a filter-and-map survey over 20,000 table rows uses 207k. Deterministic. |
-| `MAX_COLLECTION` | 1,000,000 | The largest array, `Set` or `Map` one step may produce, checked before `Array(n)`, `new Array(n)` and `Array.from({ length })` run and after every host call. |
+| `MAX_COLLECTION` | 1,000,000 | The largest array, `Set` or `Map` one step may produce, checked before `Array(n)`, `new Array(n)` and `Array.from({ length })` run and after every host call. One value may be larger: what `ml.vars.get` reads, a list inside it included. It is bounded by the 8 MiB of JSON one stored value may have (about 4 million elements) and charged by that size. |
 | `MAX_STRING` | 10,000,000 chars | The longest string one step may produce: checked before `repeat`, `padStart`, `padEnd` and `join` (on a String object too: `new String(…)` and `ml.dereference`'s text are not primitives), and after `+`, templates and host calls. |
 | `riskyRegex` | pattern check | A repeated group that contains a quantifier or an alternation (`(a+)+`, `(\w+\s?)*`, `(a\|a)+`) can backtrack exponentially inside one host call, where no budget reaches. An EXACT count (`{3}`, `{3,3}`) is not a quantifier inside the group: it repeats a fixed-width piece and opens no choice, so `(\d{3})+` (thousands separators) passes; an exact count OF a group with a choice in it multiplies the choices (`(a+){20}`, `(a\|ab){30}`) and is refused, and `{0,1}` is `?` and counts as one (it passed before 2026-10-24). The Python dialect's port (`risky_regex`, the fork's `Lib/restricted.py`) is a second implementation of the same rule, held to the same verdicts by the regex corpus in `tests/fixtures/dialect-vectors/halting.json` (each entry: pattern, flags, dialect, verdict, reason), which `tests/regex-cost.test.mjs` reads here and the fork's `Lib/test/test_restricted.py` reads there ([`PYTHON_DIALECT.md`](../spec/PYTHON_DIALECT.md), "one DEFINITION and one CORPUS"); a new shape gets an entry there, not a test of its own. The Python side also walks `re`'s own parse tree, for spellings only Python has (`{,n}`, verbose mode, conditional groups). Refused before it runs, for regex literals, `new RegExp`, string patterns given to `match`, `matchAll` and `search` (a String object's too), every RegExp a host call is handed as receiver or argument whoever built it (on the page realm a page value's property can be one), every pattern `ml.pipe`'s `grep`/`sed` stages are about to compile, and every `ml.jsonPath` `match()`/`search()` pattern. A pattern handed to `match`, `matchAll` or `search` that is neither a string nor a RegExp is refused: the host coerces it with its `toString`, and `s.match(["(a+)+$"])` or a `{ toString }` arrow ran an exponential pattern no check had read. |
 | `REGEX_UNITS_PER_STEP` | 512 units | POLYNOMIAL backtracking needs only one quantifier: `/a+b/` on 100,000 `a`s took 3.7 s in one host call, a million minutes. So every search is priced before it runs, on its INPUT (`regex-cost.ts`): from one start, a sequence multiplies the ways each item can end into the work of what follows it, an alternation adds its branches, a lookaround is one way, and a quantifier can stop at as many counts as the LONGEST RUN of its unit in this input allows (one linear scan per unit, charged at the scan rate before it runs); a backreference compares at most the widest capture; starts are every position, or those where an unquantified first atom matches, or one (one per line with `m`) after a leading `^`. On prose `\w+` runs a word and the search is linear; on a run of a million `a`, `a+b` is quadratic and over the budget. Charged for `match`, `matchAll` (the whole iteration, when called), `search`, `replace`, `replaceAll` and `split` handed a RegExp or compiling a pattern, a RegExp's `test` and `exec`, each `ml.pipe` `grep`/`sed` stage over its lines, and each `ml.jsonPath` `match()`/`search()` test over its value; over what is left of the budget, the survey goes to the person. A counted repeat (`{m,n}`) is weighted three times, for V8's counter. Calibrated in `notebooks/readonly/regex-cost.ipynb` (worst-case shapes, counted repeats at 2 million characters, ordinary surveys, 133 random patterns): the slowest is 0.44 ns a unit, so 713 units a step would still hold a budget to about a second; 512 leaves 1.39x. Before it, `/a+b/` on 300,000 `a` ran 31 s in one survey; now it is refused in a millisecond. The exact-count shapes the 2026-10-24 loosening admits (`(\d{3})+`, `(\d{3}){k}`) are priced on the same bound and the charges are pinned in `tests/redteam-dialect-widenings.test.mjs`: `(\d{3})+` over 100,000 non-matching characters is 2,735 units (linear in the input), `(\d{3})+b` over 100,000 digits is 273M (over the budget; V8 4.0 s for one `.test()`). It also catches what `riskyRegex` cannot see: a large bounded count (`a{1,60000}b`), a chain of optionals (thirty `a?`, 2^30 paths on 30 characters), and two quantifiers over one run (`a*a*b`, cubic). A pipe or a `jsonPath` outside the dialect, which has no budget (a run's own `dereference`), is refused over `UNCHARGED_SEARCH_STEPS`, one budget's worth; a Python cell's `dereference` over the wire charges the cell's one budget instead, its pipe stages, an unpiped read of a stored text and the call's arguments alike ([`ML_WIRE.md`](../spec/ML_WIRE.md), "One budget a cell"). The Python dialect prices `re.search`/`re.findall` the same way: `regex_work` in the fork's `Lib/restricted.py`, the same bound walked over `re`'s own parse tree, charged to the cell's one budget by `_restricted.charge` after the shape checks and before the search (scans first; `re.compile` has no input and costs nothing). Its constants are measured for sre in Pyodide (`notebooks/python-dialect/regex-cost.ipynb`), not copied from V8: 8 units a step (the slowest search 6.29 ns a unit against the fastest step's 73.4 ns, 1.46x), and 64 units for each match a `findall` can return (sre's restart and result per match, at most 191 ns net in the bench). Both bounds are held to the same growth orders by `tests/fixtures/dialect-vectors/regex-cost.json`. |
@@ -689,7 +691,7 @@ Tests: the `stored table` block in `tests/readonly-exec.test.mjs`.
   a survey needing both the page and the run's pointers goes to the approval gate. Each decision is an execution-log
   record, subsystem `routing`: `readonly-worker` (`no-page-reads`, `out-of-dialect`, `world-isolated` for a
   survey whose exec would run isolated, by its `world` or the default world, or `script-isolated` for one whose
-  SCRIPT names `ml.current`, `ml.tasks`, `ml.dynamicTools` (function surface on) or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
+  SCRIPT names `ml.current`, `ml.tasks`, `ml.vars`, `ml.dynamicTools` (function surface on) or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
   neither ever goes to the page's leg) or
   `readonly-page` (`reads-page` or `refused-in-page`). The step's In is drawn in the worker too (`execIn`), so a survey the
   worker answers never sends its script to the page.
@@ -768,7 +770,9 @@ promise.
 - **`ml.fetch` is cache-only in both realms, each over its own cache.** In the worker a miss, or any mode the cache does
   not hold, raises `NeedsPage`: the page's cache (an approved exec's inline fetch) or its live document may answer it.
   On the page a miss is a refusal. Both caches hold frozen copies, so a survey that writes to a re-read result gets a
-  `TypeError` and the next re-read is unchanged.
+  `TypeError` and the next re-read is unchanged. `credentials` is read by the rule every fetch uses
+  (`src/fetch-credentials.ts`): `false`, `"omit"`, `null` or absent reads the cache, and any other value counts as the
+  person's own session, which no cache holds.
 - **`NeedsPage` subclasses `NotInDialect`**, so it inherits every refusal guarantee for free: `try/catch` re-raises it,
   the evaluator rolls back on it, and a caller that does not know the class reads it as a refusal and asks the human.
 - **On the page, `ml.current` refuses rather than reading `undefined`.** An absent member has always read as
@@ -866,6 +870,40 @@ the script never goes to the page's leg. The survey and the route read the name 
 
 Tests: `tests/ml-tasks-readonly.test.mjs`, `tests/ml-tasks-readonly-python.test.mjs`, and the read-only rows of `tests/ml-tasks-wire.test.mjs` and
 `tests/ml-tasks-isolated.test.mjs`.
+
+### ml.vars in a survey
+
+A `set` is an effect, and a script that leaves the dialect is run again from the top once the person approves it, or never. So a survey's
+`set` and `delete` go to a buffer in the worker (`VarsBuffer`, `sw-ml-vars.ts`), made for that one script (`surveyVars`, `sw-vars-door.ts`).
+
+- **Its own reads see the buffer first**, over what the run holds.
+- **Kept** in one transaction when the script has ended for good: it answered, it raised an error of its own, it ran out of steps, or it was
+  stopped after an `ml.sh` call (that result names what was kept). A commit that fails adds a line naming what was not kept.
+- **Dropped** when the script goes to the person or to the page, and when the turn is stopped, so an approved run starts from what the run
+  held before the first try. The dialect's rule that a failed attempt leaves nothing behind holds.
+- **One after another.** The calls are made in the order the script made them, awaited or not, and the end waits for the last.
+- **Admitted by identity** (`onVars`, `VARS_READONLY_METHODS`). The gate that lets a script write only into containers it built is skipped for
+  this one object; `set` and `delete` on anything else still meet it. A method taken off the facade is the inert `METHOD_REF`.
+- **What crosses** is a plain copy of the arguments (`plainCopy`, and `varToWire` for the value: no getter runs, and a function, a cycle or a
+  nesting past 64 levels is refused). What `get` and `keys` answer is a fresh copy, so the script may write to it. Errors are scrubbed and values faked
+  with the forms read at that call.
+- **Halting.** Each call costs `VARS_CALL_STEPS` before it is made, a value is charged as it is copied, parts it shares counted each time, and a
+  read is charged its stored size. A list it answers may be longer than `MAX_COLLECTION`; a step that builds a list that long from it stops. A `pipe` meets the limits `ml.pipe` has, a pattern that can backtrack for hours included.
+
+- **Python** admits `get`, `set`, `keys` and `delete` on the facade's class (`_ml_table_inside`, `python-runtime.ts`). They run lifted, so
+  `_var` (`ml-facade.ts`) takes each type EXACTLY (a subclass, whose methods would run outside the gate, is refused), and charges the cell's
+  budget as it copies. The buffer is bound to the cell's wire client (`sw-python.ts`), closed before `settleCellVars` keeps or drops it: kept
+  when the cell answered or raised, dropped when it left the dialect, was stopped, or the sandbox gave no result. What `get` answers is not a value the
+  cell owns, as for every `ml` read: copy it before writing to it (`[*rows, 2]`).
+
+- **Tables.** Python alone sets one, and only an exact `pandas.DataFrame` (`_ml_table_arrow`): each object cell, category and index value is
+  checked by exact type before Arrow sees it, so none of their methods runs lifted. The bytes go to the offscreen document beside the call,
+  never in it; it stores them for the run it is executing the cell for and names the row to the worker (`CellVars`, `cell-vars.ts`). In a
+  survey `get` answers the first 200 rows, and `col` and `records` read whole columns on request (`readStoredColumns`).
+- **A worker that restarts** loses a cell's buffer. The offscreen document kept what the cell changed, so the cell's next `ml.vars` call, or the
+  result fetched for the new worker, names what was not kept, unless the store says that cell's commit landed (`VarsStore.applied`).
+
+Tests: `tests/ml-vars-readonly.test.mjs`, `tests/ml-vars-readonly-python.test.mjs`, `tests/ml-vars-table.test.mjs`, `tests/ml-vars-offscreen.test.mjs`.
 
 ### ml.view.compile in the worker's survey
 
